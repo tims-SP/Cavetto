@@ -39,6 +39,27 @@ const script = `{
     assert.equal(db.location(), null);
     assert.equal(db.serialize().length, 4096);
     db.deserialize(from(incoming.initial));
+    const events = [];
+    const dc = process.getBuiltinModule("node:diagnostics_channel");
+    const record = msg => {
+      assert.equal(msg.database, db);
+      assert.ok(msg.duration >= 0);
+      events.push(msg.sql);
+    };
+    dc.subscribe("sqlite.db.query", record);
+    assert.equal(db.prepare("SELECT body FROM docs WHERE id = ?").get(1).body, "one");
+    dc.unsubscribe("sqlite.db.query", record);
+    assert.deepEqual(events, ["SELECT body FROM docs WHERE id = 1.0"]);
+    db.function("increment", {useBigIntArguments:true}, n => n+1n);
+    db.aggregate("sum_len", {
+      start: () => ({total:0}),
+      step(state, x) {state.total += x.length; return state;},
+      result: state => state.total,
+    });
+    const failure = {};
+    db.function("fail_js", () => {throw failure;});
+    assert.throws(() => db.exec("UPDATE docs SET body = fail_js()"), error => error === failure);
+    assert.equal(db.prepare("SELECT body FROM docs").get().body,"one");
     const names = [];
     const applied = db.applyChangeset(from(incoming.changes), {filter(name) {
       names.push(name);
@@ -56,6 +77,8 @@ const script = `{
     assert.deepEqual(conflicts, [sqlite.constants.SQLITE_CHANGESET_DATA, sqlite.constants.SQLITE_CHANGESET_CONFLICT]);
     db.deserialize(from(incoming.initial));
     assert.equal(db.applyChangeset(from(incoming.patch)), true);
+    assert.equal(db.prepare("SELECT increment(41) AS n").get().n,42);
+    assert.equal(db.prepare("SELECT sum_len(body) AS n FROM docs").get().n,4);
     const stmt = db.prepare("SELECT id AS key, body, ? AS extra FROM docs ORDER BY id");
     const cols = stmt.columns();
     assert.equal(Object.getPrototypeOf(cols[0]), null);
@@ -73,6 +96,11 @@ const script = `{
     assert.equal(tag.size, 1);
     const rows = tag.all\`SELECT * FROM docs ORDER BY id\`;
     assert.equal(tag.size, 1);
+    const staleRows = tag.iterate\`SELECT * FROM docs ORDER BY id\`;
+    staleRows.next();
+    tag.get\`SELECT * FROM docs ORDER BY id\`;
+    assert.throws(() => staleRows.next(), {code:"ERR_INVALID_STATE"});
+    assert.throws(() => tag.get\`SELECT ?\`, {code:"ERR_INVALID_ARG_VALUE"});
     tag.clear();
     assert.equal(tag.size, 0);
     db.exec("DELETE FROM aux");

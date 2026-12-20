@@ -1192,14 +1192,16 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "只打开内存数据库。禁止 ATTACH 和原生扩展。每代最多八个连接，每库 8 MiB，每次返回至多 4096 行和 1 MiB 查询数据。",
+        "只打开内存数据库。禁止 ATTACH 和原生扩展。每代最多 64 个连接，主库页合计至多 64 MiB，每库 8 MiB，单次查询结果上限 4096 行和 1 MiB。",
         "备份将主库快照写入应用文件区，不支持附加数据库或增量文件锁。活跃写事务中不能备份，反序列化要求没有打开的会话或事务。",
-        "每个库最多 64 个会话。冲突决策通过回滚后重放应用，回调中修改目标库可能影响结果。变更集和镜像各限 8 MiB。仍缺自定义函数、聚合函数及用户授权回调。"
+        "每个库最多 64 个会话。冲突决策通过回滚后重放应用，回调中修改目标库可能影响结果。变更集和镜像各限 8 MiB。",
+        "回调内仅允许同库的其他语句，授权回调内禁止重入。同库 SQL 嵌套最多 8 层。导入的数据库保持非可信模式。迭代器在第一次 next 时读取全部有界结果。文件数据库锁超时用例尚未通过。"
       ],
       "source_refs": [
         "tools/node-compat/sqlite.ts",
         "crates/cavetto-spidermonkey/src/node_tasks/sqlite.rs",
-        "tools/node-compat/linux-constants.json"
+        "tools/node-compat/linux-constants.json",
+        "crates/cavetto-spidermonkey/src/node_tasks/sqlite/callbacks.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1210,7 +1212,8 @@
       "tested_surfaces": [
         "内存数据库、绑定、查询及禁止磁盘与扩展",
         "事务、列来源、命名参数、布尔值、TypedArray、DataView 和共享缓冲区绑定",
-        "与 Node.js 双向交换数据库镜像、变更集和补丁集，核对筛选、冲突回滚、标签模板、备份进度与文件完整性"
+        "与 Node.js 双向交换数据库镜像、变更集和补丁集，核对筛选、冲突回滚、标签模板、备份进度与文件完整性",
+        "自定义标量函数、聚合与窗口回调、授权、回调重入和异常恢复、连接限制及防御模式，另验 SQL 诊断和迭代器失效"
       ],
       "note": ""
     },

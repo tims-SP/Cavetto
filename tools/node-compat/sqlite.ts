@@ -1,17 +1,20 @@
 // Spec: docs/specs/node-compat.md. A connection lives only in this application's generation.
 import { Buffer } from "buffer";
+import { channel } from "./diagnostics.ts";
 import { taskSync } from "./bridge.cjs";
 
 export const constants = require("./linux-constants.json").sqlite as typeof import("node:sqlite").constants;
 type Options = {open?: boolean, readOnly?: boolean, enableForeignKeyConstraints?: boolean,
   enableDoubleQuotedStringLiterals?: boolean, defensive?: boolean, readBigInts?: boolean,
   returnArrays?: boolean, allowBareNamedParameters?: boolean, allowUnknownNamedParameters?: boolean,
-  timeout?: number, allowExtension?: boolean};
+  timeout?: number, allowExtension?: boolean, limits?: Record<string, number>};
 type Parameter = string | number | bigint | boolean | null | ArrayBufferLike | ArrayBufferView;
 type Arguments = (Parameter | Record<string, Parameter>)[];
-type Encoded = string | number | null | { int: string } | { blob: string };
+type Encoded = string | number | null | { real: string } | { int: string } | { blob: string };
 type Rows = {names: string[], rows: Encoded[][]};
 type Execute = (method: string, sql: string, bindings?: Encoded[]) => unknown;
+const queries = channel("sqlite.db.query");
+const tagParameters = Symbol("tag parameters");
 const construct = Symbol("database.prepare");
 
 function invalid(message: string, code = "ERR_INVALID_ARG_TYPE") {
@@ -44,7 +47,7 @@ function encode(value: Parameter, index: number): Encoded {
     if (BigInt.asIntN(64, value) !== value) throw invalid("BigInt value is too large to bind", "ERR_INVALID_ARG_VALUE");
     return {int: String(value)};
   }
-  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "number") return Number.isNaN(value) ? null : Number.isFinite(value) ? value : {real:String(value)};
   if (ArrayBuffer.isView(value)) {
     return {blob: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("base64")};
   }
@@ -53,14 +56,34 @@ function encode(value: Parameter, index: number): Encoded {
 
 function integer(value: string, large: boolean) {
   if (large) return BigInt(value);
-  if (!Number.isSafeInteger(Number(value))) throw invalid("setReadBigInts is required", "ERR_OUT_OF_RANGE");
+  if (!Number.isSafeInteger(Number(value))) throw invalid("Value is too large to be represented as a JavaScript number: " + value, "ERR_OUT_OF_RANGE");
   return Number(value);
 }
 
 function decode(value: Encoded, large: boolean) {
   if (!value || typeof value !== "object") return value;
+  if ("real" in value) return Number(value.real);
   if ("blob" in value) return new Uint8Array(Buffer.from(value.blob, "base64"));
   return integer(value.int, large);
+}
+
+type Callback = (...values: unknown[]) => unknown;
+type FunctionOptions = {
+  useBigIntArguments?: boolean, deterministic?: boolean, directOnly?: boolean, varargs?: boolean,
+  start?: unknown, step?: Callback, inverse?: Callback, result?: Callback
+};
+type Registration = {request: unknown[], fn: Callback | undefined, options: FunctionOptions, name: string, arity: number};
+type Invocation = [phase:string, id:number, group:number, args:Encoded[]];
+const functionTypes = {useBigIntArguments:"boolean", varargs:"boolean", deterministic:"boolean", directOnly:"boolean"};
+
+function returned(value: unknown) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "bigint" && BigInt.asIntN(64,value)!==value) throw invalid("BigInt value is too large for SQLite", "ERR_SQLITE_ERROR");
+  if (value instanceof Promise) throw invalid("Asynchronous user-defined functions are not supported", "ERR_SQLITE_ERROR");
+  if (typeof value === "number" || typeof value === "bigint" || typeof value === "string" || ArrayBuffer.isView(value)) {
+    return encode(value, 1);
+  }
+  throw invalid("Returned JavaScript value cannot be converted to a SQLite value", "ERR_SQLITE_ERROR");
 }
 
 export class StatementSync {
@@ -68,6 +91,9 @@ export class StatementSync {
   readonly #execute: Execute;
   readonly #names: (string | null)[];
   #closed = false;
+  #busy = false;
+  #revision = 0;
+  readonly #access: () => void;
   #last: Encoded[];
   #large = false;
   #arrays = false;
@@ -75,15 +101,19 @@ export class StatementSync {
   #unknown = false;
 
   readonly #valid: () => boolean;
-  constructor(token: symbol, sql: string, execute: Execute, options: Options, readonlyValid: () => boolean) {
-    if (token !== construct) throw invalid("Use DatabaseSync.prepare()", "ERR_ILLEGAL_CONSTRUCTOR");
+  constructor(token: symbol, sql: string, execute: Execute, options: Options, readonlyValid: () => boolean, access: () => void) {
+    if (token !== construct) throw invalid("Illegal constructor", "ERR_ILLEGAL_CONSTRUCTOR");
     this.#sql = sql;
     this.#valid = readonlyValid;
+    this.#access = access;
     this.#execute = (method, source, bindings) => {
       this.#check();
-      const result = execute(method, source, bindings);
-      if (bindings) this.#last = bindings;
-      return result;
+      this.#busy = true;
+      try {
+        const result = execute(method, source, bindings);
+        if (bindings) this.#last = bindings;
+        return result;
+      } finally { this.#busy = false; }
     };
     this.#large = options.readBigInts ?? false;
     this.#arrays = options.returnArrays ?? false;
@@ -94,8 +124,10 @@ export class StatementSync {
   }
 
   #check() {
+    if (this.#busy) throw invalid("statement is already being executed", "ERR_INVALID_STATE");
     if (this.#closed || !this.#valid()) throw invalid("statement has been finalized", "ERR_INVALID_STATE");
   }
+  [tagParameters]() { return this.#names.length; }
   get sourceSQL() { this.#check(); return this.#sql; }
   get expandedSQL() { return this.#execute("expanded", this.#sql, this.#last) as string; }
   columns() {
@@ -103,6 +135,7 @@ export class StatementSync {
     return cols.map(col => Object.assign(Object.create(null) as Record<string, string | null>, col));
   }
   close() { this.#check(); this.#closed = true; }
+  [Symbol.dispose]() { if (!this.#closed && this.#valid()) this.close(); }
   setReadBigInts(value: boolean) { this.#check(); check(value, "readBigInts", "boolean"); this.#large = value; }
   setReturnArrays(value: boolean) { this.#check(); check(value, "returnArrays", "boolean"); this.#arrays = value; }
   setAllowBareNamedParameters(value: boolean) { this.#check(); check(value, "enabled", "boolean"); this.#bare = value; }
@@ -155,10 +188,38 @@ export class StatementSync {
     });
   }
 
-  get(...args: Arguments) { return this.#rows("get", args)[0]; }
-  all(...args: Arguments) { return this.#rows("all", args); }
-  iterate(...args: Arguments) { return this.all(...args).values(); }
+  get(...args: Arguments) { this.#check(); this.#revision++; return this.#rows("get", args)[0]; }
+  all(...args: Arguments) { this.#check(); this.#revision++; return this.#rows("all", args); }
+  iterate(...args: Arguments) {
+    this.#check();
+    this.#access();
+    const revision = ++this.#revision;
+    const check = () => {
+      this.#check();
+      this.#access();
+      if (this.#revision !== revision) throw invalid("iterator was invalidated", "ERR_INVALID_STATE");
+    };
+    let done = false;
+    let rows: ReturnType<StatementSync["all"]> | undefined;
+    let index = 0;
+    const end = () => {
+      if (!done) check();
+      done = true;
+      rows = undefined;
+      return {done:true as const, value:undefined};
+    };
+    const next = () => {
+      if (done) return end();
+      check();
+      rows ??= this.#rows("all", args);
+      if (index === rows.length) return end();
+      return {done:false as const, value:rows[index++]};
+    };
+    return {next, return:end, [Symbol.iterator]() {return this;}};
+  }
   run(...args: Arguments) {
+    this.#check();
+    this.#revision++;
     const result = this.#execute("run", this.#sql, this.#bindings(args)) as {changes: string, lastInsertRowid: string};
     return {changes: integer(result.changes, this.#large), lastInsertRowid: integer(result.lastInsertRowid, this.#large)};
   }
@@ -197,7 +258,13 @@ class SQLTagStore {
       throw invalid("First argument must be an array of strings (template literal).");
     }
     const sql = strings.join("?");
+    if (!sql.replace(/(?:--[^\n]*|\/\*[\s\S]*?\*\/|[;\s])/g, "")) {
+      throw invalid("SQL contains no statements", "ERR_INVALID_ARG_VALUE");
+    }
     const entry = this.#entries.get(sql) ?? this.db.prepare(sql);
+    if (entry[tagParameters]() !== strings.length - 1) {
+      throw invalid("SQL parameters must be bound using template literal placeholders", "ERR_INVALID_ARG_VALUE");
+    }
     this.#entries.delete(sql);
     if (this.size >= this.capacity) {
       const oldest = this.#entries.keys().next();
@@ -217,29 +284,166 @@ const release = new FinalizationRegistry<number>(id => taskSync("sqlite.close", 
 export class DatabaseSync {
   #id: number | undefined;
   readonly #options: Options;
+  readonly limits: Record<string, number> = {};
   constructor(path: string, options: Options = {}) {
     if (path !== ":memory:") throw invalid("Only :memory: is available", "EACCES");
     checkOptions(options, {open:"boolean", readOnly:"boolean", timeout:"number", defensive:"boolean",
       enableForeignKeyConstraints:"boolean", enableDoubleQuotedStringLiterals:"boolean",
       readBigInts:"boolean", returnArrays:"boolean", allowBareNamedParameters:"boolean",
       allowUnknownNamedParameters:"boolean", allowExtension:"boolean"});
-    if (options.allowExtension) throw invalid("extension loading is not allowed", "ERR_INVALID_STATE");
-    this.#options = {...options};
+    if (options.limits !== undefined) check(options.limits, "options.limits", "object");
+    for (const key of ["length","sqlLength","column","exprDepth","compoundSelect","vdbeOp","functionArg",
+      "attach","likePatternLength","variableNumber","triggerDepth"]) {
+      const initial = options.limits?.[key];
+      if (initial !== undefined) {
+        if (!Number.isInteger(initial)) throw invalid('The "options.limits.'+key+'" argument must be an integer.');
+        if (initial < 0) throw invalid('The "options.limits.'+key+'" argument must be non-negative.', "ERR_OUT_OF_RANGE");
+      }
+      Object.defineProperty(this.limits, key, {enumerable:true,
+        get: () => this.#call("sqlite.limit", [this.#handle(), key]),
+        set: (value: number) => {
+          const id = this.#handle();
+          if (value !== Infinity && !Number.isInteger(value)) throw invalid("Limit value must be a non-negative integer or Infinity");
+          if (value < 0) throw invalid("Limit value must be non-negative", "ERR_OUT_OF_RANGE");
+          const effective = this.#call("sqlite.limit", [id, key, Math.min(value, 0x7fffffff)]) as number;
+          if (this.#options.limits) this.#options.limits[key] = effective;
+        }});
+    }
+    this.#options = {...options, limits:{...options.limits}};
     if (options.open !== false) this.open();
   }
   get isOpen() { return this.#id !== undefined; }
-  get isTransaction() { return taskSync("sqlite.transaction", [this.#handle()]) as boolean; }
+  get isTransaction() { return this.#call("sqlite.transaction", [this.#handle()]) as boolean; }
+  #callbacks = new Map<number, Registration>();
+  #serial = 0;
+  #authorizer: Callback | null = null;
+  #active: string | undefined;
+  #access() {
+    if (this.#active === "authorize") {
+      throw invalid("database cannot be accessed from an authorizer callback", "ERR_INVALID_STATE");
+    }
+  }
+  #call(method: string, args: unknown[], input?: Uint8Array): unknown {
+    this.#access();
+    const groups = new Map<number, unknown>();
+    let next = 0;
+    const invoke = ([phase, id, key, values]: Invocation) => {
+      if (phase === "authorize") {
+        const fn = this.#authorizer;
+        const code = fn?.(...values);
+        if (typeof code !== "number" || !Number.isInteger(code)) {
+          throw Error("Authorizer callback must return an integer authorization code");
+        }
+        if (![0, 1, 2].includes(code)) throw Error("Authorizer callback returned a invalid authorization code");
+        return code;
+      }
+      const registration = this.#callbacks.get(id);
+      if (!registration) throw invalid("Unknown SQLite callback", "ERR_INVALID_STATE");
+      const {fn, options} = registration;
+      const inputs = values.map(v => decode(v, !!options.useBigIntArguments));
+      if (phase === "scalar" && fn) return returned(fn(...inputs));
+      if (phase === "start") {
+        const start = options.start;
+        groups.set(++next, typeof start === "function" ? start() : start);
+        return next;
+      }
+      const state = groups.get(key);
+      if (phase === "step" || phase === "inverse") {
+        const reducer = options[phase];
+        if (!reducer) throw invalid("Missing aggregate callback", "ERR_INVALID_STATE");
+        groups.set(key, reducer(state, ...inputs));
+        return null;
+      }
+      if (phase !== "value") groups.delete(key);
+      if (phase === "release") return null;
+      const result = options.result;
+      return returned(result ? result(state) : state);
+    };
+    // On a callback exception, drain SQLite's finalizers without calling
+    // more user code, then throw the original JS value (even undefined).
+    let failed = false, failure: unknown;
+    try {
+      let response: unknown = taskSync(method, args, input);
+      while (response && typeof response === "object" && Object.hasOwn(response, "callback")) {
+        const request = (response as {callback:Invocation}).callback;
+        const active = this.#active;
+        this.#active = request[0];
+        let value: unknown;
+        try {
+          if (!failed) value = invoke(request);
+        } catch (error) {
+          failed = true;
+          failure = error;
+        } finally {
+          this.#active = active;
+        }
+        response = taskSync("sqlite.resume", [!failed, value]);
+      }
+      if (failed) throw failure;
+      return response;
+    } catch (error) {
+      if (failed) throw failure;
+      if (error instanceof Error && error.message.startsWith("ERR_SQLITE_ERROR: ")) {
+        error.message = error.message.slice("ERR_SQLITE_ERROR: ".length);
+      }
+      throw error;
+    }
+  }
+  setAuthorizer(callback: Callback | null) {
+    const id = this.#handle();
+    if (callback !== null) check(callback, "callback", "function");
+    this.#call("sqlite.authorizer", [id, callback !== null]);
+    this.#authorizer = callback;
+  }
+  #register(name: string, options: FunctionOptions, fn?: Callback) {
+    const arity = options.varargs ? -1 : fn ? fn.length :
+      Math.max(0, (options.step?.length ?? 1)-1, (options.inverse?.length ?? 1)-1);
+    const key = ++this.#serial;
+    const flags = {deterministic:options.deterministic, directOnly:options.directOnly};
+    const kind = fn ? "scalar" : options.inverse ? "window" : "aggregate";
+    const request = [this.#handle(), name, arity, flags, key, kind];
+    this.#call("sqlite.register", request);
+    for (const [old, entry] of this.#callbacks) {
+      if (entry.name === name && entry.arity === arity) this.#callbacks.delete(old);
+    }
+    this.#callbacks.set(key, {request, fn, name, arity, options:{...options}});
+  }
+  function(name: string, options: FunctionOptions | Callback, fn?: Callback) {
+    this.#handle();
+    check(name, "name", "string");
+    if (arguments.length < 3) {
+      fn = options as Callback;
+      options = {};
+    }
+    checkOptions(options, functionTypes);
+    check(fn, "function", "function");
+    this.#register(name, options as FunctionOptions, fn);
+  }
+  aggregate(name: string, options: FunctionOptions) {
+    this.#handle();
+    check(name, "name", "string");
+    checkOptions(options, {...functionTypes, result:"function", inverse:"function"});
+    if (options.start === undefined) {
+      throw invalid('The "options.start" argument must be a function or a primitive value.');
+    }
+    check(options.step, "options.step", "function");
+    this.#register(name, options);
+  }
   #handle() {
+    this.#access();
     if (this.#id === undefined) throw invalid("database is not open", "ERR_INVALID_STATE");
     return this.#id;
   }
   open() {
     if (this.isOpen) throw invalid("database is already open", "ERR_INVALID_STATE");
-    this.#id = taskSync("sqlite.open", [":memory:", this.#options]) as number;
+    this.#id = this.#call("sqlite.open", [":memory:", this.#options]) as number;
     release.register(this, this.#id, this);
   }
   close() {
-    taskSync("sqlite.close", [this.#handle()]);
+    if (this.#active) throw invalid("database cannot be closed while in a callback", "ERR_INVALID_STATE");
+    this.#call("sqlite.close", [this.#handle()]);
+    this.#callbacks.clear();
+    this.#authorizer = null;
     release.unregister(this);
     this.#id = undefined;
   }
@@ -250,13 +454,13 @@ export class DatabaseSync {
   }
   enableDefensive(active: boolean) {
     check(active, "active", "boolean");
-    taskSync("sqlite.defensive", [this.#handle(), active]);
+    this.#call("sqlite.defensive", [this.#handle(), active]);
     this.#options.defensive = active;
   }
   enableLoadExtension(allow: boolean) {
     this.#handle();
     check(allow, "allow", "boolean");
-    if (allow) throw invalid("Cannot enable extension loading because it was disabled at database creation.", "ERR_INVALID_STATE");
+    if (allow && !this.#options.allowExtension) throw invalid("Cannot enable extension loading because it was disabled at database creation.", "ERR_INVALID_STATE");
   }
   loadExtension(_path: string) {
     this.#handle();
@@ -264,7 +468,9 @@ export class DatabaseSync {
   }
   exec(sql: string) {
     check(sql, "sql", "string");
-    taskSync("sqlite.exec", [this.#handle(), sql]);
+    const start = queries.hasSubscribers ? performance.now() : undefined;
+    this.#call("sqlite.exec", [this.#handle(), sql]);
+    if (start !== undefined) queries.publish({database:this, sql, duration:performance.now()-start});
   }
   [Symbol.dispose]() { if (this.isOpen) this.close(); }
   prepare(sql: string, options: Pick<Options, "allowBareNamedParameters" | "allowUnknownNamedParameters" | "readBigInts" | "returnArrays"> = {}) {
@@ -272,8 +478,15 @@ export class DatabaseSync {
       readBigInts:"boolean", returnArrays:"boolean"});
     check(sql, "sql", "string");
     const id = this.#handle();
-    return new StatementSync(construct, sql, (method, source, bindings) =>
-      taskSync("sqlite." + method, [id, source, bindings]), {...this.#options, ...options}, () => this.#id === id);
+    return new StatementSync(construct, sql, (method, source, bindings) => {
+      const args = [id, source, bindings];
+      const trace = queries.hasSubscribers && ["get","all","run"].includes(method);
+      const expanded = trace ? this.#call("sqlite.expanded",args) : undefined;
+      const start = trace ? performance.now() : 0;
+      const result = this.#call("sqlite." + method, args);
+      if (trace) queries.publish({database:this, sql:expanded ?? source, duration:performance.now()-start});
+      return result;
+    }, {...this.#options, ...options}, () => this.#id === id, () => this.#access());
   }
   createTagStore(maxSize = 1000) {
     const id = this.#handle();
@@ -285,10 +498,10 @@ export class DatabaseSync {
   createSession(options: {table?: string, db?: string} = {}) {
     const id = this.#handle();
     checkOptions(options, {table:"string", db:"string"});
-    const session = taskSync("sqlite.session", [id, options.db, options.table]);
+    const session = this.#call("sqlite.session", [id, options.db, options.table]);
     return new Session(construct, op => {
       if (this.#id !== id) throw invalid("database is not open", "ERR_INVALID_STATE");
-      return taskSync("sqlite." + op, [id, session]);
+      return this.#call("sqlite." + op, [id, session]);
     });
   }
   applyChangeset(changeset: Uint8Array, options: {
@@ -302,12 +515,12 @@ export class DatabaseSync {
     const bytes = new Uint8Array(changeset);
     const skip: string[] = [];
     if (filter) {
-      const tables = taskSync("sqlite.tables", [id], bytes) as string[];
+      const tables = this.#call("sqlite.tables", [id], bytes) as string[];
       for (const name of tables) if (!filter(name)) skip.push(name);
     }
     const decisions: number[] = [];
     for (;;) {
-      const kind = taskSync("sqlite.apply", [id, skip, decisions], bytes) as number;
+      const kind = this.#call("sqlite.apply", [id, skip, decisions], bytes) as number;
       if (!kind) return true;
       const action = onConflict ? onConflict(kind) : constants.SQLITE_CHANGESET_ABORT;
       if (action === constants.SQLITE_CHANGESET_ABORT) return false;
@@ -320,15 +533,17 @@ export class DatabaseSync {
   serialize(dbName = "main") {
     check(dbName, "dbName", "string");
     if (dbName !== "main") throw invalid("not an error", "ERR_SQLITE_ERROR");
-    return taskSync("sqlite.serialize", [this.#handle()]) as Uint8Array;
+    return this.#call("sqlite.serialize", [this.#handle()]) as Uint8Array;
   }
   deserialize(buffer: Uint8Array, options: {dbName?: string, readOnly?: boolean} = {}) {
+    if (this.#active) throw invalid("database cannot be deserialized while in a callback", "ERR_INVALID_STATE");
     this.#handle();
     if (!(buffer instanceof Uint8Array)) throw invalid('The "buffer" argument must be a Uint8Array.');
     if (!buffer.length) throw invalid('The "buffer" argument must not be empty.', "ERR_INVALID_ARG_VALUE");
     checkOptions(options, {readOnly:"boolean", dbName:"string"});
     if (options.dbName && options.dbName !== "main") throw invalid("unknown database " + options.dbName, "ERR_SQLITE_ERROR");
-    taskSync("sqlite.deserialize", [this.#handle(), {...this.#options, readOnly:options.readOnly ?? this.#options.readOnly}], buffer);
+    this.#call("sqlite.deserialize", [this.#handle(), {...this.#options, readOnly:options.readOnly ?? this.#options.readOnly},
+      Array.from(this.#callbacks.values(), entry => entry.request)], buffer);
   }
 }
 

@@ -1,5 +1,7 @@
 //! Instance-owned, memory-only SQLite. No filenames reach the SQLite VFS.
+mod callbacks;
 use base64::{engine::general_purpose::STANDARD, Engine};
+use callbacks::{Callbacks, Frame, Reply, CURRENT};
 use rusqlite::{
     backup::{Backup, StepResult},
     config::DbConfig,
@@ -15,7 +17,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Write},
-    sync::mpsc::{sync_channel, SyncSender},
+    sync::mpsc::{sync_channel, Receiver, SyncSender},
     sync::{
         atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
         Arc, Mutex,
@@ -24,15 +26,39 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_CONNECTIONS: usize = 8;
+const MAX_CONNECTIONS: usize = 64;
+const MAX_DATABASE_BYTES: usize = 8 * super::MAX_BINARY;
 const MAX_RESULT: usize = 1024 * 1024;
 const MAX_ROWS: usize = 4096;
 const MAX_SQL: usize = 65536;
+
+const LIMITS: [(&str, Limit, i32); 11] = [
+    ("length", Limit::SQLITE_LIMIT_LENGTH, MAX_RESULT as i32),
+    ("sqlLength", Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQL as i32),
+    ("column", Limit::SQLITE_LIMIT_COLUMN, 128),
+    ("exprDepth", Limit::SQLITE_LIMIT_EXPR_DEPTH, 64),
+    ("compoundSelect", Limit::SQLITE_LIMIT_COMPOUND_SELECT, 32),
+    ("vdbeOp", Limit::SQLITE_LIMIT_VDBE_OP, 100_000),
+    ("functionArg", Limit::SQLITE_LIMIT_FUNCTION_ARG, 1000),
+    ("attach", Limit::SQLITE_LIMIT_ATTACHED, 10),
+    (
+        "likePatternLength",
+        Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH,
+        50_000,
+    ),
+    ("variableNumber", Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 256),
+    ("triggerDepth", Limit::SQLITE_LIMIT_TRIGGER_DEPTH, 16),
+];
 
 struct Owner {
     db: Connection,
     deadline: Arc<Mutex<Instant>>,
     applying: Arc<AtomicBool>,
+    authorizing: Arc<AtomicBool>,
+    budgeting: Arc<AtomicBool>,
+    attempted_attach: Arc<AtomicBool>,
+    page_size: usize,
+    bytes: std::cell::Cell<usize>,
 }
 
 // Sessions borrow SQLite's pre-update hook from creation until close. Drop
@@ -48,67 +74,122 @@ self_cell::self_cell! {
 
 #[derive(Default)]
 pub(super) struct Databases {
-    worker: Option<(SyncSender<Request>, thread::JoinHandle<()>)>,
+    worker: Option<Worker>,
+}
+struct Worker {
+    send: SyncSender<Request>,
+    frames: Receiver<Frame>,
+    active_id: Option<u32>,
+    pending: Vec<(bool, SyncSender<Reply>)>,
+    thread: thread::JoinHandle<()>,
 }
 struct Request {
     op: String,
     args: Value,
     input: Vec<u8>,
-    reply: SyncSender<super::TaskResult>,
 }
 
-// The host may move between threads, but rusqlite sessions may not. Keep
-// all of this generation's databases on one lazily started owner thread.
+// The owner suspends an operation at each SQLite callback. Only the next
+// resume message may complete it. A dropped host disconnects both channels
+// before joining, including when SpiderMonkey interrupts a callback.
 impl Databases {
     pub(super) fn call(&mut self, op: String, args: Value, input: Vec<u8>) -> super::TaskResult {
         const CLOSED: &str = "ERR_INVALID_STATE: SQLite service unavailable";
         if self.worker.is_none() {
             let (send, recv) = sync_channel::<Request>(0);
-            let worker = thread::Builder::new()
+            let (output, frames) = sync_channel(0);
+            let thread = thread::Builder::new()
                 .name("cavetto-sqlite".into())
                 .spawn(move || {
-                    let mut state = State::default();
+                    let mut state = State {
+                        next: 0,
+                        open: HashMap::new(),
+                        callbacks: Callbacks(output.clone()),
+                    };
                     while let Ok(req) = recv.recv() {
                         let result = state.call(&req.op, &req.args, &req.input);
-                        if req.reply.send(result).is_err() {
+                        if output.send(Frame::Done(result)).is_err() {
                             break;
                         }
                     }
                 })
                 .map_err(|_| CLOSED)?;
-            self.worker = Some((send, worker));
+            self.worker = Some(Worker {
+                send,
+                frames,
+                active_id: None,
+                pending: Vec::new(),
+                thread,
+            });
         }
-        let (reply, result) = sync_channel(0);
-        let (worker, _) = self.worker.as_ref().ok_or(CLOSED)?;
-        worker
-            .send(Request {
-                op,
-                args,
-                input,
-                reply,
-            })
-            .map_err(|_| CLOSED)?;
-        result.recv().map_err(|_| CLOSED)?
+        let worker = self.worker.as_mut().ok_or(CLOSED)?;
+        if op == "sqlite.resume" {
+            let (_, reply) = worker.pending.pop().ok_or(CLOSED)?;
+            // A timeout also produces a terminal frame, which must be drained.
+            let _expired = reply
+                .send(Reply::Return((args[0] == true).then(|| args[1].clone())))
+                .is_err();
+        } else if let Some((authorized, reply)) = worker.pending.last() {
+            if !authorized
+                || worker.pending.len() >= 8
+                || worker.active_id != handle(&args[0]).ok()
+                || !matches!(
+                    op.as_str(),
+                    "sqlite.prepare"
+                        | "sqlite.run"
+                        | "sqlite.get"
+                        | "sqlite.all"
+                        | "sqlite.columns"
+                        | "sqlite.expanded"
+                        | "sqlite.exec"
+                )
+            {
+                return Err("ERR_INVALID_STATE: SQLite operation in progress".into());
+            }
+            reply.send(Reply::Query(op, args)).map_err(|_| CLOSED)?;
+        } else {
+            worker.active_id = if matches!(
+                op.as_str(),
+                "sqlite.run" | "sqlite.get" | "sqlite.all" | "sqlite.exec"
+            ) {
+                handle(&args[0]).ok()
+            } else {
+                None
+            };
+            worker
+                .send
+                .send(Request { op, args, input })
+                .map_err(|_| CLOSED)?;
+        }
+        match worker.frames.recv().map_err(|_| CLOSED)? {
+            Frame::Done(result) => result,
+            Frame::Callback(value, reply) => {
+                worker
+                    .pending
+                    .push((value[0] != "authorize" && worker.active_id.is_some(), reply));
+                super::empty(json!({"callback":value}))
+            }
+        }
     }
 }
 impl Drop for Databases {
     fn drop(&mut self) {
-        if let Some((sender, worker)) = self.worker.take() {
-            drop(sender);
-            if worker.join().is_err() {
+        if let Some(worker) = self.worker.take() {
+            drop((worker.pending, worker.send, worker.frames));
+            if worker.thread.join().is_err() {
                 eprintln!("SQLite service terminated unexpectedly");
             }
         }
     }
 }
 
-#[derive(Default)]
 struct State {
+    callbacks: Callbacks,
     next: u32,
     open: HashMap<u32, Database>,
 }
 
-fn authorize(ctx: AuthContext<'_>) -> Authorization {
+fn authorize(ctx: &AuthContext<'_>) -> Authorization {
     use AuthAction::*;
     match ctx.action {
         Function { function_name } if !function_name.eq_ignore_ascii_case("load_extension") => {
@@ -118,6 +199,16 @@ fn authorize(ctx: AuthContext<'_>) -> Authorization {
             pragma_name: "table_xinfo" | "table_info",
             ..
         } => Authorization::Allow,
+        Pragma {
+            pragma_name,
+            pragma_value,
+        } if pragma_name.eq_ignore_ascii_case("journal_mode")
+            && pragma_value.is_none_or(|v| {
+                v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("memory")
+            }) =>
+        {
+            Authorization::Allow
+        }
         CreateIndex { .. }
         | CreateTable { .. }
         | CreateTrigger { .. }
@@ -141,7 +232,7 @@ fn authorize(ctx: AuthContext<'_>) -> Authorization {
     }
 }
 
-fn open(image: Option<&[u8]>, options: &Value) -> rusqlite::Result<Database> {
+fn open(image: Option<&[u8]>, options: &Value, callbacks: Callbacks) -> rusqlite::Result<Database> {
     let mut db = Connection::open_in_memory()?;
     if let Some(bytes) = image {
         if bytes.len() > super::MAX_BINARY || !bytes.starts_with(b"SQLite format 3\0") {
@@ -170,7 +261,9 @@ fn open(image: Option<&[u8]>, options: &Value) -> rusqlite::Result<Database> {
     }
     if image.is_none() {
         // Materialize the first page for serialize() of an empty database.
-        db.execute_batch("PRAGMA user_version=0")?;
+        // A fresh, application-created schema may use deterministic JS functions.
+        // Keep imported schemas untrusted.
+        db.execute_batch("PRAGMA user_version=0; PRAGMA trusted_schema=ON")?;
     }
     if options["readOnly"] == true {
         db.execute_batch("PRAGMA query_only=ON")?;
@@ -180,18 +273,9 @@ fn open(image: Option<&[u8]>, options: &Value) -> rusqlite::Result<Database> {
         .checked_div(page_size)
         .ok_or(InvalidQuery)?;
     db.execute_batch(&format!("PRAGMA max_page_count={pages}"))?;
-    for (limit, n) in [
-        (Limit::SQLITE_LIMIT_ATTACHED, 0),
-        (Limit::SQLITE_LIMIT_LENGTH, MAX_RESULT as i32),
-        (Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQL as i32),
-        (Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 256),
-        (Limit::SQLITE_LIMIT_COLUMN, 128),
-        (Limit::SQLITE_LIMIT_COMPOUND_SELECT, 32),
-        (Limit::SQLITE_LIMIT_EXPR_DEPTH, 64),
-        (Limit::SQLITE_LIMIT_TRIGGER_DEPTH, 16),
-        (Limit::SQLITE_LIMIT_VDBE_OP, 100_000),
-    ] {
-        db.set_limit(limit, n)?;
+    for (name, limit, max) in LIMITS {
+        let requested = options["limits"][name].as_u64().unwrap_or(max as u64);
+        db.set_limit(limit, requested.min(max as u64) as i32)?;
     }
     let deadline = Arc::new(Mutex::new(Instant::now()));
     let clock = deadline.clone();
@@ -201,7 +285,24 @@ fn open(image: Option<&[u8]>, options: &Value) -> rusqlite::Result<Database> {
     )?;
     let applying = Arc::new(AtomicBool::new(false));
     let internal = applying.clone();
+    let authorizing = Arc::new(AtomicBool::new(false));
+    let enabled = authorizing.clone();
+    let budgeting = Arc::new(AtomicBool::new(false));
+    let pages = budgeting.clone();
+    let attempted_attach = Arc::new(AtomicBool::new(false));
+    let attached = attempted_attach.clone();
     db.authorizer(Some(move |ctx: AuthContext<'_>| {
+        if pages.load(Ordering::Relaxed)
+            && matches!(
+                ctx.action,
+                AuthAction::Pragma {
+                    pragma_name: "page_count" | "max_page_count",
+                    ..
+                }
+            )
+        {
+            return Authorization::Allow;
+        }
         if internal.load(Ordering::Relaxed)
             && matches!(
                 ctx.action,
@@ -213,13 +314,25 @@ fn open(image: Option<&[u8]>, options: &Value) -> rusqlite::Result<Database> {
         {
             return Authorization::Allow;
         }
-        authorize(ctx)
+        if matches!(ctx.action, AuthAction::Attach { .. }) {
+            attached.store(true, Ordering::Relaxed);
+            return Authorization::Deny;
+        }
+        match authorize(&ctx) {
+            Authorization::Allow if enabled.load(Ordering::Relaxed) => callbacks.authorize(ctx),
+            other => other,
+        }
     }))?;
     Ok(Database::new(
         Owner {
             db,
             deadline,
             applying,
+            authorizing,
+            budgeting,
+            attempted_attach,
+            page_size,
+            bytes: std::cell::Cell::new(image.map_or(page_size, <[u8]>::len)),
         },
         |_| HashMap::new(),
     ))
@@ -230,6 +343,8 @@ fn parameter(v: &Value) -> rusqlite::Result<SqlValue> {
         Value::Null => SqlValue::Null,
         Value::String(s) => SqlValue::Text(s.clone()),
         Value::Number(n) => SqlValue::Real(n.as_f64().ok_or(rusqlite::Error::InvalidQuery)?),
+        Value::Object(_) if v["real"] == "Infinity" => SqlValue::Real(f64::INFINITY),
+        Value::Object(_) if v["real"] == "-Infinity" => SqlValue::Real(f64::NEG_INFINITY),
         Value::Object(_) if v["int"].is_string() => SqlValue::Integer(
             v["int"]
                 .as_str()
@@ -245,6 +360,19 @@ fn parameter(v: &Value) -> rusqlite::Result<SqlValue> {
     })
 }
 
+fn sql_value(value: ValueRef<'_>) -> Value {
+    match value {
+        ValueRef::Null => Value::Null,
+        ValueRef::Text(s) => json!(String::from_utf8_lossy(s)),
+        ValueRef::Real(n) if n.is_infinite() => {
+            json!({"real": if n.is_sign_negative() {"-Infinity"} else {"Infinity"}})
+        }
+        ValueRef::Real(n) => json!(n),
+        ValueRef::Integer(n) => json!({"int": n.to_string()}),
+        ValueRef::Blob(bytes) => json!({"blob": STANDARD.encode(bytes)}),
+    }
+}
+
 fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
     let sql = args[1]
         .as_str()
@@ -255,7 +383,7 @@ fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
         db.execute_batch(sql)?;
         return Ok(Value::Null);
     }
-    let mut stmt = db.prepare(sql)?;
+    let mut stmt = db.prepare_cached(sql)?;
     if op == "sqlite.columns" {
         let columns: Vec<_> = stmt.columns().zip(stmt.columns_with_metadata()).map(|(col, meta)| {
             json!({"column":meta.origin_name(),"database":meta.database_name(),"name":col.name(),
@@ -292,13 +420,7 @@ fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
     while let Some(row) = rows.next()? {
         let mut values = Vec::new();
         for i in 0..names.len() {
-            let v = match row.get_ref(i)? {
-                ValueRef::Null => Value::Null,
-                ValueRef::Text(s) => json!(String::from_utf8_lossy(s)),
-                ValueRef::Real(n) => json!(n),
-                ValueRef::Integer(n) => json!({"int": n.to_string()}),
-                ValueRef::Blob(bytes) => json!({"blob": STANDARD.encode(bytes)}),
-            };
+            let v = sql_value(row.get_ref(i)?);
             budget = budget
                 .checked_sub(v.to_string().len() + 1)
                 .ok_or(rusqlite::Error::InvalidQuery)?;
@@ -390,9 +512,67 @@ fn handle(value: &Value) -> rusqlite::Result<u32> {
 impl State {
     fn call(&mut self, op: &str, args: &Value, input: &[u8]) -> super::TaskResult {
         let mut output = Output(Vec::new());
-        let value = self
-            .dispatch(op, args, input, &mut output)
-            .map_err(message)?;
+        let id = args[0].as_u64().and_then(|n| u32::try_from(n).ok());
+        let available = self
+            .open
+            .iter()
+            .filter(|(key, _)| Some(**key) != id)
+            .fold(MAX_DATABASE_BYTES, |n, (_, base)| {
+                n.saturating_sub(base.borrow_owner().bytes.get())
+            });
+        if (op == "sqlite.open" && available < 4096)
+            || (op == "sqlite.deserialize" && input.len() > available)
+        {
+            return Err(message(InvalidQuery));
+        }
+        let writes = matches!(
+            op,
+            "sqlite.exec" | "sqlite.run" | "sqlite.all" | "sqlite.get" | "sqlite.apply"
+        );
+        if writes {
+            if let Some(base) = id.and_then(|key| self.open.get(&key)) {
+                let owner = base.borrow_owner();
+                *owner.deadline.lock().map_err(|_| message(InvalidQuery))? =
+                    Instant::now() + Duration::from_millis(200);
+                let pages = available.min(super::MAX_BINARY) / owner.page_size;
+                owner.budgeting.store(true, Ordering::Relaxed);
+                let result = owner
+                    .db
+                    .execute_batch(&format!("PRAGMA max_page_count={pages}"));
+                owner.budgeting.store(false, Ordering::Relaxed);
+                result.map_err(message)?;
+            }
+        }
+        let result = self.dispatch(op, args, input, &mut output);
+        if writes {
+            if let Some(base) = id.and_then(|key| self.open.get(&key)) {
+                let owner = base.borrow_owner();
+                owner.budgeting.store(true, Ordering::Relaxed);
+                let count = owner
+                    .db
+                    .query_row("PRAGMA page_count", [], |row| row.get::<_, usize>(0));
+                owner.budgeting.store(false, Ordering::Relaxed);
+                owner
+                    .bytes
+                    .set(count.map_or(super::MAX_BINARY, |n| n.saturating_mul(owner.page_size)));
+            }
+        }
+        // The host rejects ATTACH before SQLite checks the connection's limit.
+        // Retain SQLite's limit diagnostic when the limit itself is zero.
+        if let Some(base) = id.and_then(|key| self.open.get(&key)) {
+            let owner = base.borrow_owner();
+            if owner.attempted_attach.swap(false, Ordering::Relaxed)
+                && result.is_err()
+                && owner
+                    .db
+                    .limit(Limit::SQLITE_LIMIT_ATTACHED)
+                    .map_err(message)?
+                    == 0
+            {
+                return Err("ERR_SQLITE_ERROR: too many attached databases - max 0".into());
+            }
+        }
+        let value = result.map_err(message)?;
         if matches!(
             op,
             "sqlite.serialize" | "sqlite.changeset" | "sqlite.patchset"
@@ -416,7 +596,8 @@ impl State {
                 return Err(InvalidQuery);
             }
             self.next = self.next.checked_add(1).ok_or(InvalidQuery)?;
-            self.open.insert(self.next, open(None, &args[1])?);
+            self.open
+                .insert(self.next, open(None, &args[1], self.callbacks.clone())?);
             return Ok(json!(self.next));
         }
         let id = handle(&args[0])?;
@@ -430,6 +611,30 @@ impl State {
             Instant::now() + Duration::from_millis(200);
         let db = &owner.db;
         match op {
+            "sqlite.limit" => {
+                let (_, limit, max) = LIMITS
+                    .iter()
+                    .find(|(name, _, _)| args[1] == *name)
+                    .ok_or(InvalidQuery)?;
+                if let Some(n) = args[2].as_u64() {
+                    db.set_limit(*limit, n.min(*max as u64) as i32)?;
+                    db.flush_prepared_statement_cache();
+                }
+                Ok(json!(db.limit(*limit)?))
+            }
+            "sqlite.authorizer" => {
+                db.flush_prepared_statement_cache();
+                owner.authorizing.store(args[1] == true, Ordering::Relaxed);
+                Ok(Value::Null)
+            }
+            "sqlite.register" => {
+                self.callbacks.register(db, args)?;
+                Ok(Value::Null)
+            }
+            "sqlite.prepare" if owner.authorizing.load(Ordering::Relaxed) => {
+                db.flush_prepared_statement_cache();
+                execute(db, op, args)
+            }
             "sqlite.transaction" => Ok(json!(!db.is_autocommit())),
             "sqlite.defensive" => {
                 db.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, args[1] == true)?;
@@ -449,7 +654,15 @@ impl State {
                 if !db.is_autocommit() || !base.with_dependent(|_, sessions| sessions.is_empty()) {
                     return Err(InvalidQuery);
                 }
-                *base = open(Some(input), &args[1])?;
+                let restored = open(Some(input), &args[1], self.callbacks.clone())?;
+                let target = restored.borrow_owner();
+                target
+                    .authorizing
+                    .store(owner.authorizing.load(Ordering::Relaxed), Ordering::Relaxed);
+                for registration in args[2].as_array().ok_or(InvalidQuery)? {
+                    self.callbacks.register(&target.db, registration)?;
+                }
+                *base = restored;
                 Ok(Value::Null)
             }
             "sqlite.session" => {
@@ -482,7 +695,7 @@ impl State {
                 }),
             "sqlite.tables" => tables(input),
             "sqlite.apply" => apply(owner, args, input),
-            _ => execute(db, op, args),
+            _ => CURRENT.set(db, || execute(db, op, args)),
         }
     }
 }
@@ -490,10 +703,58 @@ impl State {
 // Expose SQLite diagnostics at the Node boundary, never host paths or debug state.
 pub(super) fn message(error: rusqlite::Error) -> String {
     match error {
-        rusqlite::Error::SqliteFailure(_, Some(reason)) => format!("ERR_SQLITE_ERROR: {reason}"),
+        rusqlite::Error::SqlInputError { msg: reason, .. }
+        | rusqlite::Error::SqliteFailure(_, Some(reason)) => format!("ERR_SQLITE_ERROR: {reason}"),
         rusqlite::Error::InvalidQuery => {
             "ERR_SQLITE_ERROR: invalid query or database budget exceeded".into()
         }
         _ => "ERR_SQLITE_ERROR: statement failed".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_host_interrupts_nested_sql_callbacks() -> Result<(), String> {
+        let mut host = Databases::default();
+        let id = host
+            .call("sqlite.open".into(), json!([":memory:", {}]), vec![])?
+            .value;
+        host.call(
+            "sqlite.register".into(),
+            json!([id, "f", 0, {}, 1, "scalar"]),
+            vec![],
+        )?;
+        for _ in 0..2 {
+            let result = host.call("sqlite.get".into(), json!([id, "SELECT f()", []]), vec![])?;
+            assert_eq!(result.value["callback"], json!(["scalar", 1, 0, []]));
+        }
+        // Simulate the application being torn down between callback and resume.
+        let start = Instant::now();
+        drop(host);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        Ok(())
+    }
+
+    #[test]
+    fn authorizer_cannot_grant_host_file_access() -> Result<(), String> {
+        let mut host = Databases::default();
+        let id = host
+            .call("sqlite.open".into(), json!([":memory:", {}]), vec![])?
+            .value;
+        host.call("sqlite.authorizer".into(), json!([id, true]), vec![])?;
+        for sql in ["ATTACH ':memory:' AS aux", "PRAGMA temp_store=FILE"] {
+            let result = host.call("sqlite.exec".into(), json!([id, sql]), vec![]);
+            assert!(matches!(result,Err(reason) if reason.contains("not authorized")));
+        }
+        let result = host.call("sqlite.exec".into(), json!([id, "SELECT 1"]), vec![])?;
+        assert_eq!(result.value["callback"][0], "authorize");
+        assert!(host
+            .call("sqlite.exec".into(), json!([id, "SELECT 2"]), vec![])
+            .is_err());
+        host.call("sqlite.resume".into(), json!([true, 0]), vec![])?;
+        Ok(())
     }
 }

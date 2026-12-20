@@ -7,7 +7,9 @@ function must(fn,count,atLeast=false){
  if(typeof fn==='number'){count=fn;fn=undefined}
  fn=fn||(()=>{});count=count===undefined?1:count;
  const c={expected:count,actual:0,atLeast};counters.push(c);
- return function(...args){c.actual++;return fn.apply(this,args)};
+ const wrapped=function(...args){c.actual++;return fn.apply(this,args)};
+ Object.defineProperty(wrapped,'length',{value:fn.length,configurable:true});
+ return wrapped;
 }
 const platform=process.env.BENCH_TEST_PLATFORM||'linux';
 const immutable=new WeakMap();

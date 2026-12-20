@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Independent from the frozen 142-file baseline. Use the upstream files intact.
 import {execFileSync, spawnSync} from "node:child_process";
-import {openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, statSync, rmSync} from "node:fs";
+import {writeFileSync, existsSync, openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, statSync, rmSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {tmpdir} from "node:os";
 import {build, type Plugin} from "esbuild";
@@ -16,7 +16,8 @@ const sha = execFileSync("git",["-C",checkout,"rev-parse","HEAD"],{encoding:"utf
 if (sha !== manifest.node_source_commit || process.versions.node !== "24.24.0") throw Error("Reference version mismatch");
 const cases = selection.length ? selection : [
   "sqlite-transactions", "sqlite-statement-sync-columns", "sqlite-typed-array-and-data-view",
-  "sqlite-named-parameters", "sqlite-data-types",
+  "sqlite-named-parameters", "sqlite-data-types", "sqlite-limits", "sqlite-config",
+  "sqlite-custom-functions", "sqlite-aggregate-function", "sqlite-authz", "sqlite-udf-close",
   "assert-calltracker-calls", "assert-calltracker-report", "assert-calltracker-verify", "assert-class-destructuring",
   "whatwg-webstreams-compression", "webstreams-compression-bad-chunks",
   "webstreams-compression-buffer-source", "webstreams-decompression-reject-trailing",
@@ -85,8 +86,8 @@ const cases = selection.length ? selection : [
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
-    b.onResolve({filter:/^\.\.\/(?:common|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
-      ({path:arg.path,namespace:"extra-helper"}));
+    b.onResolve({filter:/^\.\.\/(?:common|common\/index\.mjs|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
+      ({path:arg.path==="../common/index.mjs"?"../common":arg.path,namespace:"extra-helper"}));
     b.onLoad({filter:/.*/, namespace:"extra-helper"}, args=>({
       resolveDir:here,loader:"js",
       contents:args.path.endsWith("/tmpdir") ?
@@ -102,8 +103,10 @@ let failures = 0;
 try {
   for (const test of cases) {
     if (!/^[a-z0-9_-]+$/i.test(test)) throw Error("Invalid case");
-    const name = 'test-'+test+'.js';
-    const source = resolve(checkout,"test",test.startsWith("wasi-") ? "wasi" : "parallel",name);
+    const folder = resolve(checkout,"test",test.startsWith("wasi-") ? "wasi" : "parallel");
+    const esm = !existsSync(join(folder,"test-"+test+".js"));
+    const name = "test-"+test+(esm ? ".mjs" : ".js");
+    const source = join(folder,name);
     const text = readFileSync(source,"utf8");
     const flags = text.match(/^\/\/ Flags: (.+)/m)?.[1]?.trim().split(/\s+/) ?? [];
     // These two reference flags do not enable any engine API in the bundle.
@@ -126,11 +129,12 @@ try {
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
     const outfile = join(dir,name);
+    const entry = (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
     const contents = `const h=require("./official-common.cjs");
       try {
         h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))});
         ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/official-fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
-        require(${JSON.stringify(source)});
+        ${entry}
         h.bodyDone();
       } catch(e) {h.fail(e)}`;
     const data=join(dir,test);
@@ -144,8 +148,16 @@ try {
           globalThis.__cavettoThreadTake=()=>{const result=take();if(JSON.parse(result).done)h.finish(0,true);return result};`});
       banner={js:"// cavetto-workers "+JSON.stringify({[filename]:child}).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
     }
-    await build({...config.base,stdin:{resolveDir:here,contents},outfile,define,...(banner?{banner}:{}),
-      plugins:[harness,config.app]});
+    const bundle = {...config.base,stdin:{resolveDir:here,contents},outfile,define,...(banner?{banner}:{}),
+      plugins:[harness,config.app]};
+    if (esm) {
+      // Resolve ESM and top-level await together, then run the self-contained
+      // entry in an async scope on the classic-script host.
+      const {outputFiles} = await build({...bundle, format:"esm",write:false});
+      const [file] = outputFiles;
+      if (!file || outputFiles.length !== 1) throw Error("Expected a single bundled entry");
+      writeFileSync(outfile, "(async () => {\n"+file.text+"\n})();");
+    } else await build(bundle);
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,BENCH_DENY:"1",BENCH_APP_FILES:"1",
         BENCH_NODE_ENTRY_ARGV:test==="fastutf8stream-flush-mocks"?JSON.stringify([filename,"child-stdout"]):undefined,

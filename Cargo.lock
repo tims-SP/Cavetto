@@ -1626,6 +1626,7 @@ dependencies = [
  "rustix",
  "rustls",
  "rustls-pemfile",
+ "scoped-tls",
  "scrypt",
  "sec1 0.7.3",
  "self_cell",

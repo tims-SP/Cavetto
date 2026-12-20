@@ -668,6 +668,7 @@ dependencies = [
  "rustix",
  "rustls",
  "rustls-pemfile",
+ "scoped-tls",
  "scrypt",
  "sec1 0.7.3",
  "self_cell",
@@ -3799,6 +3800,12 @@ name = "schannel"
 version = "0.1.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
+
+[[package]]
+name = "scoped-tls"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
 
 [[package]]
 name = "scopeguard"
