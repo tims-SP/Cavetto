@@ -14,7 +14,16 @@ function int32(value:number,name:string){
   throw Object.assign(new RangeError('The value of "'+name+'" is out of range. It must be '+range+'. Received '+value),{code:"ERR_OUT_OF_RANGE"});
 }
 function invalid(name:string,value:unknown):never{
-  throw Object.assign(new TypeError('The "'+name+'" argument must be one of type number or string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView. Received '+received(value)),{code:"ERR_INVALID_ARG_TYPE"});
+  const types=name==="key"?"of type string":"one of type number or string";
+  throw Object.assign(new TypeError('The "'+name+'" argument must be '+types+' or an instance of ArrayBuffer, Buffer, TypedArray, or DataView. Received '+received(value)),{code:"ERR_INVALID_ARG_TYPE"});
+}
+// Preserve Node's public error fields independently of the Rust provider.
+function parameterError(code:string):never{
+  const library="Diffie-Hellman routines";
+  const bad=code==="ERR_OSSL_DH_BAD_GENERATOR";
+  const reason=bad?"bad generator":"modulus too small";
+  const id=bad?"02800065":"0280007E";
+  throw Object.assign(new Error("error:"+id+":"+library+"::"+reason),{library,reason,code});
 }
 function encoding(input:unknown){
   return typeof input==="string"&&input!=="buffer"?input:undefined;
@@ -25,7 +34,13 @@ export function dhProvider({sync,bytes,keyClean}:Provider){
   function invoke(op:string,args:unknown,a?:Uint8Array,b?:Uint8Array){
     try{return sync(op,args,a,b)}
     catch(e){
-      if(e instanceof Error)e.message=e.message.replace(/^ERR_[A-Z0-9_]+: /,"");
+      if(e instanceof Error){
+        const code=(e as NodeJS.ErrnoException).code;
+        e.message=e.message.replace(/^ERR_[A-Z0-9_]+: /,"");
+        if(code==="ERR_CRYPTO_INVALID_KEYLEN")throw Object.assign(new RangeError(e.message),{code});
+        if(code==="ERR_OSSL_DH_BAD_GENERATOR"||code==="ERR_OSSL_DH_MODULUS_TOO_SMALL")parameterError(code);
+        if(code==="ERR_OSSL_DH_MODULUS_TOO_LARGE")throw Object.assign(new TypeError("Invalid DH parameters"),{code:"ERR_INVALID_ARG_VALUE"});
+      }
       throw e;
     }
   }
@@ -62,7 +77,7 @@ export function dhProvider({sync,bytes,keyClean}:Provider){
       let g:Uint8Array;
       if(typeof generator==="number"){
         const n=int32(generator,"generator");
-        if(n<2)throw Object.assign(new Error("bad generator"),{code:"ERR_OSSL_DH_BAD_GENERATOR"});
+        if(n<2)parameterError("ERR_OSSL_DH_BAD_GENERATOR");
         g=Uint8Array.of(n>>>24,n>>>16,n>>>8,n);
       }else g=input("generator",generator,genEncoding);
       init(this,size,prime,g);
@@ -77,7 +92,7 @@ export function dhProvider({sync,bytes,keyClean}:Provider){
   const methods={
     generateKeys:function dhGenerateKeys(this:object,enc?:string){return output(this,"dh.generate",enc)},
     computeSecret:function dhComputeSecret(this:object,key:unknown,inEnc?:string,outEnc?:string){
-      return output(this,"dh.compute",outEnc,bytes(key,encoding(inEnc)));
+      return output(this,"dh.compute",outEnc,input("key",key,inEnc));
     },
     getPrime:function dhGetPrime(this:object,enc?:string){return output(this,"dh.prime",enc)},
     getGenerator:function dhGetGenerator(this:object,enc?:string){return output(this,"dh.generator",enc)},
@@ -90,11 +105,11 @@ export function dhProvider({sync,bytes,keyClean}:Provider){
   }
   Object.assign(DiffieHellman.prototype,{
     setPublicKey(this:object,key:unknown,enc?:string){
-      invoke("dh.setPublic",[handles.get(this)],bytes(key,encoding(enc)));
+      invoke("dh.setPublic",[handles.get(this)],input("key",key,enc));
       return this;
     },
     setPrivateKey(this:object,key:unknown,enc?:string){
-      invoke("dh.setPrivate",[handles.get(this)],bytes(key,encoding(enc)));
+      invoke("dh.setPrivate",[handles.get(this)],input("key",key,enc));
       return this;
     },
   });

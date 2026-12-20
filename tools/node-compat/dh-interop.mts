@@ -17,6 +17,12 @@ const script=String.raw`{
   const payload=`+JSON.stringify(inputs)+String.raw`.map(([name,hex])=>{
     const group=c.DiffieHellmanGroup(name.toUpperCase());
     const prime=group.getPrime();
+    for(const key of [Buffer.of(1),prime]){
+      let rejected=false;
+      try{group.computeSecret(key)}
+      catch(e){rejected=e instanceof RangeError&&e.code==="ERR_CRYPTO_INVALID_KEYLEN"}
+      if(!rejected)throw Error("DH peer key validation");
+    }
     const bytes=Buffer.concat([Buffer.of(0),prime,Buffer.of(0)]);
     const view=new DataView(bytes.buffer,bytes.byteOffset+1,prime.length);
     const local=c.createDiffieHellman(view,"02","hex");
