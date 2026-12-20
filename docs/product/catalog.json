@@ -17929,7 +17929,8 @@
           "同一示例 rev-aa60eb936019 在 Linux 和 Web Preview 分别完成 58 次动作、69 个控件标识及各 12 张截图。Web 使用优化的 Rune WASM，保留两次切换面板的绘制超时。调试工具未作同提交重建。见 docs/evidence/rune-linux-2026-12-20/scope.json。",
           "088a2794 · Linux Rune Dev Host 与 Chromium Web Preview 运行同一 UI Kit 调试包，均覆盖 69 个控件、58 次输入、10 个浮层和 12 张截图，分别滚动 10 次、4 次。双端在线与离线复核通过。见 docs/evidence/rune-linux-2026-12-20/select/dual-host.json。",
           "d382c7c5 · docs/evidence/rune-linux-2026-12-20/uikit-v4/summary.json。Linux X11、Chromium Web Preview 同一 UI Kit 调试包。完整套件各 62 次输入、71 个控件、18 幅画面，含两种下拉选择。输入日志和报告摘要一致。两端分别有 6、0 次操作在输入返回时尚未绘制，均已核实 Rune 下一帧与目标修订一致。复用既有宿主二进制，非正式包。Cavetto-Rune-P0-round7.zip SHA-256 727742872e53cd6224ed109e7c4de7afd4be51d02fe67f8d32ba8120aaead1fd。",
-          "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/summary.json。同一 SDK 在两个临时项目分别运行 Linux X11 和 Chromium Web Preview 笔记，发布包摘要均为 ded780e3 开头。使用已有调试宿主。Cavetto-Rune-P0-round8.zip SHA-256 840f30a7b5aa6f7ac9bc66554ba6376eac932bd826a18cd5118212e82673fff9。"
+          "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/summary.json。同一 SDK 在两个临时项目分别运行 Linux X11 和 Chromium Web Preview 笔记，发布包摘要均为 ded780e3 开头。使用已有调试宿主。Cavetto-Rune-P0-round8.zip SHA-256 840f30a7b5aa6f7ac9bc66554ba6376eac932bd826a18cd5118212e82673fff9。",
+          "cd8f512d · docs/evidence/rune-linux-2026-12-20/webkit-presentation/summary.json。同一调试应用 4b4755b2 在 Linux X11 和 Chromium Web Preview 运行，分别实测 62 次输入、71 个控件并重载，离线检查通过。原生复用同一宿主二进制，预览页变更不进入原生执行路径。Cavetto-Rune-P0-round9.zip SHA-256 c01dbf8c94414a071ab694ea0549f0616e3ad4a2290de23bb9595e08078121d2。"
         ],
         "limits": "Linux 虚拟显示，未验证物理设备或其他五端正式宿主。",
         "next": "在同一提交验证原生与 Web Preview 的首帧、指示器归零、弹窗关闭与重开、重挂载和签名安装。按 #172 补物理 GPU、多 DPI、长期输入及其他平台。",
@@ -17996,7 +17997,10 @@
           "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/summary.json。启动模块图加载失败时原页面一直提示加载中。改用预览页加载并捕获错误，保留原控制器锁与开发包清单。Chromium、Firefox、WebKit GTK 分别依次阻断三个 JS 模块、两份 WASM 与 Worker，恢复后保留错误历史，184 个节点、1 个应用 Worker，实际滚动与点击后场景值从 65 到 70。重试前即使画出背景，也未标记应用可操作。",
           "8a5c5514 · 独立复核 Chromium 与 Firefox 页面截图均显示 65 → 70。WebKit GTK 显示验收失败。Rune 帧为 70，Playwright 与 X11 窗口在读回前后仍为 65，继续排查 CPU 上传路径。",
           "8a5c5514 · Chromium 新配置与刷新按旧、新、新、旧顺序实测，8 次均完成前 5 次输入。新版两次冷启动可交互分别为 15.33 秒和 16.39 秒，刷新为 7.27 秒和 7.42 秒。并发构建下的本地 CPU 数据，不能推断时延改善。原 1200 毫秒交互绘制门槛不变。",
-          "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/cache-experiment.json。试验仅为两份引擎 WASM 增加按内容校验的私有缓存。Chromium 临时配置刷新仍传输 70.8 MB，持久配置刷新两项均返回 304，Resource Timing 合计 600 字节。持久配置刷新到可交互候选为 7.93 秒，基线为 5.32 秒，各一次且有并发构建。未证明本地启动提速，撤回该试验，保留 no-store。"
+          "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/cache-experiment.json。试验仅为两份引擎 WASM 增加按内容校验的私有缓存。Chromium 临时配置刷新仍传输 70.8 MB，持久配置刷新两项均返回 304，Resource Timing 合计 600 字节。持久配置刷新到可交互候选为 7.93 秒，基线为 5.32 秒，各一次且有并发构建。未证明本地启动提速，撤回该试验，保留 no-store。",
+          "cd8f512d · docs/evidence/rune-linux-2026-12-20/webkit-presentation/summary.json。Linux WebKit GTK 的 WebGL2 上传曾让窗口停在前一帧。控制实验保留旧版与显式开启时的失败。预览页默认使用 Rune 的 Canvas 2D 上传后，在 6 项启动故障恢复后完成滚动与点击。读回前后，GTK 的 X11 窗口与 Rune 帧均显示 65 → 70。",
+          "cd8f512d · WPE WebKit 的 HUD 帧数在按下和抬起间从第 10 帧更新至第 11 帧，点击没有触发。摘要让按钮直接接收指针后，15 次鼠标操作与 5 次 Escape 关闭均符合预期。Chromium、Firefox 和 WebKit 分别通过合成效果、HUD、滚轮和滑块验证，先取页面截图，再逐像素对照 Rune 轨道与数字。软件渲染、虚拟显示和本地开发包结果，物理 GPU 与正式 Web 待验。",
+          "cd8f512d · 独立复核确认 Linux 的 26 次待绘制回执均有后续绘制证据。另在 browser/v2-webkit/hud.png 发现目标选项白底浅字，对比约 1.05∶1。该轮 HUD 检查仅覆盖开关与提示，选项可读性验收失败。"
         ],
         "limits": "未建立空载性能结论。",
         "next": "保留 1200 毫秒门槛，复测空载和高负载时的冷启动、进入集合面板首帧，区分分发、提交、布局和绘制成本。补物理 GPU 与空目录独立工具包验收。",
@@ -18788,7 +18792,8 @@
           "#175 的 29845b2c 在旧 GPUI 运行时门禁 50597917534 等待 compositor-rotated-label 超时。后续 28610dfc、2b365784 各有两项工作流取消。aee996e7 补充事件和网络地址兼容性，仍与 #174 和本地 7e1a258e 各有 25 个文件冲突，未合入 Rune。",
           "#175 · 0fb899fe 的 3 项工作流通过。1734c28a 新增 HTTP 连接池、中间响应及尾部字段，仍与 #174 和本轮 Rune 工作分支各有 25 个文件冲突。未合入。",
           "#175 · 1734c28a 两项工作流取消。后续 e0f173e9、967f72cb 各 3 项工作流通过，新增 HTTP 连接复用、异步上下文、响应头与写入错误处理。967f72cb 与 #174 和 d382c7c5 各有 25 个文件冲突，未合入。",
-          "#175 · 27994b41、1db91d69、69b852d5 各 3 个工作流通过。新增 process.report 和 HTTP/2，后者改用 h2。69b852d5 与 #174、8a5c5514 各有 25 个冲突文件，未合入。"
+          "#175 · 27994b41、1db91d69、69b852d5 各 3 个工作流通过。新增 process.report 和 HTTP/2，后者改用 h2。69b852d5 与 #174、8a5c5514 各有 25 个冲突文件，未合入。",
+          "#175 · ed34aa77 和 c5650164 增补 HTTP/2 双工流与文件响应、修正空分块响应。c5650164 的 3 个工作流通过。与 #174、cd8f512d 分别有 25 个冲突文件，未合入。"
         ],
         "limits": "版本清单和产物一致不能证明每个内置模块实现。",
         "next": "对照 #59、#175 与 Rune 的 API 台账、官方样本和锁文件，先复核权限、生命周期及宿主接入。按同一提交分别验证原生与 Web，保留待核的行为差异。",
