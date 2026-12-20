@@ -1261,7 +1261,7 @@
         "registerHooks 同步链及注销、内建模块重定向、虚拟 JSON、Module.load 的 JSON 分支、缓存失效及加载失败后的恢复",
         "JSON 包入口与回退、搜索目录、清单错误、钩子顺序和缓存复用",
         "syncBuiltinESMExports 刷新预打包的内置模块命名绑定、命名空间、删除及新增属性",
-        "三个真实 Node 控制项 enableCompileCache/flushCompileCache/getCompileCacheDir"
+        "enableCompileCache、flushCompileCache、getCompileCacheDir 的启用和禁用、重复调用、路径冲突、冷启动、热启动及失效"
       ],
       "note": ""
     },
@@ -1663,8 +1663,7 @@
         "tools/node-compat/module.ts",
         "tools/node-compat/linux-constants.json",
         "tools/node-compat/generate-constants.cjs",
-        "tools/node-compat/process-signals.ts",
-        "tools/node-compat/really-exit-interop.mts"
+        "tools/node-compat/process-signals.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",

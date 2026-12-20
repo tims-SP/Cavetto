@@ -128,17 +128,17 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 ### Linux 公开接口盘点
 
-以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 27 个。
+以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 23 个。
 
 这份差异表保留混合模块的引擎相关名称。已找到的导出中，14 个待核对原型成员有的定义在实例上。另将尚无构造函数的原型成员记入 `blockedPrototypeMembers`，在顶层导出出现后再直接扫描。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
 
-[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 46 个名称，12 项按引擎范围排除，余下 29 项包括 19 个顶层名称和 10 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
+[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 50 个名称，12 项按引擎范围排除，余下 25 项包括 15 个顶层名称和 10 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
 
 使用 `check-worklist.py runtime-gaps.json --remaining remaining.csv` 导出含依赖项的清单。两个 DH 构造函数现在可以直接扫描。`DiffieHellman` 的 8 个原型成员和 `DiffieHellmanGroup` 的 6 个原型成员均已找到。当前没有等待顶层导出的原型路径。P1 名称已齐，密钥封装仍有算法及 WebCrypto 行为待补。
 
 - [内置模块 ESM 同步对照](../../tools/node-compat/esm-interop.mts) 在 Linux 比较预打包的命名绑定、默认导出、命名空间和两种模块名。`module.syncBuiltinESMExports()` 刷新已绑定名称，删除的值变为 undefined，新增属性不扩展命名空间。Web 在浏览器中另测刷新与还原。
 - [JSON 包解析对照](../../tools/node-compat/module-resolution-interop.mts) 验证应用目录下的包入口、嵌套路径、目录索引、失效入口回退、清单错误和缓存身份。`createRequire` 的 `resolve(id, {paths})` 支持按给定目录解析相对请求，裸包名向上搜索 `node_modules`。未接入包导出条件和任意脚本加载。
-- [编译缓存互通对照](../../tools/node-compat/compile-cache-interop.mts) 仅覆盖原生 Node：在应用沙箱内的用户虚拟目录中，由受保护的宿主 StencilCache 按产物和虚拟目录划分作用域，不向应用暴露或接受访客字节码，默认启动与权限保持不变。
+- [编译缓存互通对照](../../tools/node-compat/compile-cache-interop.mts) 在 Linux 对照首次启用、重复启用、禁用、路径冲突和刷新。在授予应用文件权限后，宿主按产物和虚拟目录隔离入口缓存。冷启动、两次热启动、换目录、改源码和再次启动依次命中 0、1、1、0、0、1 次。应用不能读取或提供字节码。默认启动与权限保持不变。
 - [同步加载钩子对照](../../tools/node-compat/module-hooks-interop.mts) 核对 `module.registerHooks` 的后注册先执行、上下文传递、短路、重复注销与错误传播。`createRequire` 可处理内建重定向和虚拟 JSON，支持共享缓存、显式删除、解析失败清理及重试。直接调用 `Module.prototype.load` 加载 JSON 时不自动写入缓存。已有静态导入、任意 CommonJS 与 ESM 源码及异步加载钩子尚未接入。WASI 仅验证内建模块透传和虚拟 JSON。
 - `util.getCallSites` 与 `sys.getCallSites` 共用一个函数。[原生调用栈](../../crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs) 读取当前线程的 SpiderMonkey SavedFrame，不解析错误堆栈字符串。[双端对照](../../tools/node-compat/call-sites-interop.mts) 核对 1 至 200 帧的边界、16 组参数错误、空原型、脚本标识及入口源码映射。Worker 和 WASI 另验帧字段。入口以外的动态脚本和 Node 命令行 TypeScript 转换未覆盖。
 - `util.markPromiseAsHandled` 与 `sys.markPromiseAsHandled` 共用一个函数。SpiderMonkey 在所属线程核验原生 Promise，再用 `SetAnyPromiseIsHandled` 通知已有拒绝跟踪器。该路径不读取用户的 `then` 或构造函数，也不创建派生 Promise。[主线程和 Worker 对照](../../tools/node-compat/worker-services-fixture.cjs) 验证别名、已拒绝、待决、重复标记及非 Promise 参数。WASI 另验已拒绝的 Promise。
@@ -149,7 +149,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - 单独运行 `test-net-boundsocket.js`。当前云主机允许普通用户绑定端口 1，原版 Node 不能触发该文件预期的 EACCES。在使用默认低端口权限的独立 Linux 网络命名空间中，原版 Node 和应用都以普通用户身份通过原文件。见[复跑命令](../../tools/node-compat/README.md)。
 - 新增的 [510 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖 Worker 线程 CPU 统计、TLS 发送分片、48 个 HTTP/2 兼容层文件和 20 个握手、背压与文件响应用例、13 个 HTTP/2 首部及尾字段用例、9 个字段与状态校验、会话销毁和优先级弃用用例、诊断报告配置、HTTP 与 HTTPS Agent、HTTP 请求和响应、断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、目录句柄、文件状态、文件读写流、模块搜索路径、Source Map 配置、地址规则、异步资源、TCP 重连与计数、流量类别、连接重置及监听器与套接字引用、UDP 同步接口、引用计数、套接字选项和组播成员、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、TLS 主机名检查、ALPN、会话超时与选项校验、Worker 线程名、共享环境、子进程环境继承、跨线程移交预绑定套接字、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。仅测试适配器把 _http_agent、_http_common 和 internal/http 映射到运行时使用的 Agent、校验标志及 kOutHeaders，不注册为公开内置模块。
 - [子进程信号对照](../../tools/node-compat/process-kill-interop.mts) 使用隔离的入口子进程核对 `process.kill` 的默认信号、数字信号、存活查询、错误以及退出与关闭顺序。原生端只按当前应用发起的活动启动编号转发 SIGTERM、SIGKILL、SIGINT 和 SIGHUP。信号 0 查询该编号是否仍登记，完成事件先清理登记再通知应用。未开放宿主 PID 或进程组。
-- [reallyExit 对照](../../tools/node-compat/really-exit-interop.mts) 在 Node 24 与原生应用上比较静态启动脚本的 `process.reallyExit` 退出码与 `process.exit` 基线，覆盖整数、数字字符串、小数、负数和零；核对 `exit`、`beforeExit`、Promise 任务及调用后的代码未执行，并确认零退出场景的 PASS 结果在终止前已写入。
+- [reallyExit 对照](../../tools/node-compat/really-exit-interop.mts) 在 Node 24 与原生应用上比较静态启动脚本的 `process.reallyExit` 退出码与 `process.exit` 基线，覆盖省略参数、整数、字符串转换、小数、负数、零、回绕和监听器改写退出码；核对 `exit`、`beforeExit`、Promise 任务及调用后的代码未执行，并确认零退出场景的 PASS 结果在终止前已写入。
 - [进程对照](../../tools/node-compat/process-interop.mts) 核对 `process.allowedNodeEnvironmentFlags` 的 287 个不同名称、包含重复别名的 291 次枚举和 1732 个输入。该集合描述 Node 24 的参数，实际宿主仍只识别已接入的选项。`config` 以冻结对象提供宿主信息，`mainModule` 描述预打包入口，`moduleLoadList` 记录预加载的公开模块。原版与应用的 `test-process-config.js` 均因缺少 config.gypi 跳过，单独检查了只读属性和目标架构。
 - `process.finalization` 使用按实例隔离的弱引用，支持单次注销、按对象注销和退出回调。独立脚本在宿主确认空闲后触发 beforeExit，监听器可以继续安排工作。常驻应用空闲时保持运行。新增 5 个官方用例，另在两端运行 4 个未修改的退出脚本及 Worker 隔离检查。依赖强制垃圾回收的脚本尚未验证。
 - [提供方对照](../../tools/node-compat/crypto-provider-interop.mts) 核验非 FIPS 模式、参数类型、属性描述符和 DEP0093。Rust 构建不提供 FIPS 模式或 OpenSSL 自定义引擎。启用请求返回 ERR_CRYPTO_FIPS_UNAVAILABLE，Worker 设置模式返回 ERR_WORKER_UNSUPPORTED_OPERATION，加载外部引擎返回 ERR_CRYPTO_CUSTOM_ENGINE_NOT_SUPPORTED。与启用了相应提供方的 Node 构建存在能力差异。

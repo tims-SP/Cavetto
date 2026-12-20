@@ -30,9 +30,9 @@ P2,module,顶层,syncBuiltinESMExports,加载器,已补齐名称,内置模块修
 P2,module,顶层,register,加载器,尚缺名称,核对父 URL、初始化数据、异步钩子顺序及初始化错误
 P2,module,顶层,registerHooks,加载器,已补齐名称,核对同步 resolve 与 load 链的注册顺序、短路、传递及注销
 P2,module,顶层,stripTypeScriptTypes,加载器,尚缺名称,对照类型擦除、转换、注释、换行、源映射与不支持语法的错误位置
-P2,module,顶层,enableCompileCache,宿主与引擎边界,尚缺名称,核对首次、重复、禁用及目录不可写时的状态和目录，不要求 V8 格式
-P2,module,顶层,flushCompileCache,宿主与引擎边界,尚缺名称,核对未启用与重复刷盘，重启后在真实 SpiderMonkey 缓存中验证命中
-P2,module,顶层,getCompileCacheDir,宿主与引擎边界,尚缺名称,核对未启用时的返回值及启用后与缓存目录的一致性
+P2,module,顶层,enableCompileCache,宿主与引擎边界,已补齐名称,核对首次、重复、禁用及目录不可写时的状态和目录，不要求 V8 格式
+P2,module,顶层,flushCompileCache,宿主与引擎边界,已补齐名称,核对未启用与重复刷盘，重启后在真实 SpiderMonkey 缓存中验证命中
+P2,module,顶层,getCompileCacheDir,宿主与引擎边界,已补齐名称,核对未启用时的返回值及启用后与缓存目录的一致性
 P3,worker_threads,原型,Worker.stdin,流与生命周期,已补齐名称,核对 stdin 选项、写入背压、结束和 Worker 退出后的流状态
 P3,worker_threads,原型,Worker.stdout,流与生命周期,已补齐名称,核对默认转发、独立捕获、跨块 UTF-8、背压和退出前排空
 P3,worker_threads,原型,Worker.stderr,流与生命周期,已补齐名称,核对诊断输出与 stdout 分离、默认转发、重定向及结束顺序
@@ -47,7 +47,7 @@ P3,cluster,顶层,fork,宿主进程,尚缺名称,在隔离进程核对环境覆�
 P3,process,顶层,abort,宿主进程,尚缺名称,仅在隔离子进程验证终止状态、信号以及退出事件差异
 P3,process,顶层,execve,宿主进程,尚缺名称,隔离进程核对参数校验、环境传递、入口替换与目标不存在错误
 P3,process,顶层,kill,宿主进程,已补齐名称,仅使用自建子进程核对默认 SIGTERM、信号 0、无效信号与不存在的 PID
-P3,process,顶层,reallyExit,宿主进程,尚缺名称,隔离进程核对退出码、退出事件及与 exit 的区别
+P3,process,顶层,reallyExit,宿主进程,已补齐名称,隔离进程核对退出码、退出事件及与 exit 的区别
 P3,process,顶层,initgroups,宿主身份,尚缺名称,隔离进程核对用户名与数字标识、附加组变化及权限错误
 P3,process,顶层,setegid,宿主身份,尚缺名称,隔离进程核对有效组变更、真实组保持、非法组与权限错误
 P3,process,顶层,seteuid,宿主身份,尚缺名称,隔离进程核对有效用户变更、真实用户保持、非法用户与权限错误
