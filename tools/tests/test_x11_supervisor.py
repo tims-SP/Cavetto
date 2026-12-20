@@ -14,16 +14,23 @@ import os, signal, time, sys
 from pathlib import Path
 signal.alarm(18)
 folder = Path(sys.argv[1])
+
+def ready(name):
+    # Observers may terminate us as soon as they see the marker.
+    pending = folder / (name + '.tmp')
+    pending.write_text(str(os.getpid()))
+    pending.replace(folder / name)
+
 if not os.fork():
     os.setsid()
     signal.alarm(18)
     if sys.argv[2] == 'ignore':
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    (folder / 'worker').write_text(str(os.getpid()))
+    ready('worker')
     signal.pause()
 while not (folder / 'worker').exists():
     time.sleep(0.01)
-(folder / 'leader').write_text(str(os.getpid()))
+ready('leader')
 if sys.argv[2] == 'error':
     sys.exit(17)
 signal.pause()
