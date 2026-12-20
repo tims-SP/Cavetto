@@ -24,6 +24,16 @@ pub fn matches_visible_click(
     let Some(event) = events.first() else {
         return false;
     };
+    event.scene_revision == scene.revision()
+        && host
+            .painted_input_scene(generation, true)
+            .is_ok_and(|s| s.same_snapshot(scene))
+        && hits_painted_target(host, event)
+}
+
+/// Require a real frame and a finite, visible hit area even for keyboard input.
+/// Callers must also check the appropriate generation and scene snapshot.
+pub(crate) fn hits_painted_target(host: &SharedHostState, event: &HostEvent) -> bool {
     let Some(frame) = event
         .frame_id
         .as_deref()
@@ -34,12 +44,8 @@ pub fn matches_visible_click(
     };
     if event.event_type != "click"
         || event.phase != EventPhase::Target
-        || event.scene_revision != scene.revision()
         || frame == 0
         || frame > host.frame_seq
-        || !host
-            .painted_input_scene(generation, true)
-            .is_ok_and(|s| s.same_snapshot(scene))
     {
         return false;
     }
@@ -48,9 +54,16 @@ pub fn matches_visible_click(
     };
     if bounds.width <= 0.
         || bounds.height <= 0.
-        || ![bounds.x, bounds.y, bounds.width, bounds.height]
-            .into_iter()
-            .all(f32::is_finite)
+        || ![
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+            bounds.x + bounds.width,
+            bounds.y + bounds.height,
+        ]
+        .into_iter()
+        .all(f32::is_finite)
     {
         return false;
     }

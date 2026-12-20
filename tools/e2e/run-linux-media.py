@@ -27,7 +27,10 @@ from project_sdk import require, sha256, until
 
 
 WIDTH, HEIGHT = 160, 90
-MARKERS = ("ff0000", "0000ff", "00ff00", "ffff00", "ff00ff", "00ffff")
+# Leave a full minute for the restart and pause checks, even after
+# a high-load 48 s pause and a ten-second seek. Keep the old pause limits.
+MARKERS = ("ff0000", "0000ff", "00ff00", "ffff00", "ff00ff", "00ffff",
+           "ff8000", "0080ff", "80ff00", "8000ff", "ff0080", "00ff80")
 
 
 def cue(segment):
@@ -35,8 +38,13 @@ def cue(segment):
 
 
 def track():
+    def timestamp(seconds):
+        minutes, second = divmod(seconds, 60)
+        return f"00:{minutes:02d}:{second:02d},000"
+
     return "\n\n".join(
-        f"{i + 1}\n00:00:{10 * i:02d},000 --> 00:00:{10 * i + 9:02d},999\n{cue(i)}" for i in range(len(MARKERS))
+        f"{i + 1}\n{timestamp(i * 10)} --> {timestamp((i + 1) * 10)}\n{cue(i)}"
+        for i in range(len(MARKERS))
     ) + "\n"
 
 
@@ -56,7 +64,7 @@ def seed(home):
     marker = ",".join(f"drawbox=x=0:y=0:w=40:h=24:color=0x{color}:t=fill:enable='gte(t,{i * 10})'"
                       for i, color in enumerate(MARKERS))
     subprocess.run(["ffmpeg", "-loglevel", "error", "-nostdin", "-filter_threads", "1", "-f", "lavfi", "-i",
-                    f"testsrc2=s={WIDTH}x{HEIGHT}:r=15", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "60",
+                    f"testsrc2=s={WIDTH}x{HEIGHT}:r=15", "-f", "lavfi", "-i", "sine=frequency=440", "-t", str(len(MARKERS) * 10),
                     "-vf", marker, "-threads", "1", "-c:v", "mpeg4", "-c:a", "aac", home / "a.mp4"], check=True, timeout=90)
     shutil.copyfile(home / "a.mp4", home / "b.mp4")
     return {p.name: sha256(p) for p in home.iterdir() if p.is_file()}
@@ -177,8 +185,15 @@ class NativeMedia(FoundationWindow):
         self.window.active()
         require(int(self.window.command("getwindowpid", self.window.wid)) == self.pid,
                 "Capture must belong to the Foundation window")
-        x, y, w, h = self.bounds(self.node("video-output")[0])
-        require(w > 0 and h == 172 and 0 <= x <= self.client[0] - w and 0 <= y <= self.client[1] - h,
+        slot, _ = self.node("video-output")
+        x, y, w, h = self.bounds(slot)
+        factor = slot["bounds"]["scaleFactor"]
+        # Width and height are rounded separately when converting the
+        # logical 16:9 slot to X11 pixels. Only one pixel may be lost.
+        expected = min(360 * factor, max(144 * factor, w * 9 / 16))
+        require(factor == self.scale and w > 0 and abs(h - expected) <= 1,
+                f"Unexpected video layout {w}×{h} at {factor}×, expected height {expected:g}")
+        require(0 <= x <= self.client[0] - w and 0 <= y <= self.client[1] - h,
                 "Video slot must be fully visible")
         scale = min(w / WIDTH, h / HEIGHT)
         left = x + (w - WIDTH * scale) / 2
@@ -239,6 +254,7 @@ class NativeMedia(FoundationWindow):
 
     def verify_video(self):
         self.released()
+        self.node("video-caption-file", "From Home · captions.srt")
         self.click("video-subtitle", "video-subtitle-state", "Subtitles loaded")
         self.click("video-clear-subtitle", "video-status", "Subtitles cleared")
         self.node("video-subtitle-state", "Load a subtitle file")

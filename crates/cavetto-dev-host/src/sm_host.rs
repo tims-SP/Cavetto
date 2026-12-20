@@ -489,7 +489,7 @@ impl App {
             }
             JsCmd::DispatchEvents {
                 generation,
-                events,
+                mut events,
                 reply,
                 native,
             } => {
@@ -514,11 +514,12 @@ impl App {
                             } else {
                                 None
                             };
-                            if transport.is_some() {
+                            if let Some(event) = transport {
+                                // The input observer must record the revision actually dispatched.
+                                events[0] = event;
                                 self.media_tick = None;
                             }
-                            let routed = transport.as_ref().map(std::slice::from_ref).unwrap_or(&events);
-                            let result = self.desktop.dispatch(workspace, &mut self.core, routed, trusted);
+                            let result = self.desktop.dispatch(workspace, &mut self.core, &events, trusted);
                             changed_on_error = result.is_err() && workspace.scene().revision() != before;
                             let target = workspace.shell();
                             self.bind_target(target).and(result)
