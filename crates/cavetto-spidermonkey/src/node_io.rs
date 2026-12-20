@@ -35,6 +35,8 @@ mod explicit_ca;
 #[cfg(target_os = "linux")]
 mod process;
 #[cfg(target_os = "linux")]
+mod ipc;
+#[cfg(target_os = "linux")]
 pub(crate) use process::{CommandWait, WorkerEntry};
 pub const PROCESS_CAPABILITY: &str = "process.exec.fixed";
 pub(super) use datagram::scope as udp_scope;
@@ -271,6 +273,8 @@ enum Event {
     TlsTrace(String),
     #[cfg(target_os = "linux")]
     Child(u64, Value),
+    #[cfg(target_os = "linux")]
+    Cluster(u64, Value, Option<tokio::sync::OwnedSemaphorePermit>, Option<Arc<tokio::net::TcpListener>>),
     Wire(u64, Vec<u8>, tokio::sync::oneshot::Sender<()>),
     Consumed(u64),
     DuplexClosed(u64, String),
@@ -843,6 +847,8 @@ pub struct NodeIo {
     process_slots: Arc<tokio::sync::Semaphore>,
     #[cfg(target_os = "linux")]
     children: HashMap<u64, process::Running>,
+    #[cfg(target_os = "linux")]
+    channels: HashMap<u64, ipc::Channel>,
     timers: HashMap<u64, Timer>,
     next: u64,
     timer_seq: u64,
@@ -896,6 +902,8 @@ impl NodeIo {
             process_slots: Arc::new(tokio::sync::Semaphore::new(process::MAX_CHILDREN)),
             #[cfg(target_os = "linux")]
             children: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            channels: HashMap::new(),
             timers: HashMap::new(),
             next: 1,
             timer_seq: 1,
@@ -956,6 +964,16 @@ impl NodeIo {
             Some(
                 server
                     .own_listener(addr)
+                    .or_else(|| {
+                        #[cfg(target_os="linux")]
+                        for (id,channel) in &self.channels {
+                            if *id != 0 && !self.child_active(*id) { continue; }
+                            if let Some(listener) = &channel.listener {
+                                if listener.local_addr().ok()==Some(addr) {return Some(listener.clone());}
+                            }
+                        }
+                        None
+                    })
                     .ok_or("EACCES: not an owned listener")?,
             )
         } else if endpoint == addr && port != 0 {
@@ -1411,7 +1429,21 @@ impl NodeIo {
             let Ok(e) = self.rx.try_recv() else { break };
             match e {
                 #[cfg(target_os = "linux")]
+                Event::Cluster(id, packet, _permit, listener) => {
+                    if let (Some(channel), Some(socket))=(self.channels.get_mut(&id),listener) {
+                        channel.listener=Some(socket);
+                    }
+                    if packet[0]=="peer" {continue;}
+                    if packet[0] == "closed" {
+                        self.channels.remove(&id);
+                    }
+                    if id == 0 || self.child_active(id) {
+                        out.push(json!(["cluster", id, packet]));
+                    }
+                }
+                #[cfg(target_os = "linux")]
                 Event::Child(id, result) => {
+                    self.channels.remove(&id);
                     if let Some(child) = self.children.remove(&id) {
                         out.push(json!(["child", id, child.finish(&self.launcher(), result)]));
                     }

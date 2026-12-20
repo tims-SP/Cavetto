@@ -39,6 +39,16 @@ pub enum NodeEntry {
     /// A replacement starts without a new launch grant.
     #[cfg(target_os = "linux")]
     Replaced { argv: Vec<String> },
+    /// Dedicated, predeclared cluster entry with a private IPC socket.
+    #[cfg(target_os = "linux")]
+    ClusterParent { argv: Vec<String>, source: String, worker_listen: bool },
+    #[cfg(target_os = "linux")]
+    ClusterChild {
+        argv: Vec<String>,
+        stdout: Arc<std::fs::File>,
+        worker: u32,
+        channel: std::os::fd::OwnedFd,
+    },
     Parent { argv: Vec<String>, source: String },
     Child { argv: Vec<String>, stdout: Arc<std::fs::File> },
 }
@@ -282,12 +292,43 @@ impl NodeHost {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
                 #[cfg(target_os = "linux")]
-                Some(NodeEntry::IsolatedExec { argv, .. }) => json!([argv.first()]),
+                Some(NodeEntry::IsolatedExec { argv, .. } | NodeEntry::ClusterParent { argv, .. }) => json!([argv.first()]),
+                #[cfg(target_os = "linux")]
+                Some(NodeEntry::ClusterChild { argv, .. }) => json!(argv),
                 #[cfg(target_os = "linux")]
                 Some(NodeEntry::Replaced { argv }) => json!(argv),
                 #[cfg(target_os = "linux")]
                 Some(NodeEntry::IsolatedCredentials | NodeEntry::IsolatedSignals) => json!([]),
                 None => json!([]),
+            },
+            #[cfg(target_os = "linux")]
+            "cluster_id" => {
+                if let Some(NodeEntry::ClusterChild { worker, channel, .. }) = &self.config.entry {
+                    self.io.cluster_child(channel)?;
+                    json!(worker)
+                } else { json!(0) }
+            }
+            #[cfg(not(target_os = "linux"))]
+            "cluster_id" => json!(0),
+            #[cfg(target_os = "linux")]
+            "cluster_spawn" => {
+                let Some(NodeEntry::ClusterParent { argv, source, worker_listen }) = &self.config.entry else {
+                    return Err("EACCES: cluster entry not granted".into());
+                };
+                let listener=self.server.replacement_listener().and_then(|addr|self.server.own_listener(addr));
+                self.io.spawn_cluster(&self.config.bootstrap, source, argv, a, *worker_listen,listener)
+                    .map_err(|e| match e.kind() {
+                        std::io::ErrorKind::WouldBlock => "EAGAIN: process slots exhausted",
+                        std::io::ErrorKind::PermissionDenied => "EACCES: cluster entry not granted",
+                        _ => "EIO: cannot start cluster worker",
+                    })?
+            }
+            #[cfg(target_os = "linux")]
+            "cluster_send" | "cluster_close" => {
+                let listener=if id==0 && a[1][0]=="listening" {
+                    self.server.replacement_listener().and_then(|addr|self.server.own_listener(addr))
+                } else {None};
+                self.io.cluster_op(id, op == "cluster_close", &a[1],listener)?
             },
             #[cfg(target_os = "linux")]
             "entry_spawn_sync" | "entry_spawn" => {

@@ -2,12 +2,12 @@
 //! The application supplies a logical name and an exact argv match, never
 //! an executable path, input stream, working directory or environment.
 use super::{
-    DynamicPermissionEngine, Event, ExecutionContext, Metrics, NodeIo, TaskReference,
-    PROCESS_CAPABILITY,
+    DynamicPermissionEngine, Event, ExecutionContext, Metrics, NodeIo, PROCESS_CAPABILITY,
+    TaskReference,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
-use rustix::process::{kill_process_group, Pid, Signal};
-use serde_json::{json, Value};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rustix::process::{Pid, Signal, kill_process_group};
+use serde_json::{Value, json};
 use std::{
     io,
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -223,15 +223,24 @@ impl NodeIo {
             || request[0] != "/cavetto"
             || args.first().and_then(Value::as_str) != Some("/cavetto")
             || args.len() != argv.len() + 1
-            || args[1..].iter().zip(argv).any(|(a, b)| a.as_str() != Some(b.as_str()))
-            || !self.permissions.evaluate(&self.ctx, PROCESS_CAPABILITY, None, None, false).allowed
+            || args[1..]
+                .iter()
+                .zip(argv)
+                .any(|(a, b)| a.as_str() != Some(b.as_str()))
+            || !self
+                .permissions
+                .evaluate(&self.ctx, PROCESS_CAPABILITY, None, None, false)
+                .allowed
         {
             return Err("EACCES: process replacement not granted".into());
         }
         let mut env = std::collections::BTreeMap::new();
         for entry in request[2].as_array().ok_or("EINVAL: exec environment")? {
-            let (key, value) = entry.as_str().filter(|s| !s.contains('\0'))
-                .and_then(|s| s.split_once('=')).ok_or("EINVAL: exec environment entry")?;
+            let (key, value) = entry
+                .as_str()
+                .filter(|s| !s.contains('\0'))
+                .and_then(|s| s.split_once('='))
+                .ok_or("EINVAL: exec environment entry")?;
             env.insert(key.to_owned(), value.to_owned());
         }
         Ok(env)
@@ -273,8 +282,8 @@ impl NodeIo {
         }
         let mut command = Command::new(&path);
         command.args(args);
-        let pending = self.launcher().start(command, None, timeout, limit)?;
-        self.dispatch(pending, synchronous)
+        let pending = self.launcher().start(command, None, timeout, limit, None)?;
+        self.dispatch(pending, synchronous, None)
     }
 
     /// Re-enter this already running host, never an app-provided executable.
@@ -291,11 +300,92 @@ impl NodeIo {
     ) -> io::Result<Value> {
         let pending = self
             .launcher()
-            .start_entry(bootstrap, source, argv, request)?;
-        self.dispatch(pending, synchronous)
+            .start_entry(bootstrap, source, argv, request, None)?;
+        self.dispatch(pending, synchronous, None)
     }
 
-    fn dispatch(&mut self, pending: Pending, synchronous: bool) -> io::Result<Value> {
+    pub(super) fn child_active(&self, id: u64) -> bool {
+        self.children
+            .get(&id)
+            .is_some_and(|child| self.permissions.is_handle_active(&child.handle))
+    }
+
+    pub(crate) fn spawn_cluster(
+        &mut self,
+        bootstrap: &str,
+        source: &str,
+        argv: &[String],
+        request: &Value,
+        worker_listen: bool,
+        listener: Option<Arc<tokio::net::TcpListener>>,
+    ) -> io::Result<Value> {
+        let worker = request[4]
+            .as_u64()
+            .filter(|n| (1..=u32::MAX as u64).contains(n))
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        let (local, peer) = super::ipc::pair()?;
+        let id = self.next;
+        let (channel, reader) =
+            super::ipc::Channel::start(local, id, self.emitter.clone(), &self.runtime)?;
+        if let Some(listener) = listener.filter(|_| worker_listen) {
+            channel
+                .send(&json!(["peer"]), Some(&listener))
+                .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
+                .inspect_err(|_| self.next += 1)?;
+        }
+        // A failed launch can still enqueue EOF. Do not reuse its channel id.
+        let pending = self
+            .launcher()
+            .start_entry(
+                bootstrap,
+                source,
+                argv,
+                request,
+                Some((worker, peer, worker_listen)),
+            )
+            .inspect_err(|_| self.next += 1)?;
+        self.channels.insert(id, channel);
+        self.dispatch(pending, false, Some(reader))
+    }
+
+    pub(crate) fn cluster_child(&mut self, fd: &std::os::fd::OwnedFd) -> Result<(), String> {
+        if !self.channels.contains_key(&0) {
+            let (channel, _reader) = super::ipc::Channel::start(
+                fd.try_clone().map_err(|e| e.to_string())?,
+                0,
+                self.emitter.clone(),
+                &self.runtime,
+            )
+            .map_err(|e| e.to_string())?;
+            self.channels.insert(0, channel);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn cluster_op(
+        &mut self,
+        id: u64,
+        close: bool,
+        packet: &Value,
+        listener: Option<Arc<tokio::net::TcpListener>>,
+    ) -> Result<Value, String> {
+        if close {
+            self.channels.remove(&id);
+            return Ok(Value::Null);
+        }
+        if id != 0 && !self.child_active(id) {
+            return Err("EACCES: child is no longer active".into());
+        }
+        let channel = self.channels.get(&id).ok_or("EPIPE: IPC channel closed")?;
+        channel.send(packet, listener.as_deref()).map(Value::Bool)
+    }
+
+    fn dispatch(
+        &mut self,
+        pending: Pending,
+        synchronous: bool,
+        reader: Option<tokio::task::JoinHandle<()>>,
+    ) -> io::Result<Value> {
         if synchronous {
             return Ok(self.launcher().wait(pending));
         }
@@ -305,7 +395,12 @@ impl NodeIo {
         self.children.insert(id, running);
         let emitter = self.emitter.clone();
         self.runtime.spawn(async move {
-            emitter.send(Event::Child(id, work.await));
+            let result = work.await;
+            // Deliver all packets queued before EOF ahead of process exit.
+            if let Some(reader) = reader {
+                let _ = reader.await;
+            }
+            emitter.send(Event::Child(id, result));
         });
         Ok(json!({"id":id,"pid":pid}))
     }
@@ -348,7 +443,7 @@ impl WorkerEntry {
     pub(crate) fn spawn_sync(&self, request: &Value, wait: &CommandWait) -> Value {
         match self
             .launcher
-            .start_entry(&self.bootstrap, &self.source, &self.argv, request)
+            .start_entry(&self.bootstrap, &self.source, &self.argv, request, None)
         {
             Ok(pending) => wait.measure(|| self.launcher.wait(pending)),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => json!({"error":"EAGAIN"}),
@@ -364,6 +459,7 @@ impl Launcher {
         source: &str,
         argv: &[String],
         request: &Value,
+        ipc: Option<(u64, std::os::fd::OwnedFd, bool)>,
     ) -> io::Result<Pending> {
         if argv.is_empty()
             || json!(argv) != request[0]
@@ -392,6 +488,7 @@ impl Launcher {
             Some((bootstrap, source, argv, env)),
             timeout,
             limit,
+            ipc,
         )
     }
 
@@ -401,6 +498,7 @@ impl Launcher {
         entry: Option<(&str, &str, &[String], &Value)>,
         timeout: u64,
         limit: usize,
+        ipc: Option<(u64, std::os::fd::OwnedFd, bool)>,
     ) -> io::Result<Pending> {
         let permit = self
             .slots
@@ -434,6 +532,16 @@ impl Launcher {
             command.stdout(Stdio::piped());
             None
         };
+        if let Some((worker, fd, worker_listen)) = ipc {
+            if worker_listen {
+                // Only an explicit operator grant enables a loopback ephemeral
+                // listener. Guest environment variables stay in environment.json.
+                command.env("BENCH_OFFICIAL_LISTEN", "1");
+            }
+            command.arg(worker.to_string()).stdin(Stdio::from(fd));
+        } else {
+            command.stdin(Stdio::null());
+        }
         let (signal, rx) = watch::channel(None);
         let (signals, commands) = mpsc::channel(8);
         let handle = self
@@ -451,7 +559,6 @@ impl Launcher {
         let child = command
             .current_dir(directory.path())
             .process_group(0)
-            .stdin(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn();

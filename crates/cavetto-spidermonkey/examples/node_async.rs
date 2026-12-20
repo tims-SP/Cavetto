@@ -1,7 +1,7 @@
 //! Headless actual Core acceptance. Rust operator supplies the scoped endpoint.
 //! No UI thread is blocked; the coordinator waits for real event readiness.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-fn main() -> Result<(), String> {
+fn main() -> Result<std::process::ExitCode, String> {
     use cavetto_spidermonkey::{Bundle, NodeConfig, NodeEntry, Runtime};
     use sha2::{Digest, Sha256};
     use std::{
@@ -30,15 +30,40 @@ fn main() -> Result<(), String> {
         use std::os::fd::AsFd;
         let argv = serde_json::from_str(&args.next().ok_or("child argv required")?)
             .map_err(|e| e.to_string())?;
-        let fd = std::io::stdout().as_fd().try_clone_to_owned().map_err(|e| e.to_string())?;
+        let fd = std::io::stdout()
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|e| e.to_string())?;
         let file = fs::File::from(fd);
         if !file.metadata().map_err(|e| e.to_string())?.is_file() {
             return Err("regular output required".into());
         }
-        Some(NodeEntry::Child { argv, stdout: std::sync::Arc::new(file) })
+        let stdout = std::sync::Arc::new(file);
+        if let Some(id) = args.next() {
+            let worker = id
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or("invalid worker id")?;
+            let channel = std::io::stdin()
+                .as_fd()
+                .try_clone_to_owned()
+                .map_err(|e| e.to_string())?;
+            Some(NodeEntry::ClusterChild {
+                argv,
+                stdout,
+                worker,
+                channel,
+            })
+        } else {
+            Some(NodeEntry::Child { argv, stdout })
+        }
     } else if let Ok(json) = env::var("BENCH_EXEC_ARGV") {
         let argv = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-        Some(NodeEntry::IsolatedExec { argv, replace: replace_entry })
+        Some(NodeEntry::IsolatedExec {
+            argv,
+            replace: replace_entry,
+        })
     } else if env::var("BENCH_TRACE_SIGINT").as_deref() == Ok("1") {
         // Only this standalone process owns its signal disposition. All
         // runtime and engine threads must inherit the blocked mask.
@@ -51,11 +76,28 @@ fn main() -> Result<(), String> {
         Some(NodeEntry::IsolatedCredentials)
     } else if let Ok(json) = env::var("BENCH_NODE_ENTRY_ARGV") {
         let argv = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-        Some(NodeEntry::Parent { argv, source: source.clone() })
-    } else { None };
+        if env::var("BENCH_CLUSTER").as_deref() == Ok("1") {
+            Some(NodeEntry::ClusterParent {
+                worker_listen: env::var("BENCH_CLUSTER_LISTEN").as_deref() == Ok("1"),
+                argv,
+                source: source.clone(),
+            })
+        } else {
+            Some(NodeEntry::Parent {
+                argv,
+                source: source.clone(),
+            })
+        }
+    } else {
+        None
+    };
     #[cfg(not(target_os = "linux"))]
     let entry = None;
-    let child = matches!(&entry, Some(NodeEntry::Child { .. }));
+    #[cfg(target_os = "linux")]
+    let cluster_child = matches!(&entry, Some(NodeEntry::ClusterChild { .. }));
+    #[cfg(not(target_os = "linux"))]
+    let cluster_child = false;
+    let child = cluster_child || matches!(&entry, Some(NodeEntry::Child { .. }));
     macro_rules! report {
         ($($arg:tt)*) => { if !child { println!($($arg)*); } }
     }
@@ -102,10 +144,14 @@ fn main() -> Result<(), String> {
         .then_some(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
     #[cfg(target_os = "linux")]
     let local = if matches!(entry, Some(NodeEntry::Replaced { .. })) && local.is_some() {
-        let port = env::var("BENCH_REPLACED_PORT").ok()
-            .and_then(|value| value.parse::<u16>().ok()).unwrap_or(0);
+        let port = env::var("BENCH_REPLACED_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .unwrap_or(0);
         Some(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
-    } else { local };
+    } else {
+        local
+    };
     let endpoint = if child || env::var("BENCH_DENY").as_deref() == Ok("1") {
         // A reclaimed listener is not an outbound connection grant.
         local.filter(|addr| addr.port() == 0)
@@ -135,18 +181,28 @@ fn main() -> Result<(), String> {
             listen: local,
             entry,
             commands: BTreeMap::new(),
-            dual_stack_loopback: env::var("BENCH_TEST_IPV6").as_deref() == Ok("1") && (local.is_some() || env::var("BENCH_UDP_LOCAL").as_deref() == Ok("1")),
+            dual_stack_loopback: env::var("BENCH_TEST_IPV6").as_deref() == Ok("1")
+                && (local.is_some() || env::var("BENCH_UDP_LOCAL").as_deref() == Ok("1")),
             unix_listen: env::var("BENCH_UNIX_LISTEN").ok(),
-            unix_bindings: env::var("BENCH_UNIX_BINDINGS").ok()
-                .map(|s| serde_json::from_str::<Vec<String>>(&s)).transpose()
-                .map_err(|e| e.to_string())?.unwrap_or_default().into_iter()
-                .map(|name|name.replace("{pid}", &std::process::id().to_string())).collect(),
+            unix_bindings: env::var("BENCH_UNIX_BINDINGS")
+                .ok()
+                .map(|s| serde_json::from_str::<Vec<String>>(&s))
+                .transpose()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default()
+                .into_iter()
+                .map(|name| name.replace("{pid}", &std::process::id().to_string()))
+                .collect(),
             udp: (env::var("BENCH_UDP_LOCAL").as_deref() == Ok("1")).then(|| {
                 let local = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
                 (local, local)
             }),
             local_tls_aliases: env::var("BENCH_TLS_ALIASES")
-                .ok().map(|s| serde_json::from_str(&s)).transpose().map_err(|e| e.to_string())?.unwrap_or_default(),
+                .ok()
+                .map(|s| serde_json::from_str(&s))
+                .transpose()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default(),
             allow_thread_priority: true,
             server_identity: match (env::var("BENCH_SERVER_CERT"), env::var("BENCH_SERVER_KEY")) {
                 (Ok(cert), Ok(key)) => Some((cert, key)),
@@ -175,8 +231,9 @@ fn main() -> Result<(), String> {
     let mut official_quiet = 0;
     let report_listening = env::var("BENCH_REPORT_LISTEN").as_deref() == Ok("1");
     let mut listening_reported = false;
-    let mut official = serde_json::from_str::<serde_json::Value>(&core.scene(target)?.text_content(1))
-        .is_ok_and(|v| v["status"] == "OFFICIAL_BODY_DONE");
+    let mut official =
+        serde_json::from_str::<serde_json::Value>(&core.scene(target)?.text_content(1))
+            .is_ok_and(|v| v["status"] == "OFFICIAL_BODY_DONE");
     let idle = |snap: &serde_json::Value| {
         snap["active_tasks"] == 0
             && snap["referenced_network"] == 0
@@ -201,10 +258,32 @@ fn main() -> Result<(), String> {
             #[cfg(target_os = "linux")]
             if child {
                 // mozalloc redirects abort() to SIGSEGV; only the isolated entry child may signal itself.
-                rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::ABORT)
-                    .map_err(|e| e.to_string())?;
+                rustix::process::kill_process(
+                    rustix::process::getpid(),
+                    rustix::process::Signal::ABORT,
+                )
+                .map_err(|e| e.to_string())?;
             }
             return Err("application aborted with signal SIGABRT".into());
+        }
+        if cluster_child {
+            // A failed official assertion must not sit on a referenced IPC
+            // channel until the parent times out.
+            let message=core.scene(target)?.text_content(1);
+            if let Ok(value)=serde_json::from_str::<serde_json::Value>(&message) {
+                if value["status"]=="FAIL" {
+                    core.close(target)?;
+                    return Err(format!("cluster worker assertion: {value}"));
+                }
+            }
+            if let Some(code) = exit_code {
+                core.close(target)?;
+                return Ok(std::process::ExitCode::from(code as u8));
+            }
+            if !official && !advanced && idle(&observer.snapshot()) {
+                core.close(target)?;
+                return Ok(std::process::ExitCode::SUCCESS);
+            }
         }
         if let Some(code) = exit_code.filter(|code| *code != 0) {
             let message = core.scene(target)?.text_content(1);
@@ -342,7 +421,7 @@ fn main() -> Result<(), String> {
     {
         return Err("driver or resource acceptance failed".into());
     }
-    Ok(())
+    Ok(std::process::ExitCode::SUCCESS)
 }
 #[cfg(not(all(feature = "node-compat", not(target_os = "wasi"))))]
 fn main() {

@@ -661,7 +661,7 @@ impl Runtime {
             #[cfg(target_os = "linux")]
             if !config.commands.is_empty() || matches!(
                 &config.entry,
-                Some(super::node_host::NodeEntry::Parent { .. } | super::node_host::NodeEntry::IsolatedExec { .. })
+                Some(super::node_host::NodeEntry::Parent { .. } | super::node_host::NodeEntry::ClusterParent { .. } | super::node_host::NodeEntry::IsolatedExec { .. })
             ) {
                 permissions.register_capability(
                     CapabilityDescriptor {
@@ -762,6 +762,8 @@ impl Runtime {
                 config.app_files.then_some(node_files_root.as_path()),
                 match &config.entry {
                     Some(super::node_host::NodeEntry::Child { stdout, .. }) => Some(stdout.clone()),
+                    #[cfg(target_os = "linux")]
+                    Some(super::node_host::NodeEntry::ClusterChild { stdout, .. }) => Some(stdout.clone()),
                     _ => None,
                 },
                 permissions.clone(),
