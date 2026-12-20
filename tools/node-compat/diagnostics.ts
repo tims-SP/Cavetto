@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {received} from "./argument-errors.ts";
 import type {AsyncLocalStorage} from "node:async_hooks";
 
 type Name = string | symbol;
@@ -8,8 +9,8 @@ type Transform = (message: unknown) => unknown;
 type Callback = (...args: unknown[]) => unknown;
 type Context = {result?: unknown; error?: unknown};
 
-function invalid(name: string) {
-  return Object.assign(new TypeError("Invalid " + name), {code: "ERR_INVALID_ARG_TYPE"});
+function invalid(message: string) {
+  return Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
 }
 
 export class Channel {
@@ -18,14 +19,18 @@ export class Channel {
   #stores = new Map<Store, Transform>();
 
   constructor(name: Name) {
-    if (typeof name !== "string" && typeof name !== "symbol") throw invalid("channel name");
+    if (typeof name !== "string" && typeof name !== "symbol") {
+      throw invalid('The "channel" argument must be one of type string or symbol. Received ' + received(name));
+    }
     this.name = name;
   }
 
   get hasSubscribers() { return this.#listeners.length > 0 || this.#stores.size > 0; }
 
   subscribe(listener: Listener) {
-    if (typeof listener !== "function") throw invalid("subscriber");
+    if (typeof listener !== "function") {
+      throw invalid('The "subscription" argument must be of type function. Received ' + received(listener));
+    }
     this.#listeners.push(listener);
     active.add(this);
   }
@@ -49,7 +54,6 @@ export class Channel {
   }
 
   bindStore(store: Store, transform: Transform = message => message) {
-    if (typeof store?.run !== "function" || typeof transform !== "function") throw invalid("store binding");
     this.#stores.set(store, transform);
     active.add(this);
   }
@@ -61,17 +65,26 @@ export class Channel {
   }
 
   runStores<T>(message: unknown, fn: (...args: unknown[]) => T, receiver?: unknown, ...args: unknown[]): T {
-    const stores = this.#stores.entries();
-    const run = (): T => {
-      const entry = stores.next();
-      if (entry.done) {
+    // The last registered store is the outermost context. A failed
+    // transform leaves its previous context in place while the rest run.
+    const entries = [...this.#stores.entries()].reverse();
+    const run = (index: number): T => {
+      const entry = entries[index];
+      if (!entry) {
         this.publish(message);
         return Reflect.apply(fn, receiver, args);
       }
-      const [store, transform] = entry.value;
-      return store.run(transform(message), run);
+      const [store, transform] = entry;
+      let value: unknown;
+      try {
+        value = transform(message);
+      } catch (error) {
+        process.nextTick(() => { throw error; });
+        return run(index + 1);
+      }
+      return store.run(value, run, index + 1);
     };
-    return run();
+    return run(0);
   }
 }
 
@@ -107,6 +120,14 @@ const stages = ["start", "end", "asyncStart", "asyncEnd", "error"] as const;
 type Stage = typeof stages[number];
 type Handlers = Partial<Record<Stage, Listener>>;
 
+function checkChannel(value: unknown, stage: Stage) {
+  if (value == null) throw new TypeError("Cannot convert undefined or null to object");
+  if (!(value instanceof Channel)) {
+    throw invalid('The "nameOrChannels.' + stage + '" property must be an instance of Channel. Received ' + received(value));
+  }
+  return value;
+}
+
 export class TracingChannel {
   readonly start: Channel;
   readonly end: Channel;
@@ -115,12 +136,23 @@ export class TracingChannel {
   readonly error: Channel;
 
   constructor(name: string | Record<Stage, Channel>) {
-    const get = (stage: Stage) => typeof name === "string" ? channel(`tracing:${name}:${stage}`) : name[stage];
-    this.start = get("start");
-    this.end = get("end");
-    this.asyncStart = get("asyncStart");
-    this.asyncEnd = get("asyncEnd");
-    this.error = get("error");
+    if (typeof name === "string") {
+      const get = (stage: Stage) => channel(`tracing:${name}:${stage}`);
+      this.start = get("start");
+      this.end = get("end");
+      this.asyncStart = get("asyncStart");
+      this.asyncEnd = get("asyncEnd");
+      this.error = get("error");
+      return;
+    }
+    if (typeof name !== "object" || name === null) {
+      throw invalid('The "nameOrChannels" argument must be of type string or an instance of TracingChannel or Object. Received ' + received(name));
+    }
+    this.start = checkChannel(name.start, "start");
+    this.end = checkChannel(name.end, "end");
+    this.asyncStart = checkChannel(name.asyncStart, "asyncStart");
+    this.asyncEnd = checkChannel(name.asyncEnd, "asyncEnd");
+    this.error = checkChannel(name.error, "error");
   }
 
   get hasSubscribers() { return stages.some(key => this[key].hasSubscribers); }
@@ -154,7 +186,8 @@ export class TracingChannel {
     });
   }
 
-  traceSync(fn: Callback, context: Context = {}, receiver?: unknown, ...args: unknown[]) {
+  traceSync(fn: Callback, context: Context = Object.create(null), receiver?: unknown, ...args: unknown[]) {
+    if (!this.hasSubscribers) return Reflect.apply(fn, receiver, args);
     return this.#call(() => {
       context.result = Reflect.apply(fn, receiver, args);
       return context.result;
@@ -181,7 +214,7 @@ export class TracingChannel {
   traceCallback(fn: Callback, position = -1, context: Context = {}, receiver?: unknown, ...args: unknown[]) {
     const index = position < 0 ? args.length + position : position;
     const callback = args[index];
-    if (typeof callback !== "function") throw invalid("callback");
+    if (typeof callback !== "function") throw invalid("Invalid callback");
     const trace = this;
     args[index] = function(this: unknown, ...received: unknown[]) {
       if (received[0]) {
