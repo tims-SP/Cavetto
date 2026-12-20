@@ -348,6 +348,38 @@ async function verifyVideo() {
   video.clean();
 }
 
+async function verifyHomeSearch() {
+  for (const [name, id, collection, extension] of [
+    ["images", "image", "items", "png"],
+    ["books", "book", "shelf", "txt"],
+    ["video", "video", "playlist", "mp4"],
+  ] as const) {
+    const app = open(name);
+    const prefix = "Imports/Sketches from our summer journey - ";
+    const paths = ["First", "Ink", "Cloud", "Rain", "江上"].map(file => prefix + file + "." + extension);
+    const load = (available: string[]) => app.load({ [collection]: [], available });
+    await load(paths);
+    await app.click(id + "-browse");
+    app.rendered(id + "-source-search");
+    app.rendered(prefix + "Ink." + extension);
+    await app.search(id + "-source-search", "missing", 1);
+    app.rendered("No matches");
+    await app.click(id + "-browse");
+    await app.click(id + "-import", { action: name + "_import", path: paths[0] });
+    await app.click(id + "-browse");
+    await app.search(id + "-source-search", " INK ", 2);
+    await app.click(id + "-source-pick-1");
+    await load([...paths].reverse());
+    await app.click(id + "-import", { action: name + "_import", path: paths[1] });
+    await app.click(id + "-browse");
+    await app.search(id + "-source-search", "江上", 3);
+    await app.click(id + "-source-pick-0");
+    await app.click(id + "-import", { action: name + "_import", path: paths[4] });
+    app.clean();
+  }
+}
+
+await verifyHomeSearch();
 await verifyReading();
 await verifyImages();
 await verifyBooks();

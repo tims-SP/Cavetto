@@ -544,12 +544,20 @@ fn files_panel_contains_only_authorized_names_and_survives_a_redirected_folder(
     fs::create_dir(&docs).unwrap();
     fs::write(docs.join("article-not-a-public-reference.txt"), b"data").unwrap();
     fs::write(docs.join("article-0123456789abcdef.txt"), b"article").unwrap();
+    let imports = home.join("Imports");
+    fs::create_dir(&imports).unwrap();
+    fs::write(imports.join("江上.TXT"), b"book").unwrap();
+    fs::write(imports.join("maple.png"), b"image").unwrap();
     let payload = app.provider_payload(FILES)?.unwrap();
     assert_eq!(
         payload["files"],
-        json!(["Documents/article-0123456789abcdef.txt"])
+        json!([
+            "Documents/article-0123456789abcdef.txt",
+            "Imports/maple.png",
+            "Imports/江上.TXT"
+        ])
     );
-    assert_eq!(payload["storage"]["cavetto_home"]["file_count"], 2);
+    assert_eq!(payload["storage"]["cavetto_home"]["file_count"], 4);
     let serialized = payload.to_string();
     assert!(!serialized.contains("not-a-public-reference"));
     assert!(!serialized.contains("sandbox_dir") && !serialized.contains("sha256"));

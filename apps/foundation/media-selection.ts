@@ -58,12 +58,12 @@ export function receiptText(receipt?: Record<string, unknown> | null): string {
 export function createImportCursor(
   available: Accessor<readonly string[] | undefined>,
   imported: Accessor<readonly { name: string }[]>,
-): Cursor<string> {
+): Cursor<string> & { items: Accessor<readonly string[]> } {
   const candidates = createMemo(() => {
     const known = new Set(imported().map(entry => entry.name));
     return (available() ?? []).filter(path => path && !known.has(path));
   });
-  return createCursor(candidates, path => path);
+  return { ...createCursor(candidates, path => path), items: candidates };
 }
 
 interface Removal {

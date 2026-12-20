@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { Action, theme } from "./app.tsx";
+import { WorkList } from "./work-list.tsx";
 import { receiptText, type createImportCursor, type createRemoval } from "./media-selection.ts";
 
 type Library = "book" | "image" | "video";
@@ -13,28 +14,45 @@ interface ImportProps {
 }
 
 export function MediaImport(props: ImportProps) {
+  const [browsing, setBrowsing] = createSignal(false);
   const title = () => props.id === "video" ? "Add video" : "Import " + props.id;
   const hint = () => props.available
     ? "All available " + props.id + "s " + (props.id === "video" ? "added." : "imported.")
     : "Open Files to add " + props.id + "s to your library.";
+  function choose(path: string) {
+    props.candidates.pin(path);
+    setBrowsing(false);
+  }
   return (
-    <row align="center" minWidth={0} flexWrap={true} gap={8}>
-      <column width={204} flexGrow={1} flexShrink={1} minWidth={160} gap={3}>
-        <Show when={props.candidates.item()}>
-          <label fontSize={12} color={theme().muted}>From Home</label>
+    <column minWidth={0} gap={8}>
+      <row align="center" minWidth={0} flexWrap={true} gap={8}>
+        <column width={204} flexGrow={1} flexShrink={1} minWidth={160} gap={3}>
+          <Show when={props.candidates.item()}>
+            <label fontSize={12} color={theme().muted}>From Home</label>
+          </Show>
+          <label id={props.id + "-candidate"} fontSize={14} color={theme().ink}>
+            {props.candidates.item() ?? hint()}
+          </label>
+        </column>
+        <Show when={browsing() || props.candidates.count() > 1}>
+          <Action id={props.id + "-browse"} compact quiet onClick={() => setBrowsing(!browsing())}>
+            {browsing() ? "Cancel" : "Browse files"}
+          </Action>
         </Show>
-        <label id={props.id + "-candidate"} fontSize={14} color={theme().ink}>
-          {props.candidates.item() ?? hint()}
-        </label>
-      </column>
-      <Show when={props.candidates.count() > 1}>
-        <Action id={props.id + "-file-prev"} compact quiet onClick={() => props.candidates.move(-1)}>Previous file</Action>
-        <Action id={props.id + "-file-next"} compact quiet onClick={() => props.candidates.move(1)}>Next file</Action>
+        <Show when={!browsing() && props.candidates.count() > 1}>
+          <Action id={props.id + "-file-prev"} compact quiet onClick={() => props.candidates.move(-1)}>Previous file</Action>
+          <Action id={props.id + "-file-next"} compact quiet onClick={() => props.candidates.move(1)}>Next file</Action>
+        </Show>
+        <Show when={!browsing() && props.candidates.item()}>
+          <Action id={props.id + "-import"} primary onClick={props.onImport}>{title()}</Action>
+        </Show>
+      </row>
+      <Show when={browsing()}>
+        <WorkList id={props.id + "-source"} items={props.candidates.items()}
+          selected={undefined} fullTitles title={path => path} placeholder={"Find " + props.id + " files in Home"}
+          onPick={choose} />
       </Show>
-      <Show when={props.candidates.item()}>
-        <Action id={props.id + "-import"} primary onClick={props.onImport}>{title()}</Action>
-      </Show>
-    </row>
+    </column>
   );
 }
 

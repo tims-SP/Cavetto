@@ -198,10 +198,35 @@ pub enum Receipt {
     },
 }
 
+fn article_name(name: &str) -> bool {
+    name.strip_prefix("article-")
+        .and_then(|value| value.strip_suffix(".txt"))
+        .is_some_and(|id| {
+            id.len() == 16
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        })
+}
+
+fn import_name(name: &str) -> bool {
+    !name.starts_with('.')
+        && !name.contains('\\')
+        && !name.chars().any(char::is_control)
+        && name.trim() == name
+        && Path::new(name)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .and_then(|ext| super::library::import_limit(&ext.to_ascii_lowercase()))
+            .is_some()
+}
+
+/// Project only the public names in the Files provider's own destinations.
+/// A Home-wide scan would also expose unrelated user and provider files.
 pub fn files(root: &Path) -> io::Result<Vec<String>> {
     let mut result = Vec::new();
-    for folder in [Folder::Documents, Folder::Archive] {
-        let dir = root.join(folder.name());
+    for folder in [Folder::Documents.name(), Folder::Archive.name(), "Imports"] {
+        let dir = root.join(folder);
         match dir.symlink_metadata() {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => return Err(io::ErrorKind::PermissionDenied.into()),
@@ -210,21 +235,19 @@ pub fn files(root: &Path) -> io::Result<Vec<String>> {
         }
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let valid_name = name
-                .strip_prefix("article-")
-                .and_then(|value| value.strip_suffix(".txt"))
-                .is_some_and(|id| {
-                    id.len() == 16
-                        && id
-                            .bytes()
-                            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-                });
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let valid_name = if folder == "Imports" {
+                import_name(&name)
+            } else {
+                article_name(&name)
+            };
             if valid_name && entry.file_type()?.is_file() {
                 if result.len() >= 4096 {
-                    return Err(io::Error::other("too many saved articles"));
+                    return Err(io::Error::other("too many library files"));
                 }
-                result.push(format!("{}/{name}", folder.name()));
+                result.push(format!("{folder}/{name}"));
             }
         }
     }
@@ -292,6 +315,42 @@ mod tests {
             ARTICLE_LIMIT
         );
         assert!(parse_feed(&rss(1, &(body + "a"))).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn imports_list_excludes_links_hidden_names_and_unrelated_files() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        let imports = root.join("Imports");
+        fs::create_dir(&imports).unwrap();
+        fs::write(root.join("private.txt"), b"private").unwrap();
+        fs::create_dir(imports.join("nested.txt")).unwrap();
+        for name in [
+            "cover.png",
+            ".private.txt",
+            "app.js",
+            "bad\nname.txt",
+            "a\\b.txt",
+        ] {
+            fs::write(imports.join(name), b"file").unwrap();
+        }
+        fs::write(
+            imports.join(std::ffi::OsStr::from_bytes(b"bad\xff.png")),
+            b"x",
+        )
+        .unwrap();
+        symlink(root.join("private.txt"), imports.join("link.txt")).unwrap();
+        assert_eq!(files(root).unwrap(), ["Imports/cover.png"]);
+
+        fs::rename(&imports, root.join("moved")).unwrap();
+        symlink(root.join("moved"), imports).unwrap();
+        assert_eq!(
+            files(root).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 
     #[test]

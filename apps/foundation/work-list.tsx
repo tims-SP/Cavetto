@@ -9,6 +9,7 @@ interface ListProps<T> {
   selected: T | undefined;
   title: (item: T) => string;
   placeholder: string;
+  fullTitles?: boolean;
   onPick: (item: T, index: number) => void;
 }
 
@@ -46,6 +47,7 @@ export function WorkList<T>(props: ListProps<T>) {
     const item = props.items[index];
     if (item === undefined) return "";
     const title = props.title(item);
+    if (props.fullTitles) return title;
     const letters = Array.from(title);
     return letters.length > 38 ? letters.slice(0, 37).join("") + "…" : title;
   }

@@ -1000,7 +1000,7 @@ impl Workspace {
                     Ok(files) => (files, None),
                     Err(_) => (
                         Vec::new(),
-                        Some("Cannot list saved articles. Check folder access."),
+                        Some("Cannot list library files. Check folder access."),
                     ),
                 };
                 // Only the trusted Host can inspect complete paths, package IDs

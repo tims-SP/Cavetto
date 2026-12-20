@@ -10,7 +10,7 @@ pub(super) struct Library {
     pub(super) status: Option<String>,
 }
 
-fn import_limit(extension: &str) -> Option<u64> {
+pub(super) fn import_limit(extension: &str) -> Option<u64> {
     if cavetto_host_images::EXTENSIONS.contains(&extension) {
         Some(cavetto_host_images::MAX_FILE)
     } else if cavetto_host_books::EXTENSIONS.contains(&extension) {
