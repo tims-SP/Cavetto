@@ -154,6 +154,7 @@ pub struct Metrics {
     pub tls_handshake_ns: AtomicU64,
     pub tls_handshake_max_ns: AtomicU64,
     pub event_overflow: AtomicBool,
+    pub aborted: AtomicBool,
 }
 impl std::ops::Deref for Metrics {
     type Target = super::node_binary::BinaryMetrics;

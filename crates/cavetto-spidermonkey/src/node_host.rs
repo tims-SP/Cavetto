@@ -111,6 +111,9 @@ impl NodeObserver {
         m["permission_handles"] = json!(self.permissions.generation_handle_count(&self.generation));
         m
     }
+    pub fn aborted(&self) -> bool {
+        self.metrics.aborted.load(Ordering::Acquire)
+    }
     pub(super) fn wait(&self, timeout: Duration) -> bool {
         self.metrics.waits.fetch_add(1, Ordering::Relaxed);
         self.wake.wait(timeout)
@@ -268,6 +271,10 @@ impl NodeHost {
                 "powerpc64" => "ppc64",
                 name => name,
             }),
+            "abort_instance" => {
+                self.io.metrics.aborted.store(true, Ordering::Release);
+                json!(null)
+            }
             "parallelism" => json!(std::thread::available_parallelism()
                 .map_err(|error| error.to_string())?
                 .get()),
