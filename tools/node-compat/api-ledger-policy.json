@@ -658,12 +658,14 @@
         "crates/cavetto-spidermonkey/src/node_io/datagram/multicast.rs"
       ],
       "evidence": [
+        "tools/node-compat/diagnostics-resource-interop.mts",
         "docs/specs/node-compat.md",
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/socket-interop.mts"
       ],
       "tested_surfaces": [
+        "udp.socket 同步发布、构造失败、取消订阅、回调顺序和对象身份",
         "绑定、回环收发、拒绝越界 peer 与超大报文、撤销后释放",
         "sendBlockList 拒绝连接与发送，receiveBlockList 过滤本实例的回环报文",
         "IPv4 与 IPv6 同步绑定及连接、事件顺序、sendto 参数、缓冲区读写、TTL、广播和组播套接字选项、实例隔离",
@@ -685,6 +687,7 @@
         "tools/node-compat/diagnostics.ts"
       ],
       "evidence": [
+        "tools/node-compat/diagnostics-resource-interop.mts",
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/tracing-channel-interop.mts",
@@ -692,6 +695,7 @@
         "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
+        "Linux 的 udp.socket 和 worker_threads 在成功构造时传递原始对象",
         "traceSync 的返回值、无订阅路径、嵌套存储顺序、错误与参数校验",
         "tracingChannel 订阅与 tracePromise 事件顺序",
         "tracePromise、traceCallback 无订阅时的返回值和回调身份、延迟订阅、符号频道及参数校验"
@@ -2316,6 +2320,7 @@
         "tools/node-compat/worker-limits-fixture.cjs"
       ],
       "tested_surfaces": [
+        "Worker 构造时同步发布 worker_threads，下一轮 nextTick 派发 process 的 worker 事件。线程编号与其他资源句柄分开分配。",
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
         "线程名称、引用计数、消息端口构造、接收消息、标记不可克隆或转移的对象",
         "广播顺序、关闭和同步取消息，跨线程广播往返",

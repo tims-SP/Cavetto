@@ -186,6 +186,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [访问器对照](../../tools/node-compat/inspect-getters-interop.mts) 验证 util 与 sys 共享的 inspect 在指定 getters 选项时如何访问实例、隐藏原型属性、遮蔽属性、异常与循环引用。未选择的 getter 不执行。清空实例原型后恢复旧类名的上游格式化断言仍未通过。
 - [URL 转换对照](../../tools/node-compat/url-convert-interop.mts) 验证文件 URL 的字符串和原始字节路径、UNC、非法转义、空选项和 HTTP 参数。相对路径对照使用与虚拟根相同的工作目录。纯转换不授予文件访问权限。
 - [诊断频道时序对照](../../tools/node-compat/diagnostics-early-interop.mts) 验证无订阅时 tracePromise 原样返回、traceCallback 直接传递回调，以及随后订阅不会收到旧调用的事件。官方 `test-diagnostics-channel-tracing-channel-promise-unhandled.js` 还验证原始拒绝原因。
+- [资源创建对照](../../tools/node-compat/diagnostics-resource-interop.mts) 验证 UDP 的构造顺序、实例身份、非法类型及退订。Linux 官方用例 `diagnostics-channel-udp`、`diagnostics-channel-worker-threads` 和 `worker-event` 验证创建通知。Worker 使用独立的线程编号，父子线程和消息路由共享同一编号。
 - [拒绝事件对照](../../tools/node-compat/rejection-interop.mts) 覆盖 Linux 上显式启用 Node 的应用。Rust 将未报告的 Promise 保留为受 GC 跟踪的引用。nextTick 和微任务排空前添加处理器会取消本轮通知，之后添加处理器会触发 rejectionHandled。监听器收到原始拒绝原因和 Promise。未监听的拒绝仍导致本次执行失败。默认 Rune 路径和 Web 继续使用原有拒绝计数。
 - [匹配校验](../../tools/node-compat/assert-match-interop.mts) 覆盖正则参数、严格模式共享方法和 diff 选项。[长字符串对照](../../tools/node-compat/assert-string-interop.mts) 验证 simple 和 full 的换行、截断和原始操作数。官方 `test-assert-class.js` 覆盖跳过原型时的嵌套对象与数组比较。
 - [正向断言](../../tools/node-compat/assert-custom-interop.mts) 和[反向断言](../../tools/node-compat/assert-negative-interop.mts) 覆盖默认与自定义消息、空字符串、错误身份及严格模式别名。[展开检查](../../tools/node-compat/inspect-expanded-interop.mts) 对照嵌套对象、数组空位、符号和附加属性。完整的长字符串、错误对象和多行差异仍需核对。
