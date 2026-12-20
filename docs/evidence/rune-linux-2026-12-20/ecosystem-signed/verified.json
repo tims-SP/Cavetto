@@ -1,0 +1,51 @@
+{
+  "publisher_sha256": "7c3c4592d8ff249e83516fa76af138505d216efcaabc2b05a924a39bc8b8c5cc",
+  "cli_sha256": "a889a3613129e36800afa6d41a556113c1b3ecf45985898a39b6eeac47efbf6a",
+  "downloads": [
+    {
+      "file": "Journal 1.cavetto",
+      "receipt": {
+        "capabilities": [
+          "storage.app"
+        ],
+        "digest": "0ce83794114e5fb3f9f4f3c8a2da0c19845337a1e54a0fde59acdb0ac3046c19",
+        "id": "org.example.notes",
+        "name": "Cavetto 笔记",
+        "publisher": "7c3c4592d8ff249e83516fa76af138505d216efcaabc2b05a924a39bc8b8c5cc",
+        "version": 1
+      },
+      "bytes": 78326,
+      "wrong_key_exit": 1
+    },
+    {
+      "file": "Journal 2.cavetto",
+      "receipt": {
+        "capabilities": [
+          "storage.app"
+        ],
+        "digest": "17d0d934c985178d2f721b864a7d9791046d2ac982790935570e0d5a29d4fe02",
+        "id": "org.example.notes",
+        "name": "Cavetto 笔记",
+        "publisher": "7c3c4592d8ff249e83516fa76af138505d216efcaabc2b05a924a39bc8b8c5cc",
+        "version": 2
+      },
+      "bytes": 68652,
+      "wrong_key_exit": 1
+    },
+    {
+      "file": "Journal 3.cavetto",
+      "receipt": {
+        "capabilities": [
+          "storage.app"
+        ],
+        "digest": "cc167c6a13c95d8ae68512dcd7dbb78f4707ce0cdb1076470a49edc2b5f6b3e7",
+        "id": "org.example.notes",
+        "name": "Cavetto 笔记",
+        "publisher": "7c3c4592d8ff249e83516fa76af138505d216efcaabc2b05a924a39bc8b8c5cc",
+        "version": 3
+      },
+      "bytes": 78326,
+      "wrong_key_exit": 1
+    }
+  ]
+}

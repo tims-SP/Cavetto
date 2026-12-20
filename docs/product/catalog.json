@@ -17984,7 +17984,8 @@
           "#174 · 50583506875 的 Linux Xvfb 两个场景通过，Chromium 等待 Rune 帧与 Worker 布局超时。其余四个平台被跳过。",
           "a2e08eb1 · Chromium CPU 调试构建，UI Kit 第 3 帧首次绘制应用内容，耗时 36,642 毫秒。完成前四次操作后，切换集合面板时新帧晚于 1,200 毫秒预算。见 docs/evidence/rune-linux-2026-12-20/uikit/web-debug。该次伴随并行编译，不能代表生产启动性能。",
           "优化 Web Rune WASM 搭配本机调试工具，Chromium CPU 上 UI Kit 首次观测到应用画面分别用时 21409 和 25406 毫秒，切换 tab-collections-btn 均未在原有 1200 毫秒内绘制新帧。见 docs/evidence/rune-linux-2026-12-20/web-release-failures/observations.json。",
-          "相同脚本 1ac9aeeb 与输入，单独运行 Chromium GUI 时 16428 毫秒观测到应用，随后 58 次动作均取得新帧。另一次诊断从开始等待到收到数据面板帧约 970、206、187 毫秒，未测物理呈现。1200 毫秒预算未变，负载影响待复测。见 docs/evidence/rune-linux-2026-12-20/uikit/web-release。"
+          "相同脚本 1ac9aeeb 与输入，单独运行 Chromium GUI 时 16428 毫秒观测到应用，随后 58 次动作均取得新帧。另一次诊断从开始等待到收到数据面板帧约 970、206、187 毫秒，未测物理呈现。1200 毫秒预算未变，负载影响待复测。见 docs/evidence/rune-linux-2026-12-20/uikit/web-release。",
+          "1891d9b2 临时诊断副本 · docs/evidence/rune-linux-2026-12-20/web-release-failures/app-diagnostic-1.json。Chromium 应用窗口第 5 次输入后等待修订 6，33970 毫秒开始等待，35212 毫秒收到第 30 帧，耗时约 1242 毫秒。该帧动画回调约 1246 毫秒。同一诊断脚本复测约 682 毫秒，见 app-diagnostic-2.json。保留超时，未证明具体瓶颈或物理呈现。"
         ],
         "limits": "未建立空载性能结论。",
         "next": "从独立工具包复测空目录重建，对照应用启动与首次进入集合面板的 CPU 绘制时间，独立复核冷启动、缓存和 GPU 路径。",
@@ -18043,7 +18044,8 @@
           "12-19 23:52 至 12-20 00:09 UTC · Node 24.24.0 / npm 11.21.3 的 npm run ci 和调试 bundle 全量生成通过。运行中有前端变更，需以固定提交重测。",
           "#174 · 50583506842 首败包含 Linux library 首页计数、安装管理器拒绝错误密钥后重选、Web 动画布局与弹窗重开、重挂载。50583506800 的 select_row 首次采样没有变更。50583506835 仅文档通过。",
           "aca62085 · Linux 本地 cargo run --locked -p cavetto-foundation-host --example library 保存及重启检查均通过。Web 调试版标准套件第二轮进入真实 TypeScript 操作，在 open-dialog-btn 失败。干净 CI、安装版与双端复验仍缺。",
-          "本机优化 Web Rune WASM 的标准 Chromium 套件通过，UA 内存取样超时。Linux 与 Web 的签名流程各自通过。UI Kit 完整流程切换到数据面板两次超时，后续重试通过。c2654c9b 独立工作树的目录检查、496 项 Python 测试与 npm run ci 通过。未完成同提交干净 CI。"
+          "本机优化 Web Rune WASM 的标准 Chromium 套件通过，UA 内存取样超时。Linux 与 Web 的签名流程各自通过。UI Kit 完整流程切换到数据面板两次超时，后续重试通过。c2654c9b 独立工作树的目录检查、496 项 Python 测试与 npm run ci 通过。未完成同提交干净 CI。",
+          "00d5d2dd · 独立工作树 500 项 Python 测试及 npm run ci 通过。1891d9b2 · 分发和桌面管理 50 项针对性测试通过。"
         ],
         "limits": "本地复测仅归属实际运行的入口。需要相同修订的干净 CI 与双端归档，仍需独立产品验收。",
         "next": "保留主机输出分组，补发行环境、跨平台与性能验收。",
@@ -18066,7 +18068,8 @@
         "evidence": [
           "docs/evidence/rune-linux-2026-12-19/ecosystem/recipient-1-download-review.png 首次确认页缺字，第二次复核和应用正文正常，系统已有 Noto CJK。",
           "08bd410 · 0015 版实际窗口首次显示宽度 [7,7]，202 ms 后 [18,19]。管理器已在工作线程测量签名名称，尚待实窗复验。",
-          "2da33f7 · docs/evidence/rune-linux-2026-12-19/manager-title/summary.json。CPU 三次与软件 Vulkan 一次，冷进程首次观察和稳定画面均 [18,19]，坏签名拒绝。"
+          "2da33f7 · docs/evidence/rune-linux-2026-12-19/manager-title/summary.json。CPU 三次与软件 Vulkan 一次，冷进程首次观察和稳定画面均 [18,19]，坏签名拒绝。",
+          "ecosystem-signed/summary.json · 调试桌面首装和更新的中文标题采样 199 帧和 216 帧，覆盖 4009 和 4008 毫秒，未观测到无效字形。留存首末帧。"
         ],
         "limits": "仅当前字体集和调试构建，采样不能证明所有设备首帧。",
         "next": "复查发行包的多语言名称、无覆盖字体与高 DPI。",
@@ -18599,7 +18602,8 @@
           "12-20 00:02–00:11 UTC · 5e3640f9 四种无效连接退出 1，无 panic。Cage 内嵌 Wayland 中 Reader→Board→Files 保存 193 字节；断开后重启核验文件摘要及收藏。docs/evidence/rune-linux-2026-12-19/wayland/。",
           "ce2afa1 · docs/evidence/rune-linux-2026-12-19/wayland-native/。实际 Sway 会话中保存 193 字节，正常关闭 0、服务中断 1、重启读回退出 0。37 项测试通过。",
           "22d0c3a · docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json。修复只传 WAYLAND_SOCKET 时的错误拒绝。五次真实 Wayland 进程 0/1/0/0/0，13 张画面；缺失、空、三个不可用组合均退出 1，--check 仍可无显示运行。",
-          "docs/evidence/rune-linux-2026-12-20/wayland/summary.json · Debug 桌面在嵌套 Sway 1.10.1、Xvfb、Pixman 下五次真实 Wayland 启动。保存、断线、重开、失效 DISPLAY 和预连接套接字的退出码为 0/1/0/0/0，导出文件一致。继承套接字的 Files 截图未见导入和打开文件夹按钮，须核实后续呈现。"
+          "docs/evidence/rune-linux-2026-12-20/wayland/summary.json · Debug 桌面在嵌套 Sway 1.10.1、Xvfb、Pixman 下五次真实 Wayland 启动。保存、断线、重开、失效 DISPLAY 和预连接套接字的退出码为 0/1/0/0/0，导出文件一致。继承套接字的 Files 截图未见导入和打开文件夹按钮，须核实后续呈现。",
+          "复核预连接会话的文件操作差异。tools/e2e/wayland_socket.py 移除两个显示名，crates/cavetto-capability-gateway/src/file_dialog_linux.rs 的 support 要求 DISPLAY 或 WAYLAND_DISPLAY，因而不提供导入或打开目录。单套接字下门户实际可用性待验证。"
         ],
         "limits": "调试版，嵌套 Sway 和 Xvfb，不含物理呈现。",
         "next": "在冻结 Release 的安装入口复测 X11 失效、Wayland 失效、预连接和中断后恢复。",
@@ -18757,7 +18761,9 @@
           "Node 24.24.0 两轮各 142 项，35 对通过，原 31 项保持，107 项尚未对齐。docs/evidence/node-utf8-linux-2026-12-20.json",
           "草案 #175 c0579b9b 基于 main。与 #174 6023c3d4 的 git merge-tree 检出 25 处文件冲突，涉及宿主、Worker、权限、构建及台账。该分支报告的样本与 Rune 分开记账。",
           "#175 更新至 44469440，新增测试运行器能力。50590088532、50590088632、50590088635 成功，核心运行仅覆盖 Linux 与 Web，未在 Rune 上验证。与 6023c3d4 的合并冲突仍涉及 25 个文件。",
-          "#175 更新至 524511fd，新增 HTTP 代理、WebSocket、文件链接、Utf8Stream 与同步子进程适配。相对 aa141bef 共改动 50 个文件，与 #174 仍有 25 个文件冲突。工作流 50594799742、50594799720、50594799686 通过。分支记录 test-util-format.js 未通过，上游套件与六端权限仍须分别验证。"
+          "#175 更新至 524511fd，新增 HTTP 代理、WebSocket、文件链接、Utf8Stream 与同步子进程适配。相对 aa141bef 共改动 50 个文件，与 #174 仍有 25 个文件冲突。工作流 50594799742、50594799720、50594799686 通过。分支记录 test-util-format.js 未通过，上游套件与六端权限仍须分别验证。",
+          "#175 更新至 0899ded0，SQLite 内存库会话、快照、备份与语句元数据有变化。工作流 50596186752、50596186839、50596186993 通过。与 #174 仍有 25 个冲突文件，未在 Rune 验收。",
+          "#175 继续更新至 29845b2c，新增 SQLite 标量、聚合、窗口函数和授权回调。相对 0899ded0 变更 14 个文件，与 #174 保持 25 个文件冲突。待在 Rune 下核对回调生命周期和重入限制。"
         ],
         "limits": "版本清单和产物一致不能证明每个内置模块实现。",
         "next": "对照 #59、#175 与 Rune 的 API 台账、官方样本和锁文件，先复核权限、生命周期及宿主接入。按同一提交分别验证原生与 Web，保留待核的行为差异。",
@@ -19344,7 +19350,8 @@
           "835fd14、f4e8bad · Core 与 CLI 实现应用签名、固定发布者和试用快照，待集成 Host。",
           "17e7717、a27437f · Core 引入单应用 VM 租约。旧 Debug 发行入口 c7ee29db16d2 通过 X11 窗口确认首帧与拒绝试用期写入，升级恢复已保存内容。",
           "e1d741a · 21 项 Core 安装回归通过，文件身份跨确认绑定，同版本重装或第二次卸载后旧记录不再匹配。",
-          "b258bdd · 受控发布者、独立公钥、拒绝并发变更和失败版本，v3 更新保留数据。"
+          "b258bdd · 受控发布者、独立公钥、拒绝并发变更和失败版本，v3 更新保留数据。",
+          "1891d9b2 · docs/evidence/rune-linux-2026-12-20/ecosystem-signed/verified.json。临时签名的三个下载包均通过 package verify，另一个公钥均被拒绝。回退并保留数据卸载后安装第 1 版，退出码 1 且明确拒绝版本倒退或发布标识变化。前后均无选中版本，保留同一发布者、最高版本 3 和数据，无撤销记录。归档公钥只能核对本次样本。"
         ],
         "limits": "需用新 VM 租约和正式安装入口验证。",
         "next": "验证损坏修复、空白试运行与正式安装入口。",
@@ -19444,7 +19451,8 @@
           "88a4a46 · 隔离回环客户端、服务端，用户在 Xvfb 操作 c7ee29db16d2。v1 输入保存，v2 失败后恢复，v3 安装、保存、回退，拒绝降级，卸载保留及删除分别验收。",
           "b258bdd · 新 Rune 路径下独立 SDK、服务与读者，18 帧原图和 10 次正常关窗。三版本发布、试运行失败、双应用及两类卸载通过。",
           "docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json · 同工程受控回环分发，分离发布者与客户端。两次系统文件选择、四次打开、两次保存、公钥和版本摘要一致。",
-          "四版本真窗验证下载中断、过期凭据、拒绝直接降级和确认回退。docs/evidence/rune-linux-2026-12-19/registry-window/resilience/summary.json"
+          "四版本真窗验证下载中断、过期凭据、拒绝直接降级和确认回退。docs/evidence/rune-linux-2026-12-19/registry-window/resilience/summary.json",
+          "ecosystem-signed/downloads · Linux 回环服务关闭后，用独立分发的测试公钥复核三个已下载文件与发布回执。第 2 版专用于失败恢复。未验证外部服务和发布者身份。"
         ],
         "limits": "受控测试，不使用生产密钥",
         "next": "验收发行服务重启、并发/网络中断、版本发布失败和归档恢复。",
@@ -19580,10 +19588,11 @@
           "6acdc9b · docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json。初次完整双接收环境有 163 事件、59 帧，五组离线验证通过，人工审查发现 M1-CJK。",
           "b1973fb · docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json，169 事件和 63 张画面。第 1 与第 3 版审核首帧至 4 秒后均可读。",
           "ecosystem-0442 · 170 个事件，63 张截图。SDK 0426 同目录双宿主、受控签名分发、CLI 失败恢复和图形安装更新重启卸载，与 installation-0442 同一 ELF。",
-          "docs/evidence/rune-linux-2026-12-20/ecosystem/summary.json · 同一工程双端热更新至 rev-741750a58515，170 个事件、63 张截图。临时签名及回环服务，CLI 走上传下载、故障恢复、升级、回退与两种卸载，桌面导入下载包、更新、重启两次、删除。Debug 桌面未正式安装，临时发布物未留存，旧版安装拒绝原因未独立确认。"
+          "docs/evidence/rune-linux-2026-12-20/ecosystem/summary.json · 同一工程双端热更新至 rev-741750a58515，170 个事件、63 张截图。临时签名及回环服务，CLI 走上传下载、故障恢复、升级、回退与两种卸载，桌面导入下载包、更新、重启两次、删除。Debug 桌面未正式安装，临时发布物未留存，旧版安装拒绝原因未独立确认。",
+          "docs/evidence/rune-linux-2026-12-20/ecosystem-signed/scope.json · 同源工程 rev-741750a58515，170 个事件、63 张原图。第 2 版试运行写入被拒，恢复第 1 版，更新第 3 版后完成回退、两种卸载和重装。桌面端手动导入第 1、3 版，保存、两次重启和删除通过。实测使用本机调试版，1891d9b2 离线复核。桌面端未重装。"
         ],
         "limits": "本地测试签名、回环服务。两名接收者独立，失败版本由 CLI 验证。非公网或六端验收。",
-        "next": "留存测试包和公钥复验签名及拒绝降级原因，复测离线、网络中断、安装权限变化及宿主跨版本升级，核对场景 A–F。",
+        "next": "用正式安装版复测开发到分发全程，覆盖桌面重装、离线、网络中断、安装权限变化及宿主跨版本升级，核对场景 A–F。",
         "decisions": [
           "install",
           "documents",
