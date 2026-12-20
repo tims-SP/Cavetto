@@ -404,6 +404,15 @@ impl NodeHost {
                         _ => "EIO: cannot bind UDP socket",
                     })?
             }
+            "tls_local_certificate" => {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                // A PEM file may contain more than a certificate. Only return
+                // the public leaf selected by the single-identity listener.
+                json!(self.config.server_identity.as_ref().and_then(|(cert, _)| {
+                    rustls_pemfile::certs(&mut cert.as_bytes())
+                        .next()?.ok().map(|der| STANDARD.encode(der))
+                }))
+            }
             // Applications may supply the same identity preinstalled by
             // the operator. Never install an application-selected key here.
             "tls_identity" => {

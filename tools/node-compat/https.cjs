@@ -9,14 +9,7 @@ const request=(input,o,cb)=>{if(typeof o==='function'){cb=o;o={}}return http.req
 function get(...args){const r=request(...args);r.end();return r}
 class SecureServer extends http.Server {
  constructor(options,listener){
-  if(options?.key||options?.cert||options?.pfx){
-   const denied=()=>Object.assign(Error('TLS identity must be installed by the host'),{code:'EACCES'});
-   if(options.pfx||!options.cert||!options.key)throw denied();
-   const digest=v=>require('./crypto.cjs').createHash('sha256').update(v).digest('hex');
-   if(!require('./bridge.cjs').rpc('tls_identity',digest(options.cert)+':'+digest(options.key)))throw denied();
-   const {key,cert,...rest}=options;
-   options=rest;
-  }
+  options=require("./tls-context.ts").serverOptions(options,require("./crypto.cjs").createHash);
   super(options,listener);
   this._tls=true;
   const {ALPNProtocols,ALPNCallback}=this.options;

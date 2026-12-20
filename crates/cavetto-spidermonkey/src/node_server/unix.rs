@@ -298,14 +298,14 @@ impl NodeServer {
             super::IO_TIMEOUT.min(std::time::Duration::from_millis(deadline))
         };
         self.runtime
-            .spawn(serve_unix(binding, guard, acceptor, tls, timeout));
+            .spawn(serve_unix(binding, Arc::new(guard), acceptor, tls, timeout));
         Ok(json!({"id":sid,"path":path}))
     }
 }
 
 async fn serve_unix(
     binding: Arc<Pin>,
-    guard: ListenerGuard,
+    guard: Arc<ListenerGuard>,
     acceptor: Option<Acceptor>,
     tls: Option<tokio_rustls::TlsAcceptor>,
     timeout: std::time::Duration,
@@ -335,7 +335,7 @@ async fn serve_unix(
             .accepted_sockets
             .fetch_add(1, Ordering::Relaxed);
         let sid = guard.listener;
-        let acceptor = acceptor.clone();
+        let acceptor = acceptor.clone().map(|raw| (raw, guard.clone()));
         let grant = grant.clone();
         let tls = tls.clone();
         let metrics = guard.metrics.clone();
@@ -356,10 +356,11 @@ async fn serve_unix(
                 };
                 metrics.tls_handshakes.fetch_add(1, Ordering::Relaxed);
                 let name = stream.get_ref().1.server_name().map(str::to_owned);
-                if let Some(raw) = acceptor {
-                    let info =
+                if let Some((raw, guard)) = acceptor {
+                    let mut info =
                         json!({"server":sid,"path":grant.scope,"encrypted":true,"servername":name});
-                    raw.serve(id(), stream, UNIX_LISTEN, &grant.scope, lease, info)
+                    super::super::node_io::describe_tls(&mut info, stream.get_ref().1);
+                    raw.serve(guard, id(), stream, UNIX_LISTEN, &grant.scope, lease, info)
                         .await;
                 } else {
                     super::serve(
@@ -368,9 +369,9 @@ async fn serve_unix(
                     )
                     .await;
                 }
-            } else if let Some(raw) = acceptor {
+            } else if let Some((raw, guard)) = acceptor {
                 let info = json!({"server":sid,"path":grant.scope});
-                raw.serve(id(), stream, UNIX_LISTEN, &grant.scope, lease, info)
+                raw.serve(guard, id(), stream, UNIX_LISTEN, &grant.scope, lease, info)
                     .await;
             } else {
                 super::serve(

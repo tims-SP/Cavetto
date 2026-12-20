@@ -116,9 +116,9 @@ impl Drop for ListenerGrant {
 // A zero listener count or a close event must imply the OS socket is closed.
 struct BoundListener {
     socket: Arc<tokio::net::TcpListener>,
-    _guard: ListenerGuard,
+    guard: Arc<ListenerGuard>,
 }
-struct ListenerGuard {
+pub(super) struct ListenerGuard {
     _reference: Arc<NetworkRef>,
     metrics: Arc<Metrics>,
     events: Events,
@@ -1166,13 +1166,13 @@ impl NodeServer {
         metrics.active_listeners.fetch_add(1, Ordering::AcqRel);
         let bound = BoundListener {
             socket: listener,
-            _guard: ListenerGuard {
+            guard: Arc::new(ListenerGuard {
                 _reference:reference,
                 metrics: metrics.clone(),
                 events: events.clone(),
                 listener: sid,
                 grant: grant.clone(),
-            },
+            }),
         };
         self.runtime.spawn(async move{
             let listener = bound;
@@ -1184,7 +1184,7 @@ impl NodeServer {
                 if !grant.valid(){break}
                 metrics.accepted_sockets.fetch_add(1,Ordering::Relaxed);
                 let Ok(lease)=SocketLease::admit(&metrics) else{drop(stream);continue};
-                let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();let raw=raw.clone();
+                let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();let raw=raw.clone().map(|r| (r, listener.guard.clone()));
                 tokio::spawn(async move{
                     if stream.set_nodelay(true).is_err(){return}
                     if raw.is_some(){lease.attach(&stream);}
@@ -1203,25 +1203,21 @@ impl NodeServer {
                         metrics.tls_handshakes.fetch_add(1,Ordering::Relaxed);
                         metrics.tls_handshake_ns.fetch_add(handshake_ns,Ordering::Relaxed);
                         metrics.tls_handshake_max_ns.fetch_max(handshake_ns,Ordering::Relaxed);
-                        if let Some(acceptor) = raw {
+                        if let Some((acceptor, guard)) = raw {
                             if grant.valid() {
                                 let mut info = metadata();
                                 let tls = stream.get_ref().1;
                                 info["servername"] = json!(tls.server_name());
-                                info["protocol"] = json!(match tls.protocol_version() {
-                                    Some(rustls::ProtocolVersion::TLSv1_3) => "TLSv1.3",
-                                    Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2",
-                                    _ => "unknown",
-                                });
-                                acceptor.serve(id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, info).await;
+                                super::node_io::describe_tls(&mut info, tls);
+                                acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, info).await;
                             }
                         } else {
                             let name = stream.get_ref().1.server_name().map(str::to_owned);
                             serve(stream,h2,sid,Some(local),Some(peer),true,name,grant,events,metrics,lease,header_deadline).await;
                         }
-                    } else if let Some(acceptor) = raw {
+                    } else if let Some((acceptor, guard)) = raw {
                         if grant.valid() {
-                            acceptor.serve(id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, metadata()).await;
+                            acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, metadata()).await;
                         }
                     } else {
                         serve(stream,h2,sid,Some(local),Some(peer),false,None,grant,events,metrics,lease,header_deadline).await

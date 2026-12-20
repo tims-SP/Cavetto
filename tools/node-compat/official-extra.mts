@@ -30,6 +30,7 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-bundled-subset",
   "tls-get-ca-certificates-default",
   "tls-get-ca-certificates-error",
+  "crypto-x509-hidden-slots", "tls-peer-certificate-multi-keys",
   "tls-set-default-ca-certificates-basic",
   "tls-set-default-ca-certificates-error",
   "tls-set-default-ca-certificates-mixed-types",
@@ -301,6 +302,10 @@ try {
         Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
       }
     }
+    for (const match of text.matchAll(/fixtures\.path\(['"]keys['"],\s*['"]([\w.-]+)['"]/g)) {
+      const file = "keys/"+match[1];
+      Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+    }
     for (const match of text.matchAll(/fixtures\.readKey\(['"]([\w.-]+)['"]/g)) {
       const file = "keys/"+match[1];
       Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
@@ -308,6 +313,12 @@ try {
     // Install only the pinned test identity in the loopback host. The
     // application still has to match the certificate and key fingerprints.
     const tls:Record<string,string> = {};
+    if (test.startsWith("tls-") && text.includes("rsa_cert.crt")) {
+      const key = (name:string) => readFileSync(join(checkout,"test/fixtures/keys",name),"utf8");
+      tls.BENCH_SERVER_CERT = key("rsa_cert.crt");
+      tls.BENCH_SERVER_KEY = key("rsa_private.pem");
+      tls.BENCH_HOST_CA = tls.BENCH_SERVER_CERT;
+    }
     if (test.startsWith("tls-") && text.includes("agent8-key.pem")) {
       const key = (name:string) => readFileSync(join(checkout,"test/fixtures/keys",name),"utf8");
       tls.BENCH_SERVER_CERT = key("agent8-cert.pem");

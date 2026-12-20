@@ -1,4 +1,6 @@
 const {getCACertificates,setDefaultCACertificates,hasDefaultOverride}=require("./tls-ca.ts");
+const peer=require("./tls-peer.ts");
+const {X509Certificate,createHash}=require("./crypto.cjs");
 const tlsContext=require("./tls-context.ts");
 const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
 class TLSSocket extends Socket{
@@ -26,8 +28,25 @@ class TLSSocket extends Socket{
   }
   super.hostConnected(info,local);
  }
- getPeerCertificate(){throw Error('ENOTSUP: certificate introspection')}
- getProtocol(){return this._tlsInfo?.protocol||null}
+ getPeerCertificate(detailed=false){
+  return this.destroyed?null:peer.legacyPeer(X509Certificate,this._tlsInfo?.peer,detailed);
+ }
+ getPeerX509Certificate(){
+  if(!this.destroyed)return peer.peerX509(X509Certificate,this._tlsInfo?.peer);
+ }
+ getX509Certificate(){
+  if(!this.destroyed && this._tlsInfo?.server){
+   const leaf=b.rpc("tls_local_certificate");
+   if(leaf)return new X509Certificate(Buffer.from(leaf,"base64"));
+  }
+ }
+ getCertificate(){return this.destroyed?null:(this.getX509Certificate()?.toLegacyObject()??{})}
+ getCipher(){return this.destroyed?null:tlsContext.cipherInfo(this._tlsInfo?.cipher)}
+ getEphemeralKeyInfo(){
+  if(this.destroyed||this._tlsInfo?.server)return null;
+  return peer.ephemeralKey(this._tlsInfo?.group);
+ }
+ getProtocol(){return this.destroyed?null:(this._tlsInfo?.protocol??"TLSv1.3")}
  isSessionReused(){return this._tlsInfo?.resumed===true}
 }
 function connect(...args){
@@ -40,7 +59,7 @@ function connect(...args){
  try{
   // Verification is mandatory. A request for a permissive policy still uses
   // the same host-controlled trust store and hostname checks as every dial.
-  const name=o.servername||o.host||o.socket?.remoteAddress||'127.0.0.1';
+  const name=o.servername||o.host||o.socket?.remoteAddress||'localhost';
   if(o.ca!==undefined){
    if(o.socket)throw Object.assign(Error('Custom CA for upgraded sockets unsupported'),{code:'ENOTSUP'});
    const list=Array.isArray(o.ca)?o.ca:[o.ca];
@@ -69,7 +88,8 @@ class Server extends TcpServer{
  constructor(options,listener){
   if(typeof options==='function'){listener=options;options={}}
   tlsContext.validate(options??{},true);
-  if(options?.key||options?.cert||options?.pfx||options?.requestCert){
+  options=tlsContext.serverOptions(options,createHash);
+  if(options?.requestCert){
    throw Object.assign(Error('TLS identity and trust policy are host supplied'),{code:'EACCES'});
   }
   super(options);
