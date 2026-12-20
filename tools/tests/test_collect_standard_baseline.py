@@ -100,9 +100,24 @@ class TestCollectStandardBaseline(unittest.TestCase):
 
     def test_sdk_fallback_must_have_actual_rtt_samples(self):
         cell = make_cell("web", "wasm32")
-        cell["host_benchmark"] = {"mode": "sdk_host_input_fallback", "steps": 5,
-                                  "dropped_or_overwritten": 0, "t4_gpu_present_latency_ms": None}
+        frames = [dict(event_sequence=i, store_sequence=2*i, scene_revision=i+6,
+                       frame_id=f"web-frame-{i}", rtt_us=22) for i in range(1, 6)]
+        cell["host_benchmark"] = {"mode": "sdk_host_input_fallback", "steps": 5, "framework": "solid",
+                                  "confirmed_frames": frames, "dropped_or_overwritten": 0,
+                                  "t4_gpu_present_latency_ms": None}
         self.assertEqual([cell], self.collect(cell)["cells"])
+        kit = dict(cell, framework="uikit", host_benchmark=dict(cell["host_benchmark"], framework="uikit",
+                                                               mode="sdk_ui_act_fallback"))
+        self.assertEqual([kit], self.collect(kit)["cells"])
+        for changes in ({"confirmed_frames": None}, {"confirmed_frames": frames[:-1]},
+                        {"mode": "sdk_host_input_fallback"}, {"framework": "solid"}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "SDK"):
+                self.collect(dict(kit, host_benchmark={**kit["host_benchmark"], **changes}))
+        for field in ("event_sequence", "store_sequence", "scene_revision", "frame_id", "rtt_us"):
+            for value in (None, False, 0 if field == "rtt_us" else frames[0][field]):
+                invalid = [*frames[:-1], {**frames[-1], field: value}]
+                with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "SDK frame"):
+                    self.collect(dict(kit, host_benchmark=dict(kit["host_benchmark"], confirmed_frames=invalid)))
         cell["host_benchmark"]["steps"] = 6
         with self.assertRaisesRegex(ValueError, "too few"):
             self.collect(cell)

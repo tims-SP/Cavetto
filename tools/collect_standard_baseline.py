@@ -88,6 +88,31 @@ def validate_suite_cell(cell: dict, path: Path) -> None:
         raise ValueError(f"{path}: invalid db5_backend {cell.get('db5_backend')!r}")
 
 
+def validate_sdk_frames(cell: dict, path: Path) -> None:
+    """A zero-drop SDK loop needs one distinct committed frame per action."""
+    benchmark = cell["host_benchmark"]
+    frames = benchmark.get("confirmed_frames")
+    expected_mode = "sdk_ui_act_fallback" if cell["framework"] == "uikit" else "sdk_host_input_fallback"
+    if benchmark["mode"] != expected_mode or benchmark.get("framework") != cell["framework"]:
+        raise ValueError(f"{path}: SDK benchmark identity mismatch")
+    if not isinstance(frames, list) or len(frames) != benchmark["steps"]:
+        raise ValueError(f"{path}: missing SDK frame confirmations")
+    previous = {"event_sequence": 0, "store_sequence": 0, "scene_revision": -1}
+    seen = set()
+    for frame in frames:
+        if not isinstance(frame, dict) or not positive(frame.get("rtt_us")):
+            raise ValueError(f"{path}: invalid SDK frame latency")
+        for field in previous:
+            value = frame.get(field)
+            if type(value) is not int or value <= previous[field]:
+                raise ValueError(f"{path}: missing or stale SDK frame {field}")
+            previous[field] = value
+        name = frame.get("frame_id")
+        if not isinstance(name, str) or not name.strip() or name in seen:
+            raise ValueError(f"{path}: missing or repeated SDK frame ID")
+        seen.add(name)
+
+
 def validate_measurements(cell: dict, path: Path) -> None:
     """Require actual timings before counting or comparing a complete suite result."""
     def latency(stats, key):
@@ -114,8 +139,10 @@ def validate_measurements(cell: dict, path: Path) -> None:
             raise ValueError(f"{path}: missing sdk_action_rtt_us")
         count(rtt, "samples")
         latency(rtt, "sdk_action_rtt_us")
-        if mode.startswith("sdk_") and rtt["samples"] < hb["steps"]:
-            raise ValueError(f"{path}: too few SDK fallback samples")
+        if mode.startswith("sdk_"):
+            if rtt["samples"] < hb["steps"]:
+                raise ValueError(f"{path}: too few SDK fallback samples")
+            validate_sdk_frames(cell, path)
     replay = cell.get("scenario_replay")
     if replay is not None:
         if not isinstance(replay, dict) or not positive(replay.get("total_ms")):
