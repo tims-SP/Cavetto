@@ -92,17 +92,110 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             path.unlink()
             target.rename(path)
 
+    def cargo_artifact(self, project, target):
+        host = project / "crates/cavetto-dev-host"
+        source = host / "src/bin/cavetto.rs"
+        manifest = host / "Cargo.toml"
+        binary = target / "release/cavetto"
+        self.file(source, b"fn main() {}")
+        self.file(manifest, b'[package]\nname = "cavetto-dev-host"\nversion = "0.1.0"')
+        self.file(binary, b"test binary").chmod(0o755)
+        return {
+            "reason": "compiler-artifact", "package_id": "path+" + host.as_uri() + "#0.1.0",
+            "manifest_path": str(manifest), "features": ["bundled-desktop", "spidermonkey"],
+            "target": {"name": "cavetto", "kind": ["bin"], "crate_types": ["bin"], "test": True,
+                       "src_path": str(source), "required-features": ["bundled-desktop"]},
+            "profile": {"test": False, "debug_assertions": False, "opt_level": "3", "debuginfo": 0},
+            "filenames": [str(binary)], "executable": str(binary), "fresh": False,
+        }
+
     def test_target_directory_uses_cargo_working_directory(self):
-        project = self.root / "nested" / "checkout"
+        project = self.root / "nested" / "源码 100%\u2028测试"
+        library = {"reason": "compiler-artifact", "target": {"name": "cavetto", "kind": ["lib"]}}
+        other = {"reason": "compiler-artifact", "target": {"name": "other", "kind": ["bin"]}}
+        done = {"reason": "build-finished", "success": True}
         for configured in (None, "cache/build", str(self.root / "outside")):
             env = {"CARGO_TARGET_DIR": configured} if configured else {}
+            target = project / (configured or "target")
+            artifact = self.cargo_artifact(project, target)
+            artifact["fresh"] = configured is None
+            events = "\n".join(json.dumps(e, ensure_ascii=False) for e in (library, artifact, other, done))
             with (self.subTest(target=configured), patch.dict(os.environ, env, clear=True),
                   patch.object(desktop, "ROOT", project), patch.object(desktop, "verify_inputs"),
                   patch.object(desktop.mozjs, "load_manifest", return_value={"targets": {}}),
                   patch.object(subprocess, "run") as run):
+                run.return_value.stdout = events
                 binary = desktop.build("x86_64", verified_bundle)
                 self.assertEqual(run.call_args.kwargs["cwd"], project)
-                self.assertEqual(binary, project / (configured or "target") / "release/cavetto")
+                self.assertEqual(run.call_args.kwargs["env"]["CARGO_TARGET_DIR"], str(target))
+                self.assertIn("--message-format=json-render-diagnostics", run.call_args.args[0])
+                self.assertEqual(binary, target / "release/cavetto")
+
+    def test_success_exit_does_not_substitute_for_complete_cargo_metadata(self):
+        target = self.root / "target"
+        artifact = self.cargo_artifact(self.root, target)
+        done = {"reason": "build-finished", "success": True}
+        with patch.object(desktop, "ROOT", self.root):
+            for messages in ([], [done], [artifact], [artifact, {"reason": "build-finished"}],
+                             [artifact, {**done, "success": False}], [artifact, artifact, done],
+                             [done, artifact], [artifact, done, done], [None, done]):
+                with self.subTest(events=messages), self.assertRaises(ValueError):
+                    desktop.cargo_release("\n".join(map(json.dumps, messages)), target)
+            with self.assertRaises(ValueError):
+                desktop.cargo_release("not-json\n" + json.dumps(done), target)
+
+    def test_release_metadata_binds_executable_to_profile_features_and_entry(self):
+        target = self.root / "target"
+        artifact = self.cargo_artifact(self.root, target)
+        done = {"reason": "build-finished", "success": True}
+
+        def check(**overrides):
+            rows = ({**artifact, **overrides}, done)
+            return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
+
+        with patch.object(desktop, "ROOT", self.root):
+            for key in ("package_id", "manifest_path", "target", "features", "profile", "executable", "filenames"):
+                with self.subTest(missing=key), self.assertRaises(ValueError):
+                    check(**{key: None})
+            for key, bad in (("src_path", str(self.root / "other.rs")), ("required-features", []),
+                             ("name", "cavetto-dev-host"), ("kind", ["lib"]), ("crate_types", ["rlib"])):
+                with self.subTest(target_field=key), self.assertRaises(ValueError):
+                    check(target={**artifact["target"], key: bad})
+            for key, bad in (("test", True), ("debug_assertions", True), ("test", 0),
+                             ("opt_level", "0"), ("opt_level", 3), ("opt_level", None)):
+                with self.subTest(profile_field=key, value=bad), self.assertRaisesRegex(ValueError, "optimized"):
+                    check(profile={**artifact["profile"], key: bad})
+            for features in (["bundled-desktop"], ["bundled-desktop", "control-server"],
+                             [*artifact["features"], "default"], [*artifact["features"], "spidermonkey"]):
+                with self.subTest(features=features), self.assertRaisesRegex(ValueError, "features"):
+                    check(features=features)
+            with self.assertRaisesRegex(ValueError, "source"):
+                check(package_id=artifact["package_id"].replace("#0.1.0", "#0.2.0"))
+            with self.assertRaisesRegex(ValueError, "executable"):
+                check(executable=str(target / "debug/cavetto"))
+            binary = Path(artifact["executable"])
+            binary.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "executable"):
+                check()
+            binary.unlink()
+            with self.assertRaisesRegex(ValueError, "executable"):
+                check()
+            stub = self.file("target/debug/cavetto", b"debug")
+            stub.chmod(0o755)
+            binary.symlink_to(stub)
+            with self.assertRaisesRegex(ValueError, "executable"):
+                check()
+
+    def test_a_changed_staging_copy_is_rejected_before_stripping(self):
+        binary = self.file("release/cavetto", b"release")
+
+        def changed(source, target, mode):
+            target.write_bytes(b"unrelated")
+
+        with patch.object(desktop, "copy", side_effect=changed), patch.object(desktop, "run") as run:
+            with self.assertRaisesRegex(ValueError, "changed while staging"):
+                desktop.stage(self.root / "output", binary, strip=True)
+            run.assert_not_called()
 
     def test_packaged_binary_matches_both_script_and_manifest(self):
         script = self.file("shell.js", b"export default 1")

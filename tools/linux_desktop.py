@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import importlib.util
+import json
 import mmap
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+from urllib.parse import unquote
 
 import verify_mozjs_prebuilt as mozjs
 from verify_package import inspect_elf
@@ -107,10 +109,63 @@ def verify_embedded(binary, assets):
                 raise ValueError(f"Missing or stale embedded release asset: {path.name}")
 
 
+def cargo_release(output, target_dir):
+    """Bind the package to Cargo's actual desktop binary from this successful build."""
+    artifact = None
+    finished = False
+    # Other Unicode separators can occur in a valid path within one JSON record.
+    for line in output.split("\n"):
+        if not line:
+            continue
+        event = json.loads(line)
+        if finished or not isinstance(event, dict):
+            raise ValueError("Invalid Cargo message sequence")
+        if event.get("reason") == "build-finished":
+            if event.get("success") is not True:
+                raise ValueError("Cargo did not confirm a successful build")
+            finished = True
+        elif event.get("reason") == "compiler-artifact":
+            target = event.get("target")
+            if not isinstance(target, dict):
+                raise ValueError("Invalid Cargo target")
+            if target.get("name") != "cavetto" or target.get("kind") != ["bin"]:
+                continue
+            if artifact is not None:
+                raise ValueError("Ambiguous Cavetto desktop binaries in Cargo messages")
+            artifact = event
+    if not finished or artifact is None:
+        raise ValueError("Incomplete Cargo desktop build receipt")
+
+    manifest = release_input("crates/cavetto-dev-host/Cargo.toml")
+    source = release_input("crates/cavetto-dev-host/src/bin/cavetto.rs")
+    version = tomllib.loads(manifest.read_text("utf-8"))["package"]["version"]
+    package = artifact.get("package_id")
+    target = artifact["target"]
+    if (not isinstance(package, str) or unquote(package) != f"path+file://{manifest.parent}#{version}"
+            or artifact.get("manifest_path") != str(manifest) or target.get("src_path") != str(source)
+            or target.get("crate_types") != ["bin"] or target.get("required-features") != ["bundled-desktop"]):
+        raise ValueError("Cargo desktop artifact comes from an unexpected source")
+    features = artifact.get("features")
+    if (not isinstance(features, list) or len(features) != 2
+            or "bundled-desktop" not in features or "spidermonkey" not in features):
+        raise ValueError("Unexpected Cargo desktop features")
+    # target.test describes test support. Only profile.test identifies a test build.
+    profile = artifact.get("profile")
+    if (not isinstance(profile, dict) or profile.get("test") is not False
+            or profile.get("debug_assertions") is not False or profile.get("opt_level") != "3"):
+        raise ValueError("Expected an optimized Cargo release binary with debug assertions disabled")
+    binary = target_dir / "release/cavetto"
+    if (artifact.get("executable") != str(binary) or artifact.get("filenames") != [str(binary)]
+            or binary.resolve() != binary or not binary.is_file() or not os.access(binary, os.X_OK)):
+        raise ValueError("Unexpected or missing Cargo release executable")
+    return binary
+
+
 def build(arch, verified_bundle):
     env = os.environ.copy()
     # Both Cargo and the asset build run from ROOT, even when invoked from a subdirectory.
     target = (ROOT / env.get("CARGO_TARGET_DIR", "target")).resolve()
+    env["CARGO_TARGET_DIR"] = str(target)
     pin = "linux-" + arch
     manifest = mozjs.load_manifest()
     if pin in manifest["targets"]:
@@ -132,11 +187,12 @@ def build(arch, verified_bundle):
         env["MOZJS_FROM_SOURCE"] = "1"
     subprocess.run(["node", "tools/build.mjs", "--all"], cwd=ROOT, check=True, env=env)
     verify_inputs(verified_bundle)
-    subprocess.run(["cargo", "build", "--locked", "--release",
-                    "-p", "cavetto-dev-host", "--no-default-features",
-                    "--features", "bundled-desktop", "--bin", "cavetto"],
-                   cwd=ROOT, check=True, env=env)
-    return target / "release/cavetto"
+    result = subprocess.run(
+        ["cargo", "build", "--locked", "--release", "--message-format=json-render-diagnostics",
+         "-p", "cavetto-dev-host", "--no-default-features", "--features", "bundled-desktop",
+         "--bin", "cavetto"], cwd=ROOT, check=True, env=env, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    return cargo_release(result.stdout, target)
 
 
 def verify_binary(binary, arch, version, cwd):
@@ -173,8 +229,11 @@ def copy(source, target, mode=0o644):
 
 def stage(root, binary, *, strip=False):
     root.mkdir(mode=0o755)
+    original = digest_file(binary) if strip else None
     copy(binary, root / "cavetto", 0o755)
     if strip:
+        if digest_file(root / "cavetto") != original:
+            raise ValueError("Cargo executable changed while staging")
         # Only the staged copy is stripped. Keep the original Cargo artifact
         # for debugging without forcing a rebuild of every dependency.
         run("strip", "--strip-unneeded", root / "cavetto")

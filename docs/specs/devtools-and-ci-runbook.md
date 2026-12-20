@@ -145,6 +145,8 @@ python3 tools/e2e/run-linux-manager.py --compact \
 
 在固定的源码检出目录内完成 `npm ci`，再运行 `python3 tools/package_core.py linux --release --deb --out target/linux-desktop`。九个内置角色的[构建清单](../../tools/app-build.mjs)记录每个输入模块编译前的 SHA-256。[桌面打包器](../../tools/linux_desktop.py)在编译前和封装时复查入口、共享模块和嵌套 npm 依赖。请保留同一份源码和依赖直至打包完成。遇到 `Stale release module` 时先核对报错的角色和相对路径，再从同一版本恢复依赖并重新构建。绝对路径、越界路径和经过符号链接的输入会中止桌面打包。此检查只用于仓库内的 Linux 桌面构建。
 
+打包器从本轮 Cargo 的 JSON 输出识别唯一的 `cavetto` 可执行文件，核对工作区、包版本、桌面源码入口和产物路径。默认发布配置使用优化等级 3，关闭调试断言和测试模式，只启用 `bundled-desktop` 和 `spidermonkey`。Cargo 可以复用匹配的缓存。收到成功的 `build-finished` 后，打包器核对暂存副本的摘要再移除符号。单独执行 `cavetto --check` 只校验程序内嵌资源，无法确认构建配置或窗口是否可操作。
+
 在未安装 Cavetto 的 Linux 机器上以普通用户运行。除上述窗口和开发依赖外，还要准备 `dpkg`、`desktop-file-validate`、`gio` 和 `xprop`。将同一构建的 portable 压缩包、Debian 包与 `SHA256SUMS` 放入单独目录。[Linux 安装工作流](../../.github/workflows/cavetto-linux-desktop.yml)从仓库构建发布版 CLI 和 SDK。已有产物时，可直接指定路径。
 
 ```sh
