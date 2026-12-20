@@ -4,7 +4,7 @@
 use super::{node_key, RuneView};
 use cavetto_scene_mutation::contract::{parse_focus_props, OverlayIntent, OverlaySpec};
 use cavetto_scene_mutation::SceneNode;
-use rune::{col, Align, Color, El, ScrollSpec, Side};
+use rune::{col, Align, Color, El, Pick, PointerButton, ScrollSpec, Side};
 
 const TARGET: &str = "cavetto-overlays";
 
@@ -138,10 +138,39 @@ fn behavior(
         el = el.on_escape(move |view: &mut RuneView, _| on_escape(view));
     }
     if spec.dismiss_on_outside {
-        el = el.on_any_press(move |view: &mut RuneView, _, p, _| {
-            if p.x < 0.0 || p.y < 0.0 || p.x >= p.w || p.y >= p.h {
-                dismiss(view);
+        // A trigger controls its own open state. Dismissing on pointer-down
+        // and toggling on pointer-up would reopen it in the same gesture.
+        let opener = anchor
+            .filter(|&id| {
+                !modal
+                    && matches!(spec.scope, OverlayIntent::Popover | OverlayIntent::Tooltip)
+                    && view.scene.has_listener(id, "click")
+                    && view.scene.input_path(id, id)
+            })
+            .map(|id| node_key(generation, id));
+        el = el.on_any_press(move |view: &mut RuneView, button, p, tx| {
+            if (0.0..p.w).contains(&p.x) && (0.0..p.h).contains(&p.y) {
+                return;
             }
+            let Some(key) = opener.as_ref().filter(|_| button == PointerButton::Primary) else {
+                dismiss(view);
+                return;
+            };
+            // Use Rune's topmost visible interactive hit, not the trigger's
+            // bounding box. A different portal may be covering the trigger.
+            let key = key.clone();
+            let dismiss = dismiss.clone();
+            tx.element_at_with(
+                p.window_x,
+                p.window_y,
+                Pick::new().interactive(true),
+                move |view: &mut RuneView, hit, tx| {
+                    tx.live_only();
+                    if hit.as_ref().and_then(|target| target.key()) != Some(key.as_str()) {
+                        dismiss(view);
+                    }
+                },
+            );
         });
     }
     el

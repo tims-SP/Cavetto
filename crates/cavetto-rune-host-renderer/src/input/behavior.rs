@@ -1,6 +1,8 @@
 //! Rune Runtime component tests. These use its own focus, modal, text and key
 //! handling with a recording event sink. OS input belongs in run-native-project.py.
 
+mod anchored_press;
+
 use crate::{node_key, RuneView};
 use cavetto_scene_mutation::{
     contract::HostEvent,
