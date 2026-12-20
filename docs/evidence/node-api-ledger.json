@@ -1358,7 +1358,8 @@
         "TCP 本地与远端端点属性、监听状态、读写计数、分块写入、大报文累计长度、重连与关闭事件",
         "Linux TCP 流量类别读写、连接前后重置、重复重置，以及监听器和带超时连接的 ref/unref 生命周期",
         "Linux BoundSocket 同步预绑定、端口复用、服务端与客户端移交、Unix 源地址、抽象套接字、重连、重复移交和撤权释放",
-        "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口"
+        "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口",
+        "Linux 重复监听相同端口异步派发 EADDRINUSE，独占进程替换后可重新绑定原监听端口"
       ],
       "note": ""
     },
@@ -1652,7 +1653,7 @@
         "浏览器 WASI 仅无宿主进程的简化全局对象，nextTick 复用微任务"
       ],
       "restrictions": [
-        "环境由宿主提供，版本表示兼容目标，无宿主进程控制",
+        "环境由宿主提供，版本表示兼容目标。共享宿主不提供进程级控制",
         "原生 cwd 与 chdir 使用应用私有路径，不更改宿主工作目录",
         "原生 process.exit 只终止当前应用实例，宿主可读取退出码和最终场景。排除 V8 版本、调试端口与堆诊断契约",
         "应用无宿主交互终端，stdin 到达 EOF，stdout/stderr 通过日志写出。",
@@ -1666,7 +1667,8 @@
         "process.kill 只查询和控制当前应用登记的活动子进程，仅支持信号 0、SIGTERM、SIGKILL、SIGHUP 和 SIGINT。",
         "process.reallyExit 仅终止当前应用实例，跳过监听器，不终止宿主进程",
         "应用中止只终止该实例，只有独立的 Linux 子入口测试进程发出 SIGABRT",
-        "仅 Linux 独占进程显式选择 IsolatedCredentials 后可以修改进程身份，授权仍受操作系统限制。特权切换到另一用户及组尚未验证。"
+        "仅 Linux 独占进程显式选择 IsolatedCredentials 后可以修改进程身份，授权仍受操作系统限制。特权切换到另一用户及组尚未验证。",
+        "仅接受宿主预先授权的 /cavetto 和完整参数。未授权路径返回 ERR_ACCESS_DENIED，不支持任意原生程序及其 ENOENT 终止路径。"
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
@@ -1703,7 +1705,8 @@
         "tools/node-compat/generate-constants.cjs",
         "tools/node-compat/process-signals.ts",
         "tools/node-compat/process-credentials.ts",
-        "crates/cavetto-spidermonkey/src/node_host/credentials.rs"
+        "crates/cavetto-spidermonkey/src/node_host/credentials.rs",
+        "tools/node-compat/process-execve.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1722,7 +1725,8 @@
         "tools/node-compat/process-kill-interop.mts",
         "tools/node-compat/really-exit-interop.mts",
         "tools/node-compat/process-abort-interop.mts",
-        "tools/node-compat/process-credentials-interop.mts"
+        "tools/node-compat/process-credentials-interop.mts",
+        "tools/node-compat/process-execve-interop.mts"
       ],
       "tested_surfaces": [
         "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
@@ -1741,7 +1745,8 @@
         "子进程信号名称和编号、信号 0、参数错误及退出与关闭顺序",
         "process.reallyExit 终止当前应用实例并跳过退出监听器",
         "process.abort 的不可构造性、隔离子进程 SIGABRT 和 exit、close 顺序",
-        "Linux 独占进程对照 setuid、seteuid、setgid、setegid、setgroups 和 initgroups，覆盖当前身份、未知名称、参数边界和默认宿主拒绝"
+        "Linux 独占进程对照 setuid、seteuid、setgid、setegid、setgroups 和 initgroups，覆盖当前身份、未知名称、参数边界和默认宿主拒绝",
+        "Linux 独占进程通过 execve 替换应用入口。同一 PID、环境与工作目录、退出处理、参数校验、Worker、进程权限及端口重新绑定"
       ],
       "note": ""
     },

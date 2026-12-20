@@ -52,13 +52,14 @@ node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
 node tools/node-compat/report-interop.mts "$exe" > report-interop.json
 node tools/node-compat/fork-entry.mts "$exe" > fork-entry.json
 node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
-for probe in trace-sigint process-credentials event-warning custom-event event-registration events-once get-listeners tracing-channel listener-count event-limits readline-lines; do
+for probe in process-execve trace-sigint process-credentials event-warning custom-event event-registration events-once get-listeners tracing-channel listener-count event-limits readline-lines; do
   node "tools/node-compat/$probe-interop.mts" "$exe" > "$probe.json"
 done
 emitters=(node-official/test/parallel/test-event-emitter-*.js)
 test "${#emitters[@]}" -eq 26
 emitters=("${emitters[@]##*/test-}")
 node tools/node-compat/official-extra.mts node-official "$exe" "${emitters[@]%.js}"
+node tools/node-compat/official-extra.mts node-official "$exe" process-execve-validation process-execve-worker-threads process-execve process-execve-on-exit process-execve-permission-granted process-execve-permission-fail process-execve-socket net-eaddrinuse
 node tools/node-compat/official-extra.mts node-official "$exe" trace-sigint-in-worker
 node tools/node-compat/official-extra.mts node-official "$exe" process-euid-egid process-uid-gid process-initgroups process-setgroups
 node tools/node-compat/official-extra.mts node-official "$exe" tls-socket-constructor-alpn-options-parsing tls-alpn-callback-sync-write tls-alpn-callback-sync-end tls-server-connection-server > tls-wrap.jsonl
