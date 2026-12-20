@@ -270,6 +270,8 @@ try {
   assert(preferences, "Published SDK must include the preferences example");
   const plan = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][3]?.[1];
   assert(plan, "Published SDK must include the calendar example");
+  const excerpts = [...readme.matchAll(/~~~tsx\n([\s\S]+?)\n~~~/g)][4]?.[1];
+  assert(excerpts, "Published SDK must include the excerpt example");
   npm(project, ["exec", "--", "cavetto-app", ...init.map(arg => arg === "notes" ? "." : arg)], /EEXIST/);
   assert.equal(fs.readFileSync(main, "utf8"), source);
 
@@ -463,12 +465,40 @@ try {
   assert.equal(dates.attribute("reading-month-day-1", "selected"), true);
   assert.equal(bar(), 4);
 
+  fs.writeFileSync(main, excerpts);
+  npm(project, buildDebug);
+  const reading = await run(debug, undefined, "excerpt");
+  assert.equal(reading.attribute("excerpt", "selectable"), true);
+  assert.equal(reading.attribute("read-more", "role"), "link");
+  assert.equal(reading.attribute("pages-prev", "disabled"), true);
+  assert.equal(reading.attribute("books-prev", "disabled"), true);
+  assert.deepEqual(reading.ownerChain("excerpt", "excerpt"), ["Typography"]);
+  assert.deepEqual(reading.ownerChain("reading-guide", "reading-guide"), ["column"]);
+  const firstTitle = reading.owner("title-0");
+  assert(firstTitle);
+  await reading.click("pages-next");
+  assert(reading.hasText("水滴落进茶杯。"));
+  await reading.click("pages-next");
+  assert.equal(reading.attribute("pages-next", "disabled"), true);
+  await reading.click("books-next");
+  assert.equal(reading.attribute("pages-prev", "disabled"), true);
+  assert.equal(reading.attribute("books-next", "disabled"), true);
+  assert.equal(reading.owner("title-0"), undefined);
+  assert(reading.owner("title-1"));
+  await reading.click("books-prev");
+  assert.equal(reading.owner("title-0"), firstTitle);
+  assert.equal(reading.instanceCount("title-0"), 1);
+  await reading.click("read-more");
+  assert.equal(reading.attribute("full-text", "role"), "dialog");
+  await reading.click("back");
+  assert.equal(reading.owner("full-text"), undefined);
+
   fs.writeFileSync(main, source);
   fs.writeFileSync(config, JSON.stringify(valid));
   npm(project, ["run", "build"]);
   checkBundle(release);
   await checkScene(release);
-  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft, preferences and calendar guides");
+  console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft, preferences, calendar and excerpt guides");
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }

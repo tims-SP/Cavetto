@@ -121,15 +121,19 @@ class NotesProject:
         until(lambda: (self.query(control) or {}).get("states", {}).get(name) is expected,
               f"{control} {name} = {expected}")
 
-    def check_map(self, public_id="save-note", *, reverse=False):
+    def check_map(self, public_id="save-note", *, reverse=False, declaration=None, hidden=()):
         result = self.control("source", "--id", public_id)
         revision = json.loads(Path(str(self.bundle) + ".manifest.json").read_text())["code_revision"]
         require(result["status"] == "resolved" and not result.get("stale")
                 and result["activeCodeRevision"] == revision and result["sourcemapRevision"] == revision,
                 "source lookup has stale generation")
         lines = self.source.read_text().splitlines()
-        expected = [i for i, line in enumerate(lines, 1) if f'id="{public_id}"' in line]
-        require(len(expected) == 1, f"expected one JSX element with id {public_id}")
+        # Lists can render multiple IDs from the same JSX expression. Require
+        # a unique declaration and resolve back to the same mounted node.
+        needle = declaration if declaration is not None else f'id="{public_id}"'
+        expected = [i for i, line in enumerate(lines, 1) if needle in line]
+        require(needle and len(expected) == 1 and lines[expected[0] - 1].count(needle) == 1,
+                f"expected one JSX declaration for {public_id}")
         components = result["matches"][0]["components"]
         locations = [component for component in components
                      if (component.get("source_file") or "").endswith("src/main.tsx")
@@ -142,6 +146,8 @@ class NotesProject:
             require(any(node["publicId"] == public_id and node["nodeId"] == result["matches"][0]["nodeId"]
                         for node in lookup["sceneNodes"]),
                     f"src/main.tsx line {expected[0]} did not resolve back to {public_id}")
+            require(not any(node["publicId"] in hidden for node in lookup["sceneNodes"]),
+                    f"src/main.tsx line {expected[0]} still includes hidden nodes")
         self.record("source", id=public_id, revision=revision, file=locations[0]["source_file"],
                     line=locations[0]["source_line"], reverse=reverse)
         return revision

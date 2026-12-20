@@ -264,6 +264,81 @@ mount(ReadingPlan);
 
 Calendar 和 DatePicker 支持相同的 date 和 onDateChange。提供 date 时应用负责更新它，null 表示未选择。省略 date 可使用组件内部状态，用 defaultDate 设置初值。配对传入 year、month 与 onMonthChange 可控制翻页。只读的月份不显示为可翻页。isDateDisabled 接收完整日期，disabled 停用整个控件。旧的 Calendar.selectedDay、onSelectDay 与 DatePicker.value、onChange 仍适用于只处理日号的表单。需要跨月或区分年份时使用完整日期。
 
+## 摘录与翻页
+
+把下面的示例粘贴到 src/main.tsx。两篇小文各有三个片段。先从《雨后》翻到第二段，拖动选中文字，按 Ctrl+C，再把它粘贴到摘录框。切换到《清晨》时页码回到第一页，摘录不变。本例只在当前会话中保留摘录。要跨会话保存，沿用脚手架的 storage.get 和 storage.set。
+
+~~~tsx
+import { createSignal } from "solid-js";
+import { mount } from "@cavetto/sdk";
+import { themes } from "@cavetto/sdk/tokens";
+import { Button, Carousel, Dialog, Input, Pagination, Typography } from "@cavetto/sdk/ui";
+
+const works = [
+  { title: "雨后", lines: ["雨停在窗沿。", "水滴落进茶杯。", "屋檐下又响起脚步。"] },
+  { title: "清晨", lines: ["木门轻响。", "渔船离开小港。", "晨光掠过湿润的石阶。"] },
+];
+
+function Excerpts() {
+  const [index, setIndex] = createSignal(0);
+  const [page, setPage] = createSignal(1);
+  const [note, setNote] = createSignal("");
+  const [open, setOpen] = createSignal(false);
+  const work = () => works[index()]!;
+  const titles = works.map((item, i) => <label id={"title-" + i}>{item.title}</label>);
+  return (
+    <column width="full" height="full" padding={12} align="center" overflow="scroll"
+      background={themes.light.background} color={themes.light.foreground}>
+      <column width={292} gap={14}>
+        <Typography variant="h2">摘录簿</Typography>
+        <Carousel id="books" theme="light" locale="zh-CN" name="切换文章"
+          items={titles} index={index()} onIndexChange={i => { setIndex(i); setPage(1); }} />
+        <Typography id="excerpt" selectable>{page()}. {work().lines[page() - 1]}</Typography>
+        <Pagination id="pages" theme="light" locale="zh-CN" name="选择片段"
+          totalPages={work().lines.length} page={page()} onPageChange={setPage} />
+        <Input id="clip" theme="light" name="我的摘录" value={note()}
+          placeholder="将摘录粘贴在这里" onInput={setNote} />
+        <Button id="clear" theme="light" variant="secondary" label="清空摘录"
+          disabled={!note()} onClick={() => setNote("")} />
+        <column id="reading-guide" height={110} overflow="scroll" gap={12}>
+          <Dialog id="full-text" title={work().title} theme="light"
+            open={open()} onOpenChange={setOpen}
+            trigger={<Button id="read-more" label="查看全文" role="link" theme="light"
+              variant="outline" onClick={() => setOpen(true)} />}>
+            <Typography selectable>{work().lines.join("\n")}</Typography>
+            <Button id="back" theme="light" label="返回" onClick={() => setOpen(false)} />
+          </Dialog>
+          <column gap={12} flexShrink={0}>
+            <label id="guide-copy">拖动选中想保留的片段。</label>
+            <label>按 Ctrl+C 复制，再粘贴到摘录框。</label>
+            <label>你还可以在摘录框里写下自己的想法。</label>
+            <label>切换文章时会保留摘录。</label>
+            <label id="guide-last">退出应用前请自行保存摘录。</label>
+          </column>
+        </column>
+      </column>
+    </column>
+  );
+}
+
+mount(Excerpts);
+~~~
+
+视口中的“查看全文”是页内链接。按 Enter 打开全文，按 Esc 返回。该链接有焦点时，Space 滚动提示文字，Shift+Space 反向滚动。
+
+要核对调试器位置，在摘录簿启动后运行以下命令。沿用上文的 cli 和 ready 变量。默认显示《雨后》时 title-0 位于生成标题的 label。切换到《清晨》后，请改查 title-1。两者来自同一行，只有当前标题处于挂载状态。反向查询使用当前项目实际的行号。
+
+~~~sh
+"$cli" --ready-file "$ready" source --id title-0
+"$cli" --ready-file "$ready" source --id excerpt
+line=$(grep -n 'id={"title-" + i}' src/main.tsx | cut -d: -f1)
+"$cli" --ready-file "$ready" source --file src/main.tsx --line "$line"
+~~~
+
+- Pagination 从第 1 页开始。省略 page 时由组件保存当前页，初值由 defaultPage 设置。totalPages 可以是 0。
+- Carousel 从索引 0 开始。省略 index 时由组件保存当前位置，初值由 defaultIndex 设置。当前项以外的内容在切换时卸载，切回后恢复监听器。
+- 传入受控值时由应用在回调中写回。缺少对应回调、disabled 为 true、集合为空或已到边界时，相应的翻页按钮停用。数量与位置须为安全整数。数量为负或数值非法时显示错误并停用翻页。集合缩小时当前位置限制到可用范围，不会自动调用回调。
+
 ## 产物边界
 
 - 调试构建写入 dist/app.debug.js、同名 .map 与 .manifest.json。源码映射包含源码，供本地调试使用。
@@ -295,3 +370,21 @@ python3 tools/e2e/run-native-project.py \
 验收程序从压缩包创建临时应用，在隔离的 X11 桌面打开 Rune 窗口。它通过 XTEST 驱动键鼠，使用 CLI 观察实际状态。先验证剪贴板、中文组合输入、保存、错误构建、重新加载和源码定位，再滚动多行笔记，选中并复制首尾两行，在 1.5 倍缩放下重启、调整窗口并重新保存。随后从本说明直接提取草稿示例，检查只读复制、菜单键盘选择、模态焦点和显式确认。程序将事件摘要和窗口截图留在指定的新目录中。
 
 省略 --ime 会跳过输入法检查。程序还会采样笔记框的占位文字和正文像素，记录与背景的对比度。单处采样无法代表全部主题和控件。虚拟显示与软件渲染的验证范围不含物理显示器、硬件 GPU 或 Wayland。
+
+### 同一应用在 Linux 和 Web Preview 的验收
+
+安装 Python 的 Playwright 包和 Chromium。在仓库根目录运行以下命令。程序从压缩包读取示例代码，先用 XTEST 操作独立的 X11 桌面，再在独立的 Chromium 上下文操作同一份应用。摘录检查会在临时浏览器里对本地预览站点授予剪贴板权限，写入测试文本并核对实际的复制粘贴结果。应用本身只处理文本输入。
+
+~~~sh
+(
+  set -eu
+  for example in sources calendar excerpts
+  do
+    python3 "tools/e2e/run-project-$example.py" \
+      --sdk "$PWD/cavetto-sdk-0.1.0.tgz" --dev-home "$CAVETTO_DEV_HOME" \
+      --executable "$(command -v chromium)" --out "$(mktemp -d)/$example"
+  done
+)
+~~~
+
+核对每个输出目录的 summary.json 和对应截图。每项通过时应有 same-project-passed 事件，记录源码和调试包的 SHA-256。三个场景分别检查阅读偏好的组件定位与重新挂载、日期选择和柱形图像素、摘录翻页和焦点恢复。

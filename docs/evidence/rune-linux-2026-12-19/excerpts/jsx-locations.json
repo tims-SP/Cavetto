@@ -1,0 +1,93 @@
+{
+  "scope": "Controlled Node 24.24.0 SDK comparison on the same installed example and path. V8 VM observations, not a physical host run. Source lines are one-based, columns zero-based.",
+  "method": "With the same UI Kit and README, pack @cavetto/sdk before and after e966fc7. Install each tarball into the same project, run typecheck, build and build -- --profile=debug, read active ownership and decode generated positions with node:module SourceMap. Compare all six release modules and the standalone release bundle by SHA-256.",
+  "automated_regressions": [
+    "node --test tools/tests/test_sdk_build.mjs",
+    "npm run test:app-sdk",
+    "See excerpts.json for the separate real-host checks. Its archive differs from the after archive only in README.md."
+  ],
+  "before": {
+    "recorded_utc": "2026-12-20T00:46:59+00:00",
+    "sdk_sha256": "6bbf0e955cf2d1f61a84ac1a17e0476ae5029878e8e0a58d5e8fecab8ecdfadf",
+    "project_sha256": {
+      "src/main.tsx": "4a0b5df6cfa7b44f55be5014db9f60a2a832ce56d1040d74afff3f7b8e9c6d8f",
+      "dist/app.js": "35171af78c3b383a7451f02652de939d11fc8429033341345ab5b97f12e8abde",
+      "dist/app.debug.js": "a5f5dc02cbbeef888f6cae6c0e60c96480c12736988d609def25023d740c5e70"
+    },
+    "main_tsx": {
+      "title-0": null,
+      "reading-guide": null,
+      "guide-copy": null,
+      "excerpt": {
+        "node": 23,
+        "owner": "Typography",
+        "line": 25,
+        "column": 9
+      },
+      "read-more": {
+        "node": 39,
+        "owner": "Button",
+        "line": 35,
+        "column": 22
+      }
+    },
+    "title_0_after_unmount": null,
+    "title_0_after_remount": null
+  },
+  "after": {
+    "recorded_utc": "2026-12-20T00:47:23+00:00",
+    "sdk_sha256": "a1a806e559a1dd3d04bb3a59e2771e46b61575ac20eed24a5a95703fafdad3a5",
+    "project_sha256": {
+      "src/main.tsx": "4a0b5df6cfa7b44f55be5014db9f60a2a832ce56d1040d74afff3f7b8e9c6d8f",
+      "dist/app.js": "35171af78c3b383a7451f02652de939d11fc8429033341345ab5b97f12e8abde",
+      "dist/app.debug.js": "3099f6820a8065deaa11d435fe17ea4f920a9552d2cd2a5a6102c5082108f769"
+    },
+    "main_tsx": {
+      "title-0": {
+        "node": 2,
+        "owner": "label",
+        "line": 17,
+        "column": 41
+      },
+      "reading-guide": {
+        "node": 8,
+        "owner": "column",
+        "line": 32,
+        "column": 9
+      },
+      "guide-copy": {
+        "node": 10,
+        "owner": "label",
+        "line": 41,
+        "column": 13
+      },
+      "excerpt": {
+        "node": 23,
+        "owner": "Typography",
+        "line": 25,
+        "column": 9
+      },
+      "read-more": {
+        "node": 39,
+        "owner": "Button",
+        "line": 35,
+        "column": 22
+      }
+    },
+    "title_0_after_unmount": null,
+    "title_0_after_remount": {
+      "node": 2,
+      "owner": "label",
+      "line": 17,
+      "column": 41
+    }
+  },
+  "unchanged_release_sha256": {
+    "package/dist/release/chunk-HG6K5NH7.js": "6222a0940c442656a39b9d61ac1c3572315666c67f798b6597998a926657bb83",
+    "package/dist/release/chunk-PMMMUHGR.js": "65a3cfc0c08c83941fdfe51d86d14235d3f5397e990be936d7f78ac39aa7a525",
+    "package/dist/release/index.js": "5363cbecb9d3ff177dbfac3abea721e575ada2cc099c977482e00e81aa7f5047",
+    "package/dist/release/renderer.js": "7fe856af016f60e14de527b1b0fddf64b0038a8afca4e162291d25fef3414071",
+    "package/dist/release/tokens.js": "3c59394f71e558b2bf02e06cf22cbf0ef7044459fe6153b9c81448e3d33b37e2",
+    "package/dist/release/ui.js": "7179421e4dcc284502003da320d6f383cdcc9ecdd31fd8d0cde79cb5edc20285"
+  }
+}

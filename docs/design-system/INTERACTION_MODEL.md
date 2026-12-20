@@ -8,7 +8,7 @@
 - Tab 正向、Shift+Tab 逆向遍历当前作用域。负 tabIndex 排除顺序访问，保留显式定位。默认以界面顺序为准。避免正 tabIndex 打乱阅读次序。键盘焦点可见，选中项、悬停项和焦点可以不同。
 - 模态层打开时记住触发点。初始焦点优先放在唯一的、已启用且设置 autoFocus 的后代，通常选择取消或首个可编辑控件。未指定时由宿主选取可聚焦项。普通页面上的 autoFocus 不应抢焦点。
 - Tab 在最上层模态范围内循环。背景不能收到激活事件。Esc 和外部点击分别按 dismissOnEscape 和 dismissOnOutside 发出 dismiss，由应用更新 open。禁止两种退出方式时，必须提供可达的关闭控件。
-- 非模态 Tooltip 和 Popover 由可点击的 anchorRef 控制时，主键再次点中触发器只交给它的 click 回调。应用在该回调中切换 open，宿主不会先发一次外部 dismiss。同位置覆盖的其他浮层、其他应用的同名按钮和锚点旁的空白仍按实际命中判断。
+- 非模态 Tooltip 与 Popover 默认保留 6 和 12 个逻辑像素的内容内边距，不改变宿主锚点间距。由可点击的 anchorRef 控制时，主键再次点中触发器只交给它的 click 回调。应用在该回调中切换 open，宿主不会先发一次外部 dismiss。同位置覆盖的其他浮层、其他应用的同名按钮和锚点旁的空白仍按实际命中判断。
 - 关闭后若原触发点仍可用，应恢复到触发点。菜单可用 anchorRef 指定返回目标。目标已移除时应选取下一逻辑步骤，不能恢复到其他应用或代次的同名节点。
 - 按钮 Enter 激活，Space 按下后松开激活。失焦或取消未完成的按压不能提交。Checkbox、Switch 一次激活仅发一次变更，值由应用确认。
 
@@ -32,6 +32,7 @@
 | Select | 打开列表时定位当前选项。上下键移动焦点，确认前不修改选中值。Enter 提交，Esc 取消并返回触发器。无可选项时触发器停用。 | 选中状态除颜色外还需提供文字或图形标记。 | [选项列表](https://www.w3.org/WAI/ARIA/apg/patterns/listbox/) |
 | Slider | 左、下键减小，右、上键增大。Home 和 End 到达两端。拖动时预览，释放后提交一次数值。Esc 取消拖动，禁用状态不提交。 | 按最小值和步长对齐。尾段不足一步时保留最大值，按减小键返回最后一个刻度。提供可点击的增减按钮和可读数值。 | [滑块](https://www.w3.org/WAI/ARIA/apg/patterns/slider/)、[数值契约](../specs/scene-and-host.md) |
 | Calendar / DatePicker | 选中日期与显示月份独立。翻页、方向键、Esc 和取消不得写入日期。焦点在同月更新选择后保留。禁用项不得接收键盘或点击提交。 | [日历](../../packages/ui-kit/solid/calendar.tsx)采用 6 行 7 列月视图。周起点由 locale 或 weekStartsOn 指定。关闭选择器后恢复触发按钮焦点。 | [Date Picker Dialog](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/)、[Grid](https://www.w3.org/WAI/ARIA/apg/patterns/grid/) |
+| Pagination / Carousel | 边界方向、空集合、禁用或只读状态不触发回调。每次成功激活只前进或后退一项。受控值由应用提交，切换后旧内容不能响应输入。 | [分页和轮播](../../packages/ui-kit/solid/navigation.tsx)分别从 1、0 开始。提供可聚焦的上一步、下一步按钮，停留在当前项，禁止默认自动播放。 | [Carousel](https://www.w3.org/WAI/ARIA/apg/patterns/carousel/)、[双端摘录用例](../../tools/e2e/run-project-excerpts.py) |
 | Button / Link | 指针按下进入按压态，移出取消候选激活，释放命中才提交一次。取消、失焦、禁用和加载中不能误提交。链接应使用导航语义和 Enter，不能把 Space 滚动改成链接激活。 | 鼠标可显示悬停与合适光标，链接宜用手形。长任务提供文字进度。触觉、波纹按设备选择。 | [按钮](https://www.w3.org/WAI/ARIA/apg/patterns/button/)、[指针取消](https://www.w3.org/WAI/WCAG22/Understanding/pointer-cancellation.html)、[React Aria press](https://react-aria.adobe.com/usePress)、[Carbon](https://www.carbondesignsystem.com/building-blocks/core/components/button/guidelines) |
 | Checkbox / Switch | 整个标签可操作。一次切换提交一次 checked。键盘和指针结果一致。焦点移动不改变值。 | 标记形状或旋钮位置表达状态，减弱动画时仍可辨认。 | [APG 键盘模型](https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/)、[Apple 按钮](https://developer.apple.com/design/human-interface-guidelines/buttons) |
 | Drawer / Sheet | 提供可点击的开关和关闭路径。模态时阻止背景交互。不能抢系统返回手势。若支持拖拽，取消时回到原位，反向拖拽不应误提交。 | 平台允许时才启用边缘跟随。按距离与释放速度决定吸附，减弱动画时直接给出终态。 | [Android 抽屉](https://developer.android.com/develop/ui/compose/components/drawer)、[手势导航](https://developer.android.com/develop/ui/views/touch-and-input/gestures/gesturenav) |
@@ -69,7 +70,7 @@
 3. 用同一份示例在两个宿主各做一遍 README 中的人工步骤。再测试拖出按钮释放、只读选择复制、取消组合输入、调整窗口后键盘定位。观察事件、焦点、可见结果和实际业务状态。模态层下方的操作计数必须保持不变。
 4. 原生端按 SDK 指南运行 [Linux 独立应用验收](../../tools/e2e/run-native-project.py)。对照 CLI 读到的值、重启后的存储和截图。X11 的合成输入须标明 XTEST，不能登记为物理键盘。
 5. [浏览器检查](../../tools/e2e/run-web-project.py)使用安装包内的同一份阅读偏好示例。两端都应从单选组和下拉列表共享同一选中值，检查字号倍率的 0.1 步进、1.55 上限、拖动中取消与松手提交。切到注释再切回，确认正文按所选字号重现，并检查源码双向定位。下面的浏览器命令需已安装 Playwright Python 包和 Chromium，使用独立的证据输出目录。
-6. 用[源码定位验收](../../tools/e2e/run-project-sources.py)比较同一 SDK 项目在两端动态打开菜单、卸载和回切标签页的双向查询。用[日期与图表验收](../../tools/e2e/run-project-calendar.py)对照闰日、禁选、跨年翻页、弹层取消、键盘焦点与五根柱形的实际像素。命令行参数沿用浏览器检查的 sdk、dev-home、executable 和 out，给每次执行独立的新输出目录。
+6. 用[源码定位验收](../../tools/e2e/run-project-sources.py)比较同一 SDK 项目在两端动态打开菜单、卸载和回切标签页的双向查询。用[日期与图表验收](../../tools/e2e/run-project-calendar.py)对照闰日、禁选、跨年翻页、弹层取消、键盘焦点与五根柱形的实际像素。用[摘录验收](../../tools/e2e/run-project-excerpts.py)核对跨片段拖选复制、翻页、链接键盘滚动和重挂后的当前标题。命令行参数沿用浏览器检查的 sdk、dev-home、executable 和 out，给每次执行独立的新输出目录。
 7. 已构建宿主和展示应用后运行 [UI Kit CLI 套件](../../tools/e2e/run-uikit-cli-suite.py)。使用 [Xvfb 验收](../../tools/e2e/run-xvfb-e2e.py)检查事件轨迹和回放。比较目标、事件序列和结果状态，单独验证真实输入产生的结果。
 
 ~~~sh
@@ -86,4 +87,4 @@ python3 tools/e2e/run-uikit-cli-suite.py \
   --native-host target/debug/cavetto-dev-host --expect-engine spidermonkey
 ~~~
 
-**待补证据**包括系统级返回和取消、抽屉拖动吸附、滚动位置跨会话恢复、真窗口缩放后的浮层定位、键盘与触摸上下文菜单、链接导航、触摸选区、减弱动态效果及原生读屏器。当前 Drawer 和 Sheet 复用模态范围。ContextMenu 复用 DropdownMenu。两类复用都只覆盖基础控件语义。完整手势和跨端导航须在对应平台补齐并验证。
+**待补证据**包括系统级返回和取消、抽屉拖动吸附、滚动位置跨会话恢复、真窗口缩放后的浮层定位、键盘与触摸上下文菜单、跨应用链接导航、触摸选区、减弱动态效果及原生读屏器。当前 Drawer 和 Sheet 复用模态范围。ContextMenu 复用 DropdownMenu。两类复用都只覆盖基础控件语义。完整手势和跨端导航须在对应平台补齐并验证。
