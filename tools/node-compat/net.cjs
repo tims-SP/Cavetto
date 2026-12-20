@@ -7,6 +7,7 @@ const {route}=require('./http-proxy.ts');
 const fragment=require('./tls-fragment.ts');
 const addresses=require('./net-address.ts');
 const bound=require('./net-bound.ts');
+const alpn=require('./alpn.ts');
 const {BoundSocket}=bound;
 const dns=require('./dns.cjs').promises;
 function error(reason,code){
@@ -81,6 +82,7 @@ class Socket extends Duplex{
   return this._connect(o,null);
  }
  _connect(o,name,ca){
+  const alpnProtocols=alpn.alpnWire(o.ALPNProtocols);
   const reservation=bound.reserved(this);
   if(reservation){
    if(o.localPort!==undefined||o.localAddress!==undefined)
@@ -134,7 +136,7 @@ class Socket extends Duplex{
    this._destination={address:ip,port,family:type};
    if(reservation && reservation.address.family!==type)
     throw Object.assign(error('connect EINVAL','EINVAL'),{syscall:'connect',address:ip,port});
-   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id);
+   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id,alpnProtocols);
    if(reservation)bound.consumed(this);
    b.sockets.set(this._id,this);
    if(this._unref)this._option("ref",false);
@@ -348,6 +350,7 @@ class Server extends EventEmitter{
  }
  listen(port=0,host,backlog,callback){
   if(this._id!==null)throw error('server already listening','ERR_SERVER_ALREADY_LISTEN');
+  const alpnProtocols=this._tls?alpn.alpnWire(this.options?.ALPNProtocols):null;
   if(typeof backlog==='function')callback=backlog;
   if(typeof host==='function'){callback=host;host=undefined}
   if(typeof port==='function'){callback=port;port=0}
@@ -359,7 +362,7 @@ class Server extends EventEmitter{
   let endpoint;
   try{
    endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls,0,0,binding?.id)
-    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id);
+    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,alpnProtocols);
    if(binding)bound.consumed(this);
   }catch(e){bound.release(this);throw e}
   this._id=endpoint.id;
@@ -387,7 +390,11 @@ class Server extends EventEmitter{
   Object.assign(socket,{server:this,_scope:this._scope,_id:id});
   socket._pipe=typeof this._address==="string";
   socket._applyOptions();
-  if(this._tls){socket._tlsInfo=info;socket.servername=info.servername??false}
+  if(this._tls){
+   socket._tlsInfo=info;socket.servername=info.servername??false;
+   const negotiated=info.alpnProtocol;
+   socket.alpnProtocol=typeof negotiated==="string"&&negotiated!==""?negotiated:false;
+  }
   if(this.options.pauseOnConnect)socket.pause();
   b.sockets.set(id,socket);
   this._connections.add(socket);

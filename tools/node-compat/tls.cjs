@@ -16,6 +16,7 @@ class TLSSocket extends Socket{
   this.#rejectUnauthorized=options.rejectUnauthorized!==false;
   this.#servername=options.servername;
   this.servername=null;
+  this.alpnProtocol=null;
  }
  setServername(name){
   if(typeof name!=='string')throw Object.assign(TypeError('The "name" argument must be of type string. Received '+require('./argument-errors.ts').received(name)),{code:'ERR_INVALID_ARG_TYPE'});
@@ -51,6 +52,8 @@ class TLSSocket extends Socket{
   return false;
  }
  hostConnected(info,local){
+  const negotiated=info?.alpnProtocol;
+  this.alpnProtocol=typeof negotiated==='string'&&negotiated!==""?negotiated:false;
   // Only a successful native chain and hostname check reaches this callback.
   // A self-signed leaf pinned by the host is not an application trust root.
   if(info?.localAlias){

@@ -29,3 +29,12 @@ export function convertALPNProtocols(protocols: unknown, target: {ALPNProtocols?
     target.ALPNProtocols = bytes;
   }
 }
+
+export function alpnWire(protocols: unknown): number[] | null {
+  if (protocols === undefined || protocols === null) return null;
+  const target: {ALPNProtocols?: Buffer} = {};
+  convertALPNProtocols(protocols, target);
+  const bytes = target.ALPNProtocols;
+  if (!bytes || bytes.length === 0) return null;
+  return Array.from(bytes);
+}
