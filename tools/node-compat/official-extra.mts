@@ -426,7 +426,7 @@ try {
       .replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")}:undefined;
     const bundle = {...config.base,stdin:{resolveDir:here,contents},outfile,define,...(banner?{banner}:{}),
       plugins:[harness,config.app]};
-    const sourceMaps = !esm && text.includes("__filename") && text.includes(".stack");
+    const sourceMaps = !esm && ((text.includes("__filename") && text.includes(".stack")) || text.includes(".assert.ok("));
     if (esm) {
       // Resolve ESM and top-level await together, then run the self-contained
       // entry in an async scope on the classic-script host.

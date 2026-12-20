@@ -1,4 +1,6 @@
 // Spec: docs/specs/node-compat.md
+import {assertionExpression} from "./assert-location.mts";
+import {getDiagnosticFrames} from "./call-sites.ts";
 import {strict as assert} from "node:assert";
 import {MockFunctionContext,invalid,integer} from "./test-mock.ts";
 
@@ -87,10 +89,34 @@ function lookup(file:string,id:string) {
   return expected;
 }
 
+// Diagnostic reads use the same application-scoped file API as snapshots.
+// A missing source file or mapping must not replace the original exception.
+function failedExpression() {
+  try {
+    const frame=getDiagnosticFrames().find(item=>typeof item.scriptName==="string" && item.scriptName.startsWith("/"));
+    if (!frame) return;
+    const fs=process.getBuiltinModule("fs");
+    const stat=fs.statSync(frame.scriptName,{throwIfNoEntry:false});
+    if (!stat?.isFile() || stat.size>512*1024) return;
+    return assertionExpression(fs.readFileSync(frame.scriptName,"utf8"),frame.lineNumber,frame.columnNumber);
+  } catch { return; }
+}
+
 export function createAssertions(ctx:{fullName:string;filePath:string|undefined},count:()=>void) {
   const methods:Record<string,Assertion>=Object.create(null);
   const handlers={
     ...assert,...matchers,
+    ok(...args:unknown[]) {
+      try { return Reflect.apply(assert.ok,assert,args); }
+      catch (error) {
+        if (args.length && args[1]===undefined && error instanceof assert.AssertionError) {
+          error.generatedMessage=true;
+          const expression=failedExpression();
+          if (expression) error.message="The expression evaluated to a falsy value:\n\n  "+expression+"\n";
+        }
+        throw error;
+      }
+    },
     snapshot(value:unknown,opts:SnapshotOptions={}) {
       const file=resolveFile(ctx.filePath);
       if (typeof file!=="string") state("Invalid snapshot path",file);

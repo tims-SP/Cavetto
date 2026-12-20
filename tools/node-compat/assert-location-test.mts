@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import assert from "node:assert/strict";
-import {assertionExpression} from "./assert-location.ts";
+import {assertionExpression} from "./assert-location.mts";
 
 let failures = 0;
 

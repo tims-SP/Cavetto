@@ -30,7 +30,8 @@ function skipString(source: string, start: number, limit: number): number {
   return -1;
 }
 
-function skipTemplateLiteral(source: string, start: number, limit: number): number {
+function skipTemplateLiteral(source: string, start: number, limit: number, depth = 0): number {
+  if (depth >= 32) return -1;
   let i = start + 1;
   while (i < limit) {
     const ch = source.charAt(i);
@@ -40,7 +41,7 @@ function skipTemplateLiteral(source: string, start: number, limit: number): numb
     }
     if (ch === "`") return i + 1;
     if (ch === "$" && source.charAt(i + 1) === "{") {
-      const end = skipBalanced(source, i + 1, limit);
+      const end = skipBalanced(source, i + 1, limit, depth + 1);
       if (end < 0) return -1;
       i = end;
       continue;
@@ -65,7 +66,7 @@ function skipBlockComment(source: string, start: number, limit: number): number 
   return -1;
 }
 
-function skipBalanced(source: string, openIndex: number, limit: number): number {
+function skipBalanced(source: string, openIndex: number, limit: number, depth = 0): number {
   const matching: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
   const stack: string[] = [matching[source.charAt(openIndex)]!];
   let i = openIndex + 1;
@@ -77,7 +78,7 @@ function skipBalanced(source: string, openIndex: number, limit: number): number 
       continue;
     }
     if (ch === "`") {
-      i = skipTemplateLiteral(source, i, limit);
+      i = skipTemplateLiteral(source, i, limit, depth);
       if (i < 0) return -1;
       continue;
     }
@@ -145,30 +146,18 @@ function parseChainReceiver(source: string, dotIndex: number, lowerBound: number
   }
 }
 
-interface CallInfo {
-  readonly expression: string;
-  readonly receiverStart: number;
-  readonly okStart: number;
-  readonly openParen: number;
-}
-
-function findOkCall(source: string, dotIndex: number, lineBegin: number, scanLimit: number): CallInfo | undefined {
+function findOkCall(source: string, dotIndex: number, lineBegin: number, scanLimit: number, target: number): string | undefined {
   const okStart = skipTrivia(source, dotIndex + 1, scanLimit);
   if (source.slice(okStart, okStart + 2) !== "ok") return undefined;
   const afterOk = okStart + 2;
   if (afterOk < scanLimit && isIdentPart(source.charAt(afterOk))) return undefined;
   const openParen = skipTrivia(source, afterOk, scanLimit);
   if (source.charAt(openParen) !== "(") return undefined;
-  const end = skipBalanced(source, openParen, Math.min(source.length, lineBegin + MAX_SCAN));
-  if (end < 0) return undefined;
+  if (target > openParen) return undefined;
   const receiverStart = parseChainReceiver(source, dotIndex, lineBegin);
-  if (receiverStart === undefined) return undefined;
-  return {
-    expression: source.slice(receiverStart, end),
-    receiverStart,
-    okStart,
-    openParen,
-  };
+  if (receiverStart === undefined || target < receiverStart) return undefined;
+  const end = skipBalanced(source, openParen, Math.min(source.length, lineBegin + MAX_SCAN));
+  return end < 0 ? undefined : source.slice(receiverStart, end);
 }
 
 export function assertionExpression(source: string, line: number, column: number): string | undefined {
@@ -184,7 +173,6 @@ export function assertionExpression(source: string, line: number, column: number
   if (target > lineEnd) return undefined;
 
   const scanLimit = Math.min(lineEnd, lineBegin + MAX_SCAN);
-  const candidates: CallInfo[] = [];
   let i = lineBegin;
   while (i < scanLimit) {
     const ch = source.charAt(i);
@@ -208,20 +196,10 @@ export function assertionExpression(source: string, line: number, column: number
       continue;
     }
     if (ch === ".") {
-      const call = findOkCall(source, i, lineBegin, scanLimit);
-      if (call !== undefined) {
-        candidates.push(call);
-        i = call.openParen + 1;
-        continue;
-      }
+      const call = findOkCall(source, i, lineBegin, scanLimit, target);
+      if (call !== undefined) return call;
     }
     i += 1;
-  }
-
-  for (const call of candidates) {
-    const hitReceiver = target >= call.receiverStart && target < call.okStart;
-    const hitOkOrParen = target >= call.okStart && target <= call.openParen;
-    if (hitReceiver || hitOkOrParen) return call.expression;
   }
   return undefined;
 }
