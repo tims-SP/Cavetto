@@ -361,7 +361,10 @@
       "source_refs": [
         "tools/node-compat/async-hooks.cjs",
         "crates/cavetto-spidermonkey/src/spidermonkey/async_context.rs",
-        "tools/node-compat/async-context.cjs"
+        "tools/node-compat/async-context.cjs",
+        "tools/node-compat/linux-constants.json",
+        "tools/node-compat/generate-constants.cjs",
+        "tools/node-compat/portable-smoke.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -375,7 +378,8 @@
         "AsyncLocalStorage/AsyncResource 原生上下文传播",
         "OpenTelemetry context manager 与 Express 异步上下文",
         "createHook 的 init、before、after、destroy 及 executionAsyncId、triggerAsyncId、executionAsyncResource",
-        "名称读取与默认值、作用域恢复、资源绑定、构造参数检查、钩子重复启用与停用"
+        "名称读取与默认值、作用域恢复、资源绑定、构造参数检查、钩子重复启用与停用",
+        "asyncWrapProviders 沿用固定 Node 24 的 68 个资源标识，核验冻结与空原型。枚举记录资源名称，实际事件范围不变。"
       ],
       "note": ""
     },
@@ -581,7 +585,12 @@
         "Linux 受限 RSA-PSS 生成要求 SHA-2 和相同摘要的 MGF1。导入密钥的签验支持独立的 SHA-2 MGF1，保留 SPKI 与 PKCS#8 参数，隐式盐长度验签支持声明的最小值及默认签名长度",
         "Linux 通过 RustCrypto 和 x509-parser 支持 AES-ECB、AES Key Wrap、DES-EDE3-CBC、扩展 GCM IV、PEM 证书公钥和 PKCS#1 签名恢复。privateEncrypt 和 publicDecrypt 只接受普通 RSA 的 PKCS#1 签名填充",
         "raw-public 和 raw-private 支持 P-256、P-384、P-521、secp256k1、Ed25519、X25519，Linux 另支持 Ed448 和 X448。加密私钥导出支持 PKCS#8 下的指定 CBC 算法，Linux 另支持显式指定 AES-128-ECB。brainpoolP256r1 支持密钥生成、SPKI、SEC1 和 PKCS#8，尚未提供签验和协商",
-        "checkIssued 只比较编码后的颁发者和主题、密钥标识及签发用途。证书路径和主机名由 Rustls 独立验证。"
+        "checkIssued 只比较编码后的颁发者和主题、密钥标识及签发用途。证书路径和主机名由 Rustls 独立验证。",
+        "素数检查与生成采用 RustCrypto crypto-primes，支持安全素数、余数约束、大端字节与 bigint。长任务在候选或检查批次之间核对 30 秒执行预算。",
+        "ECDH 提供可调用构造函数与 convertKey。已验证 P-256、P-384、P-521、secp256k1 和 brainpoolP256r1 的三种 SEC1 点格式。",
+        "Certificate 解析 SPKAC，验证 RSA、P-256/SHA-256、P-384/SHA-384 和 Ed25519 签名。secureHeapUsed 只报告无安全堆时的状态。",
+        "createMac 的 11 个名称复用 Rust 密钥表、摘要和 AEAD。CMAC 和 GMAC 仅支持 AES，GMAC 遵守 AEAD 缓冲上限。KMAC 的原生和 WebCrypto 入口共享实现。",
+        "Argon2 采用 rust-argon2 3.0 的 Argon2 v1.3，按现有 scrypt 工作预算折算为 2,000,000 KiB·轮。原生任务池调度，WASI 在当前 Worker 执行。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_crypto.rs",
@@ -603,7 +612,20 @@
         "crates/cavetto-spidermonkey/src/node_cipher/key_wrap.rs",
         "tools/node-compat/x509-legacy.ts",
         "tools/node-compat/x509-names.ts",
-        "tools/node-compat/tls-peer-interop.mts"
+        "tools/node-compat/tls-peer-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_asymmetric/spkac.rs",
+        "tools/node-compat/certificate-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_crypto/mac.rs",
+        "tools/node-compat/crypto-primes.ts",
+        "tools/node-compat/prime-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_crypto/primes.rs",
+        "tools/node-compat/crypto-ecdh.ts",
+        "tools/node-compat/ecdh-interop.mts",
+        "tools/node-compat/crypto-mac.ts",
+        "tools/node-compat/mac-interop.mts",
+        "tools/node-compat/crypto-argon2.ts",
+        "tools/node-compat/crypto-uuid.ts",
+        "tools/node-compat/argon2-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -646,7 +668,8 @@
         "Linux 上 Ed448 和 X448 生成、Ed448 签验与 JWK 回读、X448 Node 和 WebCrypto 共享秘密一致性",
         "Linux RustCrypto 受限 RSA-PSS 密钥生成、SPKI 与 PKCS#8 回读、摘要和盐长度约束及篡改拒绝",
         "Linux DER 和 IEEE P1363 签验及错误输入拒绝，另用上游 18 组 ECDSA 和 2 组 EdDSA 向量独立验证",
-        "X509Certificate 隐藏状态、重复 OU、RSA 和 EC 旧式证书对象、签发者链及访问位置。checkHost、checkEmail 和 checkIP 对照 848 个名称与选项组合"
+        "X509Certificate 隐藏状态、重复 OU、RSA 和 EC 旧式证书对象、签发者链及访问位置。checkHost、checkEmail 和 checkIP 对照 848 个名称与选项组合",
+        "randomUUID 和 randomUUIDv7 的版本、时间戳及缓存选项。Argon2d、Argon2i、Argon2id 的同步、回调、WebCrypto deriveBits 和 deriveKey 已对照，另验证 36 组错误。"
       ],
       "note": ""
     },
@@ -856,7 +879,8 @@
         "umask 在应用实例内设置，实际创建权限还会受宿主掩码限制。",
         "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
         "文件队列同时提交 8 项，额外等待上限为 256 项和 8 MiB。同步重试会阻塞应用线程 100 ms。",
-        "目录读取使用受限快照。标准流元数据描述应用内的虚拟管道，不读取宿主标准流。文件状态尚未覆盖 bigint 模式。"
+        "目录读取使用受限快照。标准流元数据描述应用内的虚拟管道，不读取宿主标准流。文件状态尚未覆盖 bigint 模式。",
+        "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -876,7 +900,8 @@
         "tools/node-compat/vendor/node/fast-utf8-stream.js",
         "tools/node-compat/utf8-stream.ts",
         "tools/node-compat/file-queue.ts",
-        "tools/node-compat/bridge.cjs"
+        "tools/node-compat/bridge.cjs",
+        "tools/node-compat/directory-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -908,7 +933,8 @@
         "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
         "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
         "Utf8Stream 同步和异步写入、UTF-8 部分写、定时刷新、重试、fsync、重开和关闭",
-        "目录句柄并发读取、关闭与异步迭代，目录只读描述符、延迟生成的文件时间、取消 stat、流的范围校验、文件句柄、回调替换、向量写入、自动关闭与刷盘"
+        "目录句柄并发读取、关闭与异步迭代，目录只读描述符、延迟生成的文件时间、取消 stat、流的范围校验、文件句柄、回调替换、向量写入、自动关闭与刷盘",
+        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。"
       ],
       "note": ""
     },
@@ -926,7 +952,8 @@
         "仅限 node-files 沙盒和虚拟描述符，watch 每 150 ms 快照轮询，每代 16 个、单次 2048 项，可能遗漏短暂变化",
         "Unix chmod 限应用私有子目录和单链接普通文件的所有者权限",
         "Linux 递归 readdir 和 Dirent 可以识别应用目录内的 Unix 域套接字，创建监听器需要独立的路径授权",
-        "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。"
+        "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
+        "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -941,7 +968,8 @@
         "tools/node-compat/fs-tree.ts",
         "tools/node-compat/fs-metadata.ts",
         "tools/node-compat/fs-handles.cjs",
-        "crates/cavetto-spidermonkey/src/node_tasks/links.rs"
+        "crates/cavetto-spidermonkey/src/node_tasks/links.rs",
+        "tools/node-compat/directory-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -964,7 +992,8 @@
         "statfs、utimes、FileHandle.chmod 和 FileHandle.utimes",
         "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
         "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
-        "目录异步读取、迭代中止和关闭，FileHandle 关闭通知、读流取消与写入结束"
+        "目录异步读取、迭代中止和关闭，FileHandle 关闭通知、读流取消与写入结束",
+        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。"
       ],
       "note": ""
     },
@@ -2295,7 +2324,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "Worker 仅运行预打包条目。workerData 可携带共享缓冲区和非对称密钥。后续消息支持 JSON 和显式移交的 BoundSocket，尚未支持任意结构化克隆。",
+        "Worker 仅运行预打包条目，支持构建期收集的字符串字面量和无插值模板。退出码可回传父线程。workerData 可携带共享缓冲区和非对称密钥。后续消息支持 JSON 和显式移交的 BoundSocket，尚未支持任意结构化克隆。",
         "排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义",
         "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
         "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker 和跨线程端口转移。",
@@ -2304,6 +2333,8 @@
       "source_refs": [
         "tools/node-compat/worker-threads.ts",
         "tools/node-compat/child-port.ts",
+        "tools/node-compat/worker-exit.ts",
+        "tools/node-compat/worker-inline-fixture.cjs",
         "tools/node-compat/worker-data.ts",
         "crates/cavetto-spidermonkey/src/spidermonkey/worker_data.rs",
         "crates/cavetto-spidermonkey/src/node_threads.rs",

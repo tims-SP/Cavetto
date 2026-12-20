@@ -705,7 +705,9 @@ pub(super) fn run(
         unsafe { api::JS_SetFutexCanWait(cx) };
         for (name, f, n) in [
             (c"__cavettoThreadControl", worker_data::control as unsafe extern "C" fn(*mut RawJSContext, u32, *mut Value) -> bool, 2),
+            (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
+            (c"__cavettoNodeExit", node_exit, 1),
             (c"structuredClone", structured_clone, 1),
         ] {
             // SAFETY: Global and context are live on this worker's owner thread.
@@ -754,8 +756,20 @@ pub(super) fn run(
     #[cfg(not(target_os = "wasi"))]
     startup.bootstrap_complete();
 
+    #[cfg(all(not(target_os = "wasi"), feature = "node-compat"))]
+    let bundled_worker = state.child.is_some();
+    #[cfg(all(not(target_os = "wasi"), not(feature = "node-compat")))]
+    let bundled_worker = false;
+
     #[cfg(not(target_os = "wasi"))]
-    if !state.isolated() {
+    if bundled_worker {
+        // This immutable entry belongs to the parent bundle. Keep parsing under
+        // the startup cap without persisting it in the application's cache.
+        let stencil = crate::stencil::compile_stencil(cx, &name, &source, exception)?;
+        crate::stencil::execute_stencil(
+            cx, global, &name, stencil, result.handle_mut(), exception, on_started,
+        )?;
+    } else if !state.isolated() {
         load_or_compile_and_execute(
             cx,
             global,
@@ -975,10 +989,11 @@ fn drain_jobs(
     _state: &State,
 ) -> Result<(), String> {
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    if _state.exit_code.get().is_some() {
+        return Err("application exited".into());
+    }
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     if _state.host.as_ref().is_some_and(|h| h.node.is_some()) {
-        if _state.exit_code.get().is_some() {
-            return Err("application exited".into());
-        }
         rooted!(&in(cx) let mut ticks = UndefinedValue());
         let empty = HandleValueArray {
             length_: 0,
@@ -1012,6 +1027,10 @@ fn drain_jobs(
     }
     // SAFETY: Called only from the owning thread with a live context.
     unsafe { api::RunJobs(cx) };
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    if _state.exit_code.get().is_some() {
+        return Err("worker exited".into());
+    }
     Ok(())
 }
 
@@ -1186,7 +1205,7 @@ unsafe extern "C" fn node_syntax(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
     unsafe { callback(cx, argc, vp, handle) }
 }
 
-// SAFETY: Registered only on the native Node application global. JSAPI
+// SAFETY: Registered only in native Node application and child realms. JSAPI
 // supplies the live context and argument vector on its owning thread.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 unsafe extern "C" fn node_exit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
@@ -1201,6 +1220,12 @@ unsafe extern "C" fn node_exit(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
         let code = args.get(0).get();
         if code.is_int32() {
             state.exit_code.set(Some(code.to_int32()));
+            if state.child.is_some() && state.async_context.is_none() {
+                // SAFETY: This worker owns the live context and uses the
+                // internal queue. Exiting from a Promise must also stop jobs
+                // already queued after it in the current checkpoint.
+                unsafe { js::StopDrainingJobQueue(cx) };
+            }
         }
     }
     false
@@ -1353,6 +1378,19 @@ unsafe extern "C" fn node_task(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
         } else {
             Vec::new()
         };
+        if let Some(child) = &state.child {
+            // Only synchronous, worker-local SQLite operations are available.
+            // No worker task can reach the parent reactor or its file table.
+            if !op.starts_with("sqlite.") || req["async"] != false {
+                return Err("EACCES: unsupported worker task".into());
+            }
+            let result = child
+                .databases
+                .try_borrow_mut()
+                .map_err(|_| "ERR_INVALID_STATE: worker database busy")?
+                .call(op, req["args"].clone(), input);
+            return return_task_result(cx, args, result, child.metrics.clone());
+        }
         let result = state
             .host
             .as_ref()
@@ -1444,7 +1482,7 @@ unsafe extern "C" fn node_read(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
     unsafe { callback(cx, argc, vp, handler) }
 }
 
-// SAFETY: Called from node_read/node_crypto on the owning thread with a live
+// SAFETY: Called from node_read or return_task_result on the owning thread with a live
 // context and argument vector; ownership of `bytes`/`metrics` is either copied
 // into a JS-owned array or transferred to the Box whose owner pointer is paired
 // with `drop_external` for the lifetime of the external ArrayBuffer.
@@ -1498,7 +1536,6 @@ unsafe fn return_external(
 ))]
 unsafe extern "C" fn node_crypto(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     let handler = |state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
-        use super::node_binary::ResultData;
         let req: serde_json::Value =
             serde_json::from_str(&string_arg(cx, args, 0)?).map_err(|e| e.to_string())?;
         #[cfg(not(target_os = "wasi"))]
@@ -1537,25 +1574,39 @@ unsafe extern "C" fn node_crypto(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
             let result = crypto_operation(cx, args, &req, &mut table, &metrics, None);
             (result, metrics)
         };
-        let out = match result {
-            Ok(ResultData {
-                bytes: Some(bytes), ..
-            }) => {
-                // SAFETY: `cx` and `args` belong to this live native callback.
-                return unsafe { return_external(cx, args, bytes, metrics) };
-            }
-            Ok(ResultData { value, .. }) => serde_json::json!({"ok":value}),
-            Err(e) => serde_json::json!({"error":e}),
-        };
-        // SAFETY: `args.rval()` is a live output slot for this native call.
-        let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
-        if !parse_json(cx, &out.to_string(), rval) {
-            return Err("crypto result encoding".into());
-        }
-        Ok(())
+        return_task_result(cx, args, result, metrics)
     };
     // SAFETY: JSAPI calls this native function with a live context/argv pair.
     unsafe { callback(cx, argc, vp, handler) }
+}
+
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+fn return_task_result(
+    cx: &mut JSContext,
+    args: &CallArgs,
+    result: super::node_binary::TaskResult,
+    metrics: Arc<super::node_binary::BinaryMetrics>,
+) -> Result<(), String> {
+    use super::node_binary::ResultData;
+    let out = match result {
+        Ok(ResultData {
+            bytes: Some(bytes), ..
+        }) => {
+            // SAFETY: `cx` and `args` belong to this live native callback.
+            return unsafe { return_external(cx, args, bytes, metrics) };
+        }
+        Ok(ResultData { value, .. }) => serde_json::json!({"ok":value}),
+        Err(e) => serde_json::json!({"error":e}),
+    };
+    // SAFETY: `args.rval()` is a live output slot for this native call.
+    let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+    if !parse_json(cx, &out.to_string(), rval) {
+        return Err("binary task result encoding".into());
+    }
+    Ok(())
 }
 
 #[cfg(any(
@@ -1649,7 +1700,7 @@ fn crypto_operation(
     if n > MAX_BINARY {
         return Err("ERR_OUT_OF_RANGE: crypto input budget".into());
     }
-    let derived = if matches!(op, "pbkdf2" | "hkdf" | "asym.derive")
+    let derived = if (super::node_crypto::is_kdf(op) || op == "asym.derive")
         && req["key"].is_u64()
         && req["usage"] == "deriveKey"
     {

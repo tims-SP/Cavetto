@@ -31,7 +31,7 @@ struct Child {
     rx: Option<Receiver<Value>>,
     stop: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
-    owner: Option<JoinHandle<Result<()>>>,
+    owner: Option<JoinHandle<Result<u8>>>,
 }
 
 impl Child {
@@ -306,11 +306,14 @@ impl Threads {
                 let result = owner
                     .join()
                     .unwrap_or_else(|_| Err(anyhow!("worker panicked")));
-                if let Err(error) = result {
-                    if !cancelled {
-                        out.push(json!(["worker", id, ["error", error.to_string()]]));
+                if !cancelled {
+                    match result {
+                        Ok(status) => code = status,
+                        Err(error) => {
+                            out.push(json!(["worker", id, ["error", error.to_string()]]));
+                            code = 1;
+                        }
                     }
-                    code = 1;
                 }
             }
             out.push(json!(["worker", id, ["exit", code]]));
@@ -328,7 +331,7 @@ fn run_child(
     outgoing: &SyncSender<Value>,
     stopped: &AtomicBool,
     wake: &Wake,
-) -> Result<()> {
+) -> Result<u8> {
     #[cfg(target_os = "linux")]
     let wait = init.wait.clone();
     let worker = Worker::node_child(init, engine, source, Duration::from_secs(1))
@@ -338,7 +341,11 @@ fn run_child(
         wake.notify();
         Ok::<_, anyhow::Error>(())
     };
-    let call = |name, argument| {
+    enum Turn {
+        Returned(String),
+        Exited(u8),
+    }
+    let call = |name, argument| -> Result<Turn> {
         #[cfg(target_os = "linux")]
         wait.reset();
         let started = worker
@@ -348,16 +355,25 @@ fn run_child(
         let reply = worker.receive_with_wait(started, || wait.elapsed());
         #[cfg(not(target_os = "linux"))]
         let reply = worker.receive(started);
-        reply
-            .map_err(anyhow::Error::msg)?
-            .value
-            .map_err(anyhow::Error::msg)
+        let completed = reply.map_err(anyhow::Error::msg)?;
+        if let Some(code) = completed.exit_code {
+            return Ok(Turn::Exited(code as u8));
+        }
+        completed.value.map(Turn::Returned).map_err(anyhow::Error::msg)
     };
     send(json!(["online", null]))?;
-    call(c"__cavettoThreadStart", data)?;
+    let mut pending = Some((c"__cavettoThreadStart", data));
     let mut checking_exit = false;
     while !stopped.load(Ordering::Acquire) {
-        let result = call(c"__cavettoThreadTake", "null".into())?;
+        if let Some((name, argument)) = pending.take() {
+            if let Turn::Exited(code) = call(name, argument)? {
+                return Ok(code);
+            }
+        }
+        let result = match call(c"__cavettoThreadTake", "null".into())? {
+            Turn::Returned(result) => result,
+            Turn::Exited(code) => return Ok(code),
+        };
         if result.len() > 1 << 20 {
             bail!("worker output exceeds budget");
         }
@@ -369,7 +385,7 @@ fn run_child(
             send(json!(["message", message]))?;
         }
         if batch["done"] == true {
-            break;
+            return Ok(batch["exitCode"].as_u64().unwrap_or(0) as u8);
         }
         // Give beforeExit jobs one checkpoint before blocking on a new message.
         if batch["checkpoint"] == true {
@@ -381,12 +397,12 @@ fn run_child(
         }
         checking_exit = false;
         let Ok(message) = incoming.recv() else { break };
-        match message {
-            Inbox::Message(value) => call(c"__cavettoThreadReceive", value)?,
-            Inbox::Service(value) => call(c"__cavettoThreadService", value)?,
-        };
+        pending = Some(match message {
+            Inbox::Message(value) => (c"__cavettoThreadReceive", value),
+            Inbox::Service(value) => (c"__cavettoThreadService", value),
+        });
     }
-    Ok(())
+    Ok(0)
 }
 
 #[cfg(test)]

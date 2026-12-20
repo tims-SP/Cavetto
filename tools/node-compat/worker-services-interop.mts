@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
-import {mkdtempSync,rmSync} from "node:fs";
+import {mkdtempSync,readFileSync,rmSync} from "node:fs";
 import {join,resolve} from "node:path";
 import {tmpdir} from "node:os";
 import {build} from "esbuild";
@@ -24,16 +24,32 @@ function run(cmd:string,args:string[],listen=false,entry=false) {
 }
 async function compare(name:string,listen=false) {
   const source=join(here,name);
-  const child=await config.workerSource(source,{define});
-  const banner={js:"// cavetto-workers "+JSON.stringify({"/entry.cjs":child}).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
+  const text=readFileSync(source,"utf8");
+  const entries=await config.literalWorkerEntries(source,text);
+  if(name==="worker-inline-fixture.cjs")assert.equal(Object.keys(entries).length,4);
+  else if(name==="worker-sqlite-fixture.cjs")assert.equal(Object.keys(entries).length,1);
+  else entries["/entry.cjs"]=await config.workerSource(source,{define});
+  const banner={js:"// cavetto-workers "+JSON.stringify(entries).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
   await build({...config.base,entryPoints:[source],outfile,define,banner,plugins:[config.app]});
   const reference=run(process.execPath,[source]);
   const actual=run(resolve(exe),[join(here,"dist/bootstrap.js"),outfile,dir],listen,name==="worker-child-fixture.cjs");
   assert.equal(reference.status,"PASS");
+  if (name === "worker-inline-fixture.cjs") {
+    assert.deepEqual(reference, {status: "PASS", shared: "initial", rows: [
+      {code: 0, messages: [true, 0, "drained"]},
+      {code: 17, messages: [17]},
+      {code: 23, messages: [23]},
+      {code: 19, messages: [0]},
+    ]});
+  }
   assert.deepEqual(actual,reference);
   console.log(JSON.stringify(actual));
 }
 try {
+  assert.deepEqual(Object.keys(await config.literalWorkerEntries("dynamic.cjs",
+    "new Worker(source,{eval:true});new Worker(`prefix ${code}`,{eval:true})")),[]);
+  await compare("worker-inline-fixture.cjs");
+  await compare("worker-sqlite-fixture.cjs");
   await compare("worker-services-fixture.cjs");
   await compare("worker-net-fixture.cjs",true);
   await compare("worker-env-fixture.cjs");

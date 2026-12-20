@@ -2,7 +2,7 @@
 //! host path or a raw directory descriptor. Admission and result delivery use
 //! the same generation Permission Engine as TCP.
 mod links;
-mod sqlite;
+pub(crate) mod sqlite;
 mod transcode;
 mod web_codec;
 use super::node_crypto::CryptoLease;
@@ -63,8 +63,32 @@ pub(super) fn virtual_path(s: &str) -> Result<PathBuf, String> {
     if s.contains(['\\', ':', '\0']) {
         return Err("EACCES: invalid virtual path".into());
     }
+    checked_components(Path::new(s.trim_start_matches('/')))
+}
+
+// A Node Buffer path on Unix need not be UTF-8. Decode it before checking
+// components, then use the same capability-relative filesystem as strings.
+pub(super) fn file_path(value: &Value) -> Result<PathBuf, String> {
+    if let Some(path) = value.as_str() {
+        return virtual_path(path);
+    }
+    #[cfg(unix)]
+    if let Some(encoded) = value["unixBytes"].as_str() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = STANDARD.decode(encoded).map_err(|_| "EINVAL: file path")?;
+        if bytes.iter().any(|b| matches!(*b, b'\\' | b':' | 0)) {
+            return Err("EACCES: invalid virtual path".into());
+        }
+        let start = bytes.iter().position(|b| *b != b'/').unwrap_or(bytes.len());
+        return checked_components(Path::new(std::ffi::OsStr::from_bytes(&bytes[start..])));
+    }
+    Err("EINVAL: file path".into())
+}
+
+fn checked_components(path: &Path) -> Result<PathBuf, String> {
     let mut p = PathBuf::new();
-    for c in Path::new(s.trim_start_matches('/')).components() {
+    for c in path.components() {
         match c {
             Component::Normal(n) => {
                 let name = n.to_string_lossy();
@@ -482,7 +506,7 @@ impl Authority {
                 .root
                 .as_ref()
                 .ok_or("EACCES: app storage unavailable")?;
-            let p = virtual_path(args[0].as_str().ok_or("EINVAL: path required")?)?;
+            let p = file_path(&args[0])?;
             match op {
                 "fs.read" => {
                     let mut options = OpenOptions::new();
@@ -712,7 +736,20 @@ impl Authority {
                                 let socket = cap_std::fs::FileTypeExt::is_socket(&t);
                                 #[cfg(not(unix))]
                                 let socket = false;
-                                entries.push(json!({"name":name.to_string_lossy(),"prefix":prefix,"file":t.is_file(),"directory":t.is_dir(),"symlink":t.is_symlink(),"socket":socket}));
+                                let mut entry = json!({"name":name.to_string_lossy(),"prefix":prefix,
+                                    "file":t.is_file(),"directory":t.is_dir(),"symlink":t.is_symlink(),"socket":socket});
+                                #[cfg(unix)]
+                                {
+                                    use base64::{engine::general_purpose::STANDARD, Engine};
+                                    use std::os::unix::ffi::OsStrExt;
+                                    if name.to_str().is_none() {
+                                        entry["nameBytes"] = json!(STANDARD.encode(name.as_bytes()));
+                                    }
+                                    if parent.to_str().is_none() {
+                                        entry["prefixBytes"] = json!(STANDARD.encode(parent.as_os_str().as_bytes()));
+                                    }
+                                }
+                                entries.push(entry);
                             }
                         }
                     }
@@ -733,7 +770,7 @@ impl Authority {
                     empty(Value::Null)
                 }
                 "fs.rename" => {
-                    let to = virtual_path(args[1].as_str().ok_or("EINVAL: destination")?)?;
+                    let to = file_path(&args[1])?;
                     if p == Path::new(".") || to == Path::new(".") {
                         return Err("EACCES: protected root".into());
                     }
@@ -1042,8 +1079,12 @@ impl NodeTasks {
             // permit 1000+ small authentication jobs without unbounded memory.
             let output = if args[0] == "random" {
                 args[1][0].as_u64().unwrap_or(0).min(MAX_BINARY as u64) as usize
+            } else if args[0] == "prime.generate" {
+                args[1][0].as_u64().unwrap_or(0).div_ceil(8).min(MAX_BINARY as u64) as usize
             } else if args[0] == "asym.generate" {
                 4096
+            } else if args[0].as_str().is_some_and(super::node_crypto::is_argon2) {
+                args[1][1].as_u64().unwrap_or(0).min(MAX_BINARY as u64) as usize
             } else if args[0] == "hkdf" {
                 args[1][1].as_u64().unwrap_or(0).min(64 * 255) as usize
             } else if args[0].as_str().is_some_and(super::node_crypto::is_cipher) {

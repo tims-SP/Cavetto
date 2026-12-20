@@ -88,6 +88,10 @@ async function buildBootstrap(web = false) {
  */
 async function workerSource(entry, {plugins = [], define = {}, after = ""} = {}) {
   const workerPort = {name: "worker-port", setup(build) {
+    build.onResolve({filter: /^node:sqlite$/}, () => ({path: path.join(here, "sqlite.ts")}));
+    build.onResolve({filter: /^\.\/bridge\.cjs$/}, args => {
+      if (args.importer === path.join(here, "sqlite.ts")) return {path: path.join(here, "worker-sqlite-provider.ts")};
+    });
     build.onResolve({filter: /^(node:)?crypto$/}, () => ({path: path.join(here, "crypto.cjs")}));
     build.onResolve({filter: /^(node:)?child_process$/}, () => ({path: path.join(here, "command-sync.ts")}));
     build.onResolve({filter: /^\.\/command-provider\.ts$/}, () => ({path: path.join(here, "worker-command-provider.ts")}));
@@ -99,17 +103,57 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     globalThis.Buffer=require('buffer').Buffer;
     globalThis.crypto=require('crypto').webcrypto;
     require('worker_threads');
+    require('./worker-sqlite-provider.ts');
+    process.getBuiltinModule=id=>{
+      if(typeof id!=="string")throw Object.assign(new TypeError('Expected a string module id'),{code:"ERR_INVALID_ARG_TYPE"});
+      if(id==="node:sqlite")return require('node:sqlite');
+      switch(id.replace(/^node:/,"")){
+        case "worker_threads":return require("worker_threads");
+        case "process":return process;
+        case "crypto":return require("crypto");
+        case "buffer":return require("buffer");
+        case "events":return require("events");
+      }
+    };
     require(${JSON.stringify(path.resolve(entry))});
     ${after}
   `;
   const result = await esbuild.build({...base, stdin:{contents:start,resolveDir:here},
-    define:{__CAVETTO_WEB__:"false",...define},
+    define:{__CAVETTO_WEB__:"false",__CAVETTO_CHILD__:"true",...define},
     plugins: [workerPort,...plugins,makeBoot(true)], minify: true, write: false,
     banner: {js: "globalThis.__cavettoThreadStart = input => { globalThis.__cavettoThreadInput = input;"},
     footer: {js: "};"}});
   return result.outputFiles[0].text;
 }
-module.exports = {base, app, webApp, applicationPlugin, buildBootstrap, workerSource};
+// Literal Worker inputs are discovered at build time. An interpolated template
+// or a variable cannot add code to the application's immutable worker table.
+async function literalWorkerEntries(entry, text) {
+  const entries=Object.create(null);
+  if(!/\bnew\s+Worker\s*\(/.test(text)||!text.includes("eval"))return entries;
+  const babel=require("@babel/core");
+  const ast=babel.parseSync(text,{filename:entry,babelrc:false,configFile:false,sourceType:"unambiguous"});
+  const literals=new Set();
+  babel.traverse(ast,{NewExpression({node}) {
+    if(node.callee.type!=="Identifier"||node.callee.name!=="Worker")return;
+    const [body,options]=node.arguments;
+    if(options?.type!=="ObjectExpression"||!options.properties.some(p=>
+      p.type==="ObjectProperty"&&!p.computed&&(p.key.name??p.key.value)==="eval"&&
+      p.value.type==="BooleanLiteral"&&p.value.value===true))return;
+    if(body?.type==="StringLiteral")literals.add(body.value);
+    if(body?.type==="TemplateLiteral"&&!body.expressions.length)literals.add(body.quasis[0].value.cooked);
+  }});
+  for(const body of literals){
+    const filename=path.resolve(entry)+".inline-worker.cjs";
+    const literal={name:"worker-literal",setup(build){
+      build.onResolve({filter:/[.]inline-worker[.]cjs$/},args=>args.path===filename?{path:filename}:undefined);
+      build.onLoad({filter:/[.]inline-worker[.]cjs$/},args=>args.path===filename?
+        {contents:body,loader:"js",resolveDir:path.dirname(filename)}:undefined);
+    }};
+    entries["[worker eval]\n"+body]=await workerSource(filename,{plugins:[literal]});
+  }
+  return entries;
+}
+module.exports = {base, app, webApp, applicationPlugin, buildBootstrap, workerSource, literalWorkerEntries};
 if (require.main === module) (async () => {
   await buildBootstrap(process.argv.includes("--web"));
   if (process.argv.includes("--bootstrap-only")) return;

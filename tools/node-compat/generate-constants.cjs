@@ -17,6 +17,7 @@ const extra = Object.fromEntries(Object.entries(numbers(constants)).filter(([k])
 const allowedNodeEnvironmentFlags = [];
 process.allowedNodeEnvironmentFlags.forEach(flag => allowedNodeEnvironmentFlags.push(flag));
 const spec = {
+  asyncWrapProviders: {...require("node:async_hooks").asyncWrapProviders},
   allowedNodeEnvironmentFlags,
   http2: {...require("node:http2").constants},
   sqlite: numbers(require("node:sqlite").constants),

@@ -322,6 +322,20 @@ fn instantiate_and_execute_stencil(
         })
     };
 
+    execute_stencil(cx, global, name, stencil, out, error_fn, before_execute)
+}
+
+/// Instantiate an inert script in its owning realm. Arm the turn deadline at
+/// the last safe point shared by decoded application and fresh worker scripts.
+pub(super) fn execute_stencil(
+    cx: &mut JSContext,
+    global: HandleObject,
+    name: &str,
+    stencil: Stencil,
+    out: MutableHandleValue,
+    error_fn: fn(&mut JSContext) -> String,
+    before_execute: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let c_name = CString::new(name).map_err(|e| e.to_string())?;
     let opts = CompileOptionsWrapper::new(cx, c_name, 1);
     // SAFETY: `opts` is a live RAII wrapper owning `opts.ptr` for this scope;
@@ -339,7 +353,7 @@ fn instantiate_and_execute_stencil(
     let (_, realm_cx) = realm.global_and_reborrow();
     rooted!(&in(realm_cx) let script =
     // SAFETY: `realm_cx` is entered into `global`'s realm, `stencil` is a
-    // live decoded stencil, and the API returns an owning script handle
+    // live compiled stencil, and the API returns an owning script handle
     // that is immediately rooted by the surrounding macro.
     unsafe {
         api::InstantiateGlobalStencil(realm_cx, &raw const inst_opts, *stencil, ptr::null_mut())

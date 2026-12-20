@@ -1,0 +1,88 @@
+批次,模块,扫描位置,名称（基线 991c145）,归类,状态,验收方式或排除原因
+P1,crypto,顶层,randomUUIDv7,公开接口,已补齐名称,上游文件及 RFC 9106，验证同步、异步与 WebCrypto
+P1,crypto,顶层,argon2,公开接口,已补齐名称,上游文件及 RFC 9106，验证同步、异步与 WebCrypto
+P1,crypto,顶层,argon2Sync,公开接口,已补齐名称,上游文件及 RFC 9106，验证同步、异步与 WebCrypto
+P1,crypto,顶层,createMac,公开接口,已补齐名称,按 Rust 实际提供方逐个对照算法、流式输入和错误
+P1,crypto,顶层,getMacs,公开接口,已补齐名称,按 Rust 实际提供方逐个对照算法、流式输入和错误
+P1,crypto,顶层,Certificate,证书与容器,已补齐名称,核验 SPKAC、证书链、密钥导入及格式错误
+P1,crypto,顶层,parsePKCS12,证书与容器,尚缺名称,核验 SPKAC、证书链、密钥导入及格式错误
+P1,crypto,顶层,checkPrime,公开接口,已补齐名称,核验整数类型、结果、异步完成和输入错误
+P1,crypto,顶层,checkPrimeSync,公开接口,已补齐名称,核验整数类型、结果、异步完成和输入错误
+P1,crypto,顶层,generatePrime,公开接口,已补齐名称,核验整数类型、结果、异步完成和输入错误
+P1,crypto,顶层,generatePrimeSync,公开接口,已补齐名称,核验整数类型、结果、异步完成和输入错误
+P1,crypto,顶层,DiffieHellman,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
+P1,crypto,顶层,DiffieHellmanGroup,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
+P1,crypto,顶层,ECDH,公开接口,已补齐名称,按组对照 Node 密钥导入、公开格式和双方协商
+P1,crypto,顶层,createDiffieHellman,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
+P1,crypto,顶层,createDiffieHellmanGroup,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
+P1,crypto,顶层,getDiffieHellman,公开接口,尚缺名称,按组对照 Node 密钥导入、公开格式和双方协商
+P1,crypto,顶层,encapsulate,公开接口,尚缺名称,使用提供方支持的 KEM 做双向互操作
+P1,crypto,顶层,decapsulate,公开接口,尚缺名称,使用提供方支持的 KEM 做双向互操作
+P1,crypto,顶层,fips,提供方依赖,尚缺名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
+P1,crypto,顶层,secureHeapUsed,提供方依赖,已补齐名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
+P1,crypto,顶层,setFips,提供方依赖,尚缺名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
+P1,crypto,顶层,setEngine,提供方依赖,尚缺名称,核对 Rust 提供方实际能力、返回值和不支持时的错误
+P2,fs,原型,Dir.processReadResult,内部实现差异,已补齐名称,核查 opendir 递归、目录读取顺序、关闭和错误
+P2,fs,原型,Dir.readSyncRecursive,内部实现差异,已补齐名称,核查 opendir 递归、目录读取顺序、关闭和错误
+P2,module,原型,Module.load,加载器,尚缺名称,验证包入口、依赖解析、内置模块变更可见性
+P2,module,顶层,runMain,加载器,尚缺名称,验证包入口、依赖解析、内置模块变更可见性
+P2,module,顶层,syncBuiltinESMExports,加载器,尚缺名称,验证包入口、依赖解析、内置模块变更可见性
+P2,module,顶层,register,加载器,尚缺名称,核对同步异步加载钩子、类型擦除与源映射
+P2,module,顶层,registerHooks,加载器,尚缺名称,核对同步异步加载钩子、类型擦除与源映射
+P2,module,顶层,stripTypeScriptTypes,加载器,尚缺名称,核对同步异步加载钩子、类型擦除与源映射
+P2,module,顶层,enableCompileCache,宿主与引擎边界,尚缺名称,核对公开的缓存目录、状态与清理，排除 V8 缓存格式
+P2,module,顶层,flushCompileCache,宿主与引擎边界,尚缺名称,核对公开的缓存目录、状态与清理，排除 V8 缓存格式
+P2,module,顶层,getCompileCacheDir,宿主与引擎边界,尚缺名称,核对公开的缓存目录、状态与清理，排除 V8 缓存格式
+P3,worker_threads,原型,Worker.stdin,流与生命周期,尚缺名称,核对实例属性、读写、背压、关闭与退出顺序
+P3,worker_threads,原型,Worker.stdout,流与生命周期,尚缺名称,核对实例属性、读写、背压、关闭与退出顺序
+P3,worker_threads,原型,Worker.stderr,流与生命周期,尚缺名称,核对实例属性、读写、背压、关闭与退出顺序
+P3,worker_threads,原型,Worker.cpuUsage,宿主统计,尚缺名称,核对独立线程计数和实际可执行的资源配置
+P3,worker_threads,原型,Worker.resourceLimits,宿主统计,尚缺名称,核对独立线程计数和实际可执行的资源配置
+P3,worker_threads,顶层,moveMessagePortToContext,引擎专有，排除,按范围排除,依赖 VM 上下文、V8 堆或分析器
+P3,worker_threads,原型,Worker.getHeapSnapshot,引擎专有，排除,按范围排除,依赖 VM 上下文、V8 堆或分析器
+P3,worker_threads,原型,Worker.getHeapStatistics,引擎专有，排除,按范围排除,依赖 VM 上下文、V8 堆或分析器
+P3,worker_threads,原型,Worker.startCpuProfile,引擎专有，排除,按范围排除,依赖 VM 上下文、V8 堆或分析器
+P3,worker_threads,原型,Worker.startHeapProfile,引擎专有，排除,按范围排除,依赖 VM 上下文、V8 堆或分析器
+P3,cluster,顶层,fork,宿主进程,尚缺名称,核对进程、IPC、退出码及事件顺序
+P3,process,顶层,abort,宿主进程,尚缺名称,隔离子进程验证信号、替换入口、退出及错误
+P3,process,顶层,execve,宿主进程,尚缺名称,隔离子进程验证信号、替换入口、退出及错误
+P3,process,顶层,kill,宿主进程,尚缺名称,隔离子进程验证信号、替换入口、退出及错误
+P3,process,顶层,reallyExit,宿主进程,尚缺名称,隔离子进程验证信号、替换入口、退出及错误
+P3,process,顶层,initgroups,宿主身份,尚缺名称,在隔离进程验证权限、组和身份切换，核验错误
+P3,process,顶层,setegid,宿主身份,尚缺名称,在隔离进程验证权限、组和身份切换，核验错误
+P3,process,顶层,seteuid,宿主身份,尚缺名称,在隔离进程验证权限、组和身份切换，核验错误
+P3,process,顶层,setgid,宿主身份,尚缺名称,在隔离进程验证权限、组和身份切换，核验错误
+P3,process,顶层,setgroups,宿主身份,尚缺名称,在隔离进程验证权限、组和身份切换，核验错误
+P3,process,顶层,setuid,宿主身份,尚缺名称,在隔离进程验证权限、组和身份切换，核验错误
+P3,process,顶层,binding,引擎或原生绑定，排除,按范围排除,内部绑定和 Inspector
+P3,process,顶层,debugPort,引擎或原生绑定，排除,按范围排除,内部绑定和 Inspector
+P3,process,顶层,dlopen,原生扩展边界,尚缺名称,区分 Node-API 公开扩展 ABI、宿主动态库支持和 V8 专属扩展
+P4,tls,原型,Server.addContext,证书与上下文,尚缺名称,SNI、主机身份选择与证书切换
+P4,tls,原型,Server.setSecureContext,证书与上下文,尚缺名称,SNI、主机身份选择与证书切换
+P4,tls,原型,TLSSocket.setKeyCert,证书与上下文,尚缺名称,SNI、主机身份选择与证书切换
+P4,tls,原型,TLSSocket.setServername,证书与上下文,尚缺名称,SNI、主机身份选择与证书切换
+P4,tls,原型,Server.getTicketKeys,会话与票据,尚缺名称,核对实际复用、票据生命周期与事件顺序
+P4,tls,原型,Server.setTicketKeys,会话与票据,尚缺名称,核对实际复用、票据生命周期与事件顺序
+P4,tls,原型,TLSSocket.getSession,会话与票据,尚缺名称,核对实际复用、票据生命周期与事件顺序
+P4,tls,原型,TLSSocket.getTLSTicket,会话与票据,尚缺名称,核对实际复用、票据生命周期与事件顺序
+P4,tls,原型,TLSSocket.setSession,会话与票据,尚缺名称,核对实际复用、票据生命周期与事件顺序
+P4,tls,原型,TLSSocket.exportKeyingMaterial,握手信息,尚缺名称,两端真实握手和协商结果，单列 Rustls 未暴露的字段
+P4,tls,原型,TLSSocket.getFinished,握手信息,尚缺名称,两端真实握手和协商结果，单列 Rustls 未暴露的字段
+P4,tls,原型,TLSSocket.getPeerFinished,握手信息,尚缺名称,两端真实握手和协商结果，单列 Rustls 未暴露的字段
+P4,tls,原型,TLSSocket.getSharedSigalgs,握手信息,尚缺名称,两端真实握手和协商结果，单列 Rustls 未暴露的字段
+P4,tls,原型,TLSSocket.disableRenegotiation,协议控制,尚缺名称,按 TLS 版本核对能力、错误和分片
+P4,tls,原型,TLSSocket.renegotiate,协议控制,尚缺名称,按 TLS 版本核对能力、错误和分片
+P4,tls,原型,TLSSocket.enableTrace,协议控制,尚缺名称,按 TLS 版本核对能力、错误和分片
+P4,tls,原型,TLSSocket.setMaxSendFragment,协议控制,尚缺名称,按 TLS 版本核对能力、错误和分片
+P5,async_hooks,顶层,asyncWrapProviders,诊断枚举,已补齐名称,对照 Node 24 枚举及属性描述符，区分实际事件来源
+P5,console,顶层,context,引擎专有，排除,按范围排除,Inspector 控制台诊断
+P5,console,顶层,createTask,引擎专有，排除,按范围排除,Inspector 控制台诊断
+P5,console,顶层,profile,引擎专有，排除,按范围排除,Inspector 控制台诊断
+P5,console,顶层,profileEnd,引擎专有，排除,按范围排除,Inspector 控制台诊断
+P5,console,顶层,timeStamp,引擎专有，排除,按范围排除,Inspector 控制台诊断
+P5,util,顶层,getCallSites,诊断与引擎边界,尚缺名称,公开调用栈、Promise 状态、SIGINT，区分引擎专属部分
+P5,util,顶层,markPromiseAsHandled,诊断与引擎边界,尚缺名称,公开调用栈、Promise 状态、SIGINT，区分引擎专属部分
+P5,util,顶层,setTraceSigInt,诊断与引擎边界,尚缺名称,公开调用栈、Promise 状态、SIGINT，区分引擎专属部分
+P5,sys,顶层,getCallSites,别名，复用 util,尚缺名称,公开调用栈、Promise 状态、SIGINT，区分引擎专属部分
+P5,sys,顶层,markPromiseAsHandled,别名，复用 util,尚缺名称,公开调用栈、Promise 状态、SIGINT，区分引擎专属部分
+P5,sys,顶层,setTraceSigInt,别名，复用 util,尚缺名称,公开调用栈、Promise 状态、SIGINT，区分引擎专属部分

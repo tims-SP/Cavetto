@@ -30,6 +30,9 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-bundled-subset",
   "tls-get-ca-certificates-default",
   "tls-get-ca-certificates-error",
+  "crypto-mac", "crypto-mac-errors", "crypto-mac-vectors",
+  "webcrypto-keygen-kmac", "webcrypto-sign-verify-kmac", "webcrypto-kmac-empty-output",
+  "crypto-prime", "crypto-ecdh-convert-key", "crypto-certificate", "crypto-randomuuidv7", "crypto-argon2", "webcrypto-derivebits-argon2",
   "crypto-x509-hidden-slots", "tls-peer-certificate-multi-keys",
   "tls-set-default-ca-certificates-basic",
   "tls-set-default-ca-certificates-error",
@@ -113,7 +116,7 @@ const cases = selection.length ? selection : [
   "http-set-header-chain", "http-write-head-after-set-header",
   "http-write-information", "https-agent-constructor",
   "https-agent-getname", "https-server-options-incoming-message",
-  "fs-opendir", "fs-read-stream-autoClose", "fs-read-stream-concurrent-reads",
+  "fs-readdir-ucs2", "fs-opendir", "fs-read-stream-autoClose", "fs-read-stream-concurrent-reads",
   "fs-read-stream-double-close", "fs-read-stream-encoding", "fs-read-stream-err",
   "fs-read-stream-fd", "fs-read-stream-file-handle", "fs-read-stream-inherit",
   "fs-read-stream-patch-open", "fs-read-stream-resume",
@@ -231,6 +234,27 @@ if (!selection.length) {
 const harness: Plugin = {
   name: "extra-upstream-helpers",
   setup(b) {
+    // These files gate their public API assertions on the reference
+    // provider version. Probe the actual Rust-backed capability instead.
+    // Never install a synthetic process.versions.openssl in the application.
+    b.onResolve({filter:/^\.\.\/common\/crypto$/},arg=>{
+      if(/test-(crypto-mac(-errors|-vectors)?|webcrypto-(keygen-kmac|sign-verify-kmac|kmac-empty-output))\.js$/.test(arg.importer))
+        return {path:"mac",namespace:"extra-crypto-capability"};
+      if(/test-(crypto-argon2|webcrypto-derivebits-argon2)\.js$/.test(arg.importer))
+        return {path:"argon2",namespace:"extra-crypto-capability"};
+    });
+    b.onLoad({filter:/.*/,namespace:"extra-crypto-capability"},args=>({contents:`
+      const c=process.getBuiltinModule("crypto");
+      exports.hasOpenSSL=(major,minor)=>{
+        if(${args.path==="mac"}){
+          if(major!==3||minor!==undefined)throw Error("Unexpected MAC feature guard");
+          return typeof c.getMacs==="function"&&typeof c.createMac==="function"&&c.getMacs().length>0;
+        }
+        if(major!==3||minor!==2)throw Error("Unexpected Argon2 feature guard");
+        return typeof c.argon2==="function" && typeof c.argon2Sync==="function";
+      };
+      exports.hasFIPS=()=>c.getFips()===1;
+    `}));
     b.onResolve({filter:/^\.\.\/common\/(crypto|tls)$/},arg=>({path:resolve(checkout,"test/common",arg.path.split("/").at(-1)+".js")}));
     b.onResolve({filter:/^_http_agent$/},()=>({path:"_http_agent",namespace:"extra-agent"}));
     b.onLoad({filter:/.*/,namespace:"extra-agent"},()=>({contents:'exports.Agent=process.getBuiltinModule("http").Agent'}));
@@ -242,7 +266,7 @@ const harness: Plugin = {
     b.onResolve({filter:/^\.\/$/},args=>args.importer===join(checkout,"test/common/countdown.js")?{path:"../common",namespace:"extra-helper"}:undefined);
     b.onResolve({filter:/^internal\/util$/}, () => ({path:"inspect",namespace:"extra-inspect"}));
     b.onLoad({filter:/.*/,namespace:"extra-inspect"}, () => ({
-      contents:'module.exports={customInspectSymbol:Symbol.for("nodejs.util.inspect.custom")}',loader:"js",
+      contents:'module.exports={encodingsMap:Object.fromEntries(["ascii","utf8","base64","utf16le","latin1","hex","buffer","base64url"].map(k=>[k,k])),customInspectSymbol:Symbol.for("nodejs.util.inspect.custom")}',loader:"js",
     }));
     b.onResolve({filter:/^\.\.\/(?:common|common\/index\.mjs|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
       ({path:arg.path==="../common/index.mjs"?"../common":arg.path,namespace:"extra-helper"}));
@@ -346,13 +370,15 @@ try {
     mkdirSync(data);
     const filename="/official-source/"+name;
     const define={__filename:JSON.stringify(filename),__dirname:JSON.stringify("/official-source")};
-    let banner;
+    const entries=await config.literalWorkerEntries(source,text);
     if(/\bnew\s+Worker\(\s*__filename\b/.test(text)) {
       const child=await config.workerSource(source,{plugins:[harness],define,
         after:`const h=require("./official-common.cjs"),take=globalThis.__cavettoThreadTake;
           globalThis.__cavettoThreadTake=()=>{const result=take();if(JSON.parse(result).done)h.finish(0,true);return result};`});
-      banner={js:"// cavetto-workers "+JSON.stringify({[filename]:child}).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
+      entries[filename]=child;
     }
+    const banner=Object.keys(entries).length?{js:"// cavetto-workers "+JSON.stringify(entries)
+      .replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")}:undefined;
     const bundle = {...config.base,stdin:{resolveDir:here,contents},outfile,define,...(banner?{banner}:{}),
       plugins:[harness,config.app]};
     if (esm) {

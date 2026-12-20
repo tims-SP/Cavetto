@@ -171,3 +171,46 @@ fn child_bootstrap_is_verified_separately_and_never_retried_after_execution() {
         assert!(error.contains("malformed decode stencil"), "{error}");
     }
 }
+
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+#[test]
+fn bundled_worker_turn_and_first_checkpoint_are_interruptible() {
+    use cavetto_spidermonkey::NodeConfig;
+    use std::time::Instant;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(root.path().into(), Duration::from_secs(5)).unwrap();
+    let boot = include_str!("../../../tools/node-compat/dist/bootstrap.js");
+    for child in [
+        "while (true) {}",
+        "Promise.resolve().then(() => { while (true) {} });",
+    ] {
+        let entries = json!({"/loop.cjs": child});
+        let launch = r#"
+            const worker = new (process.getBuiltinModule("worker_threads").Worker)("/loop.cjs");
+            worker.on("online", () => { throw Error("published an expired worker"); });
+            worker.on("error", error => {
+                cavettoEmit(JSON.stringify([["text", 2, error.message]]));
+            });
+        "#;
+        let source = format!("// cavetto-workers {entries}\n{READY}\n{launch}");
+        let target = runtime
+            .activate_node_compat(bundle(&source), NodeConfig::sandboxed(boot))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while runtime.scene(target).unwrap().text_content(1) == "running" {
+            assert!(
+                Instant::now() < deadline,
+                "worker did not report its timeout"
+            );
+            runtime
+                .node_wait(target, Duration::from_millis(20))
+                .unwrap();
+        }
+        assert_eq!(
+            runtime.scene(target).unwrap().text_content(1),
+            "SpiderMonkey execution budget exceeded"
+        );
+        runtime.close(target).unwrap();
+    }
+}

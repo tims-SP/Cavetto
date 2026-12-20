@@ -111,7 +111,7 @@ jobs:
           mkdir -p results/node-compat
           set -o pipefail
           cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test runtime
-          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_application --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test startup --test node_application --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
           node tools/node-compat/r7-verify-node.cjs results/node-compat/core-test.log
           node tools/node-compat/r81-verify-node.cjs results/node-compat/core-test.log
       - name: Rune host, application selection and signed package boundaries

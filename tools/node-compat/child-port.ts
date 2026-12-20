@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 // Bundled only into a predeclared worker entry. No app or OS bindings are installed.
+import {exit, exitCode, notifyExit} from "./worker-exit.ts";
 import {installFinalization} from "./process-finalization.ts";
 import {control} from "./worker-control.ts";
 import {environment} from "./process-env.ts";
@@ -53,9 +54,10 @@ function transmit(kind:"post"|"service",text:string) {
 }
 Object.setPrototypeOf(process,EventEmitter.prototype);
 installFinalization(process);
+process.exit=exit;
 connect(threadId,frame=>transmit("service",encodeMessage(frame)));
 setupNet(frame=>transmit("service",encodeMessage(frame)));
-host.__cavettoThreadService=frame=>{
+host.__cavettoThreadService = frame => {
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="bindings") { parentPort.emit("message",unpackTransfer(frame));return; }
   deliver(frame);
@@ -77,11 +79,11 @@ host.__cavettoThreadTake = () => {
   const idle = (closed || !parentPort.listenerCount("message")) && !busy() && !netBusy();
   if (idle && !checkingExit) {
     checkingExit = true;
-    process.emit("beforeExit", 0);
+    process.emit("beforeExit", exitCode());
     // Return to SpiderMonkey so promise jobs can install listeners or start services.
     return JSON.stringify({done: false, checkpoint: true, messages: []});
   }
   checkingExit = false;
-  if (idle) process.emit("exit", 0);
-  return JSON.stringify({done: idle, messages: []});
+  if (idle) notifyExit();
+  return JSON.stringify({done: idle, exitCode: exitCode(), messages: []});
 };
