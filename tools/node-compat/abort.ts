@@ -43,6 +43,20 @@ function trackAbortListeners(signal: EventTarget) {
   });
 }
 
+const abortFallbacks = new WeakMap<AbortSignal, Set<() => void>>();
+
+export function resistAbort(signal: AbortSignal, listener: () => void) {
+  let fallbacks = abortFallbacks.get(signal);
+  if (!fallbacks) abortFallbacks.set(signal, fallbacks = new Set());
+  const fallback = () => listener();
+  fallbacks.add(fallback);
+  signal.addEventListener("abort", listener, {once: true});
+  return () => {
+    signal.removeEventListener("abort", listener);
+    fallbacks.delete(fallback);
+  };
+}
+
 // Retain the same signal identity as readable-stream and other bundled packages.
 export class AbortController extends BaseController {
   #reason: unknown;
@@ -62,6 +76,10 @@ export class AbortController extends BaseController {
     if (this.signal.aborted) return;
     this.#reason = reason;
     super.abort();
+    const fallbacks = abortFallbacks.get(this.signal);
+    if (!fallbacks) return;
+    abortFallbacks.delete(this.signal);
+    for (const listener of fallbacks) listener();
   }
 }
 
