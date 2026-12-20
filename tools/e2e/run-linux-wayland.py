@@ -139,6 +139,10 @@ class Window:
         self.active()
         command("seat", "seat0", "cursor", "press", "button1")
         command("seat", "seat0", "cursor", "release", "button1")
+        # Sway's software pointer can cover the next label in a grim
+        # capture (Save as → Documents). Park it inside the blank margin.
+        command("seat", "seat0", "cursor", "set", "1", "1")
+        self.active()
 
     def close(self):
         self.active()

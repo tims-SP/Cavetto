@@ -176,18 +176,20 @@ python3 tools/e2e/run-linux-desktop.py --packages target/linux-desktop \
 
 #### 无源码、无登录会话的独立安装复验
 
-在未安装 Cavetto 的 Debian 主机上，以普通用户安装好上述测试依赖后，再准备系统 Python 3.11 以上、`python3-pil` 和支持 `--disable-userns`、`--info-fd` 的 `bubblewrap`。需要能创建非特权用户命名空间。用同一对发布包和新的报告目录执行[隔离入口](../../tools/e2e/run-linux-isolated.py)。
+在未安装 Cavetto 的 Debian 主机上，以普通用户安装好上述测试依赖后，再准备系统 Python 3.11 以上、`python3-pil`、`util-linux` 提供的 `unshare` 和支持 `--disable-userns`、`--info-fd` 的 `bubblewrap`。需要能创建非特权用户命名空间。用同一对发布包和新的报告目录执行[隔离入口](../../tools/e2e/run-linux-isolated.py)。
 
 ```sh
 python3 tools/e2e/run-linux-isolated.py --packages target/linux-desktop \
   --out target/reports/isolated --wayland
 ```
 
-脚本在独立挂载、PID、网络、IPC 和 UTS 命名空间中调用上面的安装验收脚本。系统程序、库和字体只读。测试只带入验收脚本、两个包和校验清单，使用临时用户目录、独立显示器与会话总线。子进程看不到仓库、构建目录和用户的登录会话。dpkg 私有根复制实际安装清单、架构信息和数据库格式，安装前用 `dpkg-query` 核实本机 C 库的文件归属。未提供格式标记的旧系统也必须通过同一查询。
+脚本在独立挂载、PID、网络、IPC 和 UTS 命名空间中调用上面的安装验收脚本。系统程序、库和字体只读。测试冻结两个包和校验清单的副本并复核摘要，使用临时用户目录、独立显示器与会话总线。子进程看不到仓库、构建目录和用户的登录会话。临时系统配置只为 XFWM 设置 Alt+F4 关闭窗口。dpkg 私有根复制实际安装清单、架构信息和数据库格式，安装前用 `dpkg-query` 核实本机 C 库的文件归属。未提供格式标记的旧系统也必须通过同一查询。
+
+桌面进程始终使用普通用户身份，对私有安装根只有读权限。为让 dpkg 正常写入属主为 root 的文件，外层脚本在[单独的用户命名空间](../../tools/e2e/linux_dpkg.py)中把调用者映射为 UID 0。该进程唯一可写的外部挂载是临时安装根。匿名管道只允许按顺序请求安装同一份已检查的 Debian 包和移除 `cavetto`。两个环境均清空有效能力、禁止提权和嵌套用户命名空间。测试中断时脚本清理临时安装根。
 
 省略 `--wayland` 可只跑 X11。显示工具装在额外受信任的 Debian 解包目录时，可重复指定 `--tools-prefix /path/to/unpacked/usr`。入口只复制列明的 Xvfb、xdotool、可选 Sway 和 grim 及其测试库。被测桌面使用系统路径和库。独立安装不接入 SDK、GTK 发布者套件或个人密钥环。它和宿主仍共用内核及系统软件包，真机和全局安装另验。
 
-检查 `isolation.json` 的隔离项与安装报告摘要，再看 `installed/report.json` 和窗口截图。失败时检查 `driver.log`。系统不支持所需命名空间时保留失败结果，不会转到真实用户桌面。
+检查 `isolation.json` 的隔离项、`dpkg.I`、`dpkg.R` 和安装报告摘要，再看 `installed/report.json` 的 `isolation` 与窗口截图。失败时检查 `driver.log`。系统不支持所需命名空间时保留失败结果，不会转到真实用户桌面。
 
 ## 3. SSH 交互式 Runner 调试要点（`FTR-IFC-005`）
 

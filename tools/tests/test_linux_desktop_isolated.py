@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
+from types import SimpleNamespace
 from unittest.mock import patch
 
 if sys.platform == "linux":
@@ -31,6 +33,24 @@ class LinuxDesktopIsolationTests(unittest.TestCase):
         path.write_bytes(data)
         path.chmod(0o755 if executable else 0o644)
         return path
+
+    def pair(self, marker=b"initial"):
+        arch = isolated.platform.machine()
+        deb_arch = isolated.linux_packages.desktop.ARCHITECTURES[arch]
+        archive = self.file(f"Cavetto-0.1.0-linux-{arch}.tar.gz")
+        deb = self.file(f"cavetto_0.1.0+local1.{isolated.sha256(archive)[:10]}_{deb_arch}.deb", marker)
+        files = {p.name: isolated.sha256(p) for p in (archive, deb)}
+        self.file("SHA256SUMS", "".join(f"{v}  {k}\n" for k, v in files.items()).encode())
+        return files
+
+    def test_same_private_package_snapshot_for_checks_and_install(self):
+        files = self.pair()
+        snapshot = isolated.snapshot(self.temp, self.prefix, files)
+        self.pair(b"replacement")
+        self.assertEqual(isolated.linux_packages.checksums(snapshot), files)
+        with self.assertRaisesRegex(AssertionError, "changed while staging"):
+            (self.temp / "other").mkdir()
+            isolated.snapshot(self.temp / "other", self.prefix, files)
 
     def test_selection_copies_only_required_programs_and_versioned_libraries(self):
         self.driver.mkdir()
@@ -74,6 +94,7 @@ class LinuxDesktopIsolationTests(unittest.TestCase):
         mounts = {cmd[n + 2]: cmd[n + 1] for n, value in enumerate(cmd) if value == "--ro-bind"}
         self.assertEqual(mounts["/etc"], str(self.temp / "etc"))
         self.assertEqual(mounts["/var/lib/dpkg"], str(self.temp / "dpkg"))
+        self.assertEqual(mounts["/run/installation"], str(self.temp / "installation"))
         for dest, source in mounts.items():
             if dest in {"/usr/bin", "/usr/sbin", "/usr/share", "/usr/lib", "/usr/lib64"}:
                 self.assertEqual(dest, source)
@@ -89,7 +110,40 @@ class LinuxDesktopIsolationTests(unittest.TestCase):
         self.assertNotIn("--dev-bind", cmd)
         self.assertEqual(cmd[-1], "--wayland")
 
+    def test_dpkg_owns_only_the_disposable_installation_root(self):
+        deb = self.temp / "selected.deb"
+        with tempfile.TemporaryFile() as log, patch.object(subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, b'{"uid":0}\nSelecting package\n')
+            for phase in (b"I", b"R"):
+                self.assertEqual(isolated.package_phase(self.temp, deb, phase, log), {"uid": 0})
+                cmd = run.call_args.args[0]
+                self.assertEqual(cmd[0], "/usr/bin/bwrap")
+                self.assertIn("--disable-userns", cmd)
+                for flag, value in [("--cap-drop", "ALL"), ("--uid", "0"), ("--gid", "0")]:
+                    self.assertEqual(cmd[cmd.index(flag) + 1], value)
+                mounts = [(cmd[n + 1], cmd[n + 2]) for n, value in enumerate(cmd) if value == "--bind"]
+                self.assertEqual(mounts, [(str(self.temp / "installation"), "/run/installation")])
+                self.assertEqual(cmd[cmd.index("/package.deb") - 1], str(deb))
+                self.assertEqual(cmd[-4:], ["/usr/bin/python3", "-I", "/private-dpkg.py", phase.decode()])
+            with self.assertRaisesRegex(AssertionError, "Unexpected dpkg"):
+                isolated.package_phase(self.temp, deb, b"other", log)
+            self.assertEqual(run.call_count, 2)
+
+    def test_application_rejects_extra_privileges_and_shared_root(self):
+        for uid, caps, locked, flags, nested in [(0, 0, 1, os.ST_RDONLY, 1), (1000, 1, 1, os.ST_RDONLY, 1),
+                                               (1000, 0, 0, os.ST_RDONLY, 1), (1000, 0, 1, 0, 1),
+                                               (1000, 0, 1, os.ST_RDONLY, 0)]:
+            status = f"CapEff:\t{caps}\nNoNewPrivs:\t{locked}\n"
+            with self.subTest(status=status, uid=uid, flags=flags, nested=nested), \
+                    patch.object(os, "geteuid", return_value=uid), patch.object(os, "getegid", return_value=uid), \
+                    patch.object(os, "statvfs", return_value=SimpleNamespace(f_flag=flags)), \
+                    patch.object(Path, "read_text", side_effect=[status, f"{uid} 0 1", f"{uid} 0 1"]), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], nested)), \
+                    self.assertRaises(RuntimeError):
+                isolated.linux_dpkg.isolation()
+
     def test_minimal_driver_can_boot_from_an_unrelated_directory(self):
+        (self.temp / "dpkg").mkdir()
         with patch.object(isolated.linux_packages, "copy_dpkg_inventory"):
             files = isolated.stage(self.temp, [], True)
         for path in files:
@@ -97,6 +151,9 @@ class LinuxDesktopIsolationTests(unittest.TestCase):
             self.assertNotIn(path.split("/")[0], ("apps", "packages", "node_modules", "crates", "dist"))
         self.assertFalse((self.temp / "etc/shadow").exists())
         self.assertIn("/tmp/user", (self.temp / "etc/passwd").read_text())
+        shortcuts = self.temp / "etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml"
+        bindings = ET.parse(shortcuts).findall("./property[@name='xfwm4']/property[@name='default']/property")
+        self.assertEqual([(p.get("name"), p.get("value")) for p in bindings], [("<Alt>F4", "close_window_key")])
         for script in ("run-linux-desktop.py", "run-linux-wayland.py"):
             subprocess.run([sys.executable, "-B", self.driver / "tools/e2e" / script, "--help"],
                            cwd=self.temp, capture_output=True, timeout=30, env=isolated.CLEAN, check=True)
@@ -110,18 +167,16 @@ class LinuxDesktopIsolationTests(unittest.TestCase):
 
     def test_namespace_failure_never_runs_the_driver_on_the_host(self):
         out = self.temp / "result"
-        arch = isolated.platform.machine()
-        deb_arch = isolated.linux_packages.desktop.ARCHITECTURES[arch]
-        files = {f"Cavetto-0.1.0-linux-{arch}.tar.gz": "a" * 64,
-                 f"cavetto_0.1.0+local1.aaaaaaaaaa_{deb_arch}.deb": "b" * 64}
+        self.pair()
         with patch.object(isolated.os, "geteuid", return_value=1000), \
                 patch.object(subprocess, "check_output", return_value="bubblewrap"), \
-                patch.object(isolated.linux_packages, "checksums", return_value=files), \
                 patch.object(isolated, "stage", return_value={}), patch.object(isolated, "sha256"), \
-                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run:
+                patch.object(subprocess, "Popen") as run:
             isolated.sha256.return_value = "0" * 64
+            run.return_value.wait.return_value = 1
+            run.return_value.poll.return_value = 1
             with self.assertRaisesRegex(AssertionError, "Isolated installation failed"):
-                isolated.execute(self.temp, out, False, [])
+                isolated.execute(self.prefix, out, False, [])
             self.assertEqual(run.call_count, 1)
             args = run.call_args
             self.assertEqual(args.args[0][0], "/usr/bin/bwrap")
@@ -129,7 +184,50 @@ class LinuxDesktopIsolationTests(unittest.TestCase):
             self.assertIs(args.kwargs["stdin"], subprocess.DEVNULL)
             self.assertEqual(json.loads((out / "isolation.json").read_bytes())["status"], "failed")
             with self.assertRaises(FileExistsError):
-                isolated.execute(self.temp, out, False, [])
+                isolated.execute(self.prefix, out, False, [])
+
+    def test_interruption_cleans_the_installation_and_rejects_unexpected_requests(self):
+        self.pair()
+        popen = subprocess.Popen
+        # A real child drives the two pipes. No namespace or dpkg is needed
+        # for this test of the parent's order, fail-closed exit and cleanup.
+        child = """import os, sys
+send, receive = map(int, sys.argv[2:])
+for op in sys.argv[1]:
+    os.write(send, op.encode())
+    if os.read(receive, 1) != op.encode():
+        sys.exit(22)
+sys.exit(23)
+"""
+        for actions, completed in [("R", []), ("?", []), ("I", ["I"]), ("II", ["I"]), ("IR", ["I", "R"])]:
+            private, seen = [], []
+
+            def stage(temp, *args):
+                private.append(temp)
+                (temp / "dpkg").mkdir()
+                (temp / "dpkg/status").touch()
+                return {}
+
+            def driver(cmd, **kwargs):
+                return popen([sys.executable, "-I", "-c", child, actions, *cmd[-2:]], **kwargs)
+
+            def phase(temp, deb, action, log):
+                self.assertEqual(deb.parent, temp / "packages")
+                (temp / "simulated-install").touch()
+                seen.append(action.decode())
+                return {}
+
+            out = self.temp / ("result-" + actions)
+            expected = "Isolated installation failed" if actions in ("I", "IR") else "Out-of-order"
+            with self.subTest(actions=actions), patch.object(isolated.os, "geteuid", return_value=1000), \
+                    patch.object(subprocess, "check_output", return_value="bubblewrap"), \
+                    patch.object(isolated, "stage", stage), patch.object(isolated, "package_phase", phase), \
+                    patch.object(subprocess, "Popen", driver):
+                with self.assertRaisesRegex(AssertionError, expected):
+                    isolated.execute(self.prefix, out, False, [])
+                self.assertFalse(private[0].exists())
+                self.assertEqual(seen, completed)
+                self.assertEqual(json.loads((out / "isolation.json").read_bytes())["status"], "failed")
 
     def test_checksums_reject_special_files_before_reading_them(self):
         os.mkfifo(self.temp / "SHA256SUMS")

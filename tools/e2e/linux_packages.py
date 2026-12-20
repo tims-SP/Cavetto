@@ -12,6 +12,7 @@ import tarfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import linux_desktop as desktop
+import linux_dpkg
 from project_sdk import require, sha256
 from project_x11 import desktop_env
 
@@ -145,31 +146,39 @@ def verify_dpkg_inventory(db, env):
             f"Incomplete dpkg inventory for {arch}: {result.stderr[:500]}")
 
 
-def dpkg(package, release, work, env):
+def dpkg(package, release, work, env, *, pipes=None):
     """Keep the live host read-only. Let dpkg check real dependencies under a private root."""
     require(os.geteuid() != 0, "Run the desktop acceptance as a normal user")
     check_deb(package, env)
-    root = work / "dpkg-root"
+    root = linux_dpkg.ROOT if pipes else work / "dpkg-root"
     db = root / "var/lib/dpkg"
-    copy_dpkg_inventory(Path("/var/lib/dpkg"), db)
+    if not pipes:
+        copy_dpkg_inventory(Path("/var/lib/dpkg"), db)
     verify_dpkg_inventory(db, env)
     require(b"\nPackage: cavetto\n" not in b"\n" + (db / "status").read_bytes(),
             "Run the Debian test on a system without Cavetto installed")
     arguments = ["dpkg", f"--root={root}", f"--log={root / 'dpkg.log'}", "--force-not-root", "--no-triggers"]
-    command([*arguments, "--install", package], work, dict(env, PATH="/usr/sbin:/usr/bin:/sbin:/bin"))
+    if pipes:
+        linux_dpkg.request(pipes, b"I")
+    else:
+        command([*arguments, "--install", package], work, dict(env, PATH="/usr/sbin:/usr/bin:/sbin:/bin"))
     status = command(["dpkg-query", f"--admindir={db}", "-W", "-f", "${Status}", "cavetto"], work, env)
     require(status == "install ok installed", "dpkg did not configure Cavetto")
     usr = root / "usr"
     binary = usr / "bin/cavetto"
-    require(sha256(binary) == sha256(release / "cavetto"), "Debian and portable ELF differ")
+    require(binary.stat().st_uid == os.geteuid() and sha256(binary) == sha256(release / "cavetto"),
+            "Debian and portable ELF differ in ownership or content")
     require((usr / ICON).read_bytes() == (release / "cavetto.svg").read_bytes(), "Debian icon differs")
     command(["desktop-file-validate", usr / ENTRY], work, env)
     require("Exec=/usr/bin/cavetto" in (usr / ENTRY).read_text().splitlines(), "Wrong Debian launcher")
     return binary, arguments
 
 
-def remove_deb(arguments, work, env):
-    command([*arguments, "--remove", "cavetto"], work, dict(env, PATH="/usr/sbin:/usr/bin:/sbin:/bin"))
-    usr = work / "dpkg-root/usr"
+def remove_deb(arguments, work, env, *, pipes=None):
+    if pipes:
+        linux_dpkg.request(pipes, b"R")
+    else:
+        command([*arguments, "--remove", "cavetto"], work, dict(env, PATH="/usr/sbin:/usr/bin:/sbin:/bin"))
+    usr = (linux_dpkg.ROOT if pipes else work / "dpkg-root") / "usr"
     for path in ("bin/cavetto", ENTRY, ICON, "share/doc/cavetto/README"):
         require(not os.path.lexists(usr / path), "dpkg retained a removed file")

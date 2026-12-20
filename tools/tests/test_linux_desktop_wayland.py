@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 
 if sys.platform == "linux":
@@ -21,6 +21,19 @@ if sys.platform == "linux":
 
 @unittest.skipUnless(sys.platform == "linux", "Linux Wayland client")
 class WaylandTests(unittest.TestCase):
+    def test_cursor_parks_inside_the_window_only_after_button_release(self):
+        window = Mock()
+        wayland.Window.click(window, 63, 222)
+        self.assertEqual(window.mock_calls, [
+            call.active(), call.wm.command("seat", "seat0", "cursor", "set", "63", "222"),
+            call.active(), call.wm.command("seat", "seat0", "cursor", "press", "button1"),
+            call.wm.command("seat", "seat0", "cursor", "release", "button1"),
+            call.wm.command("seat", "seat0", "cursor", "set", "1", "1"), call.active(),
+        ])
+        for point in ((-1, 42), (0, 768), (1024, 0)):
+            with self.assertRaises(AssertionError):
+                wayland.Window.click(window, *point)
+
     def test_no_x11_fallback_driver_options_or_inherited_session_secrets(self):
         allowed = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
                    "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY")

@@ -16,6 +16,7 @@ from contextlib import contextmanager
 
 from PIL import Image, ImageOps
 
+import linux_dpkg
 import linux_packages as packages
 from foundation_exports import WELCOME_EXPORT
 from manager_x11 import button_text, manager_buttons, running, words
@@ -278,7 +279,7 @@ def wayland_evidence(folder, elf):
     return {"summary": "wayland/summary.json", "sha256": sha256(folder / "summary.json")}
 
 
-def exercise(release, deb, work, out, report, *, manager=None, wayland=False):
+def exercise(release, deb, work, out, report, *, manager=None, wayland=False, dpkg_pipes=None):
     report.update(display="Xvfb + xfwm4", input="XTEST", frames=[], launches=[], retained=[],
                   platform=platform.freedesktop_os_release().get("PRETTY_NAME"),
                   kernel=platform.release(), arch=platform.machine())
@@ -320,7 +321,7 @@ def exercise(release, deb, work, out, report, *, manager=None, wayland=False):
         run("portable-restart", binary)
         packages.remove_portable(work, env)
         report["retained"].append({"after": "portable uninstall", **saved_file(profile)})
-        installed, arguments = packages.dpkg(deb, release, work, env)
+        installed, arguments = packages.dpkg(deb, release, work, env, pipes=dpkg_pipes)
         run("dpkg-private-root", installed)
         if wayland:
             run("dpkg-x11-fallback", installed, stale_wayland=True)
@@ -329,7 +330,7 @@ def exercise(release, deb, work, out, report, *, manager=None, wayland=False):
                             "--desktop", installed, "--out", folder], cwd=work, stdin=subprocess.DEVNULL,
                            check=True, timeout=1200)
             report["wayland"] = wayland_evidence(folder, report["elf_sha256"])
-        packages.remove_deb(arguments, work, env)
+        packages.remove_deb(arguments, work, env, pipes=dpkg_pipes)
         report["retained"].append({"after": "dpkg remove", **saved_file(profile)})
         if manager is not None:
             # Complete the ordinary install, restart and dpkg checks first.
@@ -353,6 +354,8 @@ def main():
     parser.add_argument("--sdk", type=Path, help="Public SDK tarball for both manager scenarios")
     parser.add_argument("--offline", action="store_true", help="Use a pre-filled npm cache for SDK builds")
     parser.add_argument("--portal-prefix", type=Path, help="Prefix containing the XDG GTK portal (default /usr)")
+    parser.add_argument("--dpkg-pipes", type=int, nargs=2, metavar=("SEND", "RECEIVE"),
+                        help="Private installation service provided by run-linux-isolated.py")
     args = parser.parse_args()
     if (args.dev_home is None) != (args.sdk is None) or (args.dev_home is None and (args.offline or args.portal_prefix)):
         parser.error("--dev-home and --sdk are both required for manager options")
@@ -363,13 +366,17 @@ def main():
     require(not any(out.iterdir()), "Use a new output directory")
     report = {"status": "failed"}
     try:
+        if args.dpkg_pipes:
+            report["isolation"] = linux_dpkg.isolation()
+            for fd in args.dpkg_pipes:
+                os.set_inheritable(fd, False)
         files = packages.checksums(args.packages)
         report["packages"] = files
         with tempfile.TemporaryDirectory(prefix="cavetto-installed-", dir="/tmp") as directory:
             work = Path(directory)
             release, deb = packages.artifacts(args.packages.resolve(), work, files)
             exercise(release, deb, work, out, report, manager=args if args.dev_home else None,
-                     wayland=args.wayland)
+                     wayland=args.wayland, dpkg_pipes=args.dpkg_pipes)
         report["status"] = "passed"
     finally:
         (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
