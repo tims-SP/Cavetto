@@ -127,7 +127,11 @@ function validateLoaded(value: unknown): Loaded {
   };
 }
 
+// Only bare names in the native registry can alias node: URLs. Prefix-only
+// entries (such as node:sqlite) must not capture an npm package name.
+const builtins=new Set((require("./builtin-registry.json") as {registered:string[]}).registered);
 function fallbackResolve(specifier: string, parentURL: string, available: Set<string>): Resolved {
+  if (builtins.has(specifier) && !specifier.startsWith("node:")) specifier="node:"+specifier;
   if (specifier.startsWith("node:")) {
     return { url: specifier, format: "builtin", shortCircuit: true };
   }
@@ -144,7 +148,7 @@ function fallbackResolve(specifier: string, parentURL: string, available: Set<st
   if (available.has(parsed.href)) {
     return { url: parsed.href, format: "module", shortCircuit: true };
   }
-  throw Object.assign(new TypeError(`Cannot resolve '${specifier}' from '${parentURL}'`), {
+  throw Object.assign(new Error(`Cannot resolve '${specifier}' from '${parentURL}'`), {
     code: "ERR_MODULE_NOT_FOUND",
   });
 }
@@ -152,7 +156,7 @@ function fallbackResolve(specifier: string, parentURL: string, available: Set<st
 function fallbackLoad(url: string, available: Set<string>): Loaded {
   if (url.startsWith("node:")) return { format: "builtin", source: null, shortCircuit: true };
   if (available.has(url)) return { format: "module", source: null, shortCircuit: true };
-  throw Object.assign(new TypeError(`Cannot load '${url}'`), {
+  throw Object.assign(new Error(`Cannot load '${url}'`), {
     code: "ERR_MODULE_NOT_FOUND",
   });
 }

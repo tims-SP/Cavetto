@@ -5,6 +5,7 @@ import {fileURLToPath} from "./url-helpers.ts";
 import {createRequire} from "./module.ts";
 import {mainURLs} from "./module-main.ts";
 import {moduleError} from "./module-errors.ts";
+import {tracingChannel} from "./diagnostics.ts";
 import type {Worker} from "./worker-threads.ts";
 
 type Options={parentURL?:string|URL,data?:unknown,transferList?:readonly unknown[]};
@@ -89,7 +90,7 @@ function namespace(record:Loaded,attributes:Record<string,string>){
   return ns;
 }
 
-export async function importModule(parentURL:string,specifier:unknown,options?:{with?:Record<string,string>}){
+async function loadModule(parentURL:string,specifier:string,options?:{with?:Record<string,string>}){
   const worker=start();
   const id=++sequence;
   const attributes={...options?.with};
@@ -97,7 +98,7 @@ export async function importModule(parentURL:string,specifier:unknown,options?:{
     pending.set(id,{resolve,reject});
     worker.ref();
     try {
-      worker.postMessage({op:"import",id,parentURL,specifier:String(specifier),attributes,available:mainURLs()});
+      worker.postMessage({op:"import",id,parentURL,specifier,attributes,available:mainURLs()});
     }catch(error){
       pending.delete(id);
       if(!pending.size)worker.unref();
@@ -105,4 +106,14 @@ export async function importModule(parentURL:string,specifier:unknown,options?:{
     }
   });
   return namespace(result,attributes);
+}
+
+const moduleImportChannel=tracingChannel("module.import");
+
+export function importModule(parentURL:string,specifier:unknown,options?:{with?:Record<string,string>}){
+  let url:string;
+  try {url=`${specifier}`;} catch(error){return Promise.reject(error);}
+  if(!moduleImportChannel.hasSubscribers)return loadModule(parentURL,url,options);
+  const context=Object.assign(Object.create(null),{parentURL,url});
+  return moduleImportChannel.tracePromise(()=>loadModule(parentURL,url,options),context);
 }
