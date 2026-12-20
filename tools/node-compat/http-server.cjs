@@ -31,8 +31,11 @@ module.exports=function install(http){
      line=line.slice(res._wireHead.length);res._wireHead='';
     }
     if(line==='0\r\n\r\n'){
-     res.flushHeaders();
+     // For an empty chunked response, close the body channel before
+     // publishing the deferred head. Hyper can then write both the head
+     // and the final chunk in one poll, as for a corked Node response.
      b.rpc('http_end',this.id,res._trailers);
+     res.flushHeaders();
      this.writable=false;
     }else if(line===''){
      res.flushHeaders();
