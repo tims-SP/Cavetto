@@ -252,6 +252,8 @@ def check_cpu_effects(z, revision):
     cell = json.loads(z.read(name))
     require(isinstance(cell, dict) and name == f"effects-cpu/linux-{cell.get('arch')}-uikit-full.json"
             and cell.get("commit_sha") == revision, "wrong X11 CPU run")
+    require(cell["os_smoke"]["compositor_e2e"].get("requested_renderer") == "cpu",
+            "missing forced CPU selection")
     raw = z.read(name.removesuffix("full.json") + "compositor.png")
     return verify_cpu_capture(cell, raw)
 
@@ -268,6 +270,9 @@ def verify_cpu_capture(cell, raw):
             "incomplete CPU benchmark")
     smoke = cell["os_smoke"]
     effect = smoke["compositor_e2e"]
+    # The earliest archived Rune capture predates automatic selection.
+    # CI always requires an explicit request before calling this reader.
+    require(effect.get("requested_renderer", "cpu") == "cpu", "expected forced CPU selection")
     require(effect["rotated_hit_verified"] is True and effect["untransformed_decoy_missed"] is True
             and smoke["mcp_verified"] is True, "missing X11 input receipt")
     positions = smoke["scroll_stage_y"]
