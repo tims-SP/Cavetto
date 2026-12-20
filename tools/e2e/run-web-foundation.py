@@ -9,6 +9,7 @@ import hashlib
 import time
 
 from web_canvas import Canvas, canvas_parser, run_canvas
+from project_sdk import until
 
 
 # State changes are only for recovery testing. The saved board and book index
@@ -59,6 +60,7 @@ def drive(options, browser, *, host, cli, boots, **_):
         node("home")
         node("board")
         node("aux-surface")
+        assert not canvas.read("home-recent"), "Preloads and previous sessions must not enter history"
         canvas.check_frame()
         buttons = [node("nav-" + name)[0]["bounds"] for name in ("home", "apps", "activity", "control", "settings")]
         assert canvas.page.evaluate("""buttons => {
@@ -98,10 +100,56 @@ def drive(options, browser, *, host, cli, boots, **_):
         assert inspector.evaluate("(element) => element === document.activeElement")
         assert not overlay.is_visible()
 
+    def find_at_narrow_width():
+        page = canvas.page
+        original = page.viewport_size
+
+        def resize(size):
+            page.set_viewport_size(size)
+            until(lambda: abs(node("cavetto-shell")[0]["bounds"]["width"] - size["width"]) <= 1,
+                  "Rune Shell resize", timeout=20)
+
+        def absent(name, minimum=0):
+            data = canvas.cli("query", "--id", name)
+            return (data["boundsConsistent"] and data["sceneRevision"] >= minimum and not data["matches"])
+
+        resize({"width": 320, "height": 568})
+        canvas.snapshot("narrow")
+        assert page.locator("#cavetto-hud-summary").evaluate("el => el.scrollWidth <= el.clientWidth")
+        click("workspace-find", "find-input")
+        node("find-board")
+        node("find-reader")
+        page.keyboard.type("zzz", delay=45)
+        _, empty = node("find-empty", "No matching")
+        assert not canvas.read("find-reader")
+        canvas.snapshot("find-empty")
+        page.keyboard.press("Escape")
+        until(lambda: absent("find-input", empty + 1), "Escape dismisses search", timeout=20)
+        node("home", minimum=empty + 1)
+        click("workspace-find", "find-reader")
+        click("find-close", "home")
+        assert not canvas.read("find-input")
+        click("workspace-find", "find-input")
+        page.keyboard.type("Sett", delay=45)
+        until(lambda: canvas.read("find-settings") and absent("find-board"),
+              "Settings search", timeout=20)
+        canvas.snapshot("find-filtered")
+        page.keyboard.press("Tab")
+        page.keyboard.press("Enter")
+        node("workspace-settings")
+        assert not canvas.read("find-input") and not canvas.read("home")
+        canvas.snapshot("find-opened")
+        resize(original)
+        click("nav-home", "home")
+        assert not canvas.read("home-recent")
+        canvas.report["find"] = {"viewport": [320, 568], "empty": True, "escape": True,
+                                 "close": True, "keyboard": ["Tab", "Enter"], "opened": "settings"}
+
     with host():
         check_boot()
         started = time.monotonic()
         canvas.snapshot("home")
+        find_at_narrow_width()
         for name in ("apps", "activity", "control", "settings"):
             click("nav-" + name, "workspace-" + name)
             for hidden in ("home", "board", "app-surface", "aux-surface"):
@@ -142,6 +190,13 @@ def drive(options, browser, *, host, cli, boots, **_):
         click("book-page-next", "book-passage", "真实文件导入")
         click("book-bookmark", "book-bookmark", "Remove bookmark")
         click("nav-reader", "article-title", second)
+        click("nav-home", "home-recent")
+        recent = ["reader", "books", "files"]
+        order = [node("home-recent-" + name)[0]["bounds"]["x"] for name in recent]
+        assert order[0] < order[1] < order[2] and not canvas.read("home-recent-board")
+        canvas.report["recent"] = recent
+        canvas.snapshot("recent")
+        click("home-recent-reader", "article-title", second)
         # Exercise the separate skin's own deadline after the original boot
         # deadline has elapsed, even on a fast machine.
         remaining_ms = 31000 - int(1000 * (time.monotonic() - started))

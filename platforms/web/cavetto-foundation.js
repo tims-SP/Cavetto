@@ -1058,6 +1058,9 @@ export async function foundation(boot, open, wake, validate, request) {
   }
   let receipt = await lastSave(library);
   let active = 1, picker = null, revision = 0;
+  // Session-only launcher history. Passive mounts and automatic transitions
+  // after collecting an article or saving a file do not count as launches.
+  let recent = [];
   let status = receipt?.status === "recovered" ? "Recovered file. Check Files." :
     receipt?.status === "unknown" ? "Save result unknown. Check Files." : "Ready";
   const shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source}]]);
@@ -1257,9 +1260,10 @@ export async function foundation(boot, open, wake, validate, request) {
       engine:vms[0].initial.engine, apps, tasks:activity(),
     };
   }
-  async function homePayload() {
+  function homePayload(layout) {
+    const primary = workspace && active === 4;
     return {placements:home.placements, next_id:home.next_id, status:homeNotice || (status.startsWith("Home") ? status : ""),
-      primary:workspace && active === 4, unavailable:[], disabled:[], failed:failedProviders(),
+      primary, ...(primary ? {skin:layout, recent} : {}), unavailable:[], disabled:[], failed:failedProviders(),
       notice:homeNotice, providers:["news","files"]};
   }
   async function imagePayload() {
@@ -1319,7 +1323,7 @@ export async function foundation(boot, open, wake, validate, request) {
       subtitle_loaded:Boolean(current && videos.subtitles[current]), status:videos.status, receipt:videos.receipt,
     };
   }
-  async function providerPayload(index) {
+  async function providerPayload(index, layout) {
     if (index === 2) {
       if (boardUnavailable) return {items:[], unavailable:true};
       const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
@@ -1335,7 +1339,7 @@ export async function foundation(boot, open, wake, validate, request) {
       catch { data.storageError = "Storage summary unavailable."; }
       return data;
     }
-    if (index === 4) return homePayload();
+    if (index === 4) return homePayload(layout);
     if (index === 5) return imagePayload();
     if (index === 6) return bookStatePayload();
     if (index === 7) return videoPayload();
@@ -1355,14 +1359,16 @@ export async function foundation(boot, open, wake, validate, request) {
     const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
     const mounts = shellOnly ? [] : [{slot:"app-surface", surface:active}];
     if (mounted.length === 2) mounts.push({slot:"aux-surface", surface:aux});
-    const providerStates = await Promise.all(mounted.map(providerPayload));
+    const failed = failedProviders();
+    recent = recent.filter(name => !failed.includes(name));
+    const providerStates = await Promise.all(mounted.map(index => providerPayload(index, layout)));
     const nextShell = shellFor(layout);
     const bundle = layout === skin ? null : await loadShellBundle(nextShell);
     const candidate = bundle ? await open(bundle) : null;
     try {
       const manifest = bundle ? JSON.parse(bundle.manifest) : manifests[0];
       const shellState = {rail:layout === "rows", skin:layout, selected:NAMES[active],
-        status:nextStatus, failed:failedProviders()};
+        status:nextStatus, failed};
       if (candidate && Boolean(hasButton(candidate, "nav-apps")) !== workspace) {
         throw Error("Incompatible workspace skin");
       }
@@ -1427,7 +1433,10 @@ export async function foundation(boot, open, wake, validate, request) {
     } else if (owner === 4 && workspace && active === 4 && section === "home" &&
         action === "open_workspace_app" && NAMES.includes(request.app) && request.app && request.app !== "home") {
       if (failedProviders().includes(request.app)) section = "apps";
-      else active = NAMES.indexOf(request.app);
+      else {
+        active = NAMES.indexOf(request.app);
+        return request.app;
+      }
     } else if (owner === 0 && action === "retry_bundled" && Object.hasOwn(indexes, request.app) &&
         unavailable.has(indexes[request.app])) {
       const key = indexes[request.app];
@@ -1447,6 +1456,7 @@ export async function foundation(boot, open, wake, validate, request) {
       if (picker) cancel();
       section = "home";
       active = NAMES.indexOf(action);
+      if (action !== "home") return action;
     } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
       try {
         await library.store("reader-progress.json", {id, page:request.page}, 4096);
@@ -1792,8 +1802,12 @@ export async function foundation(boot, open, wake, validate, request) {
         throw Error("File selection requires the Import button");
       }
     }
-    if (action) await apply(owner, action);
-    return publish();
+    const opened = action && await apply(owner, action);
+    const turn = await publish();
+    if (workspace && opened && !failedProviders().includes(opened)) {
+      recent = [opened, ...recent.filter(name => name !== opened)].slice(0, 3);
+    }
+    return turn;
   }
 
   // Previously signed packages keep their Reader entry. Decide from the
