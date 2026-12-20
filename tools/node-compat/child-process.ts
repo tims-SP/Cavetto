@@ -9,6 +9,7 @@ import { bind } from "./async-context.cjs";
 import {fileURLToPath} from "./url-helpers.ts";
 import {promisify} from "node:util";
 import {entryEnvironment,commandLine,decode,failure,normalize,signalName,type Options,type Result} from "./command-options";
+import {launched,exited} from "./process-signals.ts";
 export {spawnSync,execSync,execFileSync} from "./command-sync";
 
 type Callback = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => void;
@@ -58,9 +59,14 @@ export class ChildProcess extends EventEmitter {
     this.stdio=[this.stdin,this.stdout,this.stderr];
     const out=this.stdout, err=this.stderr;
     const abort = () => this.kill();
+    // Capture the host-owned pid locally: the public pid is mutable and may be
+    // reused by the host after this launch exits.
+    let launchPid: number | undefined;
+    let launchId: number | undefined;
     const finish = bind((result: Result) => {
       if (this.#complete) return;
       this.#complete = true;
+      if (launchPid !== undefined && launchId !== undefined) exited(launchPid, launchId);
       signal?.removeEventListener("abort", abort);
       const stdout = Buffer.from(result.stdout ?? "", "base64");
       const stderr = Buffer.from(result.stderr ?? "", "base64");
@@ -86,7 +92,10 @@ export class ChildProcess extends EventEmitter {
       const launch:{id:number,pid:number}=entry ? rpc("entry_spawn",argv,timeout,limit,entryEnvironment(opts))
         : rpc("child_spawn",file,argv,timeout,limit);
       this.#id=launch.id;
+      launchId=launch.id;
+      launchPid=launch.pid;
       this.pid=launch.pid;
+      launched(launch.pid, launch.id);
     } catch (error) {
       const code = (error as {code?:string}).code ?? "EIO";
       queueMicrotask(() => finish({error:code}));

@@ -13,14 +13,15 @@ export {postMessageToThread} from "./thread-services.ts";
 import {netBusy,receiveNet,unpackTransfer,setupNet,sendBack} from "./child-net-channel.ts";
 import type {NetReply,Transfer,Ticket} from "./thread-net-protocol.ts";
 import {encodeMessage} from "./thread-message.ts";
+import {StdioReader, StdioWriter, type StdioFrame} from "./worker-stdio.ts";
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
-type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]};
+type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]; stdin?: boolean};
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadReceive: (message: unknown) => void;
-  __cavettoThreadService: (frame:Reply|NetReply|Transfer)=>void;
+  __cavettoThreadService: (frame:Reply|NetReply|Transfer|StdioFrame)=>void;
   __cavettoThreadTake: () => string;
 };
 const input = host.__cavettoThreadInput;
@@ -60,6 +61,14 @@ setupNet(frame=>transmit("service",encodeMessage(frame)));
 host.__cavettoThreadService = frame => {
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="bindings") { parentPort.emit("message",unpackTransfer(frame));return; }
+  if (frame.kind === "stdio") {
+    if (frame.channel === "stdin") stdinStream.receive(frame);
+    else if ("ack" in frame) {
+      const stream = frame.channel === "stdout" ? stdoutStream : stderrStream;
+      stream.acknowledge();
+    }
+    return;
+  }
   deliver(frame);
 };
 class ParentPort extends EventEmitter {
@@ -71,19 +80,44 @@ class ParentPort extends EventEmitter {
   close() { closed = true; }
 }
 export const parentPort = new ParentPort();
+
+function sendStdio(frame: StdioFrame) {
+  transmit("service", encodeMessage(frame));
+  return true;
+}
+const stdinStream = new StdioReader("stdin", sendStdio);
+const stdoutStream = new StdioWriter("stdout", sendStdio);
+const stderrStream = new StdioWriter("stderr", sendStdio);
+if (!input.stdin) stdinStream.finish();
+// Node exposes worker stdio through the process object, not worker_threads.
+Object.defineProperty(process, "stdin", {value: stdinStream, configurable: true, enumerable: true});
+Object.defineProperty(process, "stdout", {value: stdoutStream, configurable: true, enumerable: true});
+Object.defineProperty(process, "stderr", {value: stderrStream, configurable: true, enumerable: true});
 host.__cavettoThreadReceive = message => { parentPort.emit("message", message); };
 let checkingExit = false;
+let exiting = false;
+function outputPending() {
+  return stdoutStream.writableLength > 0 || stderrStream.writableLength > 0;
+}
 host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
-  const idle = (closed || !parentPort.listenerCount("message")) && !busy() && !netBusy();
+  const idle = !exiting && (closed || !parentPort.listenerCount("message"))
+    && !busy() && !netBusy()
+    && !stdinStream.waiting && !outputPending();
   if (idle && !checkingExit) {
     checkingExit = true;
     process.emit("beforeExit", exitCode());
     // Return to SpiderMonkey so promise jobs can install listeners or start services.
-    return JSON.stringify({done: false, checkpoint: true, messages: []});
+    return JSON.stringify({done: false, checkpoint: "beforeExit", messages: []});
   }
   checkingExit = false;
-  if (idle) notifyExit();
-  return JSON.stringify({done: idle, exitCode: exitCode(), messages: []});
+  if (idle) {
+    exiting = true;
+    notifyExit();
+    // Listener jobs run after this return value has been serialized. Read the
+    // writable lengths on the next turn, after those jobs can enqueue bytes.
+    return JSON.stringify({done: false, checkpoint: "exit", messages: []});
+  }
+  return JSON.stringify({done: exiting && !outputPending(), exitCode: exitCode(), messages: []});
 };

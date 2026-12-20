@@ -24,6 +24,11 @@ node tools/node-compat/events-interop.mts "$exe" > events-interop.json
 node tools/node-compat/tls-interop.mts "$exe" > tls-interop.json
 node tools/node-compat/socket-interop.mts "$exe" > socket-interop.json
 node tools/node-compat/module-interop.mts "$exe" > module-interop.json
+node tools/node-compat/module-resolution-interop.mts "$exe" /workspace/node-official > module-resolution-interop.json
+node tools/node-compat/process-kill-interop.mts "$exe" /workspace/node-official > process-kill-interop.json
+node tools/node-compat/worker-stdio-interop.mts "$exe" /workspace/node-official > worker-stdio-interop.json
+node tools/node-compat/tls-control-interop.mts "$exe" /workspace/node-official > tls-control-interop.json
+node tools/node-compat/module-hooks-interop.mts "$exe" > module-hooks-interop.json
 node tools/node-compat/http-interop.mts "$exe" > http-interop.json
 node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
 node tools/node-compat/report-interop.mts "$exe" > report-interop.json
@@ -73,6 +78,10 @@ The [API worklist](api-worklist.csv) retains all 87 original name differences fr
 
 Run `node tools/node-compat/prime-interop.mts "$exe"` for the synchronous and asynchronous prime APIs. Run `node tools/node-compat/official-extra.mts "$node_checkout" "$exe" crypto-prime` for the complete upstream file, including its inline worker exit. At build time, `literalWorkerEntries(entry, text)` uses the workspace Babel parser to collect literal Worker bodies for the worker banner. Supply the returned entries together with any file workers. Interpolated templates and arbitrary runtime source are unsupported. The worker bridge snapshots deferred crypto inputs. Explicit exit stops queued jobs after notifying exit listeners. On natural completion, jobs scheduled by exit listeners still run. A nested explicit exit changes the code without a second notification.
 
+The synchronous `module.registerHooks` chain runs on calls through the application loader and `createRequire`. It supports builtin redirects and JSON supplied by hooks or the private application filesystem. Direct `Module.load` handles JSON without populating the shared require cache. Static imports in the build output bypass runtime hooks. Runtime JavaScript compilation, asynchronous hooks and full package resolution remain unsupported.
+
+Run `node tools/node-compat/call-sites-interop.mts "$exe"` with Node 24.24.0 to compare structured call sites with and without source maps. The native binding reads SpiderMonkey SavedFrame metadata. The test compares a packaged entry, both public aliases, column positions, frame limits and argument errors. It does not cover the Node CLI TypeScript loader or dynamically compiled code.
+
 Run `node tools/node-compat/kem-interop.mts "$exe"` using Node 24.24.0 to exchange encapsulations in both directions for P-256, P-384, P-521, X25519 and all three ML-KEM sizes. This checks synchronous and callback forms, input snapshots, key roles, invalid ciphertext lengths and separate output buffers. X448, RSA-KEM and WebCrypto encapsulation are outside this check.
 
 Run `node tools/node-compat/dh-interop.mts "$exe"` to check MODP14 through MODP18 between Node and SpiderMonkey. Each peer generates its own keys. The test exchanges public values and compares the digests of the resulting secrets. The public MODP parameters are checked by `node tools/node-compat/generate-constants.cjs --check`.
@@ -91,13 +100,13 @@ Four additional upstream HTTPS tests require the agent8 X.509 v1 leaf and curren
 
 The inventory loads the public TLS entry before the private modules. Loading `_tls_common` first on the pinned Node version leaves two circular exports undefined. The public entry exposes both `SecureContext` and `createSecureContext` as functions.
 
-The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 505-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator. Only the test adapter maps private imports from `_http_agent`, `_http_common` and `internal/http` to the runtime Agent, parser flags and kOutHeaders symbol.
+The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 508-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator. Only the test adapter maps private imports from `_http_agent`, `_http_common` and `internal/http` to the runtime Agent, parser flags and kOutHeaders symbol.
 
-To verify that asynchronous flush and close wait for earlier writes on the same descriptor while independent files continue to make progress, run the queue tests from the repository root.
+Run the file and Worker stream tests from the repository root to check descriptor ordering, backpressure and disconnect handling. Each Worker channel sends one frame of at most 24 KiB and waits for acknowledgement. The parent ends the output streams after receiving the final Worker events.
 
 ```sh
-tools/node-compat/node_modules/.bin/esbuild tools/node-compat/file-queue.test.mts --bundle --platform=node --outfile=tools/node-compat/dist/file-queue.test.cjs
-node --test tools/node-compat/dist/file-queue.test.cjs
+tools/node-compat/node_modules/.bin/esbuild tools/node-compat/file-queue.test.mts tools/node-compat/worker-stdio.test.mts --bundle --platform=node --outdir=tools/node-compat/dist --out-extension:.js=.cjs
+node --test tools/node-compat/dist/file-queue.test.cjs tools/node-compat/dist/worker-stdio.test.cjs
 ```
 
 All 17 upstream Utf8Stream files run without source edits. The pinned Node.js [stream implementation](vendor/node/UPSTREAM.md) uses the existing Rust file provider. The Linux runner grants one exact child argv for the stdout fixture. Synchronous application re-entry is disabled by default. The child runs the approved bundle under a new SpiderMonkey instance with isolated storage. Its bounded output reaches the parent descriptor after completion.

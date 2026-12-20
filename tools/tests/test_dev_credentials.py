@@ -74,6 +74,24 @@ class ControlEnvTests(unittest.TestCase):
             self.assertNotIn(TOKEN_ENV, run.call_args.kwargs["env"])
             self.assertNotIn(ENDPOINT_ENV, run.call_args.kwargs["env"])
 
+    def test_foundation_node_selection_rejects_ambiguous_or_installed_targets(self):
+        for flags in (
+            ["--node-compat="],
+            ["--node-compat=*"],
+            ["--node-compat=feed-reader,feed-reader"],
+            ["--node-compat=feed-reader", "--node-compat=books"],
+            ["--node-compat=feed-reader", "--signed"],
+            ["--node-compat=feed-reader", "--android-serial", "test"],
+            ["--node-compat=feed-reader", "--ios-udid", "test"],
+        ):
+            with self.subTest(flags=flags):
+                run = subprocess.run(
+                    [sys.executable, E2E / "run-foundation-cli.py", "--profile=debug", *flags],
+                    text=True, capture_output=True, timeout=10,
+                )
+                self.assertEqual(run.returncode, 2)
+                self.assertIn("error: --node-compat requires", run.stderr)
+
     def test_foundation_matrix_uses_host_discovery_and_lease_without_echoing_credentials(self):
         runner = harness("run-foundation-cli")
         secret = session_token()

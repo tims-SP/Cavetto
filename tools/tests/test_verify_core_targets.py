@@ -9,7 +9,7 @@ from PIL import Image
 
 from tools.e2e.foundation_motion import check_reader_progress
 from tools.verify_core_evidence import verify_backend, verify_canvas_boot, verify_live_draw, verify_menu_actions
-from tools.verify_core_targets import check_inputs, check_web_boots, digest, screenshot, verify
+from tools.verify_core_targets import check_development, check_inputs, check_web_boots, digest, screenshot, verify
 
 
 class CoreTargetChecks(unittest.TestCase):
@@ -114,10 +114,12 @@ class CoreTargetChecks(unittest.TestCase):
             capture_operation(proof, "gen-2", set(), "home")
 
     def test_every_boot_must_match_the_explicit_application_set(self):
-        for name, count in (("references-chromium", 3), ("signed-chromium", 5)):
+        for name, count in (("development-chromium", 2), ("references-chromium", 3), ("signed-chromium", 5)):
             boot = {"instances": 8, "engine": "JavaScript-C153", "nodes": 79, "toHostFrameMs": 300}
             flow = {"browser": "chromium", "boots": [boot.copy() for _ in range(count)]}
             check_web_boots(flow, name)
+            with self.assertRaisesRegex(ValueError, "instances"):
+                check_web_boots(dict(flow, boots=flow["boots"][:-1]), name)
             flow["boots"][-1]["instances"] = 4
             with self.assertRaisesRegex(ValueError, "instances"):
                 check_web_boots(flow, name)
@@ -125,6 +127,39 @@ class CoreTargetChecks(unittest.TestCase):
                 item["instances"] = 4
             with self.assertRaisesRegex(ValueError, "8 live"):
                 check_web_boots(flow, name)
+
+    def test_development_requires_debug_host_and_ordered_edits_in_one_session(self):
+        saved = {"sessionId": "one", "data": {"artifact": {"generation_id": "gen-1"}}}
+        changed = {"sessionId": "one", "data": {"artifact": {"generation_id": "gen-2"}}}
+        for target, prefix in (("linux", ""), ("web", "web-wasi-")):
+            flow = {"profile": "debug", "active_target": {"buildProfile": prefix + "debug"}}
+            check_development(flow, target, saved, changed)
+            for invalid in (dict(flow, profile="release"), dict(flow, lifecycle=[]),
+                            dict(flow, active_target={"buildProfile": prefix + "release"})):
+                with self.subTest(target=target, invalid=invalid), self.assertRaisesRegex(ValueError, "debug"):
+                    check_development(invalid, target, saved, changed)
+            for first, second in ((changed, saved), (saved, saved), (saved, dict(changed, sessionId="other"))):
+                with self.subTest(target=target, second=second), self.assertRaisesRegex(ValueError, "edit"):
+                    check_development(flow, target, first, second)
+
+    def test_web_development_requires_navigation_and_changed_receipt_after_edit(self):
+        actions = ("nav-apps nav-activity nav-control nav-settings theme-light theme-dark nav-home nav-reader "
+                   "nav-board nav-reader article-next article-prev article-next article-prev collect "
+                   "skin-switch nav-reader nav-board save-as save-cancel save-as save-documents skin-switch "
+                   "nav-reader nav-board save-as skin-switch save-stop nav-board save-as save-documents "
+                   "nav-files nav-board save-as save-documents nav-board nav-board save-as save-archive "
+                   "nav-board board-remove").split()
+        captures = ("00-home 00-apps 00-activity 00-control 00-settings-light "
+                    "motion-turn motion-reverse 01-reader 02-board 03-sidebar 04-picker "
+                    "task-waiting task-cancelled 05-saved 05-changed").split()
+        flow = {"actions": [[key, i] for i, key in enumerate(actions, 1)], "captures": dict.fromkeys(captures)}
+        check_inputs(flow, "web", "development-chromium")
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            check_inputs(dict(flow, actions=[a for a in flow["actions"] if a[0] != "nav-files"]),
+                         "web", "development-chromium")
+        del flow["captures"]["05-changed"]
+        with self.assertRaisesRegex(ValueError, "screenshots"):
+            check_inputs(flow, "web", "development-chromium")
 
     def test_compact_requires_deck_and_changed_receipt_in_current_evidence(self):
         actions = ("nav-apps nav-activity nav-control nav-settings theme-light theme-dark nav-home nav-reader "

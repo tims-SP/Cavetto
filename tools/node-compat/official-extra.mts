@@ -34,6 +34,7 @@ const cases = selection.length ? selection : [
   "webcrypto-keygen-kmac", "webcrypto-sign-verify-kmac", "webcrypto-kmac-empty-output",
   "crypto-pqc-keygen-ml-kem",
   "crypto-pqc-key-objects-ml-kem",
+  "module-create-require", "module-create-require-multibyte", "require-json",
   "mark-promise-handled",
   "crypto-dh-constructor", "crypto-dh-generate-keys", "crypto-dh-errors", "crypto-dh-group-setters",
   "crypto-dh-known-groups", "crypto-dh-padding", "crypto-dh-shared", "crypto-dh-modp2",
@@ -297,7 +298,7 @@ const harness: Plugin = {
       contents:args.path.endsWith("/tmpdir") ?
         'const path="/official-tmp";if(process.argv.length>2)require("fs").mkdirSync(path,{recursive:true});module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
         : args.path.endsWith("fixtures")
-        ? 'module.exports={fixturesDir:"/official-fixtures",readKey:(file,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures/keys",file),encoding),fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/official-fixtures",...names)),path:(...names)=>require("path").join("/official-fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures",name),encoding)}'
+        ? 'module.exports={fixturesDir:"/test/fixtures",readKey:(file,encoding)=>require("fs").readFileSync(require("path").join("/test/fixtures/keys",file),encoding),fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/test/fixtures",...names)),path:(...names)=>require("path").join("/test/fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/test/fixtures",name),encoding)}'
         : 'module.exports=require("./official-common.cjs").common',
     }));
   }
@@ -356,6 +357,12 @@ try {
       const file = "keys/"+match[1];
       Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
     }
+    if(test==="module-create-require" || test==="module-create-require-multibyte" || test==="require-json"){
+      const names=test==="require-json"?["invalid.json"]:["experimental.json","copy/utf/新建文件夹/experimental.json"];
+      for(const file of names){
+        Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+      }
+    }
     if(test==="crypto-pqc-key-objects-ml-kem"){
       for(const size of [512,768,1024]){
         const names=["public","private","private_seed_only","private_priv_only"]
@@ -398,8 +405,8 @@ try {
     const entry = (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
     const contents = `const h=require("./official-common.cjs");
       try {
-        h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))});
-        ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/official-fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
+        h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))},"/test/fixtures");
+        ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/test/fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
         for (const key of ${JSON.stringify(reportSettings)}) process.report[key]=true;
         ${entry}
         h.bodyDone();

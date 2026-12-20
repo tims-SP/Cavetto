@@ -161,6 +161,8 @@ jobs:
           set -o pipefail
           exe=crates/cavetto-spidermonkey/target/release/examples/node_async
           node tools/node-compat/generate-constants.cjs --check
+          tools/node-compat/node_modules/.bin/esbuild tools/node-compat/file-queue.test.mts tools/node-compat/worker-stdio.test.mts --bundle --platform=node --outdir=tools/node-compat/dist --out-extension:.js=.cjs
+          node --test tools/node-compat/dist/file-queue.test.cjs tools/node-compat/dist/worker-stdio.test.cjs
           node tools/node-compat/runtime-gaps.mts "$exe" > results/node-compat/runtime-gaps.json
           node tools/node-compat/diff-interop.mts "$exe" > results/node-compat/diff-interop.json
           node tools/node-compat/histogram-interop.mts "$exe" > results/node-compat/histogram-interop.json
@@ -178,6 +180,9 @@ jobs:
           node tools/node-compat/tls-ca-interop.mts "$exe" > results/node-compat/tls-ca-interop.json
           node tools/node-compat/tls-peer-interop.mts "$exe" node-official > results/node-compat/tls-peer-interop.json
           node tools/node-compat/worker-services-interop.mts "$exe" > results/node-compat/worker-services-interop.json
+          for probe in call-sites module-hooks module-resolution process-kill worker-stdio tls-control; do
+            node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
+          done
           node tools/node-compat/websocket-interop.mts "$exe" > results/node-compat/websocket-interop.json
           node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
           node tools/node-compat/official-extra.mts node-official "$exe" | tee results/node-compat/extra.jsonl

@@ -131,7 +131,7 @@ def check_inputs(flow, target, name):
         if signed:
             frames.update({"06-updated", "07-rolled-back", "08-recovered"})
             steps.extend(["nav-files", "nav-files"])
-        elif desktop:
+        elif desktop or target == "web":
             frames.add("05-changed")
             steps.append("nav-files")
         steps.extend(["nav-board", "save-as", "save-documents", "nav-board"])
@@ -166,7 +166,8 @@ def check_inputs(flow, target, name):
 def check_web_boots(flow, name):
     expected = 8
     boots = flow["boots"]
-    require(name.endswith("-" + flow["browser"]) and len(boots) == (3 if name.startswith("references-") else 5)
+    starts = 2 if name.startswith("development-") else 3 if name.startswith("references-") else 5
+    require(name.endswith("-" + flow["browser"]) and len(boots) == starts
             and all(b["instances"] == expected and b["engine"].startswith("JavaScript-C")
                     and b["nodes"] > 0 and b["toHostFrameMs"] > 0 for b in boots),
             f"{name}: expected {expected} live Web instances on every boot")
@@ -197,6 +198,16 @@ def verify_mobile(z, prefix, target, flow):
     return system
 
 
+def check_development(flow, target, saved, changed):
+    profile = "web-wasi-debug" if target == "web" else "debug"
+    require(flow.get("profile") == "debug" and flow["active_target"].get("buildProfile") == profile
+            and "lifecycle" not in flow, "expected unsigned debug host")
+    require(saved["sessionId"] == changed["sessionId"]
+            and saved["data"]["artifact"]["generation_id"] == "gen-1"
+            and changed["data"]["artifact"]["generation_id"] == "gen-2",
+            "expected save then edit in the same session")
+
+
 def check_save(z, prefix, target, flow):
     require(all(flow[key] for key in ("cancelled", "conflict_preserved", "restarted", "reload")),
             "missing operation")
@@ -223,6 +234,8 @@ def check_save(z, prefix, target, flow):
               "receipt": receipt}
     if target in MOBILE:
         result["system"] = verify_mobile(z, prefix, target, flow)
+    elif prefix.startswith("development-"):
+        check_development(flow, target, read(z, prefix + "05-saved"), read(z, prefix + "05-changed"))
     elif prefix == "compact/":
         with Image.open(io.BytesIO(z.read(prefix + "03-sidebar.png"))) as image:
             require(image.size == (320, 568), "compact layout size")

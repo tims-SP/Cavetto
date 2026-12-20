@@ -4,12 +4,13 @@ import {EventEmitter} from "node:events";
 import type {Request} from "./thread-services.ts";
 import type {Returned} from "./thread-net-protocol.ts";
 import {postBindings,prepareBindings,restore} from "./thread-net-host.ts";
-import {service,disconnect} from "./thread-hub.ts";
+import {service,disconnect,reply} from "./thread-hub.ts";
 import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
 export {BroadcastChannel};
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
 import {notifyPort,type MessageEvent} from "./message-events.ts";
+import {StdioReader, StdioWriter, type StdioFrame} from "./worker-stdio.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
 export const isMainThread = true;
 export const isInternalThread = false;
@@ -143,13 +144,16 @@ import {packWorkerData} from "./worker-data.ts";
 import {nextId, rpc, startWorker, workerEvents} from "./bridge.cjs";
 import {encodeMessage} from "./thread-message.ts";
 
-interface Options { env?: unknown; name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[] }
+interface Options { env?: unknown; name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[]; stdin?: boolean; stdout?: boolean; stderr?: boolean }
 
 /** Executes only entries packaged by the host build. Never accepts source text. */
 export class Worker extends EventEmitter {
   #id = nextId();
   #stopping = false;
   readonly #name: string;
+  readonly #stdin: StdioWriter | null;
+  readonly #stdout: StdioReader;
+  readonly #stderr: StdioReader;
   constructor(filename: string, options: Options = {}) {
     super();
     if (typeof filename !== "string") {
@@ -160,6 +164,15 @@ export class Worker extends EventEmitter {
     if(options.name!=null && typeof options.name!=="string")
       throw Object.assign(new TypeError("Expected a worker name"),{code:"ERR_INVALID_ARG_TYPE"});
     this.#name=options.name?.trim() || "WorkerThread";
+    const stdinEnabled = options.stdin === true;
+    const send = (frame: StdioFrame) => !this.#stopping && this.#id !== -1 && reply(this.#id, frame);
+    this.#stdin = stdinEnabled ? new StdioWriter("stdin", send) : null;
+    // Node always exposes stdout/stderr Readables; without explicit opt-in the
+    // bytes are forwarded to the application's own process streams.
+    this.#stdout = new StdioReader("stdout", send);
+    this.#stderr = new StdioReader("stderr", send);
+    if (options.stdout !== true) this.#forward(this.#stdout, process.stdout);
+    if (options.stderr !== true) this.#forward(this.#stderr, process.stderr);
     const value=options.workerData ?? null;
     const list=options.transferList;
     const startup=list?.length ? prepareBindings(value,list) : undefined;
@@ -168,6 +181,7 @@ export class Worker extends EventEmitter {
     const input = encodeMessage({
       filename,variables,
       id: this.#id, name:this.#name, data, environment: Array.from(environment),
+      stdin: stdinEnabled,
       ...(startup ? {tickets:startup.frame.tickets} : {}),
     });
     startup?.validate();
@@ -175,17 +189,36 @@ export class Worker extends EventEmitter {
     startup?.commit(this.#id);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
       if (kind === "service") {
-        const frame=value as Request|Returned;
+        const frame=value as Request|Returned|StdioFrame;
         if(frame.kind==="returnBindings") return this.emit("message",restore(this.#id,frame));
+        if (frame.kind === "stdio") {
+          if (frame.channel === "stdin") {
+            if ("ack" in frame) this.#stdin?.acknowledge();
+          } else {
+            const stream = frame.channel === "stdout" ? this.#stdout : this.#stderr;
+            stream.receive(frame);
+          }
+          return;
+        }
         return service(this.#id,frame);
       }
       if (kind === "exit") {
         disconnect(this.#id);
         workerEvents.delete(this.#id);
         this.#id = -1;
+        this.#stdin?.disconnect();
+        // Host exit follows the final service frame, including exit listeners.
+        this.#stdout.finish();
+        this.#stderr.finish();
       }
       this.emit(kind, kind === "error" ? new Error(String(value)) : value);
     },{referenced:true}));
+  }
+  /** Forward a worker output stream to an application stream without ending it. */
+  #forward(source: StdioReader, target: NodeJS.WritableStream) {
+    const onData = (chunk: Buffer) => { target.write(chunk); };
+    source.on("data", onData);
+    source.once("end", () => { source.off("data", onData); });
   }
   #reference(active:boolean) {
     const entry=workerEvents.get(this.#id);
@@ -198,6 +231,9 @@ export class Worker extends EventEmitter {
   unref(){this.#reference(false);}
   get threadName(){return this.#id===-1 ? null : this.#name;}
   get threadId() { return this.#id; }
+  get stdin() { return this.#stdin; }
+  get stdout() { return this.#stdout; }
+  get stderr() { return this.#stderr; }
   postMessage(value: unknown, transferList: readonly unknown[] = []) {
     if (this.#stopping || this.#id===-1) return;
     if (transferList.length) postBindings(this.#id,value,transferList);

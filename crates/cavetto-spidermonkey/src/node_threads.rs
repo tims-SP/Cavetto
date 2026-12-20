@@ -363,7 +363,7 @@ fn run_child(
     };
     send(json!(["online", null]))?;
     let mut pending = Some((c"__cavettoThreadStart", data));
-    let mut checking_exit = false;
+    let mut checkpoint = None;
     while !stopped.load(Ordering::Acquire) {
         if let Some((name, argument)) = pending.take() {
             if let Turn::Exited(code) = call(name, argument)? {
@@ -387,15 +387,20 @@ fn run_child(
         if batch["done"] == true {
             return Ok(batch["exitCode"].as_u64().unwrap_or(0) as u8);
         }
-        // Give beforeExit jobs one checkpoint before blocking on a new message.
-        if batch["checkpoint"] == true {
-            if checking_exit {
-                bail!("repeated worker exit checkpoint");
-            }
-            checking_exit = true;
+        // Each natural exit notification can schedule jobs. Poll once after
+        // each stage, in order, before sleeping for more service frames.
+        if let Some(stage) = batch.get("checkpoint") {
+            checkpoint = match (checkpoint, stage.as_str()) {
+                // Previously bundled workers request a single turn with true.
+                // They cannot start a second checkpoint before receiving input.
+                (None, None) if stage == true => Some("legacy"),
+                (None, Some("beforeExit")) => Some("beforeExit"),
+                (Some("beforeExit"), Some("exit")) => Some("exit"),
+                _ => bail!("unexpected worker exit checkpoint"),
+            };
             continue;
         }
-        checking_exit = false;
+        checkpoint = None;
         let Ok(message) = incoming.recv() else { break };
         pending = Some(match message {
             Inbox::Message(value) => (c"__cavettoThreadReceive", value),
