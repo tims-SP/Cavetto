@@ -61,8 +61,8 @@ P4,tls,原型,Server.addContext,证书与上下文,已补齐名称,以两个证�
 P4,tls,原型,Server.setSecureContext,证书与上下文,已补齐名称,替换服务端上下文，核对既有连接和新握手使用的证书
 P4,tls,原型,TLSSocket.setKeyCert,证书与上下文,已补齐名称,核对握手前选择证书、无效参数和握手完成后的行为
 P4,tls,原型,TLSSocket.setServername,证书与上下文,已补齐名称,核对客户端握手前的服务器名称、服务端误用及实际 SNI
-P4,tls,原型,Server.getTicketKeys,会话与票据,尚缺名称,核对票据密钥长度、返回副本与上下文隔离，不记录密钥
-P4,tls,原型,Server.setTicketKeys,会话与票据,尚缺名称,核对票据密钥长度校验、轮换和多实例实际复用
+P4,tls,原型,Server.getTicketKeys,会话与票据,已补齐名称,核对票据密钥长度、返回副本与上下文隔离，不记录密钥
+P4,tls,原型,Server.setTicketKeys,会话与票据,已补齐名称,核对票据密钥长度校验、轮换和多实例实际复用
 P4,tls,原型,TLSSocket.getSession,会话与票据,尚缺名称,分别核对 TLS 1.2 与 1.3 在握手前、建立后和关闭后的会话值
 P4,tls,原型,TLSSocket.getTLSTicket,会话与票据,尚缺名称,对照握手完成与收到新票据之间的时间差及无票据状态
 P4,tls,原型,TLSSocket.setSession,会话与票据,尚缺名称,把前次取得的会话交给新连接，核对真实复用和无效输入
