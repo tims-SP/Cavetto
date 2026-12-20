@@ -32,6 +32,7 @@ const cases = selection.length ? selection : [
   "tls-get-ca-certificates-error",
   "crypto-mac", "crypto-mac-errors", "crypto-mac-vectors",
   "webcrypto-keygen-kmac", "webcrypto-sign-verify-kmac", "webcrypto-kmac-empty-output",
+  "mark-promise-handled",
   "crypto-dh-constructor", "crypto-dh-generate-keys", "crypto-dh-errors", "crypto-dh-group-setters",
   "crypto-dh-known-groups", "crypto-dh-padding", "crypto-dh-shared", "crypto-dh-modp2",
   "crypto-dh-modp2-views", "crypto-dh-curves", "crypto-dh-odd-key", "crypto-dh",
