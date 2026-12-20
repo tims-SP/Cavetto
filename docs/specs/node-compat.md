@@ -98,18 +98,21 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 ### Linux 公开接口盘点
 
-以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。本轮前后注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 149 个。
+以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。本轮前后注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 142 个。
 
-这份差异表保留混合模块的引擎相关名称。原型检查仅覆盖已有的导出，252 个待核对成员中有的定义在实例上。固定快照把 `tls.createSecureContext` 记录为 `undefined`，单独读取参考 Node 和当前应用时两者均为函数。名称和类型不能证明行为完全一致。
+这份差异表保留混合模块的引擎相关名称。原型检查仅覆盖已有的导出，235 个待核对成员中有的定义在实例上。固定快照把 `tls.createSecureContext` 记录为 `undefined`，单独读取参考 Node 和当前应用时两者均为函数。名称和类型不能证明行为完全一致。
 
-- 新增的 [107 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖断言、转码、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、Worker 线程名、消息端口、DOMException、Base64、终端输入、REPL 命令与 WASI 参数校验等。两个运行时均通过这 107 项。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。
+- 新增的 [112 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖断言、转码、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、Worker 线程名、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验与资源计时等。两个运行时均通过这 112 项。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。
 - `console.table` 支持数组、对象、集合和 Map。SpiderMonkey 缺少非消耗式迭代器预览，表格会推进传入的 Map 或 Set 迭代器，二元数组值也可能被当成条目。控制台的 TTY 清屏和颜色在自定义输出流上验证。
 - `util.diff` 使用线性工作空间计算字符串或字符串数组的最短编辑路径。对由 `a` 和 `b` 组成的长度 0 至 6 的字符串两两比较，16,129 组输出与参考端相同。`util.aborted` 覆盖正常中止、已中止和参数错误，尚未验证强制回收场景。
-- 另行运行的 `test-util-format.js` 未通过，不计入 107 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
+- 另行运行的 `test-util-format.js` 未通过，不计入 112 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
 - Linux 原生端通过 Rust 标准库、nix 和 rustix 提供转码、系统信息、文件系统统计和时间戳。文件访问仍由宿主授权。目录复制只处理普通文件和目录，不跟随符号链接。文件权限保留应用私有语义。
 - Linux 的进程和线程 CPU 时间按微秒返回。内存与进程用量包含宿主开销，`memoryUsage()` 仅提供 RSS。`getActiveResourcesInfo()` 统计已接入的计时器、文件请求、TCP 等资源，尚未覆盖全部句柄。
 - `process.env`、`title`、`umask` 只更改当前应用，文件创建仍受宿主掩码约束。`os.userInfo()` 返回当前 Linux 账户信息，应用主目录路径保持虚拟化。优先级读写仅面向当前运行线程。共享宿主默认不授权修改优先级，独占运行线程可通过 `NodeConfig.allow_thread_priority` 开启。
 - 文件 Blob 按块读取并核对元数据，watchFile 使用轮询。压缩流在关闭时统一向 Rust 任务提交数据，输入与输出各限 8 MiB，尚未实现增量处理。
+- `node:buffer` 的 `constants` 与旧名称共享数值。Buffer 上限来自 buffer 6，字符串上限来自 SpiderMonkey 的 `JS::MaxStringLength`。额外运行的 `test-buffer-constants.js` 因 V8 与 SpiderMonkey 的 RangeError 文本不同而失败。单独验证上限长度的字符串可创建，增加一个字符即抛出 RangeError。
+- 原生 `node:perf_hooks` 支持手动记录资源计时，含网络阶段、响应体属性、缓冲区溢出事件与观察者。事件循环利用率按当前应用进入宿主事件循环后等待下一次输入的时长计算，应用内同步操作计为活跃时间。未接入 fetch 自动采集和直方图。常量表用于读取参考数值，不采集 V8 垃圾回收事件。
+- 原生 `node:repl` 的 `isValidSyntax` 通过 Rust 绑定解析并直接释放 SpiderMonkey stencil，不实例化、缓存或执行输入。顶层 await 的支持仍受脚本解析语境限制。编辑模式支持补全共同前缀。额外运行的 `test-repl-custom-eval.js` 在 SpiderMonkey 通过，参考 Node 超时。
 - 原生 `node:repl` 支持自定义求值回调、上下文重置、点命令、历史文件及退出事件。终端模式支持回显、退格与行首 Ctrl+D。默认脚本求值依赖引擎上下文，仍不可用。测试套件支持通过 `concurrency` 并行调度子用例。
 - 原生 `node:wasi` 提供 preview1 和 unstable 导入表，支持为已有实例绑定线性内存、初始化、运行、参数与环境编码、时钟、随机数、标准流与退出码。预打开目录通过应用文件系统校验，目前只提供目录名称和长度。尚未实现的文件操作、路径、轮询和套接字调用返回 ENOSYS。应用 CSP 保持不变。
 - 应用标准输出和错误输出连接到日志，标准输入无交互终端。行编辑、进程间通信、网络地址族并发回退和动态模块装载仍需完善。显式传入的数据可用于 SourceMap 位置查询。

@@ -386,7 +386,8 @@
       "platform_limits": [],
       "restrictions": [
         "buffer 6.0.3 加 Blob、File 和编码适配，未覆盖全部 Node 编码及边界",
-        "嵌套 DOMException 克隆与完整 transfer 列表仍待验证。"
+        "嵌套 DOMException 克隆与完整 transfer 列表仍待验证。",
+        "容量由 buffer 6 和 SpiderMonkey 决定。字符串超过上限时的 RangeError 文本与 V8 有差异。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -410,7 +411,8 @@
         "Blob URL 注册、读取和撤销",
         "UTF-8、UTF-16LE、Latin-1、ASCII 间转码和奇数字节输入",
         "文件 Blob、跨分段 UTF-8 解码、流读取与组合",
-        "atob、btoa 和 DOMException 错误，顶层 DOMException 结构化克隆与继承"
+        "atob、btoa 和 DOMException 错误，顶层 DOMException 结构化克隆与继承",
+        "Buffer 常量描述符与字符串长度越界异常"
       ],
       "note": ""
     },
@@ -1338,19 +1340,25 @@
         "浏览器 WASI 仅 performance.now"
       ],
       "restrictions": [
-        "mark、measure 和函数计时，未接入原生资源、直方图或事件环利用率",
+        "支持手动记录资源计时。尚无 fetch 自动采集、直方图和事件循环延迟监控。利用率按当前应用等待宿主输入的时间计算。",
         "排除 V8 特有 GC 类型、标记与统计，保留通用计时和性能观察"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/performance.ts"
+        "tools/node-compat/performance.ts",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "tools/node-compat/linux-constants.json"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
-        "PerformanceObserver 接收 measure，清除标记与测量项"
+        "PerformanceObserver 接收 measure，清除标记与测量项",
+        "资源计时属性、观察、清理、缓冲区容量与满载事件",
+        "应用事件循环利用率、空闲时间与两次采样之差"
       ],
       "note": ""
     },
@@ -1452,7 +1460,7 @@
       "reference_export_count": 8,
       "platform_limits": [],
       "restrictions": [
-        "面向流的非交互读行，不提供 TTY 编辑、历史与补全"
+        "终端支持基础回显和退格，完整行编辑、历史与通用补全待完善"
       ],
       "source_refs": [
         "tools/node-compat/readline.ts",
@@ -1465,7 +1473,8 @@
       ],
       "tested_surfaces": [
         "CRLF 跨块、尾行和异步迭代",
-        "emitKeypressEvents 的监听顺序、移除和重新订阅"
+        "emitKeypressEvents 的监听顺序、移除和重新订阅",
+        "REPL 终端回显与 Ctrl+D 退出"
       ],
       "note": ""
     },
@@ -1505,17 +1514,22 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "排除依赖 vm.Context、V8 求值或 Inspector 的交互执行行为"
+        "排除依赖 vm.Context、V8 求值或 Inspector 的交互执行行为",
+        "isValidSyntax 使用 SpiderMonkey 解析。顶层 await 的语法适配不覆盖嵌套 return 等所有语境。"
       ],
       "source_refs": [
         "tools/node-compat/repl.ts",
-        "tools/node-compat/readline.ts"
+        "tools/node-compat/readline.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "crates/cavetto-spidermonkey/src/stencil.rs"
       ],
       "evidence": [
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/portable-smoke.ts"
       ],
       "tested_surfaces": [
-        "自定义求值、命令、重置上下文与退出事件"
+        "自定义求值、命令、重置上下文与退出事件",
+        "编辑模式的共同前缀补全与无求值语法检查"
       ],
       "note": ""
     },
@@ -1967,7 +1981,8 @@
         "tools/node-compat/portable-smoke.ts"
       ],
       "tested_surfaces": [
-        "选项校验、启动与初始化、参数和环境编码、内存增长、时钟、随机数、退出码"
+        "选项校验、启动与初始化、参数和环境编码、内存增长、时钟、随机数、退出码",
+        "finalizeBindings 可显式绑定导入内存"
       ],
       "note": ""
     },
