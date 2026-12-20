@@ -127,6 +127,7 @@ pub(super) struct NodeHost {
     loop_start: Option<Instant>,
     idle: Duration,
     bootstrap_complete: Option<Duration>,
+    entry_name: Option<String>,
     entry_map: Option<Value>,
 }
 impl NodeHost {
@@ -156,12 +157,14 @@ impl NodeHost {
             loop_start: None,
             idle: Duration::ZERO,
             bootstrap_complete: None,
+            entry_name: None,
             entry_map: None,
         }
     }
     // Only the explicitly supplied application environment controls source maps.
     // Pass metadata as data through the bootstrap channel, never as JS source.
     pub(super) fn prepare_entry_map(&mut self, name: &str, source: &str) {
+        self.entry_name = Some(name.to_owned());
         let Some(options) = self.config.env.get("NODE_OPTIONS") else { return };
         if !options.split_ascii_whitespace().any(|flag| flag == "--enable-source-maps") {
             return;
@@ -207,6 +210,7 @@ impl NodeHost {
         let id = a[0].as_u64().unwrap_or(0);
         Ok(match op {
             "env" => json!(self.config.env),
+            "entry_name" => json!(self.entry_name.take()),
             "entry_map" => self.entry_map.take().unwrap_or(Value::Null),
             "entry_argv" => match &self.config.entry {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),

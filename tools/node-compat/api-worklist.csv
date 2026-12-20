@@ -80,9 +80,9 @@ P5,console,顶层,createTask,引擎专有，排除,按范围排除,Inspector 控
 P5,console,顶层,profile,引擎专有，排除,按范围排除,Inspector 控制台诊断
 P5,console,顶层,profileEnd,引擎专有，排除,按范围排除,Inspector 控制台诊断
 P5,console,顶层,timeStamp,引擎专有，排除,按范围排除,Inspector 控制台诊断
-P5,util,顶层,getCallSites,诊断与引擎边界,尚缺名称,核对栈深、帧顺序、名称与行列位置、源映射和参数错误
+P5,util,顶层,getCallSites,诊断与引擎边界,已补齐名称,核对栈深、帧顺序、名称与行列位置、源映射和参数错误
 P5,util,顶层,markPromiseAsHandled,诊断与引擎边界,已补齐名称,验证已拒绝和待决 Promise、重复标记、无效参数与 then 访问副作用
 P5,util,顶层,setTraceSigInt,诊断与引擎边界,尚缺名称,在隔离子进程核对 SIGINT 追踪开关、重复调用及既有监听器
-P5,sys,顶层,getCallSites,别名，复用 util,尚缺名称,与 util 比较函数身份、描述符、帧位置与错误
+P5,sys,顶层,getCallSites,别名，复用 util,已补齐名称,与 util 比较函数身份、描述符、帧位置与错误
 P5,sys,顶层,markPromiseAsHandled,别名，复用 util,已补齐名称,与 util 比较函数身份并在主线程和 Worker 验证重复标记
 P5,sys,顶层,setTraceSigInt,别名，复用 util,尚缺名称,与 util 比较函数身份、描述符以及同一进程开关的可见性

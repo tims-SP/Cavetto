@@ -7,6 +7,13 @@ const {Worker,parentPort,isMainThread,BroadcastChannel,locks,postMessageToThread
 // Marking must neither read .then nor construct a derived promise.
 const {markPromiseAsHandled}=process.getBuiltinModule("util");
 assert.equal(markPromiseAsHandled,process.getBuiltinModule("sys").markPromiseAsHandled);
+const {getCallSites}=process.getBuiltinModule("util");
+assert.equal(getCallSites,process.getBuiltinModule("sys").getCallSites);
+const [frame]=getCallSites(1);
+assert.equal(Object.getPrototypeOf(frame),null);
+assert.equal(typeof frame.scriptId,"string");
+assert.ok(frame.lineNumber>=1&&frame.columnNumber>=1&&frame.columnNumber===frame.column);
+assert.equal(typeof globalThis.__cavettoCallSites,"undefined");
 const settled=Promise.reject("handled");
 Object.defineProperty(settled,"then",{get(){throw Error("observed then")}});
 Object.defineProperty(settled,"constructor",{get(){throw Error("observed species")}});

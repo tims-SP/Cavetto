@@ -128,14 +128,15 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 
 ### Linux 公开接口盘点
 
-以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 32 个。
+以 Node.js v24.24.0 的公开接口为准，排除以下划线开头的私有模块和上文四个引擎入口。使用 [runtime-gaps.mts](../../tools/node-compat/runtime-gaps.mts) 在应用实例中检查 54 个模块的 1371 个顶层名称，别名及常量各自计数。累计注册模块从 49 个增加至 54 个，未找到的顶层名称从 658 个减少至 30 个。
 
 这份差异表保留混合模块的引擎相关名称。已找到的导出中，27 个待核对原型成员有的定义在实例上。另将尚无构造函数的原型成员记入 `blockedPrototypeMembers`，在顶层导出出现后再直接扫描。生成参考快照时先加载公共 tls 入口，避免 Node 的私有模块循环依赖导致 SecureContext 和 createSecureContext 未初始化。可读的同名导出类型均一致。名称和类型不能证明行为完全一致。
 
-[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 28 个名称，12 项按引擎范围排除，余下 47 项包括 24 个顶层名称和 23 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
+[逐项计划](../../tools/node-compat/api-worklist.csv) 以提交 `991c145` 的 87 个名称差异为基线，已补齐 30 个名称，12 项按引擎范围排除，余下 45 项包括 22 个顶层名称和 23 个原型成员。P1 覆盖密码接口，P2 覆盖文件系统与模块，P3 覆盖进程与 Worker，P4 覆盖 TLS，P5 覆盖诊断、工具和剩余行为复测。阶段可并行验证。原固定样本中暂缓的 13 项按测试文件统计，不计入名称分类。
 
 使用 `check-worklist.py runtime-gaps.json --remaining remaining.csv` 导出含依赖项的清单。两个 DH 构造函数现在可以直接扫描。`DiffieHellman` 的 8 个原型成员和 `DiffieHellmanGroup` 的 6 个原型成员均已找到。当前没有等待顶层导出的原型路径。P1 名称已齐，密钥封装仍有算法及 WebCrypto 行为待补。
 
+- `util.getCallSites` 与 `sys.getCallSites` 共用一个函数。[原生调用栈](../../crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs) 读取当前线程的 SpiderMonkey SavedFrame，不解析错误堆栈字符串。[双端对照](../../tools/node-compat/call-sites-interop.mts) 核对 1 至 200 帧的边界、16 组参数错误、空原型、脚本标识及入口源码映射。Worker 和 WASI 另验帧字段。入口以外的动态脚本和 Node 命令行 TypeScript 转换未覆盖。
 - `util.markPromiseAsHandled` 与 `sys.markPromiseAsHandled` 共用一个函数。SpiderMonkey 在所属线程核验原生 Promise，再用 `SetAnyPromiseIsHandled` 通知已有拒绝跟踪器。该路径不读取用户的 `then` 或构造函数，也不创建派生 Promise。[主线程和 Worker 对照](../../tools/node-compat/worker-services-fixture.cjs) 验证别名、已拒绝、待决、重复标记及非 Promise 参数。WASI 另验已拒绝的 Promise。
 - [KEM 对照](../../tools/node-compat/kem-interop.mts) 在 Node 与 SpiderMonkey 之间双向验证 `crypto.encapsulate` 和 `crypto.decapsulate` 的同步及回调形式。Rust 的 hpke 处理 P-256、P-384、P-521 和 X25519，ml-kem 处理 ML-KEM-512、768 和 1024。上游密钥生成和 KeyObject 测试另行覆盖导入、导出及格式错误。X448、RSA-KEM、WebCrypto 封装与混合算法仍待实现。
 - [有限域 DH 对照](../../tools/node-compat/dh-interop.mts) 让 Node 和 SpiderMonkey 分别生成密钥，在 MODP14 至 MODP18 五个组上交换公钥并比较共享密钥的摘要。RustCrypto 负责素数检测、生成与模幂，私钥保存在应用的 Rust 密钥表。支持 8 个命名组、显式参数和按位数生成。12 个上游用例覆盖重复生成、前导零、编码、视图、组名和错误。用例中查询参考提供方版本的分支按实际 DH 能力选择，不向应用写入版本号。未验证所有自定义参数，生成大素数仍受原有 30 秒预算限制。

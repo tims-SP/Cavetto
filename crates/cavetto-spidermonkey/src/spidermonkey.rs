@@ -11,6 +11,11 @@ use super::{
     all(feature = "node-compat-web", target_os = "wasi")
 ))]
 mod async_context;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+mod call_sites;
 #[cfg(not(target_os = "wasi"))]
 mod worker;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
@@ -644,6 +649,7 @@ pub(super) fn run(
             (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
             (c"__cavettoMarkPromise", mark_promise, 1),
+            (c"__cavettoCallSites", call_sites::capture, 1),
             (c"structuredClone", structured_clone, 1),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
         ] {
@@ -671,6 +677,7 @@ pub(super) fn run(
             (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
             (c"__cavettoMarkPromise", mark_promise, 1),
+            (c"__cavettoCallSites", call_sites::capture, 1),
             (c"structuredClone", structured_clone, 1),
         ] {
             // SAFETY: Global and context are live on this worker's owner thread.
@@ -689,6 +696,7 @@ pub(super) fn run(
             ),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
             (c"__cavettoMarkPromise", mark_promise, 1),
+            (c"__cavettoCallSites", call_sites::capture, 1),
             (c"structuredClone", structured_clone, 1),
         ] {
             // SAFETY: `cx` and the rooted `global` are live in the application

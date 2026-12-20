@@ -100,7 +100,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     globalThis.process=require('./pure-process.cjs');
     globalThis.Buffer=require('buffer').Buffer;
     globalThis.crypto=require('crypto').webcrypto;
-    const util=Object.assign(require("util"),require("./handled-promise.ts"));
+    const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
     require('worker_threads');
     require('./worker-sqlite-provider.ts');
     process.getBuiltinModule=id=>{

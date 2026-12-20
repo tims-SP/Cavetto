@@ -4,6 +4,8 @@ const crypto=require('node:crypto');
 const {AsyncLocalStorage}=require('node:async_hooks'),jose=require('jose'),{AsyncLocalStorageContextManager}=require('@opentelemetry/context-async-hooks'),otel=require('@opentelemetry/api');
 const check=(v,m)=>{if(!v)throw Error(m)};
 check(require("node:module").isBuiltin("crypto") && !require("module").isBuiltin("fs"), "WASI module limits");
+const [site]=require("node:util").getCallSites(1);
+check(Object.getPrototypeOf(site)===null&&site.lineNumber>=1&&site.column===site.columnNumber&&typeof site.scriptId==="string","WASI call site");
 const handledPromise=Promise.reject(123);
 Object.defineProperty(handledPromise,"then",{get(){throw Error("observed then")}});
 check(require("node:util").markPromiseAsHandled(handledPromise)===undefined,"WASI handled promise");
