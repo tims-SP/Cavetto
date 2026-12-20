@@ -146,7 +146,24 @@ import {packWorkerData} from "./worker-data.ts";
 import {nextId, rpc, startWorker, workerEvents} from "./bridge.cjs";
 import {encodeMessage} from "./thread-message.ts";
 
-interface Options { env?: unknown; name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[]; stdin?: boolean; stdout?: boolean; stderr?: boolean }
+interface Options { env?: unknown; name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[]; stdin?: boolean; stdout?: boolean; stderr?: boolean; resourceLimits?: unknown }
+
+/** Portable resource limits exposed by Node's worker_threads API. */
+export interface ResourceLimits {
+  stackSizeMb?: number;
+}
+
+/**
+ * Node ignores non-object resourceLimits values and non-numeric stackSizeMb
+ * entries, falling back to the default 4 MiB stack. Only a finite positive
+ * number is forwarded to the child.
+ */
+function validateResourceLimits(value: unknown): ResourceLimits {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {stackSizeMb: 4};
+  const stack = (value as Record<string, unknown>).stackSizeMb;
+  if (typeof stack !== "number" || !Number.isFinite(stack) || stack <= 0) return {stackSizeMb: 4};
+  return {stackSizeMb: stack};
+}
 
 /** Node stream wrappers over the worker stdio transport. */
 class WorkerStdin extends Writable {
@@ -214,8 +231,10 @@ export class Worker extends EventEmitter {
   readonly #stdout: WorkerOutput;
   readonly #stderr: WorkerOutput;
   readonly #cpuPending = new Map<number, CpuPending>();
+  readonly #resourceLimits: ResourceLimits;
   constructor(filename: string, options: Options = {}) {
     super();
+    this.#resourceLimits = validateResourceLimits(options.resourceLimits);
     if (typeof filename !== "string") {
       throw Object.assign(new TypeError("Expected a bundled worker path"), {code: "ERR_WORKER_PATH"});
     }
@@ -244,6 +263,7 @@ export class Worker extends EventEmitter {
       filename,variables,
       id: this.#id, name:this.#name, data, environment: Array.from(environment),
       stdin: stdinEnabled,
+      resourceLimits: this.#resourceLimits,
       ...(startup ? {tickets:startup.frame.tickets} : {}),
     });
     startup?.validate();
@@ -301,6 +321,10 @@ export class Worker extends EventEmitter {
   unref(){this.#reference(false);}
   get threadName(){return this.#id===-1 ? null : this.#name;}
   get threadId() { return this.#id; }
+  get resourceLimits(): ResourceLimits {
+    if (this.#id === -1) return {};
+    return {...this.#resourceLimits};
+  }
   get stdin() { return this.#stdin; }
   get stdout() { return this.#stdout; }
   get stderr() { return this.#stderr; }

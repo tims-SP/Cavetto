@@ -19,7 +19,7 @@ type CpuRequest = {kind: "cpu"; request: number};
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
-type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]; stdin?: boolean};
+type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]; stdin?: boolean; resourceLimits?: {stackSizeMb?: number}};
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadReceive: (message: unknown) => void;
@@ -31,6 +31,7 @@ export const isMainThread = false;
 export const isInternalThread = false;
 export const threadName = input.name ?? "WorkerThread";
 export const threadId = input.id;
+export const resourceLimits: {stackSizeMb?: number} = input.resourceLimits ? {...input.resourceLimits} : {};
 const post = control;
 process.execPath="/cavetto";
 process.argv=[process.execPath,input.filename];

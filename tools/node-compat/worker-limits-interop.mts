@@ -1,0 +1,39 @@
+// Spec: docs/specs/node-compat.md
+import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
+import {mkdtempSync,readFileSync,rmSync} from "node:fs";
+import {join,resolve} from "node:path";
+import {tmpdir} from "node:os";
+import {build} from "esbuild";
+import config from "./build.cjs";
+
+const exe=process.argv[2] ?? "";
+if(!exe || process.versions.node!=="24.24.0") throw Error("Expected node_async and Node.js 24.24.0");
+const here=import.meta.dirname;
+
+const dir=mkdtempSync(join(tmpdir(),"cavetto-worker-limits-"));
+const outfile=join(dir,"entry.js");
+const define={__filename:JSON.stringify("/entry.cjs")};
+function run(cmd:string,args:string[]) {
+  const r=spawnSync(cmd,args,{encoding:"utf8",timeout:10000,env:{...process.env,
+    BENCH_DENY:"1",BENCH_OFFICIAL_LISTEN:"0"}});
+  const output=r.stdout?.match(/^result=(\{.*\})$/m)?.[1];
+  assert.ok(r.status===0 && output,r.error?.message??(r.stdout+r.stderr).slice(0,1250));
+  return JSON.parse(output) as {status:string};
+}
+async function compare(name:string) {
+  const source=join(here,name);
+  const text=readFileSync(source,"utf8");
+  const entries=await config.literalWorkerEntries(source,text);
+  entries["/entry.cjs"]=await config.workerSource(source,{define});
+  const banner={js:"// cavetto-workers "+JSON.stringify(entries).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
+  await build({...config.base,entryPoints:[source],outfile,define,banner,plugins:[config.app]});
+  const reference=run(process.execPath,[source]);
+  const actual=run(resolve(exe),[join(here,"dist/bootstrap.js"),outfile,dir]);
+  assert.equal(reference.status,"PASS");
+  assert.deepEqual(actual,reference);
+  console.log(JSON.stringify(actual));
+}
+try {
+  await compare("worker-limits-fixture.cjs");
+} finally {rmSync(dir,{recursive:true,force:true});}

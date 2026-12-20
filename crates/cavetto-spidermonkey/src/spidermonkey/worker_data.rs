@@ -53,6 +53,8 @@ impl ClonePacket {
 }
 
 pub(crate) struct Init {
+    #[cfg(feature = "node-compat")]
+    pub stack_size: Option<usize>,
     #[cfg(target_os = "linux")]
     pub wait: Arc<crate::node_io::CommandWait>,
     #[cfg(target_os = "linux")]

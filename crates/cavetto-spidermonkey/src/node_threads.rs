@@ -182,12 +182,15 @@ impl Threads {
                     bail!("EAGAIN: worker limit");
                 }
                 let data = payload(2)?;
+                let stack_size = worker_stack_size(&data)?;
                 let source = source.clone();
                 let engine = self.engine.clone();
                 let wake = self.wake.clone();
                 let (tx, incoming) = mpsc::sync_channel(16);
                 let (outgoing, rx) = mpsc::sync_channel(128);
                 let init = Init {
+                    #[cfg(feature = "node-compat")]
+                    stack_size,
                     #[cfg(target_os = "linux")]
                     entry: self.entry.clone(),
                     #[cfg(target_os = "linux")]
@@ -320,6 +323,29 @@ impl Threads {
             false
         });
     }
+}
+
+/// Extract the portable stackSizeMb from the startup JSON and convert it to a
+/// checked OS thread stack size. SpiderMonkey needs at least 1 MiB plus system
+/// overhead, so the OS thread floor is 2 MiB; the default remains 4 MiB.
+fn worker_stack_size(data: &str) -> Result<Option<usize>> {
+    let value: Value = serde_json::from_str(data).context("decode worker startup")?;
+    let Some(limits) = value.get("resourceLimits") else {
+        return Ok(None);
+    };
+    let Some(stack) = limits.get("stackSizeMb") else {
+        return Ok(None);
+    };
+    let mb = stack.as_f64().context("EINVAL: stackSizeMb")?;
+    if !mb.is_finite() || mb <= 0.0 {
+        bail!("EINVAL: stackSizeMb");
+    }
+    let bytes = mb * 1024.0 * 1024.0;
+    if !bytes.is_finite() || bytes >= isize::MAX as f64 {
+        bail!("EINVAL: stackSizeMb overflow");
+    }
+    let requested = bytes as usize;
+    Ok(Some(requested.max(2 << 20)))
 }
 
 fn run_child(

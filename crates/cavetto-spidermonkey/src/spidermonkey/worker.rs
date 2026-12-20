@@ -154,9 +154,13 @@ impl Worker {
         }
         #[cfg(feature = "devtools")]
         let debug_for_thread = debug.clone();
+        #[cfg(feature = "node-compat")]
+        let stack_size = init.as_ref().and_then(|i| i.stack_size).unwrap_or(4 << 20);
+        #[cfg(not(feature = "node-compat"))]
+        let stack_size = 4 << 20;
         let thread = thread::Builder::new()
             .name("cavetto-js".into())
-            .stack_size(4 << 20)
+            .stack_size(stack_size)
             .spawn(move || {
                 #[cfg(feature = "node-compat")]
                 let child = match init.map(super::worker_data::Child::new).transpose() {

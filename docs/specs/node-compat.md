@@ -152,6 +152,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [提供方对照](../../tools/node-compat/crypto-provider-interop.mts) 核验非 FIPS 模式、参数类型、属性描述符和 DEP0093。Rust 构建不提供 FIPS 模式或 OpenSSL 自定义引擎。启用请求返回 ERR_CRYPTO_FIPS_UNAVAILABLE，Worker 设置模式返回 ERR_WORKER_UNSUPPORTED_OPERATION，加载外部引擎返回 ERR_CRYPTO_CUSTOM_ENGINE_NOT_SUPPORTED。与启用了相应提供方的 Node 构建存在能力差异。
 - [PKCS#12 对照](../../tools/node-compat/pkcs12-interop.mts) 检查 Node 官方 11 份 PFX 文件，包括私钥及证书的 DER 摘要、证书链顺序、错误口令、内容篡改与无私钥容器。普通容器使用 p12-keystore，PBMAC1 的 PBKDF2-HMAC-SHA256 和 32 字节认证密钥组合由 ring 验证，再用 RustCrypto 读取 PBES2 数据。返回第一把私钥的 Rust 句柄并用公钥匹配证书。该能力不代表 FIPS 认证。未覆盖其他 PBMAC1 组合或非 UTF-8 口令。
 - [素数对照](../../tools/node-compat/prime-interop.mts) 覆盖同步及回调、bigint 和二进制输入、安全素数、默认和显式余数。RustCrypto 负责素性检查。长任务在候选或检查批次之间核对 30 秒预算，二进制输入沿用宿主 8 MiB 总量限制。
+- [Worker 栈大小对照](../../tools/node-compat/worker-limits-interop.mts) 在 Linux 验证父子线程的 `resourceLimits.stackSizeMb`、默认 4 MiB、显式 6 MiB、忽略非数字、快照隔离与退出后清空。线程按配置分配原生栈，保留 SpiderMonkey 所需的 2 MiB 系统栈下限，属性报告请求值。V8 堆和代码区参数不适用。
 - [Worker 线程 CPU 对照](../../tools/node-compat/worker-cpu-interop.mts) 在 Linux 的工作线程内调用 `getrusage(RUSAGE_THREAD)`，按微秒返回用户态和内核态累计时间或相对差值。通过内部服务通道采样，单个 Worker 最多挂起 64 次查询。退出时拒绝未完成的查询。已核对同步参数错误、负载下的读数增长、并发查询与退出错误。
 - [Worker 标准流对照](../../tools/node-compat/worker-stdio-interop.mts) 使用同一预打包入口比较二进制往返、默认输出、80,000 字节写入背压、输入结束与退出后的输出。`Worker.stdin` 仅按选项启用，两个输出流默认转发到应用内的标准流。三个流共用线程内部服务帧，每帧原始数据至多 24 KiB，每路发送队列至多 1 MiB。未验证任意尺寸连续写入。
 - [Worker 对照](../../tools/node-compat/worker-services-interop.mts) 验证预打包的固定源码入口、退出码和待执行密码任务的取消。构建时由 Babel 解析字面量，使用原有 Worker 表与独立上下文。运行时只能查表。动态源码和插值模板未支持。
