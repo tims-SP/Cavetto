@@ -1,0 +1,217 @@
+[
+  {
+    "step": 1,
+    "rev": 2,
+    "start": 19165,
+    "end": 19268,
+    "dispatch": {
+      "0": {
+        "wall": 468,
+        "cpu": 400.69,
+        "runqueue": 71.71,
+        "samples_delta": 44,
+        "ms_from_start": -4.06,
+        "ms_from_end": 3.31
+      },
+      "2": {
+        "wall": 468,
+        "cpu": 0.0,
+        "runqueue": 0.0,
+        "samples_delta": 0,
+        "ms_from_start": -3.97,
+        "ms_from_end": 3.49
+      }
+    },
+    "paint": {
+      "0": {
+        "wall": 103,
+        "cpu": 61.76,
+        "runqueue": 14.99,
+        "samples_delta": 15,
+        "ms_from_start": 3.31,
+        "ms_from_end": -1.22
+      },
+      "2": {
+        "wall": 103,
+        "cpu": 0.0,
+        "runqueue": 0.0,
+        "samples_delta": 0,
+        "ms_from_start": 3.49,
+        "ms_from_end": 1.0
+      }
+    },
+    "timed_out": false
+  },
+  {
+    "step": 2,
+    "rev": 3,
+    "start": 20442,
+    "end": 20495,
+    "dispatch": {
+      "0": {
+        "wall": 455,
+        "cpu": 379.82,
+        "runqueue": 74.47,
+        "samples_delta": 88,
+        "ms_from_start": -0.2,
+        "ms_from_end": 1.4
+      },
+      "2": {
+        "wall": 455,
+        "cpu": 0.0,
+        "runqueue": 0.0,
+        "samples_delta": 0,
+        "ms_from_start": -0.08,
+        "ms_from_end": 1.47
+      }
+    },
+    "paint": {
+      "0": {
+        "wall": 53,
+        "cpu": 36.33,
+        "runqueue": 7.72,
+        "samples_delta": 5,
+        "ms_from_start": 1.4,
+        "ms_from_end": -2.59
+      },
+      "2": {
+        "wall": 53,
+        "cpu": 0.0,
+        "runqueue": 0.0,
+        "samples_delta": 0,
+        "ms_from_start": 1.47,
+        "ms_from_end": -2.48
+      }
+    },
+    "timed_out": false
+  },
+  {
+    "step": 3,
+    "rev": 4,
+    "start": 21339,
+    "end": 21393,
+    "dispatch": {
+      "0": {
+        "wall": 286,
+        "cpu": 277.47,
+        "runqueue": 6.33,
+        "samples_delta": 9,
+        "ms_from_start": -4.16,
+        "ms_from_end": -3.01
+      },
+      "2": {
+        "wall": 286,
+        "cpu": 0.0,
+        "runqueue": 0.0,
+        "samples_delta": 0,
+        "ms_from_start": -4.02,
+        "ms_from_end": -2.85
+      }
+    },
+    "paint": {
+      "0": {
+        "wall": 54,
+        "cpu": 39.41,
+        "runqueue": 10.99,
+        "samples_delta": 7,
+        "ms_from_start": -3.01,
+        "ms_from_end": 8.16
+      },
+      "2": {
+        "wall": 54,
+        "cpu": 0.0,
+        "runqueue": 0.0,
+        "samples_delta": 0,
+        "ms_from_start": -2.85,
+        "ms_from_end": 8.31
+      }
+    },
+    "timed_out": false
+  },
+  {
+    "step": 4,
+    "rev": 5,
+    "start": 21949,
+    "end": 21980,
+    "dispatch": {
+      "0": {
+        "wall": 89,
+        "cpu": 74.23,
+        "runqueue": 24.88,
+        "samples_delta": 14,
+        "ms_from_start": 0.52,
+        "ms_from_end": 9.66
+      },
+      "2": {
+        "wall": 89,
+        "cpu": 0.0,
+        "runqueue": 0.0,
+        "samples_delta": 0,
+        "ms_from_start": 0.62,
+        "ms_from_end": 9.94
+      }
+    },
+    "paint": {
+      "0": {
+        "wall": 31,
+        "cpu": 15.43,
+        "runqueue": 3.73,
+        "samples_delta": 3,
+        "ms_from_start": 9.66,
+        "ms_from_end": -1.58
+      },
+      "2": {
+        "wall": 31,
+        "cpu": 0.0,
+        "runqueue": 0.0,
+        "samples_delta": 0,
+        "ms_from_start": 9.94,
+        "ms_from_end": -1.48
+      }
+    },
+    "timed_out": false
+  },
+  {
+    "step": 5,
+    "rev": 6,
+    "start": 24834,
+    "end": 25574,
+    "dispatch": {
+      "0": {
+        "wall": 829,
+        "cpu": 258.54,
+        "runqueue": 23.4,
+        "samples_delta": 68,
+        "ms_from_start": -3.06,
+        "ms_from_end": -2.95
+      },
+      "2": {
+        "wall": 829,
+        "cpu": 0.0,
+        "runqueue": 0.0,
+        "samples_delta": 0,
+        "ms_from_start": -2.94,
+        "ms_from_end": -2.84
+      }
+    },
+    "paint": {
+      "0": {
+        "wall": 740,
+        "cpu": 491.39,
+        "runqueue": 87.77,
+        "samples_delta": 79,
+        "ms_from_start": -2.95,
+        "ms_from_end": 1.62
+      },
+      "2": {
+        "wall": 740,
+        "cpu": 0.0,
+        "runqueue": 0.0,
+        "samples_delta": 0,
+        "ms_from_start": -2.84,
+        "ms_from_end": 1.75
+      }
+    },
+    "timed_out": false
+  }
+]

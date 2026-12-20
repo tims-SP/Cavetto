@@ -1,0 +1,9 @@
+{
+  "baseline": "a05e11349b4b1d4bba628d6207f44d72c8d72cfe",
+  "change": "7e1a258e50323e4476d09327a8196990d8defd7d",
+  "build": "独立 Cargo 工作区 wasm32-wasip1 dev，WASI SDK 35。按 summary.json 两列分别对 sha2 与 cavetto-spidermonkey 设包级 opt-level，0 为默认。适配器覆盖同时影响 Web example。正式脚本 bash tools/build-core-web.sh web --compile-only 的产物与 single.wasm 字节一致。未测发布配置。",
+  "node": "Node 24.22.3。每种配置各编译一次，先错源负例预热，再正序倒序交替各 8 轮，输入为 UI Kit Debug 应用和原清单，采用仓库 runWasi。每轮新建实例，ms 计至首次完整行，cpuMs 计整个进程直到返回，包含引擎后台工作。另单独核对四个实际 Web Worker 模块的退出码和零输出。",
+  "browser": "Chromium 156.0.8078.79 应用窗口，Xvfb，Rune CPU，独立临时配置。两批按 batch、trial 排序，仅替换磁盘 Worker 文件，未另采集浏览器下载摘要。workerBootMs、firstMs、readyMs 读取宿主已有计时。cliMs 截至控制命令返回，不含补查帧。67 次完成动作已逐项核对帧与修订回执，未走完整 UI Kit 验收。11 张成功截图摘要一致，保留一份。3 次第 5 步晚帧失败未记录精确超时值，计入启动统计。后台编译、下载和 CPU 竞争未隔离，样本有限。",
+  "cpu": "cpu-first-five.json 单独取自原版 CPU 诊断回合，非上述 14 次。按调度采样近似切分，0 为渲染进程主线程，2 为另一个采样线程。不能用该回合解释其他回合的超时。",
+  "settings": "bash tools/build-core-web.sh settings --compile-only，随后分别运行 python3 crates/cavetto-spidermonkey/tests/browser.py chromium、firefox、webkit。engine.sha256 对应 Settings 示例和脚本。浏览器断言覆盖 settings.wasm，web-worker-integrity.json 是实际 web.wasm 在 Node 的独立错源验证。"
+}

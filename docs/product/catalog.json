@@ -17956,7 +17956,8 @@
           "3ae5898 · 发行 JS 的 OPFS 和 IndexedDB 工作台、真实输入及原件核验。结果见 docs/evidence/rune-web-2026-12-19.md。",
           "e0c43094 · sdk-0426/web.json，Chromium 实测刷新和 5 次热更新，等待旧 Worker 退出并核对唯一新对象及代次。",
           "6023c3d4 的运行时源码 · Chromium 156.0.8078.79 执行 crates/cavetto-spidermonkey/tests/browser.py chromium。Solid 与 Redux 的独立 Worker 均从 Light Mode 切到 Dark Mode，修订 1→2。该测试不含 Rune 画面与 OS 输入。",
-          "docs/evidence/rune-linux-2026-12-20/ime/web/summary.json · 与原生共用 SDK、CLI 和 rev-291ccaa84ccb。Chromium 156、Fcitx5 GTK 3 候选窗口、提交、取消、撤销重做、保存及 HUD 重载后恢复通过。截图未确认预编辑拼音可见。Chromium 的 XIM 前端在纯 HTML 对照也出现夹杂字母。"
+          "docs/evidence/rune-linux-2026-12-20/ime/web/summary.json · 与原生共用 SDK、CLI 和 rev-291ccaa84ccb。Chromium 156、Fcitx5 GTK 3 候选窗口、提交、取消、撤销重做、保存及 HUD 重载后恢复通过。截图未确认预编辑拼音可见。Chromium 的 XIM 前端在纯 HTML 对照也出现夹杂字母。",
+          "7e1a258e · Chromium 156、Firefox 153、WebKit 26.5 实跑 Settings，Solid 和 Redux 都从浅色切换到深色。改动源码后保持原清单，三浏览器均以预期诊断退出，无场景输出。WebKit 最初缺运行库，在隔离目录补齐后复测。实际 Web Worker 的 4 个构建也分别在 Node 拒绝错源。见 docs/evidence/rune-linux-2026-12-20/worker-startup/settings-browsers.json。"
         ],
         "limits": "仅限 Chromium CPU 路径。硬件图形、WebKit 与发布环境仍待验。",
         "next": "核对预编辑文字、独立应用、浏览器 GPU 和设备恢复。",
@@ -17985,10 +17986,11 @@
           "a2e08eb1 · Chromium CPU 调试构建，UI Kit 第 3 帧首次绘制应用内容，耗时 36,642 毫秒。完成前四次操作后，切换集合面板时新帧晚于 1,200 毫秒预算。见 docs/evidence/rune-linux-2026-12-20/uikit/web-debug。该次伴随并行编译，不能代表生产启动性能。",
           "优化 Web Rune WASM 搭配本机调试工具，Chromium CPU 上 UI Kit 首次观测到应用画面分别用时 21409 和 25406 毫秒，切换 tab-collections-btn 均未在原有 1200 毫秒内绘制新帧。见 docs/evidence/rune-linux-2026-12-20/web-release-failures/observations.json。",
           "相同脚本 1ac9aeeb 与输入，单独运行 Chromium GUI 时 16428 毫秒观测到应用，随后 58 次动作均取得新帧。另一次诊断从开始等待到收到数据面板帧约 970、206、187 毫秒，未测物理呈现。1200 毫秒预算未变，负载影响待复测。见 docs/evidence/rune-linux-2026-12-20/uikit/web-release。",
-          "1891d9b2 临时诊断副本 · docs/evidence/rune-linux-2026-12-20/web-release-failures/app-diagnostic-1.json。Chromium 应用窗口第 5 次输入后等待修订 6，33970 毫秒开始等待，35212 毫秒收到第 30 帧，耗时约 1242 毫秒。该帧动画回调约 1246 毫秒。同一诊断脚本复测约 682 毫秒，见 app-diagnostic-2.json。保留超时，未证明具体瓶颈或物理呈现。"
+          "1891d9b2 临时诊断副本 · docs/evidence/rune-linux-2026-12-20/web-release-failures/app-diagnostic-1.json。Chromium 应用窗口第 5 次输入后等待修订 6，33970 毫秒开始等待，35212 毫秒收到第 30 帧，耗时约 1242 毫秒。该帧动画回调约 1246 毫秒。同一诊断脚本复测约 682 毫秒，见 app-diagnostic-2.json。保留超时，未证明具体瓶颈或物理呈现。",
+          "7e1a258e · docs/evidence/rune-linux-2026-12-20/worker-startup/chromium-samples.json。隔离浏览器配置、Rune CPU 及同一 UI Kit 调试包，共 14 次启动。原版和仅优化摘要各 4 次，可交互时间中位数 16.11 秒和 14.65 秒，各有 1 次第 5 步进入集合面板晚帧。两项同时优化另有 1 次晚帧。独立完整 Web 套件第 5 步仍失败，见 web-ui-kit-failure/error.json。仅为本机观察，未证明因果或稳定性。"
         ],
         "limits": "未建立空载性能结论。",
-        "next": "从独立工具包复测空目录重建，对照应用启动与首次进入集合面板的 CPU 绘制时间，独立复核冷启动、缓存和 GPU 路径。",
+        "next": "区分第 5 步的分发、提交、布局和绘制成本，保留 1200 毫秒门槛。复核冷启动、缓存、GPU 和空目录独立工具包。",
         "decisions": [
           "render",
           "runtime",
@@ -18015,7 +18017,8 @@
           "05bae98 同一源码在 Linux 和 Chromium 各通过三轮切换，回收与过期事件拒绝有记录。像素复核发现 Web 代理向下错位 40px。docs/evidence/rune-linux-2026-12-19/remount/observed.json",
           "09f1c6b · 修正测试中遗漏父监听器冒泡的期望，明确区分 Target 和 Bubble。含非零原点的 Rune 渲染套件 92 项通过，待新版 Chromium 对照。",
           "#174 · 156081654005 Web 卸载后 Motion 身份或轨迹非空，须区分活动对象与允许保留的终态诊断。",
-          "1ac9aeeb · docs/evidence/rune-linux-2026-12-20/remount/observations.json。Linux 与 Chromium CPU 同包各 3 轮，视口相差 40 px，过渡区域相对位置与 RGB 字节一致。重验 18 幅图，旧 Web 错位样本未通过。可拒绝跨轮帧回退、输入帧与绘制倒置、节点复用及替换截图。新检查下同包双端各三轮通过。本机未复现 #174 残留，原失败图状态不明。"
+          "1ac9aeeb · docs/evidence/rune-linux-2026-12-20/remount/observations.json。Linux 与 Chromium CPU 同包各 3 轮，视口相差 40 px，过渡区域相对位置与 RGB 字节一致。重验 18 幅图，旧 Web 错位样本未通过。可拒绝跨轮帧回退、输入帧与绘制倒置、节点复用及替换截图。新检查下同包双端各三轮通过。本机未复现 #174 残留，原失败图状态不明。",
+          "7e1a258e · Linux X11 和 Chromium Web Preview 在相同 UI Kit 应用包上各完成 3 轮重挂载，分别留存 9 张画面。在线和离线检查均通过，配对复核了应用摘要和轮次。见 docs/evidence/rune-linux-2026-12-20/worker-startup/remount.json。"
         ],
         "limits": "已覆盖两个新工程的相同操作，任意长会话和内存增长待复核。",
         "next": "保留原 CI 首败，复核直接卸载活动轨道、动态父容器偏移、长会话内存和相同提交的双端结果。",
@@ -18045,7 +18048,8 @@
           "#174 · 50583506842 首败包含 Linux library 首页计数、安装管理器拒绝错误密钥后重选、Web 动画布局与弹窗重开、重挂载。50583506800 的 select_row 首次采样没有变更。50583506835 仅文档通过。",
           "aca62085 · Linux 本地 cargo run --locked -p cavetto-foundation-host --example library 保存及重启检查均通过。Web 调试版标准套件第二轮进入真实 TypeScript 操作，在 open-dialog-btn 失败。干净 CI、安装版与双端复验仍缺。",
           "本机优化 Web Rune WASM 的标准 Chromium 套件通过，UA 内存取样超时。Linux 与 Web 的签名流程各自通过。UI Kit 完整流程切换到数据面板两次超时，后续重试通过。c2654c9b 独立工作树的目录检查、496 项 Python 测试与 npm run ci 通过。未完成同提交干净 CI。",
-          "00d5d2dd · 独立工作树 500 项 Python 测试及 npm run ci 通过。1891d9b2 · 分发和桌面管理 50 项针对性测试通过。"
+          "00d5d2dd · 独立工作树 500 项 Python 测试及 npm run ci 通过。1891d9b2 · 分发和桌面管理 50 项针对性测试通过。",
+          "1891d9b2 · 独立工作树 506 项 Python 测试通过。7e1a258e 在 Web 工作流加入三浏览器的错源拒绝和两应用更新检查，未运行本提交的远端 CI。Linux X11 UI Kit 69 控件、58 次输入和 10 次滚动通过，离线复核通过。相同应用源码的 Web Preview 仍有晚帧。"
         ],
         "limits": "本地复测仅归属实际运行的入口。需要相同修订的干净 CI 与双端归档，仍需独立产品验收。",
         "next": "保留主机输出分组，补发行环境、跨平台与性能验收。",
@@ -18763,7 +18767,8 @@
           "#175 更新至 44469440，新增测试运行器能力。50590088532、50590088632、50590088635 成功，核心运行仅覆盖 Linux 与 Web，未在 Rune 上验证。与 6023c3d4 的合并冲突仍涉及 25 个文件。",
           "#175 更新至 524511fd，新增 HTTP 代理、WebSocket、文件链接、Utf8Stream 与同步子进程适配。相对 aa141bef 共改动 50 个文件，与 #174 仍有 25 个文件冲突。工作流 50594799742、50594799720、50594799686 通过。分支记录 test-util-format.js 未通过，上游套件与六端权限仍须分别验证。",
           "#175 更新至 0899ded0，SQLite 内存库会话、快照、备份与语句元数据有变化。工作流 50596186752、50596186839、50596186993 通过。与 #174 仍有 25 个冲突文件，未在 Rune 验收。",
-          "#175 继续更新至 29845b2c，新增 SQLite 标量、聚合、窗口函数和授权回调。相对 0899ded0 变更 14 个文件，与 #174 保持 25 个文件冲突。待在 Rune 下核对回调生命周期和重入限制。"
+          "#175 继续更新至 29845b2c，新增 SQLite 标量、聚合、窗口函数和授权回调。相对 0899ded0 变更 14 个文件，与 #174 保持 25 个文件冲突。待在 Rune 下核对回调生命周期和重入限制。",
+          "#175 的 29845b2c 在旧 GPUI 运行时门禁 50597917534 等待 compositor-rotated-label 超时。后续 28610dfc、2b365784 各有两项工作流取消。aee996e7 补充事件和网络地址兼容性，仍与 #174 和本地 7e1a258e 各有 25 个文件冲突，未合入 Rune。"
         ],
         "limits": "版本清单和产物一致不能证明每个内置模块实现。",
         "next": "对照 #59、#175 与 Rune 的 API 台账、官方样本和锁文件，先复核权限、生命周期及宿主接入。按同一提交分别验证原生与 Web，保留待核的行为差异。",
@@ -18787,7 +18792,8 @@
         "requirement": "测量启动分段、Stencil 缓存、失效和进程隔离。",
         "acceptance": "相同源码、设备和负载下报告冷、热启动及退化和回退。",
         "evidence": [
-          "b321990 · 解析准备时段独立统计，保留 JS 上限和总硬限。"
+          "b321990 · 解析准备时段独立统计，保留 JS 上限和总硬限。",
+          "7e1a258e · 独立 Cargo 工作区仅对 sha2 的 dev 编译优化与根工作区对齐，覆盖独立原生开发与 WASI，未更改 release。Node 24 预编译并预热后，4 种构建各 8 次新建实例，184 个节点和首响摘要一致。原版与仅优化 sha2 的首行响应中位数为 1589.5 和 1123 毫秒，未隔离 CPU。见 docs/evidence/rune-linux-2026-12-20/worker-startup/summary.json。"
         ],
         "limits": "实验收益需测量。",
         "next": "固定源码、进程及 CPU 比较调试器空闲成本和冷暖启动，联动 M1-STARTUP。",
