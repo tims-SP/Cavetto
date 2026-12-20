@@ -417,7 +417,7 @@ impl FileTable {
                 empty(Value::Null)
             }
             #[cfg(unix)]
-            "fs.fd.chmod" | "fs.fd.utimes" => super::node_tasks::edit_metadata(&f.file, op, args),
+            "fs.fd.chmod" | "fs.fd.chown" | "fs.fd.utimes" => super::node_tasks::edit_metadata(&f.file, op, args),
             "fs.fd.stat" => empty(metadata_json(f.file.metadata().map_err(ioerr)?)),
             "fs.fd.truncate" => {
                 let size = args[1]

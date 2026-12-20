@@ -57,6 +57,12 @@ const common={
  mustSucceed:(fn,n)=>must(function(e,...args){assert.ifError(e);return fn?.apply(this,args)},n),
  expectsError:(expected)=>must(e=>assert.throws(()=>{throw e},expected)),
  skip:reason=>{throw Object.assign(Error(String(reason)),{code:'HARNESS_SKIP'})},
+ canCreateSymLink(){
+  const fs=process.getBuiltinModule('fs');
+  const path='/official-source/link-check';
+  try{fs.symlinkSync('target',path);fs.unlinkSync(path);return true}
+  catch(e){if(e.code==='EPERM'||e.code==='EACCES')return false;throw e}
+ },
  isWindows:platform==='win32',isLinux:platform==='linux',isMacOS:platform==='darwin',
  isAIX:false,isIBMi:false,isFreeBSD:false,isOpenBSD:false,isSunOS:false,isMainThread:true,
  hasIntl:typeof Intl!=="undefined"&&typeof Intl.Collator==="function",hasCrypto:true,hasIPv6:process.env.BENCH_TEST_IPV6==='1',

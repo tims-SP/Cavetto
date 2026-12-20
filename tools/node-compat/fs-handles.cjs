@@ -3,7 +3,7 @@
 const {Buffer}=require('buffer');
 const {Readable,Writable}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
-const {permissions,descriptor,timestamp,creationMode}=require('./fs-metadata.ts');
+const {ownership,permissions,descriptor,timestamp,creationMode}=require('./fs-metadata.ts');
 const MAX=8*1024*1024;
 const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
 const mode=(v,def=0o666)=>{if(v===undefined||v===null)return def;if(typeof v!=='number'&&typeof v!=='string')throw fail('invalid file mode');if(typeof v==='string'&&/^[0-7]+$/.test(v))v=parseInt(v,8);if(!Number.isInteger(v)||v<0||v>0o777)throw fail('invalid file mode','ERR_INVALID_ARG_VALUE');return v};
@@ -54,6 +54,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    write(data,offset,length,position){return this.#run(fd=>writeA(fd,writeArgs(data,offset,length,position)))}
    readv(buffers,p){return this.#run(fd=>readvA(fd,buffers,p))}
    writev(buffers,p){return this.#run(fd=>writevA(fd,buffers,p))}
+   chown(uid,gid){return this.#run(async fd=>{await call('chown',fd,ownership(uid,gid))})}
    chmod(mode){return this.#run(async fd=>{await call('chmod',fd,[permissions(mode)])})}
    utimes(at,mt){return this.#run(async fd=>{await call('utimes',fd,[timestamp(at),timestamp(mt)])})}
    stat(){return this.#run(async fd=>new Stats(await call('stat',fd)))}
@@ -95,6 +96,11 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    readvSync:readvS,writevSync:writevS,
    readv(fd,buffers,p,cb){if(typeof p==='function'){cb=p;p=null}wrap(()=>readvA(fd,buffers,p),cb,r=>[r.bytesRead,r.buffers])},
    writev(fd,buffers,p,cb){if(typeof p==='function'){cb=p;p=null}const bytes=writevBytes(buffers);wrap(()=>call('write',fd,[pos(p)],bytes),cb,n=>[n,buffers])},
+   fchownSync(fd,uid,gid){sync('chown',descriptor(fd),ownership(uid,gid))},
+   fchown(fd,uid,gid,cb){
+     descriptor(fd);const ids=ownership(uid,gid);
+     wrapVoid(()=>call('chown',fd,ids),cb);
+   },
    fchmodSync(fd,mode){sync('chmod',descriptor(fd),[permissions(mode)])},
    fchmod(fd,mode,cb){
      descriptor(fd);const bits=permissions(mode);

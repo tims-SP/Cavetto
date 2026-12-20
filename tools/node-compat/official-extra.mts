@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Independent from the frozen 142-file baseline. Use the upstream files intact.
 import {execFileSync, spawnSync} from "node:child_process";
-import {openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, statSync, rmSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {tmpdir} from "node:os";
 import {build, type Plugin} from "esbuild";
@@ -45,6 +45,11 @@ const cases = selection.length ? selection : [
   "cluster-setup-primary-argv", "cluster-setup-primary-cumulative",
   "cluster-setup-primary-emit", "cluster-setup-primary-multiple",
   "cluster-worker-constructor", "cluster-disconnect-with-no-workers",
+  "fs-chown-negative-one", "fs-chown-type-check", "fs-fchown-negative-one",
+  "fs-fchown", "fs-lchown-negative-one", "fs-lchown",
+  "fs-link", "fs-readlink-type-check", "fs-symlink-buffer-path",
+  "fs-symlink-dir", "fs-symlink-longpath", "fs-symlink",
+  "fs-readdir-types-symlinks", "fs-symlink-dir-junction", "fs-symlink-dir-junction-relative",
   "http-import-websocket", "websocket", "http-proxy",
   "event-target", "worker-message-event", "broadcastchannel-custom-inspect",
   "worker-broadcastchannel-wpt", "diagnostics-channel-web-locks",
@@ -79,7 +84,7 @@ const harness: Plugin = {
       contents:args.path.endsWith("/tmpdir") ?
         'const path="/official-tmp";module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
         : args.path.endsWith("fixtures")
-        ? 'module.exports={path:(...names)=>require("path").join("/official-fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures",name),encoding)}'
+        ? 'module.exports={fixturesDir:"/official-fixtures",path:(...names)=>require("path").join("/official-fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/official-fixtures",name),encoding)}'
         : 'module.exports=require("./official-common.cjs").common',
     }));
   }
@@ -104,7 +109,11 @@ try {
       reference = spawnSync(process.execPath,[...flags,source],{stdio:["ignore",fd,fd],timeout:5000});
     } finally {closeSync(fd);}
     const referenceOutput = readFileSync(log,"utf8");
-    const fixtures = test === "perf-hooks-histogram-qrde-oracle" ?
+    const cycles=join(checkout,"test/fixtures/cycles/root.js");
+    const needsCycle=text.includes("fixtures.path('/cycles/root.js')") || text.includes("fixtures.path('cycles')");
+    const fixtures = needsCycle ? {"cycles/root.js":readFileSync(cycles,"base64")} :
+      text.includes("fixtures.fixturesDir") ? {"x.txt":readFileSync(join(checkout,"test/fixtures/x.txt"),"base64")} :
+      test === "perf-hooks-histogram-qrde-oracle" ?
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
@@ -112,6 +121,7 @@ try {
     const contents = `const h=require("./official-common.cjs");
       try {
         h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))});
+        ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/official-fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
         require(${JSON.stringify(source)});
         h.bodyDone();
       } catch(e) {h.fail(e)}`;

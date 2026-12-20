@@ -246,6 +246,11 @@ fn three_space_storage_isolation_traversal_and_tiered_uninstall() -> Result<(), 
         symlinkHome: errCode(() => fs.readFileSync('/home_link/Documents/user-note.txt', 'utf8')),
         symlinkSibling: errCode(() => fs.readFileSync('/sibling_link/private.txt', 'utf8')),
         symlinkRootRead: errCode(() => fs.readFileSync('/home_link', 'utf8')),
+        externalLinkText: errCode(() => fs.readlinkSync('/home_link')),
+        externalHardLink: errCode(() => fs.linkSync('/home_link/Documents/user-note.txt', '/copy')),
+        escapingTarget: errCode(() => fs.symlinkSync('../../escape', '/sub/out')),
+        escapingParent: errCode(() => fs.symlinkSync('user-note.txt', '/home_link/Documents/out')),
+        externalOwner: errCode(() => fs.chownSync('/home_link/Documents/user-note.txt', -1, -1)),
       };
       const pass = report.readBack === 'alpha-secret'
         && report.dotdot === 'EACCES'
@@ -319,6 +324,9 @@ fn three_space_storage_isolation_traversal_and_tiered_uninstall() -> Result<(), 
         assert_ne!(scene_a["report"]["symlinkHome"], "OK");
         assert_ne!(scene_a["report"]["symlinkSibling"], "OK");
         assert_ne!(scene_a["report"]["symlinkRootRead"], "OK");
+        for operation in ["externalLinkText", "externalHardLink", "escapingTarget", "escapingParent", "externalOwner"] {
+            assert_ne!(scene_a["report"][operation], "OK", "{operation}");
+        }
     }
     let scene_b: serde_json::Value =
         serde_json::from_str(&runtime.scene(tb)?.text_content(1)).map_err(|e| e.to_string())?;

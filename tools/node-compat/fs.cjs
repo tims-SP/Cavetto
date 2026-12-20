@@ -4,10 +4,15 @@ const {Dir}=require('./fs-directory.ts');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const encoding=o=>typeof o==='string'?o:o?.encoding;
 const {received}=require('./argument-errors.ts');
-function name(p,label='path'){
+function rawPath(p,label='path'){
   if(p&&typeof p==='object'&&p.protocol==='file:'){if(p.host)throw Error('EACCES: file URL host');return decodeURIComponent(p.pathname)}
   if(Buffer.isBuffer(p))p=p.toString();
   if(typeof p!=='string')throw Object.assign(TypeError('The "' + label + '" argument must be of type string or an instance of Buffer or URL. Received ' + received(p)),{code:'ERR_INVALID_ARG_TYPE'});
+  if(p.includes('\0'))throw Object.assign(TypeError('Invalid '+label),{code:'ERR_INVALID_ARG_VALUE'});
+  return p;
+}
+function name(p,label='path'){
+  p=rawPath(p,label);
   const cwd=process.cwd();
   return cwd==='/'||p.startsWith('/')?p:cwd+'/'+p;
 }
@@ -93,9 +98,22 @@ async function gather(data,o){
  abort(signal);return Buffer.concat(chunks,length);
 }
 
-const {statfsCounters,permissions,timestamp,creationMode}=require('./fs-metadata.ts');
+const {statfsCounters,ownership,permissions,timestamp,creationMode}=require('./fs-metadata.ts');
 const dirMode=o=>creationMode(typeof o==='string'||typeof o==='number'?o:o?.mode,0o777);
+function symlinkArgs(target,path,type) {
+ if(type!=null&&!['file','dir','junction'].includes(type))
+  throw Object.assign(TypeError('Invalid symlink type'),{code:'ERR_INVALID_ARG_VALUE'});
+ const dest=rawPath(target,'target');
+ return [name(path),dest,type];
+}
+function linkArgs(existing,path){return [name(existing,'existingPath'),name(path,'newPath')]}
 const fs={
+ lchmod:undefined,lchmodSync:undefined,
+ linkSync(existing,path){s('link',...linkArgs(existing,path))},
+ symlinkSync(target,path,type){s('symlink',...symlinkArgs(target,path,type))},
+ readlinkSync(path,options){return encoded(s('readlink',path),options)},
+ chownSync(path,uid,gid){s('chown',name(path),...ownership(uid,gid))},
+ lchownSync(path,uid,gid){s('lchown',name(path),...ownership(uid,gid))},
  statfsSync(p,o){return statfsCounters(s('statfs',p),o)},
  utimesSync(p,at,mt){s('utimes',p,timestamp(at),timestamp(mt))},
  lutimesSync(p,at,mt){s('lutimes',p,timestamp(at),timestamp(mt))},
@@ -126,6 +144,11 @@ const fs={
  existsSync(p){try{s('access',p);return true}catch{return false}},
 };
 const promises={
+ async link(existing,path){await a('link',...linkArgs(existing,path))},
+ async symlink(target,path,type){await a('symlink',...symlinkArgs(target,path,type))},
+ async readlink(path,options){return encoded(await a('readlink',path),options)},
+ async chown(path,uid,gid){await a('chown',name(path),...ownership(uid,gid))},
+ async lchown(path,uid,gid){await a('lchown',name(path),...ownership(uid,gid))},
  async statfs(p,o){return statfsCounters(await a('statfs',p),o)},
  async utimes(p,at,mt){await a('utimes',p,timestamp(at),timestamp(mt))},
  async lutimes(p,at,mt){await a('lutimes',p,timestamp(at),timestamp(mt))},
@@ -160,6 +183,26 @@ const promises={
  }
 };
 for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(k==='readdir'||k==='statfs')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','rm','truncate','unlink','rmdir','rename','access'].includes(k))};
+// The Linux reference exposes undefined callback/sync lchmod properties.
+promises.lchmod=async()=>{throw Object.assign(Error('The lchmod() method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'})};
+for(const op of ['chown','lchown'])fs[op]=(path,uid,gid,cb)=>{
+ const p=name(path),ids=ownership(uid,gid);
+ wrap(()=>a(op,p,...ids),cb,true);
+};
+fs.link=(existing,path,cb)=>{
+ const args=linkArgs(existing,path);
+ wrap(()=>a('link',...args),cb,true);
+};
+fs.symlink=(target,path,type,cb)=>{
+ if(typeof type==='function'){cb=type;type=undefined}
+ const args=symlinkArgs(target,path,type);
+ wrap(()=>a('symlink',...args),cb,true);
+};
+fs.readlink=(path,options,cb)=>{
+ if(typeof options==='function'){cb=options;options=undefined}
+ const p=name(path);
+ wrap(()=>promises.readlink(p,options),cb,false);
+};
 fs.access=(p,mode,cb)=>{
  if(typeof mode==='function'){cb=mode;mode=undefined}
  const path=name(p),mask=accessMode(mode);

@@ -1,6 +1,7 @@
 //! Bounded native filesystem/DNS jobs. The Node layer never receives a real
 //! host path or a raw directory descriptor. Admission and result delivery use
 //! the same generation Permission Engine as TCP.
+mod links;
 mod sqlite;
 mod transcode;
 mod web_codec;
@@ -39,6 +40,10 @@ const CODEC: &str = "compute.zlib";
 const FILE_CLEANUP: &str = "storage.app.files.cleanup";
 type Scope = (String, Option<String>);
 pub(super) fn ioerr(e: std::io::Error) -> String {
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::ELOOP) {
+        return "ELOOP: too many symbolic links".into();
+    }
     let code = match e.kind() {
         std::io::ErrorKind::NotFound => "ENOENT",
         std::io::ErrorKind::PermissionDenied => "EACCES",
@@ -181,6 +186,8 @@ pub(super) fn edit_metadata(file: &cap_std::fs::File, op: &str, args: &Value) ->
         return Err("EACCES: linked file".into());
     }
     match op {
+        #[cfg(target_os = "linux")]
+        "fs.fd.chown" => return links::fchown(file, args),
         "fs.chmod" | "fs.fd.chmod" => {
             let mode = args[1].as_u64().filter(|m| *m <= 0o777).ok_or("EINVAL: invalid mode")?;
             // Never expand group or other access to application data.
@@ -502,6 +509,11 @@ impl Authority {
                     .map_err(ioerr)?;
                     empty(metadata_json(m))
                 }
+                "fs.link" => links::hard_link(dir, &p, args),
+                "fs.symlink" => links::symlink(dir, &p, args),
+                "fs.readlink" => links::readlink(dir, &p),
+                #[cfg(target_os = "linux")]
+                "fs.chown" | "fs.lchown" => links::chown(dir, &p, op == "fs.chown", args),
                 "fs.realpath" => {
                     // cap-std returns a path relative to the directory capability.
                     let canonical = dir.canonicalize(&p).map_err(ioerr)?;
@@ -953,9 +965,10 @@ impl NodeTasks {
             MAX_CRYPTO_TASKS
         } else if scope.0 == FILE_CLEANUP {
             MAX_TASKS + 128
-        } else if matches!(op.as_str(), "fs.access" | "fs.fd.open") && input.is_empty()
+        } else if matches!(op.as_str(), "fs.access" | "fs.fd.open" | "fs.symlink" | "fs.link" | "fs.lchown" | "fs.chown")
+            && input.is_empty() && args[1].as_str().is_none_or(|v| v.len() <= 4096)
             && args[0].as_str().is_some_and(|p| p.len() <= 4096) {
-            // Access and open jobs carry no binary payload or returned buffers. Keep a
+            // These path and metadata jobs carry no binary payload or returned buffers. Keep a
             // separate ceiling for bursts while reserving room for closes.
             MAX_TASKS + 32
         } else {

@@ -6,17 +6,20 @@ export function statfsCounters(input: Record<string,string>, options?: {bigint?:
     [name,options?.bigint ? BigInt(count) : Number(count)]));
 }
 
-function numberInRange(value: unknown, label: string, max: number) {
+function numberInRange(value: unknown, label: string, max: number, min=0) {
   if (typeof value !== "number") {
     throw Object.assign(new TypeError(`The "${label}" argument must be of type number. Received ${received(value)}`),
       {code:"ERR_INVALID_ARG_TYPE"});
   }
-  if (!Number.isInteger(value) || value < 0 || value > max) {
-    const constraint = Number.isInteger(value) ? ">= 0 && <= "+max : "an integer";
+  if (!Number.isInteger(value) || value < min || value > max) {
+    const constraint = Number.isInteger(value) ? ">= "+min+" && <= "+max : "an integer";
     throw Object.assign(new RangeError(`The value of "${label}" is out of range. It must be ${constraint}. Received ${value}`),
       {code:"ERR_OUT_OF_RANGE"});
   }
   return value;
+}
+export function ownership(uid:unknown,gid:unknown) {
+  return [numberInRange(uid,"uid",0xffffffff,-1),numberInRange(gid,"gid",0xffffffff,-1)];
 }
 export function descriptor(fd: unknown) { return numberInRange(fd,"fd",0x7fffffff); }
 export function permissions(mode: unknown) {

@@ -24,7 +24,9 @@ node tools/node-compat/http-proxy-interop.mts "$exe" /workspace/node-official > 
 node tools/node-compat/official-extra.mts /workspace/node-official "$exe" > extra.jsonl
 ```
 
-The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 146-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
+The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 161-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator.
+
+The filesystem checks cover hard links, relative and virtual absolute symbolic links, dangling targets, directory junctions and Linux ownership calls. Absolute targets are stored relative to the app root and may break after moves between directory levels. The descriptor smoke test verifies inode sharing and unlink behavior. The sandbox test verifies that preexisting external symlinks do not expose host paths.
 
 The WebSocket client comparison checks subprotocol negotiation, text, Blob, split binary transfers and both close directions against a loopback echo service. Messages and queued bytes are bounded to 8 MiB each. The proxy comparison uses the pinned upstream TLS fixture. It checks proxy authentication, bypass rules, CONNECT, restoration and repeated requests with the idle parser limit set to one. Both peers must fall within the same TCP grant. The comparisons do not exercise secure WebSockets or TLS to the proxy itself.
 
@@ -42,7 +44,7 @@ The suite includes original REPL, WASI validation and resource timing tests. Inc
 
 The separate `buffer-constants` probe fails on the V8-specific RangeError message for an oversized string. The runtime reports the Buffer package cap and SpiderMonkey string limit. The smoke test verifies aliases and the exception class.
 
-The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 146-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
+The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 161-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
 
 Linux fixed-command grants cover spawn, execFile and their synchronous counterparts. exec and execSync split simple quoted arguments and use the same exact executable and argv grants. No shell is started. Synchronous calls wait on a private completion channel, leaving unrelated Node events queued. Cluster supports primary settings and Worker wrappers. Process fork and IPC are still missing. The extra runner prebundles same-file worker entries and checks their completion callbacks independently.
 

@@ -671,9 +671,10 @@
         "仅限 node-files 沙盒和虚拟描述符，watch 每 150 ms 快照轮询，每代 16 个、单次 2048 项，可能遗漏短暂变化",
         "Unix chmod 限应用私有子目录和单链接普通文件的所有者权限",
         "Linux 递归 readdir 和 Dirent 可以识别应用目录内的 Unix 域套接字，创建监听器需要独立的路径授权",
-        "statfs 当前为 Linux，元数据修改针对授权目录下的普通文件和子目录，chmod 只更改所有者权限。符号链接不支持。",
+        "statfs 当前为 Linux，元数据修改针对授权目录下的普通文件和子目录，chmod 只更改所有者权限。",
         "watchFile 定时检查授权路径。文件 Blob 每次分块读取前后检查描述符和元数据。",
-        "umask 在应用实例内设置，实际创建权限还会受宿主掩码限制。"
+        "umask 在应用实例内设置，实际创建权限还会受宿主掩码限制。",
+        "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -688,7 +689,8 @@
         "crates/cavetto-spidermonkey/src/node_server/unix.rs",
         "tools/node-compat/fs-tree.ts",
         "tools/node-compat/fs-metadata.ts",
-        "tools/node-compat/file-blob.ts"
+        "tools/node-compat/file-blob.ts",
+        "crates/cavetto-spidermonkey/src/node_tasks/links.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -712,7 +714,9 @@
         "cp、glob 同步和回调、mkdtempDisposableSync 清理",
         "statfs 同步和回调、bigint、描述符 chmod 和时间戳、cp 保留文件时间",
         "openAsBlob 文件修改检测与切片，watchFile 添加删除、引用状态与监听器管理",
-        "验证应用掩码对同步写入、异步打开和目录创建的作用"
+        "验证应用掩码对同步写入、异步打开和目录创建的作用",
+        "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
+        "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数"
       ],
       "note": ""
     },
@@ -726,7 +730,8 @@
       "restrictions": [
         "仅限 node-files 沙盒和虚拟描述符，watch 每 150 ms 快照轮询，每代 16 个、单次 2048 项，可能遗漏短暂变化",
         "Unix chmod 限应用私有子目录和单链接普通文件的所有者权限",
-        "Linux 递归 readdir 和 Dirent 可以识别应用目录内的 Unix 域套接字，创建监听器需要独立的路径授权"
+        "Linux 递归 readdir 和 Dirent 可以识别应用目录内的 Unix 域套接字，创建监听器需要独立的路径授权",
+        "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -740,7 +745,8 @@
         "crates/cavetto-spidermonkey/src/node_server/unix.rs",
         "tools/node-compat/fs-tree.ts",
         "tools/node-compat/fs-metadata.ts",
-        "tools/node-compat/fs-handles.cjs"
+        "tools/node-compat/fs-handles.cjs",
+        "crates/cavetto-spidermonkey/src/node_tasks/links.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -757,7 +763,9 @@
         "FileHandle 读取、写入与截断，mkdtempDisposable 临时目录清理",
         "虚拟打开标志、同步写入选项和三种 access 接口的只读、缺失文件及权限错误",
         "cp 异步过滤与 glob 迭代器",
-        "statfs、utimes、FileHandle.chmod 和 FileHandle.utimes"
+        "statfs、utimes、FileHandle.chmod 和 FileHandle.utimes",
+        "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
+        "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数"
       ],
       "note": ""
     },

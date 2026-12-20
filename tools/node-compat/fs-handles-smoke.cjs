@@ -31,6 +31,26 @@ async function main(){
     const file=root+'/src/sub/a.txt';
     const handle=await fsp.open(file,'r+');
     try {
+      if(process.platform==='linux'){
+        await handle.chown(-1,-1);
+        fs.fchownSync(handle.fd,-1,-1);
+        const link=root+'/src/sub/link';
+        await fsp.symlink('./a.txt',link);
+        assert.strictEqual((await fsp.readlink(link,{encoding:'buffer'})).toString(),'./a.txt');
+        assert.strictEqual(fs.realpathSync(link),file);
+        await fsp.chown(link,-1,-1);
+        await fsp.lchown(link,-1,-1);
+        assert.strictEqual((await fsp.lstat(link)).isSymbolicLink(),true);
+        await fsp.unlink(link);
+        await fsp.link(file,link);
+        assert.strictEqual((await handle.stat()).nlink,2);
+        assert.strictEqual(fs.statSync(link).ino,fs.statSync(file).ino);
+        assert.strictEqual(fs.readFileSync(link,'utf8'),'from source');
+        await assert.rejects(fsp.link(file,link),{code:'EEXIST'});
+        await fsp.unlink(link);
+        assert.strictEqual((await handle.stat()).nlink,1);
+        await assert.rejects(fsp.lchmod(file,0o600),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
+      }
       await handle.chmod('600');
       assert.strictEqual((await handle.stat()).mode & 0o777,0o600);
       fs.fchmodSync(handle.fd,0o400);
