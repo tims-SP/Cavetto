@@ -641,7 +641,7 @@
         "Linux 上 Ed448 和 X448 生成、Ed448 签验与 JWK 回读、X448 Node 和 WebCrypto 共享秘密一致性",
         "Linux RustCrypto 受限 RSA-PSS 密钥生成、SPKI 与 PKCS#8 回读、摘要和盐长度约束及篡改拒绝",
         "Linux DER 和 IEEE P1363 签验及错误输入拒绝，另用上游 18 组 ECDSA 和 2 组 EdDSA 向量独立验证",
-        "X509Certificate 隐藏状态、重复 OU、RSA 和 EC 旧式证书对象、签发者链及访问位置。checkHost、checkEmail 和 checkIP 对照 592 个名称与选项组合"
+        "X509Certificate 隐藏状态、重复 OU、RSA 和 EC 旧式证书对象、签发者链及访问位置。checkHost、checkEmail 和 checkIP 对照 848 个名称与选项组合"
       ],
       "note": ""
     },

@@ -20,6 +20,12 @@ function compare(chain:boolean) {
   const samples=["agent1-cert.pem","ec-cert.pem","rsa_cert.crt"].map(f=>read(join(keys,f)));
   const escaped=join(keys,"../x509-escaping");
   const identities=[
+    [join(local,"wildcards.pem"),"checkHost",[
+      "www.example.com","a.b.example.com","example.com","WWW.EXAMPLE.COM",
+      "host.my.test","host2.my.test","bigcity.some.test","city.some.test",
+      "name.invalid","invalid","*.example.com","foo.example.com.",
+      ".example.com",".com","a_b.example.com","xn--abc.example.com",
+    ]],
     ["agent1-cert.pem","checkHost",["agent1","AGENT1","agent1.","agent2","","agent1\0","agent\0x",false]],
     ["agent1-cert.pem","checkEmail",["ry@tinyclouds.org","ry@TINYCLOUDS.ORG","RY@tinyclouds.org","other@example.com","a\0b",1]],
     ["incorrect_san_correct_subject-cert.pem","checkHost",["good.example.com","evil.example.com",".example.com",".com","EVIL.EXAMPLE.COM"]],
@@ -109,10 +115,10 @@ function compare(chain:boolean) {
   assert.equal(ref.path.length,chain?3:2);
   assert.deepEqual(ref.again,ref.client.peer);
   assert.equal(ref.client.available,true);
-  assert.equal(ref.names.length,592);
+  assert.equal(ref.names.length,848);
   assert.deepEqual(actual,ref);
   return actual.path.length;
 }
 try {
-  console.log(JSON.stringify({status:"PASS",queries:592,depths:[compare(false),compare(true)]}));
+  console.log(JSON.stringify({status:"PASS",queries:848,depths:[compare(false),compare(true)]}));
 } finally {rmSync(dir,{recursive:true,force:true})}
