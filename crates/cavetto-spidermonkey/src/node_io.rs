@@ -24,6 +24,8 @@ use tokio::{
 use tokio_rustls::{client::TlsStream, TlsConnector};
 mod datagram;
 mod tcp;
+mod records;
+pub(super) mod trace;
 mod trust;
 pub(super) use tcp::NetworkRef;
 #[cfg(target_os = "linux")]
@@ -178,6 +180,7 @@ impl Metrics {
 /// Only native transport actors hold strong references (request slots use Weak).
 pub(super) struct SocketLease {
     reference: NetworkRef,
+    trace: AtomicBool,
     tcp: std::sync::OnceLock<socket2::Socket>,
 }
 impl SocketLease {
@@ -189,7 +192,7 @@ impl SocketLease {
             })
             .map_err(|_| "EMFILE: socket budget")?;
         metrics.peak.fetch_max(previous + 1, Ordering::Relaxed);
-        Ok(Arc::new(Self {reference:NetworkRef::new(metrics),tcp:Default::default()}))
+        Ok(Arc::new(Self {reference:NetworkRef::new(metrics),trace:AtomicBool::new(false),tcp:Default::default()}))
     }
 }
 impl Drop for SocketLease {
@@ -263,6 +266,7 @@ struct Socket {
     read_credit: bool,
 }
 enum Event {
+    TlsTrace(String),
     #[cfg(target_os = "linux")]
     Child(u64, Value),
     Wire(u64, Vec<u8>, tokio::sync::oneshot::Sender<()>),
@@ -343,7 +347,7 @@ impl dyn Incoming {
         context: Option<&[u8]>,
     ) -> Result<(), rustls::Error> {
         let any = self.as_any();
-        match any.downcast_ref::<tokio_rustls::server::TlsStream<tokio::net::TcpStream>>() {
+        match any.downcast_ref::<tokio_rustls::server::TlsStream<trace::Transport<TcpStream>>>() {
             Some(stream) => stream
                 .get_ref()
                 .1
@@ -669,7 +673,7 @@ async fn run_socket(
         let stream = match tls {
             #[cfg(target_os = "linux")]
             Some(TlsTarget { name, protocols, explicit_ca: Some((ca, direct, alias)) }) => {
-                explicit_ca::connect(transport, &name, &ca, direct, alias, protocols).await?
+                explicit_ca::connect(trace::Transport::outgoing(transport, &resource), &name, &ca, direct, alias, protocols).await?
             }
             Some(target) => {
                 let mut cfg = tls_config.clone();
@@ -678,7 +682,7 @@ async fn run_socket(
                         Arc::make_mut(cfg).alpn_protocols = target.protocols;
                     }
                 }
-                handshake(transport, cfg, target.name).await?
+                handshake(trace::Transport::outgoing(transport, &resource), cfg, target.name).await?
             }
             None => transport,
         };
@@ -983,6 +987,7 @@ impl NodeIo {
         prebound: Option<socket2::Socket>,
         server: &super::node_server::NodeServer,
         protocols: Vec<Vec<u8>>,
+        trace: bool,
     ) -> Result<u64, String> {
         if self.metrics.event_overflow.load(Ordering::Acquire) {
             return Err("ENOBUFS: event queue exhausted".into());
@@ -1043,6 +1048,9 @@ impl NodeIo {
             if let Some(config) = &mut tls_config {
                 Arc::make_mut(config).alpn_protocols = vec![b"h2".to_vec()];
             }
+        }
+        if let Some(lease) = &resource.lease {
+            lease.trace.store(trace, Ordering::Relaxed);
         }
         self.runtime.spawn(run_socket(
             resource, bound, ws, proxy, http2, addr, source, prebound, tls, tls_config, commands, rx,
@@ -1310,6 +1318,11 @@ impl NodeIo {
             return false;
         }
         let s = self.sockets.get_mut(&id).unwrap();
+        if op == "tls_trace" {
+            let Some(lease) = s.lease.upgrade() else {return false};
+            lease.trace.store(true, Ordering::Relaxed);
+            return true;
+        }
         if op == "resume" {
             if s.read_credit || self.read_data.contains_key(&id) {
                 return true;
@@ -1402,6 +1415,7 @@ impl NodeIo {
                         out.push(json!(["child", id, child.finish(&self.launcher(), result)]));
                     }
                 }
+                Event::TlsTrace(line) => out.push(json!(["tls_trace", 0, line])),
                 Event::Accepted(id, socket, info, _guard) => {
                     if self.permissions.is_handle_active(&socket.handle) && !*socket.cancel.borrow()
                     {

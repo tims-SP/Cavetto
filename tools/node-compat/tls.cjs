@@ -12,6 +12,7 @@ class TLSSocket extends Socket{
  constructor(options={}){
   super(options);
   this.encrypted=true;
+  this._trace=options.enableTrace===true;
   this.authorized=false;
   this.authorizationError=null;
   this.#hasCA=options.ca!==undefined||hasDefaultOverride();
@@ -33,6 +34,11 @@ class TLSSocket extends Socket{
   const o=tlsContext.clientOptions(typeof port==='object'?port:{port,host,...args[0]});
   if(cb)this.once('secureConnect',cb);
   return dial(this,o,this.#servername);
+ }
+ enableTrace(){
+  if(this.destroyed)return null;
+  this._trace=true;
+  if(this._id!==null)b.rpc('command',this._id,'tls_trace');
  }
  disableRenegotiation(){
   // The native provider never performs legacy renegotiation, so this is an
@@ -127,6 +133,7 @@ class TLSSocket extends Socket{
 // Shared dial path for tls.connect() and TLSSocket#connect(). The optional
 // override carries a servername set with setServername() before connecting.
 function dial(s,o,override){
+ if(o.enableTrace===true)s._trace=true;
  const protocols=o.path===undefined && !o.socket ? require('./alpn.ts').alpnWire(o.ALPNProtocols) : null;
  try{
   // Verification is mandatory. A request for a permissive policy still uses
@@ -182,6 +189,7 @@ class Server extends TcpServer{
   this._tls=true;
   this._alpnProtocols=protocols;
   this._alpnCallback=ALPNCallback;
+  this._trace=options?.enableTrace===true;
   this._hello=new Map();
   if(listener)this.on('secureConnection',listener);
  }

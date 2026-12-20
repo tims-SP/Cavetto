@@ -134,7 +134,7 @@ class Socket extends Duplex{
    this._destination={address:ip,port,family:type};
    if(reservation && reservation.address.family!==type)
     throw Object.assign(error('connect EINVAL','EINVAL'),{syscall:'connect',address:ip,port});
-   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id,alpnProtocols);
+   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id,alpnProtocols,name!==null && !!this._trace);
    if(reservation)bound.consumed(this);
    b.sockets.set(this._id,this);
    if(this._unref)this._option("ref",false);
@@ -359,7 +359,7 @@ class Server extends EventEmitter{
   let endpoint;
   try{
    endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls,0,0,binding?.id)
-    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,this._tls?this._alpnProtocols:null,!!this._alpnCallback);
+    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,this._tls?this._alpnProtocols:null,!!this._alpnCallback,!!this._trace);
    if(binding)bound.consumed(this);
   }catch(e){bound.release(this);throw e}
   this._id=endpoint.id;

@@ -619,6 +619,7 @@ impl NodeHost {
                 a[8].as_u64(),
                 alpn::decode(&a[9])?,
                 a[10].as_bool() == Some(true),
+                a[11] == true,
             )?,
             "server_ref" => {
                 self.server.reference(id,a[1].as_bool().ok_or("EINVAL: server ref")?);
@@ -694,6 +695,7 @@ impl NodeHost {
                     a[10].as_u64().map(|key| self.server.take_tcp(key).map(|b| b.socket)).transpose()?,
                     &self.server,
                     alpn::decode(&a[11])?,
+                    a[12] == true,
                 )?)
             }
             "h2_duplex" => json!(self.io.open_duplex((a[0] == true).then_some(&self.server), a[1] == true)?),

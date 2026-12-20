@@ -2,6 +2,7 @@
 //! Pause only raw TLS listeners that request application ALPN selection.
 //! The runtime sees names and an opaque id, never signing material. Rustls
 //! continues processing the original ClientHello on the accepting task.
+use super::super::node_io::trace::Transport;
 use super::{contexts, id, Event, Events};
 use rustls::sign::CertifiedKey;
 use serde_json::json;
@@ -18,11 +19,11 @@ pub(super) type Reply = oneshot::Sender<Choice>;
 
 pub(super) async fn accept(
     tls: TlsAcceptor,
-    stream: TcpStream,
+    stream: Transport<TcpStream>,
     events: &Events,
     server: u64,
     token: &mut Option<u64>,
-) -> io::Result<TlsStream<TcpStream>> {
+) -> io::Result<TlsStream<Transport<TcpStream>>> {
     let start = LazyConfigAcceptor::new(Default::default(), stream).await?;
     let hello = start.client_hello();
     let Some(protocols) = hello.alpn() else {

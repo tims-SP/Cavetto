@@ -1131,6 +1131,7 @@ impl NodeServer {
         reservation: Option<u64>,
         protocols: Vec<Vec<u8>>,
         callback: bool,
+        trace: bool,
     ) -> Result<Value, String> {
         if callback && (!tls || raw.is_none() || h2 || !protocols.is_empty()) {
             return Err("EINVAL: ALPN callback requires raw TLS without protocol list".into());
@@ -1268,6 +1269,9 @@ impl NodeServer {
                     });
                     if let Some(tls)=tls{
                         let mut c=grant.cancel.subscribe();
+                        let stream = super::node_io::trace::Transport::incoming(
+                            stream, raw.as_ref().map(|(acceptor,_)|acceptor), &lease, trace,
+                        );
                         let handshake_started=std::time::Instant::now();
                         let mut token = None;
                         let accepted = {
