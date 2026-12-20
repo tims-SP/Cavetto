@@ -37,6 +37,8 @@ check("second adjacent", assertionExpression(src5, 1, 19), "t.assert.ok(2)");
 const src6 = `t.assert.throws(() => 1);`;
 check("not ok", assertionExpression(src6, 1, 1), undefined);
 
+check("Unicode alias", assertionExpression("断言.ok(false)", 1, 1), "断言.ok(false)");
+
 if (failures > 0) {
   process.exitCode = 1;
 } else {

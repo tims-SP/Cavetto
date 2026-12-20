@@ -3,11 +3,11 @@
 const MAX_SCAN = 64 * 1024;
 
 function isIdentStart(ch: string): boolean {
-  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_" || ch === "$";
+  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_" || ch === "$" || /\p{ID_Start}/u.test(ch);
 }
 
 function isIdentPart(ch: string): boolean {
-  return isIdentStart(ch) || (ch >= "0" && ch <= "9");
+  return isIdentStart(ch) || /[\p{ID_Continue}\u200c\u200d]/u.test(ch);
 }
 
 function isWhitespace(ch: string): boolean {

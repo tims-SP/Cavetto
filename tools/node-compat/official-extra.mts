@@ -443,12 +443,31 @@ try {
           process.on("warning",w=>process.stderr.write("["+w.code+"] "+w.name+": "+w.message+"\\n"));
           require(${JSON.stringify(join(checkout,"test/fixtures/node_modules/url-deprecations.js"))});
         }` : entry;
+    // Bundle the real CommonJS fixtures once. Only the selected test can
+    // resolve these dynamic paths, without evaluating runtime source.
+    const cjsFixtures = new Map<string,string>();
+    if (test==="assert-first-line") {
+      for (const basename of ["assert-first-line","assert-long-line"]) {
+        const file=basename+".js";
+        const path=resolve(checkout,"test/fixtures",file);
+        cjsFixtures.set(path,"/test/fixtures/"+file);
+        Object.assign(fixtures,{[file]:readFileSync(path,"base64")});
+      }
+    }
+    const register = cjsFixtures.size ? `resolveFixture=(id)=>{
+      switch (id) {
+        ${[...cjsFixtures].map(([path,virtual])=>
+          "case "+JSON.stringify(virtual.slice(0,-3))+":case "+JSON.stringify(virtual)+":return require("+JSON.stringify(path)+");").join("\n")}
+        default:return globalThis.require(id);
+      }
+    };` : "";
     const contents = `const h=require("./official-common.cjs");
       try {
         h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))},"/test/fixtures",${JSON.stringify(sourceDir)});
         ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/test/fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
         if (${flags.includes("--pending-deprecation")}) process.execArgv.push("--pending-deprecation");
         for (const key of ${JSON.stringify(reportSettings)}) process.report[key]=true;
+        ${register}
         ${dispatch}
         h.bodyDone();
       } catch(e) {h.fail(e)}`;
@@ -467,7 +486,7 @@ try {
       .replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")}:undefined;
     const bundle = {...config.base,stdin:{resolveDir:here,contents},outfile,define,...(banner?{banner}:{}),
       plugins:[harness,config.app]};
-    const sourceMaps = !esm && ((text.includes("__filename") && text.includes(".stack")) || text.includes(".assert.ok("));
+    const sourceMaps = !esm && (cjsFixtures.size>0 || (text.includes("__filename") && text.includes(".stack")) || text.includes(".assert.ok("));
     if (esm) {
       // Resolve ESM and top-level await together, then run the self-contained
       // entry in an async scope on the classic-script host.
@@ -477,13 +496,14 @@ try {
       writeFileSync(outfile, "(async () => {\n"+file.text+"\n})();");
     } else if (sourceMaps) {
       // Keep stack locations consistent with the guest's virtual __filename.
-      // Only the upstream entry changes identity. Retain all generated mappings.
-      const {outputFiles} = await build({...bundle,write:false,sourcemap:"external",sourcesContent:false});
+      // Remap the upstream entry and fixture paths, retaining generated mappings.
+      const {outputFiles} = await build({...bundle,write:false,sourcemap:"external",sourcesContent:false,
+        ...(cjsFixtures.size ? {banner:{js:"(()=>{ let resolveFixture; const require=id=>resolveFixture(id);"},footer:{js:"})();"}} : {})});
       const js = outputFiles.find(file=>file.path===outfile);
       const data = outputFiles.find(file=>file.path===outfile+".map");
       if (!js || !data) throw Error("Expected a bundled entry and source map");
       const map = JSON.parse(data.text) as {sources:string[]};
-      map.sources = map.sources.map(src=>resolve(dirname(outfile),src)===resolve(source)?filename:src);
+      map.sources = map.sources.map(src=>resolve(dirname(outfile),src)===resolve(source)?filename:cjsFixtures.get(resolve(dirname(outfile),src))??src);
       const payload = Buffer.from(JSON.stringify(map)).toString("base64");
       writeFileSync(outfile,js.text+"\n//# sourceMappingURL=data:application/json;base64,"+payload+"\n");
     } else await build(bundle);

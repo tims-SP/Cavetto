@@ -1,6 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {assertionExpression} from "./assert-location.mts";
-import {getDiagnosticFrames} from "./call-sites.ts";
+import {failedExpression} from "./assert-ok.ts";
 import {strict as assert} from "node:assert";
 import {MockFunctionContext,invalid,integer} from "./test-mock.ts";
 
@@ -87,19 +86,6 @@ function lookup(file:string,id:string) {
   }
   if (expected===undefined) state(`Snapshot '${id}' not found in '${file}.'`,file);
   return expected;
-}
-
-// Diagnostic reads use the same application-scoped file API as snapshots.
-// A missing source file or mapping must not replace the original exception.
-function failedExpression() {
-  try {
-    const frame=getDiagnosticFrames().find(item=>typeof item.scriptName==="string" && item.scriptName.startsWith("/"));
-    if (!frame) return;
-    const fs=process.getBuiltinModule("fs");
-    const stat=fs.statSync(frame.scriptName,{throwIfNoEntry:false});
-    if (!stat?.isFile() || stat.size>512*1024) return;
-    return assertionExpression(fs.readFileSync(frame.scriptName,"utf8"),frame.lineNumber,frame.columnNumber);
-  } catch { return; }
 }
 
 export function createAssertions(ctx:{fullName:string;filePath:string|undefined},count:()=>void) {

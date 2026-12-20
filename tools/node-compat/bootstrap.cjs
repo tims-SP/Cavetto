@@ -105,7 +105,7 @@ Object.assign(util.types,{
   isKeyObject:value=>value instanceof crypto.KeyObject,
   isCryptoKey:value=>value instanceof crypto.CryptoKey,
 });
-const assert = require("assert");
+const assert = require("./assert-ok.ts").installAssertOk();
 util.isDeepStrictEqual = require("assert/build/internal/util/comparisons.js").isDeepStrictEqual;
 Object.assign(util,require("./assertions.ts").installAssertions(util.isDeepStrictEqual));
 const {createTracing, getEnabledCategories} = require("./trace-events.ts");
