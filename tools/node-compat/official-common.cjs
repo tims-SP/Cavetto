@@ -97,7 +97,7 @@ const common={
  mustCall:must,mustCallAtLeast:(fn,n)=>must(fn,n,true),
  mustNotCall:(msg)=>function mustNotCall(){throw Error(msg||'mustNotCall callback invoked')},
  runWithInvalidFD(fn){
-   const fs=require('fs');
+   const fs=process.getBuiltinModule('fs');
    for(let fd=1<<30;fd>0;fd--){
      try{fs.fstatSync(fd)}catch(error){
        if(error.code==='EBADF')return fn(fd);
