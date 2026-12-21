@@ -22,9 +22,13 @@ function write(stream: Stream | null, data: string, cb?: Callback) {
   return stream.write(data, cb);
 }
 export function cursorTo(stream: Stream | null, x: number, y?: number | Callback, cb?: Callback) {
+  if (cb !== undefined && typeof cb !== "function") throw invalid("callback", "of type function", cb);
   if (typeof y === "function") { cb = y; y = undefined; }
-  if (Number.isNaN(x) || Number.isNaN(y)) {
-    throw Object.assign(new TypeError("Cannot set cursor row or column to NaN"), {code:"ERR_INVALID_CURSOR_POS"});
+  if (typeof x === "number" && Number.isNaN(x)) {
+    throw Object.assign(new TypeError(`The argument 'x' is invalid. Received NaN`), {code:"ERR_INVALID_ARG_VALUE"});
+  }
+  if (typeof y === "number" && Number.isNaN(y)) {
+    throw Object.assign(new TypeError(`The argument 'y' is invalid. Received NaN`), {code:"ERR_INVALID_ARG_VALUE"});
   }
   if (typeof x !== "number" && typeof y === "number" && stream != null) {
     throw Object.assign(new TypeError("Cannot set cursor row without setting its column"), {code:"ERR_INVALID_CURSOR_POS"});
