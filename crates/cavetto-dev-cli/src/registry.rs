@@ -187,7 +187,8 @@ pub(super) fn run(command: &Command) -> Result<Value> {
             // under the caller's independent pin and exact requested identity.
             let (download, public) = selection.download()?;
             let mut core = super::package::profile(data_dir.as_deref())?;
-            serde_json::to_value(core.import_app(&download.bytes, &public)?)?
+            let installed = super::package::install(&mut core, &download.bytes, &public)?;
+            serde_json::to_value(installed)?
         }
     };
     Ok(json!({ "ok": true, "data": data }))
