@@ -116,7 +116,7 @@ if (!__CAVETTO_WEB__) {
 }
 Object.assign(util,{aborted:abort.aborted, ...require("./util-diff.ts"),inspect:formatting.inspectValue,format:formatting.format,formatWithOptions:formatting.formatWithOptions});
 Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-functions.ts"), ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("@pkgjs/parseargs")});
-require("./util-types.ts").installTypes(util.types);
+util.types=require("./util-types.ts").installTypes(util.types);
 Object.assign(util.types,{
   isKeyObject:value=>value instanceof crypto.KeyObject,
   isCryptoKey:value=>value instanceof crypto.CryptoKey,

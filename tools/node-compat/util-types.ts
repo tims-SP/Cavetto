@@ -1,4 +1,6 @@
 // Spec: docs/specs/node-compat.md
+import {isModuleNamespaceObject} from "./namespace-brand.ts";
+
 export function installTypes(types: object) {
   const host = globalThis as typeof globalThis & {
     __cavettoBuiltinClass?: (value: unknown) => number;
@@ -6,7 +8,10 @@ export function installTypes(types: object) {
   const builtinClass = host.__cavettoBuiltinClass;
   delete host.__cavettoBuiltinClass;
   // The private class codes are shared with node_builtin_class in spidermonkey.rs.
-  const typeRecord = types as Record<string, unknown>;
+  // npm defines non-configurable placeholders for the two host predicates.
+  const typeRecord: Record<string, unknown> = {...types};
+  const externalDescriptor = Object.getOwnPropertyDescriptor(types, "isExternal");
+  if (externalDescriptor) Object.defineProperty(typeRecord, "isExternal", externalDescriptor);
 
   if (builtinClass) {
     const predicates: ReadonlyArray<readonly [string, readonly number[]]> = [
@@ -68,4 +73,8 @@ export function installTypes(types: object) {
   ]) {
     typeRecord["is" + name] = (value: unknown) => tag(value) === name;
   }
+  typeRecord.isProxy = (value: unknown): boolean =>
+    builtinClass ? builtinClass(value) === 12 : false;
+  typeRecord.isModuleNamespaceObject = isModuleNamespaceObject;
+  return typeRecord;
 }
