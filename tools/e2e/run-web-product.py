@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open a packaged site, use the actual Rune canvas, then restart Chromium offline."""
+"""Open a packaged site, use the actual Rune canvas, then restart the browser offline."""
 from __future__ import annotations
 
 import argparse
@@ -13,7 +13,7 @@ import tempfile
 import threading
 from urllib.parse import urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 RSS = b"""<rss version="2.0"><channel><title>Reading</title>
 <item><title>Spring</title><description>On the first walk.</description></item>
@@ -80,6 +80,16 @@ LOOKUP = """({snapshot, id, text, after}) => {
 }"""
 
 
+def verify_export(page):
+    actual = page.evaluate("""async path => {
+      const {openLibrary} = await import('/cavetto-foundation.js');
+      const library = await openLibrary();
+      try { return Array.from(new Uint8Array(await library.readHome(path, 262144))); }
+      finally { library.close?.(); }
+    }""", SAVED)
+    assert bytes(actual) == EXPORT
+
+
 def check_page(page, report, out, storage, offline):
     label = "offline" if offline else "online"
     page.wait_for_function("() => startup.hidden || !retry.hidden", timeout=70000)
@@ -108,7 +118,14 @@ def check_page(page, report, out, storage, offline):
             with page.expect_file_chooser() as chooser:
                 page.mouse.click(x, y)
             chooser.value.set_files(files)
-        result = node(target, text, before["revision"])
+        try:
+            result = node(target, text, before["revision"])
+        except PlaywrightTimeoutError:
+            current = page.evaluate(LOOKUP, {"snapshot": snapshot, "id": target, "text": "", "after": 0})
+            report["failedStep"] = {"input": key, "mode": label, "target": target, "expected": text,
+                                    "beforeFrame": before["frame"], "observed": current,
+                                    "controllerState": page.evaluate("navigator.serviceWorker?.controller?.state")}
+            raise
         assert result["frame"] > before["frame"]
         report["steps"].append({"input": key, "observed": target, "revision": result["revision"],
                                 "frame": result["frame"], "mode": label})
@@ -159,30 +176,27 @@ def check_page(page, report, out, storage, offline):
     assert receipt["bytes"] == len(EXPORT) and receipt["sha256"] == DIGEST, receipt
     shown = click("file-receipt-toggle", "file-digest")
     assert shown["name"].replace(" ", "") == DIGEST
-    actual = page.evaluate("""async path => {
-      const {openLibrary} = await import('/cavetto-foundation.js');
-      const library = await openLibrary();
-      try { return Array.from(new Uint8Array(await library.readHome(path, 262144))); }
-      finally { library.close?.(); }
-    }""", SAVED)
-    assert bytes(actual) == EXPORT
+    verify_export(page)
     report[label] = receipt
     picture(label + "-receipt")
     if offline:
         click("nav-board", "board-title", "Autumn")
         click("save-as", "picker-title", "Autumn")
-        click("save-documents", "file-receipt", "exists")
-        assert json.loads(node("file-receipt")["value"])["status"] == "conflict"
+        conflict = click("save-documents", "file-receipt", "exists")
+        report["conflict"] = json.loads(conflict["value"])
+        assert report["conflict"] == {"status": "conflict", "file": SAVED}
+        verify_export(page)
 
 
-def exercise(options, playwright, profile, out, storage):
-    report = {"storage": storage, "steps": [], "screens": {}, "errors": [], "unexpectedRequests": []}
+def exercise(options, engine, profile, out, storage):
+    report = {"engine": engine.name, "storage": storage, "steps": [], "screens": {},
+              "errors": [], "unexpectedRequests": []}
     requests = []
     site = options.site
     report["offlineScript"] = hashlib.sha256((site / "offline.js").read_bytes()).hexdigest()
 
     def session(offline):
-        context = playwright.chromium.launch_persistent_context(
+        context = engine.launch_persistent_context(
             profile, executable_path=options.executable, viewport={"width":1152, "height":1040},
             offline=offline)
         report["browser"] = context.browser.version
@@ -238,12 +252,16 @@ def main():
     parser.add_argument("--site", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--storage", choices=["OPFS", "IndexedDB"])
-    parser.add_argument("--executable", default=shutil.which("chromium"))
+    parser.add_argument("--browser", choices=["chromium", "firefox"], default="chromium")
+    parser.add_argument("--executable", help="override the selected Playwright browser executable")
     options = parser.parse_args()
+    if options.browser == "chromium" and options.executable is None:
+        options.executable = shutil.which("chromium")
     options.out.mkdir(parents=True)
     with sync_playwright() as playwright:
+        engine = getattr(playwright, options.browser)
         with serve(options.site, [], isolated=False) as unisolated:
-            browser = playwright.chromium.launch(executable_path=options.executable)
+            browser = engine.launch(executable_path=options.executable)
             page = browser.new_page()
             page.goto(unisolated)
             page.get_by_text("COOP and COEP", exact=False).wait_for()
@@ -253,7 +271,7 @@ def main():
             out = options.out / backend
             out.mkdir()
             with tempfile.TemporaryDirectory() as profile:
-                exercise(options, playwright, profile, out, backend)
+                exercise(options, engine, profile, out, backend)
 
 
 if __name__ == "__main__":
