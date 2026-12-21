@@ -31,6 +31,60 @@ function run(version){
   const filestat=alloc(64);
   const newoffset=alloc(16);
 
+  {
+    const a=fs.openSync("a-"+version,"w+"),b=fs.openSync("b-"+version,"w+"),w=new WASI({version,stdin:a,stdout:b});
+    w.initialize({exports:{memory}});
+    const i=w.wasiImport;
+    rec("alloc.zero",i.fd_allocate(0,0n,0n));
+    rec("alloc.zero.offset",i.fd_tell(0,newoffset));
+    rec("alloc.zero.tell",view().getBigUint64(newoffset,true));
+    fs.writeSync(a,Buffer.from("abc"));
+    rec("grow.alloc",i.fd_allocate(0,4n,12n));
+    rec("grow.tell",i.fd_tell(0,newoffset));
+    rec("grow.tell.value",view().getBigUint64(newoffset,true));
+    rec("grow.size",i.fd_filestat_get(0,filestat));
+    rec("grow.size.value",view().getBigUint64(filestat+32,true));
+    rec("alloc.shrink",i.fd_allocate(0,0n,1n));
+    rec("alloc.negative",i.fd_allocate(0,-1n,0n));
+    rec("alloc.shrink.tell",i.fd_tell(0,newoffset));
+    rec("alloc.shrink.tell.value",view().getBigUint64(newoffset,true));
+    for(let advice=0;advice<=6;advice++)rec("advise."+advice,i.fd_advise(0,0n,4n,advice));
+    rec("advise.badfd",i.fd_advise(99,0n,4n,0));
+    rec("allocate.badfd",i.fd_allocate(99,0n,1n));
+    rec("times.badfd",i.fd_filestat_set_times(99,0n,0n,0));
+    fs.futimesSync(a,100,200);
+    rec("times.atime",i.fd_filestat_set_times(0,3001000000n,0n,1));
+    rec("times.atime.stat",i.fd_filestat_get(0,filestat));
+    rec("times.atime.atime",view().getBigUint64(filestat+40,true));
+    rec("times.atime.mtime",view().getBigUint64(filestat+48,true));
+    rec("times.conflict",i.fd_filestat_set_times(0,3001000000n,4002000000n,3));
+    rec("times.conflict12",i.fd_filestat_set_times(0,3001000000n,4002000000n,12));
+    const nowBefore=Math.floor(Date.now()/1000);
+    rec("times.mtime.now",i.fd_filestat_set_times(0,0n,0n,8));
+    const nowAfter=Math.floor(Date.now()/1000);
+    rec("times.mtime.now.stat",i.fd_filestat_get(0,filestat));
+    const atimeAfter=view().getBigUint64(filestat+40,true),mtimeAfter=view().getBigUint64(filestat+48,true);
+    rec("times.mtime.now.atime.preserved",atimeAfter===3000000000n);
+    rec("times.mtime.now.mtime.inrange",mtimeAfter>=BigInt(nowBefore)*1000000000n&&mtimeAfter<=BigInt(nowAfter)*1000000000n);
+    rec("renumber.unknown.self",i.fd_renumber(99,99));
+    rec("renumber.self",i.fd_renumber(0,0));
+    rec("renumber.badtarget",i.fd_renumber(0,99));
+    rec("renumber.badsource",i.fd_renumber(99,1));
+    rec("renumber.move",i.fd_renumber(0,1));
+    rec("renumber.tell1",i.fd_tell(1,newoffset));
+    rec("renumber.tell1.value",view().getBigUint64(newoffset,true));
+    rec("renumber.tell0",i.fd_tell(0,newoffset));
+    const pread16=alloc(16);u8().fill(0,pread16,pread16+16);
+    const pread16iov=iov([[pread16,16]]);
+    rec("renumber.pread",i.fd_pread(1,pread16iov,1,0n,nread));
+    rec("renumber.pread.n",view().getUint32(nread,true));
+    rec("renumber.pread.data",hex(pread16,16));
+    let replaced;
+    try{fs.fstatSync(b)}catch(error){replaced=error.code}
+    rec("renumber.replaced",replaced);
+    fs.closeSync(a);
+  }
+
   rec("memory.initial",memory.buffer.byteLength);
   const seed="abcdefghij";
   const seedPtr=alloc(seed.length);
@@ -166,6 +220,20 @@ try{
     const v=Object.fromEntries(rows);
     for(const name of ["fd_sync","fd_datasync","fd_filestat_get.0","fd_pread","fd_pwrite","fd_filestat_set_size","fd_tell.start","fd_seek.cur"])assert.equal(v[name],0,name);
     for(const name of ["type","dev","ino","nlink","size","atimeNs","mtimeNs","ctimeNs"])assert.equal(v["stat."+name],true,name);
+    for(const name of ["alloc.zero","grow.alloc","alloc.shrink","advise.0","advise.1","advise.2","advise.3",
+      "advise.4","advise.5","times.atime","times.mtime.now","renumber.self","renumber.unknown.self",
+      "renumber.move","renumber.tell1","renumber.pread"])assert.equal(v[name],0,name);
+    for(const name of ["times.conflict","times.conflict12","alloc.negative","advise.6"])assert.equal(v[name],28,name);
+    for(const name of ["allocate.badfd","times.badfd","advise.badfd","renumber.badtarget","renumber.badsource","renumber.tell0"])assert.equal(v[name],8,name);
+    assert.equal(v["renumber.replaced"],"EBADF");
+    assert.equal(v["grow.size.value"],"16");
+    assert.equal(v["renumber.tell1.value"],"3");
+    assert.equal(v["renumber.pread.data"],"616263"+"00".repeat(13));
+    assert.equal(v["renumber.pread.n"],16);
+    assert.equal(v["times.atime.atime"],"3000000000");
+    assert.equal(v["times.atime.mtime"],"200000000000");
+    assert.equal(v["times.mtime.now.atime.preserved"],true);
+    assert.equal(v["times.mtime.now.mtime.inrange"],true);
     assert.equal(v["fd_tell.after_pread.value"],"4");
     assert.equal(v["fd_tell.after_pwrite.value"],"4");
     assert.equal(v["fd_read.all.data"],"abXYZ123ij");
