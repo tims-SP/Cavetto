@@ -427,7 +427,11 @@ function typedListing(path,options,asyncMode){
    oncomplete(error,value){if(error)reject(error);else resolve(value)}
  })).then(convert);
 }
-const polling=watches.polling(fs,()=>new Stats(0));
+const polling=watches.polling(fs,bigint=>{
+ const empty=Stats.fromMetadata(0,{bigint});
+ if(bigint)for(const time of ['atime','mtime','ctime','birthtime'])empty[time+'Ns']=0n;
+ return empty;
+});
 fs.watchFile=(path,options,listener)=>polling.watchFile(name(path),options,listener);
 fs.unwatchFile=(path,listener)=>polling.unwatchFile(name(path),listener);
 fs.watch = (path, options, listener) => {assertEncoding(options);return watches.watch(name(path), options, listener)};

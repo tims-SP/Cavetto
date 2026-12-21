@@ -114,6 +114,16 @@ async function probeFiles(){
     });
     pairs.push([method,history]);
   }
+  // Both transitions must retain the prototype's predicates and precise fields.
+  const watched='watched.txt';
+  await new Promise((resolve,reject)=>{
+    const watcher=fs.watchFile(watched,{bigint:true,interval:10},(curr,prev)=>{
+      pairs.push(['watchFile',curr.isFile(),prev.isFile(),String(curr.size),typeof curr.mtimeNs]);
+      if(curr.ino===0n)fs.writeFileSync(watched,'created');
+      else{fs.unwatchFile(watched);resolve()}
+    });
+    watcher.on('error',reject);
+  });
   const base='cavetto-rmdir-probe';
   fs.mkdirSync(base);
   const outcome=(fn)=>{try{fn();return 'no-throw'}catch(e){return e.code}};
@@ -185,7 +195,7 @@ try{
   const ref=run(process.execPath,[probe],dir);
   await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
-  assert.ok(Array.isArray(ref)&&ref.length===60,JSON.stringify(ref));
+  assert.ok(Array.isArray(ref)&&ref.length===62,JSON.stringify(ref));
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 }finally{rmSync(dir,{recursive:true,force:true})}

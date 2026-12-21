@@ -194,14 +194,14 @@ export function changes(path: string, options: Options = {}) {
   };
 }
 
-type FileStat = import("node:fs").Stats;
+type FileStat = import("node:fs").Stats | import("node:fs").BigIntStats;
 type StatListener = (current: FileStat, previous: FileStat) => void;
 type WatchOptions = {interval?: number; persistent?: boolean; bigint?: boolean};
 type StatProvider = {
-  statSync(path: string,options: {throwIfNoEntry:false}): FileStat | undefined;
-  promises: {stat(path: string): Promise<FileStat>};
+  statSync(path: string,options: {throwIfNoEntry:false; bigint:boolean}): FileStat | undefined;
+  promises: {stat(path: string, options: {bigint:boolean}): Promise<FileStat>};
 };
-export function polling(fs: StatProvider, missing: () => FileStat) {
+export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat) {
   const files = new Map<string,StatWatcher>();
   class StatWatcher extends EventEmitter {
     #timer: ReturnType<typeof setTimeout> | undefined;
@@ -217,26 +217,22 @@ export function polling(fs: StatProvider, missing: () => FileStat) {
       this.#interval = Math.max(1,options.interval ?? 5007);
       this.#bigint = !!options.bigint;
       this.#referenced = options.persistent !== false;
-      this.#previous = fs.statSync(path,{throwIfNoEntry:false});
+      this.#previous = fs.statSync(path,{throwIfNoEntry:false,bigint:this.#bigint});
       if (!this.#previous) process.nextTick(() => {
         if (!this.#closed) this.emit("change",this.#copy(),this.#copy());
       });
       this.#schedule();
     }
     #copy(stat?: FileStat) {
-      const original = stat ?? missing();
-      const result = Object.assign(Object.create(Object.getPrototypeOf(original)),original) as FileStat;
-      if (this.#bigint) {
-        for (const [key,value] of Object.entries(original)) {
-          if (typeof value === "number") Reflect.set(result,key,BigInt(Math.trunc(value)));
-        }
-      }
-      return result;
+      const original = stat ?? missing(this.#bigint);
+      // Preserve the non-enumerable file type flags without allowing a
+      // listener to mutate the snapshot used for the next comparison.
+      return Object.create(Object.getPrototypeOf(original),Object.getOwnPropertyDescriptors(original)) as FileStat;
     }
     #schedule() {
       if (this.#closed) return;
       this.#timer = setTimeout(() => {
-        void fs.promises.stat(this.#path).then(value=>this.#update(value),error=>{
+        void fs.promises.stat(this.#path,{bigint:this.#bigint}).then(value=>this.#update(value),error=>{
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#update(undefined);
           else {this.stop(); this.emit("error",error);}
