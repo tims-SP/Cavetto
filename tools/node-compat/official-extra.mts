@@ -408,7 +408,7 @@ try {
     if (text.includes("fixtures.fileURL('a.js')")) {
       Object.assign(fixtures,{"a.js":readFileSync(join(checkout,"test/fixtures/a.js"),"base64")});
     }
-    for (const file of ["file-to-read-with-bom.txt","file-to-read-without-bom.txt","elipses.txt","printA.js","baz.js","empty.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
+    for (const file of ["a.js","file-to-read-with-bom.txt","file-to-read-without-bom.txt","elipses.txt","printA.js","baz.js","empty.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
       if (text.includes("fixtures.path('"+file+"')")) {
         Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
       }

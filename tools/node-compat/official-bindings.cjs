@@ -9,7 +9,7 @@ exports.codes = {ERR_OUT_OF_RANGE: class extends RangeError {
     this.code = "ERR_OUT_OF_RANGE";
   }
 }};
-let binding;
+let binding, constants, uv;
 exports.internalBinding = name => {
   if (name === 'buffer') return binding ??= {
     fill(buf, value, start, end) {
@@ -19,6 +19,12 @@ exports.internalBinding = name => {
       realFill.call(buf, value, start, end);
     }
   };
+  if (name === 'constants') return constants ??= {fs: require('fs').constants};
+  if (name === 'uv') {
+    // The guest's system error table carries signed libuv error numbers.
+    return uv ??= Object.fromEntries(require('./linux-constants.json').systemErrors
+      .map(([errno,[code]]) => ['UV_'+code,errno]));
+  }
   if (name === 'fs') return require('fs')[Symbol.for('cavetto.fs.binding')];
   throw Object.assign(new Error(`HARNESS_UNSUPPORTED: binding ${name}`), {code: 'HARNESS_UNSUPPORTED'});
 };

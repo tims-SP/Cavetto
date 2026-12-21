@@ -96,6 +96,16 @@ const common={
  mustNotMutateObjectDeep,
  mustCall:must,mustCallAtLeast:(fn,n)=>must(fn,n,true),
  mustNotCall:(msg)=>function mustNotCall(){throw Error(msg||'mustNotCall callback invoked')},
+ runWithInvalidFD(fn){
+   const fs=require('fs');
+   for(let fd=1<<30;fd>0;fd--){
+     try{fs.fstatSync(fd)}catch(error){
+       if(error.code==='EBADF')return fn(fd);
+       throw error;
+     }
+   }
+   throw new Error('No invalid descriptor available');
+ },
  mustSucceed:(fn,n)=>must(function(e,...args){assert.ifError(e);return fn?.apply(this,args)},n),
  expectsError:(expected,n)=>must(e=>{assert.throws(()=>{throw e},expected);return true},n),
  getBufferSources(buf){return [...common.getArrayBufferViews(buf),new Uint8Array(buf).buffer]},
