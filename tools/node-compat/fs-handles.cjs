@@ -64,10 +64,40 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  async function readA(fd,r){const data=await call('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return {bytesRead:data.length,buffer:r.buffer}}
  function writeS(fd,r){return sync('write',fd,[r.position],r.bytes)}
  async function writeA(fd,r){return {bytesWritten:await call('write',fd,[r.position],r.bytes),buffer:r.buffer}}
- function readvBuf(buffers){if(!Array.isArray(buffers))throw fail('buffers must be an array');const views=buffers.map(view),length=views.reduce((n,b)=>n+b.length,0);if(length>MAX)throw fail('vector byte budget','ERR_OUT_OF_RANGE');return {views,length}}
- function scatter(data,views){let n=0;for(const b of views){const k=Math.min(b.length,data.length-n);if(k<=0)break;b.set(data.subarray(n,n+k));n+=k}return n}
- function readvS(fd,buffers,position){const {views,length}=readvBuf(buffers);return scatter(sync('read',fd,[length,pos(position)]),views)}
- async function readvA(fd,buffers,position){const {views,length}=readvBuf(buffers);return {bytesRead:scatter(await call('read',fd,[length,pos(position)]),views),buffers}}
+ function readvBuf(buffers){
+  const error=()=>fail('The "buffers" argument must be an ArrayBufferView[]. Received '+require('./argument-errors.ts').received(buffers));
+  if(!Array.isArray(buffers))throw error();
+  const length=buffers.length;
+  const views=new Array(length);
+  let total=0;
+  for(let i=0;i<length;i++){
+   if(!(i in buffers))throw error();
+   const b=buffers[i];
+   if(!ArrayBuffer.isView(b))throw error();
+   views[i]=view(b);
+   total+=views[i].length;
+  }
+  if(total>MAX)throw fail('vector byte budget','ERR_OUT_OF_RANGE');
+  return {views,length:total};
+ }
+ function scatter(data,views){
+  let n=0;
+  for(const b of views){
+   const k=Math.min(b.length,data.length-n);
+   if(k<=0)break;
+   b.set(data.subarray(n,n+k));
+   n+=k;
+  }
+  return n;
+ }
+ function readvS(fd,buffers,position){
+  const {views,length}=readvBuf(buffers);
+  return scatter(sync('read',fd,[length,pos(typeof position==='number'?position:null)]),views);
+ }
+ function readvA(fd,buffers,position,vector){
+  const {views,length}=vector??readvBuf(buffers);
+  return call('read',fd,[length,pos(typeof position==='number'?position:null)]).then(data=>({bytesRead:scatter(data,views),buffers}));
+ }
  function writevBytes(buffers){const {views,length}=readvBuf(buffers);return Buffer.concat(views,length)}
  function writevS(fd,buffers,position){return sync('write',fd,[pos(position)],writevBytes(buffers))}
  async function writevA(fd,buffers,position){return {bytesWritten:await call('write',fd,[pos(position)],writevBytes(buffers)),buffers}}
@@ -194,7 +224,13 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      wrap(()=>writeA(fd,writeArgs(data,offset,length,position)),cb,r=>[r.bytesWritten,r.buffer]);
    },
    readvSync:readvS,writevSync:writevS,
-   readv(fd,buffers,p,cb){if(typeof p==='function'){cb=p;p=null}wrap(()=>readvA(fd,buffers,p),cb,r=>[r.bytesRead,r.buffers])},
+   readv(fd,buffers,p,cb){
+     descriptor(fd);
+     const vector=readvBuf(buffers);
+     cb=cb||p;
+     if(typeof cb!=='function')throw fail('The "cb" argument must be of type function. Received '+require('./argument-errors.ts').received(cb));
+     readvA(fd,buffers,p,vector).then(r=>cb(null,r.bytesRead,buffers),e=>cb(e,0,buffers));
+   },
    writev(fd,buffers,p,cb){if(typeof p==='function'){cb=p;p=null}const bytes=writevBytes(buffers);wrap(()=>call('write',fd,[pos(p)],bytes),cb,n=>[n,buffers])},
    fchownSync(fd,uid,gid){sync('chown',descriptor(fd),ownership(uid,gid))},
    fchown(fd,uid,gid,cb){
