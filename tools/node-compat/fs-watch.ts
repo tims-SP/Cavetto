@@ -3,8 +3,8 @@
 import {EventEmitter} from "node:events";
 import {resolve} from "node:path";
 import {Buffer} from "node:buffer";
-import {taskAsync, taskSync} from "./bridge.cjs";
-import {setTimeout, clearTimeout} from "./timers.cjs";
+import {taskAsync, taskSync, watchResources, watchTimers} from "./bridge.cjs";
+import {setTimeout, clearTimeout, setImmediate} from "./timers.cjs";
 
 import {matchesGlob} from "./path-glob.ts";
 import {received} from "./argument-errors.ts";
@@ -40,8 +40,12 @@ function makeIgnore(input: unknown): (name: string) => boolean {
 
 
 type Options = {ignore?:unknown, recursive?: boolean, signal?: AbortSignal, encoding?: string, persistent?: boolean, throwIfNoEntry?: boolean};
-type Entry = {size: number, mtimeMs: number, ino?: number, mode: number};
+type Entry = {size: number, mtimeMs: number, ino?: number, mode: number, file: boolean, directory: boolean, symlink: boolean, target?: Entry | null};
 type Snapshot = [string, Entry][];
+function unchanged(a?: Entry | null, b?: Entry | null) {
+  return a === b || !!a && !!b && a.ino === b.ino && a.size === b.size &&
+    a.mtimeMs === b.mtimeMs && a.mode === b.mode;
+}
 type Change = {eventType: "change" | "rename", filename: string | Buffer};
 type Listener = (eventType: Change["eventType"], filename: Change["filename"]) => void;
 // Same-app unlinks can happen entirely between two directory snapshots.
@@ -55,6 +59,22 @@ export function noteUnlink(path: string) {
 const interval = 150;
 const maxWatchers = 16;
 const maxPending = 256;
+
+// Closing stops delivery immediately. Node keeps referenced handles visible
+// through the close listener until the event loop processes the close.
+const closing = {};
+function releaseResources(watcher: FSWatcher) {
+  const count = watchResources.get(watcher);
+  if (!count) return;
+  watchResources.delete(watcher);
+  const pending = watchResources.get(closing) ?? 0;
+  watchResources.set(closing, pending + count);
+  if (!pending) {
+    const cleanup = setImmediate(() => watchResources.delete(closing));
+    watchTimers.add(cleanup);
+    cleanup.unref();
+  }
+}
 
 export class FSWatcher extends EventEmitter {
   #closed = false;
@@ -116,15 +136,30 @@ export class FSWatcher extends EventEmitter {
     }
     this.#previous = new Map(snapshot);
     watchers.add(this.#note);
+    this.#setResources();
     if (options.signal?.aborted) { this.close(); return; }
     options.signal?.addEventListener("abort", this.#abort, {once: true});
     this.#schedule();
+  }
+  #setResources() {
+    if (this.#closed || !this.#referenced || !watchers.has(this.#note)) {
+      watchResources.delete(this);
+      return;
+    }
+    // One logical subscription for the root, plus recursive directory and link targets.
+    let count = 1;
+    if (this.#args[1]) {
+      for (const entry of this.#previous.values()) {
+        if (entry.directory || entry.symlink) count++;
+      }
+    }
+    watchResources.set(this, count);
   }
   #schedule() {
     if (this.#closed) return;
     this.#timer = setTimeout(() => {
       taskAsync("fs.watchSnapshot", this.#args).then(
-        entries => this.#diff(new Map(entries as Snapshot)),
+        snapshot => this.#diff(new Map(snapshot as Snapshot)),
         error => {
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#diff(new Map(), true);
@@ -135,16 +170,28 @@ export class FSWatcher extends EventEmitter {
         },
       );
     }, interval);
+    watchTimers.add(this.#timer);
     if (!this.#referenced) this.#timer.unref();
   }
   #diff(current: Map<string, Entry>, removed = false) {
     if (this.#closed) return;
     const unlinked = this.#unlinked;
     this.#unlinked = new Set();
-    for (const name of new Set([...current.keys(), ...this.#previous.keys(), ...unlinked])) {
+    const recursive = this.#args[1];
+    const rootRemoved = recursive && removed;
+    const names = rootRemoved ? [""] : new Set([...current.keys(), ...this.#previous.keys(), ...unlinked]);
+    for (const name of names) {
       const before = this.#previous.get(name), after = current.get(name);
-      const rename = unlinked.has(name) || !before || !after || before.ino !== after.ino;
-      if (!rename && before.size===after.size && before.mtimeMs===after.mtimeMs && before.mode===after.mode) continue;
+      let rename = true;
+      if (before && after && !unlinked.has(name)) {
+        if (recursive && before.directory && after.directory && before.ino === after.ino) continue;
+        if (recursive && before.symlink && after.symlink) {
+          if (unchanged(before, after) && unchanged(before.target, after.target)) continue;
+        } else {
+          if (unchanged(before, after)) continue;
+          rename = before.ino !== after.ino && !(recursive && before.file && after.file);
+        }
+      }
       try {
         if (this.#ignore(name)) continue;
       } catch (error) {
@@ -160,20 +207,24 @@ export class FSWatcher extends EventEmitter {
       if (this.#closed) return;
     }
     this.#previous = current;
+    this.#setResources();
     if (removed) this.close();
     else this.#schedule();
   }
-  ref() { this.#referenced = true; this.#timer?.ref(); return this; }
-  unref() { this.#referenced = false; this.#timer?.unref(); return this; }
+  ref() { this.#referenced = true; this.#setResources(); this.#timer?.ref(); return this; }
+  unref() { this.#referenced = false; watchResources.delete(this); this.#timer?.unref(); return this; }
+
   close() {
     if (this.#closed) return;
     this.#closed = true;
     watchers.delete(this.#note);
+    releaseResources(this);
     this.#unlinked.clear();
     this.#previous.clear();
     this.#options.signal?.removeEventListener("abort", this.#abort);
     if (this.#timer) clearTimeout(this.#timer);
-    queueMicrotask(() => this.emit("close"));
+    if (this.#args[1]) this.emit("close");
+    else queueMicrotask(() => this.emit("close"));
   }
 }
 
