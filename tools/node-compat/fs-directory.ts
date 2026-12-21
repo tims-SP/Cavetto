@@ -42,6 +42,7 @@ export class Dir<T extends DirentLike> {
 
   constructor(path:string,entries:Entry[],options:{bufferSize?:number;recursive?:boolean},
     makeEntry:(path:string,name:string|Uint8Array,type:number)=>T) {
+    if(path===undefined)throw Object.assign(new TypeError('The "handle" argument must be specified'),{code:"ERR_MISSING_ARGS"});
     this.#path=path;
     this.#makeEntry=makeEntry;
     this.#batchSize=options.bufferSize??32;

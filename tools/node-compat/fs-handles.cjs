@@ -28,7 +28,7 @@ function checkRange(b,offset,length){
  if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<0||offset>b.length||length>b.length-offset||length>MAX)throw fail('invalid buffer range','ERR_OUT_OF_RANGE');
 }
 function readArgs(buffer,offset,length,position){
- if(buffer&&typeof buffer==='object'&&!ArrayBuffer.isView(buffer)){const o=buffer;buffer=o.buffer??Buffer.alloc(16384);offset=o.offset;length=o.length;position=o.position}
+ if(buffer&&typeof buffer==='object'&&!ArrayBuffer.isView(buffer)){const o=buffer;buffer=o.buffer===undefined?Buffer.alloc(16384):o.buffer===null?o:o.buffer;offset=o.offset;length=o.length;position=o.position}
  else if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
  if(!ArrayBuffer.isView(buffer))throw fail('The "buffer" argument must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(buffer));
  const bytes=view(buffer);
@@ -48,7 +48,7 @@ function writeArgs(data,offset,length,position){
   if(typeof offset==='string')offset=undefined;
   const bytes=Buffer.from(data,typeof length==='string'?length:'utf8');checkRange(bytes,0,bytes.length);return {buffer:data,bytes,position:pos(offset)}}
  if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
- if(!ArrayBuffer.isView(data))throw fail('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(data));
+ if(!ArrayBuffer.isView(data))throw fail('The "buffer" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(data));
  const bytes=view(data);
  if(offset===undefined||offset===null)offset=0;
  else if(typeof offset!=='number')throw fail('The "offset" argument must be of type number. Received '+require('./argument-errors.ts').received(offset));
@@ -84,7 +84,17 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  async function openA(p,flags='r',m){p=name(p);try{return await taskAsync('fs.fd.open',[p,checkFlags(flags),creationMode(mode(m),0o666)])}catch(e){throw decorate(e,'open',p)}}
  function readS(fd,r){const data=sync('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return data.length}
  async function readA(fd,r){const data=await call('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return {bytesRead:data.length,buffer:r.buffer}}
- function writeS(fd,r){return sync('write',fd,[r.position],r.bytes)}
+ function writeS(fd,r){
+   try{return sync('write',fd,[r.position],r.bytes)}
+   catch(error){
+     if(error.code==='EBADF'){
+       error.errno=-9;
+       error.syscall='write';
+       error.message='EBADF: bad file descriptor, write';
+     }
+     throw error;
+   }
+ }
  async function writeA(fd,r){return {bytesWritten:await call('write',fd,[r.position],r.bytes),buffer:r.buffer}}
  function readvBuf(buffers){
   const error=()=>fail('The "buffers" argument must be an ArrayBufferView[]. Received '+require('./argument-errors.ts').received(buffers));

@@ -119,14 +119,9 @@ function listing(base, entries, options) {
 }
 async function statAsync(op,p,options){
  abort(options?.signal);
- try{
-   const metadata=await a(op,p,options?.bigint===true);
-   abort(options?.signal);
-   return Stats.fromMetadata(metadata,options);
- }catch(e){
-   if(options?.throwIfNoEntry===false&&e.code==='ENOENT')return undefined;
-   throw e;
- }
+ const metadata=await a(op,p,options?.bigint===true);
+ abort(options?.signal);
+ return Stats.fromMetadata(metadata,options);
 }
 function statOptions(run, options) {
  try {return Stats.fromMetadata(run(),options)} catch(e) {
@@ -225,7 +220,7 @@ const fs={
  lutimesSync(p,at,mt){s('lutimes',p,timestamp(at),timestamp(mt))},
  chmodSync(p,mode){s('chmod',p,permissions(mode))},
  constants:Object.freeze(fsConstants),
- Stats:LegacyStats,Dirent,Dir,
+ Stats:LegacyStats,Dirent,Dir,_toUnixTimestamp:timestamp,
  readFileSync(p,o){return output(s('read',p),o)},
  writeFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag||'w',creationMode(o?.mode,0o666)],toBytes(d,o))},
  appendFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag||'a',creationMode(o?.mode,0o666)],toBytes(d,o))},
