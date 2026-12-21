@@ -459,6 +459,23 @@ impl FileTable {
                 f.file.set_len(size).map_err(ioerr)?;
                 empty(Value::Null)
             }
+            "fs.fd.seek" => {
+                let offset = args[1]
+                    .as_str()
+                    .ok_or("EINVAL: seek offset")?
+                    .parse::<i64>()
+                    .map_err(|_| "EINVAL: seek offset")?;
+                let whence = args[2].as_u64().ok_or("EINVAL: seek whence")?;
+                let target = match whence {
+                    0 if offset >= 0 => SeekFrom::Start(offset as u64),
+                    0 => return Err("EINVAL: negative seek offset".into()),
+                    1 => SeekFrom::Current(offset),
+                    2 => SeekFrom::End(offset),
+                    _ => return Err("EINVAL: seek whence".into()),
+                };
+                let actual_position = f.file.seek(target).map_err(ioerr)?;
+                empty(json!(actual_position.to_string()))
+            }
             "fs.fd.sync" => {
                 f.file.sync_all().map_err(ioerr)?;
                 empty(Value::Null)
