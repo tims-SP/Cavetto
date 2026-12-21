@@ -2,8 +2,9 @@
 // Buffer's low-level codecs operate on byte offsets, even for a borrowed
 // method on another ArrayBufferView. Keep their bounds rules separate from
 // the clamping done by public write() and toString().
-import {Buffer} from "buffer";
+import {Buffer, kMaxLength} from "buffer";
 import {received} from "./argument-errors.ts";
+import {installBufferConcat} from "./buffer-concat.ts";
 import {installBufferCompare} from "./buffer-compare.ts";
 
 const codecs = ["ascii","base64","base64url","hex","latin1","ucs2","utf8"] as const;
@@ -223,4 +224,5 @@ export function installBufferCodecs() {
     }
   });
   installBufferCompare(Buffer);
+  installBufferConcat(Buffer, kMaxLength);
 }
