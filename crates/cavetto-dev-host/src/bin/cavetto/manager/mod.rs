@@ -40,6 +40,7 @@ enum Action {
     Approve,
     Details(usize),
     Open(usize),
+    Storage,
     Request(Change),
     Confirm,
     Cancel,
@@ -49,7 +50,7 @@ enum Page {
     Library,
     Unavailable,
     Registry(Box<registry::Browser>),
-    Review(Draft),
+    Review(Box<Draft>),
     Details {
         index: usize,
         pending: Option<Pending>,
@@ -73,7 +74,7 @@ impl Manager {
     fn new(root: PathBuf, package: Option<&Path>, key: Option<&Path>) -> Result<Self> {
         let (library, unavailable) = Entry::list(&root)?;
         let page = match package {
-            Some(path) => Page::Review(Draft::from_paths(path, key)?),
+            Some(path) => Page::Review(Box::new(Draft::from_paths(path, key)?)),
             None => Page::Library,
         };
         Ok(Self {
@@ -112,7 +113,7 @@ impl Manager {
         }
         match (action, &mut self.page) {
             (Action::Library, _) => self.reload()?,
-            (Action::Add, Page::Library) => self.page = Page::Review(Draft::default()),
+            (Action::Add, Page::Library) => self.page = Page::Review(Box::default()),
             (Action::Browse, Page::Library) if FileDialog::can_select_for_installation() => {
                 self.page = Page::Registry(Box::default());
             }
@@ -162,13 +163,19 @@ impl Manager {
                 self.children.insert(app.id.clone(), child);
                 self.notice = "Opening in a separate window…".into();
             }
-            (Action::Request(change), Page::Details { index, pending }) if pending.is_none() => {
+            (Action::Storage | Action::Request(_), Page::Details { index, pending })
+                if pending.is_none() =>
+            {
                 let entry = self
                     .library
                     .get(*index)
                     .context("Refresh the application list.")?;
                 ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
-                *pending = Some(entry.request(&self.root, change)?);
+                *pending = Some(if let Action::Request(change) = action {
+                    entry.request(&self.root, change)?
+                } else {
+                    entry.review_storage(&self.root)?
+                });
             }
             (Action::Cancel, Page::Details { pending, .. }) => *pending = None,
             (Action::Confirm, Page::Details { index, pending }) => {

@@ -551,6 +551,8 @@ impl Tree {
         if let Some(change) = pending {
             self.text(parent, change.label(status), 18, INK);
             let message = match change {
+                Change::BlockStorage => "Storage is allowed. Block this app from reading or writing its private data? Existing data will be kept.".into(),
+                Change::AllowStorage => "Storage is blocked. Allow this app to read and write its private data again?".into(),
                 Change::Availability if status.enabled => "The app will be unavailable until re-enabled. No files will be deleted.".into(),
                 Change::Availability => "The app can be opened again. No permissions will be granted.".into(),
                 Change::Rollback => format!("Restore version {} and keep the app’s private data. The current release will no longer be selected.", status.previous.unwrap_or_default()),
@@ -595,6 +597,9 @@ impl Tree {
                     Action::Request(Change::Rollback),
                     Tone::Normal,
                 );
+            }
+            if entry.can_manage_storage() {
+                self.button(row, "Storage access", Action::Storage, Tone::Normal);
             }
             let row = self.row(parent);
             for level in [UninstallLevel::RetainAppData, UninstallLevel::DeleteAppData] {

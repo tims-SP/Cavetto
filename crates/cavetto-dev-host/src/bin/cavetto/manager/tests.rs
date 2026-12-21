@@ -1,10 +1,27 @@
 //! Regression coverage for trusted screens. Use the public Core lifecycle
 //! rather than mutating the profile to simulate a change from a second CLI.
 use super::*;
-use cavetto_core::{storage::UninstallLevel, Core};
+use cavetto_core::{app, storage::UninstallLevel, Core};
+use serde_json::json;
 use std::fs;
 
-const APP: &str = "org.example.journal";
+pub(super) const APP: &str = "org.example.journal";
+
+pub(super) fn signed(root: &Path, version: u64) -> Result<(app::AppInfo, Vec<u8>)> {
+    let source = format!("throw new Error('must not execute release {version}')");
+    let digest = cavetto_install::sha256(source.as_bytes());
+    let manifest = json!({
+        "artifact_id":APP,"name":"Journal","version":version,"capabilities":["storage.app"],
+        "build_profile":"release","artifact_format":"source_js","framework":"solid",
+        "artifact_digest":digest,"code_revision":format!("rev-{}",&digest[..12]),
+        "sourcemap_file":null,"sourcemap_digest":null,"modules":[]
+    });
+    fs::write(root.join("app.js"), source)?;
+    fs::write(root.join("app.js.manifest.json"), manifest.to_string())?;
+    let path = root.join(format!("v{version}.cavetto"));
+    let info = app::pack(root, &root.join("secret"), &path)?;
+    Ok((info, fs::read(path)?))
+}
 
 fn profile() -> PathBuf {
     let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
@@ -215,5 +232,43 @@ fn a_running_child_must_be_closed_before_removal_and_poll_clears_it() -> Result<
     assert_eq!(fs::read_to_string(&file)?, "keep");
 
     fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn storage_review_requires_a_confirmed_idle_app_and_current_permission() -> Result<()> {
+    let work = profile();
+    let root = work.join("profile");
+    let key = work.join("publisher.pub");
+    cavetto_install::foundation::generate_key(&work.join("secret"), &key)
+        .map_err(anyhow::Error::msg)?;
+    let (_, package) = signed(&work, 1)?;
+    Core::open_apps(&root)?.import_app(&package, &fs::read(key)?)?;
+    let entry = || -> Result<Entry> { Ok(Entry::list(&root)?.0.remove(0)) };
+    assert!(entry()?.review_storage(&root).is_err());
+    let app = {
+        let mut core = Core::open_apps(&root)?;
+        let app = core.begin_trusted_app(APP)?;
+        assert!(app.needs_confirmation);
+        core.confirm_app(&app)?;
+        app
+    };
+    let installed = entry()?;
+    assert!(installed.review_storage(&root).is_err());
+    drop(app);
+
+    let first = installed.review_storage(&root)?;
+    let stale = installed.review_storage(&root)?;
+    assert_eq!(first.change, Change::BlockStorage);
+    installed.apply(&root, first)?;
+    assert!(installed.apply(&root, stale).is_err());
+    let restore = installed.review_storage(&root)?;
+    assert_eq!(restore.change, Change::AllowStorage);
+    installed.apply(&root, restore)?;
+    assert_eq!(
+        installed.review_storage(&root)?.change,
+        Change::BlockStorage
+    );
+    fs::remove_dir_all(work)?;
     Ok(())
 }

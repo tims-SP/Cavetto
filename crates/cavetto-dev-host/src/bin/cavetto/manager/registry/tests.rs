@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const APP: &str = "org.example.journal";
+use super::super::tests::{signed, APP};
 
 struct Fixture {
     root: PathBuf,
@@ -80,7 +80,7 @@ impl Fixture {
         Ok(())
     }
 
-    fn download(&self, browser: &mut Browser, version: u64, body: &[u8]) -> Result<Draft> {
+    fn download(&self, browser: &mut Browser, version: u64, body: &[u8]) -> Result<Box<Draft>> {
         browser.act(Action::Download)?;
         respond(
             self.request(&format!("/v1/apps/{APP}/{version}"))?,
@@ -189,22 +189,6 @@ fn cancelled_and_late_responses_cannot_replace_a_retried_listing() -> Result<()>
     assert_eq!(browser.list().unwrap().len(), 0);
     assert!(!fixture.root.join("profile").exists());
     Ok(())
-}
-
-fn signed(root: &Path, version: u64) -> Result<(app::AppInfo, Vec<u8>)> {
-    let source = format!("throw new Error('must not execute release {version}')");
-    let digest = cavetto_install::sha256(source.as_bytes());
-    let manifest = json!({
-        "artifact_id":APP,"name":"Journal","version":version,"capabilities":["storage.app"],
-        "build_profile":"release","artifact_format":"source_js","framework":"solid",
-        "artifact_digest":digest,"code_revision":format!("rev-{}",&digest[..12]),
-        "sourcemap_file":null,"sourcemap_digest":null,"modules":[]
-    });
-    fs::write(root.join("app.js"), source)?;
-    fs::write(root.join("app.js.manifest.json"), manifest.to_string())?;
-    let path = root.join(format!("v{version}.cavetto"));
-    let info = app::pack(root, &root.join("secret"), &path)?;
-    Ok((info, fs::read(path)?))
 }
 
 #[test]

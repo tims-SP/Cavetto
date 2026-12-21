@@ -1,9 +1,10 @@
 //! Trusted application lifecycle. Bytes stay in the host and are verified
 //! again under the same installation lease that commits the selection.
 use anyhow::{bail, ensure, Context, Result};
-use cavetto_capability_gateway::{FileDialog, InstallationFile};
+use cavetto_capability_gateway::{FileDialog, GrantScope, InstallationFile, PermissionState};
 use cavetto_core::{
     app::{self, AppError, AppInfo},
+    execution::SourceGeneration,
     install::{AppRepair, InstallReview, InstallStatus},
     storage::{CleanupScope, UninstallLevel},
     Core,
@@ -64,6 +65,57 @@ impl Entry {
         Ok(selection)
     }
 
+    pub fn can_manage_storage(&self) -> bool {
+        self.status.enabled
+            && !self.status.needs_confirmation
+            && self
+                .info
+                .as_ref()
+                .is_some_and(|app| app.capabilities.iter().any(|id| id == "storage.app"))
+    }
+
+    pub fn review_storage(&self, root: &Path) -> Result<Pending> {
+        let mut core = Core::open_apps(root)?;
+        let reviewed = self.selection(&core)?;
+        let change = self.storage_access(&mut core, None)?;
+        Ok(Pending { change, reviewed })
+    }
+
+    // Verify the signed selection and acquire its app and gateway leases.
+    // Never run JS or start a first-frame trial from the permission screen.
+    fn storage_access(&self, core: &mut Core, confirm: Option<Change>) -> Result<Change> {
+        ensure!(self.can_manage_storage(), "Storage controls unavailable.");
+        let app = core.begin_trusted_app(&self.status.id)?;
+        let (owner, _execution) =
+            SourceGeneration::prepare_installed(&app).map_err(anyhow::Error::msg)?;
+        let gateway = owner.gateway();
+        let state = gateway
+            .permissions()
+            .list_capabilities()
+            .into_iter()
+            .find(|(descriptor, _, _)| descriptor.id == "storage.app")
+            .map(|(_, _, state)| state);
+        let change = match state {
+            Some(PermissionState::Granted) => Change::BlockStorage,
+            Some(PermissionState::Denied | PermissionState::Revoked) => Change::AllowStorage,
+            _ => bail!("Storage controls unavailable."),
+        };
+        if let Some(expected) = confirm {
+            ensure!(
+                expected == change,
+                "Storage access changed. Review it again."
+            );
+            let generation = owner.subject().generation();
+            if change == Change::BlockStorage {
+                gateway.revoke(generation, "storage.app")
+            } else {
+                gateway.grant(generation, "storage.app", GrantScope::Persistent)
+            }
+            .map_err(anyhow::Error::msg)?;
+        }
+        Ok(change)
+    }
+
     pub fn request(&self, root: &Path, change: Change) -> Result<Pending> {
         let core = Core::open_apps(root)?;
         Ok(Pending {
@@ -83,6 +135,14 @@ impl Entry {
         let id = &self.status.id;
         let change = pending.change;
         match change {
+            Change::BlockStorage | Change::AllowStorage => {
+                self.storage_access(&mut core, Some(change))?;
+                Ok(if change == Change::BlockStorage {
+                    "Storage blocked. Private data was kept."
+                } else {
+                    "Storage access restored."
+                })
+            }
             Change::Availability if self.status.installed => {
                 let next = core.set_app_enabled(id, !self.status.enabled)?;
                 Ok(if next.enabled {
@@ -119,6 +179,8 @@ impl Entry {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Change {
+    BlockStorage,
+    AllowStorage,
     Availability,
     Rollback,
     Remove(UninstallLevel),
@@ -128,6 +190,8 @@ pub(super) enum Change {
 impl Change {
     pub fn label(self, status: &InstallStatus) -> &'static str {
         match self {
+            Self::BlockStorage => "Block storage",
+            Self::AllowStorage => "Allow storage",
             Self::Availability if status.enabled => "Disable",
             Self::Availability => "Enable",
             Self::Rollback => "Restore previous version",

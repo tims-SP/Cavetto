@@ -245,9 +245,9 @@ impl Browser {
                     "The selection changed. Download the release again."
                 );
                 let address = self.address().context("Choose a registry again.")?;
-                Ok(Update::Review(Draft::from_download(
+                Ok(Update::Review(Box::new(Draft::from_download(
                     root, download, key, address,
-                )?))
+                )?)))
             }
         }
     }
@@ -256,7 +256,7 @@ impl Browser {
 pub(super) enum Update {
     Pending,
     Listed,
-    Review(Draft),
+    Review(Box<Draft>),
 }
 
 enum Request {

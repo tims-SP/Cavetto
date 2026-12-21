@@ -269,6 +269,28 @@ class Manager:
             actions.append("Open")
         self.read(stage + "-result", *actions, conditions=(result,), missing=missing)
 
+    def storage_access(self):
+        self.click("Manage")
+        self.read("storage-settings", "Storage access")
+        for attempt in ("cancel", "confirm"):
+            self.click("Storage access")
+            self.read("storage-" + attempt, "Cancel", "Block storage", conditions=("Storage is allowed",))
+            if attempt == "cancel":
+                self.click("Cancel")
+                self.read("storage-cancelled", "Storage access")
+        self.click("Block storage")
+        self.read("storage-blocked", "Open", conditions=("Private data was kept",))
+        with self.launch("blocked", 1) as app:
+            self.screen.read(app, "storage-denied", note=True,
+                             conditions=("Storage unavailable", "DENIED", "Write a note"))
+        self.click("Manage")
+        self.read("storage-blocked-settings", "Storage access")
+        self.click("Storage access")
+        self.read("storage-restore", "Allow storage", conditions=("Storage is blocked",))
+        self.click("Allow storage")
+        self.read("storage-allowed", "Open", conditions=("Storage access restored",))
+        self.open("storage-restored", 1, note=FIRST)
+
     def lifecycle(self):
         self.read("library", "Install or update", conditions=("No installed apps",))
         self.state(0)
@@ -280,10 +302,11 @@ class Manager:
                       missing=("Open",))
             self.click("Manage")
             self.read("first-manage", "Back", conditions=("Close this app",),
-                      missing=("Restore previous version", "Disable", "Uninstall and keep data",
+                      missing=("Restore previous version", "Disable", "Storage access", "Uninstall and keep data",
                                "Uninstall and delete data"))
             self.click("Back")
             focus(app)
+        self.storage_access()
         self.review("update", 2, previous=1)
         with self.launch("updated", 2, previous=1, in_details=True) as app:
             self.observe_note(app, "updated", 2, note=FIRST, edit=SECOND)

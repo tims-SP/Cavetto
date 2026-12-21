@@ -22,6 +22,8 @@ A stable window owns a lease for its own VM. A second window for a different ID 
 
 An app launched by this manager can be inspected, but close that app before changing it. Its controls return after the app exits, other app IDs remain usable, and changes still need confirmation.
 
+For a verified, enabled app that has completed its first launch and declares `storage.app`, open **Manage** and choose **Storage access**. Review the current permission before blocking or restoring reads and writes. Cancelling leaves access unchanged. Blocking keeps the private data. Reopen the sample and check that it reports denied access, then restore access and verify the original note. These controls do not authorize file selection.
+
 If a confirmed archive is lost or damaged, the manager reports an incomplete list while keeping intact applications available. Choose the original signed file and a separately trusted public key. Only a matching release offers **Repair app**. A different version, changed confirmation, redirected file or damaged record must fail closed. The [local recovery command](../../../crates/cavetto-dev-cli/README.md#恢复损坏的已安装包) uses the same verification and replacement path. A repair must preserve disabled status and the highest version even after an explicit rollback.
 
 ## Acceptance
