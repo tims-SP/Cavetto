@@ -32,7 +32,7 @@ fn main() {
         // FFmpeg invokes cl, lib and dumpbin itself, before cc compiles the
         // adapter. Supply the Visual Studio environment to this child only.
         if let Some(tool) = cc::windows_registry::find_tool(&target, "cl.exe") {
-            media.envs(tool.env().iter().map(|(key, value)| (key, value)));
+            media.envs(tool.get_envs());
         }
         media.env("PYTHONUTF8", "1");
     }
