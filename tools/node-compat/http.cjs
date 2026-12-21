@@ -539,7 +539,7 @@ class ClientRequest extends OutgoingMessage {
      if(snapshot){
        const {protocol,host,port}=snapshot;
        const changed=this.host!==host||this.port!==port||this.protocol!==protocol||hosts.length!==1;
-       try{rpc('http.authorize',method,protocol,host,port,target,hosts[0],changed)}
+       try{rpc('http.authorize',method,protocol,host,port,target,hosts[0],changed,socket._id)}
        catch(e){fail(e);reject(e);return}
      }
      this.headersSent=true;

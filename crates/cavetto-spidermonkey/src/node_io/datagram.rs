@@ -196,6 +196,7 @@ impl NodeIo {
                 cancel,
                 handle,
                 read_credit: false,
+                http: None,
             },
         );
         if local_only {

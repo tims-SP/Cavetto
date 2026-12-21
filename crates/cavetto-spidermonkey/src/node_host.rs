@@ -315,7 +315,7 @@ impl NodeHost {
             self.server.take_read(id, n)
         }
     }
-    fn authorize_http(&self, args: &Value) -> Result<Value, String> {
+    fn authorize_http(&mut self, args: &Value) -> Result<Value, String> {
         let Some(gateway) = &self.http_gateway else {
             return Ok(Value::Bool(false));
         };
@@ -349,11 +349,67 @@ impl NodeHost {
         {
             return Err(DENIED.into());
         }
-        let url = format!("{protocol}//{authority}{path}");
+        let origin = format!("{protocol}//{authority}");
+        let url = format!("{origin}{path}");
         gateway
             .authorize_http(&gateway.execution_context().generation_id, method, &url)
             .map_err(|_| DENIED)?;
+        if let Some(socket) = args.get(7) {
+            self.io.bind_http(socket.as_u64().ok_or(DENIED)?, host, &origin)?;
+        }
         Ok(Value::Bool(true))
+    }
+
+    fn h2_origin(&self, origin: &str, server_name: Option<&str>) -> Result<String, String> {
+        const DENIED: &str = "EACCES: HTTP/2 origin denied";
+        let gateway = self.http_gateway.as_ref().ok_or(DENIED)?;
+        let host = gateway.authorize_http_origin(
+            &gateway.execution_context().generation_id, origin,
+        ).map_err(|_| DENIED)?;
+        if server_name.is_some_and(|name| !name.eq_ignore_ascii_case(&host)) {
+            return Err(DENIED.into());
+        }
+        Ok(host)
+    }
+
+    fn authorize_h2_stream(&self, id: u64, request: &Value) -> Result<(), String> {
+        let Some(gateway) = &self.http_gateway else { return Ok(()) };
+        let origin = self.io.http_origin(id)?;
+        // A continuation can only feed an already admitted stream on this
+        // connection. Revocation invalidates its binding and cancels the actor.
+        if request["finish"] == true {
+            return Ok(());
+        }
+        const DENIED: &str = "EACCES: HTTP/2 request denied";
+        let method = request["method"].as_str().ok_or(DENIED)?;
+        let url = request["url"].as_str().ok_or(DENIED)?;
+        let target = url.parse::<hyper::Uri>().map_err(|_| DENIED)?;
+        let bound = origin.parse::<hyper::Uri>().map_err(|_| DENIED)?;
+        let scheme = bound.scheme_str().ok_or(DENIED)?;
+        let bound_authority = bound.authority().ok_or(DENIED)?;
+        let default_port = if scheme == "https" { 443 } else { 80 };
+        let exact_host = |authority: &str| {
+            authority.eq_ignore_ascii_case(bound_authority.as_str())
+                || (bound_authority.port_u16() == Some(default_port)
+                    && authority.eq_ignore_ascii_case(bound_authority.host()))
+        };
+        let mut host_seen = false;
+        for pair in request["headers"].as_array().ok_or(DENIED)? {
+            if pair[0].as_str().is_some_and(|name| name.eq_ignore_ascii_case("host")) {
+                if host_seen || !exact_host(pair[1].as_str().ok_or(DENIED)?) {
+                    return Err(DENIED.into());
+                }
+                host_seen = true;
+            }
+        }
+        if method == "CONNECT" || request["scheme"] != scheme
+            || target.scheme_str() != Some(scheme)
+            || !exact_host(target.authority().ok_or(DENIED)?.as_str())
+        {
+            return Err(DENIED.into());
+        }
+        gateway.authorize_http(&gateway.execution_context().generation_id, method, url)
+            .map_err(|_| DENIED.into())
     }
 
     pub fn op(&mut self, req: Value, packet: Option<super::spidermonkey::worker_data::ClonePacket>) -> Result<Value, String> {
@@ -362,6 +418,13 @@ impl NodeHost {
         let id = a[0].as_u64().unwrap_or(0);
         Ok(match op {
             "http.authorize" => self.authorize_http(a)?,
+            "h2_origin" => {
+                if self.http_gateway.is_some() {
+                    if a[2] != false { return Err("EACCES: unsupported HTTP/2 transport".into()); }
+                    self.h2_origin(a[0].as_str().unwrap_or(""), a[1].as_str())?;
+                }
+                json!(self.http_gateway.is_some())
+            }
             "env" => json!(self.config.env),
             "strip_types" => typescript::strip(a)?,
             "entry_name" => json!(self.entry_name.take()),
@@ -931,11 +994,21 @@ impl NodeHost {
                 if name.is_some() && a[3].as_bool() != Some(true) {
                     return Err("EACCES: certificate verification mandatory".into());
                 }
-                json!(self.io.connect(
+                let http2 = a[4] == true;
+                let binding = if http2 && self.http_gateway.is_some() {
+                    let origin = a[5]["origin"].as_str().ok_or("EACCES: HTTP/2 origin missing")?;
+                    let authority = self.h2_origin(origin, name.as_deref())?;
+                    let uri = origin.parse::<hyper::Uri>().map_err(|_| "EACCES: invalid HTTP/2 origin")?;
+                    if uri.port_u16() != Some(port) || (uri.scheme_str() == Some("https")) != name.is_some() {
+                        return Err("EACCES: HTTP/2 endpoint mismatch".into());
+                    }
+                    Some((authority, origin))
+                } else { None };
+                let socket = self.io.connect(
                     host,
                     port,
                     name,
-                    a[4].as_bool() == Some(true),
+                    http2,
                     a[5].as_str(),
                     a[6].as_str(),
                     a[7].as_bool() == Some(true),
@@ -948,12 +1021,20 @@ impl NodeHost {
                     a[14] == true,
                     a[13].as_str().filter(|s| s.len() == 44).map(str::to_owned),
                     a[15].as_str(),
-                )?)
+                )?;
+                if let Some((authority, origin)) = binding {
+                    if let Err(error) = self.io.bind_http(socket, &authority, origin) {
+                        self.io.command(socket, "close", "");
+                        return Err(error);
+                    }
+                }
+                json!(socket)
             }
             "h2_duplex" => json!(self.io.open_duplex((a[0] == true).then_some(&self.server), a[1] == true)?),
             "h2_control" => json!(self.io.duplex_control(id, a[1].as_str().unwrap_or(""))),
             "h2_push" => self.server.push(id, &a[1])?,
             "h2_request" => {
+                self.authorize_h2_stream(id, &a[1])?;
                 self.io.h2_request(id, &a[1])?;
                 Value::Null
             }

@@ -149,6 +149,7 @@ class ClientSession extends EventEmitter {
     super();
     this.strict=options.strictSingleValueFields!==false;
     if (options.createConnection) {
+      if(rpc("h2_origin", "", null, true)) throw failure("EACCES");
       const socket=options.createConnection(origin,options);
       this.#transport=bindDuplex(socket,false);
       this.#id=this.#transport.id;
@@ -162,10 +163,14 @@ class ClientSession extends EventEmitter {
   async #open(options: Options) {
     const tls = this.origin.protocol === "https:";
     const host = this.origin.hostname.replace(/^\[|\]$/g, "");
+    const origin = this.origin.protocol + "//" + authority(this.origin);
+    const unsupported = !!this.origin.username || !!this.origin.password;
+    const port = Number(this.origin.port || (tls ? 443 : 80));
+    const servername = tls ? options.servername || host : null;
+    const managed = rpc("h2_origin", origin, servername, unsupported);
     const ip = host === "localhost" ? "127.0.0.1" : isIP(host) ? host : (await dns.lookup(host)).address;
     if (this.destroyed) return;
-    this.#id = rpc("connect", ip, Number(this.origin.port || (tls ? 443 : 80)),
-      tls ? options.servername || host : null, tls, true);
+    this.#id = rpc("connect", ip, port, servername, tls, true, managed ? {origin} : undefined);
     sockets.set(this.#id, this);
   }
   hostConnected() {
@@ -192,7 +197,9 @@ class ClientSession extends EventEmitter {
   }
   hostClosed(reason: string) {
     this.#id = undefined;
-    this.destroy(reason && !this.closed ? new Error(reason) : undefined);
+    // close() drains outstanding streams. Revocation must interrupt that drain.
+    if (reason?.startsWith("EACCES:")) this.destroy(failure("EACCES"));
+    else this.destroy(reason && !this.closed ? new Error(reason) : undefined);
   }
   request(input: Input = {}, options: {endStream?: boolean;waitForTrailers?:boolean;signal?:AbortSignal} = {}) {
     if (this.closed || this.destroyed) throw failure("ERR_HTTP2_INVALID_SESSION");
@@ -259,7 +266,7 @@ class ClientSession extends EventEmitter {
       const target=String(headers[":authority"] ?? authority(this.origin));
       if(!target || /[\s\\/?#@]/.test(target)) throw failure("ERR_HTTP2_INVALID_PSEUDOHEADER");
       const url=method==="CONNECT"?target:this.origin.protocol+"//"+target+path;
-      rpc("h2_request",this.#id,{id,url,method,endStream:stream.endStream,order:wireOrder(headers),headers:markPairs(headers,pairs),body,trailers,deferred:stream.deferred});
+      rpc("h2_request",this.#id,{id,url,method,scheme:headers[":scheme"],endStream:stream.endStream,order:wireOrder(headers),headers:markPairs(headers,pairs),body,trailers,deferred:stream.deferred});
       if(onClientStreamStartChannel.hasSubscribers) onClientStreamStartChannel.publish({stream,headers});
       if(body!==undefined) stream[reportBody]();
     } catch (error) {
