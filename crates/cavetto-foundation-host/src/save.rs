@@ -243,7 +243,7 @@ pub(super) fn queue_save(
         .directory(&home)
         .map_err(|_| "Destination unavailable")?;
     let approved = core
-        .authorize_save(caller, provider, &dir, &name)
+        .authorize_selected_save(caller, provider, &dir, &name)
         .map_err(|_| "Save access expired or denied")?;
     if approved != dir {
         return Err("Destination changed");
@@ -455,6 +455,7 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     mod restart;
+    mod selected;
 
     const ARTICLE: &[u8] = b"Article\n\nContents\n";
 
