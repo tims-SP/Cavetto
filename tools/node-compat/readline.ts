@@ -70,7 +70,8 @@ class LineReader extends EventEmitter {
   #prompt: string;
   completer: Completer | undefined;
   #tabCount = 0;
-  #question: {answer: Answer; cancel?: (error: Error) => void; cleanup: () => void} | undefined;
+  #question: {prompt: string; answer: Answer; cancel?: (error: Error) => void; cleanup: () => void} | undefined;
+  #nonterminalCursor: number | undefined;
   declare closed?: boolean;
   declare paused?: boolean;
   #iterator: AsyncIterableIterator<string> | undefined;
@@ -80,8 +81,11 @@ class LineReader extends EventEmitter {
   tabSize: number;
   get line() { return this.#editor.line; }
   set line(value: string) { this.#editor.reset(value); }
-  get cursor(): number | undefined { return this.terminal ? this.#editor.cursor : undefined; }
-  set cursor(value: number) { this.#editor.cursor = value; }
+  get cursor(): number | undefined { return this.terminal ? this.#editor.cursor : this.#nonterminalCursor; }
+  set cursor(value: number) {
+    if (this.terminal) this.#editor.cursor = value;
+    else this.#nonterminalCursor = value;
+  }
   get history() { return this.#history.history; }
   set history(value: string[]) { this.#history.history = value; }
   get historyIndex() { return this.#history.historyIndex; }
@@ -194,6 +198,7 @@ class LineReader extends EventEmitter {
     if (request) {
       this.#question = undefined;
       request.cleanup();
+      this.#prompt = request.prompt;
       request.answer(line);
     } else this.emit("line", line);
   }
@@ -226,12 +231,19 @@ class LineReader extends EventEmitter {
           this.line = "";
           this.emit("SIGINT");
         } else {
-          const char = String.fromCodePoint(text.codePointAt(i)!);
+          // A single write in the middle of a line triggers one redraw.
+          let end = i + 1;
+          if (!keypress) {
+            while (end < text.length && !isBreak(text[end])) end++;
+          } else if (text.codePointAt(i)! > 0xffff) {
+            end++;
+          }
+          const inserted = text.slice(i, end);
           const append = this.cursor === this.line.length;
-          this.#editor.insert(char);
-          if (append) this.output?.write(char);
+          this.#editor.insert(inserted);
+          if (append) this.output?.write(inserted);
           else this.#refreshLine();
-          i += char.length - 1;
+          i = end - 1;
         }
         start = i + 1;
         continue;
@@ -249,9 +261,15 @@ class LineReader extends EventEmitter {
     if (!this.closed && start < text.length) this.line += text.slice(start);
   };
   #refreshLine() {
-    this.output?.write("\x1b[1G\x1b[0J" + this.#prompt + this.line);
-    const pos = this.getCursorPos();
-    this.output?.write("\x1b[" + (pos.cols + 1) + "G");
+    const output = this.output;
+    if (!output) return;
+    output.write("\x1b[1G");
+    output.write("\x1b[0J");
+    output.write(this.#prompt + this.line);
+    const cursor = this.getCursorPos();
+    const atEnd = this.line.length === 0 || this.cursor === this.line.length;
+    if (atEnd && cursor.cols === 0) output.write(" ");
+    output.write("\x1b[" + (cursor.cols + 1) + "G");
   }
   get columns() {
     const output = this.output as {columns?: number} | undefined;
@@ -374,14 +392,33 @@ class LineReader extends EventEmitter {
     }
     this.#signal?.removeEventListener("abort", this.#onClose);
     this.#question?.cleanup();
-    this.#question?.cancel?.(new Error("readline closed"));
     this.#question = undefined;
     this.emit("close");
   }
   [Symbol.dispose]() { this.close(); }
   setPrompt(prompt: string) { this.#prompt = prompt; }
   getPrompt() { return this.#prompt; }
-  prompt() { this.resume(); this.output?.write(this.#prompt); }
+  clearLine() {
+    if (this.output && this.terminal && this.cursor !== this.line.length) {
+      const before = this.getCursorPos();
+      this.cursor = this.line.length;
+      const end = this.getCursorPos();
+      if (before.rows !== end.rows) this.#refreshLine();
+      else moveCursor(this.output, end.cols - before.cols, 0);
+    }
+    this.output?.write("\r\n");
+    this.line = "";
+    this.cursor = 0;
+  }
+  prompt(preserveCursor = false) {
+    if (this.paused) this.resume();
+    if (!this.terminal || this.#dumb) {
+      this.output?.write(this.#prompt);
+      return;
+    }
+    if (!preserveCursor) this.#editor.cursor = 0;
+    this.#refreshLine();
+  }
   write(data: string | Buffer | null, key?: EditKey) {
     this.resume();
     if (this.terminal) {
@@ -411,26 +448,41 @@ class LineReader extends EventEmitter {
     return this.#iterator ??= onLine(this);
   }
   protected ask(prompt: string, options: QuestionOptions, answer: Answer, cancel?: (error: Error) => void) {
-    if (this.closed || this.#question) {
-      throw Object.assign(new Error("Question unavailable"), {code: "ERR_USE_AFTER_CLOSE"});
+    if (this.closed) {
+      throw Object.assign(new Error("readline was closed"), {code: "ERR_USE_AFTER_CLOSE"});
     }
     const {signal} = options;
+    if (signal != null && (typeof signal !== "object" || !("aborted" in signal))) {
+      throw Object.assign(new TypeError('The "signal" argument must be an instance of AbortSignal. Received ' + received(signal)), {
+        code: "ERR_INVALID_ARG_TYPE",
+      });
+    }
     if (signal?.aborted) { cancel?.(abortError(signal)); return; }
+    if (this.#question) {
+      this.prompt();
+      return;
+    }
+    const saved = this.#prompt;
     const abort = () => {
+      if (!this.#question) return;
+      const request = this.#question;
       this.#question = undefined;
-      if (signal) cancel?.(abortError(signal));
+      request.cleanup();
+      this.#prompt = saved;
+      this.clearLine();
+      if (signal) request.cancel?.(abortError(signal));
     };
     signal?.addEventListener("abort", abort, {once: true});
-    this.#question = {answer, ...(cancel && {cancel}), cleanup: () => signal?.removeEventListener("abort", abort)};
-    this.output?.write(prompt);
-    this.resume();
+    this.#question = {prompt: saved, answer, ...(cancel && {cancel}), cleanup: () => signal?.removeEventListener("abort", abort)};
+    this.#prompt = prompt;
+    this.prompt();
   }
 }
 
 const CallbackInterface = class Interface extends LineReader {
   question(prompt: string, options: QuestionOptions | Answer, callback?: Answer) {
     const answer = typeof options === "function" ? options : callback;
-    if (!answer) throw new TypeError("Expected question callback");
+    if (typeof answer !== "function") return;
     this.ask(prompt, typeof options === "function" ? {} : options, answer);
   }
 };
