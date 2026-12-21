@@ -260,7 +260,7 @@ if (!selection.length) {
     seen.add(test);
   }
 }
-const harness: Plugin = {
+const makeHarness = (exposeInternals:boolean): Plugin => ({
   name: "extra-upstream-helpers",
   setup(b) {
     // These files gate their public API assertions on the reference
@@ -320,9 +320,13 @@ const harness: Plugin = {
     });
     // The socket test inspects the live session timer via this internal key.
     b.onResolve({filter:/^internal\/timers$/},()=>({path:join(here,"timer-key.ts")}));
+    if (exposeInternals) {
+      b.onResolve({filter:/^internal\/errors$/},()=>({path:join(here,"official-bindings.cjs")}));
+    }
     b.onResolve({filter:/^internal\/test\/binding$/},args=>{
       if (/test-timers-(ordering|immediate-queue)\.js$/.test(args.importer))
         return {path:"timers",namespace:"extra-timers-binding"};
+      if (exposeInternals) return {path:join(here,"official-bindings.cjs")};
     });
     b.onLoad({filter:/.*/,namespace:"extra-timers-binding"},()=>({contents:'exports.internalBinding=name=>{if(name!=="timers")throw Error("Unsupported internalBinding: "+name);return {getLibuvNow:()=>Number(process.hrtime.bigint()/1000000n)};};',loader:"js"}));
     b.onResolve({filter:/^\.\.\/common\/countdown$/},()=>({path:join(checkout,"test/common/countdown.js")}));
@@ -339,7 +343,7 @@ const harness: Plugin = {
         : 'module.exports=require("./official-common.cjs").common',
     }));
   }
-};
+});
 const dir = mkdtempSync(join(tmpdir(),"cavetto-official-extra-"));
 let failures = 0;
 try {
@@ -351,6 +355,7 @@ try {
     const source = join(folder,name);
     const text = readFileSync(source,"utf8");
     const flags = text.match(/^\/\/ Flags: (.+)/m)?.[1]?.trim().split(/\s+/) ?? [];
+    const harness = makeHarness(flags.includes("--expose-internals"));
     // The embedded application has no Node CLI. Translate diagnostic
     // startup flags to their public setters before running the test body.
     const reports = new Map([

@@ -3,6 +3,7 @@ import {received} from "./argument-errors.ts";
 import {inspect} from "node:util";
 import {invalidArgType, outOfRange} from "./buffer-read.ts";
 
+const byteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")!.get!;
 const MAX = Number.MAX_SAFE_INTEGER;
 
 function index(key: string, value: unknown, maximum: number) {
@@ -37,9 +38,13 @@ export function installBufferFill(Buffer: typeof import("node:buffer").Buffer) {
     const from = offset === undefined ? 0 : index("offset", offset, MAX);
     const to = end === undefined ? length : index("end", end, length);
     if (to <= from) return this;
-    const view = new Uint8Array(this.buffer, this.byteOffset, this.byteLength);
+    // Public length can be shadowed. Validate before writing and keep all
+    // operations on the real typed array, including for pooled subviews.
+    if (to > byteLength.call(this)) {
+      throw Object.assign(new RangeError("Attempt to access memory outside buffer bounds"), {code: "ERR_BUFFER_OUT_OF_BOUNDS"});
+    }
     if (!ArrayBuffer.isView(value) && (typeof value !== "string" || !value)) {
-      view.fill(value as number, from, to);
+      Uint8Array.prototype.fill.call(this, value as number, from, to);
       return this;
     }
     const pattern = typeof value === "string" ? Buffer.from(value, (encoding || "utf8") as BufferEncoding)
@@ -52,11 +57,11 @@ export function installBufferFill(Buffer: typeof import("node:buffer").Buffer) {
     const n = pattern.length, size = to - from;
     // TypedArray#set snapshots an overlapping seed before repeating it.
     const seed = n <= size ? pattern : pattern.subarray(0, size);
-    Uint8Array.prototype.set.call(view, seed, from);
+    Uint8Array.prototype.set.call(this, seed, from);
     let written = Math.min(n, size);
     while (written < size) {
       const chunk = Math.min(written, size - written);
-      Uint8Array.prototype.copyWithin.call(view, from + written, from, from + chunk);
+      Uint8Array.prototype.copyWithin.call(this, from + written, from, from + chunk);
       written += chunk;
     }
     return this;

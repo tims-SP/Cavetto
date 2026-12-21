@@ -109,6 +109,22 @@ function run(){
     const b=Buffer.from([0,1,2,3,4,5,6,7]);
     trace.push(b.fill(b.subarray(start,stop),offset).toString("hex"));
   }
+  const shadowArgs = [
+    [''],[42],['ab'],['ab',1,4],['a',6,6],[1,0,5],[1,4,5],[1,5,6],['a',6,3]
+  ];
+  for(const shadowView of [false,true]) for(const args of shadowArgs){
+    const b=Buffer.from('test');
+    const backing=new Uint8Array(b.buffer,b.byteOffset,b.byteLength);
+    Object.defineProperty(b,'length',{value:8});
+    const other=new ArrayBuffer(8);
+    if(shadowView) Object.defineProperties(b,{
+      byteOffset:{value:0},byteLength:{value:8},buffer:{value:other}
+    });
+    let result;
+    try{result=b.fill(...args)===b}
+    catch(e){result=[e.name,e.code,e.message]}
+    trace.push([result,Array.from(backing),Array.from(new Uint8Array(other))]);
+  }
   return trace;
 }
 const payload=run();
