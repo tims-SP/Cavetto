@@ -35,7 +35,18 @@ const childEvents=new Map();
 const iterations=new Set();
 const {dispatchUncaught} = require("./exception-capture.ts");
 const deferredTimers=new Set();
+// A suspended batch keeps its original poll boundary and timer cutoff.
+// Only a yielded callback asks the host for another microtask checkpoint.
+let batch;
 function pump(standalone){
+ const current=batch || dispatchBatch(standalone);
+ batch=undefined;
+ const step=current.next();
+ if(step.done)return step.value;
+ batch=current;
+ return true;
+}
+function* dispatchBatch(standalone){
  for(const sample of iterations)sample();
  const events=rpc('poll');
  let timerPhase=false;
@@ -61,8 +72,8 @@ function pump(standalone){
  if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
  if(kind==='timer'){
    // Freeze the cutoff once per poll. Nested timers belong to the next turn.
-   if(!timerPhase){timerPhase=true;flushDue();}
-   fire(id);continue;
+   if(!timerPhase){timerPhase=true;yield* flushDue();}
+   yield* fire(id);continue;
  }
  if(kind==='sigint'){process.emit('SIGINT','SIGINT',2);continue}
  if(kind==='tcp_accept'){const server=servers.get(value.server);if(server)server._accept(id,value);else rpc('command',id,'close');continue}

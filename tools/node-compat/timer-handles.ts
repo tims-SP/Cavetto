@@ -31,7 +31,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
   // Keep the user-visible numeric id stable on refresh. A stale event already
   // copied out of the native queue must never fire a replacement schedule.
   const handles = new Map<number, Handle>();
-  const schedules = new Map<number, (early?: boolean) => void>();
+  const schedules = new Map<number, (early?: boolean) => Generator<void>>();
   const deadlines = new TimerDeadlines();
   const firing = new Set<Handle>();
   class Handle {
@@ -60,6 +60,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
     }
 
     #start() {
+      const handle = this;
       const due = this.#immediate ? 0 : rpc("now") + this.#delay;
       const admitted = this.#immediate
         ? rpc("immediate", this.#schedule)
@@ -75,13 +76,13 @@ export function createTimers(rpc: Control, allocate: () => number) {
       handles.set(this.#id, this);
       const id = this.#schedule;
       if (this.#immediate) {
-        schedules.set(id, () => this.#fire());
+        schedules.set(id, function* () { yield* handle.#fire(); });
         return;
       }
       deadlines.add(id, due);
       let first = true;
       let skipNext = false;
-      schedules.set(id, (early = false) => {
+      schedules.set(id, function* (early = false) {
         if (skipNext) { skipNext = false; return; }
         if (first) {
           // Tokio can deliver a later deadline first. A callback may clear or
@@ -90,7 +91,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
             while (schedules.has(id)) {
               const prior = deadlines.first();
               if (prior === undefined || prior === id) break;
-              schedules.get(prior)!(true);
+              yield* schedules.get(prior)!(true);
             }
           }
           if (!schedules.has(id)) return;
@@ -99,10 +100,10 @@ export function createTimers(rpc: Control, allocate: () => number) {
         }
         if (early) {
           // The next native interval notification belongs to this first tick.
-          if (this.#repeat) skipNext = true;
+          if (handle.#repeat) skipNext = true;
           else rpc("clear", id);
         }
-        this.#fire();
+        yield* handle.#fire();
       });
     }
 
@@ -113,7 +114,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
       this.#resource = undefined;
     }
 
-    #fire() {
+    *#fire() {
       const resource = this.#resource;
       if (!resource) return;
       if (!this.#repeat) {
@@ -133,8 +134,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
           this.#start();
         }
       }
-      // A tick may cancel a later timer already returned in this host batch.
-      (globalThis as typeof globalThis & {__cavettoNodeTicks: () => boolean}).__cavettoNodeTicks();
+      yield;
     }
 
     #reference(value: boolean) {
@@ -213,14 +213,18 @@ export function createTimers(rpc: Control, allocate: () => number) {
     }
     return active;
   }
-  function flushDue() {
+  function* flushDue() {
     if (deadlines.first() === undefined) return;
     const now = rpc("now");
     for (;;) {
       const id = deadlines.firstDue(now);
       if (id === undefined) break;
-      schedules.get(id)!(true);
+      yield* schedules.get(id)!(true);
     }
   }
-  return {timer, clear, activeTimers, fire: (id: number) => schedules.get(id)?.(), flushDue};
+  function* fire(id: number) {
+    const schedule = schedules.get(id);
+    if (schedule) yield* schedule();
+  }
+  return {timer, clear, activeTimers, fire, flushDue};
 }

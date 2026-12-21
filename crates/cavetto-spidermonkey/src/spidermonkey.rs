@@ -942,8 +942,19 @@ pub(super) fn run(
             #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
             Input::DebugSync => Ok(String::new()),
             Input::Call { name, argument } => {
-                call(cx, global, name, &argument, result.handle_mut())
-                    .and_then(|_| value_string(cx, result.handle()))
+                call(cx, global, name, &argument, result.handle_mut()).and_then(|_| {
+                    // Resume a suspended Node timer batch only after the previous
+                    // callback returned and released all native borrows.
+                    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+                    while name == c"__cavettoNodePump"
+                        && result.get().is_boolean()
+                        && result.get().to_boolean()
+                    {
+                        drain_jobs(cx, global, state)?;
+                        call(cx, global, name, &argument, result.handle_mut())?;
+                    }
+                    value_string(cx, result.handle())
+                })
             }
         };
     }
