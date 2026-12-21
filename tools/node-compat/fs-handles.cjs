@@ -501,9 +501,26 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    if(!o.fs)name(p);
    return new Promise((resolve,reject)=>process.nextTick(()=>{
      if(owner.open!==readOpen&&owner.open!==writeOpen){
-       owner.once('open',fd=>{owner.fd=fd;resolve()});
-       owner.once('error',reject);
-       try{owner.open()}catch(e){reject(e)}
+       // A legacy open override signals completion via emit(). Defer
+       // publication of a failed open to destroy() so error listeners see
+       // destroyed=true and a single error followed by close.
+       const emit=owner.emit;
+       const own=Object.hasOwn(owner,'emit');
+       function restore(){if(own)owner.emit=emit;else delete owner.emit}
+       owner.emit=function(event,...args){
+         if(event==='error'){
+           restore();
+           reject(args[0]);
+           return true;
+         }
+         if(event==='open'){
+           restore();
+           owner.fd=args[0];
+           resolve();
+         }
+         return emit.call(this,event,...args);
+       };
+       try{owner.open()}catch(e){restore();reject(e)}
        return;
      }
      invoke(owner.io,'open',owner.path,owner.flags,owner.mode).then(fd=>{
