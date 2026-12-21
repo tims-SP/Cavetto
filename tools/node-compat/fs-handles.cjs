@@ -4,6 +4,7 @@ const {Buffer}=require('buffer');
 const {Readable,Writable}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode}=require('./fs-metadata.ts');
+const {assertEncoding}=require('./fs-directory.ts');
 const MAX=8*1024*1024;
 const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
 const mode=(v,def=0o666)=>{if(v===undefined||v===null)return def;if(typeof v!=='number'&&typeof v!=='string')throw fail('invalid file mode');if(typeof v==='string'&&/^[0-7]+$/.test(v))v=parseInt(v,8);if(!Number.isInteger(v)||v<0||v>0o777)throw fail('invalid file mode','ERR_INVALID_ARG_VALUE');return v};
@@ -76,7 +77,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    truncate(length=0){return this.#run('ftruncate',async fd=>{await call('truncate',fd,[length])})}
    sync(){return this.#run('fsync',async fd=>{await call('sync',fd)})}
    datasync(){return this.#run('fdatasync',async fd=>{await call('datasync',fd)})}
-   readFile(o){return this.#run('readFile',async fd=>{abort(o?.signal);const b=await call('readFile',fd);abort(o?.signal);return output(b,o)})}
+   readFile(o){return this.#run('readFile',async fd=>{assertEncoding(o);abort(o?.signal);const b=await call('readFile',fd);abort(o?.signal);return output(b,o)})}
    writeFile(d,o){return this.#run('writeFile',async fd=>{const b=await gather(d,o);abort(o?.signal);await call('writeFile',fd,[],b);abort(o?.signal)})}
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
    [Symbol.asyncDispose]() {return this.close()}
@@ -143,13 +144,13 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  const readFileSync=fs.readFileSync,writeFileSync=fs.writeFileSync,appendFileSync=fs.appendFileSync;
  const readFile=promises.readFile,writeFile=promises.writeFile,appendFile=promises.appendFile;
  const dataBytes=(d,o)=>typeof d==='string'?Buffer.from(d,typeof o==='string'?o:o?.encoding||'utf8'):view(d);
- fs.readFileSync=(p,o)=>typeof p==='number'?output(sync('readFile',p),o):readFileSync(p,o);
+ fs.readFileSync=(p,o)=>{assertEncoding(o);return typeof p==='number'?output(sync('readFile',p),o):readFileSync(p,o)};
  fs.writeFileSync=(p,d,o)=>typeof p==='number'?(sync('writeFile',p,[],dataBytes(d,o)),undefined):writeFileSync(p,d,o);
  fs.appendFileSync=(p,d,o)=>typeof p==='number'?fs.writeFileSync(p,d,o):appendFileSync(p,d,o);
- promises.readFile=(p,o)=>p instanceof FileHandle?p.readFile(o):readFile(p,o);
+ promises.readFile=async(p,o)=>{if(p instanceof FileHandle)return p.readFile(o);assertEncoding(o);return readFile(p,o)};
  promises.writeFile=(p,d,o)=>p instanceof FileHandle?p.writeFile(d,o):writeFile(p,d,o);
  promises.appendFile=(p,d,o)=>p instanceof FileHandle?p.appendFile(d,o):appendFile(p,d,o);
- fs.readFile=(p,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrap(()=>typeof p==='number'?call('readFile',p).then(v=>output(v,o)):promises.readFile(p,o),cb)};
+ fs.readFile=(p,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrap(()=>{assertEncoding(o);return typeof p==='number'?call('readFile',p).then(v=>output(v,o)):readFile(p,o)},cb)};
  fs.writeFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.writeFile(p,d,o),cb)};
  fs.appendFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.appendFile(p,d,o),cb)};
  // Stream adapters use the public callback hooks when replaced by the app.

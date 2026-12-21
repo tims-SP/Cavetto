@@ -1,11 +1,20 @@
 // Spec: docs/specs/node-compat.md. The host supplies a bounded directory snapshot.
 import {posix} from "node:path";
+import {Buffer} from "node:buffer";
+import {inspect} from "node:util";
 import {invalidType} from "./module-errors.ts";
 type Callback<T> = (error: unknown, value?: T) => void;
 function closed() {
   return Object.assign(Error("Directory handle was closed"), {code:"ERR_DIR_CLOSED"});
 }
+export function assertEncoding(options:unknown) {
+  const enc = typeof options === "string" ? options : (options as {encoding?:string}|null|undefined)?.encoding;
+  if (enc && enc !== "buffer" && !Buffer.isEncoding(enc)) {
+    throw Object.assign(new TypeError("The argument 'encoding' is invalid encoding. Received " + inspect(enc)), {code:"ERR_INVALID_ARG_VALUE"});
+  }
+}
 export function dirOptions(options:{bufferSize?:number;encoding?:string}|string = {}) {
+  assertEncoding(options);
   if (typeof options === "string") return {encoding:options,withFileTypes:true};
   const {bufferSize = 32} = options;
   if (typeof bufferSize !== "number") throw invalidType("options.bufferSize","number",bufferSize);
