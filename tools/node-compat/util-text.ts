@@ -28,11 +28,13 @@ export function toUSVString(value: unknown) {
 }
 
 // OSC strings end with BEL or ST. CSI accepts both numeric parameter separators.
-const controls = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|[\x1b\x9b][[\]()#;?]*[\d:;]*[\x20-\x2f]*[\x40-\x7e]/g;
+// Keep the final byte set narrow: ESC followed by ordinary text is also user input.
+const controls = /(?:\x1b\]|\x9d)(?:[^\x07\x1b\x9c]|\x1b(?!\\))*(?:\x07|\x1b\\|\x9c)|[\x1b\x9b][[\]()#?]*(?:\d{0,5}[:;])*\d{0,4}(?:\d[<=>A-PR-TZcf-nq-uy~]|[0-9<=>A-PR-TZcf-nq-uy~])/g;
 export function stripVTControlCharacters(value: string) {
-  if (typeof value !== "string") invalidType("text", value);
+  if (typeof value !== "string") invalidType("str", value);
   return value.replace(controls, "");
 }
+Object.defineProperty(stripVTControlCharacters, "name", {value: "stripVTControlCharacters"});
 
 type StyleOptions = {validateStream?: boolean; stream?: unknown};
 type Code = [number|string, number, boolean?];
