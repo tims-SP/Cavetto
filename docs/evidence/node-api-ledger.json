@@ -1052,7 +1052,8 @@
         "crates/cavetto-spidermonkey/tests/node_fs.rs",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/official-cohorts.json",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/custom-promisifiers-interop.mts"
       ],
       "tested_surfaces": [
         "open/close/read/write/readv/writev/fstat/truncate/sync",
@@ -1072,7 +1073,8 @@
         "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
         "Utf8Stream 同步和异步写入、UTF-8 部分写、定时刷新、重试、fsync、重开和关闭",
         "目录句柄并发读取、关闭与异步迭代，目录只读描述符、延迟生成的文件时间、取消 stat、流的范围校验、文件句柄、回调替换、向量写入、自动关闭与刷盘",
-        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。"
+        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。",
+        "promisify(fs.exists) 对已存在和不存在路径返回布尔值"
       ],
       "note": ""
     },
@@ -1266,7 +1268,9 @@
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/http2-interop.mts",
-        "crates/cavetto-spidermonkey/src/node_hpack/tests.rs"
+        "crates/cavetto-spidermonkey/src/node_hpack/tests.rs",
+        "tools/node-compat/http2-duplex-interop.mts",
+        "tools/node-compat/custom-promisifiers-interop.mts"
       ],
       "tested_surfaces": [
         "Linux 对照 HTTP/2 流诊断事件、服务端推送、混合编码写入及请求创建前后取消。客户端按当前宿主的提交批次报告正文，尚未覆盖所有写入调度方式。",
@@ -1277,7 +1281,8 @@
         "performServerHandshake、createConnection、手动 connection 事件、重复绑定、写入背压和双方关闭。对照 HTTP/2 前言和两次 POST 的流编号及正文长度",
         "respondWithFile、respondWithFD、FileHandle、范围读取、statCheck、取消、错误、推送和描述符释放。自定义双工流会话连续发送文件和处理 ENOENT，独立入口等待就绪事件且不强制对端结束未完成的响应",
         "双向敏感首部、重复字段与原始顺序、默认伪头、单值校验、1xx、sentHeaders、endAfterHeaders 和双向尾字段",
-        "空字段名、非法与已删除字段、响应状态码校验、priority 弃用警告，以及在并发流处理期间销毁服务端会话"
+        "空字段名、非法与已删除字段、响应状态码校验、priority 弃用警告，以及在并发流处理期间销毁服务端会话",
+        "promisify(connect) 的自定义双工会话请求、原始连接入口和协议错误拒绝"
       ],
       "note": ""
     },
@@ -2151,7 +2156,10 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/stream-state-interop.mts",
         "tools/node-compat/stream-web-bytes-interop.mts",
-        "tools/node-compat/stream-duplex-pair-interop.mts"
+        "tools/node-compat/stream-duplex-pair-interop.mts",
+        "tools/node-compat/stream-views-interop.mts",
+        "tools/node-compat/stream-eof-interop.mts",
+        "tools/node-compat/stream-helpers-interop.mts"
       ],
       "tested_surfaces": [
         "readable-stream 基础 Transform 管道",
@@ -2160,7 +2168,8 @@
         "Readable.toWeb/fromWeb、Writable.toWeb",
         "duplexPair 双向收发、结束、空写入和 cork",
         "Readable.toWeb 和 Duplex.toWeb 共享字节流适配。对照 BYOB 分段读取、结束、取消、错误和旧别名 type。",
-        "Duplex.from 读写端错误传播、异步接收方提前返回、暂存写回调释放和异步销毁顺序。"
+        "Duplex.from 读写端错误传播、异步接收方提前返回、暂存写回调释放和异步销毁顺序。",
+        "视图的字节范围、对象模式、可写流回调参数、结束后设置编码、延迟订阅读取及组合流双工方向"
       ],
       "note": ""
     },
@@ -2205,9 +2214,12 @@
         "tools/node-compat/builtin-registry.json"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/stream-helpers-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "finished 的清理与无效参数、pipeline 和 finished 与 util.promisify 的函数身份"
+      ],
       "note": ""
     },
     "stream/web": {
@@ -2682,7 +2694,9 @@
         "tools/node-compat/util-vt-interop.mts",
         "tools/node-compat/web.cjs",
         "tools/node-compat/util-keys-interop.mts",
-        "tools/node-compat/diff-input-interop.mts"
+        "tools/node-compat/diff-input-interop.mts",
+        "tools/node-compat/stream-helpers-interop.mts",
+        "tools/node-compat/custom-promisifiers-interop.mts"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
@@ -2702,7 +2716,8 @@
         "inherits、callbackify 回调时序、deprecate 去重及 styleText 颜色、嵌套与错误",
         "stripVTControlCharacters 的参数错误、转义序列、颜色、超链接和不完整输入",
         "替换 Object.keys 后的 inspect、format 和 formatWithOptions，含嵌套记录与自定义显示",
-        "diff 字符串、数组、重复项、空输入、非字符串校验及 Myers 长度上限"
+        "diff 字符串、数组、重复项、空输入、非字符串校验及 Myers 长度上限",
+        "共享的 promisify.custom 符号与内置方法的自定义 Promise 函数名称"
       ],
       "note": ""
     },
