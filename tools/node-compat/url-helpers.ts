@@ -3,7 +3,8 @@
 import {Buffer} from "node:buffer";
 import {posix, win32} from "node:path";
 import {received} from "./argument-errors.ts";
-const {toUnicode}: typeof import("node:punycode") = require("punycode/");
+import {domainToUnicode} from "./url-domain.ts";
+export {domainToASCII, domainToUnicode} from "./url-domain.ts";
 
 type PathOptions = {windows?: boolean};
 
@@ -38,19 +39,6 @@ function encodeFileUrlPath(text: string): string {
     }
   }
   return out;
-}
-
-export function domainToASCII(domain: string): string {
-  if (!domain || /[/?#@]/.test(domain)) return "";
-  try { return new URL("http://" + domain + "/").hostname; }
-  catch (error) {
-    if (error instanceof TypeError) return "";
-    throw error;
-  }
-}
-
-export function domainToUnicode(domain: string): string {
-  return toUnicode(domainToASCII(domain));
 }
 
 export function pathToFileURL(input: string, options?: PathOptions | null): URL {
