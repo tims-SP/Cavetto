@@ -65,7 +65,8 @@ path.win32.matchesGlob=matchesGlob(true);
 path.matchesGlob=path.posix.matchesGlob;
 
 const {TextEncoderStream, TextDecoderStream} = require("./text-encoding.ts");
-const web = {...require("web-streams-polyfill"), TextEncoderStream, TextDecoderStream};
+// Use the same constructors as Blob.stream() and the Node stream adapters.
+const web = {...require("./web-streams.ts").streams, TextEncoderStream, TextDecoderStream};
 const binary = require("./binary.ts");
 Object.assign(globalThis, web, {Blob: binary.Blob, File: binary.File});
 Object.assign(buffer, binary, {atob: globalThis.atob, btoa: globalThis.btoa});
