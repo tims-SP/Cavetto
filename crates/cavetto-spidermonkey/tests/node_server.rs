@@ -1143,6 +1143,148 @@ fn loopback_alias_keeps_sni_and_checks_the_host_identity() -> Result<(), String>
     Ok(())
 }
 
+#[test]
+fn managed_http2_scoped_requests_and_revocation() {
+    const LISTENER: &str = r#"
+        const api = require("node:http2");
+        const server = process.env.TLS ? api.createSecureServer() : api.createServer();
+        server.on("stream", (stream, headers) => {
+            stream.on("error", ()=>{});
+            if (headers[":path"] === "/ok/hold") {
+                cavettoEmit(JSON.stringify([["text",2,"holding"]]));
+                return;
+            }
+            if (headers[":path"] !== "/ok" || headers[":method"] !== "GET") {
+                stream.respond({ ":status": 400 });
+                stream.end();
+                return;
+            }
+            stream.respond({ ":status": 200, "x-echo": headers[":path"] });
+            stream.end("ok");
+        });
+        server.listen(0, "127.0.0.1", () => {
+            const state = JSON.stringify({status:"LISTENING",port:server.address().port});
+            cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","",state],["insert",1,2,null]]));
+        });
+    "#;
+    const CLIENT: &str = r#"
+        const api = __cavettoNodeModules.http2;
+        const origin = process.env.ORIGIN;
+        const attempts = [
+            {name:"ok",input:{":method":"GET",":path":"/ok"}},
+            {name:"path",input:{":method":"GET",":path":"/other"}},
+            {name:"post",input:{":method":"POST",":path":"/ok"}},
+            {name:"authority",input:{":method":"GET",":path":"/ok",":authority":"evil.example"}},
+            {name:"scheme",input:{":method":"GET",":path":"/ok",":scheme":origin.startsWith("https:")?"http":"https"}},
+            {name:"host",input:{":method":"GET",":path":"/ok",host:"evil.example"}},
+        ];
+        cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","","pending"],["insert",1,2,null]]));
+        const state = value => cavettoEmit(JSON.stringify([["text",2,value]]));
+        const session = api.connect(origin);
+        session.on("error", error => {
+            if(error.code!=="EACCES") state("session-error:"+error);
+        });
+        async function run(){
+            const results=[];
+            for (const {name,input} of attempts) {
+                const code=await new Promise(resolve=>{
+                    const req=session.request(input);
+                    req.on("error", error=>resolve(error.code || error.message));
+                    req.on("response", headers=>resolve(headers[":status"]));
+                    req.resume();
+                    if(!req.writableEnded)req.end();
+                });
+                results.push([name,code]);
+            }
+            const pending=session.request({":path":"/ok/hold"});
+            pending.on("error",error=>state(JSON.stringify([results,error.code])));
+            pending.on("response",()=>state("unexpected response"));
+            if(origin.startsWith("https:")) session.close();
+        }
+        run().catch(error=>state("request-error:"+error));
+    "#;
+    let root = tempfile::tempdir().unwrap();
+    let mut core = Runtime::new(root.path().into(), Duration::from_secs(10)).unwrap();
+    for tls in [false, true] {
+        let mut listener = config(true);
+        if tls {
+            listener.env.insert("TLS".into(), "1".into());
+            listener.server_identity = Some((
+                include_str!("fixtures/node-tls/server.pem").into(),
+                include_str!("fixtures/node-tls/server-key.pem").into(),
+            ));
+        }
+        let server = core
+            .activate_node_compat(bundle("managed-h2-server", LISTENER), listener)
+            .unwrap();
+        let bound = port(&mut core, server).unwrap();
+        let scheme = if tls { "https" } else { "http" };
+        let origin = format!("{scheme}://127.0.0.1:{bound}");
+        let ca_pem = include_str!("fixtures/node-tls/ca.pem").to_string();
+        let endpoint = ([127, 0, 0, 1], bound).into();
+        let client_bundle = Bundle::from_trusted_manifest(
+            &serde_json::json!({
+                "artifact_id":"managed-h2-client",
+                "node_compat":true,
+                "artifact_digest":format!("{:x}", Sha256::digest(CLIENT.as_bytes())),
+            })
+            .to_string(),
+            CLIENT.into(),
+        )
+        .unwrap();
+        core.configure_node_apps_with_http(
+            move |_| {
+                let mut client = config(false);
+                client.endpoint = Some(endpoint);
+                client.ca_pem = ca_pem.clone();
+                client.env.insert("ORIGIN".into(), origin.clone());
+                let scope = cavetto_capability_gateway::network::HttpScope::new(
+                    "GET",
+                    &format!("{origin}/ok"),
+                )
+                .unwrap();
+                Some((client, vec![scope]))
+            },
+            |_| {},
+        );
+        let target = core.activate(client_bundle, &["network.http"]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut revoked = false;
+        while core.scene(target).unwrap().text_content(1) == "pending" {
+            let state = core.scene(server).unwrap().text_content(1);
+            assert!(
+                Instant::now() < deadline,
+                "HTTP/2 TLS={tls} stalled, listener={state}"
+            );
+            if !revoked && state == "holding" {
+                core.revoke_node_capability(target, "network.http").unwrap();
+                revoked = true;
+            }
+            for next in [target, server] {
+                core.node_wait(next, Duration::from_millis(10)).unwrap();
+            }
+        }
+        let text = core.scene(target).unwrap().text_content(1);
+        assert!(revoked, "{text}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            serde_json::json!([
+                [
+                    ["ok", 200],
+                    ["path", "EACCES"],
+                    ["post", "EACCES"],
+                    ["authority", "EACCES"],
+                    ["scheme", "EACCES"],
+                    ["host", "EACCES"]
+                ],
+                "EACCES"
+            ])
+        );
+        core.close(target).unwrap();
+        core.close(server).unwrap();
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn self_signed_tls_trust_and_paired_loopback() -> Result<(), Box<dyn std::error::Error>> {
