@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -18,6 +19,7 @@ import tempfile
 import tomllib
 from urllib.parse import unquote
 
+import build_media
 import verify_mozjs_prebuilt as mozjs
 from verify_package import inspect_elf
 
@@ -109,6 +111,30 @@ def verify_inputs(verified_bundle):
     return assets
 
 
+def build_paths():
+    home = Path.home()
+    roots = {"home": home, "source": ROOT,
+             "target": ROOT / os.environ.get("CARGO_TARGET_DIR", "target"),
+             "cargo": ROOT / (os.environ.get("CARGO_HOME") or home / ".cargo"),
+             "rustup": ROOT / (os.environ.get("RUSTUP_HOME") or home / ".rustup"),
+             "media": build_media.cache_dir()}
+    # Cargo can emit either the configured path or its symlink destination.
+    return {p: label for label, root in roots.items() for p in (root, root.resolve()) if p.parent != p}
+
+
+def remap_build_paths(env, directory):
+    # Let Cargo resolve rustflags (including target-specific settings) first.
+    # rustc uses the last matching prefix, so map nested caches last.
+    paths = sorted(build_paths().items(), key=lambda pair: len(pair[0].parts))
+    flags = [f"--remap-path-prefix={path}=cavetto/{label}" for path, label in paths]
+    prior = env.get("RUSTC_WRAPPER", env.get("CARGO_BUILD_RUSTC_WRAPPER"))
+    command = shlex.quote(prior) + " " if prior else ""
+    wrapper = Path(directory) / "rustc-wrapper"
+    wrapper.write_text('#!/bin/sh\nexec ' + command + '"$@" ' + shlex.join(flags) + '\n')
+    wrapper.chmod(0o700)
+    env["RUSTC_WRAPPER"] = str(wrapper)
+
+
 def verify_embedded(binary, assets):
     """Check the actual packaged bytes, including each manifest and the offline feed."""
     with binary.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as image:
@@ -117,6 +143,11 @@ def verify_embedded(binary, assets):
         for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit"):
             if image.find(marker) >= 0:
                 raise ValueError("SpiderMonkey debugger present in the desktop payload")
+        # The pinned SpiderMonkey archive can have the same CI home directory.
+        # Check this build's source, toolchain and cache roots, not the entire account.
+        for path, label in build_paths().items():
+            if label != "home" and image.find(os.fsencode(path) + b"/") >= 0:
+                raise ValueError(f"Private {label} build path in the desktop payload")
         for path in assets:
             data = path.read_bytes()
             if not data or path.is_symlink() or image.find(data) < 0:
@@ -309,7 +340,9 @@ def cargo_release(output, target_dir):
 def build(arch, verified_bundle):
     env = os.environ.copy()
     # Both Cargo and the asset build run from ROOT, even when invoked from a subdirectory.
-    target = (ROOT / env.get("CARGO_TARGET_DIR", "target")).resolve()
+    # RUSTC_WRAPPER does not invalidate cached dependencies. Keep the mapped
+    # desktop separate from regular Cargo builds, including the development CLI.
+    target = (ROOT / env.get("CARGO_TARGET_DIR", "target") / "desktop-v1").resolve()
     env["CARGO_TARGET_DIR"] = str(target)
     pin = "linux-" + arch
     manifest = mozjs.load_manifest()
@@ -332,11 +365,14 @@ def build(arch, verified_bundle):
         env["MOZJS_FROM_SOURCE"] = "1"
     subprocess.run(["node", "tools/build.mjs", "--all"], cwd=ROOT, check=True, env=env)
     verify_inputs(verified_bundle)
-    result = subprocess.run(
-        ["cargo", "build", "--locked", "--release", "--message-format=json-render-diagnostics",
-         "-p", "cavetto-dev-host", "--no-default-features", "--features", "bundled-desktop",
-         "--bin", "cavetto"], cwd=ROOT, check=True, env=env, stdout=subprocess.PIPE, encoding="utf-8",
-    )
+    target.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target) as directory:
+        remap_build_paths(env, directory)
+        result = subprocess.run(
+            ["cargo", "build", "--locked", "--release", "--message-format=json-render-diagnostics",
+             "-p", "cavetto-dev-host", "--no-default-features", "--features", "bundled-desktop",
+             "--bin", "cavetto"], cwd=ROOT, check=True, env=env, stdout=subprocess.PIPE, encoding="utf-8",
+        )
     return cargo_release(result.stdout, target)
 
 

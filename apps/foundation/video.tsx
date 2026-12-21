@@ -14,6 +14,7 @@ interface VideoItem {
 interface VideoState {
   playlist: VideoItem[];
   available?: string[];
+  recentImport?: string;
   current?: string | null;
   position: number;
   playing: boolean;
@@ -33,7 +34,7 @@ interface VideoState {
 }
 
 start<VideoState>({ playlist: [], available: [], current: null, position: 0, playing: false }, (state, request) => {
-  const files = createImportCursor(() => state().available, () => state().playlist);
+  const files = createImportCursor(() => state().available, () => state().playlist, () => state().recentImport);
   const playlist = createCursor(() => state().playlist, video => video.id, () => state().current);
   const candidate = playlist.item;
   const current = () => state().playlist.find(video => video.id === state().current);
@@ -75,9 +76,6 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
         <Heading>Video player</Heading>
         <label id="video-count" color={theme().muted} fontSize={14}>{"Playlist · " + playlist.count()}</label>
       </row>
-      <MediaImport id="video" candidates={files} available={!!state().available?.length} onImport={importVideo} />
-      <MediaFeedback id="video" status={state().status} receipt={state().receipt} />
-      <panel height={1} width="full" background={theme().line} />
       <row id="video-desk" gap={18} minWidth={0} align="start" flexWrap={true}>
         <Show when={current()}>
           <column width={392} flexGrow={4} flexShrink={1} minWidth={236} gap={10}>
@@ -110,62 +108,34 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 <media_surface id="video-output" surfaceId="video-output" width="full"
                   aspectRatio={16 / 9} minHeight={144} maxHeight={360} flexShrink={0} background="#08080A" />
               </Show>
-              <label id="video-current" fontWeight="semibold" fontSize={20} color={theme().ink}>
-                {"Current · " + current()?.name}
-              </label>
+              <Show when={canPlay() && state().surface && state().caption}>
+                <label id="video-caption-text" color={theme().ink}>{state().caption}</label>
+              </Show>
               <label id="video-position" color={theme().ink} fontWeight="medium" fontSize={18}>
                 {state().position.toFixed(1) + "s · " + playbackStatus()}
+              </label>
+              <label id="video-current" fontWeight="semibold" fontSize={20} color={theme().ink}>
+                {"Current · " + current()?.name}
               </label>
               <Show when={canPlay() && !state().surface}>
                 <label id="video-device" color={theme().muted} fontSize={14}>
                   Leaving this page saves the position and stops playback.
                 </label>
               </Show>
-              <Show when={canPlay() && state().surface}>
-                <Show when={state().caption}>
-                  <label id="video-caption-text" color={theme().ink}>{state().caption}</label>
-                </Show>
-                <Show when={state().audio_missing}>
-                  <label id="video-audio-unavailable" color={theme().muted}>No audio output available. Reconnect your audio device and reopen this video.</label>
-                </Show>
+              <Show when={canPlay() && state().surface && state().audio_missing}>
+                <label id="video-audio-unavailable" color={theme().muted}>No audio output available. Reconnect your audio device and reopen this video.</label>
               </Show>
             </column>
-            <Show when={canPlay() && state().subtitle_capable === true}>
-              <column gap={9} minWidth={0}>
-                <Heading level={3}>Subtitles</Heading>
-                <label id="video-subtitle-state" color={theme().muted} fontSize={14}>
-                  {state().subtitle_invalid ? "Saved subtitles cannot be displayed. Replace or clear this track."
-                    : state().subtitle_loaded ? "Subtitles loaded" : captions.item()
-                    ? "Load a subtitle file for the current video." : "Add a local SRT or VTT file to Home for subtitles."}
-                </label>
-                <Show when={captions.item()}>
-                  <label id="video-caption-file" color={theme().ink}>{"From Home · " + captions.item()}</label>
-                </Show>
-                <Show when={captions.item() || state().subtitle_loaded}>
-                  <row flexWrap={true} gap={8}>
-                    <Show when={captions.count() > 1}>
-                      <Action id="video-caption-prev" compact onClick={() => captions.move(-1)}>Previous subtitle</Action>
-                      <Action id="video-caption-next" compact onClick={() => captions.move(1)}>Next subtitle</Action>
-                    </Show>
-                    <Show when={captions.item()}>
-                      <Action id="video-subtitle" onClick={loadCaptions}>
-                        {state().subtitle_loaded ? "Replace subtitles" : "Load subtitles"}
-                      </Action>
-                    </Show>
-                    <Show when={state().subtitle_loaded}>
-                      <Action id="video-clear-subtitle" onClick={() => request("video_subtitle_clear")}>Clear subtitles</Action>
-                    </Show>
-                  </row>
-                </Show>
-              </column>
-            </Show>
           </column>
         </Show>
-        <Show when={candidate()} fallback={
-          <label id="video-empty" color={theme().muted}>No videos in the playlist.</label>
-        }>
-          <column width={270} flexGrow={1} flexShrink={1} minWidth={214} radius={12}
-            padding={14} gap={12} background={theme().group}>
+        <column width={270} flexGrow={1} flexShrink={1} minWidth={214} radius={12}
+          padding={14} gap={12} background={theme().group}>
+          <MediaImport id="video" candidates={files} available={!!state().available?.length} onImport={importVideo} />
+          <MediaFeedback id="video" status={state().status} receipt={state().receipt} />
+          <panel height={1} width="full" background={theme().line} />
+          <Show when={candidate()} fallback={
+            <label id="video-empty" color={theme().muted}>No videos in the playlist.</label>
+          }>
             <Heading level={3}>Playlist</Heading>
             <Show when={playlist.count() > 1}>
               <WorkList id="video" items={state().playlist} selected={candidate()}
@@ -181,8 +151,43 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
             </Show>
             <RemoveItem id="video" removal={removal} label="Remove from playlist"
               warning={"Remove " + candidate()?.name + " from the playlist? The file in Home stays."} />
-          </column>
-        </Show>
+          </Show>
+          <Show when={current() && canPlay() && state().subtitle_capable === true}>
+            <column gap={9} minWidth={0}>
+              <panel height={1} width="full" background={theme().line} />
+              <Heading id="video-subtitle-target" level={3}>{"Subtitles for " + current()?.name}</Heading>
+              <label id="video-subtitle-state" color={theme().muted} fontSize={14}>
+                {state().subtitle_invalid ? "Saved subtitles cannot be displayed. Replace or clear this track."
+                  : state().subtitle_loaded ? "Subtitles loaded" : captions.item()
+                  ? "Load a subtitle file for the current video." : "Add a local SRT or VTT file to Home for subtitles."}
+              </label>
+              <Show when={captions.item()}>
+                <label id="video-caption-file" color={theme().ink}>{"File to load · " + captions.item()}</label>
+              </Show>
+              <Show when={captions.count() > 1}>
+                <WorkList id="caption" items={state().subtitle_files ?? []} selected={captions.item()}
+                  title={(file: string) => file} fullTitles={true} placeholder="Search subtitles"
+                  onPick={(file: string) => captions.pin(file)} />
+              </Show>
+              <Show when={captions.item() || state().subtitle_loaded}>
+                <row flexWrap={true} gap={8}>
+                  <Show when={captions.count() > 1}>
+                    <Action id="video-caption-prev" compact onClick={() => captions.move(-1)}>Previous subtitle</Action>
+                    <Action id="video-caption-next" compact onClick={() => captions.move(1)}>Next subtitle</Action>
+                  </Show>
+                  <Show when={captions.item()}>
+                    <Action id="video-subtitle" onClick={loadCaptions}>
+                      {state().subtitle_loaded ? "Replace subtitles" : "Load subtitles"}
+                    </Action>
+                  </Show>
+                  <Show when={state().subtitle_loaded}>
+                    <Action id="video-clear-subtitle" onClick={() => request("video_subtitle_clear")}>Clear subtitles</Action>
+                  </Show>
+                </row>
+              </Show>
+            </column>
+          </Show>
+        </column>
       </row>
     </column>
   );

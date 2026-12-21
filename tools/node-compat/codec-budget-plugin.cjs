@@ -9,6 +9,19 @@ function replaceExactly(source,old,next){
 module.exports={
  name:'pinned-codec-budgets',
  setup(build){
+  // pako 1.0.11's stored (level 0) path reports NEED_MORE after a complete
+  // block, preventing deflate() from writing the requested sync/full marker.
+  build.onLoad({filter:/pako[\\/]lib[\\/]zlib[\\/]deflate\.js$/},args=>{
+   const source=fs.readFileSync(args.path,'utf8');
+   if(crypto.createHash('sha256').update(source).digest('hex')!=='4b9b71ae7f42e506fe1fb134f1c21b944ef2b7ef79667ba1fe59eb963c353d22')
+    throw Error('pako source digest mismatch, review stored-block flush');
+   const start=source.indexOf('function deflate_stored(');
+   const end=source.indexOf('\n}',start);
+   const block=source.slice(start,end);
+   if(start<0||!block.endsWith('  return BS_NEED_MORE;'))throw Error('pako stored-block anchor changed');
+   const contents=source.slice(0,start)+block.replace(/return BS_NEED_MORE;$/, 'return BS_BLOCK_DONE;')+source.slice(end);
+   return {contents,loader:'js',resolveDir:path.dirname(args.path)};
+  });
   build.onLoad({filter:/browserify-zlib[\\/]lib[\\/]index\.js$/},args=>{
    let s=fs.readFileSync(args.path,'utf8');
    const hash=crypto.createHash('sha256').update(s).digest('hex');
@@ -55,7 +68,17 @@ module.exports={
   _close(this);
   cb(err);
 };
-Zlib.prototype.reset = function () {`);
+Zlib.prototype.reset = function () {
+  if (this._handle && this._handle.mode === binding.GZIP && this._cavettoProduced > 0) {
+    this._incompleteGzipFrame = true;
+  }`);
+   s=replaceExactly(s,'  var ws = this._writableState;\n  var ending =',`  if (this._incompleteGzipFrame) {
+    var err = new Error('Cannot resume an incomplete gzip frame after reset');
+    err.code = 'ERR_ZLIB_INCOMPLETE_FRAME';
+    return cb(err);
+  }
+  var ws = this._writableState;
+  var ending =`);
    s=replaceExactly(s,'    if (have > 0) {\n      var out =',`    if (have > 0) {
       // Check before allocating, pushing, or appending the produced chunk.
       if (have > self._cavettoOutputLimit - self._cavettoProduced) {

@@ -234,3 +234,119 @@ fn revoking_private_indices_hides_content_and_preserves_home_navigation() -> Res
     app.close(&mut runtime);
     Ok(())
 }
+
+#[test]
+fn storage_regrant_refreshes_the_current_board_and_reader_without_navigation() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), dir.path().join("library"))?;
+    let article = collect(&mut app, &mut runtime)?;
+    let board = app.apps[&BOARD].subject.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.set_storage_waker(move || { let _ = tx.send(()); });
+    for role in [BOARD, READER] {
+        if role == READER {
+            send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+        }
+        revoke(&app, BOARD)?;
+        rx.recv_timeout(Duration::from_secs(1)).expect("revoke wakes owner");
+        assert!(app.poll(&mut runtime)?);
+        assert!(!app.needs_poll(), "denied storage must not spin");
+        if role == READER {
+            assert!(app.projections.board_denied);
+        } else {
+            assert_eq!(app.provider_payload(BOARD)?.unwrap()["storageDenied"], true);
+        }
+        app.core.gateway(&board)?.grant(
+            board.generation(),
+            "storage.app",
+            serde_json::from_value(json!({"kind":"session"})).unwrap(),
+        )?;
+        rx.recv_timeout(Duration::from_secs(1)).expect("regrant wakes idle owner");
+        assert!(app.needs_poll(), "fresh grant on the visible surface");
+        assert!(app.poll(&mut runtime)?);
+        assert_eq!(app.active, role);
+        assert!(!app.needs_poll());
+        assert!(!app.poll(&mut runtime)?);
+        assert!(!app.projections.board_denied);
+        if role == BOARD {
+            assert_eq!(app.provider_payload(BOARD)?.unwrap()["items"][0]["id"], article);
+        }
+        assert!(app.picker.is_none() && !app.saving());
+        assert!(app.core.tasks().history(&board)?.is_empty());
+    }
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires node tools/build.mjs --foundation"]
+fn release_board_storage_recovers_on_the_mounted_scene() -> Result<(), String> {
+    fn input(app: &Workspace, id: &str) -> HostEvent {
+        let mut event = gesture(app, id, Value::Null);
+        event.public_id = Some(id.into());
+        event.value = None;
+        event
+    }
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sources = Sources::load(
+        &root.join("dist"),
+        "release",
+        &root.join("apps/foundation/welcome.xml"),
+    )?;
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, sources, dir.path().join("library"))?;
+    for id in ["nav-reader", "collect"] {
+        let event = input(&app, id);
+        app.dispatch(&mut runtime, &[event])?;
+    }
+    let board = app.apps[&BOARD].subject.clone();
+    let title = |app: &Workspace, id| {
+        app.scene()
+            .find_by_public_id(id)
+            .map(|node| app.scene().text_content(node))
+    };
+    let article = title(&app, "board-title").expect("collected article");
+    let stale = input(&app, "save-as");
+    for role in [BOARD, READER] {
+        if role == READER {
+            let event = input(&app, "nav-reader");
+            app.dispatch(&mut runtime, &[event])?;
+        }
+        revoke(&app, BOARD)?;
+        assert!(app.poll(&mut runtime)?);
+        assert!(title(&app, "board-title").is_none());
+        assert!(title(&app, "save-as").is_none());
+        let notice = if role == BOARD {
+            "board-unavailable"
+        } else {
+            "collect-blocked"
+        };
+        assert!(title(&app, notice).unwrap().contains("storage access"));
+        app.core.gateway(&board)?.grant(
+            board.generation(),
+            "storage.app",
+            serde_json::from_value(json!({"kind":"session"})).unwrap(),
+        )?;
+        assert!(app.poll(&mut runtime)?);
+        assert_eq!(app.active, role);
+        assert!(title(&app, notice).is_none());
+        if role == BOARD {
+            assert_eq!(title(&app, "board-title").as_ref(), Some(&article));
+            assert!(title(&app, "save-as").is_some());
+            assert!(app
+                .dispatch(&mut runtime, std::slice::from_ref(&stale))
+                .is_err());
+        } else {
+            assert_eq!(title(&app, "article-title").as_ref(), Some(&article));
+            let event = input(&app, "collect");
+            app.dispatch(&mut runtime, &[event])?;
+            assert_eq!(app.active, BOARD);
+        }
+        assert!(app.picker.is_none() && app.core.tasks().history(&board)?.is_empty());
+    }
+    app.close(&mut runtime);
+    Ok(())
+}

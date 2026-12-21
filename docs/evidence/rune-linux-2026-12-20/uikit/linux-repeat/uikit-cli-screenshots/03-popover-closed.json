@@ -1,0 +1,27 @@
+{
+  "artifacts": [],
+  "data": {
+    "artifact": {
+      "artifact_id": "art-eb4f4769f71fa997",
+      "byte_size": 41937,
+      "generation_id": "gen-1",
+      "kind": "frame_png",
+      "mime_type": "image/png",
+      "operation_id": "cli-617a8cb4-e490-4788-80cf-dcbdc1609042",
+      "relative_key": "objects/eb/eb4f4769f71fa9975ce06a8dd8325cbdcc47f2cb895bcfdc5361679233052eb8",
+      "session_id": "sess-5e212a19-027a-4fcf-90dc-97a99fc18ffe",
+      "sha256": "eb4f4769f71fa9975ce06a8dd8325cbdcc47f2cb895bcfdc5361679233052eb8"
+    },
+    "captureSource": "window_frame",
+    "height": 800,
+    "savedPath": "uikit-cli-screenshots/03-popover-closed.png",
+    "width": 1280
+  },
+  "diagnostics": [],
+  "ok": true,
+  "operationId": "cli-617a8cb4-e490-4788-80cf-dcbdc1609042",
+  "schemaVersion": "0.2",
+  "sessionId": "sess-5e212a19-027a-4fcf-90dc-97a99fc18ffe",
+  "status": "completed",
+  "summary": "captured 41937 bytes frame artifact art-eb4f4769f71fa997"
+}

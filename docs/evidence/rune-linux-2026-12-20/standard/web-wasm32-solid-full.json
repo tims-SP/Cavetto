@@ -1,0 +1,181 @@
+{
+  "schema": "cavetto-standard-suite/v2",
+  "mode": "full",
+  "platform": "web",
+  "arch": "wasm32",
+  "backend": "rune",
+  "execution_mode": "web-wasi-worker",
+  "framework": "solid",
+  "db5_backend": "native_sqlite_wal",
+  "lease_epoch": 2,
+  "post_reload_generation": "gen-3",
+  "frame_capture_ok": true,
+  "effects_frame": null,
+  "os_smoke": {
+    "coop_coep": true,
+    "engine": "spidermonkey-worker",
+    "browser": "chromium",
+    "png_size": [
+      1280,
+      800
+    ],
+    "max_stddev": 63.67,
+    "canvas": {
+      "region": [
+        8,
+        128,
+        1272,
+        792
+      ],
+      "max_stddev": 23.3,
+      "rgb_sha256": "7f823768884c678125ae2d6618245226df7372e1d2bde29d7289066281252397"
+    },
+    "browser_db5_backend": "web_opfs_worker",
+    "xdotool_clicks": 3,
+    "fetch_gateway_verified": true,
+    "db5_reload_persisted": true,
+    "renderer": "cpu",
+    "webgpu_api_present": true,
+    "gpu_fallback": {
+      "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+      "stage": "init"
+    },
+    "first_frame_ms": 29194.535,
+    "frames_painted": 3,
+    "browser_tree_rss_kib": 772044,
+    "ua_memory_bytes": null,
+    "ua_memory_unavailable": "pending_timeout",
+    "js_heap_bytes": 13190428
+  },
+  "first_frame_ms": 29194.535,
+  "process_rss_kib": null,
+  "sdk_action_rtt_us": {
+    "samples": 14,
+    "min_us": 566310,
+    "p50_us": 832686,
+    "p90_us": 1321478,
+    "p95_us": 1321478,
+    "p99_us": 1544250,
+    "max_us": 1544250,
+    "mean_us": 920874.3,
+    "stddev_us": 286484.5
+  },
+  "host_benchmark": {
+    "mode": "sdk_host_input_fallback",
+    "framework": "solid",
+    "steps": 10,
+    "confirmed_frames": [
+      {
+        "event_sequence": 8,
+        "store_sequence": 98,
+        "scene_revision": 2,
+        "frame_id": "web-frame-35",
+        "rtt_us": 861368
+      },
+      {
+        "event_sequence": 9,
+        "store_sequence": 108,
+        "scene_revision": 3,
+        "frame_id": "web-frame-37",
+        "rtt_us": 741377
+      },
+      {
+        "event_sequence": 10,
+        "store_sequence": 118,
+        "scene_revision": 4,
+        "frame_id": "web-frame-39",
+        "rtt_us": 755698
+      },
+      {
+        "event_sequence": 11,
+        "store_sequence": 128,
+        "scene_revision": 5,
+        "frame_id": "web-frame-41",
+        "rtt_us": 1018301
+      },
+      {
+        "event_sequence": 12,
+        "store_sequence": 138,
+        "scene_revision": 6,
+        "frame_id": "web-frame-43",
+        "rtt_us": 730159
+      },
+      {
+        "event_sequence": 13,
+        "store_sequence": 148,
+        "scene_revision": 7,
+        "frame_id": "web-frame-45",
+        "rtt_us": 681379
+      },
+      {
+        "event_sequence": 14,
+        "store_sequence": 158,
+        "scene_revision": 8,
+        "frame_id": "web-frame-47",
+        "rtt_us": 566310
+      },
+      {
+        "event_sequence": 15,
+        "store_sequence": 168,
+        "scene_revision": 9,
+        "frame_id": "web-frame-49",
+        "rtt_us": 832686
+      },
+      {
+        "event_sequence": 16,
+        "store_sequence": 178,
+        "scene_revision": 10,
+        "frame_id": "web-frame-51",
+        "rtt_us": 783368
+      },
+      {
+        "event_sequence": 17,
+        "store_sequence": 188,
+        "scene_revision": 11,
+        "frame_id": "web-frame-53",
+        "rtt_us": 616915
+      }
+    ],
+    "dropped_or_overwritten": 0,
+    "t4_gpu_present_latency_ms": null
+  },
+  "scenario_replay": {
+    "replays": 5,
+    "total_ms": 29580.02,
+    "events_recorded": 100,
+    "latency_us": {
+      "samples": 5,
+      "min_us": 1260495,
+      "p50_us": 1641326,
+      "p90_us": 1793187,
+      "p95_us": 1793187,
+      "p99_us": 1793187,
+      "max_us": 1793187,
+      "mean_us": 1531063,
+      "stddev_us": 210237.7
+    }
+  },
+  "t4_gpu_present_latency_ms": null,
+  "browser": "chromium",
+  "wasm_rune_web": true,
+  "coop_coep": true,
+  "spidermonkey_worker": true,
+  "browser_tree_rss_kib": 772044,
+  "ua_memory_bytes": null,
+  "spidermonkey_debug_info": {
+    "target": {
+      "backend": "rune",
+      "build_profile": "web-wasi-debug",
+      "engine": "spidermonkey",
+      "engine_version": "JavaScript-C153.9.0",
+      "execution_mode": "web-wasi-worker",
+      "framework": "solid",
+      "generation_id": "gen-2",
+      "scope_debug_supported": false,
+      "source_breakpoints_supported": false
+    },
+    "scopeDebugSupported": false
+  },
+  "fetch_gateway_verified": true,
+  "db5_reload_persisted": true
+}

@@ -6,6 +6,7 @@
 mod picker;
 
 use cavetto_core::execution::{Execution, SourceGeneration};
+use cavetto_runtime::protocol::ProjectCapabilities;
 use cavetto_runtime::{sourcemap::ParsedSourceMap, update::ArtifactManifest, CavettoRuntime};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -27,6 +28,8 @@ struct Grant {
     source_map: Option<ParsedSourceMap>,
     reload: bool,
     picker: picker::Picker,
+    // Diagnostic only. Never used to admit a selection.
+    browser_picker_reported: bool,
 }
 
 #[derive(Default)]
@@ -42,8 +45,12 @@ impl Generations {
         })
     }
 
-    fn activate(&mut self, ticket: &str) -> Result<bool, String> {
+    fn activate(&mut self, ticket: &str, picker_protocol: Option<u64>) -> Result<bool, String> {
         let reload = self.pending(ticket).ok_or("retired SDK ticket")?.reload;
+        if let Some(grant) = &mut self.pending {
+            grant.browser_picker_reported =
+                picker_protocol == Some(1) && grant.generation.declares("file.picker");
+        }
         self.active = self.pending.take();
         Ok(reload)
     }
@@ -72,6 +79,7 @@ pub(super) struct Project {
     base: PathBuf,
     pub(super) id: String,
     generations: Mutex<Generations>,
+    pub(super) watch: cavetto_dev_host::project::watch::Watch,
 }
 
 impl Project {
@@ -99,6 +107,7 @@ impl Project {
             base,
             id: build.info.id,
             generations: Mutex::new(Generations::default()),
+            watch: Default::default(),
         })
     }
 
@@ -154,6 +163,7 @@ impl Project {
             source_map: build.source_map,
             reload,
             picker: picker::Picker::default(),
+            browser_picker_reported: false,
         };
         let mut reply =
             json!({"projectTicket":grant.ticket, "manifest":build.manifest, "source":build.source});
@@ -177,6 +187,36 @@ impl Project {
 
     pub(super) fn take_source_map(&self) -> Option<ParsedSourceMap> {
         self.generations.lock().active.as_mut()?.source_map.take()
+    }
+
+    /// Sample both reports from one activation, including manifest-only reloads.
+    pub(super) fn telemetry(&self) -> (Option<Value>, Option<Value>) {
+        let generations = self.generations.lock();
+        let active = generations.active.as_ref();
+        let watch = self
+            .watch
+            .snapshot(active.map(|grant| grant.artifact.code_revision.as_str()));
+        let picker = active
+            .filter(|grant| grant.browser_picker_reported)
+            .map(|grant| {
+                json!({
+                    "app_id": grant.artifact.artifact_id,
+                    "code_revision": grant.artifact.code_revision,
+                    "protocol": 1,
+                    "activation": "user_gesture",
+                })
+            });
+        (watch, picker)
+    }
+
+    pub(super) fn active_project_capabilities(&self) -> Option<ProjectCapabilities> {
+        let generations = self.generations.lock();
+        let active = generations.active.as_ref()?;
+        Some(ProjectCapabilities {
+            app_id: active.artifact.artifact_id.clone(),
+            code_revision: active.artifact.code_revision.clone(),
+            declared: active.generation.declarations().to_vec(),
+        })
     }
 
     pub(super) fn active_artifact(&self) -> Option<ArtifactManifest> {
@@ -205,7 +245,7 @@ impl Project {
             {
                 return Ok(json!({"ok":true}));
             }
-            let reload = generations.activate(ticket)?;
+            let reload = generations.activate(ticket, request["pickerProtocol"].as_u64())?;
             // A fresh browser attaches after bind. On a hot reload, Runtime
             // instead takes the map atomically when advancing the generation.
             if !reload {
@@ -291,6 +331,7 @@ mod tests {
         build(&dir, "org.example.notes", &["storage.app"]);
         let project = Project::open_at(&dir, dir.join("state")).unwrap();
         let first = project.stage(None, false).unwrap();
+        assert!(project.active_project_capabilities().is_none());
         let ticket = first["projectTicket"].as_str().unwrap();
         let prior;
         {
@@ -298,14 +339,14 @@ mod tests {
             assert!(generations.storage(ticket, "get").is_some());
             assert!(generations.storage(ticket, "set").is_none());
             assert!(generations.storage(ticket, "delete").is_none());
-            assert!(generations.activate("wrong").is_err());
-            assert!(!generations.activate(ticket).unwrap());
+            assert!(generations.activate("wrong", None).is_err());
+            assert!(!generations.activate(ticket, None).unwrap());
             let endpoint = generations.storage(ticket, "set").unwrap();
             prior = endpoint.subject().clone();
             endpoint
                 .invoke("storage.app", "set", &json!({"key":"note","value":"测试"}))
                 .unwrap();
-            assert!(generations.activate(ticket).is_err());
+            assert!(generations.activate(ticket, None).is_err());
         }
         let map = project.take_source_map().unwrap();
         assert_eq!(
@@ -317,7 +358,11 @@ mod tests {
         let failed = project.stage(None, true).unwrap();
         let failed_ticket = failed["projectTicket"].as_str().unwrap();
         project.cancel(failed_ticket);
-        assert!(project.generations.lock().activate(failed_ticket).is_err());
+        assert!(project
+            .generations
+            .lock()
+            .activate(failed_ticket, None)
+            .is_err());
         assert!(prior.is_live());
         assert!(project.stage(Some("different"), true).is_err());
         fs::write(dir.join("dist/app.debug.js.map"), "broken").unwrap();
@@ -325,16 +370,23 @@ mod tests {
         assert!(project.generations.lock().storage(ticket, "set").is_some());
         build(&dir, "org.example.notes", &[]);
         let next = project.stage(Some("const boot = 1;"), true).unwrap();
+        let active = project.active_project_capabilities().unwrap();
+        assert_eq!(active.app_id, "org.example.notes");
+        assert_eq!(active.code_revision, map.code_revision);
+        assert_eq!(active.declared, ["storage.app"]);
         let next_ticket = next["projectTicket"].as_str().unwrap();
         {
             let mut generations = project.generations.lock();
             assert!(generations.storage(next_ticket, "get").is_none());
             assert!(generations.storage(ticket, "get").is_some());
-            assert!(generations.activate(next_ticket).unwrap());
+            assert!(generations.activate(next_ticket, None).unwrap());
             assert!(generations.storage(next_ticket, "set").is_none());
             assert!(generations.storage(ticket, "get").is_none());
         }
         assert!(!prior.is_live());
+        let changed = project.active_project_capabilities().unwrap();
+        assert_eq!(changed.code_revision, active.code_revision);
+        assert!(changed.declared.is_empty());
         build(&dir, "org.example.notes", &["storage.app"]);
         let restored = project.stage(None, true).unwrap();
         let restored = restored["projectTicket"].as_str().unwrap();

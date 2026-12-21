@@ -59,7 +59,7 @@ pub fn mcp_tools_manifest() -> Value {
     let tools = [
         ("session.status", "Inspect current Session, App Generation, target capabilities, and Evidence Store health"),
         ("session.lease.acquire", "Acquire or inspect Observer/Controller/Owner session lease"),
-        ("app.status", "Inspect active application identity, framework, App Generation, and Preview URL"),
+        ("app.status", "Inspect active app, generation, Preview URL and telemetry.project_watch (save sequence, outcome and active_code_revision)"),
         ("app.reload", "Reload active application bundle and advance App Generation cleanly"),
         ("ui.observe", "Capture current coherent ObservationSnapshot + bounded GCP 0.1 tree and optional diff"),
         ("ui.diff", "Compute structural/layout delta between two ObservationSnapshots"),
@@ -93,7 +93,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("dev.fake.install", "Install dynamic stateful Fake or scripted response override on dependency port (Controller required)"),
         ("dev.fake.remove", "Remove stateful Fake override and revoke intervention receipt (Controller required)"),
         ("debug.sourcemap.load", "Load a Source Map v3 string via mapJson and sync Solid component ownership (Controller required)"),
-        ("source.lookup", "Bidirectional lookup between Scene nodeId/publicId and original .jsx source location"),
+        ("source.lookup", "Map a mounted node to projectSource and its owners, or resolve a project file and optional line to mounted nodes"),
         ("trace.query", "Query correlated events and spans. Use eventName host.input.dispatched and operationId from the receipt to verify host dispatch"),
         ("test_control.fixture.load", "Load scoped D4 Fixture with critical persistence provenance"),
         ("test_control.override.install", "Install D4 DependencyOverride / FaultProfile"),
@@ -113,9 +113,9 @@ pub fn mcp_tools_manifest() -> Value {
         ("motion.compare", "Compare baseline vs current MotionSnapshot"),
         ("motion.replay", "Replay deterministic motion/gesture trajectory"),
         ("scenario.run", "Execute declarative Scenario IR with multi-assertion outcomes and evidence verification"),
-        ("capability.list", "List Capability Registry descriptors, support probes, and permission states"),
-        ("capability.grant", "Grant capability authorization scope dynamically"),
-        ("capability.revoke", "Revoke capability and terminate bound handles"),
+        ("capability.list", "List host support and permission states alongside the active SDK project declarations (not grants)"),
+        ("capability.grant", "Grant a runtime permission. Application and SDK project grants stay unchanged."),
+        ("capability.revoke", "Revoke a runtime permission and terminate its bound handles. Application grants stay unchanged."),
         ("capability.invoke", "Invoke registered host capability (subject to default-deny permissions)"),
         ("capability.network.request", "Execute HTTP/HTTPS request through Cavetto Network Gateway"),
         ("lifecycle.phase.set", "Transition unified AppLifecyclePhase (active/inactive/background/suspended/terminating)"),
@@ -181,7 +181,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("coverage.report", "Generate project/feature coverage report"),
         ("coverage.gaps", "List prioritized uncovered/partially verified coverage gaps"),
         ("coverage.explain", "Explain verification provenance and evidence_refs for target feature/behavior"),
-        ("ui.inspect_node", "Inspect resolved node boxModel, styles, stateFlags, ancestors, and source location"),
+        ("ui.inspect_node", "Inspect a mounted node, its bounds, state and source.matches[].projectSource (nearest project path and line)"),
         ("ui.hit_test_inspect", "Read-only point hit-test inspection returning candidate list without dispatching clicks"),
         ("capture.annotated", "Capture non-destructive debug overlay PNG artifact with layout bounds and crosshair"),
         ("diagnostics.query", "Unified correlated diagnostics projection over Evidence Store, Scene, Interventions, and Flight Recorder"),
@@ -209,14 +209,65 @@ pub fn mcp_tools_manifest() -> Value {
             json!({
                 "name": name,
                 "description": desc,
-                "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": true
-                }
+                "inputSchema": inspection_schema(name)
             })
         })
         .collect();
     json!({ "tools": defs })
+}
+
+fn inspection_schema(name: &str) -> Value {
+    let mut schema = json!({"type":"object","additionalProperties":true});
+    match name {
+        "capability.grant" | "capability.revoke" => {
+            schema["additionalProperties"] = json!(false);
+            schema["required"] = json!(["capabilityId"]);
+            schema["properties"] = json!({
+                "capabilityId":{"type":"string","minLength":1,"description":"Runtime capability ID from capability.list"},
+                "leaseEpoch":{"type":"integer","description":"Active controller lease epoch"},
+            });
+            if name == "capability.grant" {
+                schema["properties"]["scope"] = json!({
+                    "type":"object", "description":"Defaults to session. Only the host can confirm a file selection.",
+                    "oneOf":[
+                        {"properties":{"kind":{"enum":["allow_once","session","persistent"]}},
+                         "required":["kind"],"additionalProperties":false},
+                        {"properties":{"kind":{"const":"host_locked"},"hosts":{"type":"array","items":{"type":"string"}}},
+                         "required":["kind","hosts"],"additionalProperties":false}
+                    ]
+                });
+            } else {
+                schema["properties"]["osRevoke"] = json!({"type":"boolean"});
+            }
+        }
+        "ui.inspect_node" | "source.lookup" => {
+            schema["properties"] = json!({
+                "publicId":{"type":"string","description":"Application control ID, without #"},
+                "id":{"type":"string","description":"Alias of publicId"},
+                "nodeId":{"type":"integer","minimum":0,"description":"Numeric node in the current scene"},
+            });
+            let mut selectors = vec!["publicId", "id", "nodeId"];
+            if name == "source.lookup" {
+                schema["properties"]["sourceFile"] = json!({
+                    "type":"string","description":"Project source path for reverse lookup, e.g. src/main.tsx"
+                });
+                schema["properties"]["file"] = json!({"type":"string","description":"Alias of sourceFile"});
+                schema["properties"]["line"] = json!({"type":"integer","minimum":1,"description":"Optional 1-based source line"});
+                selectors.extend(["sourceFile", "file"]);
+            }
+            schema["anyOf"] = Value::Array(selectors.iter().map(|key| json!({"required":[key]})).collect());
+        }
+        "ui.hit_test_inspect" => {
+            schema["properties"] = json!({
+                "x":{"type":"number","description":"Window logical X"},
+                "y":{"type":"number","description":"Window logical Y"},
+                "expectedTargetId":{"type":"string","description":"Optional expected public control ID"},
+            });
+            schema["required"] = json!(["x","y"]);
+        }
+        _ => {}
+    }
+    schema
 }
 
 fn is_initialized_notification(request: &Value) -> bool {
@@ -738,6 +789,8 @@ mod tests {
         for (method, args) in [
             ("session.lease.acquire", json!({})),
             ("session.lease.acquire", json!({"role":"owner"})),
+            ("capability.revoke", json!({"capabilityId":"storage.app"})),
+            ("capability.grant", json!({"capabilityId":"storage.app"})),
             ("host.input", json!({"action":"click"})),
             ("operation.batch", json!({})),
         ] {

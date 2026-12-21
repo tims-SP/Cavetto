@@ -1,7 +1,14 @@
 """Check UI Kit controls on rendered frames, including clipped Rune scroll content."""
 import math
+import re
 import time
 from datetime import date
+
+PICKERS = {
+    "showcase-select": ("s2", "Option S1", "Option S2"),
+    "showcase-combobox-select": ("c2", "Combo One", "Combo Two"),
+}
+PICKER_PHASES = ("before", "menu", "after")
 
 BASE_CONTROLS = (
     "showcase-shell-titlebar", "showcase-avatar-img", "showcase-avatar-fallback",
@@ -26,11 +33,54 @@ DEVICE_CONTROLS = (
 )
 
 
+def uikit_frame(event, prefix, *, legacy, previous=0):
+    """Keep the immediate Host frame distinct from a later observed paint."""
+    identity = event["frameId"]
+    match = isinstance(identity, str) and re.fullmatch(prefix + r"([1-9][0-9]*)", identity)
+    if not match:
+        raise ValueError("Invalid UI Kit host frame")
+    frame = int(match[1])
+    if frame < previous:
+        raise ValueError("UI Kit input predates the previous confirmed frame")
+    if legacy:
+        return frame
+    changed = event.get("frameChanged")
+    revision = event["sceneRevision"]
+    expected = dict(status="complete" if changed else "pending", scene_revision=revision,
+                    frame_id=identity if changed else None)
+    if type(changed) is not bool or event.get("frameReceipt") != expected:
+        raise ValueError("UI Kit frame does not match the input receipt")
+    if changed:
+        if "paint" in event:
+            raise ValueError("Unexpected replacement of a completed frame")
+        return frame
+    paint = event.get("paint")
+    if not (isinstance(paint, dict) and paint.get("backend") == "rune"
+            and type(paint.get("generation")) is int and paint["generation"] == 1
+            and type(paint.get("revision")) is int and paint["revision"] >= revision
+            and type(paint.get("drawn_frames")) is int and paint["drawn_frames"] > frame):
+        raise ValueError("Missing matching Rune paint after pending input")
+    return paint["drawn_frames"]
+
+
+def calendar_day(before):
+    """A click on the selected date need not commit or paint a new frame."""
+    return 7 if date.fromisoformat(before).day == 8 else 8
+
+
 def verify_selections(actions, calendar, tabs):
     """Require input, calendar and sheet results from the same ordered run."""
     ids = [item["routedPublicId"] for item in actions]
+    first, second = calendar
+    start = date.fromisoformat(first["day"])
+    # Older v2 recordings always targeted day 8 and omitted the prior date.
+    expected = 8
+    if "before" in first:
+        expected = calendar_day(first["before"])
+        if date.fromisoformat(first["before"]).replace(day=expected) != start:
+            raise AssertionError("Calendar did not change day within the displayed month")
     for sequence in (
-        ["showcase-calendar-day-8", "showcase-datepicker", "showcase-datepicker-calendar-next",
+        [f"showcase-calendar-day-{expected}", "showcase-datepicker", "showcase-datepicker-calendar-next",
          "showcase-datepicker-calendar-day-9"],
         ["showcase-bottomtabbar-feed", "showcase-topbar-back", "showcase-open-actionsheet-btn",
          "showcase-actionsheet-profile", "showcase-open-bottomsheet-btn", "showcase-bottomsheet-close"],
@@ -39,14 +89,13 @@ def verify_selections(actions, calendar, tabs):
             raise AssertionError("Unexpected selection action sequence")
     if tabs != ["feed", "home", "profile"]:
         raise AssertionError("Tab bar, Back and action sheet did not navigate")
-    first, second = calendar
-    start = date.fromisoformat(first["day"])
     target = date(start.year + (start.month == 12), start.month % 12 + 1, 9)
-    if start.day != 8 or second["day"] != target.isoformat():
+    if start.day != expected or second["day"] != target.isoformat():
         raise AssertionError("DatePicker did not change the selected month")
     for event in calendar:
         if event["selected"] is not True or event["trigger"] != "Pick a date " + event["day"]:
             raise AssertionError("Calendar and DatePicker disagree")
+    return expected
 
 
 def scroll_to_reveal(viewport, bounds):
@@ -244,6 +293,66 @@ def check_bounds(name, rect):
                        for key in ("x", "y", "width", "height"))
             or min(rect["height"], rect["width"]) <= 0):
         raise AssertionError(f"Collapsed or invalid UI Kit control {name}: {rect}")
+
+
+def picker_targets(component):
+    return component + "-trigger", component + "-option-" + PICKERS[component][0]
+
+
+def verify_picker(component, steps, actions, viewport, images):
+    """Bind both hits to the drawn controls, then check their local pixels."""
+    _, first, second = PICKERS[component]
+    before, menu, after = (steps[key] for key in PICKER_PHASES)
+    opened, selected = actions
+    if (tuple(a["routedPublicId"] for a in actions) != picker_targets(component)
+            or (before["name"], menu["name"], after["name"]) != (first, second, second)):
+        raise ValueError(f"{component}: wrong option or accessible name")
+    revisions = [before["revision"], opened["sceneRevision"], menu["revision"],
+                 selected["sceneRevision"], steps["closed"], after["revision"]]
+    if (not all(type(r) is int and r > 0 for r in revisions)
+            or not revisions[0] < revisions[1] <= revisions[2] < revisions[3] <= revisions[4] <= revisions[5]):
+        raise ValueError(f"{component}: stale menu or selection")
+
+    size = images["before"].size
+    scale = size[0] / (viewport["width"] + 2 * viewport["x"])
+    if not 0.5 <= scale <= 8 or any(images[key].size != size for key in PICKER_PHASES):
+        raise ValueError(f"{component}: inconsistent captures")
+    for step, action in ((before, opened), (menu, selected), (after, None)):
+        rect = step["bounds"]
+        check_bounds(component, rect)
+        x, y = rect["x"], rect["y"]
+        right, bottom = x + rect["width"], y + rect["height"]
+        if action:
+            px, py = action["resolvedPoint"]
+            if not (x <= px < right and y <= py < bottom):
+                raise ValueError(f"{component}: input missed the observed control")
+        box = tuple(round(v * scale) for v in (x, y, right, bottom))
+        if not (0 <= box[0] < box[2] <= size[0] and 0 <= box[1] < box[3] <= size[1]):
+            raise ValueError(f"{component}: clipped control")
+
+    # Measure ink in the control interior, away from its border and caret.
+    # Opening should preserve the old label. Closing should restore the area
+    # behind the menu. Allow subpixel motion when the selected text resizes.
+    from PIL import ImageChops
+
+    def check_change(rect, changed, stable, right_inset):
+        x, y = rect["x"], rect["y"]
+        box = tuple(round(v * scale) for v in (
+            x + 4, y + 4, x + rect["width"] - right_inset, y + rect["height"] - 4))
+        if box[2] <= box[0] or box[3] <= box[1]:
+            raise ValueError(f"{component}: missing text area")
+        crops = {key: images[key].crop(box).convert("L") for key in PICKER_PHASES}
+
+        def distance(a, b):
+            delta = ImageChops.difference(crops[a], crops[b])
+            return sum(delta.histogram()[24:])
+
+        signal = min(distance(changed, phase) for phase in stable)
+        if signal < max(4, round(8 * scale ** 2)) or signal <= distance(*stable):
+            raise ValueError(f"{component}: no distinct {changed} pixels")
+
+    check_change(before["bounds"], "after", ("before", "menu"), 18)
+    check_change(menu["bounds"], "menu", ("before", "after"), 4)
 
 
 def separator_pixels(image, viewport, rect):

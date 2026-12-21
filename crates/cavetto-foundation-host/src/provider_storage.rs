@@ -12,9 +12,14 @@ use std::collections::BTreeMap;
 
 pub(super) const DENIED: &str = "Storage access is unavailable for this app.";
 
+enum Projection {
+    Visible(AppStorageLease),
+    Denied(u64),
+}
+
 #[derive(Default)]
 pub(super) struct Projections {
-    visible: BTreeMap<usize, AppStorageLease>,
+    visible: BTreeMap<usize, Projection>,
     pub(super) board_denied: bool,
 }
 
@@ -49,13 +54,47 @@ impl Workspace {
             .is_some_and(|picker| !self.current_storage(BOARD, &picker.storage))
     }
 
+    /// Wake the owner when a storage decision changes, even without input.
+    pub fn set_storage_waker(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.storage_waker = Some(std::sync::Arc::new(move |capability| {
+            if capability == "storage.app" {
+                wake();
+            }
+        }));
+        for &role in self.projections.visible.keys() {
+            self.observe_storage(role);
+        }
+    }
+
+    fn observe_storage(&self, role: usize) {
+        if let (Some(owner), Some(wake)) = (self.apps.get(&role), &self.storage_waker) {
+            if let Ok(gateway) = self.core.gateway(&owner.subject) {
+                gateway.permissions().set_change_waker(wake);
+            }
+        }
+    }
+
+    fn grant_revision(&self, role: usize) -> Option<u64> {
+        let owner = self.apps.get(&role)?;
+        Some(
+            self.core
+                .gateway(&owner.subject)
+                .ok()?
+                .permissions()
+                .grant_revision(),
+        )
+    }
+
     pub(super) fn storage_expired(&self) -> bool {
         self.picker_expired()
             || self
                 .projections
                 .visible
                 .iter()
-                .any(|(&role, lease)| !self.current_storage(role, lease))
+                .any(|(&role, projection)| match projection {
+                    Projection::Visible(lease) => !self.current_storage(role, lease),
+                    Projection::Denied(revision) => self.grant_revision(role) != Some(*revision),
+                })
     }
 
     pub(super) fn reconcile_storage(
@@ -84,18 +123,26 @@ impl Workspace {
     }
 
     fn permits_projection(&mut self, role: usize) -> bool {
-        if self
-            .projections
-            .visible
-            .get(&role)
-            .is_some_and(|lease| self.current_storage(role, lease))
+        if matches!(self.projections.visible.get(&role),
+            Some(Projection::Visible(lease)) if self.current_storage(role, lease))
         {
             return true;
         }
         self.projections.visible.remove(&role);
+        // Observe before admission so a grant racing the failed check is not
+        // missed. Never retain private data or a revoked handle while denied.
+        self.observe_storage(role);
+        let revision = self.grant_revision(role);
         if let Ok(lease) = self.provider_storage(role, ()) {
-            self.projections.visible.insert(role, lease);
+            self.projections
+                .visible
+                .insert(role, Projection::Visible(lease));
             return true;
+        }
+        if let Some(revision) = revision {
+            self.projections
+                .visible
+                .insert(role, Projection::Denied(revision));
         }
         false
     }
@@ -134,7 +181,12 @@ impl Workspace {
             return None;
         }
         let stopped = role == VIDEO && self.media.videos.has_player() && !self.video_access_live();
-        if !stopped && self.permits_projection(role) {
+        if stopped {
+            self.media.videos.stop();
+            self.release_video_access();
+            self.projections.visible.remove(&VIDEO);
+        }
+        if self.permits_projection(role) {
             return None;
         }
         Some(match role {
@@ -153,17 +205,12 @@ impl Workspace {
                 "shelf": [], "available": [], "current": null, "excerpts": [],
                 "status": "Book storage access is unavailable."
             }),
-            VIDEO => {
-                self.media.videos.stop();
-                self.release_video_access();
-                self.projections.visible.remove(&VIDEO);
-                json!({
+            VIDEO => json!({
                     "playlist": [], "available": [], "current": null,
                     "position": 0, "playing": false, "surface": false,
                     "playback": "unsupported", "subtitle_files": [],
                     "status": "Video storage access is unavailable."
-                })
-            }
+            }),
             _ => return None,
         })
     }

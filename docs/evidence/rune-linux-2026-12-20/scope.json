@@ -1,0 +1,109 @@
+{
+  "date_utc": "2026-12-20",
+  "hosts": "Local Linux Debian 13 x86_64, Xvfb and Chromium CPU Web Preview. Sway nested with Pixman and Xwayland disabled for Wayland. No physical device, GPU, clean paired CI or production installation verified.",
+  "scope": "Debug CLI, bridge, native host and desktop. Optimized Rune WASM in signed-chromium, standard, remount and uikit/web-release. Debug WASM in SDK ecosystem and IME. Mixed snapshots. Temporary output path prefixes removed from JSON, PNG bytes preserved.",
+  "signed": {
+    "native_script": "f44b3292",
+    "chromium_script": "c2654c9b",
+    "limitation": "Separate script revisions. Input equality does not verify signature bytes. Standard browser UA memory measurement pending."
+  },
+  "distribution": "Temporary local signing, loopback upload and download. No keys or signed archives retained for re-verification. The reason for downgrade rejection is unproven. Desktop imported downloaded files. Only CLI covered reinstall.",
+  "wayland": "The inherited-files capture does not show the import and folder controls. Further frame checks needed.",
+  "ime": {
+    "script": "working tree leading to c812ba3b",
+    "revision": "rev-291ccaa84ccb",
+    "scope": "Fcitx5 XIM native and GTK3 Chromium. Commit, cancel, undo and redo after cursor movement, save and reload. Browser candidate windows visible, inline preedit unconfirmed. Raw XIM in Chromium also failed on a plain HTML control."
+  },
+  "remount_repeat": {
+    "script": "1ac9aeeb",
+    "checked": {
+      "linux": {
+        "remount": {
+          "cycles": 3,
+          "screens": 9,
+          "bundle_sha256": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9"
+        }
+      },
+      "web": {
+        "remount": {
+          "cycles": 3,
+          "screens": 9,
+          "bundle_sha256": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9"
+        }
+      }
+    },
+    "scope": "Additional runs with updated checks. The remount directory holds earlier raw captures. Original CI failure remains open."
+  },
+  "uikit": {
+    "linux_script": "bae4cb89",
+    "web_release_script": "1ac9aeeb",
+    "results": {
+      "linux": {
+        "inputs": 58,
+        "scrolls": 12,
+        "overlays": 10,
+        "xtest_anchor_actions": 12,
+        "screens": 12,
+        "tween": {
+          "w0": 110.0,
+          "paused": [
+            150.0,
+            150.0
+          ],
+          "resumed": 180.0,
+          "finished": 260.0,
+          "late_cancel": 260.0,
+          "restarted": 155.0,
+          "cancelled": 110.0,
+          "terminal_events": [
+            "track_completed",
+            "track_cancelled"
+          ]
+        }
+      },
+      "web": {
+        "inputs": 58,
+        "scrolls": 4,
+        "overlays": 10,
+        "xtest_anchor_actions": 12,
+        "screens": 12,
+        "tween": {
+          "w0": 110.0,
+          "paused": [
+            150.0,
+            150.0
+          ],
+          "resumed": 180.0,
+          "finished": 260.0,
+          "late_cancel": 260.0,
+          "restarted": 155.0,
+          "cancelled": 110.0,
+          "terminal_events": [
+            "track_completed",
+            "track_cancelled"
+          ]
+        }
+      }
+    },
+    "failure_repeat": "RuntimeError: cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, Rune paint timeout, late frame)",
+    "web_release_first_observation_ms": [
+      21409,
+      25406,
+      16428
+    ],
+    "outcomes": [
+      "timeout",
+      "timeout",
+      "pass"
+    ],
+    "limitation": "Same bundle, bridge and WASM. Final run had no concurrent GUI test. Causality and timing stability unproven. 1200 ms frame budget unchanged."
+  },
+  "diagnostic_only": {
+    "description": "Independent instrumented Web Preview run. Timer start to __cavettoWebHostOnFrame, rounded ms. Not physical presentation or acceptance.",
+    "collections_ms": [
+      970,
+      206,
+      187
+    ]
+  }
+}

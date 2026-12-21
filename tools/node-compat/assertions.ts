@@ -1,0 +1,160 @@
+// Spec: docs/specs/node-compat.md
+import assert from "node:assert";
+type Invocation = {arguments: readonly unknown[]; thisArg: unknown};
+type Check = {expected: number; stack: Error; calls: Invocation[]};
+type Fn = (...args: unknown[]) => unknown;
+let warned = false;
+class CallTracker {
+  #checks = new Map<Fn, Check>();
+  constructor() {
+    if (!warned && process.emitWarning) {
+      warned = true;
+      process.emitWarning("assert.CallTracker is deprecated.", "DeprecationWarning", "DEP0173");
+    }
+  }
+  calls(fn?: Fn | number, expected = 1) {
+    if ((process as NodeJS.Process & {_exiting?: boolean})._exiting)
+      throw Object.assign(new Error("Cannot track calls during exit"), {code: "ERR_UNAVAILABLE_DURING_EXIT"});
+    if (typeof fn === "number") { expected = fn; fn = undefined; }
+    if (typeof expected !== "number" || (fn !== undefined && typeof fn !== "function"))
+      throw Object.assign(new TypeError("Invalid function or expected count"), {code:"ERR_INVALID_ARG_TYPE"});
+    if (!Number.isInteger(expected) || expected < 1 || expected > 0xffffffff)
+      throw Object.assign(new RangeError("Expected a positive call count"), {code:"ERR_OUT_OF_RANGE"});
+    const check: Check = {expected, calls: [], stack: new Error()};
+    const handler: ProxyHandler<Fn> & {__proto__: null} = {
+      __proto__: null,
+      apply(target, thisArg, args) {
+        check.calls.push(Object.freeze({arguments: Object.freeze(args), thisArg}));
+        return Reflect.apply(target, thisArg, args);
+      },
+    };
+    const proxy = new Proxy(fn ?? function calls() { return undefined; }, handler);
+    this.#checks.set(proxy, check);
+    return proxy;
+  }
+  #lookup(fn: Fn) {
+    const entry = this.#checks.get(fn);
+    if (!entry) throw Object.assign(new TypeError("Untracked function"), {code:"ERR_INVALID_ARG_VALUE"});
+    return entry;
+  }
+  getCalls(fn: Fn) { return Object.freeze(this.#lookup(fn).calls.slice()); }
+  reset(fn?: Fn) {
+    if (fn !== undefined) this.#lookup(fn).calls.length = 0;
+    else for (const check of this.#checks.values()) check.calls.length = 0;
+  }
+  report() {
+    const failures = [];
+    for (const [fn, {expected, stack, calls}] of this.#checks) {
+      const actual = calls.length;
+      if (actual === expected) continue;
+      const operator = fn.name || "calls";
+      const message = `Expected the ${operator} function to be executed ${expected} time(s) but was executed ${actual} time(s).`;
+      failures.push({message, actual, expected, operator, stack});
+    }
+    return failures;
+  }
+  verify() {
+    const errors = this.report();
+    if (!errors.length) return;
+    const message = errors.length === 1 ? errors[0]!.message : "Functions were not called the expected number of times";
+    const error = new assert.AssertionError({message});
+    errors.forEach((item, i) => {
+      for (const [name, value] of Object.entries(item)) Reflect.set(error, (name === "stack" ? "stack trace" : name)+" "+i, value);
+    });
+    throw error;
+  }
+}
+
+type Compare = (actual: unknown, expected: unknown) => boolean;
+// Node consumes the first unused match in insertion order.
+function subset(actual: unknown[], expected: unknown[], equals: Compare) {
+  if (actual.length < expected.length) return false;
+  const used = new Set<number>();
+  for (const item of expected) {
+    const index = actual.findIndex((value,i) => !used.has(i) && equals(value,item));
+    if (index === -1) return false;
+    used.add(index);
+  }
+  return true;
+}
+
+export function installAssertions(strictEqual: Compare) {
+  function compare(actual: unknown, expected: unknown, partial: boolean) {
+    const active = new Map<object, object>();
+    function equal(a: unknown, b: unknown): boolean {
+      if (Object.is(a, b)) return true;
+      if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+      if (active.has(b)) return active.get(b) === a;
+      if (Object.prototype.toString.call(a) !== Object.prototype.toString.call(b)) return false;
+      active.set(b, a);
+      try {
+        if (a instanceof Set && b instanceof Set)
+          return (partial || a.size === b.size) && subset([...a], [...b], equal);
+        if (a instanceof Map && b instanceof Map)
+          return (partial || a.size === b.size) && subset([...a], [...b], (x,y) => {
+            const left = x as [unknown,unknown], right = y as [unknown,unknown];
+            return equal(left[0],right[0]) && equal(left[1],right[1]);
+          });
+        if (Array.isArray(a) && Array.isArray(b)) {
+          if ((!partial && a.length !== b.length) || a.length < b.length) return false;
+          let i = 0;
+          for (let j = 0; j < b.length; j++) {
+            while (i < a.length && ((i in a) !== (j in b) || !equal(a[i],b[j]))) i++;
+            if (++i > a.length) return false;
+          }
+        } else if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
+          const elements = (view: ArrayBufferView) => view instanceof DataView ?
+            Array.from(new Uint8Array(view.buffer,view.byteOffset,view.byteLength)) :
+            Array.from(view as unknown as ArrayLike<unknown>);
+          return equal(elements(a), elements(b));
+        } else if (Object.prototype.toString.call(a) !== "[object Object]") {
+          return strictEqual(a,b);
+        }
+        const keys = (obj: object) => Reflect.ownKeys(obj).filter(key =>
+          Object.prototype.propertyIsEnumerable.call(obj,key) &&
+          !(Array.isArray(obj) && typeof key === "string" && /^(0|[1-9]\d*)$/.test(key)));
+        const expectedKeys = keys(b);
+        return (partial || keys(a).length === expectedKeys.length) &&
+          expectedKeys.every(key => Object.hasOwn(a,key) && equal(Reflect.get(a,key),Reflect.get(b,key)));
+      } finally { active.delete(b); }
+    }
+    return equal(actual, expected);
+  }
+  const isPartialDeepStrictEqual = (a: unknown,b: unknown) => compare(a,b,true);
+  function partialDeepStrictEqual(actual: unknown, expected: unknown, message?: string | Error) {
+    if (arguments.length < 2) throw Object.assign(new TypeError("Expected two arguments"), {code:"ERR_MISSING_ARGS"});
+    if (isPartialDeepStrictEqual(actual,expected)) return;
+    if (message instanceof Error) throw message;
+    throw new assert.AssertionError({actual,expected,operator:"partialDeepStrictEqual",...(message === undefined ? {} : {message})});
+  }
+  const options = new WeakMap<object, {diff:string; skipPrototype:boolean}>();
+  function Assert(this: object, config?: {strict?: boolean; diff?: string; skipPrototype?: boolean}) {
+    if (!new.target) throw Object.assign(new TypeError("Use new Assert()"), {code:"ERR_CONSTRUCT_CALL_REQUIRED"});
+    const {diff = "simple", strict = true, skipPrototype = false} = config ?? {};
+    if (diff !== "simple" && diff !== "full") throw Object.assign(new TypeError("Invalid diff"), {code:"ERR_INVALID_ARG_VALUE"});
+    options.set(this,{diff,skipPrototype});
+    Object.assign(this,{AssertionError: assert.AssertionError});
+    if (strict) for (const [alias,key] of Object.entries({equal:"strictEqual",notEqual:"notStrictEqual",deepEqual:"deepStrictEqual",notDeepEqual:"notDeepStrictEqual"}))
+      Reflect.set(this,alias,Reflect.get(this,key));
+  }
+  for (const api of [assert,assert.strict]) Object.assign(api,{Assert,CallTracker,partialDeepStrictEqual});
+  for (const [key,method] of Object.entries(assert)) {
+    if (["strict","Assert","AssertionError","CallTracker"].includes(key) || typeof method !== "function") continue;
+    Object.defineProperty(Assert.prototype,key,{writable:true,configurable:true,value:function(this: object,...args:unknown[]) {
+      const settings = options.get(this);
+      try {
+        if (settings?.skipPrototype && args.length >= 2 && (key === "deepStrictEqual" || key === "notDeepStrictEqual")) {
+          if (compare(args[0],args[1],false) === (key === "deepStrictEqual")) return;
+          if (args[2] instanceof Error) throw args[2];
+          throw new assert.AssertionError({actual:args[0],expected:args[1],operator:key,...(typeof args[2] === "string" ? {message:args[2]} : {})});
+        }
+        return Reflect.apply(method,assert,args);
+      } catch (error) {
+        if (error instanceof assert.AssertionError) Object.assign(error,{diff:settings?.diff ?? "simple"});
+        throw error;
+      }
+    }});
+  }
+  return {isPartialDeepStrictEqual,isDeepStrictEqual:(a: unknown,b: unknown,skipPrototype = false) =>
+    skipPrototype ? compare(a,b,false) : strictEqual(a,b)};
+}

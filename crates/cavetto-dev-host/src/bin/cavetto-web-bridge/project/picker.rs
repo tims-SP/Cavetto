@@ -152,6 +152,26 @@ mod tests {
     const INPUT: &str = "<feed><entry><id>x</id><content>Private page</content></entry></feed>";
 
     #[test]
+    fn declaration_alone_does_not_confirm_browser_picker_support() {
+        let dir = std::env::temp_dir().join(format!("web-pick-{}", uuid::Uuid::new_v4()));
+        let id = "org.example.reader";
+        build(&dir, id, &["file.picker"]);
+        let project = Project::open_at(&dir, dir.join("state")).unwrap();
+        for protocol in [None, Some(2)] {
+            let staged = project.stage(None, false).unwrap();
+            let ticket = staged["projectTicket"].as_str().unwrap();
+            project
+                .generations
+                .lock()
+                .activate(ticket, protocol)
+                .unwrap();
+            assert!(project.telemetry().1.is_none());
+        }
+        drop(project);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn selection_is_single_use_and_does_not_survive_revocation_timeout_or_reload() {
         let dir = std::env::temp_dir().join(format!("web-pick-{}", uuid::Uuid::new_v4()));
         let id = "org.example.reader";
@@ -169,7 +189,14 @@ mod tests {
         let ok = json!({"ok":true});
         let denied = json!({"ok":false,"code":"DENIED"});
         assert_eq!(begin(1), denied);
-        project.generations.lock().activate(ticket).unwrap();
+        assert!(project.telemetry().1.is_none());
+        project
+            .generations
+            .lock()
+            .activate(ticket, Some(1))
+            .unwrap();
+        let report = project.telemetry().1.unwrap();
+        assert_eq!(report["app_id"], id);
         assert_eq!(begin(1), ok);
         assert_eq!(begin(1), denied);
         assert_eq!(begin(2)["code"], "BUSY");
@@ -216,7 +243,10 @@ mod tests {
         let replacement = project.stage(None, true).unwrap();
         assert!(replacement.get("projectPicker").is_none());
         let next = replacement["projectTicket"].as_str().unwrap();
-        project.generations.lock().activate(next).unwrap();
+        assert_eq!(project.telemetry().1, Some(report));
+        // A browser claim alone cannot turn an undeclared route into a report.
+        project.generations.lock().activate(next, Some(1)).unwrap();
+        assert!(project.telemetry().1.is_none());
         assert_eq!(finish(7), denied);
         assert_eq!(send(next, "begin", 1, None), denied);
         drop(project);

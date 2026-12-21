@@ -313,7 +313,10 @@ export async function launchProject(options) {
   let running = false;
   const stop = () => {
     abort.abort();
-    if (child && child.exitCode === null && child.signalCode === null) child.kill();
+    if (child && child.exitCode === null && child.signalCode === null) {
+      if (child.stdin?.writable) child.stdin.end();
+      child.kill();
+    }
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
@@ -341,12 +344,23 @@ export async function launchProject(options) {
       ...(tls ? ["--tls"] : []),
     ];
 
+    // Only SDK hosts advertising watch_feedback receive terminal save results.
+    // Keep diagnostics and paths in the developer's terminal.
+    const watchProject = !noWatch;
+    let feedback = false;
+    /** @param {"B" | "R" | "S"} outcome */
+    function reportSave(outcome) {
+      if (feedback && proc.stdin?.writable) proc.stdin.write(outcome);
+    }
+
     async function reload() {
       if (running || !pending || !session || abort.signal.aborted) return;
       running = true;
+      let built = false;
       try {
         while (pending && !abort.signal.aborted) {
           pending = false;
+          built = false;
           let nextId;
           try {
             nextId = JSON.parse(fs.readFileSync(path.join(root, "cavetto.json"), "utf8"))?.id;
@@ -357,13 +371,18 @@ export async function launchProject(options) {
           const next = await buildProject(root, abort.signal);
           if (pending) continue;
           if (identity !== next) throw new Error("Application id changed. Restart development to switch storage.");
+          built = true;
           if (readInfo(ready)?.session_id !== session) throw new Error("Development target changed");
           await acquire(cli, ready, abort.signal);
           await control(cli, ready, ["app", "reload"], abort.signal);
+          reportSave("S");
           console.log("Reloaded " + target + " application");
         }
       } catch (error) {
-        if (!abort.signal.aborted) console.error(error instanceof Error ? error.message : "Reload failed");
+        if (!abort.signal.aborted) {
+          reportSave(built ? "R" : "B");
+          console.error(error instanceof Error ? error.message : "Reload failed");
+        }
       } finally {
         running = false;
         if (pending && !abort.signal.aborted) void reload();
@@ -372,7 +391,14 @@ export async function launchProject(options) {
 
     if (abort.signal.aborted) return;
     console.log("Starting", host, ...args);
-    const proc = spawn(host, args, { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
+    const env = { ...process.env, CAVETTO_PREVIEW_WATCH: watchProject ? "1" : undefined };
+    const proc = watchProject
+      ? spawn(host, args, { cwd: root, env, stdio: ["pipe", "pipe", "inherit"] })
+      : spawn(host, args, { cwd: root, env, stdio: ["ignore", "pipe", "inherit"] });
+    proc.stdin?.on("error", () => {
+      feedback = false;
+      if (!abort.signal.aborted) console.error("Project build status unavailable. Check this terminal.");
+    });
     child = proc;
     const lines = createInterface({ input: proc.stdout });
     const prefix = web ? "CAVETTO_WEB_BRIDGE_READY:" : "CAVETTO_DEV_HOST_READY:";
@@ -392,6 +418,7 @@ export async function launchProject(options) {
           if (!record || record.pid !== proc.pid || record.session_id !== info.session_id
             || (web && info.engine !== "spidermonkey-worker")) throw new Error("Unexpected development target");
           session = record.session_id;
+          feedback = watchProject && info.watch_feedback === true;
           clearTimeout(readyTimer);
           console.log(line);
           if (web) console.log("Web Preview", info.web_url);

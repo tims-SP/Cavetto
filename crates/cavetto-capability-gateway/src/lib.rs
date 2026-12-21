@@ -145,6 +145,109 @@ mod tests {
     }
 
     #[test]
+    fn foreign_generation_cannot_resolve_or_consume_pending_prompt() {
+        let dir = TempDir::new().unwrap();
+        let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let backend = LinuxHostBackend::new(dir.path().join("app"), engine.clone()).unwrap();
+        let c = ctx();
+        assert!(backend
+            .invoke(&c, "clipboard", "write", &json!({"text": "hi"}))
+            .is_err());
+        let pending = engine.pending_prompts();
+        assert_eq!(pending.len(), 1);
+        let pid = pending[0].prompt_id.clone();
+        let cap = pending[0].capability_id.clone();
+        let other = ExecutionContext {
+            generation_id: "gen-2".into(),
+            ..ctx()
+        };
+        assert!(matches!(
+            engine.resolve_prompt(&other, &pid, true, GrantScope::AllowOnce),
+            Err(PermissionError::PromptNotFound { .. })
+        ));
+        assert!(engine.pending_prompts().iter().any(|p| p.prompt_id == pid));
+        assert!(matches!(
+            engine.resolve_prompt(&other, &pid, false, GrantScope::AllowOnce),
+            Err(PermissionError::PromptNotFound { .. })
+        ));
+        assert!(engine.pending_prompts().iter().any(|p| p.prompt_id == pid));
+        let same_generation = ExecutionContext {
+            operation_id: Some("op-cap-2".into()),
+            trace_id: "trace-cap-2".into(),
+            ..ctx()
+        };
+        engine
+            .resolve_prompt(&same_generation, &pid, true, GrantScope::AllowOnce)
+            .unwrap();
+        assert!(matches!(
+            engine.resolve_prompt(&same_generation, &pid, true, GrantScope::AllowOnce),
+            Err(PermissionError::PromptNotFound { .. })
+        ));
+        let first = engine.evaluate(&same_generation, &cap, None, None, false);
+        let second = engine.evaluate(&same_generation, &cap, None, None, false);
+        assert!(first.allowed);
+        assert!(!second.allowed);
+    }
+
+    #[test]
+    fn stale_prompt_is_rejected_after_revocation_or_generation_exit() {
+        for revoke in [true, false] {
+            let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+            let dir = TempDir::new().unwrap();
+            let _backend = LinuxHostBackend::new(dir.path().join("app"), engine.clone()).unwrap();
+            let c = ctx();
+            let d = engine.evaluate(&c, "clipboard", None, None, true);
+            assert!(!d.allowed);
+            let pid = d.prompt_id.expect("pending clipboard decision");
+            if revoke {
+                engine
+                    .deny_or_revoke(&c, "clipboard", false, "manual revoke")
+                    .unwrap();
+            } else {
+                assert_eq!(engine.teardown_generation(&c.generation_id), 0);
+            }
+            assert!(matches!(
+                engine.resolve_prompt(&c, &pid, true, GrantScope::AllowOnce),
+                Err(PermissionError::PromptNotFound { .. })
+            ));
+            assert!(engine.pending_prompts().is_empty());
+            if revoke {
+                let d = engine.evaluate(&c, "clipboard", None, None, false);
+                assert!(!d.allowed);
+                assert_eq!(d.state, PermissionState::Denied);
+            }
+        }
+    }
+
+    #[test]
+    fn denying_one_of_two_queued_requests_invalidates_both() {
+        let dir = TempDir::new().unwrap();
+        let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let backend = LinuxHostBackend::new(dir.path().join("app"), engine.clone()).unwrap();
+        let c = ctx();
+        assert!(backend
+            .invoke(&c, "clipboard", "write", &json!({"text":"a"}))
+            .is_err());
+        assert!(backend
+            .invoke(&c, "clipboard", "write", &json!({"text":"b"}))
+            .is_err());
+        let pending = engine.pending_prompts();
+        assert_eq!(pending.len(), 2);
+        let (denied_id, other_id) = (pending[0].prompt_id.clone(), pending[1].prompt_id.clone());
+        engine
+            .resolve_prompt(&c, &denied_id, false, GrantScope::AllowOnce)
+            .unwrap();
+        assert!(matches!(
+            engine.resolve_prompt(&c, &other_id, true, GrantScope::AllowOnce),
+            Err(PermissionError::PromptNotFound { .. })
+        ));
+        assert!(engine.pending_prompts().is_empty());
+        let d = engine.evaluate(&c, "clipboard", None, None, false);
+        assert!(!d.allowed);
+        assert_eq!(d.state, PermissionState::Denied);
+    }
+
+    #[test]
     fn default_deny_prompt_persistence_revoke_and_lifecycle_cleanup() {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(

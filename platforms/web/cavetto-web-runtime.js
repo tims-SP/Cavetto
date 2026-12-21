@@ -225,7 +225,7 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
     };
   }
   if (capId === "file.picker") {
-    return { status: "unsupported", reason: "No user-activated file picker in Web Preview" };
+    return { status: "unsupported", reason: "This probe cannot open files. SDK projects require file.picker and a direct user gesture." };
   }
   if (capId === "os.health") {
     return {
@@ -291,17 +291,19 @@ let inspectorOpen = false;
 let inspectorTab = "tree";
 let inspectorTimer = null;
 let inspectorRequest = null;
+let sourceRequest = null;
 const inspectorNodes = new Map();
 let latestInspectorData = null;
 let selectedNodeId = null;
 let hoveredNodeId = null;
 const collapsedNodeIds = new Set();
 
-function showHostErrorBanner(message) {
+function showHostErrorBanner(message, source = "host") {
   const banner = document.getElementById("cavetto-host-error-banner");
   const text = document.getElementById("cavetto-host-error-text");
   if (!banner || !text) return;
   text.textContent = `[Cavetto Web Preview Error] ${message}`;
+  banner.dataset.source = source;
   banner.classList.add("visible");
 }
 
@@ -437,6 +439,7 @@ function prepareTelemetry() {
       debuggerPause,
       debuggerCleared,
       boundsByNode: snap.boundsByNode || {},
+      collapsedBounds: snap.collapsedBounds || {},
       focusedNode: snap.focusedNode ?? null,
       frameSeq: snap.frameSeq || latestFrameSeq,
       paintedRev: latestPaintedRev,
@@ -584,6 +587,23 @@ function updateRenderInfo() {
   });
 }
 
+// The watcher can reject a save while the running Worker is still healthy.
+// Keep its status separate from VM errors and the pause indicator.
+/** @param {unknown} stage */
+function updateWatchFeedback(stage) {
+  const badge = document.getElementById("cavetto-hud-watch");
+  const help = document.getElementById("cavetto-hud-watch-help");
+  if (!badge || !help) return;
+  const label = stage === "build" ? " · Build failed" : stage === "reload" ? " · Reload failed" : "";
+  if (badge.textContent === label) return;
+  badge.textContent = label;
+  badge.hidden = !label;
+  help.textContent = stage === "build"
+    ? "Still showing the previous build. Check the terminal, fix the error and save again."
+    : label ? "The last save could not reload automatically. Check the terminal and save again." : "";
+  help.hidden = !label;
+}
+
 function updatePreviewHud(snapOverride = null) {
   try {
     const snap = snapOverride || frameSnapshot();
@@ -630,7 +650,58 @@ function collectNodes(node, revision) {
   for (const child of node.children || []) collectNodes(child, revision);
 }
 
+function clearInspectorSource() {
+  sourceRequest?.abort();
+  sourceRequest = null;
+  const panel = document.getElementById("cavetto-insp-source");
+  if (!panel) return;
+  panel.hidden = true;
+  panel.replaceChildren();
+}
+
+/** Query the mounted owner on selection only. Polling the scene never needs a source query.
+ * @param {number} nodeId
+ * @param {{generationId: string, sceneRevision: number}} snapshot
+ */
+async function showInspectorSource(nodeId, {generationId, sceneRevision}) {
+  const panel = document.getElementById("cavetto-insp-source");
+  if (!panel) return;
+  const request = sourceRequest = new AbortController();
+  panel.textContent = "Locating source…";
+  panel.hidden = false;
+  try {
+    const response = await previewRequest("/bridge/project/inspect-source", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({nodeId, generationId, sceneRevision, pageBootId: latestBrowserReports.pageBootId}),
+      signal: request.signal,
+    });
+    if (!response.ok) throw new Error(`Source HTTP ${response.status}`);
+    const data = await response.json();
+    if (sourceRequest !== request) return;
+    const frame = frameSnapshot();
+    if (generationId !== `gen-${frame.generation}` || sceneRevision !== frame.sceneRevision ||
+        sceneRevision !== latestPaintedRev) {
+      clearInspectorSource();
+      return;
+    }
+    if (data.status !== "resolved") {
+      panel.textContent = data.status === "stale" ? "Scene changed. Select the node again." : "Source unavailable";
+      return;
+    }
+    panel.textContent = `Source · ${data.revision}`;
+    const location = document.createElement("code");
+    location.textContent = `${data.path}:${data.line}`;
+    panel.appendChild(location);
+  } catch (error) {
+    if (sourceRequest === request) panel.textContent = "Source lookup failed. Select the node again.";
+  } finally {
+    if (sourceRequest === request) sourceRequest = null;
+  }
+}
+
 function clearInspector() {
+  clearInspectorSource();
   hoveredNodeId = selectedNodeId = latestInspectorData = null;
   collapsedNodeIds.clear();
   inspectorNodes.clear();
@@ -718,6 +789,7 @@ function renderInspectorTreeNode(node, depth, container) {
 }
 
 function renderInspectorBody() {
+  clearInspectorSource();
   const body = document.getElementById("cavetto-insp-body");
   if (!body) return;
   const focusedId = body.contains(document.activeElement) ? document.activeElement.dataset.nodeId : null;
@@ -746,6 +818,7 @@ function renderInspectorBody() {
     body.appendChild(treeWrap);
 
     if (selectedNodeId !== null && selectedNodeId !== undefined && inspectorNodes.has(selectedNodeId)) {
+      if (data.projectSource) void showInspectorSource(selectedNodeId, data);
       const sel = inspectorNodes.get(selectedNodeId);
       const card = document.createElement("div");
       card.className = "cavetto-insp-card";
@@ -1041,9 +1114,12 @@ function initPreviewHud() {
           body: "{}",
         });
         const result = await response.json();
+        if (result.error?.code === "LEASE_CONFLICT") {
+          throw Error("Another controller holds the lease. Wait for it to expire and try Reload again.");
+        }
         if (!result.ok) throw Error(result.error?.message || result.message || "Reload failed");
       } catch (error) {
-        showHostErrorBanner(String(error));
+        showHostErrorBanner(String(error), "reload");
       } finally {
         reloadBtn.disabled = false;
       }
@@ -1168,6 +1244,10 @@ window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
   if (startupFailed) return;
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
+  if (inspectorOpen && latestInspectorData && latestInspectorData.sceneRevision !== latestPaintedRev) {
+    clearInspector();
+    renderInspectorBody();
+  }
   latestFrameAt = performance.now();
   // A media plane needs the same revision and clip as the painted canvas.
   // Run after Rune releases the drawing borrow, before the browser composes.
@@ -1258,7 +1338,9 @@ function bootWorker(bundleUrl) {
   return new Promise((resolveReady, rejectReady) => {
     let settledReady = false;
     runtimeWorker.onerror = (err) => {
-      const msg = err?.message || "Runtime Worker crashed";
+      const msg = err?.message || (settledReady
+        ? "Runtime Worker crashed"
+        : "Could not start the SpiderMonkey Worker. Check the Web Preview kit and try again.");
       recordHostError({source:"worker-onerror", message:msg, timestampMs:Date.now()});
       if (!settledReady) {
         settledReady = true;
@@ -1877,6 +1959,11 @@ async function handleBridgeCommand(cmd) {
         sourceUrl: sourceUrl(target), candidate:payload?.candidate, prepareUntilMs:payload?.prepareUntilMs,
       }, 33000);
       committed = true;
+      if (inspectorOpen) {
+        inspectorRequest?.abort();
+        clearInspector();
+        renderInspectorBody();
+      }
       latestBrowserReports.spiderMonkeyProof = reloadRes.proof;
       dirtyBrowserReports = true;
       if (payload?.generation) {
@@ -1884,6 +1971,8 @@ async function handleBridgeCommand(cmd) {
       }
       const snap = await waitForPaintedFrame(preReloadFrame, true, 2000, reloadRes.proof.revision, payload?.generation);
       await pushTelemetryNow();
+      // Clear only the previous reload notice after the new frame was acknowledged.
+      document.querySelector('#cavetto-host-error-banner[data-source="reload"]')?.classList.remove("visible");
       updatePreviewHud(snap);
       data = { sceneRevision: snap.sceneRevision, generation: payload?.generation, proof: reloadRes.proof || null };
     } else if (cmd_type === "debug_set_breakpoint") {
@@ -2079,7 +2168,7 @@ async function handleBridgeCommand(cmd) {
     }
     await sendBridgeCmdResult(cmd_id, true, data);
   } catch (err) {
-    if (cmd_type === "hot_reload") showHostErrorBanner(String(err));
+    if (cmd_type === "hot_reload") showHostErrorBanner(String(err), "reload");
     await sendBridgeCmdResult(cmd_id, false, {committed}, String(err));
   }
 }
@@ -2158,7 +2247,14 @@ async function main() {
   // The diagnostics database is separate from the application's storage.
   // Compile both modules while the browser opens it, before booting Workers.
   const [modulesReady, storage] = await Promise.all([
-    Promise.all([initWasm(), prepareEngine()]).then(() => performance.now()),
+    Promise.all([
+      initWasm().catch(cause => {
+        throw Error("Could not initialize Rune WebAssembly. Check the Web Preview kit and try again.", {cause});
+      }),
+      prepareEngine().catch(cause => {
+        throw Error("Could not compile SpiderMonkey WebAssembly. Check the Web Preview kit and try again.", {cause});
+      }),
+    ]).then(() => performance.now()),
     probeDb5Storage().then(probe => ({probe, ready:performance.now()})),
   ]);
   latestBrowserReports.db5Probe = storage.probe;
@@ -2172,6 +2268,12 @@ async function main() {
     const message = "Rune failed during " + (detail?.phase || "render") + ". " + (detail?.message || "");
     recordHostError({source:"rune", message, timestampMs:Date.now()});
   });
+  // Linux WebKit can present the previous CPU frame after a WebGL2 upload.
+  // Its user agent can claim macOS. Keep Rune's 2D uploader on this platform
+  // unless the host selected an uploader explicitly. WebGPU is independent.
+  if (navigator.platform.startsWith("Linux") && navigator.vendor === "Apple Computer, Inc.") {
+    globalThis.RUNE_CPU_GL ??= false;
+  }
   cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800, BigInt(initialState.generation));
 
   initPreviewHud();
@@ -2215,6 +2317,7 @@ async function main() {
       pollFailures = 0;
       if (r.ok) {
         const msg = await r.json();
+        updateWatchFeedback(msg?.watchFailure);
         if (msg && msg.command) {
           void handleBridgeCommand(msg.command);
         }
@@ -2233,11 +2336,9 @@ async function launchPreview() {
     await main();
   } catch (error) {
     const detail = String(error?.message || error).slice(0, 1024);
-    const message = !latestBrowserReports.pageBootId
-      ? "Check that the local preview host is running. " + detail
-      : !latestFrameSeq && error instanceof TypeError
-        ? "Check the Rune and SpiderMonkey runtime files. " + detail
-        : detail;
+    const message = latestBrowserReports.pageBootId
+      ? detail
+      : "Check that the local preview host is running. " + detail;
     // Only the page holding the controller lock may report a failed boot.
     // Before WASM is ready there is no Scene to poll or frame to acknowledge.
     if (latestBrowserReports.pageBootId && !telemetrySequence && !latestFrameSeq) {
@@ -2259,18 +2360,15 @@ async function launchPreview() {
 
 // One controller loop per origin. Otherwise two tabs can consume each
 // other's input or reload a generation that the other tab still displays.
-const start = navigator.locks
-  ? navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
-    if (!lock) throw Error("Web Preview is already active in another tab. Close it and refresh this page.");
-    return launchPreview();
-  })
-  : launchPreview();
-start.catch((err) => {
-  startupFailed = true;
-  console.error("cavetto-web-runtime fatal error:", err);
-  startupPanel.hidden = false;
-  previewHud.inert = true;
-  document.getElementById("cavetto-startup-title").textContent = "Preview could not start";
-  startupStatus.textContent = err?.message || String(err);
-  startupPanel.querySelector("a").textContent = "Try again";
-});
+export async function startPreview() {
+  try {
+    if (!navigator.locks) return await launchPreview();
+    await navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
+      if (!lock) throw Error("Web Preview is already active in another tab. Close it and refresh this page.");
+      return launchPreview();
+    });
+  } catch (error) {
+    startupFailed = true;
+    throw error;
+  }
+}

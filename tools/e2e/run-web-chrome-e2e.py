@@ -32,7 +32,7 @@ from PIL import Image, ImageStat
 
 from browser_launcher import launch_browser, normalize_window, resolve_browser
 from browser_metrics import canvas_origin, median_tree_rss_kib
-from dev_credentials import control_env, session_token
+from dev_credentials import control_env, control_failure, session_token
 
 
 def http_json(url: str, body: dict | None = None, timeout: float = 15.0, *, test_key: str | None = None) -> dict:
@@ -49,23 +49,45 @@ def http_json(url: str, body: dict | None = None, timeout: float = 15.0, *, test
         return json.loads(resp.read().decode("utf-8"))
 
 
+def cli_process(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str):
+    cmd = [cli_bin, "--endpoint", endpoint]
+    if lease_epoch is not None:
+        cmd.extend(["--lease-epoch", str(lease_epoch)])
+    cmd.extend(args)
+    try:
+        return subprocess.run(cmd, env=control_env(token), text=True, capture_output=True, timeout=25)
+    except subprocess.TimeoutExpired:
+        raise subprocess.SubprocessError(f"cavetto-dev {args[0]} timed out") from None
+
+
 def run_cli(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint]
-    if lease_epoch is not None:
-        cmd.extend(["--lease-epoch", str(lease_epoch)])
-    cmd.extend(args)
-    out = subprocess.check_output(cmd, env=control_env(token), text=True, timeout=25)
-    return json.loads(out)
+    proc = cli_process(cli_bin, endpoint, token, lease_epoch, *args)
+    if proc.returncode:
+        # Keep startup probes retryable without printing command arguments.
+        raise subprocess.SubprocessError(str(control_failure(args[0], proc)))
+    return json.loads(proc.stdout)
 
 
-def run_cli_allow_fail(cli_bin: str, endpoint: str, token: str, lease_epoch: int | None, *args: str) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint]
-    if lease_epoch is not None:
-        cmd.extend(["--lease-epoch", str(lease_epoch)])
-    cmd.extend(args)
-    proc = subprocess.run(cmd, env=control_env(token), text=True, capture_output=True, timeout=25)
-    raw = (proc.stdout or proc.stderr or "{}").strip()
-    return json.loads(raw)
+def check_web_debug(cli_bin, endpoint, token, epoch, target, generation):
+    """WASI must reject frame operations explicitly, even when no pause exists."""
+    if (target.get("engine") != "spidermonkey" or target.get("execution_mode") != "web-wasi-worker"
+            or target.get("backend") != "rune" or target.get("generation_id") != generation
+            or target.get("scope_debug_supported") is not False
+            or target.get("source_breakpoints_supported") is not False):
+        raise AssertionError("Unexpected WASI debugger capabilities")
+    receipts = {}
+    for args in [("snapshot",), ("set-variable", "absent", "x", "1"),
+                 ("eval-frame", "absent", "0", "x"), ("breakpoint", "app.js", "1")]:
+        proc = cli_process(cli_bin, endpoint, token, epoch, "debug", *args)
+        try:
+            reply = json.loads(proc.stdout)
+            code = reply["error"]["code"]
+            if proc.returncode != 2 or reply["ok"] is not False or code != "UNSUPPORTED_CAPABILITY":
+                raise AssertionError(f"Unexpected WASI debugger result for {args[0]}")
+        except (TypeError, ValueError, KeyError, RecursionError):
+            raise AssertionError(f"Missing WASI debugger receipt for {args[0]}") from None
+        receipts[args[0]] = code
+    return receipts
 
 
 def bridge_ready(process, stream, timeout=20):
@@ -189,6 +211,41 @@ def suite_path(directory: Path, browser: str, framework: str) -> Path:
     return directory / f"web{tag}-wasm32-{framework}-full.json"
 
 
+def startup_summary(state: dict, query: dict) -> dict:
+    """Only record readiness signals. Exclude URLs, raw errors, RPC data and application text."""
+    reports = state.get("browserReports") or {}
+    matches = query.get("matches") or []
+    bounds = (matches[0].get("bounds") or {}) if matches else {}
+
+    def count(value):
+        return value if type(value) is int and value >= 0 else 0
+
+    def flag(key):
+        value = reports.get(key)
+        return value if type(value) is bool else None
+
+    summary = {
+        "workerBooted": reports.get("workerBooted") is True,
+        "firstContentRevision": count((reports.get("firstContentFrame") or {}).get("revision")),
+        "frameSeq": count(state.get("frameSeq")),
+        "telemetryCount": count(state.get("telemetryCount")),
+        "hostErrorCount": len(state.get("hostErrors") or []),
+        "matches": len(matches),
+        "boundsConsistent": query.get("boundsConsistent") is True,
+        "positiveBounds": bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0,
+        "crossOriginIsolated": flag("crossOriginIsolated"),
+        "sharedArrayBuffer": flag("sharedArrayBuffer"),
+    }
+    logical = count(query.get("sceneRevision"))
+    rendered = count(query.get("renderedSceneRevision"))
+    summary.update(sceneRevision=logical, renderedSceneRevision=rendered)
+    summary["ready"] = (summary["workerBooted"] and summary["firstContentRevision"] > 0
+                        and summary["frameSeq"] > 0 and summary["positiveBounds"]
+                        and summary["boundsConsistent"] and logical == rendered > 0
+                        and query.get("totalMatches") == len(matches) == 1)
+    return summary
+
+
 def record_unavailable(directory: Path, browser: str, framework: str, reports: dict, *, alive: bool) -> dict:
     # A timeout, missing telemetry or a crashed browser is not a capability probe.
     if not alive:
@@ -272,7 +329,7 @@ def verify_single_target(
         try:
             ready = bridge_ready(bridge_proc, ready_stream)
             test_key = ready.pop("preview_test_key")
-            assert ready.get("engine") == "spidermonkey-worker", f"Unexpected engine: {ready}"
+            assert ready.get("engine") == "spidermonkey-worker", "Unexpected Web bridge engine"
 
             rpc_endpoint = ready["rpc_endpoint"]
             web_url = ready["web_url"]
@@ -288,56 +345,34 @@ def verify_single_target(
                 else ("save-btn" if framework == "redux" else "save-settings-btn")
             )
             ready_frame = False
+            st_state, query = {}, {}
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline and chrome_proc.poll() is None and bridge_proc.poll() is None:
                 try:
-                    q = run_cli(cli_bin, rpc_endpoint, token, None, "query", "--id", target_probe_id)
-                    matches = q.get("data", {}).get("matches", [])
                     st_state = http_json(f"{web_url}bridge/state")
-                    startup = st_state.get("browserReports") or {}
-                    if st_state.get("hostErrors") and not startup.get("workerBooted"):
+                    query = {}
+                    q = run_cli(cli_bin, rpc_endpoint, token, None, "query", "--id", target_probe_id)
+                    query = q.get("data") or {}
+                    signals = startup_summary(st_state, query)
+                    if signals["hostErrorCount"] and not signals["workerBooted"]:
                         break
-                    if (
-                        matches
-                        and startup.get("workerBooted")
-                        and startup.get("firstContentFrame", {}).get("revision", 0) > 0
-                        and matches[0].get("bounds")
-                        and matches[0]["bounds"].get("width", 0) > 0
-                        and matches[0]["bounds"].get("height", 0) > 0
-                        and st_state.get("frameSeq", 0) >= 1
-                    ):
+                    if signals["ready"]:
                         ready_frame = True
                         break
                 except (OSError, subprocess.SubprocessError):
                     pass
                 time.sleep(0.15)
-            if not ready_frame and allow_unsupported:
-                diag = http_json(f"{web_url}bridge/state")
-                reports = diag.get("browserReports") or {}
-                shot = suite_dir / f"debug-{browser}-{framework}.png"
-                try:
-                    subprocess.run(["import", "-window", "root", str(shot)], env=env, check=False)
-                except Exception:
-                    pass
-                print(
-                    "WEB_CHROME_E2E_DIAG:"
-                    + json.dumps(
-                        {
-                            "browser": browser,
-                            "proc_alive": chrome_proc.poll() is None if chrome_proc else False,
-                            "frameSeq": diag.get("frameSeq"),
-                            "telemetryCount": diag.get("telemetryCount"),
-                            "engine": diag.get("engine"),
-                            "crossOriginIsolated": (diag.get("browserReports") or {}).get("crossOriginIsolated"),
-                            "sharedArrayBuffer": (diag.get("browserReports") or {}).get("sharedArrayBuffer"),
-                            "screenshot": str(shot),
-                        },
-                        ensure_ascii=False,
-                    ),
-                    flush=True,
-                )
-                return record_unavailable(suite_dir, browser, framework, reports, alive=chrome_proc.poll() is None)
-            assert ready_frame, f"Timed out waiting for {browser} Rune render + SpiderMonkey Worker bounds for {framework}"
+            if not ready_frame:
+                alive = chrome_proc.poll() is None
+                summary = startup_summary(st_state, query)
+                summary.update(browser=browser, proc_alive=alive, bridge_alive=bridge_proc.poll() is None)
+                # The browser address bar and unfiltered error banners must
+                # stay out of the shared CI evidence archive.
+                print("WEB_CHROME_E2E_DIAG:" + json.dumps(summary), flush=True)
+                if allow_unsupported:
+                    return record_unavailable(suite_dir, browser, framework,
+                                              st_state.get("browserReports") or {}, alive=alive)
+                raise AssertionError(f"Missing {browser} Rune frame or SpiderMonkey Worker bounds for {framework}")
 
             acq = run_cli(cli_bin, rpc_endpoint, token, None, "acquire", "--role", "controller")
             epoch = acq["data"]["lease_epoch"]
@@ -430,13 +465,15 @@ def verify_single_target(
                 if full_suite:
                     tgt_res = run_cli(cli_bin, rpc_endpoint, token, epoch, "debug", "targets")
                     tgt = tgt_res["data"]["targets"][0]
-                    assert "spidermonkey" in tgt.get("engine", {}), f"Expected spidermonkey engine in targets: {tgt}"
                     debug_report = {
                         "target": {name: tgt[name] for name in (
                             "backend", "build_profile", "engine", "engine_version", "execution_mode",
                             "framework", "generation_id", "scope_debug_supported", "source_breakpoints_supported",
                         ) if name in tgt},
-                        "scopeDebugSupported": bool(tgt.get("scope_debug_supported")),
+                        "scopeDebugSupported": tgt.get("scope_debug_supported"),
+                        "unsupportedCommands": check_web_debug(
+                            cli_bin, rpc_endpoint, token, epoch, tgt, rel["data"]["new_generation"],
+                        ),
                     }
 
                 # 7. Capability registry + trace checks
@@ -487,11 +524,8 @@ def verify_single_target(
                 assert mot_snap["ok"] and mot_snap["data"]["snapshot"]["clock_mode"] == "live_debug"
             elif framework == "redux":
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "save-btn", env))
-                w_fault = run_cli_allow_fail(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "fault-alert")
-                if not w_fault.get("ok"):
-                    badge_q = run_cli_allow_fail(cli_bin, rpc_endpoint, token, epoch, "query", "--id", "save-state-badge")
-                    st_dbg = http_json(f"{web_url}bridge/state")
-                    raise AssertionError(f"redux: wait fault-alert failed: {w_fault} | click={clicks[-1]} | badge={badge_q} | bridge_state={st_dbg}")
+                w_fault = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "fault-alert")
+                assert w_fault.get("ok"), "redux: wait fault-alert failed"
                 clicks.append(xdotool_click_target(cli_bin, rpc_endpoint, token, epoch, web_url, "retry-save-btn", env))
                 w_toast = run_cli(cli_bin, rpc_endpoint, token, epoch, "wait", "--id", "saved-toast")
                 assert w_toast["ok"], f"redux: wait saved-toast failed: {w_toast}"

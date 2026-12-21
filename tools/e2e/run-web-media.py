@@ -243,12 +243,14 @@ def exercise_video(view):
     assert not view.read("video-device"), "inline playback should not advertise an external window"
     click("video-subtitle", "video-clear-subtitle")
     if view.options.replace_captions:
-        view.node("video-caption-file", "From Home")
+        view.node("video-caption-file", "File to load")
         click("video-caption-next", "video-caption-file", "b.vtt")
         click("video-subtitle", "video-status", "Subtitles loaded")
         click("video-caption-next", "video-caption-file", "broken.srt")
         click("video-subtitle", "video-status", "Choose UTF-8 SRT or WebVTT")
         view.node("video-subtitle-state", "Subtitles loaded")
+        view.node("video-subtitle-target", "a.mp4")
+        view.node("video-caption-file", "File to load · Imports/broken.srt")
     _, before = view.node("video-play")
     view.cli("act", "video-play", "--action", "click")
     view.node("video-status", "Select Play directly", before + 1)
@@ -385,7 +387,9 @@ def seek_limits(options, browser, fixtures, *, host, cli, boots, **_):
             })
             node("file-list", "Imports/" + name)
             canvas.report.setdefault("originals", {})[name] = hashlib.sha256(data).hexdigest()
-        click("nav-video", "video-candidate", "a.mp4")
+        click("nav-video", "video-candidate", "Imports/tail.mkv")
+        node("video-origin", "Latest from Files")
+        click("video-file-prev", "video-candidate", "Imports/a.mp4")
         click("video-import", "video-current", "a.mp4")
         # The library may contain a position from a longer version of the file.
         click("video-forward", "video-position", "10.0s")
@@ -473,7 +477,7 @@ def drive(options, browser, clip, *, host, cli, boots, **_):
                       files={"name":name, "mimeType":mime, "buffer":data})
                 node("file-list", "Imports/" + name)
                 originals["Imports/" + name] = hashlib.sha256(data).hexdigest()
-        start_playlist(canvas)
+        start_playlist(canvas, from_files=options.video_only)
         if options.expect_unsupported:
             node("video-position", "Playback unavailable")
             assert not read("video-play"), "Unsupported playback must not be actionable"
@@ -534,11 +538,23 @@ def desktop_window(options, browser, clip, *, host, cli, boots, **_):
         blue = observe("blue", "blue")
         assert red == blue, (red, blue)
         view.click("video-pause", "video-play")
-        paused = float(view.node("video-position", "Paused")[0]["name"].split("s")[0])
+        label, revision = view.node("video-position", "Paused")
+        paused = float(label["name"].split("s")[0])
         assert paused > 0
+        bounds = label.get("bounds")
+        assert bounds, "Paused clock is outside the visible player"
+        view.report["pausedClock"] = {"bounds": bounds, "revision": revision}
+        # A clipped label may retain a narrow strip of bounds. Require the 18px clock and painted text.
+        assert (0 < bounds["width"] <= rect["width"] and 18 <= bounds["height"] <= rect["height"]
+                and rect["x"] <= bounds["x"] <= rect["x"] + rect["width"] - bounds["width"]
+                and rect["y"] <= bounds["y"] <= rect["y"] + rect["height"] - bounds["height"]), bounds
         view.snapshot("paused", rect)
         with Image.open(options.out / "paused.png") as image:
             color = next(c for c in ("red", "blue") if surface(image, c) == red)
+            x, y = bounds["x"] - rect["x"], bounds["y"] - rect["y"]
+            assert y >= red[3], "Paused clock overlaps the movie"
+            clock_image = image.crop((x, y, x + bounds["width"], y + bounds["height"])).convert("L")
+            assert ImageStat.Stat(clock_image).stddev[0] > 10, "No text in paused clock region"
         started = time.monotonic()
         view.page.wait_for_timeout(2100)  # Longer than one color interval.
         held = float(view.node("video-position", "Paused")[0]["name"].split("s")[0])

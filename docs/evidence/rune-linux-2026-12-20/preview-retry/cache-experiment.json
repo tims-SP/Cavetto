@@ -1,0 +1,522 @@
+{
+  "baseline": "8a5c55143d25051412fa2fac01ac3cdcf50115b8",
+  "patch_sha256": "c1274e35c55ca5ad31ecf6b9d8ea930a991eac70321caa9ff6d8e700a576172d",
+  "old_bridge": "107aca94b4c45067cdbf6a9d2e3a4ce62abd316ff545beaffe8aa8da18aba5bd",
+  "candidate_bridge": "b443bf94e9b8657c0027ed9a1a7e9107ca134a57ba517ae83789e695f2dbf3f2",
+  "other_input_count": 102,
+  "rows": [
+    {
+      "mode": "cold",
+      "variant": "a-post",
+      "version": "156.0.8078.79",
+      "interactiveMs": 15124.75,
+      "cpu": {
+        "usage_usec": 68352051,
+        "nice_usec": 7876609,
+        "nr_periods": 171,
+        "nr_throttled": 160
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    },
+    {
+      "mode": "reload",
+      "variant": "a-post",
+      "version": "156.0.8078.79",
+      "interactiveMs": 10550.735,
+      "cpu": {
+        "usage_usec": 45297954,
+        "nice_usec": 5444594,
+        "nr_periods": 115,
+        "nr_throttled": 90
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    },
+    {
+      "mode": "cold",
+      "variant": "b-pre",
+      "version": "156.0.8078.79",
+      "interactiveMs": 17283.675,
+      "cpu": {
+        "usage_usec": 75914298,
+        "nice_usec": 8104349,
+        "nr_periods": 190,
+        "nr_throttled": 183
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    },
+    {
+      "mode": "reload",
+      "variant": "b-pre",
+      "version": "156.0.8078.79",
+      "interactiveMs": 7669.365,
+      "cpu": {
+        "usage_usec": 33569861,
+        "nice_usec": 4102289,
+        "nr_periods": 84,
+        "nr_throttled": 74
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    },
+    {
+      "mode": "cold",
+      "variant": "c-pre",
+      "version": "156.0.8078.79",
+      "interactiveMs": 15680.18,
+      "cpu": {
+        "usage_usec": 70094122,
+        "nice_usec": 8547696,
+        "nr_periods": 176,
+        "nr_throttled": 168
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    },
+    {
+      "mode": "reload",
+      "variant": "c-pre",
+      "version": "156.0.8078.79",
+      "interactiveMs": 8772.29,
+      "cpu": {
+        "usage_usec": 38866624,
+        "nice_usec": 5051354,
+        "nr_periods": 98,
+        "nr_throttled": 92
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    },
+    {
+      "mode": "cold",
+      "variant": "d-post",
+      "version": "156.0.8078.79",
+      "interactiveMs": 15626.7,
+      "cpu": {
+        "usage_usec": 70246096,
+        "nice_usec": 8738085,
+        "nr_periods": 176,
+        "nr_throttled": 174
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    },
+    {
+      "mode": "reload",
+      "variant": "d-post",
+      "version": "156.0.8078.79",
+      "interactiveMs": 7174.75,
+      "cpu": {
+        "usage_usec": 35393984,
+        "nice_usec": 4757824,
+        "nr_periods": 89,
+        "nr_throttled": 79
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    },
+    {
+      "mode": "cold",
+      "variant": "e-post",
+      "version": "156.0.8078.79",
+      "interactiveMs": 20744.06,
+      "cpu": {
+        "usage_usec": 88190125,
+        "nice_usec": 7988558,
+        "nr_periods": 230,
+        "nr_throttled": 153
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    },
+    {
+      "mode": "reload",
+      "variant": "e-post",
+      "version": "156.0.8078.79",
+      "interactiveMs": 7929.295,
+      "cpu": {
+        "usage_usec": 32958623,
+        "nice_usec": 3909259,
+        "nr_periods": 92,
+        "nr_throttled": 28
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 600,
+      "decoded": 70808341
+    },
+    {
+      "mode": "cold",
+      "variant": "f-pre",
+      "version": "156.0.8078.79",
+      "interactiveMs": 17436.345,
+      "cpu": {
+        "usage_usec": 71263552,
+        "nice_usec": 6474898,
+        "nr_periods": 187,
+        "nr_throttled": 119
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    },
+    {
+      "mode": "reload",
+      "variant": "f-pre",
+      "version": "156.0.8078.79",
+      "interactiveMs": 5315.495,
+      "cpu": {
+        "usage_usec": 23637613,
+        "nice_usec": 2736960,
+        "nr_periods": 65,
+        "nr_throttled": 21
+      },
+      "actions": 5,
+      "timeout": null,
+      "wasmTransfer": 70808941,
+      "decoded": 70808341
+    }
+  ],
+  "network": {
+    "e-post": [
+      {
+        "asset": "cavetto_rune_web_host_bg.wasm",
+        "status": null,
+        "ifNoneMatch": null,
+        "cacheControl": null
+      },
+      {
+        "asset": "cavetto_spidermonkey.wasm",
+        "status": null,
+        "ifNoneMatch": null,
+        "cacheControl": null
+      },
+      {
+        "asset": "cavetto_rune_web_host_bg.wasm",
+        "status": 200,
+        "ifNoneMatch": null,
+        "cacheControl": "private, no-cache"
+      },
+      {
+        "asset": "cavetto_spidermonkey.wasm",
+        "status": 200,
+        "ifNoneMatch": null,
+        "cacheControl": "private, no-cache"
+      },
+      {
+        "asset": "cavetto_rune_web_host_bg.wasm",
+        "status": null,
+        "ifNoneMatch": "\"212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea\"",
+        "cacheControl": null
+      },
+      {
+        "asset": "cavetto_spidermonkey.wasm",
+        "status": null,
+        "ifNoneMatch": "\"969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86\"",
+        "cacheControl": null
+      },
+      {
+        "asset": "cavetto_rune_web_host_bg.wasm",
+        "status": 304,
+        "ifNoneMatch": null,
+        "cacheControl": "private, no-cache"
+      },
+      {
+        "asset": "cavetto_spidermonkey.wasm",
+        "status": 304,
+        "ifNoneMatch": null,
+        "cacheControl": "private, no-cache"
+      }
+    ],
+    "f-pre": [
+      {
+        "asset": "cavetto_rune_web_host_bg.wasm",
+        "status": null,
+        "ifNoneMatch": null,
+        "cacheControl": null
+      },
+      {
+        "asset": "cavetto_spidermonkey.wasm",
+        "status": null,
+        "ifNoneMatch": null,
+        "cacheControl": null
+      },
+      {
+        "asset": "cavetto_rune_web_host_bg.wasm",
+        "status": 200,
+        "ifNoneMatch": null,
+        "cacheControl": "no-store"
+      },
+      {
+        "asset": "cavetto_spidermonkey.wasm",
+        "status": 200,
+        "ifNoneMatch": null,
+        "cacheControl": "no-store"
+      },
+      {
+        "asset": "cavetto_rune_web_host_bg.wasm",
+        "status": null,
+        "ifNoneMatch": null,
+        "cacheControl": null
+      },
+      {
+        "asset": "cavetto_spidermonkey.wasm",
+        "status": null,
+        "ifNoneMatch": null,
+        "cacheControl": null
+      },
+      {
+        "asset": "cavetto_spidermonkey.wasm",
+        "status": 200,
+        "ifNoneMatch": null,
+        "cacheControl": "no-store"
+      },
+      {
+        "asset": "cavetto_rune_web_host_bg.wasm",
+        "status": 200,
+        "ifNoneMatch": null,
+        "cacheControl": "no-store"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "name": "pkg/cavetto_spidermonkey.wasm",
+      "status": 200,
+      "length": 38841111,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86\""
+    },
+    {
+      "name": "pkg/cavetto_spidermonkey.wasm",
+      "status": 304,
+      "length": 0,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86\""
+    },
+    {
+      "name": "pkg/cavetto_spidermonkey.wasm",
+      "status": 304,
+      "length": 0,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86\""
+    },
+    {
+      "name": "pkg/cavetto_spidermonkey.wasm",
+      "status": 304,
+      "length": 0,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86\""
+    },
+    {
+      "name": "pkg/cavetto_spidermonkey.wasm",
+      "status": 304,
+      "length": 0,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86\""
+    },
+    {
+      "name": "pkg/cavetto_spidermonkey.wasm",
+      "status": 200,
+      "length": 38841111,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86\""
+    },
+    {
+      "name": "pkg/cavetto_spidermonkey.wasm",
+      "status": 200,
+      "length": 38841111,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"b6d2c4b965c42c1f69bcff8ac0d6beec19e668e43f2362908b14ccc850567872\""
+    },
+    {
+      "name": "pkg/cavetto_spidermonkey.wasm",
+      "status": 404,
+      "length": 9,
+      "policy": [
+        "no-store"
+      ],
+      "tag": null
+    },
+    {
+      "name": "pkg/cavetto_spidermonkey.wasm",
+      "status": 200,
+      "length": 3329500,
+      "policy": [
+        "no-store"
+      ],
+      "tag": null
+    },
+    {
+      "name": "pkg/cavetto_rune_web_host_bg.wasm",
+      "status": 200,
+      "length": 31967230,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea\""
+    },
+    {
+      "name": "pkg/cavetto_rune_web_host_bg.wasm",
+      "status": 304,
+      "length": 0,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea\""
+    },
+    {
+      "name": "pkg/cavetto_rune_web_host_bg.wasm",
+      "status": 304,
+      "length": 0,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea\""
+    },
+    {
+      "name": "pkg/cavetto_rune_web_host_bg.wasm",
+      "status": 304,
+      "length": 0,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea\""
+    },
+    {
+      "name": "pkg/cavetto_rune_web_host_bg.wasm",
+      "status": 304,
+      "length": 0,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea\""
+    },
+    {
+      "name": "pkg/cavetto_rune_web_host_bg.wasm",
+      "status": 200,
+      "length": 31967230,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea\""
+    },
+    {
+      "name": "pkg/cavetto_rune_web_host_bg.wasm",
+      "status": 200,
+      "length": 31967230,
+      "policy": [
+        "private, no-cache"
+      ],
+      "tag": "\"c863b1b0aafa8b0eb7247f28474131ab47eac6540d2b673cfdf35c7fa5d78243\""
+    },
+    {
+      "name": "pkg/cavetto_rune_web_host_bg.wasm",
+      "status": 404,
+      "length": 9,
+      "policy": [
+        "no-store"
+      ],
+      "tag": null
+    },
+    {
+      "name": "pkg/cavetto_rune_web_host_bg.wasm",
+      "status": 200,
+      "length": 3329500,
+      "policy": [
+        "no-store"
+      ],
+      "tag": null
+    },
+    {
+      "name": "bridge/state",
+      "status": 200,
+      "length": 178,
+      "policy": [
+        "no-store"
+      ],
+      "tag": null
+    },
+    {
+      "name": "",
+      "status": 200,
+      "length": 14756,
+      "policy": [
+        "no-store"
+      ],
+      "tag": null
+    },
+    {
+      "name": "pkg/cavetto_video.wasm",
+      "status": 200,
+      "length": 3329500,
+      "policy": [
+        "no-store"
+      ],
+      "tag": null
+    },
+    {
+      "name": "pkg/cavetto_rune_web_host.js",
+      "status": 200,
+      "length": 137099,
+      "policy": [
+        "no-store"
+      ],
+      "tag": null
+    },
+    {
+      "name": "platforms/web/cavetto-web-runtime.js",
+      "status": 200,
+      "length": 89237,
+      "policy": [
+        "no-store"
+      ],
+      "tag": null
+    },
+    {
+      "name": "bridge/source",
+      "status": 403,
+      "length": 22,
+      "policy": [
+        "no-store"
+      ],
+      "tag": null
+    }
+  ],
+  "limits": "Local Linux Chromium, software rendering, two new private browser contexts per version, then one new persistent directory per version. Browser cache size was not configured. Concurrent builds. Local response test used known engine bytes and temporary fixtures. This test cannot establish production latency."
+}

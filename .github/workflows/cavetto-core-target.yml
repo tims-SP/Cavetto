@@ -162,6 +162,7 @@ jobs:
           python tools/build_media.py wasm --out pkg/cavetto_video.wasm
           node tools/verify-web-abi.mjs --wasm=pkg/cavetto_rune_web_host_bg.wasm --video=pkg/cavetto_video.wasm --binding=pkg/cavetto_rune_web_host.js
           bash tools/test-core-debugger.sh chromium firefox webkit
+          python crates/cavetto-spidermonkey/tests/browser.py chromium firefox webkit
       - name: Browser Rune, storage and signed upgrade recovery
         if: inputs.target == 'web'
         run: |

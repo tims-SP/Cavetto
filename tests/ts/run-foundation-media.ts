@@ -85,10 +85,52 @@ function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board
   };
 }
 
+async function verifyPassages() {
+  const reader = open("feed-reader");
+  const a = { id: "a", title: "No result in the title", pages: ["Café at the quay"] };
+  const b = { id: "b", title: "South", pages: ["Arrival", "山 · Café · café", "Rain starts"] };
+  const c = { id: "c", title: "North", pages: ["Wind", "河 · Cafe", "\u0301 by the sea"] };
+  const load = (articles: typeof a[], revision = 1) =>
+    reader.load({ articles, trackProgress: true, feed: { source: "local", revision } });
+  await load([a, b, c]);
+  await reader.click("article-find");
+  reader.rendered("Search article text");
+  await reader.search("passage-search", "TITLE", 1);
+  reader.rendered("No matches");
+  await reader.click("passage-next");
+  await reader.search("passage-search", "  CAFE\u0301 ", 2);
+  reader.rendered("Matches · 3");
+  await reader.click("collect", { action: "collect", id: "a" });
+  await reader.click("passage-next", { action: "read_progress", id: "b", page: 1 });
+  reader.rendered("山 · Café · café");
+  await reader.click("collect", { action: "collect", id: "b" });
+  await reader.click("passage-prev", { action: "read_progress", id: "a", page: 0 });
+  await reader.click("passage-prev", { action: "read_progress", id: "c", page: 1 });
+  await reader.search("passage-search", "Café by the sea", 3);
+  reader.rendered("Matches · 1");
+  await reader.click("passage-next");
+  await reader.search("passage-search", "arrival山", 4);
+  await reader.click("passage-next", { action: "read_progress", id: "b", page: 0 });
+  await reader.click("passage-clear");
+  await reader.click("passage-prev");
+  await reader.click("collect", { action: "collect", id: "b" });
+  await reader.search("passage-search", "Rain", 5);
+  await load([b, a, c]);
+  await reader.click("passage-next", { action: "read_progress", id: "b", page: 2 });
+  await load([c], 2);
+  await reader.click("passage-next");
+  await reader.click("article-find");
+  await reader.search("passage-search", "河", 6);
+  await reader.click("passage-next", { action: "read_progress", id: "c", page: 1 });
+  await reader.click("article-find");
+  await reader.click("passage-prev");
+  reader.clean();
+}
+
 async function verifyReading() {
   const entries = Array.from({ length: 7 }, (_, index) => ({
     id: String(index),
-    title: index === 5 ? "远山 / Mountains" : "Title " + index,
+    title: index === 5 ? "远山 / Mountains Café" : "Title " + index,
     pages: ["Body " + index, "Page " + index],
   }));
   const reader = open("feed-reader");
@@ -101,11 +143,11 @@ async function verifyReading() {
   reader.rendered(themes.dark.foreground);
   reader.rendered(themes.dark.input);
   await reader.click("article-later");
-  reader.rendered("远山 / Mountains");
+  reader.rendered("远山 / Mountains Café");
   await reader.click("article-earlier");
   await reader.search("article-search", "Missing", 2);
   reader.rendered("No matches");
-  await reader.search("article-search", "山", 3);
+  await reader.search("article-search", "山 / mountains cafe\u0301", 3);
   reader.rendered("Matches · 1");
   // A late edit cannot replace the latest controlled value or change the reading position.
   await reader.search("article-search", "Title", 2);
@@ -299,7 +341,7 @@ async function verifyVideo() {
   await video.click("video-play");
   await video.load({ ...state, playlist: [b], current: b.id, opening: true });
   video.rendered("Opening…");
-  video.rendered("From Home · a.srt");
+  video.rendered("File to load · a.srt");
   video.rendered("Load a subtitle file for the current video.");
   await video.click("video-play");
   await video.click("video-forward");
@@ -313,12 +355,13 @@ async function verifyVideo() {
   await video.click("video-playlist-next", { action: "video_next" });
   await video.load({ ...state, playlist: [a, b], current: a.id });
   video.rendered("Current · a.mp4");
+  video.rendered("Subtitles for a.mp4");
   await video.click("video-select", { action: "video_select", id: b.id });
   await video.click("video-playlist-previous", { action: "video_previous" });
   await video.click("video-next");
   video.rendered("In playlist · a.mp4");
   await video.click("video-caption-next");
-  video.rendered("From Home · b.vtt");
+  video.rendered("File to load · b.vtt");
   await video.click("video-subtitle", { action: "video_subtitle_file", path: "b.vtt" });
   await video.load({ ...state, playlist: [a, b], current: a.id, subtitle_files: [], subtitle_loaded: true });
   video.rendered("Subtitles loaded");
@@ -348,7 +391,205 @@ async function verifyVideo() {
   video.clean();
 }
 
+async function verifyHomeSearch() {
+  for (const [name, id, collection, extension] of [
+    ["images", "image", "items", "png"],
+    ["books", "book", "shelf", "txt"],
+    ["video", "video", "playlist", "mp4"],
+  ] as const) {
+    const app = open(name);
+    const prefix = "Imports/Sketches from our summer journey - ";
+    const paths = ["First", "Ink", "Cloud", "Rain", "江上"].map(file => prefix + file + "." + extension);
+    const suggested = open(name);
+    const refresh = (recentImport: string, taken: string[] = []) => suggested.load({
+      [collection]: taken.map(path => ({ name: path, id: path, title: path, edits: { brightness: 0 }, tags: [] })),
+      available: paths,
+      recentImport,
+    });
+    await refresh(paths[3]!);
+    suggested.rendered("Latest from Files");
+    await suggested.click(id + "-import", { action: name + "_import", path: paths[3] });
+    await suggested.click(id + "-file-prev");
+    await refresh(paths[4]!);
+    await suggested.click(id + "-import", { action: name + "_import", path: paths[2] });
+    await suggested.click(id + "-latest");
+    await suggested.click(id + "-import", { action: name + "_import", path: paths[4] });
+    await refresh(paths[4]!, [paths[4]!]);
+    await suggested.click(id + "-latest");
+    await suggested.click(id + "-import", { action: name + "_import", path: paths[0] });
+    suggested.clean();
+    const load = (available: string[]) => app.load({ [collection]: [], available });
+    await load(paths);
+    await app.click(id + "-browse");
+    app.rendered(id + "-source-search");
+    app.rendered(prefix + "Ink." + extension);
+    await app.search(id + "-source-search", "missing", 1);
+    app.rendered("No matches");
+    await app.click(id + "-browse");
+    await app.click(id + "-import", { action: name + "_import", path: paths[0] });
+    await app.click(id + "-browse");
+    await app.search(id + "-source-search", " INK ", 2);
+    await app.click(id + "-source-pick-1");
+    await load([...paths].reverse());
+    await app.click(id + "-import", { action: name + "_import", path: paths[1] });
+    await app.click(id + "-browse");
+    await app.search(id + "-source-search", "江上", 3);
+    await app.click(id + "-source-pick-0");
+    await app.click(id + "-import", { action: name + "_import", path: paths[4] });
+    app.clean();
+  }
+}
+
+async function verifyShelfLookup() {
+  const books = open("books");
+  const available = ["a.txt", "b.txt"];
+  const first = { id: "a", name: "a.txt", title: "Shared Title", author: "Ada Lovelace", passages: 3 };
+  const second = { id: "b", name: "b.txt", title: "Shared Title", author: "Café Reader", passages: 5 };
+  const read = (book: typeof first) => ({
+    id: book.id,
+    title: book.title,
+    author: book.author,
+    chapter: "Start",
+    position: 0,
+    passages: book.passages,
+    text: "Chapter one",
+    bookmarked: false,
+  });
+
+  // Both books share a title, so only the secondary fields can narrow the shelf.
+  await books.load({ shelf: [first, second], current: read(first), available });
+  // The query arrives decomposed, so a single match proves both sides compare as NFC.
+  await books.search("book-search", "Café Reader".normalize("NFD"), 1);
+  books.rendered("Matches · 1");
+  // The current book renders no pick button, so only the other row can be chosen.
+  await books.click("book-pick-1");
+  await books.click("book-select", { action: "books_select", id: second.id });
+
+  // The exact original file name narrows the shelf, and the pick keeps its shelf index.
+  await books.load({ shelf: [first, second], current: read(second), available });
+  await books.click("book-clear");
+  await books.search("book-search", first.name, 2);
+  books.rendered("Matches · 1");
+  await books.click("book-pick-0");
+  await books.click("book-select", { action: "books_select", id: first.id });
+
+  books.clean();
+}
+
+async function verifyNotesLookup() {
+  const books = open("books");
+  await books.load({
+    shelf: [],
+    excerpts: [
+      { index: 3, title: "Sapiens — Passage 1", chapter: "Part One", text: "Nothing in biology makes sense except in the light of evolution", passage: 1 },
+      { index: 11, title: "Cosmos — Passage 9", chapter: "Chapter IX", text: "The shores of the cosmic ocean await the wanderer", passage: 9 },
+    ],
+  });
+  await books.search("excerpt-search", "Nothing in biology makes sense", 1);
+  await books.search("excerpt-search", "Part One", 2);
+  await books.click("excerpt-pick-0");
+  await books.click("book-export", { action: "books_export", index: 3 });
+  books.clean();
+}
+
+async function verifyTagsLookup() {
+  const images = open("images");
+  const available = ["a.jpg", "b.png", "c.png"];
+  const a = {
+    id: "a", name: "a.jpg", meta: "2 × 2", edits: { brightness: 0 },
+    hidden: false, favorite: false, tags: ["picked"], labels: "",
+  };
+  const b = {
+    id: "b", name: "b.png", meta: "2 × 2", edits: { brightness: 0 },
+    hidden: false, favorite: false, tags: [], labels: "",
+  };
+  const c = {
+    id: "c", name: "c.png", meta: "2 × 2", edits: { brightness: 0 },
+    hidden: true, favorite: false, tags: ["picked"], labels: "",
+  };
+  await images.load({ items: [a, b, c], selected: b.id, available });
+  await images.search("image-search", "picked", 2);
+  images.rendered("Matches · 1");
+  await images.click("image-pick-0", { action: "images_select", id: a.id });
+  images.clean();
+}
+
+async function verifyCaptionsLookup() {
+  const video = open("video");
+  const a = { id: "a", name: "a.mp4", title: "A" };
+  const state = {
+    available: ["a.mp4", "b.mp4"],
+    playlist: [a],
+    current: a.id,
+    position: 0,
+    playing: false,
+    playback: "local",
+    subtitle_capable: true,
+    subtitle_files: ["a.srt", "b.vtt", "c.vtt"],
+  };
+  await video.load(state);
+  video.rendered("Search subtitles");
+  video.rendered("Current · a.mp4");
+  video.rendered("File to load · a.srt");
+  await video.click("video-caption-next");
+  video.rendered("File to load · b.vtt");
+  await video.click("video-caption-prev");
+  video.rendered("File to load · a.srt");
+  await video.search("caption-search", "b.vtt", 1);
+  video.rendered("Matches · 1");
+  await video.click("caption-pick-1");
+  video.rendered("File to load · b.vtt");
+  await video.search("caption-search", "vtt", 2);
+  await video.click("caption-pick-2");
+  video.rendered("File to load · c.vtt");
+  await video.click("video-subtitle", { action: "video_subtitle_file", path: "c.vtt" });
+  video.clean();
+}
+
+async function verifyCollectedReading() {
+  const board = open("staging-board");
+  await board.load({ items: [{ id: "a", title: "A", canRead: false }] });
+  await board.click("board-read");
+  await board.load({ items: [{ id: "a", title: "A", canRead: true }], saveBlocked: true });
+  await board.click("board-read", { action: "read_collected", id: "a" });
+
+  const reader = open("feed-reader");
+  const articles = [
+    { id: "a", title: "Same Title", pages: ["a.1", "a.2"] },
+    { id: "b", title: "Same Title", pages: ["b.1", "b.2"] },
+  ];
+  await reader.load({ articles, openArticle: "b", progress: { id: "b", page: 1 } });
+  reader.rendered("b.2");
+  // A manual page change stays put instead of re-jumping to the opened article.
+  await reader.click("article-page-prev");
+  reader.rendered("b.1");
+  await reader.load({ articles, openArticle: "a", progress: { id: "a", page: 8 } });
+  reader.rendered("a.1");
+  const duplicate = articles[1]!;
+  await reader.load({articles: [...articles, duplicate], openArticle: "b"});
+  await reader.click("article-page");
+  reader.rendered("a.2");
+  await reader.load({articles, openArticle: "absent"});
+  await reader.click("article-page-prev");
+  reader.rendered("a.1");
+  board.clean();
+  await reader.load({ articles, feed: { source: "welcome", revision: 0, upgrade: "available", canOpen: false, pending: false } });
+  await reader.click("reader-source-menu");
+  await reader.click("reader-feed-upgrade", { action: "review_feed_update" });
+  await reader.load({ articles, feed: { source: "welcome", revision: 0, upgrade: "confirm", canOpen: false, pending: false } });
+  await reader.load({ articles, feed: { source: "welcome", revision: 0, upgrade: "confirm", canOpen: false, pending: false }, openArticle: "b" });
+  await reader.click("reader-feed-cancel", { action: "cancel_feed_update" });
+  reader.clean();
+}
+
+await verifyCollectedReading();
+await verifyShelfLookup();
+await verifyNotesLookup();
+await verifyTagsLookup();
+await verifyCaptionsLookup();
+await verifyHomeSearch();
 await verifyReading();
+await verifyPassages();
 await verifyImages();
 await verifyBooks();
 await verifyVideo();

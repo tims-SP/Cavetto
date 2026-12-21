@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect the Web Preview HUD and verify Rune effects against a real Chromium frame.
+"""Inspect the Web Preview HUD and compare Rune effects and controls to browser pixels.
 
 Run from a Web Preview kit with a built UI Kit showcase. Skipped content blur
 produces a diagnostic report and a nonzero exit code, even with an accurate HUD.
@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 from dev_credentials import control_env
@@ -138,6 +139,52 @@ def measure_wheel(page, ready, cli, report):
     require(down["y"] > 0, "Negative Rune delta did not reveal later rows")
 
 
+def measure_slider(page, ready, args, report):
+    """A completed Rune paint can still leave the previous frame on screen."""
+    cli = str(args.cli)
+    key = "showcase-slider"
+    button = key + "-inc"
+    track = suite.wait_bounds(cli, ready, key)["bounds"]
+    plus = suite.wait_bounds(cli, ready, button)["bounds"]
+    # Include the numeric label beside the track, excluding the hoverable button.
+    box = tuple(round(v) for v in (track["x"], track["y"], plus["x"], track["y"] + track["height"]))
+    left, top, right, bottom = box
+    split = round(track["x"] + track["width"])
+    require(0 <= left < split < right <= page.viewport_size["width"]
+            and 0 <= top < bottom <= page.viewport_size["height"],
+            "Slider outside the viewport")
+    slider = report["slider"] = {"box": box, "labelStart": split}
+
+    def visible(value):
+        require(float(suite.query_node(cli, ready, key)["value"]) == value, "Unexpected slider value")
+        raw = args.out / f"slider-{value}-rune.png"
+        screen = args.out / f"slider-{value}-page.png"
+        # Sample the displayed frame first. Requesting a Rune readback can
+        # wake an idle renderer and mask a missed presentation.
+        page.screenshot(path=screen)
+        suite.capture_and_verify_png(cli, ready, raw)
+        with Image.open(raw) as rune, Image.open(screen) as browser:
+            require(rune.size == browser.size, "Rune and page sizes differ")
+            expected = rune.crop(box).convert("RGB")
+            matches = browser.crop(box).convert("RGB").tobytes() == expected.tobytes()
+        slider[str(value)] = {"visible": matches}
+        require(matches, f"Browser did not display Rune slider value {value}")
+        return expected
+
+    before = visible(65)
+    result = suite.run_cli(cli, ready, "act", button, "--action", "click")["data"]
+    action = result["outcome"]
+    require(action["route"] == "host_input" and action["routedPublicId"] == button
+            and action["eventDispatched"] and action["listenerInvoked"] and action["frameChanged"],
+            "Slider activation did not change the frame")
+    event = slider["action"] = {k: action[k] for k in ("routedPublicId", "frameId", "sceneRevision")}
+    suite.confirm_action_frame(cli, ready, event, result["receipt"]["stages"])
+    after = visible(70)
+    for name, x1, x2 in (("track", left, split), ("label", split, right)):
+        region = (x1 - left, 0, x2 - left, bottom - top)
+        require(before.crop(region).tobytes() != after.crop(region).tobytes(), f"Slider {name} did not change")
+
+
 def measure(page, ready, args, report):
     def bounds(name):
         return suite.wait_bounds(str(args.cli), ready, name, timeout=25)["bounds"]
@@ -167,8 +214,10 @@ def measure(page, ready, args, report):
     pill = page.locator("#cavetto-hud-pill")
     note = page.locator("#cavetto-hud-render-info")
     panel = page.locator("#cavetto-hud-panel")
-    pill.click()
+    # Keep the pointer down across a potential frame counter update.
+    pill.click(delay=150)
     panel.wait_for(state="visible")
+    require(pill.get_attribute("aria-expanded") == "true", "HUD button did not report the open panel")
     hud = page.locator("#cavetto-hud-renderer").inner_text()
     info = note.text_content()
     require(sample["renderer"] in ("cpu", "webgpu")
@@ -199,6 +248,7 @@ def measure(page, ready, args, report):
 
     page.keyboard.press("Escape")
     panel.wait_for(state="hidden")
+    require(pill.get_attribute("aria-expanded") == "false", "HUD button did not report the closed panel")
     click("tab-base-btn")
     bounds("showcase-btn-primary")
     pill.click()
@@ -212,6 +262,7 @@ def measure(page, ready, args, report):
             result = "legacy_wheel_rejection_verified"
     else:
         measure_wheel(page, ready, str(args.cli), report)
+        measure_slider(page, ready, args, report)
     report["result"] = result
 
 
@@ -240,8 +291,9 @@ def check(args):
         require(parsed.scheme == "http" and parsed.hostname == "127.0.0.1" and parsed.port
                 and url == f"http://127.0.0.1:{parsed.port}/", "Unexpected preview URL")
         pw = stack.enter_context(sync_playwright())
-        browser = pw.chromium.launch(executable_path=args.executable)
+        browser = getattr(pw, args.browser).launch(executable_path=args.executable)
         stack.callback(browser.close)
+        report["engine"] = args.browser
         report["browser"] = browser.version
         page = browser.new_page(viewport={"width": 1280, "height": 1000}, device_scale_factor=1)
         page.goto(url, wait_until="domcontentloaded", timeout=90000)
@@ -259,13 +311,16 @@ if __name__ == "__main__":
     parser.add_argument("--web-bridge", type=Path, required=True)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--bundle", type=Path, default=Path("dist/uikit-showcase.debug.js"))
-    parser.add_argument("--executable", default=shutil.which("chromium"))
+    parser.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
+    parser.add_argument("--executable")
     parser.add_argument("--out", type=Path, required=True, help="A fresh output directory")
     parser.add_argument("--verify-legacy-wheel-rejection", action="store_true",
                         help="Use only with a legacy page or binding. Require explicit wheel rejection, consistent effects and working clicks.")
     if not __debug__:
         parser.error("Python optimizations disable the pixel assertions")
     args = parser.parse_args()
+    if args.browser == "chromium" and not args.executable:
+        args.executable = shutil.which("chromium")
     outcome = check(args)
     print(outcome)
     expected = "legacy_wheel_rejection_verified" if args.verify_legacy_wheel_rejection else "effects_verified"

@@ -17022,9 +17022,9 @@
     }
   ],
   "delivery": {
-    "objective": "2026-12-19 Cavetto Goal §§0–22。Linux 本地生产可用优先，Web Preview 同期。普通用户可安装、使用并恢复，第三方用公开 SDK、Solid、UI Kit、CLI 和文档从空工程开发、调试、签名、上传、分发、安装、更新和卸载。最终六端独立交付，§20 全部条件有可复核证据才完成。",
-    "baseline": "2026-12-19 UTC · tims-SP/Cavetto · work 从 475bfca 快进至 d3570cc095b9d5b8c6c1c8ae689e320605c059a9。Debian 13 x86_64，Rust 1.100.1，Node 24.22.3，GPUI v1.30.2，Xvfb/Mesa llvmpipe。开发包与浏览器实测不代表正式发布。",
-    "resume": "2026-12-19 20:52 UTC 起按用户指示优先后端切换、前端及开放问题。在 refactor/rune-desktop 从本地最新提交继续，先读 docs/evidence/rune-linux-2026-12-19.md 的 12 月 20 日 0442 交接记录。桌面包基于 d5b0d93b，独立开发套件为 0426。检查 git、任务、PR/Issue、依赖与验收变化，读取 python3 tools/docs_catalog.py --queue。先做可执行项，依赖继承更高优先级，同级按此表顺序。并行改造的结果须通过共同验收。旧后端记录仅为对照。每轮复测，重大变更或约十项后重审。保护用户修改，限本地受控分发，不公开发布。",
+    "objective": "Cavetto 完整应用生态建设与六端生产级交付。P0 为 Rune 全面替换 GPUI，Linux Desktop 与 Web Preview 共用应用源码，同步迁移、同步验收。Linux 本地生产可用优先，Web Preview 同期。普通用户可安装、使用并恢复，第三方用公开 SDK、Solid、UI Kit、CLI 和文档从空工程开发、调试、签名、上传、分发、安装、更新和卸载。最终六端独立交付，§20 全部条件有可复核证据才完成。",
+    "baseline": "tims-SP/Cavetto · main d3570cc095b9d5b8c6c1c8ae689e320605c059a9 · Rune 候选 #174 6023c3d4e874258eb5404ecc91e41a8b6c7bdcb0。旧后端与历史开发包仅作对照。",
+    "resume": "从 python3 tools/docs_catalog.py --queue、git 现场及 #174 对应提交的 PR、Issue、审查和 CI 增量恢复。WIP 限一条双端功能主线和一次独立审查。先修复同源双端运行、输入与重挂载首败，再复核签名应用全链路。优先解除阻塞，前置继承优先级，每轮增量复测，每阶段全审。各端须分别保留业务、真实 GUI、组合与用户场景证据。Web Preview 不计正式 Web。仅本地受控分发，不公开发布。",
     "principle": "每项架构与技术选型均在本队列先审六端。优先评估可嵌入、静态链接的共享实现，包括编入 WebAssembly 的路径。跨端不能照搬时需说明约束和替代方案。每项共用一份契约，逐端列出落地路径、宿主适配、证据和未验证项。Linux 可以先验证，结果只归属 Linux。Web Preview 与 Web 产品分别验收。",
     "decisions": {
       "video": {
@@ -17853,7 +17853,7 @@
           "04:08 UTC · 本轮 tools/tests 全量 474 项通过，Node 26 项、类型检查、Foundation Shell 及本地打包后双宿主回归通过。非 Linux 测试收集曾因引用仅 Linux 导入的模块而失败，已移至方法内，模拟非 Linux 且无 dpkg 的导入通过。未运行对应系统。",
           "04:14 UTC · 自 04:06 起 GitHub PR 和 Issue 无新变化。ChatGPT 复核暂存脚本发现正则误读注释，MiniMax DeepSeek 提供用例草稿。e688e004 以语法树统一打包、启动和架构检查。复核两端识别相同 14 份脚本，474 项 Python 测试、项目启动的 11 项 Node 测试及类型检查通过。"
         ],
-        "limits": "旧 CI 不代表本次验收",
+        "limits": "原核对结论限当时范围。#174 新增修改、历史讨论与 CI 的全量复核未完成。",
         "next": "每轮复查新增条目与未结束检查，最终验收重读全历史。",
         "decisions": [
           "release"
@@ -17905,7 +17905,7 @@
       },
       {
         "id": "M1-RUNE",
-        "title": "移除旧后端，建立唯一 Rune 绘制路径",
+        "title": "Rune 全面替换 GPUI，Linux Desktop 与 Web Preview 同步迁移验收",
         "source": "Goal §§5–8 · #172 · 2026-12-19 用户优先级指示",
         "feature": "FTR-SCN-002",
         "value": "先统一生产、预览、工具和基准的底层接口，消除重复迁移",
@@ -17914,7 +17914,7 @@
         "dependencies": [],
         "status": "部分完成",
         "requirement": "固定 dbc123fea7ed079d32b496bfdcfea5623bf8735a，L4 只用公开 API。保留 7a5f19c 历史链及证据。",
-        "acceptance": "无 Zed 干净构建，Linux 原生窗口渲染 Solid，真实点击驱动 JS、Scene 新修订和可见新帧。",
+        "acceptance": "无 Zed 干净构建。同一提交和应用包经 Linux 原生窗口与 Web Preview 分别运行，真实输入驱动 JS、Scene 新修订与可见新帧，复核命中、调试和重挂载。任一端缺证或失败均不能通过双端验收。",
         "evidence": [
           "7a5f19c 已保留，历史目录 jq -S 快照 SHA-256 7c954db6d4f88f3b8055b5cbab5ea81da6f2c00405a1a0936783944fdca1de9f。首轮 cargo metadata --locked 与全目标依赖图 546 包，无 GPUI。",
           "6149db6 在 refactor/rune-desktop 移除旧渲染器和依赖。tools/verify_rune_dependencies.py 对锁文件、完整 metadata 与 workspace 全目标图校验通过。上游固定版本的独立窗口可接受 X11 输入及无 Vulkan 的 CPU 绘制。",
@@ -17922,14 +17922,157 @@
           "543db4f · Rune 原生分隔线默认绘制和显式覆盖像素通过，b1cc150 校验 wasm-bindgen 未引用模块。cd52a8d 后 43 项独立 L4 测试通过。",
           "23:15 联编 98ceba76、f934af09、a18fee35、9ae25ded。Scene 37+1，上一轮 Host、L4、工作台、Web 共 130 项，另用 mpv 播放真实 8 秒素材。",
           "12-20 00:15 UTC 联编 Linux e11a1629、db218bbd、5a291447、3928e680。Web Host 390beef4 与 WASI b2441813；前端与设备验收按各自摘要区分。",
-          "installation-0442 · 便携与 Debian Release 均在隔离环境启动，X11 与嵌套 Wayland 见窗口操作回执。"
+          "installation-0442 · 便携与 Debian Release 均在隔离环境启动，X11 与嵌套 Wayland 见窗口操作回执。",
+          "6fc57bbd · Linux 构建环境，verify_rune_dependencies.py 核对全目标锁定依赖图。cargo test --locked -p cavetto-scene-mutation --lib 与 -p cavetto-runtime --lib 分别通过 47、45 项，覆盖过期布局与零面积观测。未计双端 GUI 验收。",
+          "bae4cb89 · Linux Xvfb 本地调试窗口，UI Kit v3 共 58 次 Host 操作、12 次滚动、12 次 XTest 输入与 12 帧截图。13 次绘制待定，随后观测到同代次新帧，原回执保留。上轮 v2 关闭对话框时修订 16、17 共用第 78 帧，维持未通过。见 docs/evidence/rune-linux-2026-12-20/uikit。尚缺同修订 Web 联验。",
+          "本机签名 Foundation 双端各 5 次启动，JavaScript-C153.9.0，首版、故障更新与修复版打包输入一致。Linux 54 次控制、20 张窗口截图，Chromium 44 次控制、17 张画布截图。首次 Web 导航超时，后续通过。脚本批次不同，不能视作同一提交的联合验收。见 docs/evidence/rune-linux-2026-12-20/signed-checks.json。",
+          "同一示例 rev-aa60eb936019 在 Linux 和 Web Preview 分别完成 58 次动作、69 个控件标识及各 12 张截图。Web 使用优化的 Rune WASM，保留两次切换面板的绘制超时。调试工具未作同提交重建。见 docs/evidence/rune-linux-2026-12-20/scope.json。",
+          "088a2794 · Linux Rune Dev Host 与 Chromium Web Preview 运行同一 UI Kit 调试包，均覆盖 69 个控件、58 次输入、10 个浮层和 12 张截图，分别滚动 10 次、4 次。双端在线与离线复核通过。见 docs/evidence/rune-linux-2026-12-20/select/dual-host.json。",
+          "d382c7c5 · docs/evidence/rune-linux-2026-12-20/uikit-v4/summary.json。Linux X11、Chromium Web Preview 同一 UI Kit 调试包。完整套件各 62 次输入、71 个控件、18 幅画面，含两种下拉选择。输入日志和报告摘要一致。两端分别有 6、0 次操作在输入返回时尚未绘制，均已核实 Rune 下一帧与目标修订一致。复用既有宿主二进制，非正式包。Cavetto-Rune-P0-round7.zip SHA-256 727742872e53cd6224ed109e7c4de7afd4be51d02fe67f8d32ba8120aaead1fd。",
+          "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/summary.json。同一 SDK 在两个临时项目分别运行 Linux X11 和 Chromium Web Preview 笔记，发布包摘要均为 ded780e3 开头。使用已有调试宿主。Cavetto-Rune-P0-round8.zip SHA-256 840f30a7b5aa6f7ac9bc66554ba6376eac932bd826a18cd5118212e82673fff9。",
+          "cd8f512d · docs/evidence/rune-linux-2026-12-20/webkit-presentation/summary.json。同一调试应用 4b4755b2 在 Linux X11 和 Chromium Web Preview 运行，分别实测 62 次输入、71 个控件并重载，离线检查通过。原生复用同一宿主二进制，预览页变更不进入原生执行路径。Cavetto-Rune-P0-round9.zip SHA-256 c01dbf8c94414a071ab694ea0549f0616e3ad4a2290de23bb9595e08078121d2。"
         ],
         "limits": "Linux 虚拟显示，未验证物理设备或其他五端正式宿主。",
-        "next": "对照 #172 验收剩余项，补物理 GPU、多 DPI、长期输入及其他平台。",
+        "next": "在同一提交验证原生与 Web Preview 的首帧、指示器归零、弹窗关闭与重开、重挂载和签名安装。按 #172 补物理 GPU、多 DPI、长期输入及其他平台。",
         "decisions": [
           "release",
           "render",
           "runtime"
+        ]
+      },
+      {
+        "id": "M2-WORKER",
+        "title": "Web Preview 接入 Rune、Worker 与输入恢复",
+        "source": "Goal §6 M2 · #172 #58 #136",
+        "feature": "FTR-ECO-002",
+        "value": "浏览器切换布局和存储操作不丢数据",
+        "platforms": "Web Preview",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "部分完成",
+        "requirement": "原子替换 Shell，保护 Provider 及权限，拒绝未知清理范围",
+        "acceptance": "OPFS/IndexedDB、切换重启、错误和撤权场景实测",
+        "evidence": [
+          "d3570cc · Chromium 156 实际指针保存，重启后 OPFS 独立读取 206 字节与 SHA-256 相符。旧 HUD reload 未更新代次。",
+          "be49f15、9e86142 · Chromium OPFS 与 IndexedDB 回归，保护子目录，实际重读编辑结果。",
+          "3bb0886、31b7392、9f47a3f · Chromium 的 Worker 与存储流程、调试读权限和失焦处理单独检验，仍缺联编后画面验收。",
+          "Chromium 156 CPU 路径 · OPFS、IndexedDB 各 3 次启动，每次 8 个 WASI Worker，每种存储共 40 次画布点击。755d9d0 媒体检查各 50 次点击、6 份原件。",
+          "3ae5898 · 发行 JS 的 OPFS 和 IndexedDB 工作台、真实输入及原件核验。结果见 docs/evidence/rune-web-2026-12-19.md。",
+          "e0c43094 · sdk-0426/web.json，Chromium 实测刷新和 5 次热更新，等待旧 Worker 退出并核对唯一新对象及代次。",
+          "6023c3d4 的运行时源码 · Chromium 156.0.8078.79 执行 crates/cavetto-spidermonkey/tests/browser.py chromium。Solid 与 Redux 的独立 Worker 均从 Light Mode 切到 Dark Mode，修订 1→2。该测试不含 Rune 画面与 OS 输入。",
+          "docs/evidence/rune-linux-2026-12-20/ime/web/summary.json · 与原生共用 SDK、CLI 和 rev-291ccaa84ccb。Chromium 156、Fcitx5 GTK 3 候选窗口、提交、取消、撤销重做、保存及 HUD 重载后恢复通过。截图未确认预编辑拼音可见。Chromium 的 XIM 前端在纯 HTML 对照也出现夹杂字母。",
+          "7e1a258e · Chromium 156、Firefox 153、WebKit 26.5 实跑 Settings，Solid 和 Redux 都从浅色切换到深色。改动源码后保持原清单，三浏览器均以预期诊断退出，无场景输出。WebKit 最初缺运行库，在隔离目录补齐后复测。实际 Web Worker 的 4 个构建也分别在 Node 拒绝错源。见 docs/evidence/rune-linux-2026-12-20/worker-startup/settings-browsers.json。"
+        ],
+        "limits": "仅限 Chromium CPU 路径。硬件图形、WebKit 与发布环境仍待验。",
+        "next": "核对预编辑文字、独立应用、浏览器 GPU 和设备恢复。",
+        "decisions": [
+          "runtime",
+          "debug"
+        ]
+      },
+      {
+        "id": "M2-BOOT",
+        "title": "浏览器启动可见性和可用时间",
+        "source": "Goal §§6、8、15 · #157 #172",
+        "feature": "FTR-ECO-002",
+        "value": "开发者能看见启动状态，出错后能重试",
+        "platforms": "Web Preview",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "验收失败",
+        "requirement": "消除长时间无反馈，区分 WASM、主线程及 Worker 失败",
+        "acceptance": "断开服务和缺资源可重试，冷暖启动与首个真实交互有同负载对照",
+        "evidence": [
+          "首次共享构建机负载 9–28，三次可操作分别约 30、33、56 秒。浏览器基准 120 秒超时。",
+          "002b484 · 并发编译与持久化探测。Chromium 断开后点击恢复，第二个预览页没有替换当前会话。",
+          "c9eeb82 · 缺少 Worker/JS 时通过临时目录重新产出并验证 wasm-bindgen、16 个 ABI 和 SDK 导入，输出与 390beef4 完全一致。",
+          "#174 · 50583506875 的 Linux Xvfb 两个场景通过，Chromium 等待 Rune 帧与 Worker 布局超时。其余四个平台被跳过。",
+          "a2e08eb1 · Chromium CPU 调试构建，UI Kit 第 3 帧首次绘制应用内容，耗时 36,642 毫秒。完成前四次操作后，切换集合面板时新帧晚于 1,200 毫秒预算。见 docs/evidence/rune-linux-2026-12-20/uikit/web-debug。该次伴随并行编译，不能代表生产启动性能。",
+          "优化 Web Rune WASM 搭配本机调试工具，Chromium CPU 上 UI Kit 首次观测到应用画面分别用时 21409 和 25406 毫秒，切换 tab-collections-btn 均未在原有 1200 毫秒内绘制新帧。见 docs/evidence/rune-linux-2026-12-20/web-release-failures/observations.json。",
+          "相同脚本 1ac9aeeb 与输入，单独运行 Chromium GUI 时 16428 毫秒观测到应用，随后 58 次动作均取得新帧。另一次诊断从开始等待到收到数据面板帧约 970、206、187 毫秒，未测物理呈现。1200 毫秒预算未变，负载影响待复测。见 docs/evidence/rune-linux-2026-12-20/uikit/web-release。",
+          "1891d9b2 临时诊断副本 · docs/evidence/rune-linux-2026-12-20/web-release-failures/app-diagnostic-1.json。Chromium 应用窗口第 5 次输入后等待修订 6，33970 毫秒开始等待，35212 毫秒收到第 30 帧，耗时约 1242 毫秒。该帧动画回调约 1246 毫秒。同一诊断脚本复测约 682 毫秒，见 app-diagnostic-2.json。保留超时，未证明具体瓶颈或物理呈现。",
+          "7e1a258e · docs/evidence/rune-linux-2026-12-20/worker-startup/chromium-samples.json。隔离浏览器配置、Rune CPU 及同一 UI Kit 调试包，共 14 次启动。原版和仅优化摘要各 4 次，可交互时间中位数 16.11 秒和 14.65 秒，各有 1 次第 5 步进入集合面板晚帧。两项同时优化另有 1 次晚帧。独立完整 Web 套件第 5 步仍失败，见 web-ui-kit-failure/error.json。仅为本机观察，未证明因果或稳定性。",
+          "088a2794 · docs/evidence/rune-linux-2026-12-20/select/instrumented.json。Web 进入集合面板时，旧标记在 3 轮各触发 3 次画布字形测量，随包标记在 2 轮均为 0 次。后两次帧等待为 953 和 1100 毫秒。完整套件另有一次 Web 通过第 5 步，不能据此认定时延改善或消除间歇超时。",
+          "d382c7c5 · 一轮 Web Preview 在并发构建下首次内容帧被检测到的耗时为 27584 毫秒，未分离机器负载。早期验收环境的资源符号链接指向根目录外，首次启动未取得节点与画面。改用目录内资源副本后实测通过。",
+          "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/summary.json。启动模块图加载失败时原页面一直提示加载中。改用预览页加载并捕获错误，保留原控制器锁与开发包清单。Chromium、Firefox、WebKit GTK 分别依次阻断三个 JS 模块、两份 WASM 与 Worker，恢复后保留错误历史，184 个节点、1 个应用 Worker，实际滚动与点击后场景值从 65 到 70。重试前即使画出背景，也未标记应用可操作。",
+          "8a5c5514 · 独立复核 Chromium 与 Firefox 页面截图均显示 65 → 70。WebKit GTK 显示验收失败。Rune 帧为 70，Playwright 与 X11 窗口在读回前后仍为 65，继续排查 CPU 上传路径。",
+          "8a5c5514 · Chromium 新配置与刷新按旧、新、新、旧顺序实测，8 次均完成前 5 次输入。新版两次冷启动可交互分别为 15.33 秒和 16.39 秒，刷新为 7.27 秒和 7.42 秒。并发构建下的本地 CPU 数据，不能推断时延改善。原 1200 毫秒交互绘制门槛不变。",
+          "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/cache-experiment.json。试验仅为两份引擎 WASM 增加按内容校验的私有缓存。Chromium 临时配置刷新仍传输 70.8 MB，持久配置刷新两项均返回 304，Resource Timing 合计 600 字节。持久配置刷新到可交互候选为 7.93 秒，基线为 5.32 秒，各一次且有并发构建。未证明本地启动提速，撤回该试验，保留 no-store。",
+          "cd8f512d · docs/evidence/rune-linux-2026-12-20/webkit-presentation/summary.json。Linux WebKit GTK 的 WebGL2 上传曾让窗口停在前一帧。控制实验保留旧版与显式开启时的失败。预览页默认使用 Rune 的 Canvas 2D 上传后，在 6 项启动故障恢复后完成滚动与点击。读回前后，GTK 的 X11 窗口与 Rune 帧均显示 65 → 70。",
+          "cd8f512d · WPE WebKit 的 HUD 帧数在按下和抬起间从第 10 帧更新至第 11 帧，点击没有触发。摘要让按钮直接接收指针后，15 次鼠标操作与 5 次 Escape 关闭均符合预期。Chromium、Firefox 和 WebKit 分别通过合成效果、HUD、滚轮和滑块验证，先取页面截图，再逐像素对照 Rune 轨道与数字。软件渲染、虚拟显示和本地开发包结果，物理 GPU 与正式 Web 待验。",
+          "cd8f512d · 独立复核确认 Linux 的 26 次待绘制回执均有后续绘制证据。另在 browser/v2-webkit/hud.png 发现目标选项白底浅字，对比约 1.05∶1。该轮 HUD 检查仅覆盖开关与提示，选项可读性验收失败。"
+        ],
+        "limits": "未建立空载性能结论。",
+        "next": "保留 1200 毫秒门槛，复测空载和高负载时的冷启动、进入集合面板首帧，区分分发、提交、布局和绘制成本。补物理 GPU 与空目录独立工具包验收。",
+        "decisions": [
+          "render",
+          "runtime",
+          "sdk"
+        ]
+      },
+      {
+        "id": "M1-REMOUNT",
+        "title": "缓存控件重复挂载与源码归属",
+        "source": "Goal §§7–10 · #167 #169 #172 · 公开 SDK 阅读偏好示例",
+        "feature": "FTR-FRM-004",
+        "value": "切回正文后继续交互和定位原控件",
+        "platforms": "六端",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "验收失败",
+        "requirement": "Solid 重新挂载已释放的节点时重建完整子树，回收事件与调试映射",
+        "acceptance": "交替选项卡、弹层多次开启、隐藏时更新并恢复，Scene、真实 Linux 和 Web 窗口都通过且归属不增长",
+        "evidence": [
+          "3d1c29c · 旧版第 6 批缺失节点 30，修复后 Rust 接受第 7 批，Select 归属数 19→23→19。c99ec208 SDK 的 Chromium 选项卡回切、指针提交与取消通过。",
+          "d0e2af0、c73e180 · docs/evidence/rune-linux-2026-12-19/sources/lookup.json 同一 SDK 工程 d81ee592，在 X11/Chromium 中下拉菜单和页签各重建两次。ID 50、62 的九项源码查询和关闭后反查均通过。",
+          "1d77f40 · JS 1024 次卸载后误发旧目标由 1024 次降至 0。另发现 Rust 保留终态会话、能力报告和代理。",
+          "ee4e1b4 应对实窗退出后动效组未释放，保留显式全局组。按面板回收和同名交接已覆盖模块测试。",
+          "05bae98 同一源码在 Linux 和 Chromium 各通过三轮切换，回收与过期事件拒绝有记录。像素复核发现 Web 代理向下错位 40px。docs/evidence/rune-linux-2026-12-19/remount/observed.json",
+          "09f1c6b · 修正测试中遗漏父监听器冒泡的期望，明确区分 Target 和 Bubble。含非零原点的 Rune 渲染套件 92 项通过，待新版 Chromium 对照。",
+          "#174 · 156081654005 Web 卸载后 Motion 身份或轨迹非空，须区分活动对象与允许保留的终态诊断。",
+          "1ac9aeeb · docs/evidence/rune-linux-2026-12-20/remount/observations.json。Linux 与 Chromium CPU 同包各 3 轮，视口相差 40 px，过渡区域相对位置与 RGB 字节一致。重验 18 幅图，旧 Web 错位样本未通过。可拒绝跨轮帧回退、输入帧与绘制倒置、节点复用及替换截图。新检查下同包双端各三轮通过。本机未复现 #174 残留，原失败图状态不明。",
+          "7e1a258e · Linux X11 和 Chromium Web Preview 在相同 UI Kit 应用包上各完成 3 轮重挂载，分别留存 9 张画面。在线和离线检查均通过，配对复核了应用摘要和轮次。见 docs/evidence/rune-linux-2026-12-20/worker-startup/remount.json。",
+          "088a2794 · docs/evidence/rune-linux-2026-12-20/select/dual-host.json。相同调试包双端各三轮，分别核对 9 张画面，重挂载在线、离线与摘要配对均通过。",
+          "d382c7c5 · docs/evidence/rune-linux-2026-12-20/uikit-v4/summary.json。两端各 3 轮、9 张图，双端完整套件与重挂载包摘要相同，在线和离线核验通过。单端归档也要求完整套件和重挂载摘要一致。"
+        ],
+        "limits": "已覆盖两个新工程的相同操作，任意长会话和内存增长待复核。",
+        "next": "保留原 CI 首败，复核直接卸载活动轨道、动态父容器偏移、长会话内存和相同提交的双端结果。",
+        "decisions": [
+          "render",
+          "motion",
+          "runtime"
+        ]
+      },
+      {
+        "id": "M1-CI",
+        "title": "交互包资源与质量门禁",
+        "source": "Goal §10,14 · #171",
+        "feature": "FTR-PLT-004",
+        "value": "用户不会拿到无法启动或假通过的包",
+        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
+        "priority": "P0",
+        "dependencies": [],
+        "status": "验收失败",
+        "requirement": "补清单和 Web 桥，校验失败、缺测、异版本和错误实例数",
+        "acceptance": "反例被拒绝，受支持旧报告按历史边界读取，真实包可启动",
+        "evidence": [
+          "f2b74ba、f435b9c · 清单/源映射校验及二次打包。原 d3570cc 交互归档缺 sidecar，Web 预览桥 404。修复包 X11 和 Chromium 实点换色，原生退出 0。",
+          "d408a61 严格检查新报告，20 个旧归档仅以历史格式复核，两套本地真实 Linux 报告通过。",
+          "Node 24.24.0 下 npm run ci 含全部应用构建、协议、SDK 和 TypeScript 回归通过。",
+          "12-19 23:52 至 12-20 00:09 UTC · Node 24.24.0 / npm 11.21.3 的 npm run ci 和调试 bundle 全量生成通过。运行中有前端变更，需以固定提交重测。",
+          "#174 · 50583506842 首败包含 Linux library 首页计数、安装管理器拒绝错误密钥后重选、Web 动画布局与弹窗重开、重挂载。50583506800 的 select_row 首次采样没有变更。50583506835 仅文档通过。",
+          "aca62085 · Linux 本地 cargo run --locked -p cavetto-foundation-host --example library 保存及重启检查均通过。Web 调试版标准套件第二轮进入真实 TypeScript 操作，在 open-dialog-btn 失败。干净 CI、安装版与双端复验仍缺。",
+          "本机优化 Web Rune WASM 的标准 Chromium 套件通过，UA 内存取样超时。Linux 与 Web 的签名流程各自通过。UI Kit 完整流程切换到数据面板两次超时，后续重试通过。c2654c9b 独立工作树的目录检查、496 项 Python 测试与 npm run ci 通过。未完成同提交干净 CI。",
+          "00d5d2dd · 独立工作树 500 项 Python 测试及 npm run ci 通过。1891d9b2 · 分发和桌面管理 50 项针对性测试通过。",
+          "1891d9b2 · 独立工作树 506 项 Python 测试通过。7e1a258e 在 Web 工作流加入三浏览器的错源拒绝和两应用更新检查，未运行本提交的远端 CI。Linux X11 UI Kit 69 控件、58 次输入和 10 次滚动通过，离线复核通过。相同应用源码的 Web Preview 仍有晚帧。",
+          "088a2794、9df694bd · docs/evidence/rune-linux-2026-12-20/select/choices.json。两端各 5 次输入、6 张画面，分别展开、切换、关闭 Select 和 Combobox 并核对默认辅助名。独立 SDK 项目覆盖父级改值、选项隐藏与改名、显式名称优先。未验证系统读屏器播报。",
+          "136f1d37 · 088a2794 的 506 项 Python 测试中 X11 会话测试读到了空的 PID 文件。延迟写入复现后改为原子替换，同样的延迟探针通过，4 项进程管理测试连续 3 轮通过。",
+          "d382c7c5 · 当前完整验收用 v4。独立反例检查拒绝交换前后图、单像素噪声、菜单残留、错误截图宿主、类型、尺寸及包摘要不一致。v2 和 v3 仅限历史复核。"
+        ],
+        "limits": "本地复测仅归属实际运行的入口。需要相同修订的干净 CI 与双端归档，仍需独立产品验收。",
+        "next": "保留主机输出分组，补发行环境、跨平台与性能验收。",
+        "decisions": [
+          "release"
         ]
       },
       {
@@ -17947,7 +18090,8 @@
         "evidence": [
           "docs/evidence/rune-linux-2026-12-19/ecosystem/recipient-1-download-review.png 首次确认页缺字，第二次复核和应用正文正常，系统已有 Noto CJK。",
           "08bd410 · 0015 版实际窗口首次显示宽度 [7,7]，202 ms 后 [18,19]。管理器已在工作线程测量签名名称，尚待实窗复验。",
-          "2da33f7 · docs/evidence/rune-linux-2026-12-19/manager-title/summary.json。CPU 三次与软件 Vulkan 一次，冷进程首次观察和稳定画面均 [18,19]，坏签名拒绝。"
+          "2da33f7 · docs/evidence/rune-linux-2026-12-19/manager-title/summary.json。CPU 三次与软件 Vulkan 一次，冷进程首次观察和稳定画面均 [18,19]，坏签名拒绝。",
+          "ecosystem-signed/summary.json · 调试桌面首装和更新的中文标题采样 199 帧和 216 帧，覆盖 4009 和 4008 毫秒，未观测到无效字形。留存首末帧。"
         ],
         "limits": "仅当前字体集和调试构建，采样不能证明所有设备首帧。",
         "next": "复查发行包的多语言名称、无覆盖字体与高 DPI。",
@@ -18059,34 +18203,6 @@
         "decisions": [
           "render",
           "input"
-        ]
-      },
-      {
-        "id": "M1-REMOUNT",
-        "title": "缓存控件重复挂载与源码归属",
-        "source": "Goal §§7–10 · #167 #169 #172 · 公开 SDK 阅读偏好示例",
-        "feature": "FTR-FRM-004",
-        "value": "切回正文后继续交互和定位原控件",
-        "platforms": "六端",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "开发中",
-        "requirement": "Solid 重新挂载已释放的节点时重建完整子树，回收事件与调试映射",
-        "acceptance": "交替选项卡、弹层多次开启、隐藏时更新并恢复，Scene、真实 Linux 和 Web 窗口都通过且归属不增长",
-        "evidence": [
-          "3d1c29c · 旧版第 6 批缺失节点 30，修复后 Rust 接受第 7 批，Select 归属数 19→23→19。c99ec208 SDK 的 Chromium 选项卡回切、指针提交与取消通过。",
-          "d0e2af0、c73e180 · docs/evidence/rune-linux-2026-12-19/sources/lookup.json 同一 SDK 工程 d81ee592，在 X11/Chromium 中下拉菜单和页签各重建两次。ID 50、62 的九项源码查询和关闭后反查均通过。",
-          "1d77f40 · JS 1024 次卸载后误发旧目标由 1024 次降至 0。另发现 Rust 保留终态会话、能力报告和代理。",
-          "ee4e1b4 应对实窗退出后动效组未释放，保留显式全局组。按面板回收和同名交接已覆盖模块测试。",
-          "05bae98 同一源码在 Linux 和 Chromium 各通过三轮切换，回收与过期事件拒绝有记录。像素复核发现 Web 代理向下错位 40px。docs/evidence/rune-linux-2026-12-19/remount/observed.json",
-          "09f1c6b · 修正测试中遗漏父监听器冒泡的期望，明确区分 Target 和 Bubble。含非零原点的 Rune 渲染套件 92 项通过，待新版 Chromium 对照。"
-        ],
-        "limits": "已覆盖两个新工程的相同操作，任意长会话和内存增长待复核。",
-        "next": "验证过渡中动态移动外层容器，首帧代理可能沿用上帧原点。当前直接根挂载未复现。重建 Web 后与原生对照绘制、命中和长会话内存。",
-        "decisions": [
-          "render",
-          "motion",
-          "runtime"
         ]
       },
       {
@@ -18243,58 +18359,6 @@
           "release",
           "runtime",
           "debug"
-        ]
-      },
-      {
-        "id": "M2-WORKER",
-        "title": "Web Preview 接入 Rune、Worker 与输入恢复",
-        "source": "Goal §6 M2 · #172 #58 #136",
-        "feature": "FTR-ECO-002",
-        "value": "浏览器切换布局和存储操作不丢数据",
-        "platforms": "Web Preview",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "部分完成",
-        "requirement": "原子替换 Shell，保护 Provider 及权限，拒绝未知清理范围",
-        "acceptance": "OPFS/IndexedDB、切换重启、错误和撤权场景实测",
-        "evidence": [
-          "d3570cc · Chromium 156 实际指针保存，重启后 OPFS 独立读取 206 字节与 SHA-256 相符。旧 HUD reload 未更新代次。",
-          "be49f15、9e86142 · Chromium OPFS 与 IndexedDB 回归，保护子目录，实际重读编辑结果。",
-          "3bb0886、31b7392、9f47a3f · Chromium 的 Worker 与存储流程、调试读权限和失焦处理单独检验，仍缺联编后画面验收。",
-          "Chromium 156 CPU 路径 · OPFS、IndexedDB 各 3 次启动，每次 8 个 WASI Worker，每种存储共 40 次画布点击。755d9d0 媒体检查各 50 次点击、6 份原件。",
-          "3ae5898 · 发行 JS 的 OPFS 和 IndexedDB 工作台、真实输入及原件核验。结果见 docs/evidence/rune-web-2026-12-19.md。",
-          "e0c43094 · sdk-0426/web.json，Chromium 实测刷新和 5 次热更新，等待旧 Worker 退出并核对唯一新对象及代次。"
-        ],
-        "limits": "仅限 Chromium CPU 路径。硬件图形、WebKit 与发布环境仍待验。",
-        "next": "核对新 JS、独立应用、浏览器 GPU 和设备恢复。",
-        "decisions": [
-          "runtime",
-          "debug"
-        ]
-      },
-      {
-        "id": "M2-BOOT",
-        "title": "浏览器启动可见性和可用时间",
-        "source": "Goal §§6、8、15 · #157 #172",
-        "feature": "FTR-ECO-002",
-        "value": "开发者能看见启动状态，出错后能重试",
-        "platforms": "Web Preview",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "部分完成",
-        "requirement": "消除长时间无反馈，区分 WASM、主线程及 Worker 失败",
-        "acceptance": "断开服务和缺资源可重试，冷暖启动与首个真实交互有同负载对照",
-        "evidence": [
-          "首次共享构建机负载 9–28，三次可操作分别约 30、33、56 秒。浏览器基准 120 秒超时。",
-          "002b484 · 并发编译与持久化探测。Chromium 断开后点击恢复，第二个预览页没有替换当前会话。",
-          "c9eeb82 · 缺少 Worker/JS 时通过临时目录重新产出并验证 wasm-bindgen、16 个 ABI 和 SDK 导入，输出与 390beef4 完全一致。"
-        ],
-        "limits": "未建立空载性能结论。",
-        "next": "从独立工具包复测空目录重建，区分初始启动与已有缓存。",
-        "decisions": [
-          "render",
-          "runtime",
-          "sdk"
         ]
       },
       {
@@ -18480,10 +18544,13 @@
           "225814b · 18 个 Linux 测试通过，8d25bddf 在隔离 XDG 与 dpkg 安装场景均实际启动、保存、重启、卸载后原件仍可读。",
           "15492cb · docs/evidence/rune-linux-2026-12-19/release-manager/standard/summary.json。冻结构建 0115 的 Release 便携安装后实际管理签名应用，标准与紧凑版均通过。",
           "0344 Release · dc39ba0 加 31b8009 打包改动。67 项安装测试和断网隔离安装通过，便携包与 Debian 包重启可用，卸载保留 193 字节导出。构建复用缓存。docs/evidence/rune-linux-2026-12-19/installation-0344/README.md",
-          "d5b0d93b · installation-0442。脱离源码的 Release 便携安装、私有 dpkg、桌面入口、保存、重启、卸载保留文件。相同 ELF 另跑视频与签名应用。"
+          "d5b0d93b · installation-0442。脱离源码的 Release 便携安装、私有 dpkg、桌面入口、保存、重启、卸载保留文件。相同 ELF 另跑视频与签名应用。",
+          "f44b3292 制包，589d980a 验收 · docs/evidence/rune-linux-2026-12-20/installed-desktop/installed.json。相同 ELF 在 Xvfb 通过便携安装、重启、私有 dpkg 与显示回退，嵌套 Sway 完成保存、故意断线、重启、混合环境和继承连接。常规和紧凑管理器实测。117 张图独立复核。旧 ELF 内含本机构建账户路径，禁止当作已验收的发行包。",
+          "ee076fd7 · 发布缓存与普通 Cargo 构建隔离。路径重映射通过真实编译器的字符串、数组、目标设置和两种环境变量测试。5 个 Linux FFmpeg 静态库未检出本机构建账户路径，音频对象文件单独对照从 1 处降至 0 处。实际新 ELF、音频及两种包复验待完成。",
+          "b7c6fdd9 · 脱离源码后的脚本缺少打包器依赖。补齐隔离驱动文件清单，桌面与 Wayland 入口在独立挂载、进程、网络、IPC、UTS 命名空间中启动帮助命令通过。未据此确认新安装包的用户流程。"
         ],
         "limits": "Debian 13 x86_64 隔离根，Xvfb 和嵌套 Sway 软件呈现。系统包原位升级和物理桌面待验。",
-        "next": "验证旧版至新版的系统包升级、回退和断电恢复，复查已有用户的文件、应用和权限。",
+        "next": "先核验隔离缓存重建的 ELF 与两种安装包，再验证旧版至新版的系统包升级、回退和断电恢复，复查已有用户的文件、应用和权限。",
         "decisions": [
           "release",
           "render",
@@ -18534,36 +18601,13 @@
           "20:37 Host 0c34f606b3fd + CLI 06775f2e41db + SDK 658b52dadd50。X11 Xvfb / Fcitx5 XIM 拼音提交取消、选区、剪切粘贴、复合 Emoji、48ms 和 3ms 连续按键、Tab 保存，重载、重启与 1.5 倍重排通过。",
           "2a0b653 · xfwm4 实测宽度 320，早期 17b1179 下中文 XIM 有效。",
           "docs/evidence/rune-linux-2026-12-19/native-project.json · X11 选择、粘贴、中文合成、保存、重载、滚动与 1.5 倍配置下的重启恢复通过。",
-          "11903d5 · 新摘录工程以真实窗口和浏览器核对内容与焦点。"
+          "11903d5 · 新摘录工程以真实窗口和浏览器核对内容与焦点。",
+          "c812ba3b · docs/evidence/rune-linux-2026-12-20/ime/linux/summary.json。Xvfb、XTEST、Fcitx5 XIM，左右移光标隔开连续编辑后提交「你好」、取消第二次拼音输入、单次撤销及重做、保存和热重载通过。未移光标时连续删除和提交会合并为一次撤销。"
         ],
         "limits": "高 DPI、Wayland 组合输入与多语言键盘仍需验证。",
-        "next": "核对键盘命令、次键、真实输入法与撤销交错。",
+        "next": "核对键盘命令、次键、连续撤销和两端预编辑文字的可见性，复测 Wayland 与不同输入法。",
         "decisions": [
           "input"
-        ]
-      },
-      {
-        "id": "M1-CI",
-        "title": "交互包资源与质量门禁",
-        "source": "Goal §10,14 · #171",
-        "feature": "FTR-PLT-004",
-        "value": "用户不会拿到无法启动或假通过的包",
-        "platforms": "Linux, Windows, macOS, Android, iOS, Web",
-        "priority": "P0",
-        "dependencies": [],
-        "status": "部分完成",
-        "requirement": "补清单和 Web 桥，校验失败、缺测、异版本和错误实例数",
-        "acceptance": "反例被拒绝，受支持旧报告按历史边界读取，真实包可启动",
-        "evidence": [
-          "f2b74ba、f435b9c · 清单/源映射校验及二次打包。原 d3570cc 交互归档缺 sidecar，Web 预览桥 404。修复包 X11 和 Chromium 实点换色，原生退出 0。",
-          "d408a61 严格检查新报告，20 个旧归档仅以历史格式复核，两套本地真实 Linux 报告通过。",
-          "Node 24.24.0 下 npm run ci 含全部应用构建、协议、SDK 和 TypeScript 回归通过。",
-          "12-19 23:52 至 12-20 00:09 UTC · Node 24.24.0 / npm 11.21.3 的 npm run ci 和调试 bundle 全量生成通过。运行中有前端变更，需以固定提交重测。"
-        ],
-        "limits": "远端 CI 发布未授权 旧宿主结果只作历史对照，需在 Rune 重新验收。",
-        "next": "保留主机输出分组，补发行环境、跨平台与性能验收。",
-        "decisions": [
-          "release"
         ]
       },
       {
@@ -18582,7 +18626,9 @@
           "c7ee29db16d2 在 DISPLAY=:32764 或不存在的 Wayland socket 上 panic 101。无显示变量、只读目录和重复启动有明确错误。",
           "12-20 00:02–00:11 UTC · 5e3640f9 四种无效连接退出 1，无 panic。Cage 内嵌 Wayland 中 Reader→Board→Files 保存 193 字节；断开后重启核验文件摘要及收藏。docs/evidence/rune-linux-2026-12-19/wayland/。",
           "ce2afa1 · docs/evidence/rune-linux-2026-12-19/wayland-native/。实际 Sway 会话中保存 193 字节，正常关闭 0、服务中断 1、重启读回退出 0。37 项测试通过。",
-          "22d0c3a · docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json。修复只传 WAYLAND_SOCKET 时的错误拒绝。五次真实 Wayland 进程 0/1/0/0/0，13 张画面；缺失、空、三个不可用组合均退出 1，--check 仍可无显示运行。"
+          "22d0c3a · docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json。修复只传 WAYLAND_SOCKET 时的错误拒绝。五次真实 Wayland 进程 0/1/0/0/0，13 张画面；缺失、空、三个不可用组合均退出 1，--check 仍可无显示运行。",
+          "docs/evidence/rune-linux-2026-12-20/wayland/summary.json · Debug 桌面在嵌套 Sway 1.10.1、Xvfb、Pixman 下五次真实 Wayland 启动。保存、断线、重开、失效 DISPLAY 和预连接套接字的退出码为 0/1/0/0/0，导出文件一致。继承套接字的 Files 截图未见导入和打开文件夹按钮，须核实后续呈现。",
+          "复核预连接会话的文件操作差异。tools/e2e/wayland_socket.py 移除两个显示名，crates/cavetto-capability-gateway/src/file_dialog_linux.rs 的 support 要求 DISPLAY 或 WAYLAND_DISPLAY，因而不提供导入或打开目录。单套接字下门户实际可用性待验证。"
         ],
         "limits": "调试版，嵌套 Sway 和 Xvfb，不含物理呈现。",
         "next": "在冻结 Release 的安装入口复测 X11 失效、Wayland 失效、预连接和中断后恢复。",
@@ -18726,7 +18772,7 @@
       {
         "id": "M3-NODE",
         "title": "Linux Node 兼容台账和分阶段交付",
-        "source": "Goal §§5–8 · #59",
+        "source": "Goal §§5–8 · #59 · #175",
         "feature": "FTR-FRM-010",
         "value": "明确可移植模块和受限能力",
         "platforms": "六端",
@@ -18737,10 +18783,20 @@
         "acceptance": "API 来源、状态、测试、权限和跨端差异逐项可查。",
         "evidence": [
           "Node 24.24.0 台账覆盖 72 个模块、1480 个导出。Node 22.12.0 与 24.24.0 的独立 SDK 项目 Debug 与 Release 输出摘要相符。",
-          "Node 24.24.0 两轮各 142 项，35 对通过，原 31 项保持，107 项尚未对齐。docs/evidence/node-utf8-linux-2026-12-20.json"
+          "Node 24.24.0 两轮各 142 项，35 对通过，原 31 项保持，107 项尚未对齐。docs/evidence/node-utf8-linux-2026-12-20.json",
+          "草案 #175 c0579b9b 基于 main。与 #174 6023c3d4 的 git merge-tree 检出 25 处文件冲突，涉及宿主、Worker、权限、构建及台账。该分支报告的样本与 Rune 分开记账。",
+          "#175 更新至 44469440，新增测试运行器能力。50590088532、50590088632、50590088635 成功，核心运行仅覆盖 Linux 与 Web，未在 Rune 上验证。与 6023c3d4 的合并冲突仍涉及 25 个文件。",
+          "#175 更新至 524511fd，新增 HTTP 代理、WebSocket、文件链接、Utf8Stream 与同步子进程适配。相对 aa141bef 共改动 50 个文件，与 #174 仍有 25 个文件冲突。工作流 50594799742、50594799720、50594799686 通过。分支记录 test-util-format.js 未通过，上游套件与六端权限仍须分别验证。",
+          "#175 更新至 0899ded0，SQLite 内存库会话、快照、备份与语句元数据有变化。工作流 50596186752、50596186839、50596186993 通过。与 #174 仍有 25 个冲突文件，未在 Rune 验收。",
+          "#175 继续更新至 29845b2c，新增 SQLite 标量、聚合、窗口函数和授权回调。相对 0899ded0 变更 14 个文件，与 #174 保持 25 个文件冲突。待在 Rune 下核对回调生命周期和重入限制。",
+          "#175 的 29845b2c 在旧 GPUI 运行时门禁 50597917534 等待 compositor-rotated-label 超时。后续 28610dfc、2b365784 各有两项工作流取消。aee996e7 补充事件和网络地址兼容性，仍与 #174 和本地 7e1a258e 各有 25 个文件冲突，未合入 Rune。",
+          "#175 · 0fb899fe 的 3 项工作流通过。1734c28a 新增 HTTP 连接池、中间响应及尾部字段，仍与 #174 和本轮 Rune 工作分支各有 25 个文件冲突。未合入。",
+          "#175 · 1734c28a 两项工作流取消。后续 e0f173e9、967f72cb 各 3 项工作流通过，新增 HTTP 连接复用、异步上下文、响应头与写入错误处理。967f72cb 与 #174 和 d382c7c5 各有 25 个文件冲突，未合入。",
+          "#175 · 27994b41、1db91d69、69b852d5 各 3 个工作流通过。新增 process.report 和 HTTP/2，后者改用 h2。69b852d5 与 #174、8a5c5514 各有 25 个冲突文件，未合入。",
+          "#175 · ed34aa77 和 c5650164 增补 HTTP/2 双工流与文件响应、修正空分块响应。c5650164 的 3 个工作流通过。与 #174、cd8f512d 分别有 25 个冲突文件，未合入。"
         ],
         "limits": "版本清单和产物一致不能证明每个内置模块实现。",
-        "next": "按 #59 逐项处理 63 FAIL、27 BUNDLE_UNSUPPORTED、14 HARNESS_UNSUPPORTED 和 3 SKIP，复核 DNS 参考超时。",
+        "next": "对照 #59、#175 与 Rune 的 API 台账、官方样本和锁文件，先复核权限、生命周期及宿主接入。按同一提交分别验证原生与 Web，保留待核的行为差异。",
         "decisions": [
           "runtime",
           "node"
@@ -18761,7 +18817,8 @@
         "requirement": "测量启动分段、Stencil 缓存、失效和进程隔离。",
         "acceptance": "相同源码、设备和负载下报告冷、热启动及退化和回退。",
         "evidence": [
-          "b321990 · 解析准备时段独立统计，保留 JS 上限和总硬限。"
+          "b321990 · 解析准备时段独立统计，保留 JS 上限和总硬限。",
+          "7e1a258e · 独立 Cargo 工作区仅对 sha2 的 dev 编译优化与根工作区对齐，覆盖独立原生开发与 WASI，未更改 release。Node 24 预编译并预热后，4 种构建各 8 次新建实例，184 个节点和首响摘要一致。原版与仅优化 sha2 的首行响应中位数为 1589.5 和 1123 毫秒，未隔离 CPU。见 docs/evidence/rune-linux-2026-12-20/worker-startup/summary.json。"
         ],
         "limits": "实验收益需测量。",
         "next": "固定源码、进程及 CPU 比较调试器空闲成本和冷暖启动，联动 M1-STARTUP。",
@@ -18889,7 +18946,8 @@
         "acceptance": "未保存重启无错误，拒绝清理后仍可导航，卸载后旧句柄失效，Home 保留",
         "evidence": [
           "d3570cc · Linux 无保存重启误报 Save result unknown。清理 images 拒绝后切换 Board 报 expired mount。",
-          "daf49a0、7875f09 · 卸载同步释放应用、选择和状态。Linux 原生签名流程验证保留与删除、授权代次和 Home 不变。"
+          "daf49a0、7875f09 · 卸载同步释放应用、选择和状态。Linux 原生签名流程验证保留与删除、授权代次和 Home 不变。",
+          "f44b3292 · docs/evidence/rune-linux-2026-12-20/installed-desktop/installed.json。常规管理器拒绝错误公钥与损坏包，签名应用按版本 1、2、1、2、2 打开，验证更新、回滚、保留重装及清除。紧凑管理器由 CLI 预选应用，只验版本 1。两轮结束均删除应用与私有数据，桌面卸载仍保留原用户导出的 193 字节文章。"
         ],
         "limits": "内置固定依赖需显式说明",
         "next": "用重编后的开发包及桌面发行包重测可选应用",
@@ -18935,7 +18993,8 @@
         "requirement": "通过现有网关授权，锁持有到提交并独立读回，恢复核对内容",
         "acceptance": "取消、冲突、拒绝权限、外部删除和内容变更均不伪报成功",
         "evidence": [
-          "Linux 开发包 05-saved、08-recovered，独立读回文件，确认取消、冲突保留、recovered、unknown、conflict 和 UI 清理。"
+          "Linux 开发包 05-saved、08-recovered，独立读回文件，确认取消、冲突保留、recovered、unknown、conflict 和 UI 清理。",
+          "f44b3292 · docs/evidence/rune-linux-2026-12-20/installed-desktop/installed.json。X11 便携卸载、dpkg 移除、管理器卸载后文章字节数和摘要一致。独立 Wayland 用户资料在断线和重新启动后也能打开保存的文章。"
         ],
         "limits": "远程存储另验",
         "next": "复核取消后恢复以及正式安装路径",
@@ -19009,7 +19068,8 @@
         "acceptance": "同时启动、关闭、重复打开，另一端可继续观察和操作，未授权调用被拒绝",
         "evidence": [
           "bb896a0 · 两端 ready 文件已分离。检查开发凭据、并发会话与关闭时归属。",
-          "20:37 开发 Host、CLI 和 Web Bridge 联编，临时凭据下原生 matrix 和 Web SIGINT/SIGTERM 清理分别通过。连接记录不包含令牌。"
+          "20:37 开发 Host、CLI 和 Web Bridge 联编，临时凭据下原生 matrix 和 Web SIGINT/SIGTERM 清理分别通过。连接记录不包含令牌。",
+          "8a5c5514 · 独立 Chromium 笔记在模块缺失、连接中断后按原地址重试。第二个标签被拒绝，原控制器未变，重载按钮遵守租约，项目隔离和调试映射过期实测通过。"
         ],
         "limits": "远程入口另需安全契约",
         "next": "复核凭据脱敏、权限降级、失效目标与并发发布",
@@ -19039,7 +19099,8 @@
         "evidence": [
           "独立 SDK 工程在新 Linux Host 通过编译失败保留、修改重载、保存数据恢复和 TSX 重新定位。",
           "23:22 · 外部 SDK 87dce68f 同一目录同时运行，错误 TSX 被两端拒绝，源映射共同从 rev-2531eca74939 第 33 行切换到 rev-8aeb11f89c0a 第 37 行。各自保存并恢复不同笔记。",
-          "e0c43094 · sdk-0426 的笔记、偏好控件和日历。离线 npm 初始化、实际输入、热重载、恢复、两宿主关闭。"
+          "e0c43094 · sdk-0426 的笔记、偏好控件和日历。离线 npm 初始化、实际输入、热重载、恢复、两宿主关闭。",
+          "8a5c5514 · Chromium 笔记实测输入、保存、重开、构建失败后恢复、权限撤销与调试重载。Linux 初次运行缺 xclip，补齐现有用户环境工具后实测多行输入、保存、高分屏、键盘选择和偏好控件。未据此声称同工程同时编辑。"
         ],
         "limits": "WASI 暂停栈不可用",
         "next": "补浏览器与原生持续编辑、撤销重做、项目重新打开和长会话内存实测。",
@@ -19124,7 +19185,9 @@
           "34d6938 · 预检 Web 运行时导入集合。0316 Linux 开发宿主搭 SDK 82e52492 实测独立项目、中文输入及重载。绑定脚本导出完整性与新 Preview 联测仍待验。",
           "ea5cfd9 · 0351 离线缓存创建两份独立笔记项目，Release、初次调试包摘要逐对一致。Linux X11 拼音输入、保存重启、源映射、1.5 倍缩放和 Chromium CPU 预览热更、撤权、项目隔离通过。缺失 JS 导出在构建前拒绝。见 docs/evidence/rune-linux-2026-12-19.md 的 SDK 联测。",
           "8afb7b7d · 0404 解包后 40 项内容校验通过，38 个运行与 SDK 文件与实测一致。6e788f46、5a626632 拒绝缺默认初始化、错误 URL 和未知导入。Linux 与 Chromium 的新笔记工程均通过，中文摘录项目同目录原生和 Web 操作与双构建摘要通过。见 docs/evidence/rune-linux-2026-12-19.md。",
-          "0411 开发包 · 复用已验证的 Linux 工具及 V14 WASM，在仓库根目录重新打包 SDK 和平台脚本。解包校验、同一工程的中文摘录操作、Chromium 项目完整回归通过。参见 docs/evidence/rune-linux-2026-12-19/sdk-0411。无缓存依赖安装未验。"
+          "0411 开发包 · 复用已验证的 Linux 工具及 V14 WASM，在仓库根目录重新打包 SDK 和平台脚本。解包校验、同一工程的中文摘录操作、Chromium 项目完整回归通过。参见 docs/evidence/rune-linux-2026-12-19/sdk-0411。无缓存依赖安装未验。",
+          "本地 Linux 开发套件解包核对 41 项。公开 SDK 阅读计划示例在仓库外同一工程的 Linux Xvfb 和 Chromium Web Preview 运行，调试包 bdbb3def24e1、引擎 JavaScript-C153.9.0。三处源码双向映射、选择跨年、闰日与四张图表像素复核通过。见 docs/evidence/rune-linux-2026-12-20/calendar。使用 npm 缓存，未计入正式安装分发。",
+          "8a5c5514 · 原计划新增独立启动文件使旧开发包预检失败，已撤回该文件依赖。新生成的 0.1.0 SDK 搭配旧版开发包通过 Chromium 输入、保存、重载及读回。"
         ],
         "limits": "发布到外部 npm 未授权",
         "next": "同一发布提交重建双宿主，复测无缓存首次安装、调试会话切换、签名安装授权和受控分发。",
@@ -19323,7 +19386,8 @@
           "835fd14、f4e8bad · Core 与 CLI 实现应用签名、固定发布者和试用快照，待集成 Host。",
           "17e7717、a27437f · Core 引入单应用 VM 租约。旧 Debug 发行入口 c7ee29db16d2 通过 X11 窗口确认首帧与拒绝试用期写入，升级恢复已保存内容。",
           "e1d741a · 21 项 Core 安装回归通过，文件身份跨确认绑定，同版本重装或第二次卸载后旧记录不再匹配。",
-          "b258bdd · 受控发布者、独立公钥、拒绝并发变更和失败版本，v3 更新保留数据。"
+          "b258bdd · 受控发布者、独立公钥、拒绝并发变更和失败版本，v3 更新保留数据。",
+          "1891d9b2 · docs/evidence/rune-linux-2026-12-20/ecosystem-signed/verified.json。临时签名的三个下载包均通过 package verify，另一个公钥均被拒绝。回退并保留数据卸载后安装第 1 版，退出码 1 且明确拒绝版本倒退或发布标识变化。前后均无选中版本，保留同一发布者、最高版本 3 和数据，无撤销记录。归档公钥只能核对本次样本。"
         ],
         "limits": "需用新 VM 租约和正式安装入口验证。",
         "next": "验证损坏修复、空白试运行与正式安装入口。",
@@ -19423,7 +19487,8 @@
           "88a4a46 · 隔离回环客户端、服务端，用户在 Xvfb 操作 c7ee29db16d2。v1 输入保存，v2 失败后恢复，v3 安装、保存、回退，拒绝降级，卸载保留及删除分别验收。",
           "b258bdd · 新 Rune 路径下独立 SDK、服务与读者，18 帧原图和 10 次正常关窗。三版本发布、试运行失败、双应用及两类卸载通过。",
           "docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json · 同工程受控回环分发，分离发布者与客户端。两次系统文件选择、四次打开、两次保存、公钥和版本摘要一致。",
-          "四版本真窗验证下载中断、过期凭据、拒绝直接降级和确认回退。docs/evidence/rune-linux-2026-12-19/registry-window/resilience/summary.json"
+          "四版本真窗验证下载中断、过期凭据、拒绝直接降级和确认回退。docs/evidence/rune-linux-2026-12-19/registry-window/resilience/summary.json",
+          "ecosystem-signed/downloads · Linux 回环服务关闭后，用独立分发的测试公钥复核三个已下载文件与发布回执。第 2 版专用于失败恢复。未验证外部服务和发布者身份。"
         ],
         "limits": "受控测试，不使用生产密钥",
         "next": "验收发行服务重启、并发/网络中断、版本发布失败和归档恢复。",
@@ -19558,10 +19623,12 @@
           "b8939da · docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json 163 条事件、59 张原始截图，修改后同一源码 288d61ad 贯穿 X11、Chromium 和 v1 发布，v1/v3 分别给 CLI 和独立桌面用户，3 次桌面正常退出。",
           "6acdc9b · docs/evidence/rune-linux-2026-12-19/ecosystem/summary.json。初次完整双接收环境有 163 事件、59 帧，五组离线验证通过，人工审查发现 M1-CJK。",
           "b1973fb · docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json，169 事件和 63 张画面。第 1 与第 3 版审核首帧至 4 秒后均可读。",
-          "ecosystem-0442 · 170 个事件，63 张截图。SDK 0426 同目录双宿主、受控签名分发、CLI 失败恢复和图形安装更新重启卸载，与 installation-0442 同一 ELF。"
+          "ecosystem-0442 · 170 个事件，63 张截图。SDK 0426 同目录双宿主、受控签名分发、CLI 失败恢复和图形安装更新重启卸载，与 installation-0442 同一 ELF。",
+          "docs/evidence/rune-linux-2026-12-20/ecosystem/summary.json · 同一工程双端热更新至 rev-741750a58515，170 个事件、63 张截图。临时签名及回环服务，CLI 走上传下载、故障恢复、升级、回退与两种卸载，桌面导入下载包、更新、重启两次、删除。Debug 桌面未正式安装，临时发布物未留存，旧版安装拒绝原因未独立确认。",
+          "docs/evidence/rune-linux-2026-12-20/ecosystem-signed/scope.json · 同源工程 rev-741750a58515，170 个事件、63 张原图。第 2 版试运行写入被拒，恢复第 1 版，更新第 3 版后完成回退、两种卸载和重装。桌面端手动导入第 1、3 版，保存、两次重启和删除通过。实测使用本机调试版，1891d9b2 离线复核。桌面端未重装。"
         ],
         "limits": "本地测试签名、回环服务。两名接收者独立，失败版本由 CLI 验证。非公网或六端验收。",
-        "next": "复测离线、网络中断、安装权限变化及宿主跨版本升级，继续逐项核对场景 A–F。",
+        "next": "用正式安装版复测开发到分发全程，覆盖桌面重装、离线、网络中断、安装权限变化及宿主跨版本升级，核对场景 A–F。",
         "decisions": [
           "install",
           "documents",

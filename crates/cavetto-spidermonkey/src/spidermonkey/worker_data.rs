@@ -1,0 +1,188 @@
+//! Native startup data for prebundled Node workers. The only serialized
+//! buffers accepted here originate in SpiderMonkey, never in JSON.
+//! Spec: docs/specs/node-compat.md
+use super::*;
+use crate::{
+    node_binary::BinaryMetrics,
+    node_crypto::{AsymEntry, CryptoTable},
+    node_io::Wake,
+    node_tasks::sqlite::Databases,
+    node_threads::SharedEnvironment,
+};
+use mozjs::rust::JSAutoStructuredCloneBufferWrapper;
+use serde_json::{json, Value as Json};
+use std::sync::mpsc::SyncSender;
+
+const POLICY: js::CloneDataPolicy = js::CloneDataPolicy {
+    allowIntraClusterClonableSharedObjects_: true,
+    allowSharedMemoryObjects_: true,
+};
+const SCOPE: js::StructuredCloneScope = js::StructuredCloneScope::SameProcess;
+
+pub(crate) struct ClonePacket(JSAutoStructuredCloneBufferWrapper);
+// SAFETY: SpiderMonkey's SameProcess scope guarantees cross-thread move
+// (not copy). This type has a single owner, no callbacks or JS handles,
+// and is only constructed by JS_WriteStructuredClone below.
+unsafe impl Send for ClonePacket {}
+
+impl ClonePacket {
+    pub(super) fn capture(cx: &mut JSContext, args: &CallArgs) -> Result<Self, String> {
+        // SAFETY: The native call roots the source and the undefined
+        // transfer list. The wrapper owns the data until read or cancellation.
+        unsafe {
+            let buf = JSAutoStructuredCloneBufferWrapper::new(SCOPE, ptr::null());
+            let data = &raw mut (*buf.as_raw_ptr()).data_;
+            if !api::JS_WriteStructuredClone(
+                cx,
+                mozjs::rust::Handle::from_raw(args.get(1)),
+                data,
+                SCOPE,
+                &POLICY,
+                ptr::null(),
+                ptr::null_mut(),
+                mozjs::rust::Handle::from_raw(args.get(2)),
+            ) {
+                return Err(exception(cx));
+            }
+            if mozjs::glue::GetLengthOfJSStructuredCloneData(data) > 262144 {
+                return Err("ENOBUFS: worker data".into());
+            }
+            Ok(Self(buf))
+        }
+    }
+}
+
+pub(crate) struct Init {
+    #[cfg(target_os = "linux")]
+    pub wait: Arc<crate::node_io::CommandWait>,
+    #[cfg(target_os = "linux")]
+    pub entry: Option<Arc<crate::node_io::WorkerEntry>>,
+    pub environment: Option<Arc<SharedEnvironment>>,
+    pub packet: Option<ClonePacket>,
+    pub keys: Vec<AsymEntry>,
+    pub sender: SyncSender<Json>,
+    pub wake: Arc<Wake>,
+}
+
+pub(super) struct Child {
+    #[cfg(target_os = "linux")]
+    wait: Arc<crate::node_io::CommandWait>,
+    #[cfg(target_os = "linux")]
+    entry: Option<Arc<crate::node_io::WorkerEntry>>,
+    environment: Option<Arc<SharedEnvironment>>,
+    packet: RefCell<Option<ClonePacket>>,
+    descriptors: Json,
+    pub(super) crypto: RefCell<CryptoTable>,
+    pub(super) databases: RefCell<Databases>,
+    pub(super) metrics: Arc<BinaryMetrics>,
+    sender: SyncSender<Json>,
+    wake: Arc<Wake>,
+}
+impl Child {
+    pub(super) fn new(init: Init) -> Result<Self, String> {
+        let metrics = Arc::new(BinaryMetrics::default());
+        let mut table = CryptoTable::new(metrics.clone());
+        let descriptors = table.adopt_worker_keys(init.keys)?;
+        Ok(Self {
+            #[cfg(target_os = "linux")]
+            entry: init.entry,
+            #[cfg(target_os = "linux")]
+            wait: init.wait,
+            environment: init.environment,
+            packet: RefCell::new(init.packet),
+            descriptors,
+            crypto: RefCell::new(table),
+            databases: RefCell::default(),
+            metrics,
+            sender: init.sender,
+            wake: init.wake,
+        })
+    }
+}
+
+pub(super) unsafe extern "C" fn control(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    // SAFETY: JSAPI provides the live call frame; callback catches all panics.
+    unsafe { callback(cx, argc, vp, handle) }
+}
+
+fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), String> {
+    let child = state.child.as_ref().ok_or("not a worker")?;
+    let op = string_arg(cx, args, 0)?;
+    // SAFETY: The output slot remains rooted throughout the native call.
+    let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+    match op.as_str() {
+        #[cfg(target_os = "linux")]
+        "entry_spawn_sync" => {
+            let response = if let Some(entry) = &child.entry {
+                let message = string_arg(cx, args, 1)?;
+                let request: Json = serde_json::from_str(&message).map_err(|e| e.to_string())?;
+                entry.spawn_sync(&request, &child.wait)
+            } else {
+                json!({"error":"EACCES"})
+            };
+            if !parse_json(cx, &response.to_string(), rval) {
+                return Err("cannot decode worker process result".into());
+            }
+        }
+        "env" => {
+            let environment = child
+                .environment
+                .as_ref()
+                .ok_or("EACCES: worker environment")?;
+            let message = string_arg(cx, args, 1)?;
+            let request: Json = serde_json::from_str(&message).map_err(|e| e.to_string())?;
+            let response = environment.access(&request).map_err(|e| e.to_string())?;
+            if !parse_json(cx, &response.to_string(), rval) {
+                return Err("cannot decode worker environment".into());
+            }
+        }
+        "buffers" => {
+            let packet = child
+                .packet
+                .borrow_mut()
+                .take()
+                .ok_or("worker data already consumed")?;
+            // SAFETY: The packet was created by the same-process writer
+            // above. Take consumes it once and keeps it alive for this read.
+            let ok = unsafe {
+                api::JS_ReadStructuredClone(
+                    cx,
+                    &raw const (*packet.0.as_raw_ptr()).data_,
+                    js::JS_STRUCTURED_CLONE_VERSION,
+                    SCOPE,
+                    rval,
+                    &POLICY,
+                    ptr::null(),
+                    ptr::null_mut(),
+                )
+            };
+            if !ok {
+                return Err(exception(cx));
+            }
+        }
+        "keys" => {
+            if !parse_json(cx, &child.descriptors.to_string(), rval) {
+                return Err("cannot decode worker key metadata".into());
+            }
+        }
+        "post" | "service" => {
+            let kind = if op == "service" {
+                "service"
+            } else {
+                "message"
+            };
+            let msg = string_arg(cx, args, 1)?;
+            if msg.len() > 262144 {
+                return Err("ENOBUFS: worker message".into());
+            }
+            let value: Json = serde_json::from_str(&msg).map_err(|e| e.to_string())?;
+            child
+                .sender
+                .try_send(json!([kind, value]))
+                .map_err(|_| "ENOBUFS: worker outbox")?;
+            child.wake.notify();
+        }
+        _ => return Err("unknown worker operation".into()),
+    }
+    Ok(())
+}

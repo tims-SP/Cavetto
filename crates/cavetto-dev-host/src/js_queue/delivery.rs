@@ -22,6 +22,9 @@ pub(crate) fn cancel(command: JsCmd, reason: &str) {
     }
 
     match command {
+        #[cfg(feature = "node-compat")]
+        JsCmd::NodeReady(_) => {}
+        JsCmd::StorageChanged => {}
         JsCmd::DispatchEvents {
             reply: Some(reply), ..
         }

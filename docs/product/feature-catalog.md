@@ -39,7 +39,7 @@ video.playback@1 统一授权字节读取、解复用、解码、微秒时间戳
 
 共享 Scene、UiBackendHost、绘制回执和命中坐标。使用锁定的 Rune 公开 API。画面与交互按同一修订提交，缺失能力显式报告。 aspectRatio 表达有限正宽高比，布局、命中与裁剪使用同一份逻辑坐标，动画绘制按实际表面原点投影。
 
-关联任务 `M1-RUNE`、`M1-CJK`、`M1-UI-TEXT`、`M1-REMOUNT`、`M1-SCROLL`、`M2-BOOT`、`M1-PAINT`、`M1-IMAGE-CACHE`、`M1-RUNE-MOTION-RFC`、`M1-CANVAS`、`M1-CPU-BLUR`、`M1-RECOVERY`、`M1-DESKTOP`、`M1-DISPLAY`、`M1-STARTUP`、`M1-ORDERLY`、`M1-SCHED`、`M1-WARM`、`M8-PORTS`、`M2-RELOAD`、`M4-UX`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
+关联任务 `M1-RUNE`、`M2-BOOT`、`M1-REMOUNT`、`M1-CJK`、`M1-UI-TEXT`、`M1-SCROLL`、`M1-PAINT`、`M1-IMAGE-CACHE`、`M1-RUNE-MOTION-RFC`、`M1-CANVAS`、`M1-CPU-BLUR`、`M1-RECOVERY`、`M1-DESKTOP`、`M1-DISPLAY`、`M1-STARTUP`、`M1-ORDERLY`、`M1-SCHED`、`M1-WARM`、`M8-PORTS`、`M2-RELOAD`、`M4-UX`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
@@ -84,7 +84,7 @@ Cavetto Motion 维护时钟、过渡、目标身份与演示场景。换代和�
 
 Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行同一应用。网关在调用和异步结果交付时核对主体、权限与生命周期。
 
-关联任务 `M1-RUNE`、`M1-REMOUNT`、`M1-EVENTS`、`M1-DEBUG`、`M1-PROFILE`、`M2-WORKER`、`M2-BOOT`、`M2-SM`、`M1-STARTUP`、`M1-SCHED`、`M3-NODE`、`M1-WARM`、`M8-PORTS`、`M1-CFG`、`M2-SESSIONS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
+关联任务 `M1-RUNE`、`M2-WORKER`、`M2-BOOT`、`M1-REMOUNT`、`M1-EVENTS`、`M1-DEBUG`、`M1-PROFILE`、`M2-SM`、`M1-STARTUP`、`M1-SCHED`、`M3-NODE`、`M1-WARM`、`M8-PORTS`、`M1-CFG`、`M2-SESSIONS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
@@ -99,7 +99,7 @@ Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行�
 
 开发引擎、本地调试与控制传输分别启用。观察、租约、断点、重放和源码映射绑定同一目标代次。正式包不隐式开放开发控制。
 
-关联任务 `M1-DEBUG`、`M1-PROFILE`、`M2-WORKER`、`M8-PORTS`、`M1-SCOPE`、`M2-SESSIONS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M3-TOOLS`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
+关联任务 `M2-WORKER`、`M1-DEBUG`、`M1-PROFILE`、`M8-PORTS`、`M1-SCOPE`、`M2-SESSIONS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M3-TOOLS`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
@@ -219,7 +219,7 @@ file.picker 要求声明、有效授权和本次真实用户动作。只给当�
 
 同一 Solid 和 TypeScript 工程、公开 SDK、命令行、构建清单和调试映射。应用调用能力前检查支持范围，平台差异由宿主报告。
 
-关联任务 `M1-BEHAVIOR`、`M1-CONTEXT`、`M2-BOOT`、`M8-PORTS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M3-SDK`、`M3-TOOLS`、`M3-STORAGE`、`M3-PICKER`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
+关联任务 `M2-BOOT`、`M1-BEHAVIOR`、`M1-CONTEXT`、`M8-PORTS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M3-SDK`、`M3-TOOLS`、`M3-STORAGE`、`M3-PICKER`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
@@ -249,7 +249,7 @@ file.picker 要求声明、有效授权和本次真实用户动作。只给当�
 
 按目标分别核对源码、锁文件、工具链、依赖特性、安装入口、产物身份、性能和恢复。开发模式、模拟和其他端的报告均不能替代目标产品。
 
-关联任务 `M0-AUDIT`、`M0-QUEUE`、`M0-BASE`、`M1-RUNE`、`M1-PROFILE`、`M1-DESKTOP`、`M1-INSTALL`、`M1-CI`、`M1-DISPLAY`、`M1-STARTUP`、`M1-ORDERLY`、`M1-SCHED`、`M8-PORTS`、`M0-MAP`、`M1-CFG`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
+关联任务 `M0-AUDIT`、`M0-QUEUE`、`M0-BASE`、`M1-RUNE`、`M1-CI`、`M1-PROFILE`、`M1-DESKTOP`、`M1-INSTALL`、`M1-DISPLAY`、`M1-STARTUP`、`M1-ORDERLY`、`M1-SCHED`、`M8-PORTS`、`M0-MAP`、`M1-CFG`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |

@@ -1,0 +1,444 @@
+//! Prebundled worker entries run in separate, interruptible SpiderMonkey contexts.
+//! The generation owns both bounded channels and joins every child on retirement.
+use super::{
+    node_io::{Metrics, TaskReference, Wake},
+    spidermonkey::{Input, Worker},
+};
+use anyhow::{anyhow, bail, Context, Result};
+use mozjs::rust::JSEngineHandle;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        Arc, Mutex,
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+// Preserve ordering with normal messages without interpreting user data as
+// a broadcast subscription or a lock request.
+enum Inbox {
+    Message(String),
+    Service(String),
+}
+
+struct Child {
+    reference: TaskReference,
+    tx: Option<SyncSender<Inbox>>,
+    rx: Option<Receiver<Value>>,
+    stop: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+    owner: Option<JoinHandle<Result<u8>>>,
+}
+
+impl Child {
+    fn cancel(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.tx.take();
+        self.rx.take();
+    }
+}
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        self.cancel();
+        if let Some(owner) = self.owner.take() {
+            // The generation is gone, so there is no JS error recipient.
+            if owner.join().is_err() {
+                eprintln!("Node worker owner panicked during shutdown");
+            }
+        }
+    }
+}
+
+/// Only the application's virtual environment is shared. A lock covers one
+/// operation, never a JS callback, a channel wait or thread shutdown.
+#[derive(Default)]
+pub(crate) struct SharedEnvironment(Mutex<Vec<(String, String)>>);
+
+impl SharedEnvironment {
+    pub(crate) fn access(&self, request: &Value) -> Result<Value> {
+        let mut entries = self
+            .0
+            .lock()
+            .map_err(|_| anyhow!("EIO: worker environment"))?;
+        let key = || request[1].as_str().context("EINVAL: environment key");
+        match request[0].as_str() {
+            Some("get") => {
+                let name = key()?;
+                Ok(json!(entries
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v)))
+            }
+            Some("snapshot") => Ok(json!(*entries)),
+            Some("keys") => Ok(json!(entries.iter().map(|(k, _)| k).collect::<Vec<_>>())),
+            Some("delete") => {
+                let name = key()?;
+                entries.retain(|(k, _)| k != name);
+                Ok(Value::Null)
+            }
+            Some("set") => {
+                let name = key()?;
+                let value = request[2].as_str().context("EINVAL: environment value")?;
+                if let Some((_, old)) = entries.iter_mut().find(|(k, _)| k == name) {
+                    value.clone_into(old);
+                } else {
+                    entries.push((name.to_owned(), value.to_owned()));
+                }
+                Ok(Value::Null)
+            }
+            _ => bail!("EINVAL: environment operation"),
+        }
+    }
+}
+
+pub(super) struct Threads {
+    #[cfg(target_os = "linux")]
+    pub(super) entry: Option<Arc<super::node_io::WorkerEntry>>,
+    metrics: Arc<Metrics>,
+    engine: JSEngineHandle,
+    entries: BTreeMap<String, String>,
+    children: BTreeMap<u64, Child>,
+    environment: Option<Arc<SharedEnvironment>>,
+    broadcast_ref: Option<TaskReference>,
+    wake: Arc<Wake>,
+}
+
+use super::spidermonkey::worker_data::{ClonePacket, Init};
+
+impl Threads {
+    pub fn new(
+        engine: JSEngineHandle,
+        source: &str,
+        wake: Arc<Wake>,
+        metrics: Arc<Metrics>,
+    ) -> Result<Self> {
+        // Only parse the digest-checked build banner. JS never hands the host code.
+        let entries = match source.strip_prefix("// cavetto-workers ") {
+            Some(body) => {
+                let line = body.lines().next().context("missing worker entries")?;
+                if line.len() > 8 << 20 {
+                    bail!("worker bundle exceeds budget");
+                }
+                serde_json::from_str(line).context("invalid worker entries")?
+            }
+            None => BTreeMap::new(),
+        };
+        Ok(Self {
+            engine,
+            entries,
+            #[cfg(target_os = "linux")]
+            entry: None,
+            metrics,
+            children: BTreeMap::new(),
+            environment: None,
+            broadcast_ref: None,
+            wake,
+        })
+    }
+
+    pub fn op(
+        &mut self,
+        op: &str,
+        id: u64,
+        args: &Value,
+        packet: Option<ClonePacket>,
+        crypto: &super::node_crypto::CryptoTable,
+    ) -> Result<Value> {
+        let payload = |index: usize| {
+            args[index]
+                .as_str()
+                .filter(|s| s.len() <= 262144)
+                .map(str::to_owned)
+                .context("EINVAL: worker message")
+        };
+        match op {
+            "worker_env" => {
+                if args[0] == "init" {
+                    if self.environment.is_some() {
+                        bail!("EALREADY: worker environment");
+                    }
+                    let entries: Vec<(String, String)> = serde_json::from_value(args[1].clone())?;
+                    self.environment = Some(Arc::new(SharedEnvironment(Mutex::new(entries))));
+                    return Ok(Value::Null);
+                }
+                return self
+                    .environment
+                    .as_ref()
+                    .context("EINVAL: worker environment")?
+                    .access(args);
+            }
+            "worker_start" => {
+                let path = args[1].as_str().context("EINVAL: worker path")?;
+                let source = self
+                    .entries
+                    .get(path)
+                    .context("ERR_WORKER_PATH: entry not bundled")?;
+                if self.children.len() >= 4 || self.children.contains_key(&id) {
+                    bail!("EAGAIN: worker limit");
+                }
+                let data = payload(2)?;
+                let source = source.clone();
+                let engine = self.engine.clone();
+                let wake = self.wake.clone();
+                let (tx, incoming) = mpsc::sync_channel(16);
+                let (outgoing, rx) = mpsc::sync_channel(128);
+                let init = Init {
+                    #[cfg(target_os = "linux")]
+                    entry: self.entry.clone(),
+                    #[cfg(target_os = "linux")]
+                    wait: Arc::default(),
+                    environment: if args[4] == true {
+                        Some(
+                            self.environment
+                                .clone()
+                                .context("EINVAL: worker environment")?,
+                        )
+                    } else {
+                        None
+                    },
+                    packet,
+                    keys: crypto.worker_keys(&args[3]).map_err(anyhow::Error::msg)?,
+                    sender: outgoing.clone(),
+                    wake: wake.clone(),
+                };
+                let stop = Arc::new(AtomicBool::new(false));
+                let stopped = stop.clone();
+                let done = Arc::new(AtomicBool::new(false));
+                let finished = done.clone();
+                let owner = thread::Builder::new()
+                    .name("cavetto-node-worker".into())
+                    .spawn(move || {
+                        let result = run_child(
+                            init, engine, source, data, incoming, &outgoing, &stopped, &wake,
+                        );
+                        finished.store(true, Ordering::Release);
+                        drop(outgoing);
+                        wake.notify();
+                        result
+                    })
+                    .context("start Node worker owner")?;
+                self.children.insert(
+                    id,
+                    Child {
+                        reference: TaskReference::new(&self.metrics),
+                        tx: Some(tx),
+                        rx: Some(rx),
+                        stop,
+                        done,
+                        owner: Some(owner),
+                    },
+                );
+            }
+            "broadcast_ref" => {
+                let active = args[1].as_bool().context("EINVAL: broadcast ref")?;
+                if active && self.broadcast_ref.is_none() {
+                    self.broadcast_ref = Some(TaskReference::new(&self.metrics));
+                } else if !active {
+                    self.broadcast_ref = None;
+                }
+            }
+            "worker_ref" => {
+                if let Some(child) = self.children.get_mut(&id) {
+                    child
+                        .reference
+                        .set(args[1].as_bool().context("EINVAL: worker ref")?);
+                }
+            }
+            "worker_post" | "worker_service" => {
+                let service = op == "worker_service";
+                let sent = if let Some(sender) = self.children.get(&id).and_then(|c| c.tx.as_ref())
+                {
+                    let text = payload(1)?;
+                    let item = if service {
+                        Inbox::Service(text)
+                    } else {
+                        Inbox::Message(text)
+                    };
+                    match sender.try_send(item) {
+                        Ok(()) => true,
+                        Err(mpsc::TrySendError::Full(_)) => bail!("ENOBUFS: worker inbox full"),
+                        Err(mpsc::TrySendError::Disconnected(_)) => false,
+                    }
+                } else {
+                    false
+                };
+                if service {
+                    return Ok(Value::Bool(sent));
+                }
+            }
+            "worker_stop" => {
+                if let Some(child) = self.children.get_mut(&id) {
+                    child.cancel();
+                    self.wake.notify();
+                }
+            }
+            _ => bail!("ENOTSUP: worker operation"),
+        }
+        Ok(Value::Null)
+    }
+
+    pub fn poll(&mut self, out: &mut Vec<Value>) {
+        self.children.retain(|&id, child| {
+            if let Some(rx) = &child.rx {
+                for index in 0..16 {
+                    match rx.try_recv() {
+                        Ok(message) => out.push(json!(["worker", id, message])),
+                        Err(TryRecvError::Disconnected) => break,
+                        Err(TryRecvError::Empty) => return true,
+                    }
+                    if index == 15 {
+                        self.wake.notify();
+                        return true;
+                    }
+                }
+            } else if !child.done.load(Ordering::Acquire) {
+                // A stop request must never wait for a running JS turn on the parent.
+                return true;
+            }
+            let cancelled = child.stop.load(Ordering::Acquire);
+            let mut code = u8::from(cancelled);
+            if let Some(owner) = child.owner.take() {
+                let result = owner
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow!("worker panicked")));
+                if !cancelled {
+                    match result {
+                        Ok(status) => code = status,
+                        Err(error) => {
+                            out.push(json!(["worker", id, ["error", error.to_string()]]));
+                            code = 1;
+                        }
+                    }
+                }
+            }
+            out.push(json!(["worker", id, ["exit", code]]));
+            false
+        });
+    }
+}
+
+fn run_child(
+    init: Init,
+    engine: JSEngineHandle,
+    source: String,
+    data: String,
+    incoming: Receiver<Inbox>,
+    outgoing: &SyncSender<Value>,
+    stopped: &AtomicBool,
+    wake: &Wake,
+) -> Result<u8> {
+    #[cfg(target_os = "linux")]
+    let wait = init.wait.clone();
+    let worker = Worker::node_child(init, engine, source, Duration::from_secs(1))
+        .map_err(anyhow::Error::msg)?;
+    let send = |value| {
+        outgoing.send(value).context("worker owner closed")?;
+        wake.notify();
+        Ok::<_, anyhow::Error>(())
+    };
+    enum Turn {
+        Returned(String),
+        Exited(u8),
+    }
+    let call = |name, argument| -> Result<Turn> {
+        #[cfg(target_os = "linux")]
+        wait.reset();
+        let started = worker
+            .send(Default::default(), Input::Call { name, argument })
+            .map_err(anyhow::Error::msg)?;
+        #[cfg(target_os = "linux")]
+        let reply = worker.receive_with_wait(started, || wait.elapsed());
+        #[cfg(not(target_os = "linux"))]
+        let reply = worker.receive(started);
+        let completed = reply.map_err(anyhow::Error::msg)?;
+        if let Some(code) = completed.exit_code {
+            return Ok(Turn::Exited(code as u8));
+        }
+        completed.value.map(Turn::Returned).map_err(anyhow::Error::msg)
+    };
+    send(json!(["online", null]))?;
+    let mut pending = Some((c"__cavettoThreadStart", data));
+    let mut checkpoint = None;
+    while !stopped.load(Ordering::Acquire) {
+        if let Some((name, argument)) = pending.take() {
+            if let Turn::Exited(code) = call(name, argument)? {
+                return Ok(code);
+            }
+        }
+        let result = match call(c"__cavettoThreadTake", "null".into())? {
+            Turn::Returned(result) => result,
+            Turn::Exited(code) => return Ok(code),
+        };
+        if result.len() > 1 << 20 {
+            bail!("worker output exceeds budget");
+        }
+        let batch: Value = serde_json::from_str(&result).context("decode worker output")?;
+        for message in batch["messages"]
+            .as_array()
+            .context("invalid worker output")?
+        {
+            send(json!(["message", message]))?;
+        }
+        if batch["done"] == true {
+            return Ok(batch["exitCode"].as_u64().unwrap_or(0) as u8);
+        }
+        // Each natural exit notification can schedule jobs. Poll once after
+        // each stage, in order, before sleeping for more service frames.
+        if let Some(stage) = batch.get("checkpoint") {
+            checkpoint = match (checkpoint, stage.as_str()) {
+                // Previously bundled workers request a single turn with true.
+                // They cannot start a second checkpoint before receiving input.
+                (None, None) if stage == true => Some("legacy"),
+                (None, Some("beforeExit")) => Some("beforeExit"),
+                (Some("beforeExit"), Some("exit")) => Some("exit"),
+                _ => bail!("unexpected worker exit checkpoint"),
+            };
+            continue;
+        }
+        checkpoint = None;
+        let Ok(message) = incoming.recv() else { break };
+        pending = Some(match message {
+            Inbox::Message(value) => (c"__cavettoThreadReceive", value),
+            Inbox::Service(value) => (c"__cavettoThreadService", value),
+        });
+    }
+    Ok(0)
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::*;
+
+    #[test]
+    fn shared_variables_stay_in_one_application() -> Result<()> {
+        let env = SharedEnvironment::default();
+        let other = SharedEnvironment::default();
+        env.access(&json!(["set", "a", "first"]))?;
+        thread::scope(|scope| -> Result<()> {
+            let child = scope.spawn(|| -> Result<()> {
+                assert_eq!(env.access(&json!(["get", "a"]))?, "first");
+                env.access(&json!(["set", "b", ""]))?;
+                env.access(&json!(["set", "a", "second"]))?;
+                Ok(())
+            });
+            child
+                .join()
+                .map_err(|_| anyhow!("environment thread panicked"))?
+        })?;
+        assert_eq!(env.access(&json!(["keys"]))?, json!(["a", "b"]));
+        assert!(env.access(&json!(["set", "a", false])).is_err());
+        assert_eq!(
+            env.access(&json!(["snapshot"]))?,
+            json!([["a", "second"], ["b", ""]])
+        );
+        assert_eq!(other.access(&json!(["get", "a"]))?, Value::Null);
+        env.access(&json!(["delete", "a"]))?;
+        assert_eq!(env.access(&json!(["keys"]))?, json!(["b"]));
+        Ok(())
+    }
+}

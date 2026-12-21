@@ -477,6 +477,35 @@ impl CavettoRuntime {
         None
     }
 
+    fn validate_debug_frame(
+        &self,
+        pause_id: &str,
+        generation_id: &str,
+        frame_index: u32,
+    ) -> Result<(), (&'static str, String, bool)> {
+        // A target without scope debugging cannot issue a valid pause ID.
+        // Callers check the controller lease and requested revision first.
+        if !self.host.target_descriptor().scope_debug_supported {
+            return Err((
+                "UNSUPPORTED_CAPABILITY",
+                "target does not support paused frame operations".into(),
+                false,
+            ));
+        }
+        let snapshot = self
+            .debugger
+            .validate_active_pause(pause_id, generation_id)
+            .map_err(|err| ("STALE_PAUSE", err, false))?;
+        if frame_index as usize >= snapshot.frames.len() {
+            return Err((
+                "INVALID_ARGUMENT",
+                format!("frameIndex {frame_index} out of bounds"),
+                false,
+            ));
+        }
+        Ok(())
+    }
+
     fn sync_expired_interventions(&self, ctx: &cavetto_evidence_store::ExecutionContext) {
         if let Ok(expired) = self.intervention.expire_stale(ctx) {
             for rec in expired {
@@ -1858,47 +1887,79 @@ impl CavettoRuntime {
                     .into_iter()
                     .map(|(d, sup, state)| json!({"descriptor": d, "support": sup, "permission_state": state}))
                     .collect();
-                Ok((format!("{} registered capabilities", caps.len()), json!({
-                    "capabilities": caps,
-                    "file_dialog": self.capability_backend.file_dialog_report(),
-                }), vec![]))
+                Ok((
+                    format!("{} registered capabilities", caps.len()),
+                    json!({
+                        "capabilities": caps,
+                        "permission_target": "runtime",
+                        "project": self.host.active_project_capabilities(),
+                        "file_dialog": self.capability_backend.file_dialog_report(),
+                    }),
+                    vec![],
+                ))
             }
-            "capability.grant" => {
+            "capability.grant" | "capability.revoke" => {
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     g.clone()
                 };
-                let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing capabilityId".into(), false))?;
-                let scope = p.get("scope")
-                    .map(|v| serde_json::from_value::<GrantScope>(v.clone()))
-                    .transpose()
-                    .map_err(|_| ("INVALID_ARGUMENT", "invalid capability scope".into(), false))?
-                    .unwrap_or(GrantScope::Session);
-                if matches!(scope, GrantScope::UserPickedPath { .. }) || p.get("picked_path").is_some() {
+                let grant = req.method == "capability.grant";
+                let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or((
+                    "INVALID_ARGUMENT", "missing capabilityId".into(), false,
+                ))?;
+                if grant && p.get("picked_path").is_some() {
                     return Err(("CAPABILITY_DENIED_OR_UNSUPPORTED", "Only the trusted host can confirm a file selection.".into(), false));
                 }
+                // MCP forwards leaseEpoch alongside the operation arguments. Never
+                // silently apply an app-targeted change to the runtime registry.
+                if let Some(epoch) = p.get("leaseEpoch") {
+                    if epoch.as_u64() != Some(s.lease_epoch) {
+                        return Err(("INVALID_ARGUMENT", "invalid controller lease epoch".into(), false));
+                    }
+                }
+                let option = if grant { "scope" } else { "osRevoke" };
+                if p.as_object().is_some_and(|args| {
+                    args.keys().any(|key| key != "capabilityId" && key != "leaseEpoch" && key != option)
+                }) {
+                    return Err(("INVALID_ARGUMENT", "Unsupported option for a runtime permission change. Application targets are unavailable.".into(), false));
+                }
+                // A revoke may retire an unsupported capability, but a typo
+                // must never persist a denial for an unregistered capability.
+                if !grant && !self.permissions.list_capabilities().iter().any(|(d, _, _)| d.id == cap_id) {
+                    return Err(("INVALID_ARGUMENT", "unknown runtime capability, check capability.list".into(), false));
+                }
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                self.permissions
-                    .grant(&ctx, cap_id, scope)
-                    .map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
-                Ok((format!("granted capability '{cap_id}'"), json!({ "ok": true }), vec![]))
-            }
-            "capability.revoke" => {
-                let s = {
-                    let g = self.session.lock();
-                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
-                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
-                    g.clone()
+                let change = if grant {
+                    let scope = p.get("scope")
+                        .map(|v| serde_json::from_value::<GrantScope>(v.clone()))
+                        .transpose()
+                        .map_err(|_| ("INVALID_ARGUMENT", "invalid capability scope".into(), false))?
+                        .unwrap_or(GrantScope::Session);
+                    if matches!(scope, GrantScope::UserPickedPath { .. }) {
+                        return Err(("CAPABILITY_DENIED_OR_UNSUPPORTED", "Only the trusted host can confirm a file selection.".into(), false));
+                    }
+                    // Serde ignores extra fields on unit variants such as session.
+                    if p.get("scope").is_some_and(|value| value != &json!(scope)) {
+                        return Err(("INVALID_ARGUMENT", "unexpected capability scope fields".into(), false));
+                    }
+                    self.permissions.grant(&ctx, cap_id, scope)
+                } else {
+                    let os_rev = match p.get("osRevoke") {
+                        None => false,
+                        Some(Value::Bool(value)) => *value,
+                        Some(_) => return Err(("INVALID_ARGUMENT", "osRevoke must be boolean".into(), false)),
+                    };
+                    self.permissions.deny_or_revoke(&ctx, cap_id, os_rev, "revoked via runtime control")
                 };
-                let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing capabilityId".into(), false))?;
-                let os_rev = p.get("osRevoke").and_then(Value::as_bool).unwrap_or(false);
-                let ctx = s.execution_context(Some(op_id.to_string()));
-                self.permissions
-                    .deny_or_revoke(&ctx, cap_id, os_rev, "revoked via runtime control")
-                    .map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
-                Ok((format!("revoked capability '{cap_id}'"), json!({ "ok": true }), vec![]))
+                change.map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
+                let verb = if grant { "granted" } else { "revoked" };
+                Ok((
+                    format!("{verb} runtime capability '{cap_id}'"),
+                    json!({"ok": true, "permission_target": "runtime"}),
+                    vec![],
+                ))
             }
             "capability.invoke" => {
                 let s = {
@@ -2879,11 +2940,7 @@ impl CavettoRuntime {
                         ));
                     }
                 }
-                let snap = self.debugger.validate_active_pause(pause_id, &s.generation_id)
-                    .map_err(|e| ("STALE_PAUSE", e, false))?;
-                if (frame_index as usize) >= snap.frames.len() {
-                    return Err(("INVALID_ARGUMENT", format!("frameIndex {frame_index} out of bounds"), false));
-                }
+                self.validate_debug_frame(pause_id, &s.generation_id, frame_index)?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let res = self.host.debugger_set_variable_in_frame(frame_index, name, value)
                     .map_err(|e| {
@@ -2946,11 +3003,7 @@ impl CavettoRuntime {
                         ));
                     }
                 }
-                let snap = self.debugger.validate_active_pause(pause_id, &s.generation_id)
-                    .map_err(|e| ("STALE_PAUSE", e, false))?;
-                if (frame_index as usize) >= snap.frames.len() {
-                    return Err(("INVALID_ARGUMENT", format!("frameIndex {frame_index} out of bounds"), false));
-                }
+                self.validate_debug_frame(pause_id, &s.generation_id, frame_index)?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let res = self.host.debugger_eval_in_frame(frame_index, expr)
                     .map_err(|e| {
@@ -4084,12 +4137,16 @@ impl CavettoRuntime {
 
             // ── R5 & DT4/DT5: Deep UI Inspector, Hit-Test, Annotated Capture, Diagnostics, Perf & Flight ──
             "ui.inspect_node" => {
+                let _code_change = self.code_change.lock();
                 let snap = self.host.coherent_observation();
                 let motion_snap = self.host.motion_snapshot().ok();
                 let active_rev = self.update_manager.active_code_revision();
                 let nid = p.get("nodeId").and_then(Value::as_u64);
                 let pid = p.get("publicId").or_else(|| p.get("id")).and_then(Value::as_str);
-                let res = inspect_node_detail(
+                // The first inspection after a mount must see the same owners as
+                // source.lookup. Keep geometry available even when paused.
+                let ownership = self.sync_source_ownership(&active_rev, &snap);
+                let mut res = inspect_node_detail(
                     &snap.rendered_scene,
                     &snap.bounds,
                     snap.focused_node,
@@ -4100,6 +4157,13 @@ impl CavettoRuntime {
                     pid,
                 )
                 .map_err(|e| ("NOT_FOUND", e, false))?;
+                if let Err((code, _, retryable)) = ownership {
+                    res["source"] = json!({
+                        "status":"unavailable", "reason":code, "retryable":retryable,
+                        "activeCodeRevision":active_rev, "matches":[],
+                    });
+                }
+                res["sceneRevision"] = json!(snap.rendered_scene.revision());
                 Ok((
                     format!("inspected node {}", res["identity"]["nodeId"]),
                     res,
@@ -5699,6 +5763,14 @@ mod tests {
             result["data"]["matches"][0]["components"].clone()
         };
         host.ownership.lock().push_back(owner("Initial", 2));
+        assert_eq!(call("debug.pause", json!({}))["ok"], true);
+        let paused = call("ui.inspect_node", json!({"publicId":"save-btn"}));
+        assert_eq!(paused["data"]["identity"]["nodeId"], 2);
+        assert!(paused["data"]["boxModel"].is_object());
+        assert_eq!(paused["data"]["source"]["reason"], "DEBUG_BUSY");
+        assert_eq!(call("debug.detach", json!({}))["data"]["detached"], true);
+        let first = call("ui.inspect_node", json!({"publicId":"save-btn"}));
+        assert_eq!(first["data"]["source"]["matches"][0]["components"][0]["component_name"], "Initial");
         assert_eq!(lookup("save-btn")[0]["component_name"], "Initial");
         assert_eq!(lookup("save-btn")[0]["component_name"], "Initial");
         let before = host.snapshot_scene();
@@ -6810,6 +6882,50 @@ mod tests {
     }
 
     #[test]
+    fn capability_changes_never_silently_retarget_an_application_request() {
+        let (_dir, rt) = make_runtime(true);
+        let call = |epoch, method: &str, params: Value| {
+            rt.handle_request(RuntimeRequest {
+                request_id: String::new(),
+                principal_id: "storage-controller".into(),
+                lease_epoch: epoch,
+                method: method.into(),
+                params,
+            })
+        };
+        let lease = call(None, "session.lease.acquire", json!({"role":"controller"}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let request = |method, params| call(Some(epoch), method, params);
+        let cap = json!({"capabilityId":"storage.app"});
+        let list = || request("capability.list", json!({}))["data"].clone();
+        let before = list();
+        for (method, params) in [
+            ("capability.revoke", json!({"appId":"board"})),
+            ("capability.revoke", json!({"leaseEpoch":"invalid"})),
+            ("capability.revoke", json!({"osRevoke":"false"})),
+            ("capability.grant", json!({"scope":{"kind":"session","app_id":"board"}})),
+            ("capability.grant", json!({"project":"board"})),
+        ] {
+            let mut invalid = params;
+            invalid["capabilityId"] = cap["capabilityId"].clone();
+            assert_eq!(request(method, invalid)["error"]["code"], "INVALID_ARGUMENT");
+            assert_eq!(list(), before);
+        }
+        for id in ["", "storage.ap"] {
+            let reply = request("capability.revoke", json!({"capabilityId":id}));
+            assert_eq!(reply["error"]["code"], "INVALID_ARGUMENT");
+        }
+        assert_eq!(before["permission_target"], "runtime");
+        for method in ["capability.revoke", "capability.grant"] {
+            let mut params = cap.clone();
+            params["leaseEpoch"] = json!(epoch);
+            let result = request(method, params);
+            assert_eq!(result["data"]["permission_target"], "runtime");
+            assert_eq!(result["data"]["ok"], true);
+        }
+    }
+
+    #[test]
     fn platform_providers_environment_and_permission_sync_rpc() {
         let (_dir, rt) = make_runtime(true);
         let lease = rt.handle_request(RuntimeRequest {
@@ -6842,6 +6958,7 @@ mod tests {
         assert!(routes["support"]["status"].is_string());
         assert_eq!(provs["data"]["file_dialog"], routes);
         assert_eq!(capabilities["data"]["file_dialog"], routes);
+        assert_eq!(capabilities["data"].get("project"), Some(&Value::Null));
 
         let inv = rt.handle_request(RuntimeRequest {
             request_id: "plat-health".into(),
@@ -7023,6 +7140,31 @@ mod tests {
             });
             assert_eq!(bp_res["ok"], false, "{bp_res}");
             assert_eq!(bp_res["error"]["code"], "UNSUPPORTED_CAPABILITY", "{bp_res}");
+            for (method, params) in [
+                (
+                    "debug.eval_frame",
+                    json!({"pauseId": "absent", "frameIndex": 0, "expression": "x"}),
+                ),
+                (
+                    "debug.set_variable",
+                    json!({"pauseId": "absent", "frameIndex": 0, "name": "x", "value": 1}),
+                ),
+            ] {
+                for (principal, expected) in [
+                    ("observer", "PERMISSION_DENIED"),
+                    ("min-agent", "UNSUPPORTED_CAPABILITY"),
+                ] {
+                    let reply = rt_web.handle_request(RuntimeRequest {
+                        request_id: format!("min-{method}-{expected}"),
+                        principal_id: principal.into(),
+                        lease_epoch: Some(ep_web),
+                        method: method.into(),
+                        params: params.clone(),
+                    });
+                    assert_eq!(reply["ok"], false, "{reply}");
+                    assert_eq!(reply["error"]["code"], expected, "{reply}");
+                }
+            }
         }
 
         // Full runtime for R1.1, R1.2, DT0.7, R1.3, R1.4

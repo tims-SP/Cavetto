@@ -10,7 +10,22 @@ const nativeFrom = reference.from;
 const nativeDecode = reference.prototype.toString;
 require('./encoding-smoke.cjs');
 
-require('./host-globals.cjs').installEncoding();
+// Bundle the browser adapter just as the guest does. Direct Node resolution
+// would use the reference process's own builtin Buffer.
+const { outputFiles } = require('esbuild').buildSync({
+  entryPoints: [require.resolve('./host-globals.cjs')], platform: 'browser',
+  bundle: true, write: false, format: 'cjs',
+});
+const fs = require('node:fs');
+const path = require('node:path');
+const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cavetto-encoding-'));
+try {
+  const entry = path.join(directory, 'adapter.cjs');
+  fs.writeFileSync(entry, outputFiles[0].contents, { flag: 'wx' });
+  require(entry).installEncoding();
+} finally {
+  fs.rmSync(directory, { recursive: true, force: true });
+}
 const { Buffer: guest, TextEncoder: GuestEncoder } = globalThis;
 assert.notEqual(guest, reference);
 assert.notEqual(GuestEncoder, NativeEncoder);
@@ -18,6 +33,16 @@ assert.equal(reference.from, nativeFrom);
 assert.equal(reference.prototype.toString, nativeDecode);
 const encoder = new GuestEncoder();
 const native = new NativeEncoder();
+// The smoke module above runs on reference globals. Check both implementations
+// explicitly, including a destination that spoofs Symbol.toStringTag.
+for (const [text, dst] of [
+  [null, new Uint8Array(1)], ['x', new Uint8ClampedArray(1)],
+  ['x', {}], ['x', { [Symbol.toStringTag]: 'Uint8Array' }],
+]) {
+  for (const codec of [native, encoder]) {
+    assert.throws(() => codec.encodeInto(text, dst), {name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE'});
+  }
+}
 
 const seed = 5211;
 let state = seed;

@@ -83,7 +83,7 @@ def prepare(driver, app_id):
 
 def launch(driver, stage, info):
     """Open a particular card, check the child identity and observe the stored text."""
-    driver.click("Open", under=info["name"])
+    driver.click("Open", app_id=info["id"])
     with app_child(driver.window, driver.desktop) as app:
         selected_command(int(app.command("getwindowpid", app.wid)), info["id"], info["digest"])
         driver.observe_note(app, stage, 1, note=NOTES[info["id"]])
@@ -187,7 +187,7 @@ def repair(driver, *, oversized=False):
         verify_repair(driver, path, damaged, disabled, oversized=oversized)
         shutil.copyfile(path, evidence / "restored.cavetto")
         driver.change("enabled", "Enable", "No permissions will be granted", "App enabled",
-                      under=primary["name"])
+                      app_id=primary["id"])
         require(current(driver, PRIMARY) == primary, "Re-enabling changed the original selection")
         launch(driver, "recovered", primary)
         launch(driver, "neighbor", neighbor)

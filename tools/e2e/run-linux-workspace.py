@@ -208,6 +208,10 @@ def drive(options, env, *, host, cli, **_):
             window_shortcut(view)
             scroll_to_session(view)
             view.snapshot("control")
+            generation = view.node("control-identity-reader", "Generation ")[0]["name"]
+            view.click("control-open-reader", "article-title", title)
+            observed = view.click("nav-control", "control-identity-reader")
+            require(observed["name"] == generation, "Navigation restarted Reader")
             view.click("nav-apps", "workspace-apps")
             view.report["connections"] = view.bounds(view.node("provider-collect-status")[0])
             view.snapshot("apps")

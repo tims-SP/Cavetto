@@ -1,11 +1,25 @@
-globalThis.global=globalThis;globalThis.process=require('./pure-process.cjs');globalThis.Buffer=require('buffer').Buffer;
-const abort=require('abort-controller');globalThis.AbortController=abort.AbortController;globalThis.AbortSignal=abort.AbortSignal;
 const {EventEmitter}=require('events'),{Readable,Writable,Transform}=require('stream'),{pipeline}=require('stream/promises');
-const zlib=require('./zlib.cjs');
-const globals=require('./host-globals.cjs');globals.installEncoding();const crypto=require('./crypto.cjs');globals.installCrypto(crypto);
-const {AsyncLocalStorage}=require('./async-hooks.cjs'),jose=require('jose'),{AsyncLocalStorageContextManager}=require('@opentelemetry/context-async-hooks'),otel=require('@opentelemetry/api');
+const zlib=require('node:zlib');
+const crypto=require('node:crypto');
+const {AsyncLocalStorage}=require('node:async_hooks'),jose=require('jose'),{AsyncLocalStorageContextManager}=require('@opentelemetry/context-async-hooks'),otel=require('@opentelemetry/api');
 require('./encoding-smoke.cjs');
 const check=(v,m)=>{if(!v)throw Error(m)};
+check(require("node:module").isBuiltin("crypto") && !require("module").isBuiltin("fs"), "WASI module limits");
+const loader=require("node:module");
+const webRequire=loader.createRequire("/app/web.cjs");
+const handle=loader.registerHooks({
+ resolve(id,context,next){return id==="virtual-json"?{url:"app:virtual",format:"json",shortCircuit:true}:next(id,context)},
+ load(url,context,next){return url==="app:virtual"?{format:"json",source:'{"ok":true}',shortCircuit:true}:next(url,context)}
+});
+try{
+ check(webRequire("virtual-json").ok&&webRequire("node:path")===require("node:path"),"WASI synchronous module hooks");
+} finally {handle.deregister()}
+const [site]=require("node:util").getCallSites(1);
+check(Object.getPrototypeOf(site)===null&&site.lineNumber>=1&&site.column===site.columnNumber&&typeof site.scriptId==="string","WASI call site");
+const handledPromise=Promise.reject(123);
+Object.defineProperty(handledPromise,"then",{get(){throw Error("observed then")}});
+check(require("node:util").markPromiseAsHandled(handledPromise)===undefined,"WASI handled promise");
+check(require("path") === require("node:path"), "WASI alias");
 (async()=>{const start=Date.now();let seen=0;let ee=new EventEmitter();ee.once('x',()=>seen++);ee.emit('x');ee.emit('x');check(seen===1,'events');
  const a=new ArrayBuffer(8),v=Buffer.from(a);v[1]=99;check(new Uint8Array(a)[1]===99,'Buffer alias');
  let bytes=0,destroyed=0;const source=Readable.from(Array.from({length:1000},()=>Buffer.alloc(1024,1)));
@@ -21,13 +35,48 @@ const check=(v,m)=>{if(!v)throw Error(m)};
  const cryptoStart=Date.now();
  check(crypto.createHash('sha256').update('abc').digest('hex')==='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad','native hash');
  check(crypto.pbkdf2Sync('password','salt',2,32,'sha256').toString('hex')==='ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43','native PBKDF2');
+ const argon={message:'1234567890',nonce:'saltsalt',parallelism:1,memory:8,passes:3,tagLength:64};
+ const argonExpected='d16ad773b1c6400d3193bc3e66271603e9de72bace20af3f89c236f5434cdec99072ddfc6b9c77ea9f386c0e8d7cb0c37cec6ec3277a22c92d5be58ef67c7eaa';
+ const password=await crypto.subtle.importKey('raw-secret',Buffer.from(argon.message),'Argon2d',false,['deriveBits']);
+ const tag=await crypto.subtle.deriveBits({...argon,name:'Argon2d',nonce:Buffer.from(argon.nonce)},password,512);
+ check(crypto.argon2Sync('argon2d',argon).toString('hex')===argonExpected&&Buffer.from(tag).toString('hex')===argonExpected,'native Argon2d');
+ let fipsError;
+ try{crypto.setFips(1)}catch(error){fipsError=error.code}
+ check(crypto.getFips()===0&&fipsError==="ERR_CRYPTO_FIPS_UNAVAILABLE","WASI provider state");
+ let invalidPfx;
+ try{crypto.parsePKCS12(Buffer.from("not a bundle"))}catch(error){invalidPfx=error.code}
+ check(invalidPfx==="ERR_CRYPTO_OPERATION_FAILED","WASI PKCS#12 validation");
+ const prime=crypto.generatePrimeSync(32,{bigint:true,add:12n,rem:11n});
+ check(prime%12n===11n&&crypto.checkPrimeSync(prime)&&!crypto.checkPrimeSync(1n),'WASI prime checks');
+ for(const variant of ['x25519','ml-kem-768']){
+  const {publicKey,privateKey}=crypto.generateKeyPairSync(variant,{});
+  const {sharedKey,ciphertext}=crypto.encapsulate(publicKey);
+  const opened=await new Promise((resolve,reject)=>crypto.decapsulate(privateKey,ciphertext,(error,key)=>error?reject(error):resolve(key)));
+  check(opened.equals(sharedKey),'WASI KEM '+variant);
+ }
+ const dhPeer=crypto.getDiffieHellman('modp14');
+ const dhLocal=crypto.createDiffieHellman(dhPeer.getPrime(),dhPeer.getGenerator());
+ const dhPublic=dhLocal.generateKeys('base64');
+ const dhOther=dhPeer.generateKeys('hex');
+ check(dhPeer.computeSecret(dhPublic,'base64','hex')===dhLocal.computeSecret(dhOther,'hex','hex'),'WASI MODP14 exchange');
+ const ecdh=crypto.ECDH('prime256v1');
+ const compressedPoint=ecdh.generateKeys('buffer','compressed');
+ check(crypto.ECDH.convertKey(compressedPoint,'prime256v1','buffer','hex','hybrid')===ecdh.getPublicKey('hex','hybrid'),'WASI SEC1 conversion');
+ const macKey=Buffer.alloc(32,7),customization=Buffer.of(1,2),message=Buffer.from('abc');
+ const tagHex='477a53718895b1c91d5bbb4090ab08a59ba08df3990f6410900ac3d3e5f2a345';
+ check(crypto.createMac('kmac128',macKey,{outputLength:32,customization}).update(message).final('hex')===tagHex,'WASI KMAC');
+ const verifyKey=await crypto.subtle.importKey('raw-secret',macKey,'KMAC128',false,['verify']);
+ const algorithm={name:'KMAC128',outputLength:256,customization};
+ check(await crypto.subtle.verify(algorithm,verifyKey,Buffer.from(tagHex,'hex'),message),'WASI KMAC verify');
+ check(!await crypto.subtle.verify(algorithm,verifyKey,Buffer.from(tagHex,'hex'),Buffer.of(1)),'WASI KMAC wrong data');
+ check(crypto.createMac('poly1305',macKey).update('12345678').update('123456789').final('hex')==='44b6b934bd0ce59acd3637e610c6b843','WASI Poly1305');
  const secret=Buffer.alloc(32,7);const jwt=await new jose.SignJWT({sub:'wasi'}).setProtectedHeader({alg:'HS256'}).sign(secret);check((await jose.jwtVerify(jwt,secret)).payload.sub==='wasi','JOSE HMAC');
  const jwe=await new jose.CompactEncrypt(Buffer.from('wasi payload')).setProtectedHeader({alg:'dir',enc:'A256GCM'}).encrypt(secret);check(Buffer.from((await jose.compactDecrypt(jwe,secret)).plaintext).toString()==='wasi payload','JOSE AES-GCM');
  let bad=jwe.split('.');bad[4]=(bad[4][0]==='A'?'B':'A')+bad[4].slice(1);let rejected=false;try{await jose.compactDecrypt(bad.join('.'),secret)}catch{rejected=true}check(rejected,'authentication failure');
  const r7=await require("./r7-asym-workload.cjs")(crypto,jose);
  const r81=await require("./r81-cipher-workload.cjs")(crypto,jose,undefined,true);
  const crypto_ms=Date.now()-cryptoStart,contextStart=Date.now();
- check(require('./async-hooks.cjs').scope===undefined&&require('./async-hooks.cjs').snapshot===undefined,'private context snapshots');
+ check(require('node:async_hooks').scope===undefined&&require('node:async_hooks').snapshot===undefined,'private context snapshots');
  const als=new AsyncLocalStorage(),mgr=new AsyncLocalStorageContextManager().enable(),contextKey=otel.createContextKey('web-r6');
  let release;const pending=new Promise(r=>release=r);
  const stores=Array.from({length:1000},(_,i)=>als.run(i,()=>mgr.with(otel.ROOT_CONTEXT.setValue(contextKey,i),async()=>{await pending;await Promise.resolve();await {then(r){r()}};check(als.getStore()===i&&mgr.active().getValue(contextKey)===i,'WASI ALS isolation');return i})));

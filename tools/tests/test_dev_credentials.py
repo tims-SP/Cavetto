@@ -74,6 +74,24 @@ class ControlEnvTests(unittest.TestCase):
             self.assertNotIn(TOKEN_ENV, run.call_args.kwargs["env"])
             self.assertNotIn(ENDPOINT_ENV, run.call_args.kwargs["env"])
 
+    def test_foundation_node_selection_rejects_ambiguous_or_installed_targets(self):
+        for flags in (
+            ["--node-compat="],
+            ["--node-compat=*"],
+            ["--node-compat=feed-reader,feed-reader"],
+            ["--node-compat=feed-reader", "--node-compat=books"],
+            ["--node-compat=feed-reader", "--signed"],
+            ["--node-compat=feed-reader", "--android-serial", "test"],
+            ["--node-compat=feed-reader", "--ios-udid", "test"],
+        ):
+            with self.subTest(flags=flags):
+                run = subprocess.run(
+                    [sys.executable, E2E / "run-foundation-cli.py", "--profile=debug", *flags],
+                    text=True, capture_output=True, timeout=10,
+                )
+                self.assertEqual(run.returncode, 2)
+                self.assertIn("error: --node-compat requires", run.stderr)
+
     def test_foundation_matrix_uses_host_discovery_and_lease_without_echoing_credentials(self):
         runner = harness("run-foundation-cli")
         secret = session_token()
@@ -152,6 +170,36 @@ class ControlEnvTests(unittest.TestCase):
             result = subprocess.CompletedProcess([], 2, json.dumps({"error": error}), secret)
             self.assertEqual(str(control_failure("act", result)),
                              f"cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, {expected})")
+
+    def test_web_failure_reports_only_known_paint_reasons(self):
+        runner = harness("run-web-chrome-e2e")
+        secret = session_token()
+        for reason, expected in (("no new frame", "no new frame"),
+                                 ("older revision", "older revision"),
+                                 ("frame late by 218ms", "late frame"),
+                                 ("older snapshot", "older snapshot"),
+                                 ("missing current bounds", "missing current bounds"),
+                                 ("viewport offset unchanged", "viewport offset unchanged"),
+                                 ("older revision" + secret, None)):
+            message = (f"Error: Timed out waiting for Rune to paint revision 22 ({reason}, "
+                       f"budget 1200ms, last painted 21, frame 42, previous 41) {secret}")
+            result = subprocess.CompletedProcess([], 2, json.dumps({
+                "error": {"code": "HOST_ACTION_FAILED", "message": message}}), secret)
+            with self.subTest(reason=expected), patch("subprocess.run", return_value=result) as run:
+                with self.assertRaises(subprocess.SubprocessError) as raised:
+                    runner.run_cli("cli", "private-endpoint", secret, 3, "act", "private-target")
+                suffix = f", {expected}" if expected else ""
+                self.assertEqual(str(raised.exception),
+                                 f"cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, Rune paint timeout{suffix})")
+                self.assertTrue(run.call_args.kwargs["capture_output"])
+
+    def test_web_query_timeout_can_retry_without_logging_argv(self):
+        runner = harness("run-web-chrome-e2e")
+        error = subprocess.TimeoutExpired(["cli", "private-endpoint"], 25)
+        with patch("subprocess.run", side_effect=error):
+            with self.assertRaises(subprocess.SubprocessError) as raised:
+                runner.run_cli("cli", "private-endpoint", session_token(), None, "query")
+        self.assertEqual(str(raised.exception), "cavetto-dev query timed out")
 
     def test_launchers_do_not_publish_control_tokens_in_argv(self):
         for name in ("run-android-e2e.py", "run-ios-e2e.py", "run-web-chrome-e2e.py",

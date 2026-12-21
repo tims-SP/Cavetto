@@ -29,6 +29,9 @@ struct State {
 }
 
 enum Signal {
+    #[cfg(feature = "node-compat")]
+    NodeReady(cavetto_spidermonkey::Target),
+    StorageChanged,
     Command,
     Close,
 }
@@ -36,7 +39,7 @@ enum Signal {
 #[derive(Clone)]
 pub struct JsQueue {
     state: Arc<Mutex<State>>,
-    ready: mpsc::Sender<Signal>,
+    ready: Arc<mpsc::Sender<Signal>>,
     // Set by the owner before publishing clones. The role cannot change on reload.
     pub(super) workspace_find: bool,
 }
@@ -52,7 +55,7 @@ pub(super) fn channel() -> (JsQueue, Commands) {
     (
         JsQueue {
             state: state.clone(),
-            ready: wake,
+            ready: Arc::new(wake),
             workspace_find: false,
         },
         Commands { state, ready },
@@ -113,6 +116,31 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
 }
 
 impl JsQueue {
+    pub(super) fn storage_waker(&self) -> impl Fn() + Send + Sync + 'static {
+        let sender = Arc::downgrade(&self.ready);
+        move || {
+            if let Some(tx) = sender.upgrade() {
+                // This unbounded channel fails only after the owner has shut down.
+                drop(tx.send(Signal::StorageChanged));
+            }
+        }
+    }
+
+    // One signal per readiness edge, independent of admission for control
+    // requests. A generation must never keep its own owner thread alive.
+    #[cfg(feature = "node-compat")]
+    pub(super) fn node_waker(
+        &self,
+    ) -> impl Fn(cavetto_spidermonkey::Target) + Send + Sync + 'static {
+        let sender = Arc::downgrade(&self.ready);
+        move |target| {
+            if let Some(tx) = sender.upgrade() {
+                // A disconnected receiver means the owner already shut down.
+                drop(tx.send(Signal::NodeReady(target)));
+            }
+        }
+    }
+
     pub fn send(&self, command: JsCmd) -> Result<(), String> {
         let mut state = self.state.lock();
         let native = native_input(&command);
@@ -195,6 +223,9 @@ impl Commands {
 
     pub fn recv(&self) -> Result<JsCmd, mpsc::RecvError> {
         match self.ready.recv()? {
+            #[cfg(feature = "node-compat")]
+            Signal::NodeReady(target) => Ok(JsCmd::NodeReady(target)),
+            Signal::StorageChanged => Ok(JsCmd::StorageChanged),
             Signal::Command => Ok(self.take()),
             Signal::Close => Err(mpsc::RecvError),
         }
@@ -202,6 +233,9 @@ impl Commands {
 
     pub fn recv_timeout(&self, wait: Duration) -> Result<JsCmd, mpsc::RecvTimeoutError> {
         match self.ready.recv_timeout(wait)? {
+            #[cfg(feature = "node-compat")]
+            Signal::NodeReady(target) => Ok(JsCmd::NodeReady(target)),
+            Signal::StorageChanged => Ok(JsCmd::StorageChanged),
             Signal::Command => Ok(self.take()),
             Signal::Close => Err(mpsc::RecvTimeoutError::Disconnected),
         }
@@ -239,6 +273,24 @@ mod tests {
     use super::*;
     use cavetto_scene_mutation::contract::EventPhase;
     use cavetto_scene_mutation::ui_backend::UiEventSink;
+
+    #[test]
+    fn storage_changes_wake_an_idle_owner_without_pinning_its_queue() {
+        let (queue, receiver) = channel();
+        let wake = queue.storage_waker();
+        wake();
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(1)),
+            Ok(JsCmd::StorageChanged)
+        ));
+        assert_eq!(queue.telemetry()["pending"], 0);
+        drop(queue);
+        wake();
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(1)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
 
     #[test]
     fn find_is_opt_in_never_an_activation_and_declines_a_closed_queue() {

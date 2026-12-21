@@ -577,7 +577,9 @@ pub fn start_bench_session(
              -> Result<CaseMetrics, String> {
                 for w in 0..warmup_runs {
                     setup_fn(w)?;
-                    let _ = run_step_and_wait_frame(case_id, 10_000 + (w as u64))?;
+                    // Use a continuous sequence across warmup and measurement.
+                    // Restarting can select the same row twice and produce no mutation.
+                    run_step_and_wait_frame(case_id, (w + 1) as u64)?;
                 }
                 let mut js_s = Vec::with_capacity(iterations);
                 let mut q_s = Vec::with_capacity(iterations);
@@ -587,7 +589,7 @@ pub fn start_bench_session(
                 for i in 0..iterations {
                     setup_fn(warmup_runs + i)?;
                     let (ops, t01, t12, t23, t03) =
-                        run_step_and_wait_frame(case_id, (i + 1) as u64)?;
+                        run_step_and_wait_frame(case_id, (warmup_runs + i + 1) as u64)?;
                     total_ops += ops;
                     js_s.push(t01);
                     q_s.push(t12);

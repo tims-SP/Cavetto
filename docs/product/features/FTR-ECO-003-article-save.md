@@ -10,6 +10,14 @@ In the [Foundation workspace](FTR-ECO-002-foundation-workspace.md), Shell, Reade
 4. Files writes a new UTF-8 file containing the title, an optional link, a blank line and plain text. The host chooses the name from the digest. No application supplies filesystem paths. Completion requires a read-back check. A saved receipt includes relative filename, byte count and SHA-256. Existing files produce a conflict. I/O failures and indeterminate outcomes stay distinct. The Host journals the most recent confirmed save before writing. After restart a saved receipt requires matching bytes. An interrupted request with matching bytes reports recovered content with unconfirmed authorship. Missing or changed content reports an unknown outcome. Recovery never rewrites files. Recovery of multiple concurrent saves remains open.
 5. Switch layouts in the bundled Shell. Selection and Board references survive reload and restart. The mounted application’s input is scoped by host generation, composed revision and node namespace. Reusing local node numbers in separate VMs must never deliver input to another application.
 
+On the Board, choose Open in Reader. This button is disabled when Reader sharing is off or the article is no longer in the current feed. Reader starts at the matching checkpoint when valid, otherwise at the first page, and it does not save automatically.
+
+## Finding a passage
+
+Choose **Find text** in Reader to search the bodies of all readable articles in the current feed. **Titles** searches titles only. Typing and clearing leave the current article and page in place. **Matches** counts matching pages, including the current page. A phrase spanning two pages counts on the page where it starts. Repeated occurrences on one page count once.
+
+**Next match** and **Previous match** move through matching pages in feed order and wrap at the ends. If the only matching page is already open, Reader shows **This page**. Moving to a match uses the regular reading checkpoint. **Add to board** collects the article currently displayed. Closing the search discards the query.
+
 ## Local sources and consent
 
 On Linux the bundled Reader asks for one document on each use of **Open feed**. The system chooser must belong to the active Reader. The application never receives the absolute path or general directory access. A successful import replaces its private source file and the articles available for collection. Refresh by choosing a file again. Cancelling the chooser, losing access or selecting malformed content preserves the previous copy. If the stored XML is damaged, the desktop keeps a recovery copy before replacing it. References without a matching article remain unavailable until an import restores the same content digest. Existing exports remain intact.
@@ -24,7 +32,7 @@ The [platform capabilities](../../specs/capability-and-platform.md) report inter
 
 Where the Host exposes connection controls, revoking article sharing disables **Add to board**. Revoking file access disables **Save as…**. Review the connection in **Apps** to restore access, then return to the article. The Host checks permission again when it handles the action.
 
-The native Host also checks Board’s own `storage.app` permission. Losing this permission hides saved references and disables collection. Reading remains available. A pending destination choice expires with its original grant. Even if permission is restored, start **Save as…** again. A choice rejected before admission creates no task.
+The native Host also checks Board’s own `storage.app` permission. Losing this permission hides saved references and disables collection. Reading remains available. After Board regains access, the mounted Board or Reader refreshes without navigation. Runtime permission commands do not change Board’s grant. Web Preview uses the browser library for this workflow. A pending destination choice expires with its original grant. Even if permission is restored, start **Save as…** again. A choice rejected before admission creates no task.
 
 The save worker rechecks Board’s storage permission while waiting for the library lock, during staging and before publication. Revocation while waiting cancels the task without replacing the last completed receipt. A later revocation cannot turn a published file into a cancelled save. Files still verifies the actual result.
 

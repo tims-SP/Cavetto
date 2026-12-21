@@ -5258,7 +5258,7 @@
           "kind": "string"
         },
         "SecureContext": {
-          "kind": "undefined"
+          "kind": "function"
         },
         "Server": {
           "kind": "function",
@@ -5305,7 +5305,7 @@
           "kind": "function"
         },
         "createSecureContext": {
-          "kind": "undefined"
+          "kind": "function"
         },
         "createServer": {
           "kind": "function"

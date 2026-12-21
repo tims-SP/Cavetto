@@ -20,7 +20,17 @@ import tempfile
 from dev_credentials import control_env
 from manager_publisher import Publisher, package
 from manager_title import watch
-from manager_x11 import Screen, app_child, choose, fingerprint, portal_desktop, portal_services, running, scroll_actions
+from manager_x11 import (
+    Screen,
+    app_child,
+    choose,
+    fingerprint,
+    focus,
+    portal_desktop,
+    portal_services,
+    running,
+    scroll_actions,
+)
 from project_sdk import require, sha256
 from project_x11 import X11, desktop_env
 from shell_x11 import selected_command
@@ -94,8 +104,8 @@ class Manager:
     def read(self, name, *buttons, conditions=(), missing=()):
         self.screen.read(self.window, name, conditions=conditions, buttons=buttons, missing=missing)
 
-    def click(self, label, *, under=None):
-        point = self.screen.click(self.window, label, under=under)
+    def click(self, label, *, app_id=None):
+        point = self.screen.click(self.window, label, app_id=app_id)
         self.record("click", button=label, point=point)
 
     def pick(self, label, title, file):
@@ -222,22 +232,24 @@ class Manager:
             self.record("saved", version=version)
 
     @contextmanager
-    def launch(self, stage, version, *, previous=None):
+    def launch(self, stage, version, *, previous=None, in_details=False):
         self.click("Open")
         with app_child(self.window, self.desktop) as app:
             info = self.versions[version]
             selected_command(int(app.command("getwindowpid", app.wid)), info["id"], info["digest"])
             self.record("opened-selection", id=info["id"], version=version, digest=info["digest"])
             yield app
-        self.read(stage + "-closed", "Open", "Manage", "Install or update", conditions=("App closed",))
+        if not in_details:
+            self.read(stage + "-closed", "Open", "Manage", "Install or update", conditions=("App closed",))
         self.state(version, previous=previous)
 
     def open(self, stage, version, *, note=None, edit=None, previous=None):
         with self.launch(stage, version, previous=previous) as app:
             self.observe_note(app, stage, version, note=note, edit=edit)
 
-    def change(self, stage, action, warning, result, *, cancel_first=False, under=None):
-        self.click("Manage", under=under)
+    def change(self, stage, action, warning, result, *, cancel_first=False, app_id=None, in_details=False):
+        if not in_details:
+            self.click("Manage", app_id=app_id)
         self.read(stage + "-settings", action, "Back")
         self.click(action)
         self.read(stage + "-confirm", action, "Cancel", conditions=(warning,))
@@ -261,10 +273,29 @@ class Manager:
         self.read("library", "Install or update", conditions=("No installed apps",))
         self.state(0)
         self.review("install", 1)
-        self.open("first", 1, edit=FIRST)
+        with self.launch("first", 1) as app:
+            self.observe_note(app, "first", 1, edit=FIRST)
+            focus(self.window)
+            self.read("first-running", "Manage", conditions=("Open",),
+                      missing=("Open",))
+            self.click("Manage")
+            self.read("first-manage", "Back", conditions=("Close this app",),
+                      missing=("Restore previous version", "Disable", "Uninstall and keep data",
+                               "Uninstall and delete data"))
+            self.click("Back")
+            focus(app)
         self.review("update", 2, previous=1)
-        self.open("updated", 2, note=FIRST, edit=SECOND, previous=1)
-        self.change("rollback", "Restore previous version", "Restore version", "Previous version restored")
+        with self.launch("updated", 2, previous=1, in_details=True) as app:
+            self.observe_note(app, "updated", 2, note=FIRST, edit=SECOND)
+            focus(self.window)
+            self.read("updated-running", "Manage", conditions=("Open",),
+                      missing=("Open",))
+            self.click("Manage")
+            self.read("updated-manage", "Back", conditions=("Close this app",),
+                      missing=("Restore previous version",))
+            focus(app)
+        self.change("rollback", "Restore previous version", "Restore version",
+                    "Previous version restored", in_details=True)
         self.state(1)
         self.open("rolled-back", 1, note=SECOND)
         self.change("disabled", "Disable", "No files will be deleted", "App disabled")

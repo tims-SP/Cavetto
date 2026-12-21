@@ -26,6 +26,7 @@ interface ImageItem {
 interface ImageState {
   items: ImageItem[];
   available?: string[];
+  recentImport?: string;
   selected?: string | null;
   status?: string;
   receipt?: Record<string, unknown> | null;
@@ -34,7 +35,7 @@ interface ImageState {
 start<ImageState>({ items: [], available: [], selected: null }, (state, request) => {
   type View = "Images" | "Hidden" | "Favorites";
   const [view, setView] = createSignal<View>("Images");
-  const files = createImportCursor(() => state().available, () => state().items);
+  const files = createImportCursor(() => state().available, () => state().items, () => state().recentImport);
   function matches(image: ImageItem, group: View) {
     if (image.hidden) return group === "Hidden";
     return group === "Images" || (group === "Favorites" && image.favorite);
@@ -159,7 +160,8 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
               warning={"Remove edits and library copy of " + item()?.name + "? The original in Home stays."} />
             <Show when={images.count() > 1}>
               <WorkList id="image" items={visible()} selected={item()}
-                title={(entry: ImageItem) => entry.name} placeholder="Search filenames" onPick={choose} />
+                title={(entry: ImageItem) => entry.name} keywords={(entry: ImageItem) => entry.tags}
+                placeholder="Filename or tag" onPick={choose} />
             </Show>
           </column>
         </row>

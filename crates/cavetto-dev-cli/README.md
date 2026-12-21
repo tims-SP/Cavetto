@@ -21,106 +21,35 @@
 
 普通命令输出一份结果，执行成功返回 0，客户端或写入错误返回 1，收到明确失败回执返回 2。管道下游提前关闭时保留操作的退出码。使用 `mcp-stdio` 时，客户端关闭结果管道后中继在发现写入中断时停止读取请求。
 
+## 等待 SDK 工程保存结果
+
+`watch` 用只读权限查询当前会话的 `app.status`，无需控制租约。先读当前结果并保存 `data.cursor`，再编辑源码。用同一目标的游标等待更新。
+
+```sh
+cursor=$(cavetto-dev --ready-file "$ready" watch | jq -er '.data.cursor')
+# 在这里保存工程变更
+cavetto-dev --ready-file "$ready" watch --after "$cursor" --timeout-ms 30000
+```
+
+直接读取成功时退出码为 0，即使上次保存失败。传入 `--after` 时只报告该会话中较新的最新结果，可能跳过中间保存。重载成功返回 0。新结果为 `WATCH_BUILD_FAILED` 或 `WATCH_RELOAD_FAILED` 时返回 2，仍从标准输出的 JSON 读取 `data.cursor` 和 `data.active_code_revision`。检查 SDK 终端诊断，修复后用新游标继续等待。并发编辑时须核对实际版本与控件状态。
+
+超时默认 30000 毫秒，允许 1 至 120000 毫秒。`WATCH_TIMEOUT` 可用原游标重试。`WATCH_STALE_CURSOR` 表示目标会话已变或序号回退，需重新确认目标并读取游标。`WATCH_UNAVAILABLE` 和 `WATCH_DISCONNECTED` 分别表示反馈不可用和监听器断开，检查 SDK 启动参数和进程状态。
+
 ## 签名与安装独立应用
 
-这里的 `package` 和 `registry` 命令适用于[从 SDK 工程单独发布的应用](../../docs/product/features/FTR-ECO-005-independent-apps.md)。更新随系统分组交付的 Shell、Reader 等应用时，请查看 [Foundation 整组签名与试用](#foundation-整组签名与试用)。两种格式、授权边界和安装目录彼此独立。
-
-从 [SDK 快速开始](../../packages/cavetto-sdk/README.md) 创建 `org.example.notes`，在应用项目目录完成 `npm install`。设置 `CAVETTO_DEV_HOME` 指向解压后的开发工具目录。下例在 Linux 上使用一次性测试密钥，把发布者、分发服务和使用者的文件放在项目之外。所有命令在同一终端执行。
-
-~~~sh
-umask 077
-cli="$CAVETTO_DEV_HOME/bin/cavetto-dev"
-lab="$(mktemp -d)"
-mkdir "$lab/publisher" "$lab/operator" "$lab/reader"
-secret="$lab/publisher/notes.pk8"
-pub="$lab/publisher/notes.pub"
-id=org.example.notes
-npm run typecheck
-npm run build
-"$cli" package keygen --secret "$secret" --public "$pub"
-"$cli" package pack --dist dist --secret "$secret" --out "$lab/publisher/v1.cavetto"
-"$cli" package verify --package "$lab/publisher/v1.cavetto" --public "$pub"
-~~~
-
-`package pack` 只读取 release 构建的 `app.js` 和 `app.js.manifest.json`。签名覆盖应用身份、声明、原始清单和 JS。校验、打包和安装都不会执行应用。私钥只用于发布者本地签名，请保留同一密钥以便更新，勿提交、上传或放在应用工程内。生成密钥和写包都会拒绝覆盖已有文件。
-
-使用者和服务管理员都应独立取得 32 字节 Ed25519 公钥，并通过可信渠道核对指纹。以下本机实验通过独立文件传递公钥，`sha256sum` 的两项结果都应与 `keygen` 输出的 `publisher` 相同。
-
-~~~sh
-install -m 600 "$pub" "$lab/operator/trusted.pub"
-install -m 600 "$pub" "$lab/reader/trusted.pub"
-trusted="$lab/reader/trusted.pub"
-sha256sum "$lab/operator/trusted.pub" "$trusted"
-"$cli" package install --package "$lab/publisher/v1.cavetto" --public "$trusted" --data-dir "$lab/local"
-"$cli" package status --id "$id" --data-dir "$lab/local"
-~~~
-
-离线安装到此即可。首次安装或更换版本后，`needs_confirmation` 为 `true`，表示已选版，仍需宿主启动并确认首帧。后续示例使用另一个用户目录演练分发。省略 `--data-dir` 时，Linux 使用绝对路径 `$XDG_DATA_HOME/cavetto`，未设置或使用相对路径时回到 `$HOME/.local/share/cavetto`。开发项目的调试数据独立保存。
+签名、打包与离线安装步骤见 [SDK 的签名与安装独立应用](../../packages/cavetto-sdk/README.md#签名与安装独立应用)。适用对象与授权边界见 [独立应用](../../docs/product/features/FTR-ECO-005-independent-apps.md)。随系统分组的 Shell、Reader 更新见 [Foundation 整组签名与试用](#foundation-整组签名与试用)。
 
 ## 本机受控分发服务
 
-`registry` 只面向本机测试。服务仅接受数字回环地址上的 HTTP/1.1。发布令牌只允许上传，读取令牌只允许列举和下载。两者必须不同，Unix 下令牌文件应只授予所有者读写权限。每个允许的应用都要提供一个 `--trust 应用ID=公钥路径`。一个服务可重复指定多个不同 ID。
-
-~~~sh
-writer="$lab/publisher/upload.token"
-reader="$lab/reader/read.token"
-"$cli" registry token --out "$writer"
-"$cli" registry token --out "$reader"
-"$cli" registry serve --listen 127.0.0.1:0 --root "$lab/operator/releases" \
-  --trust "$id=$lab/operator/trusted.pub" --publish-token-file "$writer" \
-  --read-token-file "$reader" --ready-file "$lab/ready.json" &
-server_pid=$!
-~~~
-
-等终端显示 `registry listening` 再继续。随机端口记录在 `ready.json` 中，该文件不含令牌。服务默认前台运行，示例中的 `&` 允许继续使用同一终端。
-
-~~~sh
-url="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])' < "$lab/ready.json")"
-profile="$lab/reader/profile"
-"$cli" registry publish --url "$url" --token-file "$writer" \
-  --package "$lab/publisher/v1.cavetto" --public "$pub"
-"$cli" registry list --url "$url" --token-file "$reader"
-"$cli" registry download --url "$url" --token-file "$reader" \
-  --id "$id" --version 1 --public "$trusted" --out "$lab/reader/v1.cavetto"
-"$cli" registry install --url "$url" --token-file "$reader" \
-  --id "$id" --version 1 --public "$trusted" --data-dir "$profile"
-"$cli" package list --data-dir "$profile"
-kill -TERM "$server_pid"
-wait "$server_pid"
-~~~
-
-`registry list` 中的 `verified: false` 表示客户端仅收到了目录信息。下载与安装各自独立获取并验证指定应用和版本，安装无需先执行下载命令。客户端禁用代理与重定向。下载不会覆盖旧文件，网络或校验失败时不会打开用户的安装状态。安装成功后可停止服务，后续启动使用本机固定的公钥重新验签。
-
-在装有 Cavetto 桌面程序的 Linux 上运行 `cavetto --app "$id" --data-dir "$profile"`。输入笔记，点击 Save，待提示已保存后正常关窗。用同一命令重新打开，应显示上次内容。关窗后运行 `"$cli" package status --id "$id" --data-dir "$profile"`，首帧确认成功时 `needs_confirmation` 为 `false`。使用默认目录时，安装和启动两边都省略 `--data-dir`。
+令牌、发布、下载与服务生命周期步骤见 [SDK 的本机受控分发服务](../../packages/cavetto-sdk/README.md#本机受控分发服务)。
 
 ### 在 Linux 窗口里发现应用和更新
 
-为同一台电脑上的受控测试提供临时只读入口。先按上面的步骤发布第 1 版并正常停止服务，保留原来的服务目录、公钥与操作令牌。服务管理员在有权限的终端执行以下命令。
-
-~~~sh
-access="$lab/reader/desktop.access"
-"$cli" registry serve --listen 127.0.0.1:0 --root "$lab/operator/releases" \
-  --trust "$id=$lab/operator/trusted.pub" --publish-token-file "$writer" \
-  --read-token-file "$reader" --ready-file "$lab/ready.json" \
-  --desktop-access "$access"
-~~~
-
-`--desktop-access` 可选。请指定服务数据目录之外、尚不存在的路径。文件包含本次进程的回环地址和独立的临时只读凭据。持有者在本次服务结束前可以列举和下载所有已发布版本，不能上传。请只交给获准使用该服务的同机账户，使用受控方式保存为接收者拥有的普通私有文件，Unix 权限为 `0600`，不得链接。不要把访问文件放进 SDK 项目、公开目录、日志、截图或版本控制。公开的 `ready.json` 只用于就绪通知。
-
-普通用户按 [Linux 指南](../../platforms/linux/README.txt) 进入 **Apps → Manage packages → Browse registry**。选择访问文件后先和管理员核对窗口显示的数字回环地址，按 **Connect** 才读取目录。选择版本，另行取得并选择发布者公钥。**Download and verify** 在本机核查签名、应用 ID、版本、摘要、名称、发布者和能力声明。下载成功后仍需独立核对完整公钥指纹，再确认安装或更新。已安装应用的更新和回退遵循相同的发布者、版本与权限限制。更新前请关闭该应用。
-
-按 Ctrl+C 停止服务，进程退出后访问凭据失效。正常退出只清理本次发布且目录、文件身份和内容都保持不变的就绪文件与访问文件。即使内容相同，其他进程换入的文件也会保留。服务重启后需重新取得访问文件。若遇中断或地址变更，返回应用列表，重新选择文件、核对地址和版本。桌面不会保存该凭据，也不会自动连接或更新。
+操作见 [在 Linux 窗口里发现应用和更新](../../packages/cavetto-sdk/README.md#在-linux-窗口里发现应用和更新)。
 
 ### 恢复损坏的已安装包
 
-如果已经正常启动过的应用提示安装包损坏或丢失，请关闭这个应用，取回当前选中版本的原始签名包，并独立核对发布者公钥。以下命令适用于仍选中上文第 1 版的读者配置。
-
-~~~sh
-"$cli" package repair --package "$lab/reader/v1.cavetto" --public "$trusted" --data-dir "$profile"
-"$cli" package status --id "$id" --data-dir "$profile"
-~~~
-
-修复只恢复与已选摘要完全相同的文件，保留用户数据、停用状态、回退选择和最高版本记录。修复不接受其他版本、重新构建的不同内容或不同的发布者。安装记录缺失、损坏或有重定向时请保留原目录，从可信备份恢复。不要手动改写安装记录。
+操作见 [恢复损坏的已安装包](../../packages/cavetto-sdk/README.md#恢复损坏的已安装包)。
 
 ### 服务接口和维护
 
@@ -136,22 +65,7 @@ access="$lab/reader/desktop.access"
 
 ## 更新与卸载
 
-请使用配套版本的桌面程序和 CLI。同一用户目录下的不同独立应用可同时运行。更改某个应用前，先关闭该应用的窗口。选版和首次启动确认期间，若提示安装目录占用，等当前操作完成再重试。
-
-将 `cavetto.json` 的 `version` 提高到 2，重建，用原私钥签名生成新的 `v2.cavetto`。用原服务目录和信任配置重启服务，更新 `url` 后重新发布。使用方将 `registry install` 的 `--version` 改为 2，保留同一 `--data-dir`。安装后的试用、失败恢复和显式回退规则见 [Core 的签名应用契约](../cavetto-core/README.md#signed-sdk-applications)。
-
-下列独立操作都要附加 `--id "$id" --data-dir "$profile"`。
-
-| 命令 | 行为 |
-| --- | --- |
-| `package status` | 查询当前版本、历史最高版本、可回退版本和确认状态 |
-| `package disable` / `package enable` | 禁止或允许后续启动，保留数据 |
-| `package rollback` | 恢复上一个兼容版本，保留最近已确认的数据 |
-| `package uninstall --level retain` | 卸载并保留可供同发布者重装的数据，省略级别时采用此行为 |
-| `package uninstall --level delete-app-data` | 卸载并永久删除该应用的私有数据，保留 Cavetto Home |
-| `package purge` | 永久清除先前卸载时保留的数据，无需重装或找回公钥文件，仅适用于已卸载且保留数据的应用 |
-
-卸载后仍保留发布者和历史最高版本记录，防止更换签名者接管数据或降级安装。相同版本必须使用原始签名包。
+更新、回退与卸载步骤见 [SDK 的更新与卸载](../../packages/cavetto-sdk/README.md#更新与卸载)。安装后的试用、失败恢复和显式回退规则见 [Core 的签名应用契约](../cavetto-core/README.md#signed-sdk-applications)。
 
 ## Foundation 整组签名与试用
 

@@ -9,10 +9,18 @@ from PIL import Image
 
 from tools.e2e.foundation_motion import check_reader_progress
 from tools.verify_core_evidence import verify_backend, verify_canvas_boot, verify_live_draw, verify_menu_actions
-from tools.verify_core_targets import check_inputs, check_web_boots, digest, screenshot, verify
+from tools.verify_core_targets import check_development, check_inputs, check_web_boots, digest, screenshot, verify
 
 
 class CoreTargetChecks(unittest.TestCase):
+    def test_motion_layout_requires_real_bounds_and_keeps_zero(self):
+        from tools.e2e.foundation_motion import observed_width
+        self.assertIsNone(observed_width(None))
+        self.assertIsNone(observed_width({"id": "indicator-board"}))
+        self.assertIsNone(observed_width({"bounds": None}))
+        self.assertEqual(observed_width({"bounds": {"width": 0}}), 0)
+        self.assertEqual(observed_width({"bounds": {"width": 32.5}}), 32.5)
+
     def test_backend_requires_the_live_window_or_worker(self):
         for target, execution in (("linux", "native-window"), ("web", "web-wasi-worker")):
             verify_backend({"backend": "rune", "executionMode": execution}, target)
@@ -90,11 +98,28 @@ class CoreTargetChecks(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, name):
                         screenshot(z, name, {"sha256": digest(raw)})
 
+    def test_duplicate_or_mismatched_capture_receipts_are_rejected(self):
+        from tools.verify_core_targets import capture_operation
+        artifact = {"generation_id": "gen-1", "session_id": "sess-test", "operation_id": "op-1"}
+        proof = {"ok": True, "status": "completed", "sessionId": "sess-test", "operationId": "op-1",
+                 "data": {"artifact": artifact}}
+        seen = set()
+        capture_operation(proof, "gen-1", seen, "home")
+        with self.assertRaisesRegex(ValueError, "saved"):
+            capture_operation(proof, "gen-1", seen, "saved")
+        for change in ({"operationId": "op-2"}, {"sessionId": "other"}, {"ok": False}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "home"):
+                capture_operation(dict(proof, **change), "gen-1", set(), "home")
+        with self.assertRaisesRegex(ValueError, "home"):
+            capture_operation(proof, "gen-2", set(), "home")
+
     def test_every_boot_must_match_the_explicit_application_set(self):
-        for name, count in (("references-chromium", 3), ("signed-chromium", 5)):
+        for name, count in (("development-chromium", 2), ("references-chromium", 3), ("signed-chromium", 5)):
             boot = {"instances": 8, "engine": "JavaScript-C153", "nodes": 79, "toHostFrameMs": 300}
             flow = {"browser": "chromium", "boots": [boot.copy() for _ in range(count)]}
             check_web_boots(flow, name)
+            with self.assertRaisesRegex(ValueError, "instances"):
+                check_web_boots(dict(flow, boots=flow["boots"][:-1]), name)
             flow["boots"][-1]["instances"] = 4
             with self.assertRaisesRegex(ValueError, "instances"):
                 check_web_boots(flow, name)
@@ -102,6 +127,40 @@ class CoreTargetChecks(unittest.TestCase):
                 item["instances"] = 4
             with self.assertRaisesRegex(ValueError, "8 live"):
                 check_web_boots(flow, name)
+
+    def test_development_requires_debug_host_and_ordered_edits_in_one_session(self):
+        saved = {"sessionId": "one", "data": {"artifact": {"generation_id": "gen-1"}}}
+        changed = {"sessionId": "one", "data": {"artifact": {"generation_id": "gen-2"}}}
+        for target, prefix in (("linux", ""), ("web", "web-wasi-")):
+            flow = {"profile": "debug", "active_target": {"buildProfile": prefix + "debug"}}
+            check_development(flow, target, saved, changed)
+            for invalid in (dict(flow, profile="release"), dict(flow, lifecycle=[]),
+                            dict(flow, active_target={"buildProfile": prefix + "release"})):
+                with self.subTest(target=target, invalid=invalid), self.assertRaisesRegex(ValueError, "debug"):
+                    check_development(invalid, target, saved, changed)
+            for first, second in ((changed, saved), (saved, saved), (saved, dict(changed, sessionId="other"))):
+                with self.subTest(target=target, second=second), self.assertRaisesRegex(ValueError, "edit"):
+                    check_development(flow, target, first, second)
+
+    def test_web_development_requires_navigation_and_changed_receipt_after_edit(self):
+        actions = ("nav-apps nav-activity nav-control nav-settings theme-light theme-dark nav-home nav-reader "
+                   "nav-board nav-reader article-next article-prev article-next article-prev collect "
+                   "skin-switch nav-reader nav-board save-as save-cancel nav-activity nav-home nav-reader "
+                   "nav-board save-as save-documents skin-switch "
+                   "nav-reader nav-board save-as skin-switch save-stop nav-board save-as save-documents "
+                   "nav-files nav-board save-as save-documents nav-board nav-board save-as save-archive "
+                   "nav-board board-remove").split()
+        captures = ("00-home 00-apps 00-activity 00-control 00-settings-light "
+                    "motion-turn motion-reverse 01-reader 02-board 03-sidebar 04-picker "
+                    "task-waiting task-cancelled 05-saved 05-changed").split()
+        flow = {"actions": [[key, i] for i, key in enumerate(actions, 1)], "captures": dict.fromkeys(captures)}
+        check_inputs(flow, "web", "development-chromium")
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            check_inputs(dict(flow, actions=[a for a in flow["actions"] if a[0] != "nav-files"]),
+                         "web", "development-chromium")
+        del flow["captures"]["05-changed"]
+        with self.assertRaisesRegex(ValueError, "screenshots"):
+            check_inputs(flow, "web", "development-chromium")
 
     def test_compact_requires_deck_and_changed_receipt_in_current_evidence(self):
         actions = ("nav-apps nav-activity nav-control nav-settings theme-light theme-dark nav-home nav-reader "
@@ -114,11 +173,15 @@ class CoreTargetChecks(unittest.TestCase):
         captures = ("00-home 00-apps 00-activity 00-control 00-settings-light "
                     "motion-turn motion-reverse 01-reader 02-board 02-deck 03-sidebar 04-picker "
                     "task-waiting task-cancelled 05-saved 05-changed").split()
-        flow = {"actions": [[key, i] for i, key in enumerate(actions)], "captures": dict.fromkeys(captures)}
+        flow = {"actions": [[key, i] for i, key in enumerate(actions, 1)], "captures": dict.fromkeys(captures)}
         with self.assertRaisesRegex(ValueError, "cache cleanup"):
             check_inputs(flow, "linux", "compact")
         flow["cache_cleanup"] = "ui"
         check_inputs(flow, "linux", "compact")
+        for revision in (0, -1, True, "1"):
+            invalid = [[key, revision] for key in actions]
+            with self.subTest(revision=revision), self.assertRaisesRegex(ValueError, "revision"):
+                check_inputs(dict(flow, actions=invalid), "linux", "compact")
         with self.assertRaisesRegex(ValueError, "sequence"):
             check_inputs(dict(flow, actions=flow["actions"][8:]), "linux", "compact")
         flow["actions"].pop(-3)
@@ -155,7 +218,7 @@ class CoreTargetChecks(unittest.TestCase):
                                    ("linux", "nav-board nav-apps nav-apps nav-apps nav-board save-as save-archive")):
             name = "signed-" + platform
             steps = start + sequence.split() + ["nav-board", "board-remove"]
-            flow["actions"] = [[key, i] for i, key in enumerate(steps)]
+            flow["actions"] = [[key, i] for i, key in enumerate(steps, 1)]
             if platform != "linux":
                 check_inputs(flow, platform, name)
                 with self.assertRaisesRegex(ValueError, "grant claim"):
@@ -191,3 +254,60 @@ class CoreTargetChecks(unittest.TestCase):
         for key, value in (("bounds", 18), ("resolved", 19), ("delta_ms", 90)):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 check_reader_progress([*samples[:2], dict(samples[-1], **{key: value})], 2)
+
+
+class PairedDeliveryChecks(unittest.TestCase):
+    def setUp(self):
+        self.reports = {
+            target: {"revision": "a" * 40,
+                     "uikit": {"bundle_sha256": "b" * 64},
+                     "flows": {"signed-" + host: {"engine_version": "JavaScript-C153.9.0",
+                                                   "pack_inputs": ["1" * 64, "2" * 64, "3" * 64]}},
+                     "remount": {"cycles": 3, "bundle_sha256": "b" * 64}}
+            for target, host in (("linux", "native"), ("web", "chromium"))
+        }
+
+    def test_both_targets_required(self):
+        from tools.verify_core_targets import verify_pair
+        verify_pair(self.reports)
+        for target in self.reports:
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "missing"):
+                verify_pair({target: self.reports[target]})
+
+    def test_mixed_revisions_bundles_and_engines_rejected(self):
+        from tools.verify_core_targets import verify_pair
+        import copy
+        for key in ("revision", "bundle", "engine"):
+            reports = copy.deepcopy(self.reports)
+            web = reports["web"]
+            if key == "revision":
+                web["revision"] = "c" * 40
+            elif key == "bundle":
+                web["remount"]["bundle_sha256"] = "d" * 64
+            else:
+                web["flows"]["references-webkit"] = {"engine_version": "JavaScript-C153.8.0"}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_pair(reports)
+
+    def test_full_suite_must_use_the_remounted_bundle(self):
+        from tools.verify_core_targets import verify_pair
+        import copy
+        for targets in (("linux",), ("web",), ("linux", "web")):
+            for replacement in ({}, {"bundle_sha256": "c" * 64}):
+                reports = copy.deepcopy(self.reports)
+                for target in targets:
+                    reports[target]["uikit"] = replacement
+                with self.subTest(targets=targets, replacement=replacement), self.assertRaisesRegex(
+                        ValueError, "UI Kit bundle"):
+                    verify_pair(reports)
+
+    def test_missing_reordered_or_different_signed_inputs_fail(self):
+        from tools.verify_core_targets import verify_pair
+        import copy
+        for inputs in ([], ["1" * 64] * 3, ["1" * 64, "3" * 64, "2" * 64], ["1" * 64, "2" * 64, "d" * 64]):
+            reports = copy.deepcopy(self.reports)
+            reports["web"]["flows"]["signed-webkit"] = {
+                "engine_version": "JavaScript-C153.9.0", "pack_inputs": inputs,
+            }
+            with self.subTest(inputs=inputs), self.assertRaisesRegex(ValueError, "pack inputs"):
+                verify_pair(reports)

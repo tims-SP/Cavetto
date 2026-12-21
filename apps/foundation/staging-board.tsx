@@ -6,6 +6,7 @@ import { Show, createSignal } from "solid-js";
 interface BoardItem {
   id: string;
   title: string;
+  canRead?: boolean;
 }
 
 interface BoardState {
@@ -35,6 +36,10 @@ start<BoardState>({ items: [] }, (state, request) => {
     const next = (position() + items.length + delta) % items.length;
     const entry = items[next];
     if (entry) choose(entry);
+  };
+  const readCollected = (entry: BoardItem) => {
+    if (entry.canRead !== true || state().unavailable === true) return;
+    request("read_collected", { id: entry.id });
   };
   return (
     <column id="board" gap={12} width="full" minWidth={0} flexShrink={0}>
@@ -91,10 +96,15 @@ start<BoardState>({ items: [] }, (state, request) => {
                 {item()?.title}
               </label>
               <row flexWrap={true} gap={8} align="center" justify="between">
+                <Action id="board-read" disabled={item()?.canRead !== true}
+                  onClick={() => { const entry = item(); if (entry) readCollected(entry); }}>Open in Reader</Action>
                 <Action id="save-as" primary disabled={state().saveBlocked === true}
                   onClick={() => request("save_as", { id: item()?.id })}>Save as…</Action>
                 <Action id="board-remove" danger onClick={() => request("remove", { id: item()?.id })}>Remove from board</Action>
               </row>
+              <Show when={item()?.canRead !== true}>
+                <label id="read-unavailable" width="full" color={theme().muted}>This item cannot be opened in Reader.</label>
+              </Show>
               <Show when={state().saveBlocked === true}>
                 <label id="save-blocked" width="full" color={theme().warn}>Saving requires both connections. Review Reader to Board and Board to Files in Apps.</label>
               </Show>

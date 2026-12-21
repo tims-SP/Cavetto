@@ -15,6 +15,27 @@ const MUTED: &str = "#A1A1AA";
 const ALERT: &str = "#FFA4A4";
 const SUCCESS: &str = "#64E2B5";
 
+fn request_changes(previous: Option<&[String]>, next: &[String]) -> Vec<String> {
+    let Some(previous) = previous else {
+        return vec!["Could not verify the installed app to compare requests.".into()];
+    };
+    let mut lines = Vec::new();
+    for (label, requests, other) in [
+        ("New requests", next, previous),
+        ("No longer requested", previous, next),
+    ] {
+        let changes: Vec<_> = requests
+            .iter()
+            .filter(|name| !other.contains(name))
+            .map(String::as_str)
+            .collect();
+        if !changes.is_empty() {
+            lines.push(format!("{label}  ·  {}", changes.join(", ")));
+        }
+    }
+    lines
+}
+
 enum Tone {
     Normal,
     Primary,
@@ -319,15 +340,33 @@ impl Tree {
             );
             return;
         }
-        self.text(
-            parent,
-            "These listings are unverified. Check a release with an independent publisher key.",
-            15,
-            DIM,
-        );
+        if browser.updates_only() || library.iter().any(|entry| entry.info.is_some()) {
+            let label = if browser.updates_only() {
+                "All releases"
+            } else {
+                "Show updates"
+            };
+            self.button(row, label, Action::ToggleUpdates, Tone::Normal);
+        }
+        let count = browser.count();
+        if count == 0 {
+            self.text(
+                parent,
+                "No newer versions listed for verified installed apps.",
+                16,
+                DIM,
+            );
+            return;
+        }
+        let hint = if browser.updates_only() {
+            "Newer versions for installed apps. These listings are unverified. Check the publisher key independently."
+        } else {
+            "These listings are unverified. Check a release with an independent publisher key."
+        };
+        self.text(parent, hint, 15, DIM);
         let start = browser.start();
-        let end = (start + registry::PAGE_SIZE).min(list.len());
-        if list.len() > registry::PAGE_SIZE {
+        let end = (start + registry::PAGE_SIZE).min(count);
+        if count > registry::PAGE_SIZE {
             let row = self.row(parent);
             if start > 0 {
                 self.button(
@@ -337,7 +376,7 @@ impl Tree {
                     Tone::Normal,
                 );
             }
-            if end < list.len() {
+            if end < count {
                 self.button(row, "Next", Action::Registry(Browse::Next), Tone::Normal);
             }
             // Share a line with page controls where space allows. The
@@ -346,12 +385,12 @@ impl Tree {
                 row,
                 "label",
                 json!({
-                    "label":format!("Releases {}–{end} of {}", start + 1, list.len()),
+                    "label":format!("Releases {}–{end} of {count}", start + 1),
                     "fontSize":14, "color":DIM, "flexShrink":0,
                 }),
             );
         }
-        for (index, offer) in list.iter().enumerate().take(end).skip(start) {
+        for (index, offer) in browser.page() {
             let card = self.card(parent);
             self.listing(card, offer, library);
             let row = self.row(card);
@@ -379,7 +418,7 @@ impl Tree {
         self.text(card, &description, 14, INK);
     }
 
-    fn package(&mut self, parent: u64, draft: &Draft) {
+    fn package(&mut self, parent: u64, draft: &Draft, running: bool) {
         if let Some(review) = draft.review() {
             let card = self.card(parent);
             self.text(
@@ -394,7 +433,8 @@ impl Tree {
             }
             if let Review::Select {
                 previous: Some(previous),
-                ..
+                previous_requests,
+                app,
             } = review
             {
                 let previous = previous.status();
@@ -405,6 +445,9 @@ impl Tree {
                         14,
                         DIM,
                     );
+                    for line in request_changes(previous_requests.as_deref(), &app.capabilities) {
+                        self.text(card, &line, 14, INK);
+                    }
                 } else if previous.sandbox_retained {
                     self.text(
                         card,
@@ -417,6 +460,12 @@ impl Tree {
                 self.text(card, "Restore the exact installed file. This keeps the selected version, settings and private data.", 14, INK);
             }
             self.text(parent, "Check the full fingerprint against a source you trust before continuing. A valid signature alone cannot identify a publisher.", 15, INK);
+            if running {
+                self.text(parent, super::CLOSE_APP, 15, DIM);
+                let row = self.row(parent);
+                self.button(row, "Cancel", Action::Library, Tone::Normal);
+                return;
+            }
             let row = self.row(parent);
             self.button(row, "Cancel", Action::Library, Tone::Normal);
             let label = match review {
@@ -475,7 +524,7 @@ impl Tree {
         }
     }
 
-    fn details(&mut self, parent: u64, entry: &Entry, pending: Option<Change>) {
+    fn details(&mut self, parent: u64, entry: &Entry, pending: Option<Change>, running: bool) {
         let status = &entry.status;
         let card = self.card(parent);
         if let Some(info) = &entry.info {
@@ -492,6 +541,12 @@ impl Tree {
             } else {
                 self.text(card, "Uninstalled. Private app data was kept.", 14, DIM);
             }
+        }
+        if running {
+            self.text(parent, super::CLOSE_APP, 15, DIM);
+            let row = self.row(parent);
+            self.button(row, "Back", Action::Library, Tone::Primary);
+            return;
         }
         if let Some(change) = pending {
             self.text(parent, change.label(status), 18, INK);
@@ -609,15 +664,48 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
                 let row = tree.row(root);
                 tree.button(row, "Try again", Action::Library, Tone::Primary);
             }
-            Page::Review(draft) => tree.package(root, draft),
-            Page::Details { index, pending } => tree.details(
+            Page::Review(draft) => tree.package(
                 root,
-                manager.library.get(*index).ok_or("missing selection")?,
-                pending.as_ref().map(|request| request.change),
+                draft,
+                draft
+                    .review()
+                    .is_some_and(|review| manager.children.contains_key(&review.app().id)),
             ),
+            Page::Details { index, pending } => {
+                let entry = manager.library.get(*index).ok_or("missing selection")?;
+                tree.details(
+                    root,
+                    entry,
+                    pending.as_ref().map(|request| request.change),
+                    manager.children.contains_key(&entry.status.id),
+                )
+            }
         }
     }
     let mut scene = Scene::default();
     scene.apply_batch(&tree.batch)?;
     Ok((scene, tree.actions))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compare_only_verified_requests_regardless_of_order() {
+        let old = ["storage.app".to_owned(), "file.picker".to_owned()];
+        let next = [old[1].clone(), old[0].clone()];
+        assert_eq!(
+            request_changes(Some(&old[..1]), &next[..1]),
+            [
+                "New requests  ·  file.picker",
+                "No longer requested  ·  storage.app"
+            ]
+        );
+        assert!(request_changes(Some(&old), &next).is_empty());
+        assert_eq!(
+            request_changes(None, &next),
+            ["Could not verify the installed app to compare requests."]
+        );
+    }
 }

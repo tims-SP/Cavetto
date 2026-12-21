@@ -1,9 +1,9 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
 import { WorkspaceFind } from "./workspace-find.tsx";
-import { WorkspaceSection } from "./workspace-sections.tsx";
+import { RecentSaves, WorkspaceSection } from "./workspace-sections.tsx";
 import { Box, runningSummary, runtimeLabel, sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
 
 interface ShellProps extends PaneProps {
@@ -105,11 +105,14 @@ function Canvas(props: ShellProps) {
         {/* Home forms one continuous canvas, including a wrapped Board.
             Split applications retain independent scroll positions. */}
         <column minWidth={split() ? 254 : 0} minHeight={split() && !home() ? 162 : 0}
-          width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
+          gap={home() ? 12 : 0} width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
           <column id="app-surface" flex={home() ? undefined : 1} height={home() ? undefined : 0}
             minHeight={0} minWidth={0}
             background={theme().surface} borderColor={theme().line} borderWidth={1}
             radius={14} padding={rail() ? 4 : 14} overflow={home() ? undefined : "scroll"} />
+          <Show when={home() && props.state.workspace}>
+            <RecentSaves state={props.state} request={props.request} />
+          </Show>
         </column>
         <Show when={split()}>
           <column width={home() ? 294 : 260} minWidth={254} minHeight={162} flexGrow={1} flexShrink={1} gap={12}>
@@ -132,7 +135,7 @@ function Canvas(props: ShellProps) {
   );
 }
 
-function Footer(props: ShellProps) {
+function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void }) {
   return (
     <row id="shell-footer" gap={6} align="center" flexWrap={true} flexShrink={0}>
       <column minWidth={0} flex={1} gap={2}>
@@ -143,7 +146,12 @@ function Footer(props: ShellProps) {
           {props.state.status || "Ready"}
         </label>
       </column>
-      <WorkspaceFind state={props.state} request={props.request} />
+      <Show when={props.state.workspace?.section === "home" && props.state.workspace.blockedConnection}>
+        <Action id="shell-connections" compact onClick={() => props.request("workspace", { section: "apps" })}>
+          {props.state.workspace?.blockedConnection === "save" ? "Review saving access" : "Review sharing access"}
+        </Action>
+      </Show>
+      <WorkspaceFind state={props.state} request={props.request} onInstalledSearch={props.onInstalledSearch} />
       <Action id="skin-switch" quiet compact onClick={() => props.deck
         ? props.request("switch_skin", { skin: "columns" })
         : props.request("switch_skin")}>
@@ -160,7 +168,22 @@ function Footer(props: ShellProps) {
 }
 
 export function startWorkspace(deck: boolean) {
-  start<ShellState>({ rail: false, skin: deck ? "deck" : "columns", selected: "home" }, (state, request) => {
+  start<ShellState>({ rail: false, skin: deck ? "deck" : "columns", selected: "home" }, (state, send) => {
+    // Keep the term local to Shell. Only the existing Apps navigation
+    // request crosses to the Host, which owns catalog visibility and launch.
+    const [search, setSearch] = createSignal<{ term: string } | null>(previous => {
+      const workspace = state().workspace;
+      return workspace?.section === "apps" && workspace.managerAvailable ? previous ?? null : null;
+    });
+    const searchInstalled = (term: string) => {
+      // A second submission of the same term replaces local edits in Apps.
+      setSearch({ term });
+      send("workspace", { section: "apps" });
+    };
+    const request: PaneProps["request"] = (action, data) => {
+      if (action === "workspace" && data?.section === "apps") setSearch(null);
+      send(action, data);
+    };
     const mobile = () => ["android", "ios"].includes(state().workspace?.platform || "");
     return (
       <column id="cavetto-shell" width="full" height="full" background={theme().paper}
@@ -170,10 +193,11 @@ export function startWorkspace(deck: boolean) {
         </Show>
         <column id={deck ? "shell-deck" : "workspace"} flex={1} minWidth={0} minHeight={0} gap={8}>
           <Show when={!state().workspace || state().workspace?.section === "home"}
-            fallback={<WorkspaceSection state={state()} request={request} />}>
+            fallback={<WorkspaceSection state={state()} request={request}
+              installedSearch={search()} clearSearch={() => setSearch(null)} />}>
             <Canvas deck={deck} state={state()} request={request} />
           </Show>
-          <Footer deck={deck} state={state()} request={request} />
+          <Footer deck={deck} state={state()} request={request} onInstalledSearch={searchInstalled} />
         </column>
         <Show when={mobile()}>
           <Navigation state={state()} request={request} />

@@ -1,0 +1,9 @@
+{
+  "test": "tools/e2e/run-uikit-cli-suite.py",
+  "revision": "7e1a258e50323e4476d09327a8196990d8defd7d",
+  "failedAction": 5,
+  "requestedTarget": "tab-collections-btn",
+  "error": "RuntimeError: cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, Rune paint timeout, late frame)",
+  "completedActions": 4,
+  "savedPath": "已把两个截图的主机绝对路径替换为文件名，保留原始摘要。"
+}

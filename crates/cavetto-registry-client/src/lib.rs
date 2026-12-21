@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, time::Duration};
 
 pub use credential::{token, DESKTOP_PREFIX};
-pub use transport::Client;
+pub use transport::{Client, Interrupted};
 
 /// The same protocol limits and routes are used by the service and client.
 pub const CATALOG: &str = "/v1/apps";

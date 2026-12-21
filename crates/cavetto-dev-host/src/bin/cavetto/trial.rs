@@ -8,9 +8,58 @@ use cavetto_dev_host::{HostRuntimeInit, SharedHostState};
 use cavetto_scene_mutation::{contract::NodeCategory, SceneNode};
 use parking_lot::{Condvar, Mutex};
 use std::{
+    fmt,
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
+
+/// Host guidance for a failed trial, separate from the publisher's diagnostic.
+#[derive(Debug)]
+pub(super) struct Failure(String);
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn recovered_version(root: &Path, id: &str, attempted: u64) -> Result<Option<u64>> {
+    let core = Core::open_apps(root).context("Could not reopen the installation store")?;
+    let Some(status) = core
+        .install_status(id)
+        .context("Could not read the installation record")?
+    else {
+        return Ok(None);
+    };
+    if !status.enabled || status.needs_confirmation || status.version == Some(attempted) {
+        return Ok(None);
+    }
+    let info = core
+        .trusted_app_info(id)
+        .context("Could not verify the selected package")?;
+    if status.version != Some(info.version) {
+        bail!("The selected version changed during recovery");
+    }
+    Ok(Some(info.version))
+}
+
+/// Ask Core to recover after releasing the trial VM and profile leases.
+/// Only name another version when its selection and signature are verified.
+pub(super) fn failure(root: &Path, id: &str, attempted: u64) -> Failure {
+    let action = match recovered_version(root, id, attempted) {
+        Ok(Some(version)) => format!("Version {version} is selected. Open it again from Apps."),
+        Ok(None) => "Open Apps and choose Manage packages to check the installation.".into(),
+        Err(error) => {
+            // Log just the host operation, never a path or package contents.
+            eprintln!("Cavetto: Trial recovery failed. {error}");
+            "Could not verify the installation. Try Manage packages in Apps again.".into()
+        }
+    };
+    Failure(format!(
+        "{id} version {attempted} failed to start or closed unexpectedly.\n{action}"
+    ))
+}
 
 fn content(node: &SceneNode) -> bool {
     let nonempty = |key: &str| {
@@ -123,6 +172,28 @@ mod tests {
     use super::*;
     use cavetto_scene_mutation::{contract::BoundsRect, Scene};
     use serde_json::json;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trial_dialog_excludes_publisher_diagnostics() {
+        let failure = Failure("Version 1 is selected.".into());
+        let error = anyhow::anyhow!("publisher message").context(failure);
+        assert_eq!(crate::dialog_text(&error), "Version 1 is selected.");
+        assert!(format!("{error:#}").contains("publisher message"));
+    }
+    #[test]
+    fn locked_store_does_not_report_a_recovered_version() -> Result<()> {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let core = Core::open_apps(&dir)?;
+        let message = failure(&dir, "org.example.notes", 2).to_string();
+        assert!(message.contains("Could not verify the installation"));
+        assert!(!message.contains("is selected"));
+        assert!(!message.contains(&*dir.to_string_lossy()));
+        drop(core);
+        assert_eq!(recovered_version(&dir, "org.example.notes", 2)?, None);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 
     fn frame(now: Instant, name: &str) -> SharedHostState {
         let mut scene = Scene::default();

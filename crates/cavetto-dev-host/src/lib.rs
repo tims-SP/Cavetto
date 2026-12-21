@@ -68,6 +68,8 @@ impl UiEventSink for JsQueue {
     }
 }
 
+#[cfg(feature = "node-compat")]
+mod node_selection;
 pub mod project;
 #[cfg(feature = "devtools")]
 pub mod replay_target;
@@ -75,6 +77,7 @@ mod sm_host;
 
 #[derive(Default)]
 struct BuildMetadata {
+    declarations: Vec<String>,
     artifact: Option<cavetto_runtime::update::ArtifactManifest>,
     map: Option<cavetto_runtime::sourcemap::ParsedSourceMap>,
 }
@@ -83,7 +86,8 @@ struct BuildMetadata {
 pub struct AppBundle {
     script: cavetto_spidermonkey::Bundle,
     declarations: Vec<String>,
-    sandbox: Option<PathBuf>,
+    /// Holds the signed app lease for the lifetime of this bundle.
+    installed: Option<Arc<cavetto_core::app::InstalledApp>>,
     metadata: BuildMetadata,
 }
 
@@ -98,7 +102,7 @@ impl From<cavetto_spidermonkey::Bundle> for RuntimeBundle {
         Self::App(Box::new(AppBundle {
             script,
             declarations: Vec::new(),
-            sandbox: None,
+            installed: None,
             metadata: BuildMetadata::default(),
         }))
     }
@@ -185,6 +189,9 @@ pub enum JsCmd {
         origin: Scene,
         events: Vec<HostEvent>,
     },
+    #[cfg(feature = "node-compat")]
+    NodeReady(cavetto_spidermonkey::Target),
+    StorageChanged,
     DispatchEvents {
         // RPC and replay can omit replies too, so origin is explicit.
         native: bool,
@@ -270,6 +277,7 @@ pub struct LiveBridge {
     #[cfg(feature = "devtools")]
     sm_debug_ctrl: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
     metadata: Mutex<BuildMetadata>,
+    watch: Option<project::watch::Watch>,
     pub bundle_source: BundleSource,
     pub profile: String,
     pub framework: String,
@@ -316,6 +324,18 @@ impl HostDriver for LiveBridge {
         &self.ui_identity.backend_id
     }
 
+    fn active_project_capabilities(
+        &self,
+    ) -> Option<cavetto_runtime::protocol::ProjectCapabilities> {
+        let metadata = self.metadata.lock();
+        let artifact = metadata.artifact.as_ref()?;
+        Some(cavetto_runtime::protocol::ProjectCapabilities {
+            app_id: artifact.artifact_id.clone(),
+            code_revision: artifact.code_revision.clone(),
+            declared: metadata.declarations.clone(),
+        })
+    }
+
     fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
         self.metadata.lock().artifact.clone()
     }
@@ -359,15 +379,8 @@ impl HostDriver for LiveBridge {
         } else {
             g.bounds_by_node.clone()
         };
-        if has_painted && rendered_scene.same_snapshot(&logical_scene) {
-            // A collapsed track has measurable geometry but cannot be hit.
-            // Only include real zero-size layout, never a default for a
-            // missing or fully clipped positive-area control.
-            for (id, rect) in &g.local_bounds_by_node {
-                if rect.width == 0. || rect.height == 0. {
-                    bounds.entry(*id).or_insert_with(|| rect.clone());
-                }
-            }
+        for (id, rect) in g.collapsed_layout() {
+            bounds.insert(id, rect.clone());
         }
         let focused_node = if has_painted {
             g.painted_focused
@@ -743,8 +756,13 @@ impl HostDriver for LiveBridge {
 
     fn host_telemetry(&self) -> Value {
         let rss = current_process_rss_kib();
+        let project_watch = self.watch.as_ref().and_then(|watch| {
+            let metadata = self.metadata.lock();
+            watch.snapshot(metadata.artifact.as_ref().map(|build| build.code_revision.as_str()))
+        });
         let g = self.shared.0.lock();
         json!({
+            "project_watch": project_watch,
             "first_frame_ms": g.first_frame_ms,
             "generation_frame": reload::timing(&g),
             "last_paint_gap_us": g.last_paint_gap_us,
@@ -1208,6 +1226,9 @@ impl HostDriver for LiveBridge {
 #[must_use]
 pub struct HostLifetime {
     pub runtime: Arc<CavettoRuntime>,
+    /// SDK launcher feedback, owned by the native host process.
+    #[cfg(feature = "control-server")]
+    pub watch: Option<project::watch::Watch>,
     queue: JsQueue,
     owner: Option<std::thread::JoinHandle<()>>,
 }
@@ -1240,7 +1261,35 @@ pub fn start_host(
     data_dir: &std::path::Path,
     ui_backend: Arc<dyn UiBackendHost>,
 ) -> Result<HostRuntimeInit, String> {
+    start_host_with_node_selection(
+        bundle_source,
+        framework,
+        profile,
+        data_dir,
+        ui_backend,
+        None,
+    )
+}
+
+/// Start a development host with an explicit Node selection from the launcher.
+///
+/// # Errors
+/// Rejects a bundle outside the launch selection or a failed host startup.
+pub fn start_host_with_node_selection(
+    bundle_source: BundleSource,
+    framework: String,
+    profile: String,
+    data_dir: &std::path::Path,
+    ui_backend: Arc<dyn UiBackendHost>,
+    selection: Option<&str>,
+) -> Result<HostRuntimeInit, String> {
+    #[cfg(not(feature = "node-compat"))]
+    if selection.is_some() {
+        return Err("Node selection requires the node-compat host feature".into());
+    }
     let mut bundle = bundle_source.load_bundle()?;
+    #[cfg(feature = "node-compat")]
+    let node_artifacts = bundle.selected_node_artifacts(&profile, selection)?;
     let metadata = bundle.take_metadata();
     let framework = match &bundle {
         RuntimeBundle::Foundation(_) => "foundation".to_owned(),
@@ -1287,6 +1336,8 @@ pub fn start_host(
         shared.clone(),
         wake_tx,
         sm_host::HostServices {
+            #[cfg(feature = "node-compat")]
+            node_artifacts,
             #[cfg(feature = "devtools")]
             tools: tools.clone(),
             input_observer: Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
@@ -1294,7 +1345,11 @@ pub fn start_host(
         },
     )?;
 
+    let watch = (cfg!(feature = "control-server") && profile == "debug"
+        && matches!(&bundle_source, BundleSource::FilePath { path, .. } if project::is_project(path)))
+        .then(project::watch::Watch::default);
     let driver = Arc::new(LiveBridge {
+        watch: watch.clone(),
         shared: shared.clone(),
         js_tx: js_tx.clone(),
         motion_tx,
@@ -1336,6 +1391,8 @@ pub fn start_host(
     Ok(HostRuntimeInit {
         lifetime: HostLifetime {
             runtime,
+            #[cfg(feature = "control-server")]
+            watch,
             queue: js_tx.clone(),
             owner: Some(owner),
         },

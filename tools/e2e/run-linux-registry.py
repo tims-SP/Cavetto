@@ -84,6 +84,9 @@ class Recipient(manager.Manager):
                   missing=("Trust and install", "Trust and update"))
         if version == 2:
             self.order([2, 1])
+            self.click("Show updates")
+            self.read(stage + "-updates", label, "All releases", conditions=terms,
+                      missing=("Choose v1", "Trust and update", "Download and verify"))
         self.click(label)
         self.read(stage + "-selected", "Choose public key", "Back",
                   conditions=(registry.APP, "Unverified listing", f"Listed version {version}"),
@@ -162,7 +165,7 @@ class Recipient(manager.Manager):
     def latest(self, stage):
         self.read(stage, "Next", "Back", "Choose v10", "Choose v9",
                   conditions=("Installed version 2",), missing=("Previous", "Choose v1"))
-        scrolled = words("Choose v2") not in self.screen.controls
+        scrolled = words("Choose v2") not in self.screen.positions
         if scrolled:
             scroll_actions(self.window)
             self.read(stage + "-lower", "Choose v10", "Choose v9", "Choose v2", missing=("Choose v1",))
@@ -170,6 +173,12 @@ class Recipient(manager.Manager):
         if scrolled:
             scroll_actions(self.window, up=True)
             self.read(stage + "-top", "Next", "Back", "Choose v10")
+
+    def updates(self, stage):
+        self.read(stage, "Choose v10", "Choose v9", "All releases",
+                  conditions=("Installed version 2", "listings are unverified"),
+                  missing=("Choose v2", "Choose v1", "Next", "Previous"))
+        self.order([10, 9])
 
     def review_pages(self):
         for version in (9, 10):
@@ -179,6 +188,17 @@ class Recipient(manager.Manager):
         self.click("Next")
         self.read("older", "Previous", "Choose v1", conditions=("Listed version 1",),
                   missing=("Next", "Choose v2", "Choose v10"))
+        self.click("Show updates")
+        self.updates("updates")
+        self.click("Choose v9")
+        self.read("candidate", "Choose public key", "Back", conditions=("Listed version 9",),
+                  missing=("Download and verify",))
+        self.click("Back")
+        self.updates("updates-again")
+        self.click("All releases")
+        self.latest("restored")
+        self.click("Next")
+        self.read("older-restored", "Choose v1", "Previous", missing=("Choose v2", "Choose v10"))
         self.click("Choose v1")
         self.read("older-selected", "Choose public key", conditions=("Listed version 1",),
                   missing=("Download and verify",))

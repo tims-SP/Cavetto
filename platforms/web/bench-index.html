@@ -174,13 +174,14 @@ sampleMem();
 async function measureCase(caseId, warmupRuns, iterations, setupFn) {
   for (let w = 0; w < warmupRuns; w++) {
     if (setupFn) await setupFn(w);
-    await runStepAndWaitFrame(caseId, 10000 + w);
+    await runStepAndWaitFrame(caseId, w + 1);
   }
   const jsS = [], qS = [], pS = [], totS = [];
   let totalOps = 0;
   for (let i = 0; i < iterations; i++) {
     if (setupFn) await setupFn(warmupRuns + i);
-    const res = await runStepAndWaitFrame(caseId, i + 1);
+    // Continue the native sequence so select_row always changes the selected row.
+    const res = await runStepAndWaitFrame(caseId, warmupRuns + i + 1);
     totalOps += res.ops;
     jsS.push(res.t01);
     qS.push(res.t12);

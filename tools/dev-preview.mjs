@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 /** Build the Web Preview hosts, then supervise one isolated application session. */
+import { nodeOptions } from "./node-options.mjs";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +20,8 @@ export function previewPlan(args) {
   if (args.includes("--hermes") || args.includes("--rebuild-hermes-wasm")) {
     throw Error("Web Preview requires SpiderMonkey WASI. Remove the retired Hermes options.");
   }
+  const { options: nodeFlags } = nodeOptions(args);
+  args = args.filter(arg => !nodeFlags.includes(arg));
   const { values, tokens } = parseArgs({
     args, strict: true, allowPositionals: false, tokens: true,
     options: {
@@ -38,11 +41,13 @@ export function previewPlan(args) {
     if (typeof val === "string" && !val.trim()) throw Error("Missing value for --" + key);
   }
   const options = {
+    nodeFlags,
     tls: !!values.tls, noWatch: !!values["no-watch"], rebuildWasm: !!values["rebuild-wasm"],
     binDir: path.resolve(process.env.CARGO_TARGET_DIR || "target", "debug"),
     wasm: path.resolve(process.env.CARGO_TARGET_DIR || "target", "wasm32-unknown-unknown/release/cavetto_rune_web_host.wasm"),
   };
   if (values.project) {
+    if (nodeFlags.length) throw Error("Node flags require a bundled application");
     if (values.target || values.feed || values.installation || values["publisher-key"] || values.port) {
       throw Error("--project uses its own manifest, sandbox and loopback port");
     }
@@ -56,6 +61,7 @@ export function previewPlan(args) {
   }
   const foundation = target === "shell";
   const installation = values.installation;
+  if (installation && nodeFlags.length) throw Error("Signed Foundation packages do not support Node");
   const publisher = values["publisher-key"];
   if ((installation || publisher) && (!foundation || !installation || !publisher)) {
     throw Error("Use --installation=DIR and --publisher-key=FILE together with the Foundation target");
@@ -69,6 +75,7 @@ export function previewPlan(args) {
   const bundle = installation ? "dist/shell.js" : "dist/" + target + ".debug.js";
   const ready = path.resolve(".cavetto/web-runtime-ready.json");
   const bridgeArgs = [
+    ...nodeFlags,
     "--bundle", bundle, "--framework", framework,
     "--listen", "127.0.0.1:0", "--web-listen", "127.0.0.1:" + port, "--ready-file", ready,
     ...(values.feed ? ["--feed", path.resolve(values.feed)] : []),
@@ -172,6 +179,15 @@ export function removeOwnedReady(ready, session, pid) {
   if (session && current?.pid === pid && current?.session_id === session) fs.unlinkSync(ready);
 }
 
+// One edited module can be matched against the last build. Renames, missing
+// filenames and batches spanning files may change resolution across bundles.
+/** @param {string | null} previous @param {string} event @param {string} directory @param {string | null} file */
+export function previewChange(previous, event, directory, file) {
+  if (event !== "change" || !file || !/\.[cm]?[jt]sx?$/.test(file)) return "";
+  const moduleId = directory + "/" + file.replaceAll(path.sep, "/");
+  return previous === null || previous === moduleId ? moduleId : "";
+}
+
 /** @param {Extract<ReturnType<typeof previewPlan>, {ready: string}>} plan */
 async function launchBundled(plan) {
   const unlock = await projectLock(process.cwd(), "web", 0);
@@ -185,7 +201,9 @@ async function launchBundled(plan) {
   /** @type {NodeJS.Timeout | undefined} */
   let timer;
   let session = "";
-  let pending = false;
+  /** @type {string | null} */
+  let pending = null;
+  let retryAll = false;
   let rebuilding = false;
   const stop = () => {
     abort.abort();
@@ -195,10 +213,15 @@ async function launchBundled(plan) {
     if (rebuilding || !session || abort.signal.aborted) return;
     rebuilding = true;
     try {
-      while (pending && !abort.signal.aborted) {
-        pending = false;
-        await execute(process.execPath, debugBuild, { signal: abort.signal });
-        if (pending) continue;
+      while (pending !== null && !abort.signal.aborted) {
+        const args = [...debugBuild, ...plan.nodeFlags];
+        if (pending && !retryAll && !plan.nodeFlags.length) args.push("--changed=" + pending);
+        pending = null;
+        // A failed build can leave unpublished changes in more than one app.
+        retryAll = true;
+        await execute(process.execPath, args, { signal: abort.signal });
+        retryAll = false;
+        if (pending !== null) continue;
         if (readInfo(plan.ready)?.session_id !== session) throw Error("Web Preview session changed");
         await acquire(cli, plan.ready, abort.signal);
         const receipt = await control(cli, plan.ready, ["app", "reload"], abort.signal);
@@ -208,7 +231,7 @@ async function launchBundled(plan) {
       if (!abort.signal.aborted) console.error("[preview:web]", error instanceof Error ? error.message : "Reload failed");
     } finally {
       rebuilding = false;
-      if (pending && !abort.signal.aborted) void rebuild();
+      if (pending !== null && !abort.signal.aborted) void rebuild();
     }
   }
   process.on("SIGINT", stop);
@@ -217,7 +240,7 @@ async function launchBundled(plan) {
     const previous = readInfo(plan.ready);
     if (previous && alive(previous.pid)) throw Error("Already running: " + plan.ready);
     if (previous) fs.unlinkSync(plan.ready);
-    if (!plan.installation) run(process.execPath, debugBuild);
+    if (!plan.installation) run(process.execPath, [...debugBuild, ...plan.nodeFlags]);
     const proc = spawn(bridge, plan.bridgeArgs, { stdio: ["ignore", "pipe", "inherit"] });
     child = proc;
     const prefix = "CAVETTO_WEB_BRIDGE_READY:";
@@ -252,8 +275,8 @@ async function launchBundled(plan) {
           if (!plan.noWatch) {
             for (const dir of ["apps", "packages/ui-kit", "renderers", "shared"]) {
               if (!fs.existsSync(dir)) continue;
-              watchers.push(fs.watch(dir, { recursive: true }, () => {
-                pending = true;
+              watchers.push(fs.watch(dir, { recursive: true }, (event, file) => {
+                pending = previewChange(pending, event, dir, file);
                 clearTimeout(timer);
                 timer = setTimeout(() => void rebuild(), 175);
               }));
@@ -282,6 +305,7 @@ async function launchBundled(plan) {
 /** @param {string[]} args */
 async function main(args) {
   const plan = previewPlan(args);
+  if (plan.nodeFlags.length) process.env.CAVETTO_NODE_WEB = "1";
   await preparePreview(plan);
   if ("project" in plan) {
     await launchProject({ project: plan.project, web: true, binDir: plan.binDir, webRoot: process.cwd(),

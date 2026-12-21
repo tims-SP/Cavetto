@@ -3,6 +3,8 @@
 
 #[path = "cavetto-web-bridge/feed.rs"]
 mod feed;
+#[path = "cavetto-web-bridge/inspect_source.rs"]
+mod inspect_source;
 #[path = "cavetto-web-bridge/project.rs"]
 mod project;
 #[path = "cavetto-web-bridge/scroll.rs"]
@@ -40,6 +42,10 @@ use tokio::sync::Notify;
 struct Args {
     #[arg(long, default_value = "dist/settings-solid.debug.js")]
     bundle: PathBuf,
+    /// Restrict Node requests on every load to the selected debug targets.
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "*",
+        conflicts_with_all = ["installation", "project"])]
+    node_compat: Option<String>,
     /// Open an independent SDK project using its verified debug outputs.
     #[arg(long, conflicts_with_all = ["installation", "data_dir", "bundle", "feed", "enable_preview_tests"])]
     project: Option<PathBuf>,
@@ -101,6 +107,7 @@ struct SharedWebState {
     focused_node: Option<u64>,
     painted_scene: Option<Scene>,
     painted_bounds: BTreeMap<u64, BoundsRect>,
+    collapsed_bounds: BTreeMap<u64, BoundsRect>,
     painted_focused: Option<u64>,
     painted_scene_rev: u64,
     frame_seq: u64,
@@ -182,6 +189,7 @@ impl Default for SharedWebState {
             focused_node: None,
             painted_scene: None,
             painted_bounds: BTreeMap::new(),
+            collapsed_bounds: BTreeMap::new(),
             painted_focused: None,
             painted_scene_rev: 0,
             frame_seq: 0,
@@ -349,6 +357,12 @@ impl HostDriver for WebProxyHostDriver {
         "rune"
     }
 
+    fn active_project_capabilities(
+        &self,
+    ) -> Option<cavetto_runtime::protocol::ProjectCapabilities> {
+        self.project.as_ref()?.active_project_capabilities()
+    }
+
     fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
         self.project.as_ref()?.active_artifact()
     }
@@ -384,7 +398,7 @@ impl HostDriver for WebProxyHostDriver {
             .unwrap_or_else(|| logical_scene.clone());
         let rendered_rev = g.painted_scene_rev;
         let bounds = if has_painted {
-            g.painted_bounds.clone()
+            g.observation_bounds()
         } else {
             g.bounds_by_node.clone()
         };
@@ -394,7 +408,8 @@ impl HostDriver for WebProxyHostDriver {
             g.focused_node
         };
         let bounds_consistent =
-            has_painted && rendered_rev == logical_rev && (logical_rev == 0 || !bounds.is_empty());
+            has_painted && rendered_scene.same_snapshot(&logical_scene)
+                && (logical_rev == 0 || !g.painted_bounds.is_empty());
         cavetto_runtime::CoherentHostSnapshot {
             logical_scene,
             rendered_scene,
@@ -706,6 +721,11 @@ impl HostDriver for WebProxyHostDriver {
     }
 
     fn host_telemetry(&self) -> Value {
+        let (project_watch, project_file_picker) = self
+            .project
+            .as_ref()
+            .map(|project| project.telemetry())
+            .unwrap_or_default();
         let g = self.shared.0.lock();
         // `firstFrameMs` is reported by the page once the first Rune frame is
         // painted; it is measured from navigationStart, so it covers wasm fetch,
@@ -723,6 +743,8 @@ impl HostDriver for WebProxyHostDriver {
             .get("uaMemoryBytes")
             .and_then(Value::as_u64);
         json!({
+            "project_watch": project_watch,
+            "project_file_picker": project_file_picker,
             "backend": self.ui_backend_name(),
             "renderer": g.browser_reports["renderer"],
             "webgpu_api_present": g.browser_reports["webgpuApiPresent"],
@@ -976,6 +998,7 @@ fn web_video_engine(root: &Path) -> &'static str {
 }
 
 struct PreviewAccess {
+    node_compat: Option<String>,
     page: String,
     tests: Option<String>,
     control_available: bool,
@@ -1156,6 +1179,36 @@ fn resolve_bundle_source(web_root: &Path, default_bundle: &Path, requested: Opti
     }
 }
 
+// A rebuild may replace a manifest while the Worker is still running.
+// Bind each Node request to both the selected role and its exact artifact.
+fn check_node_selection(selection: Option<&str>, name: &str, manifest: &str) -> Result<(), String> {
+    let data: Value = serde_json::from_str(manifest).map_err(|e| e.to_string())?;
+    match data.get("node_compat") {
+        None | Some(Value::Bool(false)) => return Ok(()),
+        Some(Value::Bool(true)) => {}
+        _ => return Err("invalid Node request".into()),
+    }
+    let role = name.strip_suffix(".debug.js").ok_or("Node preview requires a debug bundle")?;
+    if role.is_empty() || data["artifact_id"] != format!("{role}:debug")
+        || !selection.is_some_and(|list| list == "*" || list.split(',').any(|id| id == role))
+    {
+        return Err("Node application is outside the preview selection".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn node_reload_cannot_enable_an_unselected_application() {
+    let manifest = r#"{"artifact_id":"books:debug","node_compat":true}"#;
+    let check = |selection| check_node_selection(selection, "books.debug.js", manifest);
+    assert!(check(None).is_err());
+    assert!(check(Some("feed-reader")).is_err());
+    assert!(check(Some("feed-reader,books")).is_ok());
+    assert!(check(Some("*")).is_ok());
+    assert!(check_node_selection(Some("*"), "images.debug.js", manifest).is_err());
+    assert!(check_node_selection(None, "books.debug.js", "{}").is_ok());
+}
+
 fn bundle_label_for_name(name: &str) -> String {
     match name {
         "uikit-showcase.debug.js" => "UIKit Showcase (81)".to_string(),
@@ -1274,6 +1327,7 @@ async fn handle_web_conn(
             }
             let manifest = fs::read_to_string(manifest).map_err(|e| e.to_string())?;
             let name = source.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            check_node_selection(access.node_compat.as_deref(), name, &manifest)?;
             let input = if matches!(name, "shell.js" | "shell.debug.js" | "shell.dev.js") {
                 Some(feed.as_deref().ok_or("start the Foundation shell to use Reader")?)
             } else {
@@ -1367,7 +1421,11 @@ async fn handle_web_conn(
             }
             command
         };
-        let payload = serde_json::to_vec(&json!({ "command": cmd })).unwrap();
+        let mut reply = json!({ "command": cmd });
+        if let Some(stage) = access.project.as_ref().and_then(|p| p.watch.failure()) {
+            reply["watchFailure"] = stage.into();
+        }
+        let payload = serde_json::to_vec(&reply).unwrap();
         send_response(&mut stream, "200 OK", "application/json", &payload, coop_coep, "").await;
         return;
     }
@@ -1496,7 +1554,11 @@ async fn handle_web_conn(
     if method == "POST" && path_only.starts_with("/bridge/project/") {
         let route = path_only.to_owned();
         let result = tokio::task::spawn_blocking(move || {
-            access.project.as_ref().ok_or("no active SDK project")?.request(&rt_core, &route, &body)
+            let project = access.project.as_ref().ok_or("no active SDK project")?;
+            if route == inspect_source::ROUTE {
+                return inspect_source::resolve(&rt_core, project, &shared.0, &body);
+            }
+            project.request(&rt_core, &route, &body)
         }).await;
         match result {
             Ok(Ok(data)) => send_response(&mut stream, "200 OK", "application/json", data.to_string().as_bytes(), coop_coep, "Cache-Control: no-store\r\n").await,
@@ -1642,6 +1704,7 @@ async fn handle_web_conn(
         let payload = serde_json::to_vec(&json!({
             "ok": true,
             "readOnly": true,
+            "projectSource": access.project.is_some(),
             "engine": WORKER_ENGINE,
             "crossOriginIsolated": cross_origin_isolated,
             "telemetryCount": telemetry_count,
@@ -1820,6 +1883,7 @@ async fn main() {
         control_available: args.control.enabled(),
         #[cfg(not(feature = "control-server"))]
         control_available: false,
+        node_compat: args.node_compat.clone(),
         video_engine: web_video_engine(&args.web_root),
         project: project.clone(),
     });
@@ -1910,6 +1974,18 @@ async fn main() {
     }
     if let Some(key) = &access.tests {
         ready["preview_test_key"] = key.clone().into();
+    }
+    let watch_reader = access.project.as_ref().and_then(|project| {
+        match project.watch.start(|err| eprintln!("Project feedback stopped ({})", err.kind())) {
+            Ok(reader) => reader,
+            Err(err) => {
+                eprintln!("Project feedback unavailable ({})", err.kind());
+                None
+            }
+        }
+    });
+    if watch_reader.is_some() {
+        ready["watch_feedback"] = true.into();
     }
     ready["web_url"] = web_url.into();
     ready["coop_coep"] = true.into();
@@ -2012,7 +2088,7 @@ fn only_an_absent_reactor_selects_browser_playback() {
 fn preview_requests_are_bound_to_the_page_and_fixture_commands_are_separate() {
     let address = "127.0.0.1:8788".parse().unwrap();
     let mut access = PreviewAccess { page: "page".into(), tests: None, control_available: false,
-        video_engine: "browser", project: None };
+        video_engine: "browser", project: None, node_compat: None };
     let mut request = HttpRequest {
         method: "POST".into(),
         path: "/bridge/reload".into(),

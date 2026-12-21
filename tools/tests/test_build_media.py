@@ -240,9 +240,11 @@ class TestMediaTargets(unittest.TestCase):
         linux = "x86_64-unknown-linux-gnu"
         native = m.select_target(linux, linux)
         self.assertIn("--enable-pthreads", native.flags)
+        self.assertEqual(native.key()["source_path"], ".")
         self.assertEqual(native.archive("avcodec"), "libavcodec.a")
         for abi, compiler, archive in (("msvc", "cl", "avcodec.lib"), ("gnu", "gcc", "libavcodec.a")):
             win = m.select_target(f"x86_64-pc-windows-{abi}", linux)
+            self.assertNotIn("source_path", win.key())
             self.assertEqual(win.compiler, compiler)
             self.assertEqual(win.archive("avcodec"), archive)
             self.assertIn("--enable-w32threads", win.flags)

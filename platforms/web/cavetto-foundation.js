@@ -511,15 +511,51 @@ function relativeParts(relative) {
 // A Files action may open the browser's own picker, but cannot choose a
 // source path or a destination. The file handle never leaves the coordinator.
 const IMPORT_LIMIT = 32 * 1024 * 1024;
+function plainImportName(name) {
+  return typeof name === "string" && name.length > 0 && !name.startsWith(".") && name === name.trim() &&
+    !/[/\\\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(name) &&
+    new TextEncoder().encode(name).length <= 255;
+}
+
+function supportedImport(name, extensions) {
+  return name.includes(".") && extensions.includes(name.split(".").pop().toLowerCase());
+}
+
+// Mirror the native Files provider. The storage inventory and media scans
+// have different scopes and must not be forwarded to the Files VM.
+function fileManagerNames(paths, extensions) {
+  const visible = [];
+  for (const path of paths) {
+    if (typeof path !== "string") continue;
+    const parts = path.split("/");
+    let allowed = false;
+    if (parts.length === 2) {
+      const [folder, name] = parts;
+      if (folder === "Imports") {
+        allowed = plainImportName(name) && supportedImport(name, extensions);
+      } else {
+        allowed = Object.values(FOLDERS).includes(folder) && /^article-[0-9a-f]{16}\.txt$/.test(name);
+      }
+    } else if (parts.length === 3) {
+      allowed = /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path) ||
+        /^Documents\/images\/image-[0-9a-f]{16}\.png$/.test(path);
+    }
+    if (!allowed) continue;
+    if (visible.length >= 4096) return null;
+    visible.push(path);
+  }
+  // Reserve 64 KiB in the 1 MiB Files Worker mailbox for the envelope,
+  // storage summary, save task and receipt. Never present a truncated list.
+  return new TextEncoder().encode(JSON.stringify(visible)).length <= 960 * 1024 ? visible : null;
+}
+
 async function importFile(library, extensions, file, cancelled) {
   if (!file) return "Selection cancelled.";
   const name = file.name;
-  if (!name || name.startsWith(".") || name !== name.trim() ||
-      /[\/\\\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name) ||
-      new TextEncoder().encode(name).length > 255) {
+  if (!plainImportName(name)) {
     return "Choose a visible file with a shorter, plain name.";
   }
-  if (!name.includes(".") || !extensions.includes(name.split(".").pop().toLowerCase())) {
+  if (!supportedImport(name, extensions)) {
     return "Unsupported format. Choose a photo, text or HTML book, or video.";
   }
   const caption = CAPTION_EXTENSIONS.includes(name.split(".").pop().toLowerCase());
@@ -538,7 +574,7 @@ async function importFile(library, extensions, file, cancelled) {
   }
   try {
     if (await digest(await library.readHome(destination, IMPORT_LIMIT)) === hash) {
-      return "Imported · " + destination;
+      return {message:"Imported · " + destination, destination};
     }
   } catch {
     // A read failure after a committed write cannot establish a failed write.
@@ -1005,7 +1041,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   const vms = [];
   const changes = APPS.map(() => []);
   let task = null, snapshot = null, sequence = 0;
-  let importTask = null, importStatus = "", importChanged = false;
+  let importTask = null, importStatus = "", importChanged = false, recentImport = null;
   let closed = false, player;
   const close = () => {
     if (closed) return;
@@ -1093,6 +1129,9 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     // Progress is optional and a damaged checkpoint cannot block reading.
   }
   let receipt = await lastSave(library);
+  // Dismissing a picker changes the Files result, but never starts a task.
+  // Preserve the last admitted save separately, without its path or stop ID.
+  let lastTask = receipt ? {phase:receipt.status, bytes:receipt.bytes} : null;
   let active = 1, picker = null, revision = 0;
   // Session-only launcher history. Passive mounts and automatic transitions
   // after collecting an article or saving a file do not count as launches.
@@ -1290,8 +1329,9 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     return collect(index, await vms[index].dispatch({message}));
   }
   const state = (index, value) => message(index, {type:"state", value:workspace ? {...value, theme} : value});
-  function updateReader() {
+  function updateReader(openArticle) {
     const value = {articles:Array.from(entries.values(), item => item.reader), trackProgress:true, progress};
+    if (openArticle) value.openArticle = openArticle;
     if (feedSource) {
       const notice = feedSource === "override" ? "This session uses the specified feed. Saved articles are unchanged." :
         canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
@@ -1377,28 +1417,30 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     snapshot = task.snapshot;
     if (task.result) {
       receipt = task.result;
+      lastTask = {phase:receipt.status, bytes:receipt.bytes};
       task = null;
-      status = receipt.status === "saved" ? "Saved · " + receipt.file :
+      status = receipt.status === "saved" ? "Saved. Open Files for the receipt." :
         receipt.status === "conflict" ? "Already exists. Existing file unchanged." :
         receipt.status === "cancelled" ? "Save cancelled" :
         receipt.status === "unknown" ? "Save result unknown. Check Files." : "Save failed";
       return true;
     }
-    return section === "activity" || (section === "home" && (active === 3 || companionFor(active) === 3));
+    return showsSaves() || (section === "home" && (active === 3 || companionFor(active) === 3));
   }
   function failedProviders() {
     return Object.keys(indexes).filter(name => unavailable.has(indexes[name]));
   }
+  function showsSaves() {
+    return section === "activity" || (workspace && section === "home" && active === 4);
+  }
   function activity() {
-    // Files owns receipts and file names. Only transfer status and size
-    // while the user is viewing Activity. The browser retains one save.
-    if (section !== "activity") return [];
-    if (task) return [{id:String(task.snapshot.id), phase:task.snapshot.phase, bytes:task.snapshot.totalBytes}];
-    if (!receipt) return [];
-    if (receipt.status === "unknown") return null;
-    const phase = ["saved", "recovered"].includes(receipt.status) ? "saved" :
-      receipt.status === "cancelled" ? "cancelled" : "failed";
-    return [{id:snapshot ? String(snapshot.id) : "latest", phase, bytes:receipt.bytes}];
+    // Files keeps the full receipt. Browser storage only retains the latest save.
+    if (!showsSaves()) return [];
+    if (task) {
+      const { phase, totalBytes, preparedBytes } = task.snapshot;
+      return [{id:"current", phase, bytes:totalBytes, prepared:preparedBytes}];
+    }
+    return lastTask ? [{id:"latest", ...lastTask}] : [];
   }
   function projection(mounted, shell, shellManifest) {
     const apps = vms.map((vm, index) => {
@@ -1406,13 +1448,15 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       return {
         name:index === 0 ? shell : NAMES[index],
         version:Number.isSafeInteger(manifest.version) ? manifest.version : 0,
-        generation:manifest.code_revision, running:Boolean(vm), visible:index === 0 || mounted.includes(index),
+        codeRevision:manifest.code_revision, running:Boolean(vm), visible:index === 0 || mounted.includes(index),
       };
     });
     return {
       section, platform:"web", theme, prefsError, revision:revision + 1,
       managerAvailable:false, installed:[], controlAvailable:boot.controlAvailable === true,
       engine:vms[0].initial.engine, apps, tasks:activity(),
+      latestSave:section === "activity" && !task && receipt
+        ? {status:receipt.status, bytes:receipt.bytes} : null,
     };
   }
   function homePayload(layout) {
@@ -1489,24 +1533,32 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   async function providerPayload(index, layout) {
     if (index === 2) {
       if (boardUnavailable) return {items:[], unavailable:true};
-      const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
+      const items = board.map(id => ({
+        id,
+        canRead:entries.has(id),
+        title:entries.get(id)?.reader.title ?? "Article unavailable",
+      }));
       return {items};
     }
     if (index === 3) {
       const data = {files:[], picker:picker?.title, task:snapshot, receipt, backend:library.backend,
         canImportFiles:!importTask && !task && !picker, canOpenHome:false, importStatus};
-      try { data.files = await library.list(); }
-      catch { data.listError = "Could not list library files. Try opening Files again."; }
+      try {
+        const names = fileManagerNames(await library.list(), importExtensions);
+        if (names) data.files = names;
+        else data.listError = "The file list is too large to display. Your files are still saved.";
+      } catch { data.listError = "Could not list library files. Try opening Files again."; }
       // A UI refresh needs sizes and counts only. Hash files on explicit usage requests.
       try { data.storage = await library.stats(false); }
       catch { data.storageError = "Storage summary unavailable."; }
       return data;
     }
     if (index === 4) return homePayload(layout);
-    if (index === 5) return imagePayload();
-    if (index === 6) return bookStatePayload();
-    if (index === 7) return videoPayload();
-    return null;
+    const media = index === 5 ? await imagePayload() : index === 6 ? await bookStatePayload()
+      : index === 7 ? await videoPayload() : null;
+    // A verified copy is a hint only within this provider's own scan.
+    if (recentImport && media?.available.includes(recentImport)) media.recentImport = recentImport;
+    return media;
   }
   async function saveHome(next) {
     if (home.placements.every(p => p.contract === 1)) await library.store("home.previous.json", home);
@@ -1639,6 +1691,13 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     } else if (boardUnavailable && ((owner === 1 && action === "collect") || owner === 2)) {
       active = 2;
       status = "Board unavailable. Check the saved collection and retry.";
+    } else if (owner === 2 && action === "read_collected"
+      && board.includes(id) && entries.has(id)) {
+      await updateReader(id);
+      if (picker) cancel();
+      section = "home";
+      active = 1;
+      return "reader";
     } else if (owner === 1 && action === "collect" && entries.has(id)) {
       if (board.length >= boardLimit && !board.includes(id)) {
         status = "The board is full. Remove an article and try again.";
@@ -1675,12 +1734,14 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       // Keep the VM and host event loop live while the user decides. Only
       // the active generation can deliver the resulting Files update.
       const selection = chooseImport(library, importExtensions, localFiles, gesture);
+      recentImport = null;
       importTask = selection;
       importStatus = "Choose a file to copy to Home.";
-      selection.result.then(message => {
+      selection.result.then(result => {
         if (closed || importTask !== selection) return;
         importTask = null;
-        importStatus = message;
+        importStatus = typeof result === "string" ? result : result.message;
+        recentImport = typeof result === "string" ? null : result.destination;
         importChanged = true;
         wake();
       });

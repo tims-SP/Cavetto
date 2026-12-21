@@ -98,6 +98,14 @@
     gap: 10px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
   }
+  #cavetto-host-error-dismiss { flex: none; }
+  #cavetto-host-error-banner[data-source="reload"] {
+    top: auto;
+    bottom: 8px;
+    max-height: 35vh;
+    overflow: auto;
+    z-index: 10004;
+  }
   #cavetto-host-error-banner.visible {
     display: flex;
   }
@@ -169,9 +177,19 @@
     content: "▾";
   }
   #cavetto-hud-summary {
+    /* Frame counters can replace their text between press and release.
+       Keep the enclosing button as the pointer target throughout. */
+    pointer-events: none;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  #cavetto-hud-watch {
+    color: #ffbd91;
+  }
+  #cavetto-hud-watch:not([hidden]) ~ #cavetto-hud-path,
+  #cavetto-hud-watch:not([hidden]) ~ #cavetto-hud-details {
+    display: none;
   }
   @media (max-width: 640px) {
     #cavetto-hud-details { display: none; }
@@ -222,7 +240,7 @@
   #cavetto-hud-panel.open {
     display: block;
   }
-  #cavetto-hud-render-info {
+  #cavetto-hud-watch-help, #cavetto-hud-render-info {
     margin: 4px 0 9px;
     padding: 7px 9px;
     border-left: 2px solid #adaeb5;
@@ -319,6 +337,21 @@
     border-bottom-color: #E0E0E4;
     background: rgba(225, 225, 230, 0.08);
   }
+  #cavetto-insp-source {
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(173, 174, 181, 0.2);
+    color: #ADAEB5;
+    font: 11px/1.5 ui-monospace, SFMono-Regular, monospace;
+    overflow-wrap: anywhere;
+    overflow: auto;
+    max-height: 25%;
+    user-select: text;
+  }
+  #cavetto-insp-source code {
+    display: block;
+    font-size: 12px;
+    color: #FAFAFA;
+  }
   #cavetto-insp-body {
     flex: 1;
     overflow: auto;
@@ -374,7 +407,7 @@
 <div id="cavetto-startup">
   <section aria-labelledby="cavetto-startup-title">
     <h1 id="cavetto-startup-title">Cavetto Web Preview</h1>
-    <p id="cavetto-startup-status" role="status">Loading the browser modules…</p>
+    <p id="cavetto-startup-status" role="status">Loading the browser modules… If loading stalls, check the preview kit and reload.</p>
     <noscript><p>Enable JavaScript to open this preview.</p></noscript>
     <a href="">Reload preview</a>
   </section>
@@ -390,11 +423,12 @@
   <div id="cavetto-hud-bar">
     <button id="cavetto-hud-pill" type="button" title="Toggle Cavetto Web Preview HUD" aria-expanded="false" aria-controls="cavetto-hud-panel">
       <span id="cavetto-hud-dot"></span>
-      <span id="cavetto-hud-summary"><span id="cavetto-hud-brand">Cavetto Web </span>Preview<span id="cavetto-hud-path"></span><span id="cavetto-hud-details"> · init</span></span>
+      <span id="cavetto-hud-summary"><span id="cavetto-hud-brand">Cavetto Web </span>Preview<span id="cavetto-hud-watch" role="status" hidden></span><span id="cavetto-hud-path"></span><span id="cavetto-hud-details"> · init</span></span>
     </button>
     <button id="cavetto-hud-inspector-btn" type="button" title="Toggle Read-Only Cavetto Preview Inspector" aria-expanded="false" aria-controls="cavetto-inspector-drawer">Inspector</button>
   </div>
   <div id="cavetto-hud-panel">
+    <p id="cavetto-hud-watch-help" hidden></p>
     <div class="cavetto-hud-row">
       <label for="cavetto-hud-bundle">Target</label>
       <select id="cavetto-hud-bundle" class="cavetto-hud-select">
@@ -424,9 +458,29 @@
     <button class="cavetto-insp-tab" data-tab="trace" aria-controls="cavetto-insp-body" aria-pressed="false" type="button">Trace &amp; Diags</button>
     <button class="cavetto-insp-tab" data-tab="state" aria-controls="cavetto-insp-body" aria-pressed="false" type="button">State &amp; Debug</button>
   </div>
+  <div id="cavetto-insp-source" role="status" hidden></div>
   <div id="cavetto-insp-body"></div>
 </aside>
 
-<script type="module" src="/platforms/web/cavetto-web-runtime.js"></script>
+<script type="module">
+// Static imports fail before any of the runtime's own error handling can run.
+// Keep this entry independent of the host bindings and the controller lock.
+async function start() {
+  const runtime = await import("/platforms/web/cavetto-web-runtime.js").catch(cause => {
+    throw Error("Could not load the JavaScript modules. Check the Web Preview kit and try again.", {cause});
+  });
+  await runtime.startPreview();
+}
+
+start().catch(error => {
+  console.error("cavetto-web-runtime fatal error:", error);
+  const panel = document.getElementById("cavetto-startup");
+  panel.hidden = false;
+  document.getElementById("cavetto-preview-hud").inert = true;
+  document.getElementById("cavetto-startup-title").textContent = "Preview could not start";
+  document.getElementById("cavetto-startup-status").textContent = error?.message || String(error);
+  panel.querySelector("a").textContent = "Try again";
+});
+</script>
 </body>
 </html>

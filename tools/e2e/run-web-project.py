@@ -93,10 +93,10 @@ class Project(NotesProject):
             require(key.lower() not in raw.lower(), "secret exposed in descriptor")
         rejected = {}
         for name in ("bridge/source", "bridge/poll", "bridge/preview-inspector", "bridge/project/storage",
-                     "bridge/project/picker", "bridge/feed/parse", "bridge/reload",
+                     "bridge/project/picker", "bridge/project/inspect-source", "bridge/feed/parse", "bridge/reload",
                      "bridge/queue-cmd", "cavetto.json", "dist/app.debug.js"):
             post = name in ("bridge/project/storage", "bridge/project/picker", "bridge/feed/parse",
-                            "bridge/reload", "bridge/queue-cmd")
+                            "bridge/project/inspect-source", "bridge/reload", "bridge/queue-cmd")
             request = Request(self.url + name, data=b"{}" if post else None,
                               headers={"Content-Type": "application/json"})
             try:
@@ -127,19 +127,24 @@ class Project(NotesProject):
             require(self.url.startswith("http://127.0.0.1:"), "unexpected preview origin")
             self.check_boundaries()
             if watch:
-                # A broken connection must never turn into a blank page or a
-                # fabricated first frame. Retry on the same local host.
+                # Catch failures both before the runtime can execute and
+                # after it has acquired the controller lock.
+                self.page.route("**/cavetto-local-file.js", lambda route: route.abort())
                 self.page.route("**/bridge/state", lambda route: route.abort())
-                self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
-                self.page.get_by_text("Preview could not start", exact=True).wait_for()
-                require("local preview host" in self.page.locator("#cavetto-startup-status").inner_text(),
-                        "missing actionable connection error")
-                require(not self.state()["frameSeq"], "disconnected page reported a frame")
-                self.page.unroute("**/bridge/state")
-                with self.page.expect_navigation(wait_until="domcontentloaded", timeout=90000):
-                    self.page.get_by_role("link", name="Try again").click()
-            else:
-                self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
+            self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
+            if watch:
+                for pattern, hint in (("**/cavetto-local-file.js", "JavaScript modules"),
+                                      ("**/bridge/state", "local preview host")):
+                    self.page.get_by_text("Preview could not start", exact=True).wait_for()
+                    require(hint in self.page.locator("#cavetto-startup-status").inner_text(),
+                            f"missing startup guidance for {pattern}")
+                    require(not self.state()["frameSeq"] and not self.page.workers,
+                            "failed startup produced a frame or Worker")
+                    require(self.page.locator("#cavetto-preview-hud").evaluate("e => e.inert"),
+                            "failed startup enabled the preview controls")
+                    self.page.unroute(pattern)
+                    with self.page.expect_navigation(wait_until="domcontentloaded", timeout=90000):
+                        self.page.get_by_role("link", name="Try again").click()
             state = self.wait_page(control=control)
             require(self.page.locator("#cavetto-startup").is_hidden(), "startup status obscures the first frame")
             require(not self.page.locator("#cavetto-preview-hud").evaluate("el => el.inert"), "HUD inactive")
@@ -155,7 +160,7 @@ class Project(NotesProject):
                 finally:
                     second.close()
                     self.page.bring_to_front()
-                self.record("startup-retried", extra_tab_blocked=True)
+                self.record("startup-retried", missing_module=True, disconnected=True, extra_tab_blocked=True)
             self.record("started", watch=watch, **self.engine_observation(state),
                         fallback=state["browserReports"].get("gpuFallback"))
             yield
@@ -196,14 +201,70 @@ class Project(NotesProject):
             return item and item.get("value") == text
         until(matches, "complete text accepted by the application", timeout=25)
 
-    def next_generation(self, previous):
+    def next_generation(self, previous, *, control="save-note", inspect_reload=False):
         until(lambda: self.state()["generation"] == previous + 1, "a single generation change")
-        self.node("save-note")
-        self.check_map()
+        self.node(control)
+        if inspect_reload:
+            toggle = self.page.locator("#cavetto-hud-inspector-btn")
+            require(toggle.get_attribute("aria-expanded") == "true", "drawer closed before hot reload")
+            revision = json.loads(Path(str(self.bundle) + ".manifest.json").read_text())["code_revision"]
+            detail = self.control("inspect-node", "--id", control)
+            require(detail["source"]["activeCodeRevision"] == revision, "inspector retained the old build")
+            self.check_inspector_source(revision)
+        self.check_map(control)
         self.check_worker(replaced=True)
         state = self.state()
         require(state["generation"] == previous + 1, "generation changed while inspecting reload")
         self.record("reloaded", worker_replaced=True, **self.engine_observation(state))
+
+    def check_inspector_source(self, revision, *, keep_open=False):
+        """Check the selected application location against the current JSX declaration."""
+        toggle = self.page.locator("#cavetto-hud-inspector-btn")
+        panel = self.page.locator("#cavetto-insp-source")
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        require(panel.is_hidden() and not panel.text_content(), "stale inspector source")
+        row = self.page.locator(".cavetto-tree-row").filter(has_text="#save-note")
+        row.click(timeout=8000)
+        self.page.locator("#cavetto-bounds-overlay.selected").wait_for(timeout=5000)
+        lines = [i for i, line in enumerate(self.source.read_text().splitlines(), 1) if 'id="save-note"' in line]
+        require(len(lines) == 1, "ambiguous save button declaration")
+        code = panel.locator("code")
+        code.wait_for(timeout=8000)
+        require(code.inner_text() == f"src/main.tsx:{lines[0]}" and revision in panel.inner_text(),
+                "wrong project, line or active revision in inspector")
+        capture = self.output / f"inspect-{revision}.png"
+        self.page.screenshot(path=capture)
+        self.record("inspector-source", id="save-note", revision=revision, line=lines[0],
+                    screenshot_sha256=sha256(capture))
+        if not keep_open:
+            toggle.click()
+            require(panel.is_hidden() and not panel.text_content(), "source persisted after closing inspector")
+
+    def check_watch_feedback(self, stage=None):
+        """Verify the visible HUD independently from terminal and Worker diagnostics."""
+        badge = self.page.locator("#cavetto-hud-watch")
+        if stage is None:
+            badge.wait_for(state="hidden", timeout=10000)
+            require(not badge.text_content(), "stale failed save status")
+            self.page.locator('#cavetto-host-error-banner[data-source="reload"]').wait_for(state="hidden")
+            return
+        label, explanation = {
+            "build": ("Build failed", "previous build"),
+            "reload": ("Reload failed", "could not reload automatically"),
+        }[stage]
+        badge.filter(has_text=label).wait_for(state="visible", timeout=50000)
+        pill = self.page.locator("#cavetto-hud-pill")
+        pill.click()
+        help_text = self.page.locator("#cavetto-hud-watch-help")
+        help_text.wait_for(state="visible")
+        require(explanation in help_text.inner_text(), "missing failed save explanation")
+        require(help_text.evaluate("""el => {
+            const box = el.getBoundingClientRect();
+            return document.elementFromPoint(box.left + 16, box.top + 14) === el;
+        }"""), "another overlay covered the failed save explanation")
+        self.page.screenshot(path=self.output / f"web-{stage}-failed.png")
+        pill.click()
 
     def reload_button(self, *, busy=False):
         before = self.state()["generation"]
@@ -211,6 +272,9 @@ class Project(NotesProject):
         with self.page.expect_response(lambda res: res.url == self.url + "bridge/reload", timeout=50000) as reply:
             self.page.locator("#cavetto-hud-reload").click()
         require(reply.value.status == 200, "reload button did not reach runtime control")
+        result = reply.value.json()
+        require(result.get("ok") is (not busy), "unexpected reload outcome: " +
+                str((result.get("error") or {}).get("code", "missing result")))
         self.page.wait_for_function("!document.getElementById('cavetto-hud-reload').disabled")
         self.page.locator("#cavetto-hud-pill").click()
         if busy:
@@ -394,6 +458,7 @@ class Project(NotesProject):
             debug = project_artifact(self, "debug")
             require(all(release[key] == debug[key] for key in ("source_sha256", "config_sha256")),
                     "debug and release came from different application sources")
+            self.check_inspector_source(debug["revision"])
             require(self.check_map() == debug["revision"] == "rev-" + debug["bundle_sha256"][:12],
                     "different debug bundle in the running application")
             self.record("same-source", source_sha256=debug["source_sha256"], config_sha256=debug["config_sha256"],
@@ -421,23 +486,40 @@ class Project(NotesProject):
             self.record("saved-and-restored", length=len(text))
             generation = refreshed["generation"]
             previous = self.source.read_text()
+            cursor = self.watch_result("idle")
             self.source.write_text(previous + "\nconst broken: = ;\n")
-            until(lambda: "Debug build failed" in self.log.read_text(), "rejected compilation")
+            failed = self.watch_result("build_failed", after=cursor, revision=debug["revision"])
             self.status("Restored")
             require(self.state()["generation"] == generation, "failed build replaced a running VM")
-            self.record("build-rejected", generation=generation)
+            self.check_watch_feedback("build")
+            self.record("build-rejected", generation=generation, visible_warning=True,
+                        screenshot_sha256=sha256(self.output / "web-build-failed.png"))
+            broken = previous.replace("mount(Notes);", 'throw new Error("Test candidate rejected");')
+            require(broken != previous, "unknown notes entry point")
+            self.source.write_text(broken)
+            rejected = self.watch_result("reload_failed", after=failed, revision=debug["revision"])
+            self.check_watch_feedback("reload")
+            require(self.state()["generation"] == generation, "bad candidate displaced the active Worker")
+            self.status("Restored")
+            self.expect_value(text)
+            self.record("reload-rejected", generation=generation,
+                        screenshot_sha256=sha256(self.output / "web-reload-failed.png"))
             updated = previous.replace('"Restored"', '"Restored v2"')
             require(updated != previous, "unknown notes template")
             self.source.write_text(updated)
             self.next_generation(generation)
+            self.check_watch_feedback()
             self.status("Restored v2")
+            self.watch_result("reloaded", after=rejected)
             config.write_text(json.dumps({**json.loads(original), "permissions":[]}))
             self.next_generation(generation + 1)
             self.status("Storage unavailable")
+            self.check_capabilities([])
             self.record("storage-declaration-removed", message=self.node("note-status")["name"])
             config.write_text(original)
             self.next_generation(generation + 2)
             self.status("Restored v2")
+            self.check_capabilities(["storage.app"])
             require(self.node("note-input")["value"] == text, "permission change lost persisted data")
         with self.start(False):
             self.status("Restored v2")
@@ -508,6 +590,48 @@ class Project(NotesProject):
         self.record("passed")
 
 
+def ime_scenario(args, temp, playwright):
+    """Use a real Chromium editor and the same XTEST sequence as the native project."""
+    from dev_credentials import control_env
+    from project_ime import compose_pinyin, pinyin
+    from project_x11 import desktop, X11
+
+    with desktop(temp, control_env()) as env, pinyin(temp, env):
+        # Chromium uses the GTK frontend. The native Rune window uses XIM.
+        browser = playwright.chromium.launch(
+            executable_path=args.executable, headless=False, env=dict(env, GTK_IM_MODULE="fcitx"),
+            args=["--ozone-platform=x11", "--gtk-version=3"],
+        )
+        try:
+            project = Project(args, temp, browser)
+            with project.start(False):
+                project.status("No saved note")
+                project.page.bring_to_front()
+                project.pointer("note-input")
+                session = browser.new_browser_cdp_session()
+                try:
+                    processes = session.send("SystemInfo.getProcessInfo")["processInfo"]
+                    pid, = [p["id"] for p in processes if p["type"] == "browser"]
+                finally:
+                    session.detach()
+                window = X11(env, pid)
+                prefix = "Hello "
+                window.type(prefix, delay=150)
+                project.expect_value(prefix)
+                text = compose_pinyin(window, project.output, prefix, project.expect_value, project.record)
+                project.pointer("save-note")
+                project.status("Saved")
+                window.screenshot(project.output / "saved.png")
+                project.reload_button()
+                project.status("Restored")
+                project.expect_value(text)
+                window.screenshot(project.output / "restored.png")
+                project.record("ime-restored", input="X11 XTEST", ime="fcitx5-pinyin-gtk3",
+                               captures={p.name: sha256(p) for p in sorted(project.output.glob("*.png"))})
+        finally:
+            browser.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, required=True)
@@ -515,10 +639,15 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--executable", help="installed Chromium executable")
     parser.add_argument("--offline", action="store_true", help="require cached npm packages")
-    parser.add_argument("--preferences", action="store_true", help="exercise the SDK reading preferences example")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--ime", action="store_true", help="run the X11 Fcitx5 GTK3 Pinyin scenario")
+    mode.add_argument("--preferences", action="store_true", help="exercise the SDK reading preferences example")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="cavetto-browser-") as scratch, sync_playwright() as playwright:
+        if args.ime:
+            ime_scenario(args, Path(scratch), playwright)
+            return
         browser = playwright.chromium.launch(executable_path=args.executable)
         try:
             project = Project(args, Path(scratch), browser)

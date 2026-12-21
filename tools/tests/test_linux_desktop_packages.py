@@ -376,7 +376,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         done = {"reason": "build-finished", "success": True}
         for configured in (None, "cache/build", str(self.root / "outside")):
             env = {"CARGO_TARGET_DIR": configured} if configured else {}
-            target = project / (configured or "target")
+            target = project / (configured or "target") / "desktop-v1"
             artifact = self.cargo_artifact(project, target)
             artifact["fresh"] = configured is None
             events = "\n".join(json.dumps(e, ensure_ascii=False)
@@ -486,6 +486,71 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed while staging"):
                 desktop.stage(self.root / "output", binary, strip=True)
             run.assert_not_called()
+
+    def test_release_rejects_build_paths_even_in_stripped_payloads(self):
+        home = self.root / "build user"
+        project = home / "代码"
+        cache = self.root / "media"
+        cargo = self.root / "cargo"
+        target = self.root / "target"
+        env = dict(HOME=str(home), RUSTUP_HOME=str(home / ".rustup"),
+                   CARGO_HOME=str(cargo), CAVETTO_MEDIA_CACHE=str(cache),
+                   CARGO_TARGET_DIR=str(target))
+        binary = self.file("release/cavetto", b"cavetto/cargo/git/lib.rs\0/usr/share/fonts/")
+        with patch.dict(os.environ, env), patch.object(desktop, "ROOT", project):
+            desktop.verify_embedded(binary, [])
+            for path in (home / ".rustup", project, cargo, cache, target):
+                with self.subTest(path=path):
+                    binary.write_bytes(b"\x7fELF\0" + os.fsencode(path / "file") + b"\0")
+                    with self.assertRaisesRegex(ValueError, "build path") as error:
+                        desktop.verify_embedded(binary, [])
+                    self.assertNotIn(str(home), str(error.exception))
+
+    def test_prebuilt_dependency_can_share_ci_home_but_not_current_build_roots(self):
+        home = Path("/home/runner")
+        project = home / "work/Cavetto/Cavetto"
+        external = b"/home/runner/work/mozjs/mozjs/target/debug/build/include/fmt/format.h\0"
+        binary = self.file("release/cavetto", external)
+        with patch.dict(os.environ, HOME=str(home), clear=True), patch.object(desktop, "ROOT", project):
+            desktop.verify_embedded(binary, [])
+            for local in (project / "lib.rs", home / ".cargo/registry/source.rs"):
+                binary.write_bytes(external + os.fsencode(local))
+                with self.assertRaisesRegex(ValueError, "build path"):
+                    desktop.verify_embedded(binary, [])
+
+    def test_release_preserves_compiler_flags_and_maps_specific_roots_last(self):
+        project = self.root / "代码 and 'quotes' $HOME"
+        prior = self.file("existing wrapper", b'#!/bin/sh\nprintf "%s\\0" "$@"\n')
+        prior.chmod(0o700)
+        with patch.object(desktop, "ROOT", project), patch.dict(
+                os.environ, HOME=str(self.root), CARGO_HOME="local cache", RUSTC_WRAPPER=str(prior)):
+            env = os.environ.copy()
+            desktop.remap_build_paths(env, self.root)
+            args = ["rustc", "-C", "link-arg=a b", "--cfg", "from_target"]
+            raw = subprocess.check_output([env["RUSTC_WRAPPER"], *args])
+            actual = os.fsdecode(raw).rstrip("\0").split("\0")
+            self.assertEqual(actual[:len(args)], args)
+            prefixes = [s.split("=", 1)[1].rsplit("=", 1)[0] for s in actual[len(args):]]
+            self.assertLess(prefixes.index(str(self.root)), prefixes.index(str(project)))
+            self.assertLess(prefixes.index(str(project)), prefixes.index(str(project / "local cache")))
+
+    @unittest.skipUnless(shutil.which("cargo"), "Cargo path mapping probe")
+    def test_release_remaps_absolute_source_after_cargo_resolves_flags(self):
+        array = 'rustflags=["--cfg", "chosen", "--check-cfg=cfg(chosen)"]'
+        settings = ['[build]\nrustflags="--cfg chosen --check-cfg=cfg(chosen)"',
+                    '[build]\n' + array, """[target.'cfg(target_os = "linux")']\n""" + array]
+        for i, config in enumerate(settings):
+            project = self.root / f"项目 {i}"
+            self.file(project / ".cargo/config.toml", config.encode())
+            self.file(project / "Cargo.toml", b'[package]\nname="probe"\nversion="0.1.0"\nedition="2021"\n')
+            self.file(project / "src/main.rs", b'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/payload.rs"));')
+            self.file(project / "payload.rs", b'fn main(){println!("{} {}", file!(), cfg!(chosen));}')
+            with self.subTest(config=config), patch.object(desktop, "ROOT", project):
+                env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME",
+                                                                   "RUSTUP_TOOLCHAIN", "LD_LIBRARY_PATH")}
+                desktop.remap_build_paths(env, project)
+                output = desktop.run("cargo", "run", "--quiet", "--offline", cwd=project, env=env)
+                self.assertEqual(output, "cavetto/source/payload.rs true")
 
     def test_packaged_binary_matches_both_script_and_manifest(self):
         script = self.file("shell.js", b"export default 1")

@@ -102,16 +102,26 @@ jobs:
       - name: Build pinned module bundles
         run: |
           npm ci --prefix tools/node-compat --no-audit --no-fund
-          node tools/node-compat/build.cjs
+          npm ci --no-audit --no-fund
+          npm run build:node
+          npx tsc -p tools/node-compat --noEmit
           node tools/node-compat/verify-encoding.cjs
       - name: Native Core permissions and lifecycle (actual engine)
         run: |
           mkdir -p results/node-compat
           set -o pipefail
           cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test runtime
-          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test startup --test node_application --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
           node tools/node-compat/r7-verify-node.cjs results/node-compat/core-test.log
           node tools/node-compat/r81-verify-node.cjs results/node-compat/core-test.log
+      - name: Rune host, application selection and signed package boundaries
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev
+          node --test tools/tests/test_dev_core.mjs tools/tests/test_dev_preview.mjs
+          cargo test --locked -p cavetto-install -p cavetto-foundation-host -p cavetto-dev-host --features cavetto-dev-host/node-compat --lib -- node_ storage_regrant storage_changes
+          cargo test --locked -p cavetto-dev-host --features node-compat --bin cavetto-web-bridge node_reload
       - name: Database and R5 HTTP/WS/TLS 1000-client workloads (Linux)
         if: matrix.platform == 'linux'
         env:
@@ -132,6 +142,8 @@ jobs:
           path: node-official
           sparse-checkout: |
             test/parallel
+            test/report
+            test/wasi
             test/common
             test/fixtures
       - name: Official Node source baseline (stratified sample)
@@ -143,6 +155,37 @@ jobs:
             --official-report results/node-compat/official/report.json \
             --runtime crates/cavetto-spidermonkey/target/release/examples/node_async \
             | tee results/node-compat/official-regression.log
+      - name: Public API inventory and supplemental Node checks
+        if: matrix.platform == 'linux'
+        run: |
+          set -o pipefail
+          exe=crates/cavetto-spidermonkey/target/release/examples/node_async
+          node tools/node-compat/generate-constants.cjs --check
+          tools/node-compat/node_modules/.bin/esbuild tools/node-compat/file-queue.test.mts tools/node-compat/worker-stdio.test.mts --bundle --platform=node --outdir=tools/node-compat/dist --out-extension:.js=.cjs
+          node --test tools/node-compat/dist/file-queue.test.cjs tools/node-compat/dist/worker-stdio.test.cjs
+          node tools/node-compat/runtime-gaps.mts "$exe" > results/node-compat/runtime-gaps.json
+          node tools/node-compat/diff-interop.mts "$exe" > results/node-compat/diff-interop.json
+          node tools/node-compat/histogram-interop.mts "$exe" > results/node-compat/histogram-interop.json
+          node tools/node-compat/sqlite-interop.mts "$exe" > results/node-compat/sqlite-interop.json
+          node tools/node-compat/encoding-interop.mts "$exe" > results/node-compat/encoding-interop.json
+          node tools/node-compat/events-interop.mts "$exe" > results/node-compat/events-interop.json
+          node tools/node-compat/socket-interop.mts "$exe" > results/node-compat/socket-interop.json
+          node tools/node-compat/module-interop.mts "$exe" > results/node-compat/module-interop.json
+          node tools/node-compat/http-interop.mts "$exe" > results/node-compat/http-interop.json
+          node tools/node-compat/http2-interop.mts "$exe" > results/node-compat/http2-interop.json
+          node tools/node-compat/report-interop.mts "$exe" > results/node-compat/report-interop.json
+          node tools/node-compat/fork-entry.mts "$exe" > results/node-compat/fork-entry.json
+          node tools/node-compat/test-runner-interop.mts "$exe" > results/node-compat/test-runner-interop.json
+          node tools/node-compat/process-interop.mts "$exe" node-official > results/node-compat/process-interop.json
+          node tools/node-compat/tls-ca-interop.mts "$exe" > results/node-compat/tls-ca-interop.json
+          node tools/node-compat/tls-peer-interop.mts "$exe" node-official > results/node-compat/tls-peer-interop.json
+          node tools/node-compat/worker-services-interop.mts "$exe" > results/node-compat/worker-services-interop.json
+          for probe in call-sites module-hooks module-resolution process-kill worker-stdio tls-control; do
+            node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
+          done
+          node tools/node-compat/websocket-interop.mts "$exe" > results/node-compat/websocket-interop.json
+          node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
+          node tools/node-compat/official-extra.mts node-official "$exe" | tee results/node-compat/extra.jsonl
       - name: R6 request context and AWS-LC TLS comparison (Linux)
         if: matrix.platform == 'linux'
         run: |

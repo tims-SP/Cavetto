@@ -190,6 +190,22 @@ fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String
     let get = json!({"action":"get","key":"theme","caller":"x"});
     assert_eq!(core.message(x, &put)?["ok"], true);
     assert_eq!(core.message(y, &get)?, json!({"key":"theme","value":null}));
+    #[cfg(feature = "devtools")]
+    {
+        let candidate = r#"
+            __cavettoInspectorPublish("test", {get n() {
+                call("set", {key:"theme", value:"uncommitted"});
+                queueMicrotask(() => call("set", {key:"theme", value:"queued"}));
+                return 42n;
+            }});
+        "#;
+        let before = core.scene(x)?.clone();
+        let broken = bundle("x", &format!("{kv}{candidate}"));
+        assert!(core.reload_with_inspector(x, broken, storage).is_err());
+        assert!(core.subject(x)?.is_live());
+        assert!(core.scene(x)?.same_snapshot(&before));
+        assert_eq!(core.message(x, &get)?["value"], "dark");
+    }
     let x2 = core.reload(x, bundle("x", kv), storage)?;
     assert_eq!(core.message(x2, &get)?["value"], "dark");
     core.generation(x2)?

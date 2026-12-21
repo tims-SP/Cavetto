@@ -78,9 +78,24 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
   --screenshots-dir target/reports/web/uikit-cli-screenshots --out target/reports/web/uikit-cli-e2e-report.json
 ```
 
-[输入套件](../../tools/e2e/run-uikit-cli-suite.py)保留 58 次 CLI 操作和按视口需要执行的滚动。在两个隔离的 X11 桌面中，[锚点复查](../../tools/e2e/uikit_anchors.py)另外发送 10 次主键点击和 2 次 Esc。先点开 Tooltip 和 Popover，分别重按触发器、点右边缘外 2 个逻辑像素、按 Esc，逐次确认新的已绘制修订和浮层移除。原生坐标相对客户区，浏览器坐标包含窗口装饰和预览栏的实际偏移。
+[输入套件](../../tools/e2e/run-uikit-cli-suite.py)保留 62 次 CLI 操作和按视口需要执行的滚动。在两个隔离的 X11 桌面中，[锚点复查](../../tools/e2e/uikit_anchors.py)另外发送 10 次主键点击和 2 次 Esc。先点开 Tooltip 和 Popover，分别重按触发器、点右边缘外 2 个逻辑像素、按 Esc，逐次确认新的已绘制修订和浮层移除。原生坐标相对客户区，浏览器坐标包含窗口装饰和预览栏的实际偏移。
 
-[离线校验](../../tools/verify_core_targets.py)读取 `anchored-press.json`，重算开关前后四幅 PNG 的摘要与文字位置，拒绝未关闭、贴边、锚点重叠或复用旧修订的证据。含有独立物理按压记录的 Linux 和 Web 证据各有 12 幅截图。其他桌面依旧核对既有的 8 幅截图和 CLI 序列。复查早期 Rune 记录请在生成该记录的提交上使用对应校验器。
+完整套件的 `cavetto-uikit-cli-acceptance/v4` 在启动前和重载后核对应用包 SHA-256，并将同一摘要写入输入日志和最终报告。进入集合面板后分别展开 Select 和 Combobox，选择第二项并等待菜单卸载。每个控件保留初始、展开和选定三幅截图。核对辅助名称、操作命中点、菜单消失的修订，以及菜单选项和触发器范围内的像素变化。
+
+输入保留当时的帧号与阶段回执。若布局与绘制仍为 `pending`，只查询 `render stats`，将同代次且覆盖该次修订的新帧另记为 `paint`。不重发输入，不覆盖原始帧号。日历根据界面当前日期选中当月 8 日，已选中时改选 7 日，再验证次月 9 日。
+
+[离线校验](../../tools/verify_core_targets.py)逐项核对动作、修订、帧号和截图会话，并检查共享转场输入是否落在前后两次绘制记录之间。读取 `anchored-press.json` 后，重算开关前后四幅 PNG 的摘要与文字位置，拒绝未关闭、贴边、锚点重叠或复用旧修订的证据。含有独立物理按压记录的 Linux 和 Web 证据各有 18 幅截图。其他桌面核对 14 幅截图和相同的 CLI 序列。历史 v2、v3 记录可用 `check_uikit(..., legacy=True)` 单独复核，当前联合验收只接收 v4。
+
+### Linux Desktop 与 Web Preview 联合验收
+
+在同一轮 Core 工作流中，Linux、安装版 Linux Desktop 和 Web 三个作业均成功后，`rune-pair` 从该轮取得 Linux 和 Web 两份 Core 归档。下载原始 ZIP 并按 Actions 归档摘要核对后，可在本地复查。
+
+```bash
+sha=$(git rev-parse HEAD)
+python3 tools/verify_core_targets.py --pair --revision "$sha" "core-linux-$sha.zip" "core-web-$sha.zip"
+```
+
+联合校验要求两份归档匹配同一提交，核对 Foundation 的 SpiderMonkey 版本、首次安装、故障试装与修复更新的打包输入，以及 UI Kit 重挂载的包摘要与轮次。两端的完整套件和重挂载必须使用同一份 UI Kit 调试包。每次测试独立创建发布密钥，打包输入取签名前的源码与清单摘要。单端检查只覆盖该端。安装版桌面仍须单独核对安装与使用记录，Web Preview 的结果不能计入正式 Web。
 
 ### 同一进程中的卸载、重挂与重载
 
@@ -97,7 +112,9 @@ python3 tools/e2e/run-uikit-cli-suite.py --cli-bin target/debug/cavetto-dev \
 
 每轮用 CLI 切换 [Motion](../../crates/cavetto-motion/src/domain.rs::PresentationProxy) 面板与动画宽度，用 X11 点击共享元素入口。确定性时钟推进 60 ms 并确认 Rune 实际绘制了一个代理后，切换到 Overlays，要求旧组、轨道、代理和节点归属全部释放。点击打开弹窗，交替按关闭按钮或 Esc。每轮核对旧按钮的两次请求都明确返回 `NODE_NOT_FOUND`，校验六个已绘制修订、三张原图和权限状态。三轮后在同一连接中执行 `app reload`，检查 `gen-2` 无旧会话和代理。
 
-[归档校验器](../../tools/verify_remount.py)核对所有截图属于同一运行时会话且采集操作各自独立，重算弹窗区域的改变像素。同时提交 Linux 与 Web 归档时还会比较应用包 SHA-256 和完成轮数。独立展示包可能只返回 Scene 节点 ID 和缺失组件映射的原因，SDK 项目源码定位仍需单独验收。每轮记录的进程树 RSS 包括子进程，浏览器和原生的内存读数不可直接比较，三轮采样不能证明长期使用无泄漏。
+运行脚本和[归档校验器](../../tools/verify_remount.py)要求三帧绘制计数在各轮内和相邻轮次间严格递增。切换到 Motion 和改变宽度的输入帧不得晚于过渡前的采样，切换到 Overlays 的输入帧须在代理绘制和退出采样之间。输入仍待绘制时可返回前一帧。同一代次内，动画框与弹窗每次挂载都要有新的 Scene 节点。按代理的实际边界读取过渡截图，至少 85% 的像素应匹配[示例](../../apps/uikit-showcase/App.tsx)中源元素的深色主题填充，每个 RGB 通道允许相差 3，留出圆角和文字区域。旧版 Web 代理错位的原图用作失败样本。
+
+归档还核对所有截图属于同一运行时会话且采集操作各自独立，重算弹窗区域的改变像素。同时提交 Linux 与 Web 归档时还会比较应用包 SHA-256 和完成轮数。独立展示包可能只返回 Scene 节点 ID 和缺失组件映射的原因，SDK 项目源码定位仍需单独验收。每轮记录的进程树 RSS 包括子进程，浏览器和原生的内存读数不可直接比较，三轮采样不能证明长期使用无泄漏。
 
 ### Linux 合成效果和真实输入
 
@@ -134,6 +151,19 @@ export SDK_TARBALL="$PWD/cavetto-sdk-0.1.0.tgz"
 ```
 
 在另一目录按套件内的 [README.md](../../packages/cavetto-sdk/README.md) 初始化笔记项目。只使用可信构建，校验和用于检测文件损坏。安装依赖需要 npm 镜像或缓存。调试工具仅用于本地开发，不能随桌面 Release 部署。编译器与应用代码共用同一个 npm 包，原生宿主和浏览器桥接程序各自负责窗口和 Worker。打包检查架构、动态库、WASM 接口、JS 导出与资源闭包，运行验收另用 `tools/e2e/run-native-project.py` 和 `tools/e2e/run-web-project.py`，各指定独立的 `--out` 和相同的 `--dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL"`。
+
+### Linux 与 Web Preview 的拼音输入
+
+在 Linux 上使用同一开发包。按[原生窗口验收](../../packages/cavetto-sdk/README.md#linux-外部应用验收)准备 X11、Fcitx5 拼音与 XIM。浏览器另需 Python Playwright、可用 GTK 3 的 Chromium 和 Fcitx5 的 GTK 3 输入法模块。以下命令从仓库根目录运行，输出目录需为新目录。
+
+```sh
+python3 tools/e2e/run-native-project.py --ime --dev-home "$CAVETTO_DEV_HOME" \
+  --sdk "$SDK_TARBALL" --out target/reports/ime-linux
+python3 tools/e2e/run-web-project.py --ime --executable "$(command -v chromium)" \
+  --dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL" --out target/reports/ime-web
+```
+
+原生脚本在笔记流程中加入拼音。Web 的 `--ime` 单独运行输入场景，常规 Web 套件仍需另跑。两端分别在私有 Xvfb 中用 XTEST 左移、右移光标，为连续编辑划分撤销边界。输入 `nihao` 后按空格提交“你好”，再输入 `zhong` 并按 Esc 取消。用一次撤销和重做核对提交值，检查保存与重载。对照 `composing.png`、`cancelling.png`、`saved.png` 和 `summary.json`。候选窗独立于主窗口，合成时按主窗口范围截取屏幕。仅验证这两条输入路径，不覆盖 Wayland 输入法、高分屏或全部键盘布局。
 
 ### Linux 调试器在断线、重载和退出时恢复
 
@@ -192,6 +222,8 @@ python3 tools/e2e/run-linux-manager.py --compact \
 该项目沿用 SDK 名称“Cavetto 笔记”时，[标题检查](../../tools/e2e/manager_title.py)在点击验证前连接专用 X11 客户区。在 1 倍缩放的 820×680 窗口，以绿色签名确认标题首次可见为起点，固定采样四秒。保留首张、末张和首次缺字的局部图，记录采样次数、间隔和重绘时间。任一采样中两字缺失或呈现为窄的十六进制占位框，就会在信任安装前中断。该检查只针对这个固定名称和版式。采样间隔内的瞬时画面、其他字号和真实显卡仍需单独验收。
 
 ### Linux 安装包和第三方应用联验
+
+Linux 正式桌面使用 `${CARGO_TARGET_DIR:-target}/desktop-v1` 隔离旧编译缓存。打包器通过 Cargo 的 `RUSTC_WRAPPER` 追加源码路径映射，已有的环境变量包装器会继续执行。若仅在 Cargo 配置文件设置了 `build.rustc-wrapper`，请用同名环境变量 `CARGO_BUILD_RUSTC_WRAPPER` 指定它。封装前检查去符号后的 ELF，拒绝本次源码、目标、Cargo、Rustup 与媒体缓存目录下的路径。检查范围不含上游预编译库的全部路径。遇到 `build path` 错误时，用空的目标目录复查，再定位对应依赖的编译输入。音频验收使用同一桌面目标目录下的 `release/build` 静态归档。
 
 在固定的源码检出目录内完成 `npm ci`，再运行 `python3 tools/package_core.py linux --release --deb --out target/linux-desktop`。九个内置角色的[构建清单](../../tools/app-build.mjs)记录每个输入模块编译前的 SHA-256。[桌面打包器](../../tools/linux_desktop.py)在编译前和封装时复查入口、共享模块和嵌套 npm 依赖。请保留同一份源码和依赖直至打包完成。遇到 `Stale release module` 时先核对报错的角色和相对路径，再从同一版本恢复依赖并重新构建。绝对路径、越界路径和经过符号链接的输入会中止桌面打包。此检查只用于仓库内的 Linux 桌面构建。
 

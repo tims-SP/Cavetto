@@ -1,0 +1,16 @@
+{
+  "linux": {
+    "remount": {
+      "cycles": 3,
+      "screens": 9,
+      "bundle_sha256": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9"
+    }
+  },
+  "web": {
+    "remount": {
+      "cycles": 3,
+      "screens": 9,
+      "bundle_sha256": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9"
+    }
+  }
+}

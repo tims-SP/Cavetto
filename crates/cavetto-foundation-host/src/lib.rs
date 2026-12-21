@@ -105,6 +105,14 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// Capture the trusted launch selection before accepting any reloads.
+    #[cfg(feature = "node-compat")]
+    pub fn node_artifacts(&self) -> impl Iterator<Item = &str> {
+        self.bundles.iter().chain(self.skins.values())
+            .filter(|bundle| bundle.requires_node())
+            .map(Bundle::artifact_id)
+    }
+
     pub fn with_skin(mut self, role: impl Into<String>, bundle: Bundle) -> Self {
         self.skins.insert(role.into(), bundle);
         self
@@ -269,6 +277,9 @@ enum Action {
     ReadProgress {
         id: String,
         page: usize,
+    },
+    ReadCollected {
+        id: String,
     },
     RetryBoard,
     Collect {
@@ -509,7 +520,14 @@ fn start_vm(
         }
         Some(_) => {}
     }
-    runtime.activate_in_sandbox(bundle, &[], core.app_sandbox_dir(app)?)
+    let target = runtime.activate_in_sandbox(bundle, &[], core.app_sandbox_dir(app)?)?;
+    // A script can exit after publishing a valid final scene. Only live
+    // providers may be mounted, including optional restores and skin probes.
+    if let Err(error) = runtime.subject(target) {
+        runtime.close(target)?;
+        return Err(error);
+    }
+    Ok(target)
 }
 
 fn activate_core_app(core: &mut Core, app: &str) -> Result<Subject, String> {
@@ -569,6 +587,7 @@ pub struct Workspace {
     media: MediaState,
     video_access: Option<AppStorageLease>,
     projections: provider_storage::Projections,
+    storage_waker: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
     scene: Scene,
 }
 
@@ -677,6 +696,7 @@ impl Workspace {
                 media: std::mem::take(&mut staged.media),
                 video_access: None,
                 projections: provider_storage::Projections::default(),
+                storage_waker: None,
                 scene: Scene::default(),
             };
             app.refresh_reader_appearance(runtime)?;
@@ -710,7 +730,9 @@ impl Workspace {
                 return Err(error);
             }
         };
-        let staged_out = match on_staged(runtime, staged.targets[&SHELL]) {
+        let staged_out = match on_staged(runtime, staged.targets[&SHELL])
+            .and_then(|out| staged.validate_live(runtime).map(|()| out))
+        {
             Ok(output) => output,
             Err(error) => {
                 close_targets(runtime, staged.targets.into_values())?;
@@ -964,12 +986,9 @@ impl Workspace {
                     .as_slice()
                     .iter()
                     .map(|id| {
-                        let title = self
-                            .articles
-                            .iter()
-                            .find(|a| sharing && a.id == *id)
-                            .map_or("Article unavailable", |a| a.title.as_str());
-                        json!({"id":id,"title":title})
+                        let article = self.articles.iter().find(|a| sharing && a.id == *id);
+                        let title = article.map_or("Article unavailable", |a| a.title.as_str());
+                        json!({"id":id,"title":title,"canRead":article.is_some()})
                     })
                     .collect();
                 Ok(Some(
@@ -981,7 +1000,7 @@ impl Workspace {
                     Ok(files) => (files, None),
                     Err(_) => (
                         Vec::new(),
-                        Some("Cannot list saved articles. Check folder access."),
+                        Some("Cannot list library files. Check folder access."),
                     ),
                 };
                 // Only the trusted Host can inspect complete paths, package IDs
@@ -1190,6 +1209,9 @@ impl Workspace {
         let mut msgs: Vec<(Target, Value)> = Vec::new();
         for &idx in &sync_apps {
             if let Some(mut payload) = self.provider_payload(idx)? {
+                if matches!(idx, IMAGES | BOOKS | VIDEO) {
+                    self.library.suggest(&mut payload);
+                }
                 payload["theme"] = json!(self.dashboard.theme());
                 if idx == HOME {
                     payload["unavailable"] = json!(unavailable);
@@ -1224,6 +1246,19 @@ impl Workspace {
             chrome?;
         }
 
+        self.compose_scenes(runtime)
+    }
+
+    /// Publish asynchronous mutations only for a current workspace generation.
+    #[cfg(feature = "node-compat")]
+    pub fn sync_node_scene(&mut self, runtime: &Runtime, target: Target) -> Result<(), String> {
+        if !self.apps.values().any(|app| app.target == target) {
+            return Err("Node target outside workspace".into());
+        }
+        self.compose_scenes(runtime)
+    }
+
+    fn compose_scenes(&mut self, runtime: &Runtime) -> Result<(), String> {
         for app in self.apps.values() {
             let scene = runtime.scene(app.target)?.clone();
             self.core
@@ -1549,6 +1584,15 @@ impl Workspace {
                 if self.skin() != Skin::deck() {
                     self.active = BOARD;
                 }
+            }
+            (BOARD, ReadCollected { id })
+                if !self.board.unavailable()
+                    && self.board.as_slice().contains(&id)
+                    && self.articles.iter().any(|a| a.id == id)
+                    && self.provider_allowed(provider_access::Link::Collect) =>
+            {
+                self.publish_reader(runtime, Some(&id))?;
+                self.open_app(READER)?;
             }
             (BOARD, Remove { id }) if self.board.as_slice().contains(&id) => {
                 self.change_board(
@@ -1928,7 +1972,9 @@ impl Workspace {
             self.snapshot = Some(task_to_json(&snap));
             return Ok(match self.dashboard.section {
                 workspace::Section::Activity => true,
-                workspace::Section::Home => self.active == FILES || self.companion() == Some(FILES),
+                workspace::Section::Home => {
+                    self.primary_home() || self.active == FILES || self.companion() == Some(FILES)
+                }
                 _ => false,
             });
         }
@@ -1937,7 +1983,7 @@ impl Workspace {
         self.snapshot = Some(task_to_json(&snap));
         let receipt = receipt_from_status(&rel_file, &snap.status);
         self.status = match &receipt {
-            Receipt::Saved { file, .. } => format!("Saved · {file}"),
+            Receipt::Saved { .. } => "Saved. Open Files for the receipt.".into(),
             Receipt::Conflict { .. } => "Already exists. Existing file unchanged.".into(),
             Receipt::Failed { .. } => "Save failed".into(),
             Receipt::Cancelled => "Save cancelled".into(),

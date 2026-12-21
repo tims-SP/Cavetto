@@ -436,6 +436,7 @@ try {
   assert.equal(choices.attribute("layout-page", "checked"), false);
   assert.equal(choices.attribute("layout-line", "checked"), true);
   assert.equal(choices.attribute("picker-trigger", "expanded"), false);
+  assert.equal(choices.attribute("picker-trigger", "name"), "切换布局");
   const initialOwners = choices.ownerCount();
   await choices.click("picker-trigger");
   assert.equal(choices.attribute("picker-trigger", "expanded"), true);
@@ -485,6 +486,43 @@ try {
   assert.equal(choices.attribute("section-preview", "selected"), true);
   assert.equal(choices.attribute("preview", "fontSize"), 16);
   assert.equal(choices.instanceCount("preview"), 1, "Do not recreate panel JSX while reading Tabs.items");
+
+  // Keep the decorative caret out of the trigger's accessible name.
+  fs.writeFileSync(main, `
+    import { mount } from "@cavetto/sdk";
+    import { Combobox, Select } from "@cavetto/sdk/ui";
+    import { createSignal } from "solid-js";
+    function Choices() {
+      const options = [{ value: "page", label: "整页" }, { value: "line", label: "单栏" }];
+      const [layout, setLayout] = createSignal("page");
+      const [available, setAvailable] = createSignal(options);
+      return <column>
+        <Select id="direct" options={options} placeholder="选择布局" onChange={setLayout} />
+        <Combobox id="filter" options={available()} value={layout()} placeholder="筛选布局" />
+        <Select id="named" name="切换布局" options={available()} value={layout()} />
+        <button id="hide" onClick={() => setAvailable(options.slice(0, 1))}>隐藏单栏</button>
+        <button id="restore" onClick={() => setAvailable([{ value: "line", label: "单列" }])}>恢复单栏</button>
+      </column>;
+    }
+    mount(Choices);
+  `);
+  npm(project, buildDebug);
+  const selectors = await run(debug, undefined, "direct");
+  assert.equal(selectors.attribute("direct-trigger", "name"), "选择布局");
+  assert.equal(selectors.attribute("filter-select-trigger", "name"), "整页");
+  assert(selectors.hasText("整页 ⌄"));
+  await selectors.click("direct-trigger");
+  await selectors.click("direct-option-line");
+  assert.equal(selectors.attribute("direct-trigger", "name"), "单栏");
+  assert.equal(selectors.attribute("direct-trigger", "expanded"), false);
+  assert.equal(selectors.attribute("filter-select-trigger", "name"), "单栏");
+  await selectors.click("hide");
+  assert.equal(selectors.attribute("filter-select-trigger", "name"), "筛选布局");
+  assert(selectors.hasText("筛选布局 ⌄"));
+  await selectors.click("restore");
+  assert.equal(selectors.attribute("filter-select-trigger", "name"), "单列");
+  assert(selectors.hasText("单列 ⌄"));
+  assert.equal(selectors.attribute("named-trigger", "name"), "切换布局");
 
   fs.writeFileSync(main, plan);
   npm(project, buildDebug);

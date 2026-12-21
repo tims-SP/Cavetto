@@ -136,6 +136,33 @@ class TestWebTrialEvidence(unittest.TestCase):
         with patch.object(sys, "path", [str(REPO_ROOT / "tools/e2e"), *sys.path]):
             cls.harness = _load("web_chrome_e2e", "tools/e2e/run-web-chrome-e2e.py")
 
+    def test_web_debug_requires_explicit_unsupported_receipts(self):
+        harness = self.harness
+        target = {"scope_debug_supported": False, "source_breakpoints_supported": False,
+                  "engine": "spidermonkey", "execution_mode": "web-wasi-worker",
+                  "backend": "rune", "generation_id": "gen-2"}
+        denied = {"ok": False, "error": {"code": "UNSUPPORTED_CAPABILITY", "message": "private"}}
+        with patch.object(harness.subprocess, "run") as run:
+            run.return_value = Mock(returncode=2, stdout=json.dumps(denied))
+            receipts = harness.check_web_debug("cli", "local", "private", 1, target, "gen-2")
+            self.assertEqual(set(receipts), {"snapshot", "set-variable", "eval-frame", "breakpoint"})
+            self.assertEqual(run.call_count, 4)
+            self.assertNotIn("private", str(receipts))
+            for status, output in [(0, json.dumps(denied)), (1, "private"), (2, "private"),
+                                   (2, '{"ok":true}'), (2, '{"ok":false,"error":{"code":"STALE_PAUSE"}}')]:
+                run.return_value = Mock(returncode=status, stdout=output)
+                with self.assertRaises(AssertionError) as failure:
+                    harness.check_web_debug("cli", "local", "private", 1, target, "gen-2")
+                self.assertNotIn("private", str(failure.exception))
+            for invalid in [{}, dict(target, scope_debug_supported=True),
+                            dict(target, source_breakpoints_supported=None), dict(target, generation_id="gen-1"),
+                            dict(target, engine="spidermonkey-other"), dict(target, execution_mode="headless"),
+                            dict(target, backend="other")]:
+                run.reset_mock()
+                with self.assertRaises(AssertionError):
+                    harness.check_web_debug("cli", "local", "private", 1, invalid, "gen-2")
+                run.assert_not_called()
+
     @unittest.skipUnless(hasattr(os, "pread"), "The isolated X11 runner uses positional file reads")
     def test_ready_waits_for_a_complete_record_and_leaves_writer_at_eof(self):
         with tempfile.TemporaryFile(buffering=0) as stream:
@@ -162,6 +189,29 @@ class TestWebTrialEvidence(unittest.TestCase):
                 with self.assertRaises(reason) as error:
                     self.harness.bridge_ready(process, stream, timeout=.1)
                 self.assertNotIn("private-fixture", str(error.exception))
+
+    def test_startup_diagnostics_distinguish_missing_layout_without_rpc_payloads(self):
+        state = {"hostErrors": ["private"], "frameSeq": 5, "telemetryCount": 4,
+                 "browserReports": {"workerBooted": True, "firstContentFrame": {"revision": 3},
+                                    "engine": "private", "pageBootId": "private", "sharedArrayBuffer": "private"}}
+        query = {"boundsConsistent": False, "matches": [{"name": "private"}]}
+        summary = self.harness.startup_summary(state, query)
+        self.assertEqual(summary["hostErrorCount"], 1)
+        self.assertTrue(summary["workerBooted"])
+        self.assertEqual(summary["firstContentRevision"], 3)
+        self.assertEqual(summary["matches"], 1)
+        self.assertFalse(summary["positiveBounds"])
+        self.assertNotIn("private", json.dumps(summary))
+        query["matches"][0]["bounds"] = {"width": 5, "height": 2}
+        self.assertTrue(self.harness.startup_summary(state, query)["positiveBounds"])
+        self.assertFalse(self.harness.startup_summary(state, query)["ready"])
+        query.update(totalMatches=1, boundsConsistent=True, sceneRevision=4, renderedSceneRevision=3)
+        self.assertFalse(self.harness.startup_summary(state, query)["ready"])
+        query["renderedSceneRevision"] = 4
+        self.assertTrue(self.harness.startup_summary(state, query)["ready"])
+        query["totalMatches"] = 2
+        self.assertFalse(self.harness.startup_summary(state, query)["ready"])
+        self.assertFalse(self.harness.startup_summary({}, {})["positiveBounds"])
 
     def test_missing_prerequisite_is_persisted_but_does_not_pass(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "9"}):

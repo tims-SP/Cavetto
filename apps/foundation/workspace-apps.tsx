@@ -1,19 +1,25 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
-import { Action, applications, DestinationAction, Heading, theme } from "./app.tsx";
-import { Box, providerVersion, type Connection, type PaneProps } from "./workspace-ui.tsx";
+import { Action, applications, DestinationAction, Heading, searchKey, theme } from "./app.tsx";
+import { Box, providerVersion, runtimeIdentity, type Connection, type PaneProps } from "./workspace-ui.tsx";
 
-function InstalledApps(props: PaneProps) {
-  const [query, setQuery] = createSignal("");
+export interface AppsProps extends PaneProps {
+  installedSearch: { term: string } | null;
+  clearSearch: () => void;
+}
+
+function InstalledApps(props: PaneProps & { initialQuery?: string }) {
+  const [query, setQuery] = createSignal(untrack(() => props.initialQuery ?? ""));
   const [details, setDetails] = createSignal("");
   const installed = () => props.state.workspace?.installed ?? [];
   const matching = createMemo(() => {
-    const term = query().trim().toLowerCase();
+    const term = searchKey(query().trim());
     // Preserve catalog positions. Launch gestures are tied to these IDs by Host.
     return installed().map((_, index) => index).filter(index => {
       const app = installed()[index];
-      return app && (app.label + " " + app.id).toLowerCase().includes(term);
+      return app && (searchKey(app.label + " " + app.id).includes(term)
+        || app.capabilities?.some(id => searchKey(id).includes(term)));
     });
   });
   return (
@@ -41,7 +47,8 @@ function InstalledApps(props: PaneProps) {
         </label>
       </Show>
       <Show when={installed().length}>
-        <Input id="apps-search" theme={theme().name} name="Find installed apps" placeholder="Find by name or app ID"
+        <Input id="apps-search" theme={theme().name} name="Find installed apps"
+          placeholder="Find by name, app ID or capability"
           value={query()} onInput={value => setQuery(value)} />
         <Show when={!matching().length}>
           <label id="apps-no-match" color={theme().muted}>No matching apps.</label>
@@ -85,7 +92,13 @@ function InstalledApps(props: PaneProps) {
                         This does not include Home files.
                       </label>
                     </Show>
-                    <Show when={app()?.capabilities?.some(cap => cap !== "storage.app")}>
+                    <Show when={app()?.capabilities?.includes("file.picker")}>
+                      <label id={"apps-picker-access-" + index} width="full" fontSize={13} color={theme().muted}>
+                        This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog.
+                        You choose each time. The app receives the text without the file name or path.
+                      </label>
+                    </Show>
+                    <Show when={app()?.capabilities?.some(cap => cap !== "storage.app" && cap !== "file.picker")}>
                       <label width="full" fontSize={13} color={theme().muted}>
                         Capabilities that need your permission still require approval.
                       </label>
@@ -202,8 +215,12 @@ function BuiltInApps(props: PaneProps) {
                     <column id={"builtin-details-" + item.id} gap={6} padding={10} radius={10} background={theme().group}>
                       <Heading level={3}>{item.label}</Heading>
                       <label color={theme().ink}>{app().running ? "Running" : "Stopped"}</label>
-                      <Show when={app().generation}>
-                        <label color={theme().muted} fontSize={13}>{"Generation " + app().generation}</label>
+                      <Show when={runtimeIdentity(app())}>
+                        {identity => (
+                          <label id={"builtin-identity-" + item.id} color={theme().muted} fontSize={13}>
+                            {identity()}
+                          </label>
+                        )}
                       </Show>
                       <Show when={props.state.workspace?.access?.links}>
                         {links => (
@@ -233,13 +250,24 @@ function BuiltInApps(props: PaneProps) {
   );
 }
 
-export function Apps(props: PaneProps) {
+export function Apps(props: AppsProps) {
   return (
-    <>
-      <Show when={props.state.workspace?.access}>
-        <Connections state={props.state} request={props.request} />
-      </Show>
-      <BuiltInApps state={props.state} request={props.request} />
-    </>
+    <Show when={props.state.workspace?.managerAvailable && props.installedSearch} keyed fallback={
+      <>
+        <Show when={props.state.workspace?.access}>
+          <Connections state={props.state} request={props.request} />
+        </Show>
+        <BuiltInApps state={props.state} request={props.request} />
+      </>
+    }>
+      {search => (
+        <column gap={12} minWidth={0} flexShrink={0}>
+          <row>
+            <Action id="apps-show-all" compact onClick={props.clearSearch}>Show all apps</Action>
+          </row>
+          <InstalledApps state={props.state} request={props.request} initialQuery={search.term} />
+        </column>
+      )}
+    </Show>
   );
 }

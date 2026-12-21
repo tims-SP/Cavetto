@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
-import { start, Heading, Action, theme } from "./app.tsx";
-import { ReadingSize, WorkList } from "./work-list.tsx";
+import { start, Heading, Action, searchKey, theme } from "./app.tsx";
+import { FilterSummary, ReadingSize, WorkList } from "./work-list.tsx";
+import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Show, createEffect, createMemo, createSignal } from "solid-js";
 
@@ -27,13 +28,83 @@ interface FeedState {
   boardStorageDenied?: boolean;
   trackProgress?: boolean;
   progress?: { id: string; page: number } | null;
+  openArticle?: string;
+}
+
+interface ReadingPosition {
+  index: number;
+  page: number;
+}
+
+// Host pages are slices of one continuous body. Search across page breaks,
+// but never join articles or send a copy of the feed to the Scene.
+function findPages(articles: readonly Article[], term: string) {
+  const matches: ReadingPosition[] = [];
+  if (!term) return matches;
+  articles.forEach(({ pages }, index) => {
+    if (!pages) return;
+    const body = searchKey(pages.join(""));
+    let hit = body.indexOf(term);
+    let end = 0;
+    for (let page = 0; page < pages.length && hit >= 0; page++) {
+      const previous = pages[page - 1] ?? "";
+      // Include the seam when a combining mark starts the next page.
+      end += searchKey(previous + pages[page]).length - searchKey(previous).length;
+      if (hit < end) {
+        matches.push({ index, page });
+        hit = body.indexOf(term, end);
+      }
+    }
+  });
+  return matches;
+}
+
+function PassageSearch(props: ReadingPosition & {
+  articles: readonly Article[];
+  select: (index: number, page: number) => void;
+}) {
+  const [query, setQuery] = createSignal("");
+  const matches = createMemo(() => findPages(props.articles, searchKey(query().trim())));
+  const current = createMemo(() =>
+    matches().findIndex(hit => hit.index === props.index && hit.page === props.page));
+  const canMove = () => matches().length > (current() < 0 ? 0 : 1);
+  function move(next: boolean) {
+    if (!canMove()) return;
+    const hits = matches();
+    const target = next
+      ? hits.find(hit => hit.index > props.index || (hit.index === props.index && hit.page > props.page)) ?? hits[0]
+      : hits.findLast(hit => hit.index < props.index || (hit.index === props.index && hit.page < props.page)) ?? hits.at(-1);
+    if (target) props.select(target.index, target.page);
+  }
+  return (
+    <column width="full" minWidth={0} gap={8} padding={10} radius={12} background={theme().group}>
+      <Input id="passage-search" autoFocus theme={theme().name} name="Search article text"
+        placeholder="Search article text" value={query()} onInput={setQuery} />
+      <Show when={query()}>
+        <row flexWrap={true} align="center" gap={8}>
+          <FilterSummary id="passage" count={matches().length} onClear={() => setQuery("")} />
+          <Show when={current() >= 0}>
+            <label id="passage-current" color={theme().muted} fontSize={13}>
+              {"This page · " + (current() + 1) + " / " + matches().length}
+            </label>
+          </Show>
+          <Show when={canMove()}>
+            <Action id="passage-prev" compact onClick={() => move(false)}>Previous match</Action>
+            <Action id="passage-next" compact onClick={() => move(true)}>Next match</Action>
+          </Show>
+        </row>
+      </Show>
+    </column>
+  );
 }
 
 start<FeedState>({ articles: [] }, (state, request) => {
   const [size, setSize] = createSignal(18);
-  const [titles, setTitles] = createSignal(false);
-  const [sources, setSources] = createSignal(false);
+  type Panel = "titles" | "text" | "source";
+  const [panel, setPanel] = createSignal<Panel>();
+  const toggle = (next: Panel) => setPanel(value => value === next ? undefined : next);
   const feed = () => state().feed;
+  const choosing = () => !!feed()?.pending || feed()?.upgrade === "confirm";
   // Keep the visible article (including the first implicit selection) on
   // reorder or refresh. Only a committed source change starts a new list.
   type Cursor = { article: Article; page: number; explicit: boolean };
@@ -61,12 +132,35 @@ start<FeedState>({ articles: [] }, (state, request) => {
       && (entry.pages?.length ?? 0) === (prior.pages?.length ?? 0)
       && (entry.pages ?? []).every((text, page) => text === prior.pages?.[page]) ? found : -1;
   });
+  let seenPayload: FeedState | undefined;
   createEffect(() => ({
-    current: cursor(), first: articles()[0], position: index(), key: source(),
-  }), ({ current, first, position, key }) => {
+    current: cursor(), first: articles()[0], position: index(), key: source(), payload: state(), entries: articles(),
+  }), ({ current, first, position, key, payload, entries }) => {
+    if (payload !== seenPayload) {
+      seenPayload = payload;
+      const openId = payload.openArticle;
+      if (openId) {
+        const match = entries.find(entry => entry.id === openId);
+        if (match) {
+          const reading = payload.progress;
+          const page = reading && reading.id === match.id
+            && Number.isSafeInteger(reading.page)
+            && reading.page >= 0
+            && reading.page < (match.pages?.length ?? 0) ? reading.page : 0;
+          if (payload.feed && (payload.feed.pending || payload.feed.upgrade === "confirm")) {
+            setPanel("source");
+          } else {
+            setPanel(undefined);
+          }
+          previousSource = key;
+          setCursor({ article: match, page, explicit: true });
+          return;
+        }
+      }
+    }
     if (previousSource !== key || (!current && first)) {
       previousSource = key;
-      setTitles(false);
+      setPanel(value => value === "source" ? value : undefined);
       setCursor(first ? { article: first, page: 0, explicit: false } : undefined);
     } else if (current && current !== "missing" && position < 0) {
       // Never move a pending Add to board to another article at the same index.
@@ -106,10 +200,14 @@ start<FeedState>({ articles: [] }, (state, request) => {
     <column id="reader" gap={12} minWidth={0} width="full" flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Feed reader</Heading>
+        <Show when={article()}>
+          <Action id="article-find" compact quiet disabled={choosing()} onClick={() => toggle("text")}>
+            {panel() === "text" ? "Close search" : "Find text"}
+          </Action>
+        </Show>
         <Show when={feed()}>
-          <Action id="reader-source-menu" compact disabled={!!feed()?.pending || feed()?.upgrade === "confirm"}
-            onClick={() => { setTitles(false); setSources(!sources()); }}>
-            {sources() ? "Close" : "Source"}
+          <Action id="reader-source-menu" compact disabled={choosing()} onClick={() => toggle("source")}>
+            {panel() === "source" ? "Close" : "Source"}
           </Action>
         </Show>
         <Show when={resume()}>
@@ -118,7 +216,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
           </Action>}
         </Show>
       </row>
-      <Show when={sources() && feed()}>
+      <Show when={panel() === "source" && feed()}>
         <column id="reader-feed" width="full" minWidth={0} gap={8} padding={10} radius={12} background={theme().group}>
           <label id="reader-feed-source" width="full" fontWeight="bold" color={theme().ink}>
             {feed()?.source === "override" ? "Session feed" : feed()?.source === "local" ? "Local feed" : "Welcome feed"}
@@ -164,6 +262,9 @@ start<FeedState>({ articles: [] }, (state, request) => {
           </column>
         </Show>
       }>
+        <Show when={panel() === "text"}>
+          <PassageSearch articles={articles()} index={index()} page={page()} select={select} />
+        </Show>
         <row id="reading-desk" minWidth={0} width="full" gap={12} flexWrap={true} align="start">
           <Show when={articles().length > 1}>
             <column minWidth={236} width={260} flexGrow={1} flexShrink={1} radius={12}
@@ -178,11 +279,11 @@ start<FeedState>({ articles: [] }, (state, request) => {
                   </panel>
                 </column>
                 <Action id="article-next" compact onClick={() => move(1)}>Next</Action>
-                <Action id="article-titles" compact quiet onClick={() => setTitles(!titles())}>
-                  {titles() ? "Close" : "Titles"}
+                <Action id="article-titles" compact quiet disabled={choosing()} onClick={() => toggle("titles")}>
+                  {panel() === "titles" ? "Close" : "Titles"}
                 </Action>
               </row>
-              <Show when={titles()}>
+              <Show when={panel() === "titles"}>
                 <WorkList id="article" items={articles()} selected={article()}
                   title={(entry: Article) => entry.title} placeholder="Search article titles"
                   onPick={(_, target) => select(target, 0)} />

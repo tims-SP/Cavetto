@@ -1,18 +1,31 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
-import { Action, theme } from "./app.tsx";
+import { Action, searchKey, theme } from "./app.tsx";
 
 interface ListProps<T> {
   id: string;
   items: readonly T[];
   selected: T | undefined;
   title: (item: T) => string;
+  keywords?: (item: T) => readonly string[];
   placeholder: string;
+  fullTitles?: boolean;
   onPick: (item: T, index: number) => void;
 }
 
 const PAGE_SIZE = 4;
+
+export function FilterSummary(props: { id: string; count: number; onClear: () => void }) {
+  return (
+    <row justify="between" align="center" flexWrap={true} gap={6}>
+      <label id={props.id + "-matches"} role="status" value={String(props.count)} color={theme().muted} fontSize={13}>
+        {props.count ? "Matches · " + props.count : "No matches"}
+      </label>
+      <Action id={props.id + "-clear"} quiet compact onClick={props.onClear}>Clear</Action>
+    </row>
+  );
+}
 
 // A filter narrows the list only. Typing or changing the result page must
 // never open, remove, pause or replace the item in the adjacent workspace.
@@ -20,10 +33,15 @@ export function WorkList<T>(props: ListProps<T>) {
   const [query, setQuery] = createSignal("");
   const [page, setPage] = createSignal<{ offset: number; selected: number }>();
   const matches = createMemo(() => {
-    const target = query().trim().toLowerCase();
+    const target = searchKey(query().trim());
     const indices: number[] = [];
     props.items.forEach((item, index) => {
-      if (!target || props.title(item).toLowerCase().includes(target)) indices.push(index);
+      if (!target || searchKey(props.title(item)).includes(target)) {
+        indices.push(index);
+        return;
+      }
+      const keywords = props.keywords?.(item) ?? [];
+      if (keywords.some((keyword) => searchKey(keyword).includes(target))) indices.push(index);
     });
     return indices;
   });
@@ -46,6 +64,7 @@ export function WorkList<T>(props: ListProps<T>) {
     const item = props.items[index];
     if (item === undefined) return "";
     const title = props.title(item);
+    if (props.fullTitles) return title;
     const letters = Array.from(title);
     return letters.length > 38 ? letters.slice(0, 37).join("") + "…" : title;
   }
@@ -60,12 +79,7 @@ export function WorkList<T>(props: ListProps<T>) {
       <Input id={props.id + "-search"} name={props.placeholder} theme={theme().name}
         placeholder={props.placeholder} value={query()} onInput={search} />
       <Show when={query()}>
-        <row justify="between" align="center" flexWrap={true} gap={6}>
-          <label id={props.id + "-matches"} color={theme().muted} fontSize={13}>
-            {matches().length ? "Matches · " + matches().length : "No matches"}
-          </label>
-          <Action id={props.id + "-clear"} quiet compact onClick={() => search("")}>Clear</Action>
-        </row>
+        <FilterSummary id={props.id} count={matches().length} onClear={() => search("")} />
       </Show>
       <For each={rows()}>
         {(index: number) => (

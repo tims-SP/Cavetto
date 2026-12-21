@@ -5,6 +5,7 @@ mod package;
 mod png_output;
 mod registry;
 mod release;
+mod watch;
 
 use base64::Engine as _;
 use cavetto_control::{
@@ -73,6 +74,15 @@ enum Cmd {
         prune: bool,
     },
     Status,
+    /// Read the SDK save result, or wait for a newer result in the same session.
+    Watch {
+        /// Opaque data.cursor from a previous watch response.
+        #[arg(long)]
+        after: Option<watch::Cursor>,
+        /// Maximum wait in milliseconds (default 30000).
+        #[arg(long, requires = "after", value_parser = clap::value_parser!(u64).range(1..=120_000))]
+        timeout_ms: Option<u64>,
+    },
     /// Inspect the connected engine and optionally fail on a mismatch.
     Engine {
         #[arg(long, value_parser = ["spidermonkey"])]
@@ -379,12 +389,10 @@ enum Cmd {
         #[arg(long)]
         limit: Option<u64>,
     },
+    /// Inspect host capabilities. Permission changes target the runtime only.
     Cap {
-        sub: String, // list | grant | revoke | invoke
-        id: Option<String>,
-        action: Option<String>,
-        #[arg(long)]
-        host: Option<String>,
+        #[command(subcommand)]
+        action: CapabilityAction,
     },
     State {
         sub: String, // list | read | edit | dispatch
@@ -471,6 +479,22 @@ enum Cmd {
     },
     McpStdio,
     Doctor,
+}
+
+#[derive(Subcommand)]
+enum CapabilityAction {
+    /// List runtime permissions and separate SDK project declarations.
+    List,
+    /// Grant a persistent runtime permission. Leaves app permissions unchanged.
+    Grant {
+        id: String,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Revoke a runtime permission. Leaves app permissions unchanged.
+    Revoke { id: String },
+    /// Invoke a host capability with the active controller lease.
+    Invoke { id: String, action: Option<String> },
 }
 
 #[derive(Subcommand)]
@@ -766,22 +790,8 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
         method: method.to_owned(),
         params,
     };
-    let url = rpc_url(endpoint);
-    let resp = client
-        .post(url)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()
-        .map_err(|e| format!("failed reaching {endpoint}: {e}"))?;
-    let status = resp.status();
-    let mut val = resp.json::<Value>().map_err(|e| format!("HTTP {status}: {e}"))?;
-    if !status.is_success() {
-        if !val.is_object() {
-            return Err(format!("HTTP {status}: {val}"));
-        }
-        val["ok"] = json!(false);
-        val["httpStatus"] = json!(status.as_u16());
-    }
+    let request = client.post(rpc_url(endpoint)).bearer_auth(&token);
+    let val = send_rpc(request, endpoint, &body)?;
     if method == "session.lease.acquire" && val.get("ok").and_then(Value::as_bool) == Some(true) {
         if let Some(ep) = val["data"]["lease_epoch"].as_u64() {
             save_cached_lease_in(
@@ -792,6 +802,27 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
                 ep,
             );
         }
+    }
+    Ok(val)
+}
+
+fn send_rpc(
+    request: reqwest::blocking::RequestBuilder,
+    endpoint: &str,
+    body: &RuntimeRequest,
+) -> Result<Value, String> {
+    let resp = request
+        .json(body)
+        .send()
+        .map_err(|e| format!("failed reaching {endpoint}: {e}"))?;
+    let status = resp.status();
+    let mut val = resp.json::<Value>().map_err(|e| format!("HTTP {status}: {e}"))?;
+    if !status.is_success() {
+        if !val.is_object() {
+            return Err(format!("HTTP {status}: {val}"));
+        }
+        val["ok"] = json!(false);
+        val["httpStatus"] = json!(status.as_u16());
     }
     Ok(val)
 }
@@ -934,7 +965,7 @@ fn acquire_params(role: &str, ttl_secs: Option<i64>) -> Value {
 fn run(cli: &Cli) -> Result<Value, String> {
     match &cli.cmd {
         Cmd::Package { command } => package::run(command).map_err(|error| format!("{error:#}")),
-        Cmd::Registry { command } => registry::run(command).map_err(|error| format!("{error:#}")),
+        Cmd::Registry { command } => registry::run(command).map_err(registry::diagnostic),
         Cmd::Release { command } => release::run(command),
         Cmd::Targets { prune } => {
             let live = discover_ready_targets(&default_ready_dir(), *prune);
@@ -943,6 +974,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
         }
         Cmd::Engine { expect } => checked_target(cli, &resolve_endpoint(cli)?, expect.as_deref()),
         Cmd::Status => rpc(cli, "session.status", json!({})),
+        Cmd::Watch { after, timeout_ms } => watch::run(cli, after.as_ref(), timeout_ms.unwrap_or(30_000)),
         Cmd::Acquire { role, ttl_secs } => rpc(cli, "session.lease.acquire", acquire_params(role, *ttl_secs)),
         Cmd::Capabilities => rpc(cli, "session.capabilities", json!({})),
         Cmd::App { sub, source_file: Some(path), revision, .. } => {
@@ -1587,27 +1619,21 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "limit": limit
             }),
         ),
-        Cmd::Cap {
-            sub,
-            id,
-            action,
-            host,
-        } => match sub.as_str() {
-            "list" => rpc(cli, "capability.list", json!({})),
-            "grant" => {
+        Cmd::Cap { action } => match action {
+            CapabilityAction::List => rpc(cli, "capability.list", json!({})),
+            CapabilityAction::Grant { id, host } => {
                 let scope = match host {
                     Some(h) => json!({"kind": "host_locked", "hosts": [h]}),
                     None => json!({"kind": "persistent"}),
                 };
                 rpc(cli, "capability.grant", json!({ "capabilityId": id, "scope": scope }))
             }
-            "revoke" => rpc(cli, "capability.revoke", json!({ "capabilityId": id })),
-            "invoke" => rpc(
+            CapabilityAction::Revoke { id } => rpc(cli, "capability.revoke", json!({ "capabilityId": id })),
+            CapabilityAction::Invoke { id, action } => rpc(
                 cli,
                 "capability.invoke",
                 json!({ "capabilityId": id, "action": action.as_deref().unwrap_or("invoke"), "args": {} }),
             ),
-            other => Err(format!("unknown cap subcommand '{other}'")),
         },
         Cmd::State { sub, target, arg1, arg2, expected_revision, file } => match sub.as_str() {
             "list" => rpc(cli, "state.list", json!({})),
@@ -1906,6 +1932,18 @@ mod tests {
         );
         for ttl in ["0", "4", "-1", "3601", "1.5", "abc"] {
             assert!(Cli::try_parse_from(["cli", "acquire", "--ttl-secs", ttl]).is_err());
+        }
+    }
+
+    #[test]
+    fn capability_changes_reject_unused_targets() {
+        for args in [
+            vec!["grant", "storage.app", "board"],
+            vec!["revoke", "storage.app", "board"],
+            vec!["revoke", "storage.app", "--host", "example.org"],
+            vec!["grant"],
+        ] {
+            assert!(Cli::try_parse_from(["cli", "cap"].into_iter().chain(args)).is_err());
         }
     }
 

@@ -1,0 +1,1154 @@
+{
+  "viewport": {
+    "coordinateSpace": "window-logical",
+    "height": 1376.5,
+    "scaleFactor": 1.0,
+    "width": 1252.0,
+    "x": 14.0,
+    "y": 171.5
+  },
+  "scrolls": [
+    {
+      "id": "showcase-data-card",
+      "point": [
+        15.0,
+        859.75
+      ],
+      "dy": -826,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 948.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 599.25
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 1070.0,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 478.0
+      }
+    },
+    {
+      "id": "showcase-data-card",
+      "point": [
+        15.0,
+        859.75
+      ],
+      "dy": 827,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 1070.0,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 478.0
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 948.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 599.25
+      }
+    },
+    {
+      "id": "showcase-data-card",
+      "point": [
+        15.0,
+        859.75
+      ],
+      "dy": -973,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 948.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 599.25
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 1070.0,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 478.0
+      }
+    },
+    {
+      "id": "showcase-data-card",
+      "point": [
+        15.0,
+        859.75
+      ],
+      "dy": 974,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 1070.0,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 478.0
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 948.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 599.25
+      }
+    }
+  ],
+  "actions": [
+    {
+      "requestedTarget": "showcase-slider-inc",
+      "route": "host_input",
+      "resolvedPoint": [
+        227.0,
+        961.0
+      ],
+      "routedPublicId": "showcase-slider-inc",
+      "listenerInvoked": true,
+      "sceneRevision": 2,
+      "frameId": "web-frame-11",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 2,
+        "frame_id": "web-frame-11"
+      }
+    },
+    {
+      "requestedTarget": "showcase-input",
+      "route": "host_input",
+      "resolvedPoint": [
+        85.0625,
+        754.75
+      ],
+      "routedPublicId": "showcase-input",
+      "listenerInvoked": true,
+      "sceneRevision": 3,
+      "frameId": "web-frame-14",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 3,
+        "frame_id": "web-frame-14"
+      }
+    },
+    {
+      "requestedTarget": "showcase-checkbox",
+      "route": "host_input",
+      "resolvedPoint": [
+        87.515625,
+        916.875
+      ],
+      "routedPublicId": "showcase-checkbox",
+      "listenerInvoked": true,
+      "sceneRevision": 4,
+      "frameId": "web-frame-17",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 4,
+        "frame_id": "web-frame-17"
+      }
+    },
+    {
+      "requestedTarget": "showcase-switch",
+      "route": "host_input",
+      "resolvedPoint": [
+        217.359375,
+        916.875
+      ],
+      "routedPublicId": "showcase-switch",
+      "listenerInvoked": true,
+      "sceneRevision": 5,
+      "frameId": "web-frame-19",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 5,
+        "frame_id": "web-frame-19"
+      }
+    },
+    {
+      "requestedTarget": "tab-collections-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        75.5703125,
+        116.875
+      ],
+      "routedPublicId": "tab-collections-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 6,
+      "frameId": "web-frame-23",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 6,
+        "frame_id": "web-frame-23"
+      }
+    },
+    {
+      "requestedTarget": "showcase-calendar-day-8",
+      "route": "host_input",
+      "resolvedPoint": [
+        127.0,
+        1116.75
+      ],
+      "routedPublicId": "showcase-calendar-day-8",
+      "listenerInvoked": true,
+      "sceneRevision": 7,
+      "frameId": "web-frame-28",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 7,
+        "frame_id": "web-frame-28"
+      }
+    },
+    {
+      "requestedTarget": "showcase-datepicker",
+      "route": "host_input",
+      "resolvedPoint": [
+        352.7734375,
+        1140.75
+      ],
+      "routedPublicId": "showcase-datepicker",
+      "listenerInvoked": true,
+      "sceneRevision": 8,
+      "frameId": "web-frame-31",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 8,
+        "frame_id": "web-frame-31"
+      }
+    },
+    {
+      "requestedTarget": "showcase-datepicker-calendar-next",
+      "route": "host_input",
+      "resolvedPoint": [
+        754.0,
+        696.75
+      ],
+      "routedPublicId": "showcase-datepicker-calendar-next",
+      "listenerInvoked": true,
+      "sceneRevision": 9,
+      "frameId": "web-frame-33",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 9,
+        "frame_id": "web-frame-33"
+      }
+    },
+    {
+      "requestedTarget": "showcase-datepicker-calendar-day-9",
+      "route": "host_input",
+      "resolvedPoint": [
+        747.0,
+        787.875
+      ],
+      "routedPublicId": "showcase-datepicker-calendar-day-9",
+      "listenerInvoked": true,
+      "sceneRevision": 10,
+      "frameId": "web-frame-35",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 10,
+        "frame_id": "web-frame-35"
+      }
+    },
+    {
+      "requestedTarget": "tab-overlays-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        139.703125,
+        116.875
+      ],
+      "routedPublicId": "tab-overlays-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 11,
+      "frameId": "web-frame-45",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 11,
+        "frame_id": "web-frame-45"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-dialog-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        59.375,
+        267.125
+      ],
+      "routedPublicId": "showcase-open-dialog-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 12,
+      "frameId": "web-frame-48",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 12,
+        "frame_id": "web-frame-48"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-dialog-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        59.375,
+        267.125
+      ],
+      "routedPublicId": "showcase-open-dialog-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 14,
+      "frameId": "web-frame-54",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 14,
+        "frame_id": "web-frame-54"
+      }
+    },
+    {
+      "requestedTarget": "showcase-close-dialog-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        640.0,
+        849.5
+      ],
+      "routedPublicId": "showcase-close-dialog-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 15,
+      "frameId": "web-frame-56",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 15,
+        "frame_id": "web-frame-56"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-dialog-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        59.375,
+        267.125
+      ],
+      "routedPublicId": "showcase-open-dialog-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 16,
+      "frameId": "web-frame-59",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 16,
+        "frame_id": "web-frame-59"
+      }
+    },
+    {
+      "requestedTarget": null,
+      "route": "host_input",
+      "resolvedPoint": [
+        5.0,
+        5.0
+      ],
+      "routedPublicId": "showcase-dialog",
+      "listenerInvoked": true,
+      "sceneRevision": 17,
+      "frameId": "web-frame-61",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 17,
+        "frame_id": "web-frame-61"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-alert-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        140.6484375,
+        267.125
+      ],
+      "routedPublicId": "showcase-open-alert-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 18,
+      "frameId": "web-frame-64",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 18,
+        "frame_id": "web-frame-64"
+      }
+    },
+    {
+      "requestedTarget": "showcase-alert-confirm-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        539.8359375,
+        849.5
+      ],
+      "routedPublicId": "showcase-alert-confirm-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 19,
+      "frameId": "web-frame-66",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 19,
+        "frame_id": "web-frame-66"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-popover-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        228.078125,
+        267.125
+      ],
+      "routedPublicId": "showcase-open-popover-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 20,
+      "frameId": "web-frame-68",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 20,
+        "frame_id": "web-frame-68"
+      }
+    },
+    {
+      "requestedTarget": "showcase-close-popover-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        294.34375,
+        337.625
+      ],
+      "routedPublicId": "showcase-close-popover-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 21,
+      "frameId": "web-frame-70",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 21,
+        "frame_id": "web-frame-70"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-tooltip-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        302.4453125,
+        267.125
+      ],
+      "routedPublicId": "showcase-open-tooltip-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 22,
+      "frameId": "web-frame-72",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 22,
+        "frame_id": "web-frame-72"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-tooltip-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        302.4453125,
+        267.125
+      ],
+      "routedPublicId": "showcase-open-tooltip-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 23,
+      "frameId": "web-frame-74",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 23,
+        "frame_id": "web-frame-74"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-hovercard-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        384.3671875,
+        267.125
+      ],
+      "routedPublicId": "showcase-open-hovercard-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 24,
+      "frameId": "web-frame-76",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 24,
+        "frame_id": "web-frame-76"
+      }
+    },
+    {
+      "requestedTarget": "showcase-close-hovercard-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        427.1328125,
+        335.625
+      ],
+      "routedPublicId": "showcase-close-hovercard-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 25,
+      "frameId": "web-frame-78",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 25,
+        "frame_id": "web-frame-78"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-dropdown-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        89.171875,
+        315.375
+      ],
+      "routedPublicId": "showcase-open-dropdown-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 26,
+      "frameId": "web-frame-81",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 26,
+        "frame_id": "web-frame-81"
+      }
+    },
+    {
+      "requestedTarget": "showcase-dropdown-measure",
+      "route": "host_input",
+      "resolvedPoint": [
+        93.7734375,
+        401.875
+      ],
+      "routedPublicId": "showcase-dropdown-measure",
+      "listenerInvoked": true,
+      "sceneRevision": 27,
+      "frameId": "web-frame-85",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 27,
+        "frame_id": "web-frame-85"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-contextmenu-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        207.6875,
+        315.375
+      ],
+      "routedPublicId": "showcase-open-contextmenu-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 28,
+      "frameId": "web-frame-89",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 28,
+        "frame_id": "web-frame-89"
+      }
+    },
+    {
+      "requestedTarget": "showcase-context-expand",
+      "route": "host_input",
+      "resolvedPoint": [
+        243.4375,
+        361.625
+      ],
+      "routedPublicId": "showcase-context-expand",
+      "listenerInvoked": true,
+      "sceneRevision": 29,
+      "frameId": "web-frame-93",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 29,
+        "frame_id": "web-frame-93"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-drawer-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        362.7109375,
+        315.375
+      ],
+      "routedPublicId": "showcase-open-drawer-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 30,
+      "frameId": "web-frame-96",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 30,
+        "frame_id": "web-frame-96"
+      }
+    },
+    {
+      "requestedTarget": "showcase-close-drawer-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        160.0,
+        91.625
+      ],
+      "routedPublicId": "showcase-close-drawer-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 31,
+      "frameId": "web-frame-98",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 31,
+        "frame_id": "web-frame-98"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-toast-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        429.796875,
+        315.375
+      ],
+      "routedPublicId": "showcase-open-toast-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 32,
+      "frameId": "web-frame-100",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 32,
+        "frame_id": "web-frame-100"
+      }
+    },
+    {
+      "requestedTarget": "showcase-close-toast-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        1233.8359375,
+        1562.75
+      ],
+      "routedPublicId": "showcase-close-toast-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 33,
+      "frameId": "web-frame-102",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 33,
+        "frame_id": "web-frame-102"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-sheet-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        294.7578125,
+        315.375
+      ],
+      "routedPublicId": "showcase-open-sheet-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 46,
+      "frameId": "web-frame-140",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 46,
+        "frame_id": "web-frame-140"
+      }
+    },
+    {
+      "requestedTarget": "showcase-close-sheet-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        160.0,
+        1573.875
+      ],
+      "routedPublicId": "showcase-close-sheet-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 47,
+      "frameId": "web-frame-144",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 47,
+        "frame_id": "web-frame-144"
+      }
+    },
+    {
+      "requestedTarget": "tab-desktop-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        41.515625,
+        148.625
+      ],
+      "routedPublicId": "tab-desktop-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 48,
+      "frameId": "web-frame-146",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 48,
+        "frame_id": "web-frame-146"
+      }
+    },
+    {
+      "requestedTarget": "tool-inspect-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        60.3671875,
+        260.0
+      ],
+      "routedPublicId": "tool-inspect-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 49,
+      "frameId": "web-frame-148",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 49,
+        "frame_id": "web-frame-148"
+      }
+    },
+    {
+      "requestedTarget": "showcase-splitpane-grow-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        581.6640625,
+        375.0
+      ],
+      "routedPublicId": "showcase-splitpane-grow-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 50,
+      "frameId": "web-frame-150",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 50,
+        "frame_id": "web-frame-150"
+      }
+    },
+    {
+      "requestedTarget": "showcase-treeview-item-host_state",
+      "route": "host_input",
+      "resolvedPoint": [
+        86.1171875,
+        348.5
+      ],
+      "routedPublicId": "showcase-treeview-item-host_state",
+      "listenerInvoked": true,
+      "sceneRevision": 51,
+      "frameId": "web-frame-152",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 51,
+        "frame_id": "web-frame-152"
+      }
+    },
+    {
+      "requestedTarget": "showcase-bottomtabbar-feed",
+      "route": "host_input",
+      "resolvedPoint": [
+        640.0078125,
+        658.75
+      ],
+      "routedPublicId": "showcase-bottomtabbar-feed",
+      "listenerInvoked": true,
+      "sceneRevision": 52,
+      "frameId": "web-frame-154",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 52,
+        "frame_id": "web-frame-154"
+      }
+    },
+    {
+      "requestedTarget": "showcase-topbar-back",
+      "route": "host_input",
+      "resolvedPoint": [
+        46.3515625,
+        559.5
+      ],
+      "routedPublicId": "showcase-topbar-back",
+      "listenerInvoked": true,
+      "sceneRevision": 53,
+      "frameId": "web-frame-156",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 53,
+        "frame_id": "web-frame-156"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-actionsheet-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        95.765625,
+        608.625
+      ],
+      "routedPublicId": "showcase-open-actionsheet-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 54,
+      "frameId": "web-frame-159",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 54,
+        "frame_id": "web-frame-159"
+      }
+    },
+    {
+      "requestedTarget": "showcase-actionsheet-profile",
+      "route": "host_input",
+      "resolvedPoint": [
+        640.0,
+        1530.25
+      ],
+      "routedPublicId": "showcase-actionsheet-profile",
+      "listenerInvoked": true,
+      "sceneRevision": 55,
+      "frameId": "web-frame-161",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 55,
+        "frame_id": "web-frame-161"
+      }
+    },
+    {
+      "requestedTarget": "showcase-open-bottomsheet-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        237.59375,
+        608.625
+      ],
+      "routedPublicId": "showcase-open-bottomsheet-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 56,
+      "frameId": "web-frame-164",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 56,
+        "frame_id": "web-frame-164"
+      }
+    },
+    {
+      "requestedTarget": "showcase-bottomsheet-close",
+      "route": "host_input",
+      "resolvedPoint": [
+        1249.21875,
+        1433.375
+      ],
+      "routedPublicId": "showcase-bottomsheet-close",
+      "listenerInvoked": true,
+      "sceneRevision": 57,
+      "frameId": "web-frame-168",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 57,
+        "frame_id": "web-frame-168"
+      }
+    },
+    {
+      "requestedTarget": "tab-motion-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        98.9765625,
+        148.625
+      ],
+      "routedPublicId": "tab-motion-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 58,
+      "frameId": "web-frame-171",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 58,
+        "frame_id": "web-frame-171"
+      }
+    },
+    {
+      "requestedTarget": "showcase-animated-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        112.4921875,
+        227.125
+      ],
+      "routedPublicId": "showcase-animated-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 59,
+      "frameId": "web-frame-176",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 59,
+        "frame_id": "web-frame-176"
+      }
+    },
+    {
+      "requestedTarget": "m0-spring-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        267.7109375,
+        227.125
+      ],
+      "routedPublicId": "m0-spring-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 60,
+      "frameId": "web-frame-192",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 60,
+        "frame_id": "web-frame-192"
+      }
+    },
+    {
+      "requestedTarget": "showcase-shared-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        648.15625,
+        227.125
+      ],
+      "routedPublicId": "showcase-shared-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 61,
+      "frameId": "web-frame-207",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 61,
+        "frame_id": "web-frame-207"
+      }
+    },
+    {
+      "requestedTarget": "showcase-tween-start-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        63.21875,
+        322.125
+      ],
+      "routedPublicId": "showcase-tween-start-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 62,
+      "frameId": "web-frame-212",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 62,
+        "frame_id": "web-frame-212"
+      }
+    },
+    {
+      "requestedTarget": "showcase-tween-pause-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        130.40625,
+        322.125
+      ],
+      "routedPublicId": "showcase-tween-pause-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 63,
+      "frameId": "web-frame-215",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 63,
+        "frame_id": "web-frame-215"
+      }
+    },
+    {
+      "requestedTarget": "showcase-tween-resume-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        187.2265625,
+        322.125
+      ],
+      "routedPublicId": "showcase-tween-resume-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 64,
+      "frameId": "web-frame-218",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 64,
+        "frame_id": "web-frame-218"
+      }
+    },
+    {
+      "requestedTarget": "showcase-tween-finish-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        243.3984375,
+        322.125
+      ],
+      "routedPublicId": "showcase-tween-finish-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 65,
+      "frameId": "web-frame-221",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 65,
+        "frame_id": "web-frame-221"
+      }
+    },
+    {
+      "requestedTarget": "showcase-tween-cancel-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        296.7578125,
+        322.125
+      ],
+      "routedPublicId": "showcase-tween-cancel-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 66,
+      "frameId": "web-frame-223",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 66,
+        "frame_id": "web-frame-223"
+      }
+    },
+    {
+      "requestedTarget": "showcase-tween-start-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        63.21875,
+        322.125
+      ],
+      "routedPublicId": "showcase-tween-start-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 67,
+      "frameId": "web-frame-226",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 67,
+        "frame_id": "web-frame-226"
+      }
+    },
+    {
+      "requestedTarget": "showcase-tween-cancel-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        296.7578125,
+        322.125
+      ],
+      "routedPublicId": "showcase-tween-cancel-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 68,
+      "frameId": "web-frame-229",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 68,
+        "frame_id": "web-frame-229"
+      }
+    },
+    {
+      "requestedTarget": "showcase-transition-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        397.8515625,
+        227.125
+      ],
+      "routedPublicId": "showcase-transition-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 69,
+      "frameId": "web-frame-240",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 69,
+        "frame_id": "web-frame-240"
+      }
+    },
+    {
+      "requestedTarget": "showcase-presence-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        521.4765625,
+        227.125
+      ],
+      "routedPublicId": "showcase-presence-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 70,
+      "frameId": "web-frame-242",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 70,
+        "frame_id": "web-frame-242"
+      }
+    },
+    {
+      "requestedTarget": "showcase-transition-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        399.4375,
+        227.125
+      ],
+      "routedPublicId": "showcase-transition-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 71,
+      "frameId": "web-frame-245",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 71,
+        "frame_id": "web-frame-245"
+      }
+    },
+    {
+      "requestedTarget": "showcase-presence-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        523.65625,
+        227.125
+      ],
+      "routedPublicId": "showcase-presence-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 72,
+      "frameId": "web-frame-249",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 72,
+        "frame_id": "web-frame-249"
+      }
+    }
+  ]
+}

@@ -25,6 +25,7 @@ export interface Mounted {
   version: number;
   bundled?: boolean;
   generation?: string;
+  codeRevision?: string;
   running: boolean;
   visible?: boolean;
 }
@@ -56,6 +57,7 @@ interface Projection {
   catalogIncomplete?: boolean;
   controlAvailable: boolean;
   installed: readonly Installed[];
+  blockedConnection?: Connection["capability"] | null;
   access?: { available: boolean; unreadable: boolean; links: readonly Connection[] };
   apps: readonly Mounted[];
   tasks: readonly Task[] | null;
@@ -95,6 +97,17 @@ const platforms = new Map([
 export function runtimeLabel(session?: ShellState["workspace"]) {
   const platform = session?.platform || "";
   return [platforms.get(platform) || platform, session?.engine].filter(Boolean).join(" · ");
+}
+
+export function runtimeIdentity(app: Mounted) {
+  if (app.generation) return "Generation " + app.generation;
+  if (app.codeRevision) return "Code revision " + app.codeRevision;
+  return undefined;
+}
+
+export function canOpenApplication(state: ShellState, id: string) {
+  return !state.unavailable?.includes(id) && !state.disabled?.includes(id) && !state.failed?.includes(id)
+    && state.workspace?.apps.some(app => app.name === id && app.running) === true;
 }
 
 export function runningSummary(apps: readonly Mounted[]) {

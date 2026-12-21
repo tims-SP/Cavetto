@@ -2,6 +2,8 @@
 
 将 Solid 2、Cavetto UI Kit 和应用编译器装入一个 npm 包。从外部目录开发应用只需要 Node.js 22.12 以上、npm 和可信来源的 SDK 压缩包。首次安装依赖需要 npm 镜像或已有缓存。启动原生窗口、Web Preview 和连接调试器还需要对应平台的 Cavetto 开发工具。
 
+完成快速开始后，如需签名与安装独立应用，请参阅[签名与安装独立应用](#签名与安装独立应用)，该示例仅用于本机自托管测试，实际启动窗口还需另行安装 Linux 桌面程序。
+
 ## 从空目录开始
 
 把 SDK 压缩包放在当前目录，在 Linux 终端运行以下命令。请把示例 ID 换成自己的反域名标识。初始化只创建新目录，已有同名目录会得到错误。
@@ -44,12 +46,27 @@ npm run dev -- --web
 cli="$CAVETTO_DEV_HOME/bin/cavetto-dev"
 ready=.cavetto/native-runtime-ready.json
 "$cli" --ready-file "$ready" app status
+"$cli" --ready-file "$ready" cap list
 "$cli" --ready-file "$ready" debug targets
 "$cli" --ready-file "$ready" observe
 "$cli" --ready-file "$ready" source --id note-input
 ~~~
 
 保存 src 目录中的代码、cavetto.json 或 tsconfig.json 会触发调试构建并请求宿主重载。编译失败时，修复终端提示的错误并再次保存。更改应用 ID 需要先退出宿主，再重新启动。可加 --no-watch 关闭监听。Ctrl+C 结束当前开发会话。原生开发状态按项目真实路径和应用 ID 隔离，默认保存在 ~/.local/state/cavetto-dev/native/projects 下，设置 XDG_STATE_HOME 可以更改状态根目录。Web 与原生使用独立的数据空间。
+
+Agent 可以在保存前执行 `"$cli" --ready-file "$ready" watch`，记下 `data.cursor`。保存后执行 `"$cli" --ready-file "$ready" watch --after "$cursor"`。构建失败或重载失败时，命令会以非零状态退出，仍需从标准输出读取 JSON，保留新的 `data.cursor` 供修复后使用。重载成功时核对 `data.active_code_revision`，再用 `query` 检查目标控件。Linux 和 Web Preview 各自保存游标，重启后重新获取。连续编辑可能合并成一次构建。
+
+使用 MCP 的 Agent 可以通过 `app.status` 读取 `telemetry.project_watch`。在同一会话内比较保存前后的 `sequence`，序号增大时检查 `outcome` 和 `active_code_revision`。初始为 `idle`，构建失败为 `build_failed`，重载未获确认为 `reload_failed`，重载成功为 `reloaded`。若字段缺失、为 null 或 `connected` 为 false，监听结果不可用。
+
+查看 `cap list` 时先核对 `permission_target`。`runtime` 表示宿主运行时的权限。即使 `cap revoke storage.app` 成功，工程仍可能保存笔记。`cap grant` 也无法替工程添加缺失的声明。验证工程权限时，使用隔离的测试项目修改声明，确认重载成功并实际读写数据。
+
+应用返回 `DENIED` 时，用 `cap list` 或只读 MCP `capability.list` 检查 `project.app_id`、`project.code_revision` 和 `project.declared`。例如，宿主对 `storage.app` 报告 `granted`，但运行中的工程未声明它，应用仍无法保存。请在 cavetto.json 的 permissions 中补上声明，等重载成功后再查。空数组表示未声明任何能力，project 为 null 或缺失时无法据此判断。声明本身不授予权限，选择文件仍需用户实际操作。
+
+排查 Web Preview 的 `file.picker` 时，先确认工程已声明，再用 `app status` 或只读 MCP `app.status` 检查 `telemetry.browser_connected` 和 `telemetry.project_file_picker`。后者记录最近激活的浏览器工程握手。核对 `app_id`、`code_revision` 和 `protocol: 1`。值为 null 或字段缺失时，无法确认浏览器选择器已接入，请核对页面连接并使用配套的预览工具和 Worker。`cap list` 的 `file_dialog` 描述原生对话框。浏览器走单独的文件选择入口。
+
+`activation: "user_gesture"` 表示每次都要用户在当前页面直接操作。Agent 的 `act` 能测试拒绝路径。验收成功路径时，在页面按钮的同步回调中发起请求，核对接收应用并选择文件，再检查应用显示的结果。握手信息不会随对话框开关改变，也不能证明用户已授权。
+
+Web Preview 顶栏显示 **Build failed** 时，画面仍来自上一次成功构建。显示 **Reload failed** 时，构建已完成，自动重载未获确认。点击顶栏提示查看下一步，再检查启动预览的终端。如果另一个控制者持有租约，请等租约到期再保存。下一次保存并成功重载后，提示自动消失。
 
 ## 应用契约
 
@@ -482,6 +499,186 @@ mount(FeedCheck);
 - SDK 压缩包是开发依赖。应用分发包需另行通过发布工具签名并由安装端验证。切勿对外分享调试包、整个项目目录或 .cavetto 下的运行信息。
 
 写入构建产物失败时，编译器会尝试恢复上一次构建的文件。若系统仍拒绝恢复，终端将提示恢复目录。先关闭占用文件的程序，检查磁盘空间和权限，保留目录内以 `before-` 开头的旧文件，重新构建并校验清单。切勿发布残缺的目录。
+
+## 签名与安装独立应用
+
+这里的 `package` 和 `registry` 命令适用于从 SDK 工程单独发布的应用。它们与 Foundation 整组应用的签名方式、授权边界和安装目录彼此独立。
+
+以下步骤是一套 Linux 本机一次性测试。测试固定使用同一项目的版本 1，需要配套版本的 CLI、另行安装的 `cavetto` 桌面命令、Python 3 与 GNU/Linux 常用工具。按 SDK 快速开始执行 `init` 创建应用，可使用自己的应用 ID，以下沿用笔记示例和版本 1。在应用项目目录完成 `npm install`，再把 `CAVETTO_DEV_HOME` 设置为解压后的开发工具目录。所有命令都在同一终端执行，任一步失败即停止。测试使用一次性密钥，发布者、分发服务与使用者的文件分别放在私有临时目录。签名前先正常结束正在使用的开发宿主，以免并发写入。全部验证完成后，再正常结束本机服务。
+
+~~~sh
+umask 077
+cli="$CAVETTO_DEV_HOME/bin/cavetto-dev"
+lab="$(mktemp -d)"
+mkdir "$lab/publisher" "$lab/operator" "$lab/reader"
+secret="$lab/publisher/notes.pk8"
+pub="$lab/publisher/notes.pub"
+id="$(node -p 'require("./cavetto.json").id')"
+npm run typecheck
+npm run build
+"$cli" package keygen --secret "$secret" --public "$pub"
+"$cli" package pack --dist dist --secret "$secret" --out "$lab/publisher/v1.cavetto"
+"$cli" package verify --package "$lab/publisher/v1.cavetto" --public "$pub"
+~~~
+
+`package pack` 只读取 release 构建的 `app.js` 和 `app.js.manifest.json`。签名覆盖应用身份、声明、原始清单和 JS。校验、打包和安装都不会执行应用。私钥只用于发布者本地签名，请保留同一密钥以便更新，勿提交、上传或放在应用工程内。生成密钥和写包都会拒绝覆盖已有文件。
+
+使用者和服务管理员都应独立取得 32 字节 Ed25519 公钥，并通过可信渠道核对指纹。以下本机实验通过独立文件传递公钥，`sha256sum` 的两项结果都应与 `keygen` 输出的 `publisher` 相同。不一致时停止，不要安装。
+
+~~~sh
+install -m 600 "$pub" "$lab/operator/trusted.pub"
+install -m 600 "$pub" "$lab/reader/trusted.pub"
+trusted="$lab/reader/trusted.pub"
+sha256sum "$lab/operator/trusted.pub" "$trusted"
+"$cli" package install --package "$lab/publisher/v1.cavetto" --public "$trusted" --data-dir "$lab/local"
+"$cli" package status --id "$id" --data-dir "$lab/local"
+~~~
+
+离线安装到此即可。首次安装或更换版本后，`needs_confirmation` 为 `true`，表示已选版，仍需宿主启动并确认首帧。后续示例使用另一个用户目录演练分发。省略 `--data-dir` 时，Linux 使用绝对路径 `$XDG_DATA_HOME/cavetto`，未设置或使用相对路径时回到 `$HOME/.local/share/cavetto`。开发项目的调试数据独立保存。
+
+## 本机受控分发服务
+
+`registry` 只面向本机测试。服务仅接受数字回环地址上的 HTTP/1.1，不提供公网 TLS，请勿通过端口转发或隧道对外暴露。发布令牌只允许上传，读取令牌只允许列举和下载。两者必须不同，Unix 下令牌文件应只授予所有者读写权限。每个允许的应用都要提供一个 `--trust 应用ID=公钥路径`。一个服务可重复指定多个不同 ID。
+
+~~~sh
+writer="$lab/publisher/upload.token"
+reader="$lab/reader/read.token"
+"$cli" registry token --out "$writer"
+"$cli" registry token --out "$reader"
+"$cli" registry serve --listen 127.0.0.1:0 --root "$lab/operator/releases" \
+  --trust "$id=$lab/operator/trusted.pub" --publish-token-file "$writer" \
+  --read-token-file "$reader" --ready-file "$lab/ready.json" &
+server_pid=$!
+~~~
+
+等终端显示 `registry listening` 再继续。随机端口记录在 `ready.json` 中，该文件不含令牌。服务默认前台运行，示例中的 `&` 允许继续使用同一终端。
+
+~~~sh
+url="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])' < "$lab/ready.json")"
+profile="$lab/reader/profile"
+"$cli" registry publish --url "$url" --token-file "$writer" \
+  --package "$lab/publisher/v1.cavetto" --public "$pub"
+"$cli" registry list --url "$url" --token-file "$reader"
+"$cli" registry download --url "$url" --token-file "$reader" \
+  --id "$id" --version 1 --public "$trusted" --out "$lab/reader/v1.cavetto"
+"$cli" registry install --url "$url" --token-file "$reader" \
+  --id "$id" --version 1 --public "$trusted" --data-dir "$profile"
+"$cli" package list --data-dir "$profile"
+kill -TERM "$server_pid"
+wait "$server_pid"
+~~~
+
+`registry list` 中的 `verified: false` 表示客户端仅收到了目录信息。下载与安装各自独立获取并验证指定应用和版本，安装无需先执行下载命令。客户端禁用代理与重定向。下载不会覆盖旧文件，网络或校验失败时不会打开用户的安装状态。安装成功后可停止服务，后续启动使用本机固定的公钥重新验签。
+
+响应中断时，命令以状态码 1 退出，标准输出为空。自动化工具可读取标准错误中 `cavetto-dev error: ` 后的代码。以下情形都需要显式重试。
+
+| 诊断代码 | 操作 |
+|---|---|
+| `REGISTRY_CATALOG_INTERRUPTED` | 重新执行 `registry list`，确认完整目录中的应用和版本。 |
+| `REGISTRY_DOWNLOAD_INTERRUPTED` | `download` 或 `install` 未取得完整包。保留独立公钥，用原应用 ID 和版本重试。此次操作没有写入目标文件或打开安装目录。 |
+| `REGISTRY_PUBLISH_UNCONFIRMED` | 服务可能已经保存该版本。用同一份已签名文件重新发布，核对返回的 `digest`。已有版本只接受内容相同的重试。 |
+
+连接失败、服务明确拒绝、格式错误和验签失败另有诊断。先核对服务地址、访问权限或签名，避免盲目重试。
+
+在装有 Cavetto 桌面程序的 Linux 上运行 `cavetto --app "$id" --data-dir "$profile"`。输入笔记，点击 Save，待提示已保存后正常关窗。用同一命令重新打开，已安装的第 1 版应显示上次内容。请在更新前完成这次保存、关窗、重开和数据核对，显示正常后再继续后面的更新步骤。关窗后运行 `"$cli" package status --id "$id" --data-dir "$profile"`，首帧确认成功时 `needs_confirmation` 为 `false`。使用默认目录时，安装和启动两边都省略 `--data-dir`。
+
+### 在 Linux 窗口里发现应用和更新
+
+本节是可选的 Linux 桌面窗口入口，与上文的命令行流程分开。为同一台电脑上的受控测试提供临时只读入口。先按上面的步骤发布第 1 版并正常停止服务，保留原来的服务目录、公钥与操作令牌。服务管理员在有权限的终端执行以下命令。
+
+~~~sh
+access="$lab/reader/desktop.access"
+"$cli" registry serve --listen 127.0.0.1:0 --root "$lab/operator/releases" \
+  --trust "$id=$lab/operator/trusted.pub" --publish-token-file "$writer" \
+  --read-token-file "$reader" --ready-file "$lab/ready.json" \
+  --desktop-access "$access"
+~~~
+
+`--desktop-access` 可选。请指定服务数据目录之外、尚不存在的路径。文件包含本次进程的回环地址和独立的临时只读凭据。持有者在本次服务结束前可以列举和下载所有已发布版本，不能上传。请只交给获准使用该服务的同机账户，使用受控方式保存为接收者拥有的普通私有文件，Unix 权限为 `0600`，不得链接。不要把访问文件放进 SDK 项目、公开目录、日志、截图或版本控制。公开的 `ready.json` 只用于就绪通知。
+
+普通用户从桌面程序进入 **Apps → Manage packages → Browse registry**。选择访问文件后先和管理员核对窗口显示的数字回环地址，按 **Connect** 才读取目录。选择版本，另行取得并选择发布者公钥。**Download and verify** 在本机核查签名、应用 ID、版本、摘要、名称、发布者和能力声明。下载成功后仍需独立核对完整公钥指纹，再确认安装或更新。已安装应用的更新和回退遵循相同的发布者、版本与权限限制。更新前请关闭该应用。
+
+完成验证后按 Ctrl+C 停止服务，避免前台进程继续运行，进程退出后访问凭据失效。正常退出只清理本次发布且目录、文件身份和内容都保持不变的就绪文件与访问文件。即使内容相同，其他进程换入的文件也会保留。服务重启后需重新取得访问文件。若遇中断或地址变更，返回应用列表，重新选择文件、核对地址和版本。桌面不会保存该凭据，也不会自动连接或更新。
+
+### 恢复损坏的已安装包
+
+如果已经正常启动过的应用提示安装包损坏或丢失，请关闭这个应用，取回当前选中版本的原始签名包，并独立核对发布者公钥。以下命令适用于仍选中上文第 1 版的读者配置。
+
+~~~sh
+"$cli" package repair --package "$lab/reader/v1.cavetto" --public "$trusted" --data-dir "$profile"
+"$cli" package status --id "$id" --data-dir "$profile"
+~~~
+
+修复只恢复与已选摘要完全相同的文件，保留用户数据、停用状态、回退选择和最高版本记录。修复不接受其他版本、重新构建的不同内容或不同的发布者。安装记录缺失、损坏或有重定向时请保留原目录，从可信备份恢复。不要手动改写安装记录。
+
+## 更新与卸载
+
+请使用配套版本的桌面程序和 CLI。同一用户目录下的不同独立应用可同时运行。更改某个应用前，先关闭该应用的窗口。选版和首次启动确认期间，若提示安装目录占用，等当前操作完成再重试。
+
+下列升级沿用上文第 1 版的发布者密钥、服务目录和读者配置。先正常关窗，再手动把应用项目 `cavetto.json` 的 `version` 改为 2，随后重新构建，用原私钥出包，并用原公钥校验新包。
+
+~~~sh
+npm run build
+"$cli" package pack --dist dist --secret "$secret" --out "$lab/publisher/v2.cavetto"
+"$cli" package verify --package "$lab/publisher/v2.cavetto" --public "$pub"
+~~~
+
+确认第 1 版的服务已经停止，再用原服务目录、独立公钥、令牌和就绪文件路径重启服务。
+
+~~~sh
+"$cli" registry serve --listen 127.0.0.1:0 --root "$lab/operator/releases" \
+  --trust "$id=$lab/operator/trusted.pub" --publish-token-file "$writer" \
+  --read-token-file "$reader" --ready-file "$lab/ready.json" &
+server_pid=$!
+~~~
+
+等待终端显示 `registry listening` 后再继续。重启后端口可能变化，请读取新地址后发布并安装。
+
+~~~sh
+url="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])' < "$lab/ready.json")"
+"$cli" registry publish --url "$url" --token-file "$writer" \
+  --package "$lab/publisher/v2.cavetto" --public "$pub"
+"$cli" registry install --url "$url" --token-file "$reader" \
+  --id "$id" --version 2 --public "$trusted" --data-dir "$profile"
+kill -TERM "$server_pid"
+wait "$server_pid"
+~~~
+
+使用方保留同一 `--data-dir "$profile"`。安装后用 `cavetto --app "$id" --data-dir "$profile"` 打开，内容应仍是第 1 版保存的笔记。正常关窗后查询状态如下，首帧确认成功时 `needs_confirmation` 为 `false`。
+
+~~~sh
+"$cli" package status --id "$id" --data-dir "$profile"
+~~~
+
+下列独立操作都要附加 `--id "$id" --data-dir "$profile"`。
+
+| 命令 | 行为 |
+| --- | --- |
+| `package status` | 查询当前版本、历史最高版本、可回退版本和确认状态 |
+| `package disable` / `package enable` | 禁止或允许后续启动，保留数据 |
+| `package rollback` | 恢复上一个兼容版本，保留最近已确认的数据 |
+| `package uninstall --level retain` | 卸载并保留可供同发布者重装的数据，省略级别时采用此行为 |
+| `package uninstall --level delete-app-data` | 卸载并永久删除该应用的私有数据，保留 Cavetto Home |
+| `package purge` | 永久清除先前卸载时保留的数据，无需重装或找回公钥文件，仅适用于已卸载且保留数据的应用 |
+
+卸载后仍保留发布者和历史最高版本记录，防止更换签名者接管数据或降级安装。相同版本必须使用原始签名包。
+
+先关闭应用窗口，再对已选中的第 2 版执行保留卸载并查询状态。卸载后 `package status` 应显示 `installed` 为 `false`，`sandbox_retained` 为 `true`，以实际输出为准。
+
+~~~sh
+"$cli" package uninstall --level retain --id "$id" --data-dir "$profile"
+"$cli" package status --id "$id" --data-dir "$profile"
+"$cli" package install --package "$lab/publisher/v2.cavetto" --public "$trusted" --data-dir "$profile"
+cavetto --app "$id" --data-dir "$profile"
+~~~
+
+重装使用同一份已签名包，随后打开应用查看首帧。窗口内应显示更新前保存的笔记内容，据此确认私有数据仍被保留。再次关窗后重复保留卸载，数据继续保留。
+
+~~~sh
+"$cli" package uninstall --level retain --id "$id" --data-dir "$profile"
+~~~
+
+不需要保留数据时，才可选地改用 `package uninstall --level delete-app-data`，该操作永久删除私有数据，无法撤销。
 
 ## 从 Cavetto 仓库生成 SDK
 

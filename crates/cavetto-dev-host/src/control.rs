@@ -107,6 +107,9 @@ impl ControlOptions {
         ready["scope_debug"] = scope_debug_supported().into();
         ready["ui_backend"] = host.ui_backend.identity().backend_id.into();
         host.js_tx.send(crate::JsCmd::ControlAttached(true))?;
+        if let Some(watch) = &host.lifetime.watch {
+            ready["watch_feedback"] = watch.connected().into();
+        }
         let line = format!("CAVETTO_DEV_HOST_READY:{ready}");
         println!("{line}");
         if let Err(error) = std::io::Write::flush(&mut std::io::stdout()) {

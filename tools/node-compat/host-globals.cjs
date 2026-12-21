@@ -1,19 +1,12 @@
-// Shared JS host adapters. Keep one Buffer constructor across both bootstraps,
-// the builtin registry, streams and applications.
-// The trailing slash resolves the pinned package even in a Node-based tool.
-const { Buffer } = require('buffer/');
+// Shared JS host-facing web API adapters, used by both native and WASI.
+const {Buffer}=require('buffer');
 const from = Buffer.from;
 const byteLength = Buffer.byteLength;
-const toString = Buffer.prototype.toString;
-const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
-const typedArrayName = Object.getOwnPropertyDescriptor(typedArray, Symbol.toStringTag).get;
-const typedArrayLength = Object.getOwnPropertyDescriptor(typedArray, 'length').get;
-
 // Count or write complete Unicode scalar values. codePointAt joins a valid
 // surrogate pair. Any surrogate still returned is malformed and becomes U+FFFD.
 // Never allocate a per-byte JS array, including when only measuring the input.
 function transcode(text, destination) {
-  const capacity = destination ? typedArrayLength.call(destination) : Infinity;
+  const capacity = destination ? destination.length : Infinity;
   let read = 0;
   let written = 0;
   while (read < text.length && written < capacity) {
@@ -59,67 +52,6 @@ function encode(text, buffer) {
   return bytes;
 }
 
-// Read UTF-8 ranges in bounded UTF-16 chunks. Never split a
-// surrogate pair between chunks. A malformed continuation starts the next
-// sequence, so truncated input consumes just its valid prefix.
-function decode(bytes, start, end) {
-  if (end <= start) return '';
-  const chunk = new Uint16Array(Math.min(4096, end - start + 1));
-  let used = 0;
-  let text = '';
-  for (let i = start; i < end;) {
-    let cp = bytes[i++];
-    if (cp >= 0x80) {
-      if (cp < 0xc2 || cp > 0xf4) cp = 0xfffd;
-      else {
-        const count = cp < 0xe0 ? 1 : cp < 0xf0 ? 2 : 3;
-        let lo = cp === 0xe0 ? 0xa0 : cp === 0xf0 ? 0x90 : 0x80;
-        let hi = cp === 0xed ? 0x9f : cp === 0xf4 ? 0x8f : 0xbf;
-        cp &= 0x3f >> count;
-        for (let j = 0; j < count; j++) {
-          const b = i < end ? bytes[i] : -1;
-          if (b < lo || b > hi) {
-            cp = 0xfffd;
-            break;
-          }
-          i++;
-          cp = cp << 6 | (b & 63);
-          lo = 0x80;
-          hi = 0xbf;
-        }
-      }
-    }
-    if (cp > 0xffff) {
-      cp -= 0x10000;
-      chunk[used++] = 0xd800 | cp >> 10;
-      cp = 0xdc00 | (cp & 1023);
-    }
-    chunk[used++] = cp;
-    if (used >= chunk.length - 1) {
-      text += String.fromCharCode.apply(null, chunk.subarray(0, used));
-      used = 0;
-    }
-  }
-  if (used) text += String.fromCharCode.apply(null, chunk.subarray(0, used));
-  return text;
-}
-
-class TextEncoder {
-  get encoding() { return 'utf-8'; }
-  get [Symbol.toStringTag]() { return 'TextEncoder'; }
-
-  encode(text = '') {
-    return encode(`${text}`, false);
-  }
-
-  encodeInto(text, destination) {
-    if (typeof text !== 'string' || typedArrayName.call(destination) !== 'Uint8Array') {
-      throw Object.assign(new TypeError('Expected a string and Uint8Array'), { code: 'ERR_INVALID_ARG_TYPE' });
-    }
-    return transcode(text, destination);
-  }
-}
-
 exports.installEncoding = () => {
   Buffer.from = function (value, encodingOrOffset, length) {
     if (typeof value === 'string' && utf8(encodingOrOffset)) return encode(value, true);
@@ -129,23 +61,23 @@ exports.installEncoding = () => {
     if (typeof value === 'string' && utf8(encoding)) return utf8Length(value);
     return byteLength.apply(this, arguments);
   };
-  Buffer.prototype.toString = function (encoding = undefined, start = 0, end = undefined) {
-    if (utf8(encoding) && Number.isSafeInteger(start) && (end === undefined || Number.isSafeInteger(end))
-        && typedArrayName.call(this) === 'Uint8Array') {
-      const size = typedArrayLength.call(this);
-      return decode(this, Math.max(0, start), end === undefined ? size : Math.min(size, end));
-    }
-    return toString.apply(this, arguments);
-  };
-  if (Buffer.prototype.toLocaleString === toString) Buffer.prototype.toLocaleString = Buffer.prototype.toString;
-  globalThis.Buffer = Buffer;
-  globalThis.TextEncoder = TextEncoder;
-  globalThis.TextDecoder = class {
-    decode(b = new Uint8Array()) {
-      return Buffer.from(b.buffer || b, b.byteOffset || 0, b.byteLength).toString('utf8');
-    }
-  };
-  globalThis.btoa = s => Buffer.from(String(s), 'latin1').toString('base64');
-  globalThis.atob = s => Buffer.from(String(s), 'base64').toString('latin1');
+ globalThis.Buffer=Buffer;
+ const {TextEncoder, TextDecoder}=require("./text-encoding.ts");
+ Object.assign(globalThis,{TextEncoder, TextDecoder});
+ require("./buffer-codecs.ts").installBufferCodecs();
+ globalThis.DOMException??=require("./dom-exception.ts").DomError;
+ globalThis.btoa=function btoa(input) {
+   if(!arguments.length) throw new TypeError("btoa requires an argument");
+   const text=`${input}`;
+   if(/[^\x00-\xff]/.test(text))throw new DOMException("Invalid character","InvalidCharacterError");
+   return Buffer.from(text,"latin1").toString("base64");
+ };
+ globalThis.atob=function atob(input) {
+   if(!arguments.length) throw new TypeError("atob requires an argument");
+   let text=`${input}`.replace(/[\t\n\f\r ]/g,"");
+   if(text.length%4===0) text=text.replace(/={1,2}$/,"");
+   if(text.length%4===1 || /[^A-Za-z0-9+/]/.test(text))throw new DOMException("Invalid character","InvalidCharacterError");
+   return Buffer.from(text,"base64").toString("latin1");
+ };
 };
 exports.installCrypto=crypto=>{globalThis.crypto=crypto.webcrypto;globalThis.CryptoKey=crypto.CryptoKey;};

@@ -51,17 +51,40 @@ impl Worker {
         budget: Duration,
         cache: Option<Arc<StencilCache>>,
         cache_stats: Option<Arc<Mutex<StencilCacheStats>>>,
-    ) -> Result<(Self, Scene), String> {
+    ) -> Result<(Self, Completed), String> {
         let (worker, reply) = Self::launch(
             engine,
             bundle.artifact_id,
             bundle.source,
             Some(host),
+            #[cfg(feature = "node-compat")]
+            None,
             budget,
             cache,
             cache_stats,
         )?;
-        Ok((worker, reply.scene))
+        Ok((worker, reply))
+    }
+
+    #[cfg(feature = "node-compat")]
+    pub(crate) fn node_child(
+        init: super::worker_data::Init,
+        engine: JSEngineHandle,
+        source: String,
+        budget: Duration,
+    ) -> Result<Self, String> {
+        let (worker, startup) = Self::launch(
+            engine,
+            "node-worker.js".into(),
+            source,
+            None,
+            Some(init),
+            budget,
+            None,
+            None,
+        )?;
+        startup.value?;
+        Ok(worker)
     }
 
     pub(crate) fn isolated(
@@ -76,6 +99,8 @@ impl Worker {
             engine,
             "isolated.js".into(),
             source,
+            None,
+            #[cfg(feature = "node-compat")]
             None,
             budget,
             None,
@@ -114,6 +139,7 @@ impl Worker {
         name: String,
         source: String,
         host: Option<Host>,
+        #[cfg(feature = "node-compat")] init: Option<super::worker_data::Init>,
         budget: Duration,
         cache: Option<Arc<StencilCache>>,
         cache_stats: Option<Arc<Mutex<StencilCacheStats>>>,
@@ -141,7 +167,19 @@ impl Worker {
             .name("cavetto-js".into())
             .stack_size(4 << 20)
             .spawn(move || {
+                #[cfg(feature = "node-compat")]
+                let child = match init.map(super::worker_data::Child::new).transpose() {
+                    Ok(child) => child,
+                    Err(err) => {
+                        drop(replies.send((Instant::now(), Err(err))));
+                        return;
+                    }
+                };
                 let state = State {
+                    #[cfg(feature = "node-compat")]
+                    child,
+                    #[cfg(feature = "node-compat")]
+                    exit_code: Cell::new(None),
                     #[cfg(feature = "node-compat")]
                     async_context: host.as_ref().and_then(|h| h.node.as_ref()).map(|n| {
                         let n = n.borrow();
@@ -193,6 +231,15 @@ impl Worker {
                         Ok(commands.recv().ok())
                     },
                 ) {
+                    #[cfg(feature = "node-compat")]
+                    if let Some(code) = state.exit_code.get() {
+                        let _ = replies.send((Instant::now(), Ok(Completed {
+                            scene: state.scene.take(),
+                            value: Ok(String::new()),
+                            exit_code: Some(code),
+                        })));
+                        return;
+                    }
                     let _ = replies.send((Instant::now(), Err(e)));
                 }
             })
@@ -264,23 +311,34 @@ impl Worker {
     }
 
     pub(crate) fn receive(&self, start: Instant) -> Reply {
+        self.receive_with_wait(start, || Duration::ZERO)
+    }
+
+    pub(crate) fn receive_with_wait(
+        &self,
+        start: Instant,
+        native_wait: impl Fn() -> Duration,
+    ) -> Reply {
+        // Only the worker's bounded synchronous child wait is credited.
+        // It can start after recv_timeout was armed. Recheck on both paths,
+        // while the debugger clock continues to charge running JS.
+        let limit = || self.budget.saturating_add(native_wait());
         loop {
-            // A pause suspends the current budget, never replaces it.
             #[cfg(feature = "devtools")]
-            let remaining = self.debug.wait_budget(start, self.budget);
+            let remaining = self.debug.wait_budget(start, limit());
             #[cfg(not(feature = "devtools"))]
-            let remaining = self.budget.saturating_sub(start.elapsed());
+            let remaining = limit().saturating_sub(start.elapsed());
             match self.replies.recv_timeout(remaining) {
-                Ok((finished, result)) if self.execution_time(start, finished) < self.budget => {
-                    return result
+                Ok((finished, result)) if self.execution_time(start, finished) < limit() => {
+                    return result;
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err("SpiderMonkey worker exited".into())
+                    return Err("SpiderMonkey worker exited".into());
                 }
                 Err(RecvTimeoutError::Timeout)
-                    if self.execution_time(start, Instant::now()) < self.budget =>
+                    if self.execution_time(start, Instant::now()) < limit() =>
                 {
-                    continue
+                    continue;
                 }
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {
                     self.interrupt.request();

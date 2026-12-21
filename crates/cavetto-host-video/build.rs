@@ -63,6 +63,13 @@ fn main() {
     if os == "ios" {
         builder.flag("-x").flag("objective-c");
     }
+    if os == "linux" {
+        // miniaudio uses __FILE__ in its diagnostics, including release builds.
+        builder.flag(format!(
+            "-fmacro-prefix-map={}=cavetto/media",
+            audio.display()
+        ));
+    }
     builder.compile("cavetto_media");
     println!(
         "cargo:rustc-link-search=native={}",

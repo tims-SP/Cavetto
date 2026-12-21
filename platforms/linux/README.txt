@@ -121,6 +121,10 @@ Installing signed apps
   --check verifies the embedded resources without creating your profile.
   --check --app APP_ID instead verifies that user's installed application.
 
+  If an update fails on first launch, check the selected version in Apps.
+  When the previous version appears, choose Open to use it again. Otherwise
+  choose Manage packages to inspect the installation.
+
 Find an app in a registry running on this computer
   Ask the operator for a private desktop access file and confirm the
   address with them. Keep the file private. Anyone holding it can read
@@ -128,9 +132,13 @@ Find an app in a registry running on this computer
 
   1. Open Apps, Manage packages, Browse registry. Choose the access file.
      Check the displayed address with the operator before clicking Connect.
-  2. Choose a version from the unverified list. Obtain the publisher's
-     public key through a separate trusted channel. Choose that key,
-     then Download and verify. Never select a private signing key.
+  2. Choose a version from the unverified list. If you have installed apps,
+     Show updates filters the list to newer versions with the same app ID
+     and publisher fingerprint as a verified installation. It hides revoked
+     versions and blocked downgrades. Choose All releases to clear the
+     filter. Refresh catalog reloads the full list.
+     Obtain the publisher's public key through a separate trusted channel.
+     Choose that key, then Download and verify. Never use a private key.
   3. Check the app ID, version, permissions and full publisher fingerprint.
      If they match what you expect, choose Trust and install or Trust and
      update. Use Cancel to leave the current installation unchanged.

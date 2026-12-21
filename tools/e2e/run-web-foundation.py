@@ -12,7 +12,7 @@ from web_canvas import Canvas, canvas_parser, run_canvas
 from project_sdk import until
 
 
-# State changes are only for recovery testing. The saved board and book index
+# Home fixtures are added after recovery checks. The saved board and book index
 # come from real actions. They are never synthesized by the test.
 LIBRARY = """
 async ({action, value}) => {
@@ -26,6 +26,10 @@ async ({action, value}) => {
             const digest = await crypto.subtle.digest("SHA-256", bytes);
             return {files:await library.list(), candidates,
                     sha256:Array.from(new Uint8Array(digest), n=>n.toString(16).padStart(2,"0")).join("")};
+        }
+        if (action === "seed-files") {
+            for (const name of value) await library.writeHome(name, new Uint8Array([1]).buffer);
+            return library.list();
         }
         if (action === "indexes") return {
             board:await library.read("board.json", null), books:await library.read("books.json", null)
@@ -178,11 +182,15 @@ def drive(options, browser, *, host, cli, boots, **_):
             if name == "apps":
                 node("apps-manager-unavailable")
                 assert not canvas.read("apps-manage")
+                reader = click("builtin-info-reader", "builtin-identity-reader", "Code revision rev-")["name"]
+                click("builtin-info-reader", "nav-reader")
             elif name == "control":
                 node("control-runtime", boots[-1]["engine"])
                 node("control-availability", "is available")
                 previous = node("control-revision")[0]["name"]
                 assert click("control-refresh", "control-revision")["name"] != previous
+                assert node("control-identity-reader")[0]["name"] == reader
+                assert not canvas.read("control-open-shell") and not canvas.read("control-open-home")
             canvas.snapshot("workspace-" + name)
         settings_routes()
         node("appearance-summary", "Dark theme")
@@ -193,7 +201,16 @@ def drive(options, browser, *, host, cli, boots, **_):
         first = click("nav-reader", "article-title")["name"]
         second = click("article-next", "article-title")["name"]
         assert first and second and first != second, "Use a feed with two distinct titles"
+        assert click("nav-control", "control-identity-reader")["name"] == reader
+        click("control-open-reader", "article-title", second)
         click("collect", "board-title", second)
+        click("nav-reader", "article-title", second)
+        click("article-prev", "article-title", first)
+        click("nav-board", "board-title", second)
+        click("board-read", "article-title", second)
+        # Deliberately checkpoint via explicit reader navigation, not openArticle.
+        click("article-prev", "article-title", first)
+        click("article-next", "article-title", second)
         click("nav-files", "files-import")
         assert not canvas.read("files-open-home")
         click("files-import", "files-import-status", "Imported", files=file)
@@ -208,6 +225,8 @@ def drive(options, browser, *, host, cli, boots, **_):
         canvas.report["import"] = observed
         canvas.snapshot("files")
         click("nav-books", "book-candidate", "笔记.txt")
+        node("book-origin", "From Home")
+        assert not canvas.read("book-latest"), "Cancelled selection retained a stale hint"
         click("book-import", "book-passage", "Cavetto")
         click("book-page-next", "book-passage", "真实文件导入")
         click("book-bookmark", "book-bookmark", "Remove bookmark")
@@ -284,6 +303,78 @@ def drive(options, browser, *, host, cli, boots, **_):
         canvas.snapshot("repaired")
         canvas.report["recovery"] = {"preservedMalformed": True, "restored": ["board", "books"]}
         assert not canvas.page.evaluate("async () => (await (await fetch('/bridge/state')).json()).hostErrors")
+
+        # Only approved managed article, image, and excerpt exports are asserted, never the whole inventory.
+        # Direct imports are expected to reach Files; nested and unknown paths are left out of the check.
+        pair = ["Imports/笔记-Café.txt", "Imports/笔记-Cafe\u0301.txt"]
+        exports = [
+            "Documents/article-0123456789abcdef.txt",
+            "Archive/article-aaaaaaaaaaaaaaaa.txt",
+            "Documents/books/excerpt-0123456789ab.md",
+            "Documents/images/image-0123456789abcdef.png",
+        ]
+
+        other = [
+            "private.txt",
+            "Documents/notes.txt",
+            "Archive/article-invalid.txt",
+            "Imports/nested/photo.png",
+            "Imports/unknown.js",
+            "Imports/ padded.txt",
+            "Documents/books/excerpt-0123456789aB.md",
+            "Documents/images/image-0123456789abcde.png",
+            "Documents/misc/image-0123456789abcdef.png",
+        ]
+
+        click("nav-files", "files-import")
+        for path in pair:
+            click("files-import", "file-list", path, files={**file, "name": path.removeprefix("Imports/")})
+        click("nav-reader", "article-title")
+        inventory = library("seed-files", exports + other)
+        expected = sorted(observed["files"] + pair + exports)
+        assert sorted(inventory) == sorted(expected + other)
+        listing = click("nav-files", "file-list", pair[0])
+        assert sorted(listing["name"].splitlines()) == expected
+        action = cli("act", "file-search", "--action", "input", "--value", "笔记-CAFÉ")["outcome"]
+        assert action["route"] == "host_input" and action["routedPublicId"] == "file-search"
+        assert action["listenerInvoked"] and action["sceneCommitted"]
+        count, revision = node("file-matches", "Matches · 2", action["sceneRevision"])
+        assert count.get("bounds") and count.get("value") == "2", count
+        assert sorted(node("file-list", pair[1], revision)[0]["name"].splitlines()) == sorted(pair)
+        canvas.snapshot("file-search")
+        restored = click("file-clear", "file-list", exports[0])
+        assert sorted(restored["name"].splitlines()) == expected
+        assert not canvas.read("file-clear") and not canvas.read("file-matches")
+        canvas.report["fileSearch"] = {"input": action, "resultRevision": revision, "restored": expected}
+
+        if options.storage == "IndexedDB":
+            # Populate the disposable origin in one transaction. All names fit
+            # the per-file limit and the count fits, but the UTF-8 list does not.
+            click("nav-reader", "article-title")
+            canvas.report["largeListBytes"] = canvas.page.evaluate("""async count => {
+                const db = await new Promise((resolve, reject) => {
+                    const request = indexedDB.open("cavetto-foundation");
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+                try {
+                    const names = Array.from({length: count}, (_, i) =>
+                        "Imports/" + String(i).padStart(4, "0") + "好".repeat(82) + ".srt");
+                    const tx = db.transaction("files", "readwrite");
+                    const store = tx.objectStore("files");
+                    for (const name of names) store.add(new Uint8Array([1]).buffer, name);
+                    await new Promise((resolve, reject) => {
+                        tx.oncomplete = resolve;
+                        tx.onabort = () => reject(tx.error);
+                    });
+                    return new TextEncoder().encode(JSON.stringify(names)).length;
+                } finally { db.close(); }
+            }""", 4096 - len(expected))
+            assert canvas.report["largeListBytes"] > 1 << 20
+            click("nav-files", "file-list", "too large")
+            assert not canvas.read("file-search")
+            canvas.snapshot("file-limit")
+            click("nav-reader", "article-title")
     canvas.finish("WEB_FOUNDATION_PASS")
 
 

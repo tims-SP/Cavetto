@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import subprocess
@@ -73,6 +74,10 @@ def verify(args, env, root, browser=None, *, driver=None):
         ready = root / "cavetto-core-dev" / "web" / "ready.json"
     storage = root / "apps" / "foundation"
     host_options = ["--data-dir", root]
+    # The manifest requests Node support. It cannot authorize itself.
+    selected = getattr(args, "node_compat", None)
+    if selected:
+        host_options.append("--node-compat=" + selected[0])
     library = "cavetto-foundation"
     install = None
     if args.signed:
@@ -585,6 +590,13 @@ def verify(args, env, root, browser=None, *, driver=None):
         click("save-cancel")
         assert no_files()
         assert node("shell-status")["name"] == "Save cancelled"
+        if browser:
+            # Cancelling the destination picker created no Files task.
+            click("nav-activity")
+            node("activity-empty")
+            click("nav-home")
+            click("nav-reader")
+            click("nav-board")
         click("save-as")
         if args.task:
             from foundation_task import cancel_and_retry
@@ -594,6 +606,7 @@ def verify(args, env, root, browser=None, *, driver=None):
             click("save-documents")
         saved = until(receipt)
         assert saved["status"] == "saved", saved
+        assert node("shell-status")["name"] == "Saved. Open Files for the receipt."
         file = storage / saved["file"]
         assert file.parent == storage / "Documents"
         contents = read_file(file)
@@ -764,6 +777,8 @@ def verify(args, env, root, browser=None, *, driver=None):
               "restarted": True, "reload": True, "cancelled": True, "conflict_preserved": True}
     report.update(captures=snapshots, cli_act_round_trip_ms=input_times, physical_present_ms=None,
                   reader_pixels=ink)
+    if selected:
+        report["node_selection"] = selected[0].split(",")
     if not device and not browser:
         report["cache_cleanup"] = cache_cleanup
     if access:
@@ -800,6 +815,8 @@ if __name__ == "__main__":
     parser.add_argument("--references", action="store_true",
                         help="Use controlled test feeds to check changed articles and recovery across three starts")
     parser.add_argument("--signed", action="store_true", help="Use a signed install, verify activation, failure, rollback and reinstall")
+    parser.add_argument("--node-compat", action="append", metavar="APPS",
+                        help="Explicit comma-separated Node targets for debug desktop or Web Preview")
     parser.add_argument("--profile", choices=["release", "debug", "dev"], default="release")
     parser.add_argument("--out", type=Path, default=Path("target/reports/foundation"))
     parser.add_argument("--task", action="store_true", help="Hold a real library lock, watch, cancel and retry a confirmed save")
@@ -821,6 +838,13 @@ if __name__ == "__main__":
     if sys.platform == "win32":
         args.host = shutil.which(args.host) or args.host
         args.cli = shutil.which(args.cli) or args.cli
+    if args.node_compat:
+        names = args.node_compat[0].split(",")
+        if len(args.node_compat) != 1 or len(set(names)) != len(names) or any(
+                not re.fullmatch(r"[a-zA-Z0-9_-]+", name) for name in names):
+            parser.error("--node-compat requires one explicit list of distinct application names")
+        if args.signed or args.android_serial or args.ios_udid or args.profile != "debug":
+            parser.error("--node-compat requires debug desktop or Web Preview without --signed")
     if args.references and (args.task or args.signed or args.motion or args.motion_only
                             or args.android_serial or args.ios_udid):
         parser.error("--references is a separate desktop or browser test")

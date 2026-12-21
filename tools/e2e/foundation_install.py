@@ -58,7 +58,11 @@ class Installation:
         manifest = json.loads(path.read_text())
         manifest["artifact_digest"] = hashlib.sha256(js.read_bytes()).hexdigest()
         path.write_text(json.dumps(manifest))
+        # Each run uses a fresh publisher key. Compare the actual source and
+        # manifest inputs to the CLI independently of the resulting signature.
+        inputs = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(dist.iterdir())}
         self.command("pack", "--secret", self.secret, "--dist", dist, "--version", str(version), "--out", output)
+        self.events[-1]["input_sha256"] = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
         return output
 
     def stage(self, path):

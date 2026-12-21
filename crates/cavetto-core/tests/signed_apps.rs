@@ -78,19 +78,7 @@ impl Publisher {
 }
 
 fn endpoint(app: &InstalledApp) -> (SourceGeneration, Execution) {
-    SourceGeneration::prepare(
-        &app.info.id,
-        &app.installation,
-        app.info.version,
-        None,
-        app.sandbox_dir.join("storage"),
-        &app.info
-            .capabilities
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-    )
-    .unwrap()
+    SourceGeneration::prepare_installed(app).unwrap()
 }
 
 #[test]
@@ -623,6 +611,96 @@ fn aborted_trials_and_explicit_rollback_preserve_the_last_confirmed_compatible_r
 }
 
 #[test]
+fn signed_authority_corruption_keeps_denial() {
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    let sandbox = core.app_sandbox_dir(ID).unwrap();
+    let grants = sandbox.join("grants.json");
+    let app = core.begin_app(ID, &p.public).unwrap();
+    core.confirm_app(&app).unwrap();
+    let (mut owner, _api) = endpoint(&app);
+    owner
+        .gateway()
+        .revoke(owner.subject().generation(), "storage.app")
+        .unwrap();
+    owner.retire();
+    let marker = fs::read(&grants).unwrap();
+    let record = sandbox.join("grant-owner");
+    fs::remove_file(&record).unwrap();
+    assert!(SourceGeneration::prepare_installed(&app).is_err());
+    assert_eq!(fs::read(&grants).unwrap(), marker);
+    fs::write(&record, "gen-forged").unwrap();
+    assert!(SourceGeneration::prepare_installed(&app).is_err());
+    assert_eq!(fs::read(&grants).unwrap(), marker);
+}
+
+#[test]
+fn signed_storage_denial_survives_restart_until_restored() {
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let open = || Core::open_apps(root.path()).unwrap();
+    let mut core = open();
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    {
+        let app = core.begin_app(ID, &p.public).unwrap();
+        core.confirm_app(&app).unwrap();
+        let (mut owner, api) = endpoint(&app);
+        api.invoke("storage.app", "set", &json!({"key":"draft","value":"待续"}))
+            .unwrap();
+        owner
+            .gateway()
+            .revoke(owner.subject().generation(), "storage.app")
+            .unwrap();
+        assert!(api
+            .invoke("storage.app", "get", &json!({"key":"draft"}))
+            .is_err());
+        assert!(api
+            .invoke("storage.app", "set", &json!({"key":"draft","value":"改"}))
+            .is_err());
+        owner.retire();
+    }
+    drop(core);
+
+    let mut core = open();
+    {
+        let app = core.begin_app(ID, &p.public).unwrap();
+        core.confirm_app(&app).unwrap();
+        let (mut owner, api) = endpoint(&app);
+        assert!(api
+            .invoke("storage.app", "get", &json!({"key":"draft"}))
+            .is_err());
+        assert!(api
+            .invoke("storage.app", "set", &json!({"key":"draft","value":"改"}))
+            .is_err());
+        owner
+            .gateway()
+            .grant(
+                owner.subject().generation(),
+                "storage.app",
+                cavetto_capability_gateway::GrantScope::Persistent,
+            )
+            .unwrap();
+        owner.retire();
+    }
+    drop(core);
+
+    let mut core = open();
+    {
+        let app = core.begin_app(ID, &p.public).unwrap();
+        core.confirm_app(&app).unwrap();
+        let (_owner, api) = endpoint(&app);
+        assert_eq!(
+            api.invoke("storage.app", "get", &json!({"key":"draft"}))
+                .unwrap()["value"],
+            "待续"
+        );
+    }
+    drop(core);
+}
+
+#[test]
 fn gateway_state_survives_restart_update_and_retain_but_delete_removes_it() {
     let p = Publisher::new();
     let root = tempdir().unwrap();
@@ -686,6 +764,54 @@ fn gateway_state_survives_restart_update_and_retain_but_delete_removes_it() {
         Value::Null
     );
     assert_eq!(core.read_home_file("Documents/keep.txt").unwrap(), b"user");
+}
+
+#[test]
+fn reinstall_resets_storage_denial_but_keeps_business_data() {
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    let app = core.begin_app(ID, &p.public).unwrap();
+    core.confirm_app(&app).unwrap();
+    let (owner, api) = endpoint(&app);
+    api.invoke("storage.app", "set", &json!({"key":"draft","value":"待续"}))
+        .unwrap();
+    owner
+        .gateway()
+        .revoke(owner.subject().generation(), "storage.app")
+        .unwrap();
+    assert!(api
+        .invoke("storage.app", "get", &json!({"key":"draft"}))
+        .is_err());
+    drop(owner);
+    drop(app);
+    drop(core);
+
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let v2 = p.package(ID, 2);
+    core.import_app(&v2, &p.public).unwrap();
+    {
+        let app = core.begin_app(ID, &p.public).unwrap();
+        core.confirm_app(&app).unwrap();
+        let (_owner, api) = endpoint(&app);
+        assert!(api
+            .invoke("storage.app", "get", &json!({"key":"draft"}))
+            .is_err());
+    }
+    core.uninstall_tiered(ID, UninstallLevel::RetainAppData)
+        .unwrap();
+    core.import_app(&v2, &p.public).unwrap();
+    {
+        let app = core.begin_app(ID, &p.public).unwrap();
+        core.confirm_app(&app).unwrap();
+        let (_owner, api) = endpoint(&app);
+        assert_eq!(
+            api.invoke("storage.app", "get", &json!({"key":"draft"}))
+                .unwrap()["value"],
+            "待续"
+        );
+    }
 }
 
 #[test]

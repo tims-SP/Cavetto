@@ -87,6 +87,41 @@ impl SourceGeneration {
         let (subject, lifetime) = Subject::bind(app.into(), installation.into(), instance, version);
         let gateway = Arc::new(AppGateway::session(storage, subject.generation())?);
         let declarations: Arc<[String]> = declarations.iter().map(|s| s.to_string()).collect();
+        Self::bind_source(subject, lifetime, gateway, declarations)
+    }
+
+    /// Prepares a generation for an installed application.
+    ///
+    /// Binds the subject to the installation identity and opens the gateway over the
+    /// declared manifest capabilities and the application storage directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the gateway cannot open the declared capabilities or storage.
+    pub fn prepare_installed(app: &crate::app::InstalledApp) -> Result<(Self, Execution), String> {
+        let (subject, lifetime) = Subject::bind(
+            app.info.id.clone(),
+            app.installation.clone(),
+            crate::fresh_id(),
+            app.info.version,
+        );
+        let gateway = Arc::new(AppGateway::open_declared_with_storage(
+            &app.authority_root,
+            app.sandbox_dir.join("storage"),
+            &app.installation,
+            subject.generation(),
+            &app.info.capabilities,
+        )?);
+        let declarations: Arc<[String]> = app.info.capabilities.clone().into();
+        Self::bind_source(subject, lifetime, gateway, declarations)
+    }
+
+    fn bind_source(
+        subject: Subject,
+        lifetime: Arc<()>,
+        gateway: Arc<AppGateway>,
+        declarations: Arc<[String]>,
+    ) -> Result<(Self, Execution), String> {
         let endpoint = Execution {
             subject: subject.clone(),
             gateway: gateway.clone(),
@@ -105,6 +140,12 @@ impl SourceGeneration {
 
     pub fn subject(&self) -> &Subject {
         &self.subject
+    }
+
+    /// Manifest declarations of this generation, independent of runtime grants.
+    #[must_use]
+    pub fn declarations(&self) -> &[String] {
+        &self.declarations
     }
 
     /// The same immutable manifest declarations that constrain this VM.

@@ -19,6 +19,7 @@ bundled-desktop = ["spidermonkey", "dep:cavetto-registry-client"]
 # A process can own a local debugger without exposing a network endpoint.
 devtools = ["spidermonkey", "cavetto-spidermonkey/devtools"]
 control-server = ["devtools", "dep:cavetto-dev-mcp"]
+node-compat = ["spidermonkey", "cavetto-spidermonkey/node-compat", "cavetto-foundation/node-compat"]
 spidermonkey = ["dep:cavetto-install", "dep:cavetto-spidermonkey", "dep:cavetto-foundation", "dep:cavetto-host-feeds"]
 
 [[bin]]

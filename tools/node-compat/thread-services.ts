@@ -1,0 +1,72 @@
+// Spec: docs/specs/node-compat.md
+import {activeBroadcasts,BroadcastChannel,connectBroadcast,enqueueBroadcast,type BroadcastRequest} from "./broadcast.ts";
+import {activeLocks,connectLocks,lockResult,locks,type LockRequest,type LockReply} from "./web-locks.ts";
+import {Event,EventTarget,MessageEvent,CloseEvent} from "./message-events.ts";
+import {encodeMessage} from "./thread-message.ts";
+
+type Status="FAILED"|"ERRORED"|"TIMEOUT"|"SAME_THREAD"|"OK";
+type Delivery={kind:"send";id:number;to:number;text:string};
+type Receipt={kind:"receipt";id:number;to:number;status:Status};
+export type Request=LockRequest|BroadcastRequest|Delivery|Receipt|{kind:"cancel";id:number};
+export type Reply=LockReply|{kind:"data";id:number;value:unknown}|{kind:"message";id:number;from:number;text:string}|{kind:"result";id:number;status:Status};
+let threadId=0;
+let send:(req:Request)=>void;
+let next=1;
+const waiting=new Map<number,(status:Status)=>void>();
+export function connect(id:number,route:typeof send) {
+  threadId=id;
+  send=route;
+  connectLocks(route);
+  connectBroadcast(route);
+  Object.assign(globalThis,{BroadcastChannel,MessageEvent,CloseEvent,Event,EventTarget});
+  Object.defineProperty(globalThis,"navigator",{value:{locks},configurable:true});
+}
+export function busy() { return activeLocks() || activeBroadcasts() || waiting.size>0; }
+export function deliver(frame:Reply) {
+  switch(frame.kind) {
+    case "data": return enqueueBroadcast(frame.id,frame.value);
+    case "result": return waiting.get(frame.id)?.(frame.status);
+    case "message": {
+      let status:Status="FAILED";
+      try {
+        const value=frame.text===""?undefined:JSON.parse(frame.text);
+        if (Reflect.apply(process.emit,process,["workerMessage",value,frame.from])) status="OK";
+      } catch { status="ERRORED"; }
+      send({kind:"receipt",id:frame.id,to:frame.from,status});
+      return;
+    }
+    default: lockResult(frame);
+  }
+}
+function error(status:Status) {
+  const message=status==="SAME_THREAD" ? "Cannot sent a message to the same thread" :
+    status==="TIMEOUT" ? "Sending a message to another thread timed out" :
+    status==="ERRORED" ? "The destination thread threw an error" : "Cannot find the destination thread or listener";
+  return Object.assign(new Error(message),{code:"ERR_WORKER_MESSAGING_"+status});
+}
+export async function postMessageToThread(to:number,value?:unknown,transfer:readonly unknown[]|number=[],timeout?:number) {
+  if(typeof transfer==="number") { timeout=transfer;transfer=[]; }
+  if(timeout!==undefined) {
+    if(typeof timeout!=="number") throw Object.assign(new TypeError("Invalid timeout"),{code:"ERR_INVALID_ARG_TYPE"});
+    if(!(timeout>=0)) throw Object.assign(new RangeError("Invalid timeout"),{code:"ERR_OUT_OF_RANGE"});
+    if(typeof setTimeout!=="function") throw Object.assign(new Error("Worker timers unavailable"),{code:"ENOTSUP"});
+  }
+  if(to===threadId) throw error("SAME_THREAD");
+  if(!Number.isSafeInteger(to)) throw error("FAILED");
+  const text=value===undefined && !transfer.length ? "" : encodeMessage(value,transfer);
+  const id=next++;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try {
+    await new Promise<void>((resolve,reject)=>{
+      waiting.set(id,status=>status==="OK"?resolve():reject(error(status)));
+      if(timeout!==undefined) timer=setTimeout(()=>{
+        reject(error("TIMEOUT"));
+        send({kind:"cancel",id});
+      },timeout);
+      send({kind:"send",id,to,text});
+    });
+  } finally {
+    waiting.delete(id);
+    if(timer!==undefined) clearTimeout(timer);
+  }
+}

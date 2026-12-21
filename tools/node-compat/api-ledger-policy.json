@@ -230,14 +230,17 @@
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/assertions.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "docs/evidence/node-p0-local-baseline.json"
+        "docs/evidence/node-p0-local-baseline.json",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
-        "官方样本中可由纯 JS shim 执行的基础断言"
+        "官方样本中可由纯 JS shim 执行的基础断言",
+        "CallTracker 计数、错误报告及 Assert 解构行为"
       ],
       "note": ""
     },
@@ -247,16 +250,21 @@
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "映射为 assert.strict 或 assert；未独立验证全部 strict 断言"
+        "npm assert.strict，未覆盖所有 Node 错误与差异输出"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/assertions.ts"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/portable-smoke.ts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "strict 断言、throw 和异步 reject",
+        "严格断言与扩展比较在同一应用实例共存"
+      ],
       "note": ""
     },
     "async_hooks": {
@@ -265,21 +273,30 @@
       "target_phase": "R11.4",
       "platform_limits": [],
       "restrictions": [
-        "AsyncLocalStorage 与 AsyncResource 子集已实现",
-        "createHook、execution/trigger async ID 与完整资源生命周期未支持"
+        "生命周期钩子覆盖显式 AsyncResource、定时器与 nextTick，不跟踪所有原生资源和 Promise 生命周期"
       ],
       "source_refs": [
         "tools/node-compat/async-hooks.cjs",
-        "crates/cavetto-spidermonkey/src/spidermonkey/async_context.rs"
+        "crates/cavetto-spidermonkey/src/spidermonkey/async_context.rs",
+        "tools/node-compat/async-context.cjs",
+        "tools/node-compat/linux-constants.json",
+        "tools/node-compat/generate-constants.cjs",
+        "tools/node-compat/portable-smoke.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r6-ci-final.json",
-        "tools/node-compat/r6-context.cjs"
+        "tools/node-compat/r6-context.cjs",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/events-interop.mts"
       ],
       "tested_surfaces": [
         "AsyncLocalStorage/AsyncResource 原生上下文传播",
-        "OpenTelemetry context manager 与 Express 异步上下文"
+        "OpenTelemetry context manager 与 Express 异步上下文",
+        "createHook 的 init、before、after、destroy 及 executionAsyncId、triggerAsyncId、executionAsyncResource",
+        "名称读取与默认值、作用域恢复、资源绑定、构造参数检查、钩子重复启用与停用",
+        "asyncWrapProviders 沿用固定 Node 24 的 68 个资源标识，核验冻结与空原型。枚举记录资源名称，实际事件范围不变。"
       ],
       "note": ""
     },
@@ -289,89 +306,167 @@
       "target_phase": "R11.1",
       "platform_limits": [],
       "restrictions": [
-        "共享 JS 适配只覆盖部分接口。其他编码、流式解码及非标准参数仍需逐项验证"
+        "buffer 6.0.3 加 Blob、File 和编码适配，未覆盖全部 Node 编码及边界",
+        "嵌套 DOMException 克隆与完整 transfer 列表仍待验证。",
+        "容量由 buffer 6 和 SpiderMonkey 决定。字符串超过上限时的 RangeError 文本与 V8 有差异。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/host-globals.cjs"
+        "tools/node-compat/binary.ts",
+        "tools/node-compat/host-globals.cjs",
+        "tools/node-compat/transcode.ts",
+        "crates/cavetto-spidermonkey/src/node_tasks/transcode.rs",
+        "tools/node-compat/blob-storage.ts",
+        "tools/node-compat/dom-exception.ts",
+        "tools/node-compat/buffer-codecs.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/encoding-smoke.cjs",
         "tools/node-compat/verify-encoding.cjs",
-        "docs/evidence/node-utf8-linux-2026-12-20.json"
+        "docs/evidence/node-utf8-linux-2026-12-20.json",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/encoding-interop.mts"
       ],
       "tested_surfaces": [
         "Linux 对照 Node 24.24.0 验证 UTF-8 的 Buffer.from、byteLength、toString 字节范围和 TextEncoder.encodeInto",
-        "Linux SpiderMonkey 文件流用例覆盖孤立代理项、截断序列和受限目标视图"
+        "Linux SpiderMonkey 文件流用例覆盖孤立代理项、截断序列和受限目标视图",
+        "isUtf8、isAscii、Blob 不可变性和 stream",
+        "大块 UTF-8 往返、BOM 保留、孤立代理项替换和字节区间解码",
+        "Blob URL 注册、读取和撤销",
+        "UTF-8、UTF-16LE、Latin-1、ASCII 间转码和奇数字节输入",
+        "文件 Blob、跨分段 UTF-8 解码、流读取与组合",
+        "atob、btoa 和 DOMException 错误，顶层 DOMException 结构化克隆与继承",
+        "Buffer 常量描述符与字符串长度越界异常",
+        "七种字节编解码器、BigUint64 别名、视图借用、File 属性与单独克隆"
       ],
       "note": ""
     },
     "child_process": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
-      "platform_limits": [],
+      "platform_limits": [
+        "仅 Linux"
+      ],
       "restrictions": [
-        "宿主授权下的可选能力，当前未暴露进程创建/管道接口"
+        "仅宿主固定程序别名及参数，需要 process.exec.fixed。每代并发至多 4 个，最长 5 秒，stdout 与 stderr 每路 256 KiB，完成后交付。禁止 shell、动态参数、继承操作系统环境与 stdin",
+        "exec 和 execSync 解析简单字面量参数，不支持 shell 展开。kill 支持 SIGTERM、SIGINT、SIGHUP 和 SIGKILL。尚无进程间通信。",
+        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
+        "应用重入默认复制调用者的虚拟环境，也可显式替换。工作线程只能同步重入，主线程和工作线程共用进程配额。"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/child-process.ts",
+        "crates/cavetto-spidermonkey/src/node_io/process.rs",
+        "tools/node-compat/command-sync.ts",
+        "tools/node-compat/command-options.ts",
+        "tools/node-compat/bridge.cjs",
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "tools/node-compat/process.cjs",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "tools/node-compat/command-provider.ts",
+        "tools/node-compat/worker-command-provider.ts",
+        "tools/node-compat/worker-control.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker_data.rs",
+        "crates/cavetto-spidermonkey/src/node_threads.rs",
+        "crates/cavetto-spidermonkey/examples/node_async.rs"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/fork-entry.mts",
+        "tools/node-compat/worker-child-fixture.cjs",
+        "tools/node-compat/worker-services-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "Linux 固定命令 spawn/execFile，默认拒绝、参数和路径拒绝、输出配额、超时与运行中撤权",
+        "固定命令的 spawnSync、execFileSync、exec、execSync 与 Promise 结果、ref 和 unref、退出码及信号",
+        "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符",
+        "由 Linux 宿主授权预打包应用入口及完整参数，异步 fork 子进程并观察退出状态",
+        "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝"
+      ],
       "note": ""
     },
     "cluster": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
-      "platform_limits": [],
+      "platform_limits": [
+        "原生端主进程配置与事件"
+      ],
       "restrictions": [
-        "依赖多进程与 worker 模型，当前未实现"
+        "尚未支持 fork、子进程 IPC 或多进程共享监听器。"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/cluster.ts"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "setupPrimary 与 setupMaster、累计配置、异步 setup 事件、Worker 构造和无工作进程时断开连接"
+      ],
       "note": ""
     },
     "console": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R11.5",
       "platform_limits": [],
       "restrictions": [
-        "全局 console 存在于 bootstrap.js，但 require(\"console\") 未注册为内置模块"
+        "标准输出与错误输出经宿主日志写出，clear 仅对声明为 TTY 的输出流写入终端控制序列。",
+        "排除 Inspector 专属的 profile、profileEnd 和 timeStamp",
+        "SpiderMonkey 无非消耗式迭代器预览。table 读取 Map 或 Set 迭代器时会推进游标，二元数组值与条目可能混淆。"
       ],
       "source_refs": [
-        "crates/cavetto-spidermonkey/src/bootstrap.js"
+        "crates/cavetto-spidermonkey/src/bootstrap.js",
+        "tools/node-compat/console.ts",
+        "tools/node-compat/console-table.ts",
+        "tools/node-compat/util-format.ts",
+        "tools/node-compat/stdio.ts"
       ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "Console 的格式化输出和断言",
+        "分流着色、Console 构造和继承、计数与计时警告、分组、表格、输出流错误、清屏和自定义对象显示"
+      ],
       "note": ""
     },
     "constants": {
       "alias_of": null,
       "status": "partial",
       "target_phase": "R11.5",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "仅从 fs 模块提供文件系统常量子集；不是完整 240 项 OS/errno/信号常量表"
+        "Linux x64 固定数值表，保留应用文件系统标志语义。默认密码套件列表反映实际 Rustls 提供方。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/builtin-registry.json"
+        "tools/node-compat/builtin-registry.json",
+        "tools/node-compat/generate-constants.cjs",
+        "tools/node-compat/tls-context.ts",
+        "tools/node-compat/tls.cjs",
+        "crates/cavetto-spidermonkey/src/node_host.rs"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/tls-interop.mts",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "默认密码套件名称与 Rustls 可用清单、tls 及 constants 导出的一致性"
+      ],
       "note": ""
     },
     "crypto": {
@@ -380,17 +475,60 @@
       "target_phase": "R8",
       "platform_limits": [],
       "restrictions": [
-        "AES-CBC/CTR/GCM、ChaCha20-Poly1305、Hash/HMAC、PBKDF2/HKDF、scrypt、RSA/ECDSA/Ed25519 签验、RSA-OAEP 与 RSA-PSS 参数、ECDH/X25519 密钥协商、加密 PKCS#8/PEM（PBES2+PBKDF2-SHA256+AES-128/256-CBC）、KeyObject 与 RSA/EC/X25519 密钥生成子集",
-        "X509Certificate、流式 AEAD 语义、其他加密导出 cipher/KDF 变体等未实现"
+        "AES-CBC/CTR/GCM/XTS、ChaCha20-Poly1305、Hash/HMAC、PBKDF2/HKDF、scrypt、RSA/ECDSA/Ed25519 签验、RSA-OAEP 与 RSA-PSS 参数、ECDH/X25519 密钥协商、加密 PKCS#8/PEM（PBES2+PBKDF2-SHA256+AES-128/256-CBC）、KeyObject 与 RSA/EC/X25519 密钥生成子集",
+        "X509 只解析常用属性和验证部分签名，不做证书链信任判断，TLS 验证由 rustls 执行。流式 AEAD 与其他 cipher/KDF 变体仍有限制",
+        "原生共享缓冲区通过快照输入和显式写回处理。RSA 生成和运算限 2048–4096 位。WebCrypto 可校验并导入导出 1024 位 RSA。Linux 能读取部分旧 PKCS#1 公钥元数据，未通过校验的对象不能用于运算或转换为 CryptoKey。支持直接克隆 CryptoKey，原生 workerData 可共享非对称密钥句柄",
+        "GCM 标签限 12–16 字节，短标签要求 12 或 16 字节 IV。XTS 单次更新，WebCrypto AES-CTR 仅支持 32、64、128 位计数器。ECDSA 支持 P-256、P-384、P-521 和 secp256k1 的 SHA-2、SHA-3 256/384/512 位签验",
+        "Linux DSA 支持 2048/3072 位标准参数和 SHA-256 签验，旧公钥只读取元数据。AES-OCB 限 96 或 128 位标签",
+        "Linux 通过 ed448-goldilocks-plus 提供 Ed448、X448，Ed448 非空 context 尚未实现",
+        "Linux 受限 RSA-PSS 生成要求 SHA-2 和相同摘要的 MGF1。导入密钥的签验支持独立的 SHA-2 MGF1，保留 SPKI 与 PKCS#8 参数，隐式盐长度验签支持声明的最小值及默认签名长度",
+        "Linux 通过 RustCrypto 和 x509-parser 支持 AES-ECB、AES Key Wrap、DES-EDE3-CBC、扩展 GCM IV、PEM 证书公钥和 PKCS#1 签名恢复。privateEncrypt 和 publicDecrypt 只接受普通 RSA 的 PKCS#1 签名填充",
+        "raw-public 和 raw-private 支持 P-256、P-384、P-521、secp256k1、Ed25519、X25519，Linux 另支持 Ed448 和 X448。加密私钥导出支持 PKCS#8 下的指定 CBC 算法，Linux 另支持显式指定 AES-128-ECB。brainpoolP256r1 支持密钥生成、SPKI、SEC1 和 PKCS#8，尚未提供签验和协商",
+        "checkIssued 只比较编码后的颁发者和主题、密钥标识及签发用途。证书路径和主机名由 Rustls 独立验证。",
+        "素数检查与生成采用 RustCrypto crypto-primes，支持安全素数、余数约束、大端字节与 bigint。长任务在候选或检查批次之间核对 30 秒执行预算。",
+        "ECDH 提供可调用构造函数与 convertKey。已验证 P-256、P-384、P-521、secp256k1 和 brainpoolP256r1 的三种 SEC1 点格式。",
+        "Certificate 解析 SPKAC，验证 RSA、P-256/SHA-256、P-384/SHA-384 和 Ed25519 签名。secureHeapUsed 只报告无安全堆时的状态。",
+        "createMac 的 11 个名称复用 Rust 密钥表、摘要和 AEAD。CMAC 和 GMAC 仅支持 AES，GMAC 遵守 AEAD 缓冲上限。KMAC 的原生和 WebCrypto 入口共享实现。",
+        "Argon2 采用 rust-argon2 3.0 的 Argon2 v1.3，按现有 scrypt 工作预算折算为 2,000,000 KiB·轮。原生任务池调度，WASI 在当前 Worker 执行。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_crypto.rs",
         "crates/cavetto-spidermonkey/src/node_cipher.rs",
         "crates/cavetto-spidermonkey/src/node_asymmetric.rs",
-        "tools/node-compat/crypto.cjs"
+        "crates/cavetto-spidermonkey/src/node_asymmetric/pbes2.rs",
+        "crates/cavetto-spidermonkey/src/node_asymmetric/pss_mgf.rs",
+        "tools/node-compat/crypto.cjs",
+        "tools/node-compat/cipher-info.ts",
+        "tools/node-compat/crypto-options.ts",
+        "tools/node-compat/x509.ts",
+        "tools/node-compat/argument-errors.ts",
+        "tools/node-compat/secret-jwk.ts",
+        "tools/node-compat/crypto-asymmetric.cjs",
+        "tools/node-compat/crypto-cipher.cjs",
+        "crates/cavetto-spidermonkey/src/node_cipher/gcm.rs",
+        "crates/cavetto-spidermonkey/src/node_asymmetric/okp448.rs",
+        "crates/cavetto-spidermonkey/src/node_asymmetric/dsa_keys.rs",
+        "crates/cavetto-spidermonkey/src/node_cipher/key_wrap.rs",
+        "tools/node-compat/x509-legacy.ts",
+        "tools/node-compat/x509-names.ts",
+        "tools/node-compat/tls-peer-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_asymmetric/spkac.rs",
+        "tools/node-compat/certificate-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_crypto/mac.rs",
+        "tools/node-compat/crypto-primes.ts",
+        "tools/node-compat/prime-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_crypto/primes.rs",
+        "tools/node-compat/crypto-ecdh.ts",
+        "tools/node-compat/ecdh-interop.mts",
+        "tools/node-compat/crypto-mac.ts",
+        "tools/node-compat/mac-interop.mts",
+        "tools/node-compat/crypto-argon2.ts",
+        "tools/node-compat/crypto-uuid.ts",
+        "tools/node-compat/argon2-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
+        "tools/node-compat/rsa-vectors.mts",
         "docs/evidence/node-r81-ci-final.json",
         "docs/evidence/node-r7-ci-final.json",
         "tools/node-compat/r81-cipher.cjs",
@@ -402,11 +540,16 @@
         "docs/evidence/node-r83-ecdh.json",
         "tools/node-compat/r83-ecdh.cjs",
         "docs/evidence/node-r85-encrypted-pkcs8.json",
-        "tools/node-compat/r85-encrypted-keys.cjs"
+        "tools/node-compat/r85-encrypted-keys.cjs",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/official-cohorts.json",
+        "crates/cavetto-spidermonkey/tests/node_crypto.rs"
       ],
       "tested_surfaces": [
         "R8.1 AES-CBC/CTR/GCM 与 ChaCha20-Poly1305 加解密/分片边界",
         "R7 RSA/ECDSA/Ed25519 签名验签与 Node 双向互通",
+        "普通 RSA 密钥的 SHA3-256/384/512 签验与 OAEP 加解密、WebCrypto PSS 盐长度边界、上游 SHA-2/3 签名向量",
         "R6 Hash/HMAC/PBKDF2/HKDF/WebCrypto 密钥句柄",
         "jose/node-jose/jsonwebtoken 真实 npm 工作负载",
         "R8.2.1–R8.2.4 RSA-OAEP 加解密（SHA-1/256/384/512、label、密钥生成、WebCrypto RSA-OAEP）",
@@ -414,23 +557,53 @@
         "R8.2.8 jose/node-jose RSA-OAEP-256 JWE 互操作",
         "R8.4 scrypt RFC 7914 同步/异步向量与 WebCrypto HKDF deriveBits/deriveKey 及错误边界",
         "R8.3 ECDH P-256/P-384 与 X25519 密钥协商（createECDH、diffieHellman、WebCrypto deriveBits/deriveKey、raw/JWK/PKCS8 导入导出）",
-        "R8.5 加密 PKCS#8/PEM 与 DER 导入导出（PBES2+PBKDF2-SHA256+AES-128/256-CBC、错误口令失败、Node 固定向量互通）"
+        "R8.5 加密 PKCS#8/PEM 与 DER 导入导出（PBES2+PBKDF2-SHA256+AES-128/256-CBC、错误口令失败、Node 固定向量互通）",
+        "getCipherInfo 对已支持算法的名称、编号与参数检查",
+        "X509Certificate 对测试证书的 PEM/DER、属性、指纹、签名验证，hash 及 AES/HMAC 密钥生成",
+        "SHA3-256 单次摘要、SHA3-512 流式摘要、RSA-OAEP 独立 MGF1 摘要及空消息",
+        "WebCrypto RSA-OAEP 加解密向量与 HMAC JWK 导入导出、key_ops 重复项检查",
+        "SHAKE 可变输出、AES-XTS、AES-192-GCM、非默认 IV、短标签验证及篡改拒绝",
+        "WebCrypto ChaCha20-Poly1305、AES-CTR 64 位进位、P-521 PKCS#8 导入与公钥补全、Node 生成的 P-521/SHA-512 签名验证",
+        "Linux 上 Ed448 和 X448 生成、Ed448 签验与 JWK 回读、X448 Node 和 WebCrypto 共享秘密一致性",
+        "Linux RustCrypto 受限 RSA-PSS 密钥生成、SPKI 与 PKCS#8 回读、摘要和盐长度约束及篡改拒绝",
+        "Linux DER 和 IEEE P1363 签验及错误输入拒绝，另用上游 18 组 ECDSA 和 2 组 EdDSA 向量独立验证",
+        "X509Certificate 隐藏状态、重复 OU、RSA 和 EC 旧式证书对象、签发者链及访问位置。checkHost、checkEmail 和 checkIP 对照 848 个名称与选项组合",
+        "randomUUID 和 randomUUIDv7 的版本、时间戳及缓存选项。Argon2d、Argon2i、Argon2id 的同步、回调、WebCrypto deriveBits 和 deriveKey 已对照，另验证 36 组错误。"
       ],
       "note": ""
     },
     "dgram": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R9.6",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "未提供 UDP 能力与授权模型"
+        "仅限宿主授权的回环端点对。同一零端口地址只允许本实例内收发。通配地址映射到该实例的回环接口。单包上限 65507 字节。广播和组播选项不扩大可发送的地址范围。加入组播组仅限回环接口，IPv6 指定来源的组播成员操作返回 ENOTSUP。",
+        "每个本地接收端最多保留 32 条未交付记录，超限淘汰最早的记录，内容计入现有字节配额。"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/dgram.ts",
+        "crates/cavetto-spidermonkey/src/node_io/datagram.rs",
+        "tools/node-compat/net-address.ts",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "crates/cavetto-spidermonkey/src/node_io/datagram/multicast.rs"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/socket-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "绑定、回环收发、拒绝越界 peer 与超大报文、撤销后释放",
+        "sendBlockList 拒绝连接与发送，receiveBlockList 过滤本实例的回环报文",
+        "IPv4 与 IPv6 同步绑定及连接、事件顺序、sendto 参数、缓冲区读写、TTL、广播和组播套接字选项、实例隔离",
+        "本地 UDP 发送方在回调中关闭后仍可接收已提交的数据报，按来源和内容匹配，每条记录只交付一次",
+        "ref/unref、关闭后调用、组播接口与成员参数校验，Linux IPv4 回环组播加入、退出和指定来源的成员操作"
+      ],
       "note": ""
     },
     "diagnostics_channel": {
@@ -439,36 +612,49 @@
       "target_phase": "R11.8",
       "platform_limits": [],
       "restrictions": [
-        "最小 channel/subscribe/publish/tracingChannel 表面；无完整诊断通道语义与性能观测"
+        "JS 订阅、发布、上下文绑定及追踪，不含完整原生诊断源"
       ],
       "source_refs": [
-        "tools/node-compat/optional.cjs"
+        "tools/node-compat/optional.cjs",
+        "tools/node-compat/diagnostics.ts"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/portable-smoke.ts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "tracingChannel 订阅与 tracePromise 事件顺序"
+      ],
       "note": ""
     },
     "dns": {
       "alias_of": null,
       "status": "partial",
       "target_phase": "R9.3",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "仅 hostname lookup 子集，依赖 network.dns.lookup 显式授权",
-        "Resolver 与 MX/TXT/SRV 等记录查询未实现；DNS 授权不扩张 TCP 权限"
+        "lookup 和 lookupService 按主机名或 IP 独立授权。Resolver 的记录查询依赖显式配置的 UDP 端点，不自动读取系统域名服务器，无 TCP 回退。解析成功不授予 TCP 连接权限"
       ],
       "source_refs": [
         "tools/node-compat/dns.cjs",
-        "crates/cavetto-spidermonkey/src/node_io.rs"
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "crates/cavetto-spidermonkey/src/node_tasks.rs",
+        "tools/node-compat/dns-resolver.cjs",
+        "crates/cavetto-spidermonkey/src/node_io/datagram.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "docs/evidence/node-p0-source-audit.md"
+        "docs/evidence/node-p0-source-audit.md",
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/official-cohorts.json",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
-        "受权 hostname lookup 与拒绝路径"
+        "受权 hostname lookup 与拒绝路径",
+        "lookup 的参数与错误投递、结果顺序及 lookupService 的同步和 Promise 错误行为",
+        "含 CAA、NAPTR、SOA 和 TLSA 的回调与 Promise 接口拒绝包含空字符的域名"
       ],
       "note": ""
     },
@@ -476,34 +662,55 @@
       "alias_of": null,
       "status": "partial",
       "target_phase": "R9.3",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "同 dns：仅 lookup 子集；记录查询未实现"
+        "lookup 和 lookupService 按主机名或 IP 独立授权。Resolver 的记录查询依赖显式配置的 UDP 端点，不自动读取系统域名服务器，无 TCP 回退。解析成功不授予 TCP 连接权限"
       ],
       "source_refs": [
         "tools/node-compat/dns.cjs",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "crates/cavetto-spidermonkey/src/node_tasks.rs",
+        "tools/node-compat/dns-resolver.cjs",
+        "crates/cavetto-spidermonkey/src/node_io/datagram.rs"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/official-cohorts.json",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "lookup 的参数与错误投递、结果顺序及 lookupService 的同步和 Promise 错误行为",
+        "解析方法同步拒绝空字符域名"
+      ],
       "note": ""
     },
     "domain": {
       "alias_of": null,
-      "status": "unsupported",
-      "target_phase": "out_of_scope",
+      "status": "partial",
+      "target_phase": "R13",
       "platform_limits": [],
       "restrictions": [
-        "Node 已弃用的旧式错误域模型，不在兼容目标内"
+        "复用 AsyncLocalStorage 和事件分发，未实现整个进程的未捕获异常恢复。",
+        "反向加载异常的调用点使用 SpiderMonkey 的函数名与打包文件位置，和 Node 堆栈不同。"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/domain.ts",
+        "tools/node-compat/exception-capture.ts"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/events-interop.mts"
       ],
-      "tested_surfaces": [],
-      "note": "deprecated legacy API"
+      "tested_surfaces": [
+        "成员和嵌套栈管理、bind/intercept、EventEmitter 隐式归属与错误转发",
+        "异常捕获回调和 domain 的加载互斥，反向加载时的堆栈格式另行诊断",
+        "members 的原型描述符和新实例的初始成员列表"
+      ],
+      "note": ""
     },
     "events": {
       "alias_of": null,
@@ -511,40 +718,79 @@
       "target_phase": "R11.3",
       "platform_limits": [],
       "restrictions": [
-        "纯 JS events shim；封装完整 EventTarget/错误语义未逐项验证"
+        "events 3.3.0 加事件迭代和取消，未覆盖全部 EventTarget 和错误捕获语义"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/events.ts",
+        "tools/node-compat/event-emitter.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "tools/node-compat/official-baseline.cjs"
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/events-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "once 的 abort 清理及 on 的迭代与释放",
+        "带 captureRejections 的构造与 domain 错误转发",
+        "异步事件监听器拒绝转为 error 事件",
+        "EventEmitterAsyncResource 资源引用、嵌套上下文切换、调用次序与接收者检查"
+      ],
       "note": ""
     },
     "fs": {
       "alias_of": null,
       "status": "partial",
       "target_phase": "R10",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "仅应用沙盒 node-files 根，拒绝越界/符号链接逃逸/特殊文件",
-        "标志、元数据与异步取消语义为子集；watcher 未实现；FD 为虚拟描述符"
+        "仅限 node-files 沙盒和虚拟描述符，watch 每 150 ms 快照轮询，每代 16 个、单次 2048 项，可能遗漏短暂变化",
+        "Unix chmod 限应用私有子目录和单链接普通文件的所有者权限",
+        "Linux 递归 readdir 和 Dirent 可以识别应用目录内的 Unix 域套接字，创建监听器需要独立的路径授权",
+        "statfs 当前为 Linux，元数据修改针对授权目录下的普通文件和子目录，chmod 只更改所有者权限。",
+        "watchFile 定时检查授权路径。文件 Blob 每次分块读取前后检查描述符和元数据。",
+        "umask 在应用实例内设置，实际创建权限还会受宿主掩码限制。",
+        "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
+        "文件队列同时提交 8 项，额外等待上限为 256 项和 8 MiB。同步重试会阻塞应用线程 100 ms。",
+        "目录读取使用受限快照。标准流元数据描述应用内的虚拟管道，不读取宿主标准流。文件状态尚未覆盖 bigint 模式。",
+        "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
         "crates/cavetto-spidermonkey/src/node_io.rs",
         "tools/node-compat/fs.cjs",
-        "tools/node-compat/fs-handles.cjs"
+        "tools/node-compat/fs-handles.cjs",
+        "tools/node-compat/fs-directory.ts",
+        "tools/node-compat/fs-watch.ts",
+        "crates/cavetto-spidermonkey/src/node_tasks.rs",
+        "tools/node-compat/argument-errors.ts",
+        "tools/node-compat/fs-flags.ts",
+        "crates/cavetto-spidermonkey/src/node_server/unix.rs",
+        "tools/node-compat/fs-tree.ts",
+        "tools/node-compat/fs-metadata.ts",
+        "tools/node-compat/file-blob.ts",
+        "crates/cavetto-spidermonkey/src/node_tasks/links.rs",
+        "tools/node-compat/vendor/node/fast-utf8-stream.js",
+        "tools/node-compat/utf8-stream.ts",
+        "tools/node-compat/file-queue.ts",
+        "tools/node-compat/bridge.cjs",
+        "tools/node-compat/directory-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r4-final.json",
         "tools/node-compat/fs-handles-smoke.cjs",
         "tools/node-compat/fs-arguments-smoke.cjs",
-        "docs/evidence/node-utf8-linux-2026-12-20.json"
+        "docs/evidence/node-utf8-linux-2026-12-20.json",
+        "crates/cavetto-spidermonkey/tests/node_fs.rs",
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/official-cohorts.json",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
         "open/close/read/write/readv/writev/fstat/truncate/sync",
@@ -552,7 +798,21 @@
         "权限撤销、generation 隔离与资源归零",
         "graceful-fs 真实依赖",
         "Linux 对照 Node 24.24.0 验证 FileHandle.close 单次通知、受限字符串长度读取与非法写入拒绝",
-        "readv、writev 与 readdir 的回调参数同步校验"
+        "readv、writev 与 readdir 的回调参数同步校验",
+        "目录快照、递归枚举、复制、截断、临时目录、realpath 与删除",
+        "快照 watch 变更与创建回调",
+        "close 和 rename 同步参数检查、数字打开标志、空文件读取、readdir 及 writev",
+        "fs.watch 的十六进制、UTF-8 与 Buffer 文件名，以及同一应用在快照间执行 unlink 的目录通知",
+        "虚拟打开标志、同步写入选项和三种 access 接口的只读、缺失文件及权限错误",
+        "cp、glob 同步和回调、mkdtempDisposableSync 清理",
+        "statfs 同步和回调、bigint、描述符 chmod 和时间戳、cp 保留文件时间",
+        "openAsBlob 文件修改检测与切片，watchFile 添加删除、引用状态与监听器管理",
+        "验证应用掩码对同步写入、异步打开和目录创建的作用",
+        "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
+        "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
+        "Utf8Stream 同步和异步写入、UTF-8 部分写、定时刷新、重试、fsync、重开和关闭",
+        "目录句柄并发读取、关闭与异步迭代，目录只读描述符、延迟生成的文件时间、取消 stat、流的范围校验、文件句柄、回调替换、向量写入、自动关闭与刷盘",
+        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。"
       ],
       "note": ""
     },
@@ -560,24 +820,55 @@
       "alias_of": null,
       "status": "partial",
       "target_phase": "R10",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "复用 fs 子集与虚拟描述符；watcher/完整标志与元数据未实现"
+        "仅限 node-files 沙盒和虚拟描述符，watch 每 150 ms 快照轮询，每代 16 个、单次 2048 项，可能遗漏短暂变化",
+        "Unix chmod 限应用私有子目录和单链接普通文件的所有者权限",
+        "Linux 递归 readdir 和 Dirent 可以识别应用目录内的 Unix 域套接字，创建监听器需要独立的路径授权",
+        "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
+        "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
         "tools/node-compat/fs.cjs",
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/fs-handles.cjs"
+        "tools/node-compat/fs-directory.ts",
+        "tools/node-compat/fs-watch.ts",
+        "crates/cavetto-spidermonkey/src/node_tasks.rs",
+        "tools/node-compat/argument-errors.ts",
+        "tools/node-compat/fs-flags.ts",
+        "crates/cavetto-spidermonkey/src/node_server/unix.rs",
+        "tools/node-compat/fs-tree.ts",
+        "tools/node-compat/fs-metadata.ts",
+        "tools/node-compat/fs-handles.cjs",
+        "crates/cavetto-spidermonkey/src/node_tasks/links.rs",
+        "tools/node-compat/directory-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r4-final.json",
         "tools/node-compat/fs-arguments-smoke.cjs",
-        "docs/evidence/node-utf8-linux-2026-12-20.json"
+        "docs/evidence/node-utf8-linux-2026-12-20.json",
+        "crates/cavetto-spidermonkey/tests/node_fs.rs",
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/official-cohorts.json",
+        "tools/node-compat/fs-handles-smoke.cjs",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
-        "Linux 对照 Node 24.24.0 验证 FileHandle.close 单次通知、受限字符串长度读取与非法写入拒绝"
+        "Linux 对照 Node 24.24.0 验证 FileHandle.close 单次通知、受限字符串长度读取与非法写入拒绝",
+        "目录快照、递归枚举、复制、截断、临时目录、realpath 与删除",
+        "递归 watch 迭代及 AbortSignal 取消",
+        "FileHandle 读取、写入与截断，mkdtempDisposable 临时目录清理",
+        "虚拟打开标志、同步写入选项和三种 access 接口的只读、缺失文件及权限错误",
+        "cp 异步过滤与 glob 迭代器",
+        "statfs、utimes、FileHandle.chmod 和 FileHandle.utimes",
+        "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
+        "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
+        "目录异步读取、迭代中止和关闭，FileHandle 关闭通知、读流取消与写入结束",
+        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。"
       ],
       "note": ""
     },
@@ -585,77 +876,189 @@
       "alias_of": null,
       "status": "partial",
       "target_phase": "R9.4",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "Hyper HTTP/1.1 客户端/受权 loopback 服务子集；无连接池/keep-alive 完整语义",
-        "请求/响应体 8 MiB、单请求每连接、无 HTTP/2/转发代理",
-        "严格 CSP 下 Fastify 5.6 因 new Function 被拒绝"
+        "HTTP/1.1 支持进程内连接复用。应用交给 connection 的 Duplex 仅解析单个普通请求，正文上限 1 MiB。原生连接收到对端写半关闭时，最多额外等待 100 毫秒，便于已排队的响应结束。",
+        "服务端分块上传最多 8 MiB，普通请求体缓冲上限 1 MiB。响应尾字段最多 100 个、16 KiB。HTTP/1 请求头和尾字段在采集结果与 Hyper 解析结果一致时保留原始拼写和顺序，响应字段顺序仍由 Hyper 决定。显式宽松模式只放宽普通字段值，未覆盖所有 llhttp 宽松选项。",
+        "严格 CSP 下 Fastify 5.6 因 new Function 被拒绝",
+        "分块上传按读取需求传递数据，可在请求结束前读取响应。Linux 可通过授权的 socketPath 通信",
+        "原生 fetch 复用 node-fetch 2 和同一 HTTP 授权通道。响应体是 Node 流，未覆盖完整 WHATWG Fetch 行为。",
+        "代理和目标须在同一 TCP 授权范围。转发与 CONNECT 使用已核验的数字地址，保留原 Host 和 TLS 主机名。未对照代理自身使用 TLS 的情形。",
+        "WebSocket 每条消息和待发字节各限 8 MiB，发送队列最多 4096 项。未协商压缩扩展，未对照 wss 和自定义 dispatcher。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_server.rs",
         "crates/cavetto-spidermonkey/src/node_io.rs",
         "tools/node-compat/http.cjs",
-        "tools/node-compat/http-server.cjs"
+        "tools/node-compat/http-server.cjs",
+        "tools/node-compat/http-options.ts",
+        "tools/node-compat/abort.ts",
+        "tools/node-compat/timer-handles.ts",
+        "crates/cavetto-spidermonkey/src/node_server/unix.rs",
+        "tools/node-compat/http-headers.ts",
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/message-events.ts",
+        "tools/node-compat/http-proxy.ts",
+        "crates/cavetto-spidermonkey/src/node_io/proxy.rs",
+        "tools/node-compat/websocket.ts",
+        "crates/cavetto-spidermonkey/src/node_io/websocket.rs",
+        "tools/node-compat/http-agent.cjs",
+        "tools/node-compat/net.cjs",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/node_server/field_case.rs",
+        "crates/cavetto-spidermonkey/src/node_server/chunked.rs",
+        "crates/cavetto-spidermonkey/src/node_server/validation.rs",
+        "tools/node-compat/http-symbols.ts",
+        "tools/node-compat/http-validation.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r5-ci-final.json",
         "tools/node-compat/r5-express.cjs",
         "tools/node-compat/r5-koa.cjs",
-        "tools/node-compat/r5-fastify.cjs"
+        "tools/node-compat/r5-fastify.cjs",
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/official-cohorts.json",
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/p0-smoke.cjs",
+        "tools/node-compat/worker-services-interop.mts",
+        "tools/node-compat/worker-services-fixture.cjs",
+        "tools/node-compat/http-proxy-interop.mts",
+        "tools/node-compat/websocket-interop.mts",
+        "tools/node-compat/http-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_server/chunked/tests.rs"
       ],
       "tested_surfaces": [
         "HTTP/1.1 客户端与服务端",
         "Express/Koa/ws 真实 npm 工作负载与 TLS",
         "1000 并发连接与权限撤销",
-        "非法帧/Content-Length 冲突拒绝"
+        "非法帧/Content-Length 冲突拒绝",
+        "请求取消、客户端超时、请求头数组、重复绑定、状态码及服务端超时选项校验",
+        "响应头随首批数据发送或显式刷新，异步关闭后释放连接检查定时器",
+        "固定长度请求在写满后即可接收响应，并发客户端的异步上下文隔离",
+        "isValidHeaderName、isValidHeaderValue 的 strict 和 relaxed 校验",
+        "通过全局 fetch 读取分块 gzip 响应，验证未授权端口被拒绝",
+        "MessageEvent 与 CloseEvent 的全局构造器、只读属性与初始化参数",
+        "全局代理替换和恢复、NO_PROXY 绕过、代理认证及 HTTPS CONNECT 隧道",
+        "HTTP 响应解析器空闲上限及重复请求、WebSocket 全局构造器、子协议、文本、Blob、跨块二进制和双向关闭",
+        "HTTP/1.1 Agent 排队、连接替换、复用时的异步上下文与调度，取消信号、重复字段、分块尾字段、临时响应与关闭空闲连接",
+        "stream.finished 的关闭时序、双工流写失败回调、空闲连接关闭与保留部分请求头、管线化请求中响应字段校验",
+        "客户端上传流使用有界原生分片。响应提早结束时，仍有待写数据的连接不进入空闲池。",
+        "Agent 复用、监听器清理与远端 EOF、未协商和重复尾字段、原始请求头、宽松字段校验及响应头渲染"
       ],
       "note": ""
     },
     "http2": {
       "alias_of": null,
-      "status": "unsupported",
+      "status": "partial",
       "target_phase": "R9.5",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "createServer/createSecureServer/connect 为显式 unsupported stub（ENOTSUP），不伪造成功"
+        "网络连接限宿主授权端点。应用提供的 Duplex 最多同时绑定 32 个会话。客户端每流请求及响应正文各限 256 KiB。服务端推送限同源 GET 或 HEAD。CONNECT 由应用处理，不自动连接其他端点。会话控制和管道文件响应仍不完整。",
+        "接收时并行解析最多 64 KiB 的 HPACK 块，字段列表上限 32 KiB，每连接保留 128 组待取元数据。超出限制或解析不同步时，可能丢失原始顺序及敏感标记。发送时仅在单帧 16 KiB 内且不改变动态表语义时调整顺序。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/optional.cjs"
+        "tools/node-compat/optional.cjs",
+        "tools/node-compat/http2.ts",
+        "crates/cavetto-spidermonkey/src/node_io/http2.rs",
+        "tools/node-compat/http2-settings.ts",
+        "tools/node-compat/http2-compat.ts",
+        "tools/node-compat/http-server.cjs",
+        "crates/cavetto-spidermonkey/src/node_server.rs",
+        "tools/node-compat/linux-constants.json",
+        "crates/cavetto-spidermonkey/src/node_server/http2.rs",
+        "tools/node-compat/timer-key.ts",
+        "tools/node-compat/timer-handles.ts",
+        "crates/cavetto-spidermonkey/src/node_io/duplex.rs",
+        "tools/node-compat/http2-duplex.ts",
+        "tools/node-compat/http2-file.ts",
+        "crates/cavetto-spidermonkey/src/node_hpack.rs",
+        "crates/cavetto-spidermonkey/src/node_hpack/order.rs",
+        "tools/node-compat/http2-headers.ts",
+        "tools/node-compat/bridge.cjs",
+        "crates/cavetto-spidermonkey/src/node_hpack/tests.rs"
       ],
       "evidence": [
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/http2-interop.mts",
+        "crates/cavetto-spidermonkey/src/node_hpack/tests.rs"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "受权 h2c 与 TLS ALPN 服务端和客户端，三路并发流",
+        "默认设置、打包与解包、范围和自定义设置校验",
+        "Http2ServerRequest 与 Http2ServerResponse 的伪首部、状态码、分次写入、尾字段、流超时和关闭，客户端在正文结束前接收响应头和数据帧",
+        "48 个上游 http2-compat 文件覆盖客户端请求尾字段、真实 1xx、100-continue、103、CONNECT 事件、同源推送、重置与关闭、代理套接字和超时",
+        "performServerHandshake、createConnection、手动 connection 事件、重复绑定、写入背压和双方关闭。对照 HTTP/2 前言和两次 POST 的流编号及正文长度",
+        "respondWithFile、respondWithFD、FileHandle、范围读取、statCheck、取消、错误、推送和描述符释放",
+        "双向敏感首部、重复字段与原始顺序、默认伪头、单值校验、1xx、sentHeaders、endAfterHeaders 和双向尾字段",
+        "空字段名、非法与已删除字段、响应状态码校验、priority 弃用警告，以及在并发流处理期间销毁服务端会话"
+      ],
       "note": ""
     },
     "https": {
       "alias_of": null,
       "status": "partial",
       "target_phase": "R9.4",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "复用 TLS/HTTP 子集；必须校验证书，无完整 Agent/连接池配置"
+        "HTTPS 复用 HTTP 连接池，TLS 身份须由宿主配置。尚未覆盖完整的会话缓存和 Agent 配置。",
+        "仅支持宿主指定的身份和 HTTP/1.1 协商，监听不支持自定义 ALPN 回调",
+        "Linux 支持授权的 socketPath 和回环源地址绑定。rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链",
+        "代理和目标须在同一 TCP 授权范围。转发与 CONNECT 使用已核验的数字地址，保留原 Host 和 TLS 主机名。未对照代理自身使用 TLS 的情形。"
       ],
       "source_refs": [
         "tools/node-compat/https.cjs",
-        "crates/cavetto-spidermonkey/src/node_server.rs"
+        "crates/cavetto-spidermonkey/src/node_server.rs",
+        "tools/node-compat/alpn.ts",
+        "tools/node-compat/abort.ts",
+        "tools/node-compat/timer-handles.ts",
+        "tools/node-compat/http.cjs",
+        "tools/node-compat/http-server.cjs",
+        "crates/cavetto-spidermonkey/src/node_io/explicit_ca.rs",
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "tools/node-compat/tls.cjs",
+        "tools/node-compat/net.cjs",
+        "crates/cavetto-spidermonkey/src/node_server/unix.rs",
+        "tools/node-compat/http-proxy.ts",
+        "crates/cavetto-spidermonkey/src/node_io/proxy.rs",
+        "tools/node-compat/http-agent.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "docs/evidence/node-r5-ci-final.json"
+        "docs/evidence/node-r5-ci-final.json",
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/official-cohorts.json",
+        "tools/node-compat/http-proxy-interop.mts",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "HTTPS 构造参数与 HTTP/1.1 默认 ALPN、宿主证书匹配及超时属性",
+        "AbortSignal 取消与监听器释放、服务端套接字超时销毁和关闭",
+        "Linux 显式 CA、SNI 与主机名验证，错误主机名拒绝连接",
+        "全局代理替换和恢复、NO_PROXY 绕过、代理认证及 HTTPS CONNECT 隧道",
+        "HTTPS Agent 构造和按 TLS 选项区分连接名称",
+        "使用宿主授权的测试身份和自定义 IncomingMessage 处理 HTTPS 请求"
+      ],
       "note": ""
     },
     "inspector": {
       "alias_of": null,
-      "status": "unimplemented",
-      "target_phase": "R13",
+      "status": "unsupported",
+      "target_phase": "out_of_scope",
       "platform_limits": [],
       "restrictions": [
-        "需与 Cavetto DevTools 对齐，当前未实现 Node inspector 协议"
+        "排除 V8 Inspector 会话、调试协议和调试端口，Cavetto DevTools 独立维护"
       ],
       "source_refs": [],
       "evidence": [
@@ -666,11 +1069,11 @@
     },
     "inspector/promises": {
       "alias_of": null,
-      "status": "unimplemented",
-      "target_phase": "R13",
+      "status": "unsupported",
+      "target_phase": "out_of_scope",
       "platform_limits": [],
       "restrictions": [
-        "同 inspector"
+        "排除 V8 Inspector 的 Promise 接口"
       ],
       "source_refs": [],
       "evidence": [
@@ -681,42 +1084,106 @@
     },
     "module": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R12.3",
       "platform_limits": [],
       "restrictions": [
-        "依赖模块加载器/解析语义，当前未提供 node:module 兼容面"
+        "JavaScript 仍需静态打包。同步加载支持内建模块、应用私有文件系统中的 JSON 与钩子提供的 JSON，不执行运行时提供的 JavaScript。",
+        "不要求生成或读取 V8 编译缓存格式",
+        "原生端只缓存静态入口脚本的映射。文件路径只在应用私有目录内查找。未支持运行时生成脚本、异步加载钩子或 CLI 子进程的模块解析。",
+        "JSON 包解析支持包内 main 和 index.json，未接入 exports 条件。"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/module.ts",
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/source-map.ts",
+        "tools/node-compat/module-errors.ts",
+        "tools/node-compat/package-json.ts",
+        "tools/node-compat/url-helpers.ts",
+        "tools/node-compat/source-map-cache.ts",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "tools/node-compat/module-hooks.ts",
+        "tools/node-compat/module-json.ts"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tests/node/application.ts",
+        "crates/cavetto-spidermonkey/tests/node_application.rs",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/module-interop.mts",
+        "tools/node-compat/module-hooks-interop.mts",
+        "tools/node-compat/module-resolution-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "普通应用中 createRequire、isBuiltin、名称别名与单实例，限制内置白名单",
+        "Module 的子模块关系及内置模块引用、CommonJS 包装字符串、SourceMap 正向查找",
+        "findPackageJSON 的包根、自引用、作用域包、相对路径、文件 URL 和错误路径，globalPaths 与 require.resolve.paths 查找顺序，Source Map 配置、入口映射缓存和堆栈位置",
+        "registerHooks 同步链及注销、内建模块重定向、虚拟 JSON、Module.load 的 JSON 分支、缓存失效及加载失败后的恢复",
+        "JSON 包入口与回退、搜索目录、清单错误、钩子顺序和缓存复用"
+      ],
       "note": ""
     },
     "net": {
       "alias_of": null,
       "status": "partial",
       "target_phase": "R9.1",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "TCP 客户端与受权 loopback ingress 子集；raw TCP server/listener API 未实现",
-        "socket 端点由宿主选择，TLS 验证强制"
+        "TCP 只允许已授权的端点。监听限已授权的数字回环地址，域名须另获 DNS 授权。localAddress 限同族回环地址",
+        "Linux 支持宿主单独授权的应用私有 Unix 域套接字路径和 Linux 抽象名称，客户端只连接本代监听的套接字",
+        "单个 BlockList 在同一上下文克隆后共享规则，尚未覆盖跨线程共享或嵌套克隆。地址规则顺序可能与 Node 不同。超出 20 位的 IPv6 flowlabel 抛出 RangeError。",
+        "读写计数覆盖本轮连接。bufferSize 统计尚未交给宿主的 JavaScript 缓冲数据，不含操作系统发送队列。",
+        "TCP 选项由宿主通过 socket2 设置，系统可能清除流量类别的低两位。unref 不释放连接配额。BoundSocket 的通配地址映射到已授权回环地址，端口 0 授权可复用本代预留端口。",
+        "子线程的 net 仅支持接收、返还或关闭预绑定句柄及用它启动服务器。未开放子线程自行绑定和主动连接。"
       ],
       "source_refs": [
         "tools/node-compat/net.cjs",
         "crates/cavetto-spidermonkey/src/node_host.rs",
-        "crates/cavetto-spidermonkey/src/node_server.rs"
+        "crates/cavetto-spidermonkey/src/node_server.rs",
+        "tools/node-compat/net-address.ts",
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "crates/cavetto-spidermonkey/src/node_server/unix.rs",
+        "tools/node-compat/bridge.cjs",
+        "tools/node-compat/blob-storage.ts",
+        "crates/cavetto-spidermonkey/src/node_io/tcp.rs",
+        "tools/node-compat/net-bound.ts",
+        "crates/cavetto-spidermonkey/src/node_server/bound.rs",
+        "crates/cavetto-spidermonkey/src/native.rs",
+        "tools/node-compat/thread-net-protocol.ts",
+        "tools/node-compat/thread-net-host.ts",
+        "tools/node-compat/child-net-channel.ts",
+        "tools/node-compat/worker-net.ts",
+        "tools/node-compat/worker-threads.ts",
+        "tools/node-compat/child-port.ts",
+        "tools/node-compat/worker-data.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r5-ci-final.json",
-        "tools/node-compat/run-linux-ci.sh"
+        "tools/node-compat/run-linux-ci.sh",
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/socket-interop.mts",
+        "tools/node-compat/worker-net-fixture.cjs",
+        "tools/node-compat/worker-services-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TCP/TLS 客户端连接",
         "并发连接配额、撤销与资源关闭",
-        "1000 连接压力回归"
+        "1000 连接压力回归",
+        "IP 解析、BlockList、SocketAddress、回环监听及 DNS 与 TCP 分开授权",
+        "地址族和连接尝试超时选择参数校验",
+        "跟踪 TCP 监听和双向连接，未暂停的套接字接收对端关闭事件",
+        "BlockList 批量操作、CIDR、映射地址、序列化、同一上下文共享克隆、SocketAddress 属性与 TCP 两端的拦截",
+        "TCP 本地与远端端点属性、监听状态、读写计数、分块写入、大报文累计长度、重连与关闭事件",
+        "Linux TCP 流量类别读写、连接前后重置、重复重置，以及监听器和带超时连接的 ref/unref 生命周期",
+        "Linux BoundSocket 同步预绑定、端口复用、服务端与客户端移交、Unix 源地址、抽象套接字、重连、重复移交和撤权释放",
+        "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口"
       ],
       "note": ""
     },
@@ -726,15 +1193,27 @@
       "target_phase": "R11.5",
       "platform_limits": [],
       "restrictions": [
-        "仅 homedir/hostname/platform/EOL 的固定最小表面；不暴露宿主真实 OS 信息"
+        "Linux 通过 Rust 标准库及 rustix 读取架构、并行度、内存、负载和内核信息。路径与主机名保持虚拟化。",
+        "优先级只支持当前运行线程，修改需要宿主显式授予 allow_thread_priority。userInfo 返回 Linux 账户信息，应用 home 路径仍为虚拟目录。"
       ],
       "source_refs": [
-        "tools/node-compat/optional.cjs"
+        "tools/node-compat/optional.cjs",
+        "tools/node-compat/system.cjs",
+        "tools/node-compat/linux-constants.json",
+        "tools/node-compat/process-metrics.ts",
+        "crates/cavetto-spidermonkey/src/node_host/linux.rs"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/portable-smoke.ts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "EOL 属性与不可变信号常量",
+        "Linux 架构、并行度、内存、负载、运行时间与内核版本",
+        "Linux 核心与网络接口信息、用户信息、进程优先级读写与权限错误",
+        "Linux 原生平台标识与系统类型一致"
+      ],
       "note": ""
     },
     "path": {
@@ -743,95 +1222,223 @@
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "path-browserify 纯 JS 实现；不是完整 Node 24 path 跨平台语义"
+        "path-browserify-win32 的虚拟根路径语义，未对齐真实平台工作目录"
       ],
       "source_refs": [
-        "tools/node-compat/builtin-registry.json"
+        "tools/node-compat/builtin-registry.json",
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/package.json",
+        "tools/node-compat/path-glob.ts"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "POSIX 和 Windows 路径子模块身份、normalize、join、format",
+        "matchesGlob 的 Windows、POSIX 语法和两者隔离"
+      ],
       "note": ""
     },
     "path/posix": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "未注册子路径；path 主模块可用但不代表 posix 子路径完整兼容"
+        "path-browserify-win32 的虚拟根路径语义，未对齐真实平台工作目录"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/package.json",
+        "tools/node-compat/path-glob.ts"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "POSIX 和 Windows 路径子模块身份、normalize、join、format",
+        "matchesGlob 的 POSIX 通配符"
+      ],
       "note": ""
     },
     "path/win32": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "未注册子路径；Windows 对齐阶段需验证"
+        "path-browserify-win32 的虚拟根路径语义，未对齐真实平台工作目录"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/package.json",
+        "tools/node-compat/path-glob.ts"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "POSIX 和 Windows 路径子模块身份、normalize、join、format",
+        "matchesGlob 的 Windows 通配符"
+      ],
       "note": ""
     },
     "perf_hooks": {
       "alias_of": null,
       "status": "partial",
       "target_phase": "R11.8",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 仅 performance.now"
+      ],
       "restrictions": [
-        "仅暴露 globalThis.performance 映射；无完整 PerformanceObserver/Entry 语义"
+        "支持手动记录资源计时，尚未接入 fetch 自动采集。利用率按当前应用等待宿主输入的时间计算。直方图共享限同应用的顶层结构化克隆，嵌套对象和跨 Worker 传递未覆盖。",
+        "排除 V8 特有 GC 类型、标记与统计，保留通用计时和性能观察"
       ],
       "source_refs": [
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/performance.ts",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "tools/node-compat/linux-constants.json",
+        "tools/node-compat/histogram.ts",
+        "tools/node-compat/histogram-data.ts",
+        "tools/node-compat/bridge.cjs",
+        "tools/node-compat/blob-storage.ts",
+        "crates/cavetto-spidermonkey/src/node_histogram.rs",
+        "crates/cavetto-spidermonkey/src/node_quantiles.rs",
+        "crates/cavetto-spidermonkey/src/node_tasks.rs"
       ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/histogram-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "PerformanceObserver 接收 measure，清除标记与测量项",
+        "资源计时属性、观察、清理、缓冲区容量与满载事件",
+        "应用事件循环利用率、空闲时间与两次采样之差",
+        "HDR 直方图、快照、差分、滑动窗口、指数加权移动平均与事件循环延迟监控",
+        "CBOR 双向导入导出和逐字节验证、分位数密度估计与 R 参考数据",
+        "timerify 构造调用、函数属性、参数记录、同步和异步直方图采样"
+      ],
       "note": ""
     },
     "process": {
       "alias_of": null,
       "status": "partial",
       "target_phase": "R11.5",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 仅无宿主进程的简化全局对象，nextTick 复用微任务"
+      ],
       "restrictions": [
-        "env/argv/nextTick/hrtime/事件空壳等最小表面；不伪造完整进程控制",
-        "version/versions 为固定兼容值而非宿主 Node 版本"
+        "环境由宿主提供，版本表示兼容目标，无宿主进程控制",
+        "原生 cwd 与 chdir 使用应用私有路径，不更改宿主工作目录",
+        "原生 process.exit 只终止当前应用实例，宿主可读取退出码和最终场景。排除 V8 版本、调试端口与堆诊断契约",
+        "应用无宿主交互终端，stdin 到达 EOF，stdout/stderr 通过日志写出。",
+        "Linux memoryUsage 只提供 rss，CPU 与内存含宿主进程开销。title 和环境变量只在应用内生效。活跃资源仅涵盖已接入的计时器、文件请求和网络句柄等。",
+        "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
+        "异常捕获限 nextTick 和宿主事件批次内逸出的同步错误。未覆盖入口脚本顶层异常、未处理的 Promise 拒绝与命令行崩溃选项。",
+        "只从宿主显式提供的 NODE_OPTIONS 识别 --enable-source-maps，未实现完整的 Node 命令行解析。",
+        "诊断报告只枚举应用连接和定时器，未提供 V8 堆、原生栈和共享库清单。信号使用应用内事件，reportOnFatalError 仅保留配置，未接入宿主崩溃处理。",
+        "config 记录宿主提供的构建信息。参数清单用于查询 Node 24 的名称，未增加命令行执行能力。mainModule 描述预打包入口，moduleLoadList 记录预加载的公开模块。",
+        "独立脚本通过 node_async 的空闲通知结束，常驻应用空闲时不退出。未验证依赖 --expose-gc 的回收时机。",
+        "process.kill 只查询和控制当前应用登记的活动子进程，仅支持信号 0、SIGTERM、SIGKILL、SIGHUP 和 SIGINT。"
       ],
       "source_refs": [
-        "tools/node-compat/process.cjs"
+        "tools/node-compat/process.cjs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "crates/cavetto-spidermonkey/src/native.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs",
+        "tools/node-compat/stdio.ts",
+        "tools/node-compat/process-metrics.ts",
+        "tools/node-compat/process-env.ts",
+        "tools/node-compat/bridge.cjs",
+        "crates/cavetto-spidermonkey/src/node_host/linux.rs",
+        "tools/node-compat/command-sync.ts",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/node_io/process.rs",
+        "tools/node-compat/exception-capture.ts",
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/source-map-cache.ts",
+        "tools/node-compat/process-report.ts",
+        "tools/node-compat/system.cjs",
+        "tools/node-compat/worker-threads.ts",
+        "tools/node-compat/child-port.ts",
+        "crates/cavetto-spidermonkey/src/node_threads.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker_data.rs",
+        "tools/node-compat/command-options.ts",
+        "tools/node-compat/command-provider.ts",
+        "tools/node-compat/worker-command-provider.ts",
+        "tools/node-compat/worker-control.ts",
+        "crates/cavetto-spidermonkey/examples/node_async.rs",
+        "tools/node-compat/process-capabilities.ts",
+        "tools/node-compat/process-finalization.ts",
+        "tools/node-compat/standalone-entry.ts",
+        "tools/node-compat/module.ts",
+        "tools/node-compat/linux-constants.json",
+        "tools/node-compat/generate-constants.cjs",
+        "tools/node-compat/process-signals.ts"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/portable-smoke.ts",
+        "crates/cavetto-spidermonkey/tests/node_application.rs",
+        "tools/node-compat/official-extra.mts",
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/module-interop.mts",
+        "tools/node-compat/report-interop.mts",
+        "tools/node-compat/worker-env-fixture.cjs",
+        "tools/node-compat/worker-services-interop.mts",
+        "tools/node-compat/worker-child-fixture.cjs",
+        "tools/node-compat/process-interop.mts",
+        "tools/node-compat/worker-finalization-fixture.cjs",
+        "tools/node-compat/process-kill-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "nextTick 与 Promise 检查点顺序、事件订阅与 getBuiltinModule",
+        "原生应用实例的 exitCode、exit 事件、退出后停止调度、实例隔离及重载",
+        "非交互标准输出和错误流的文件描述符，输出使用宿主日志",
+        "CPU 与线程用量、内存限制与 RSS、环境属性、工作目录、umask、事件与活跃资源",
+        "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符",
+        "设置、查询与清除异常捕获回调、参数及重复注册错误、监听顺序和事件回退",
+        "sourceMapsEnabled 与 setSourceMapsEnabled、应用入口启动选项和 module 共享状态",
+        "Linux process.report 配置校验、报告快照和应用目录内 JSON 写入、隐藏环境和网络接口、单行错误栈",
+        "Linux 原生平台标识与系统类型一致",
+        "Worker 默认环境快照、显式环境替换、SHARE_ENV 跨线程读写、空值、属性描述符、删除和后续线程的隔离",
+        "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝",
+        "allowedNodeEnvironmentFlags 的别名、带值形式、只读集合及枚举。config 的只读属性、mainModule 与 require.main、moduleLoadList 的内置入口。",
+        "finalization 的退出阶段、注销和 Worker 隔离。独立脚本 beforeExit 可安排定时器、微任务和网络监听，显式退出与无引用计时器单独核对。",
+        "子进程信号名称和编号、信号 0、参数错误及退出与关闭顺序"
+      ],
       "note": ""
     },
     "punycode": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "Node 24 仍为内置但已弃用；当前未注册"
+        "纯 JS punycode 2.3.1，未模拟 Node 弃用警告"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/package.json"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "国际化域名 toASCII"
+      ],
       "note": ""
     },
     "querystring": {
@@ -840,54 +1447,91 @@
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "纯 JS querystring shim；仅常用 parse/stringify/escape 表面"
+        "表单编解码和无效百分号容错，未覆盖全部自定义解码器行为。"
       ],
       "source_refs": [
         "tools/node-compat/querystring.cjs"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "escape、非有限 maxKeys、多字符分隔符"
+      ],
       "note": ""
     },
     "readline": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
       "platform_limits": [],
-      "restrictions": [],
-      "source_refs": [],
-      "evidence": [
-        "docs/specs/node-compat.md"
+      "restrictions": [
+        "终端支持基础回显和退格，完整行编辑、历史与通用补全待完善"
       ],
-      "tested_surfaces": [],
+      "source_refs": [
+        "tools/node-compat/readline.ts",
+        "tools/node-compat/cursor.ts"
+      ],
+      "evidence": [
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts"
+      ],
+      "tested_surfaces": [
+        "CRLF 跨块、尾行和异步迭代",
+        "emitKeypressEvents 的监听顺序、移除和重新订阅",
+        "REPL 终端回显与 Ctrl+D 退出"
+      ],
       "note": ""
     },
     "readline/promises": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
       "platform_limits": [],
-      "restrictions": [],
-      "source_refs": [],
-      "evidence": [
-        "docs/specs/node-compat.md"
+      "restrictions": [
+        "Promise question 子集，不提供交互式终端"
       ],
-      "tested_surfaces": [],
+      "source_refs": [
+        "tools/node-compat/readline.ts",
+        "tools/node-compat/cursor.ts"
+      ],
+      "evidence": [
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts"
+      ],
+      "tested_surfaces": [
+        "非交互输入回答 question",
+        "Readline 光标操作的缓存、回滚和提交"
+      ],
       "note": ""
     },
     "repl": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
-      "platform_limits": [],
-      "restrictions": [],
-      "source_refs": [],
-      "evidence": [
-        "docs/specs/node-compat.md"
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
       ],
-      "tested_surfaces": [],
+      "restrictions": [
+        "排除依赖 vm.Context、V8 求值或 Inspector 的交互执行行为",
+        "isValidSyntax 使用 SpiderMonkey 解析。顶层 await 的语法适配不覆盖嵌套 return 等所有语境。"
+      ],
+      "source_refs": [
+        "tools/node-compat/repl.ts",
+        "tools/node-compat/readline.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "crates/cavetto-spidermonkey/src/stencil.rs"
+      ],
+      "evidence": [
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/portable-smoke.ts"
+      ],
+      "tested_surfaces": [
+        "自定义求值、命令、重置上下文与退出事件",
+        "编辑模式的共同前缀补全与无求值语法检查"
+      ],
       "note": ""
     },
     "stream": {
@@ -896,34 +1540,45 @@
       "target_phase": "R11.2",
       "platform_limits": [],
       "restrictions": [
-        "readable-stream 4.7.0 浏览器 shim；仅选定的 stream 表面",
-        "stream/web、stream/consumers 未实现"
+        "readable-stream 4.7.0 加 Web Streams 适配，未覆盖所有背压与错误语义"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/stream-adapters.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "tools/node-compat/official-baseline.cjs"
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
         "readable-stream 基础 Transform 管道",
-        "官方样本中的 streaming 子集"
+        "官方样本中的 streaming 子集",
+        "Readable.toWeb/fromWeb、Writable.toWeb",
+        "duplexPair 双向收发、结束、空写入和 cork"
       ],
       "note": ""
     },
     "stream/consumers": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R11.2",
       "platform_limits": [],
-      "restrictions": [],
-      "source_refs": [],
-      "evidence": [
-        "docs/specs/node-compat.md"
+      "restrictions": [
+        "支持异步可迭代输入，消费结果在内存中聚合"
       ],
-      "tested_surfaces": [],
+      "source_refs": [
+        "tools/node-compat/stream-consumers.ts"
+      ],
+      "evidence": [
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts"
+      ],
+      "tested_surfaces": [
+        "跨块 UTF-8 解码与 JSON 解析"
+      ],
       "note": ""
     },
     "stream/promises": {
@@ -945,17 +1600,31 @@
     },
     "stream/web": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R11.2",
       "platform_limits": [],
       "restrictions": [
-        "当前未注册；不能以全局 Web Streams 存在冒充 node:stream/web 兼容"
+        "基于 web-streams-polyfill 与 @exodus/bytes。非 UTF 编码只验证了部分标签与输入。",
+        "原生压缩流在关闭时提交有界 Rust 任务，单次输入和输出各不超过 8 MiB。暂不支持边写边读压缩结果。"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/package.json",
+        "tools/node-compat/web-codec.ts",
+        "crates/cavetto-spidermonkey/src/node_tasks/web_codec.rs",
+        "tools/node-compat/text-encoding.ts"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/encoding-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "ReadableStream 与普通 Readable 互转",
+        "CompressionStream 和 DecompressionStream 的 gzip、deflate、deflate-raw 及 Brotli 往返、错误输入和尾随数据校验",
+        "文本编码流拆分代理对，解码流拆分 BOM 与多字节字符"
+      ],
       "note": ""
     },
     "string_decoder": {
@@ -964,51 +1633,80 @@
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "纯 JS string_decoder 1.3.0 shim；有限编码/边界验证"
+        "上游 test-string-decoder.js 的超长字符串分支要求超过 1.75 GiB 可用内存。受引擎堆上限影响，该文件仅作独立诊断。"
       ],
       "source_refs": [
-        "tools/node-compat/builtin-registry.json"
+        "tools/node-compat/builtin-registry.json",
+        "tools/node-compat/string-decoder.ts"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/encoding-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "增量解码、截断序列、缓冲字节、end 重置及上游随机分片"
+      ],
       "note": ""
     },
     "sys": {
       "alias_of": "util",
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "Node 弃用的 util 旧别名；当前 registry 未注册 sys"
+        "util 的旧别名，未模拟 Node 弃用警告"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/util-format.ts",
+        "tools/node-compat/util-diff.ts",
+        "tools/node-compat/abort.ts",
+        "tools/node-compat/call-sites.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs",
+        "tools/node-compat/handled-promise.ts"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/call-sites-interop.mts",
+        "tools/node-compat/worker-services-fixture.cjs"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "旧别名与 util 共享实例",
+        "共享 util 的格式化、差异比较和中止信号接口",
+        "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理"
+      ],
       "note": ""
     },
     "timers": {
       "alias_of": null,
       "status": "partial",
       "target_phase": "R11.3",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "基于 Core 定时器桥的最小 setTimeout/Interval/Immediate 表面；重复定时器合并与取消有界",
-        "未实现所有 Node timer 选项/ref/unref 语义"
+        "原生 ref、unref 和 refresh 维护引用计数。独立脚本在引用归零且其他任务完成后退出，嵌入应用生命周期由宿主控制。重复定时器可合并"
       ],
       "source_refs": [
         "tools/node-compat/timers.cjs",
-        "crates/cavetto-spidermonkey/src/node_tasks.rs"
+        "crates/cavetto-spidermonkey/src/node_tasks.rs",
+        "tools/node-compat/timer-handles.ts",
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "tools/node-compat/bridge.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "docs/evidence/node-r6-ci-final.json"
+        "docs/evidence/node-r6-ci-final.json",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
-        "定时器创建/清除/取消与 generation 关闭"
+        "定时器创建/清除/取消与 generation 关闭",
+        "refresh、数字句柄取消、ref/unref/hasRef",
+        "活跃资源中的定时器、重复定时器与 immediate 生命周期"
       ],
       "note": ""
     },
@@ -1016,68 +1714,133 @@
       "alias_of": null,
       "status": "partial",
       "target_phase": "R11.3",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "setTimeout/setImmediate/Interval/scheduler 子集；AbortSignal 语义需逐项复核"
+        "基于同一受限定时器，跟随宿主生命周期"
       ],
       "source_refs": [
-        "tools/node-compat/timer-promises.cjs"
+        "tools/node-compat/timer-promises.cjs",
+        "tools/node-compat/abort.ts"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/portable-smoke.ts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "AbortSignal 取消、setInterval 迭代、setImmediate 和 scheduler.wait/yield",
+        "AbortSignal.any 的中止原因与 timeout"
+      ],
       "note": ""
     },
     "tls": {
       "alias_of": null,
       "status": "partial",
       "target_phase": "R9.2",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "rustls 强制证书校验与受权端点；无完整 Node TLS 配置/会话复用/证书细节",
-        "TLS 身份由 Rust 持有，不向 JS 暴露密钥"
+        "宿主授权端点和信任根。显式 ca 须匹配宿主 PEM。Linux 使用 rustls，宿主为自有监听器同时配置信任和服务端身份的同一张自签名证书时使用精确证书匹配。会话和证书细节不完整",
+        "TLS 身份由 Rust 持有，不向 JS 暴露密钥",
+        "rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链。Linux 的 Unix 域套接字仍需要有效的服务器名称",
+        "SecureContext 支持构造、常用参数校验和客户端 CA 配置。版本、曲线、会话票据和密码套件的单连接配置尚未完整接入。getCiphers 和证书压缩清单按当前 Rustls 构建返回。",
+        "内置根来自 webpki-root-certs，版本可能与 Node 有差异。extra 仅含宿主配置的根，system 为空。新连接取应用配置与宿主授权的交集。Rustls WebPKI 无法加载 agent8 的 X.509 v1 叶证书。",
+        "详细对端证书只从宿主提供的 extra 补全本地根。服务端密钥和证书须与宿主安装的身份一致。",
+        "rustls 禁止传统重协商，未接入 TLS 1.2 成功重协商。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
-        "crates/cavetto-spidermonkey/src/node_host.rs"
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "tools/node-compat/alpn.ts",
+        "crates/cavetto-spidermonkey/src/node_io/explicit_ca.rs",
+        "tools/node-compat/net.cjs",
+        "crates/cavetto-spidermonkey/src/node_server/unix.rs",
+        "tools/node-compat/tls-context.ts",
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/tls-identity.ts",
+        "tools/node-compat/net-address.ts",
+        "tools/node-compat/url-helpers.ts",
+        "tools/node-compat/tls-ca.ts",
+        "crates/cavetto-spidermonkey/src/node_io/trust.rs",
+        "tools/node-compat/x509.ts",
+        "tools/node-compat/tls-peer.ts",
+        "tools/node-compat/tls-peer-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r5-ci-final.json",
-        "docs/evidence/node-r81-ci-final.json"
+        "docs/evidence/node-r81-ci-final.json",
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/official-cohorts.json",
+        "tools/node-compat/tls-interop.mts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/tls-ca-interop.mts",
+        "tools/node-compat/tls-control-interop.mts"
       ],
       "tested_surfaces": [
         "受权 TLS 客户端/服务端握手",
         "证书校验失败拒绝",
-        "1000 并发 TLS 连接与撤销"
+        "1000 并发 TLS 连接与撤销",
+        "宿主身份的 TLS 回环监听及授权连接",
+        "convertALPNProtocols 对 HTTP/1.1 协议列表的编码",
+        "Linux 显式 CA、SNI 与主机名验证，错误主机名拒绝连接",
+        "checkServerIdentity 的 DNS、IP、IDNA、通配符、CN 回退、引号与错误字段，SecureContext 构造、ALPN 与会话时间校验",
+        "默认密码套件名称与 Rustls 可用清单、tls 及 constants 导出的一致性",
+        "getCACertificates 与 setDefaultCACertificates 的缓存、去重、混合视图和失败回滚。HTTPS 新连接验证默认根替换、清空、显式根覆盖和错误主机名拒绝",
+        "Rustls 回环连接的本地与对端证书、两级及三级证书链、协商套件和临时密钥信息，另对照握手前与关闭后的返回值。",
+        "握手前设置 SNI、服务端拒绝修改、TLS 1.3 重协商错误与回调时序"
       ],
       "note": ""
     },
     "trace_events": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
       "platform_limits": [],
-      "restrictions": [],
-      "source_refs": [],
-      "evidence": [
-        "docs/specs/node-compat.md"
+      "restrictions": [
+        "仅发布给应用内诊断订阅者，不输出宿主追踪文件，不支持 V8 事件"
       ],
-      "tested_surfaces": [],
+      "source_refs": [
+        "tools/node-compat/trace-events.ts",
+        "tools/node-compat/performance.ts"
+      ],
+      "evidence": [
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts"
+      ],
+      "tested_surfaces": [
+        "启停分类，node.async_hooks 和 node.perf.usertiming 的真实事件送达"
+      ],
       "note": ""
     },
     "tty": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
       "platform_limits": [],
-      "restrictions": [],
-      "source_refs": [],
-      "evidence": [
-        "docs/specs/node-compat.md"
+      "restrictions": [
+        "应用没有真实 TTY，终端流构造明确失败。未验证真实终端的原始模式切换，环境颜色探测未覆盖全部终端。"
       ],
-      "tested_surfaces": [],
+      "source_refs": [
+        "tools/node-compat/tty.ts",
+        "tools/node-compat/cursor.ts",
+        "tools/node-compat/bootstrap.cjs"
+      ],
+      "evidence": [
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/socket-interop.mts",
+        "crates/cavetto-spidermonkey/tests/node_server.rs"
+      ],
+      "tested_surfaces": [
+        "isatty 返回 false，拒绝无效文件描述符",
+        "原生 Socket 原型继承、虚拟输出上的光标移动与清屏、窗口尺寸读取、常见环境变量下的颜色深度"
+      ],
       "note": ""
     },
     "url": {
@@ -1086,16 +1849,23 @@
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "url + whatwg-url 组合；旧式 url.parse/format 与 Node 24 边界语义需复核"
+        "whatwg-url、文件路径转换及 Node 旧式 URL 子集，未覆盖全部兼容选项"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/url-helpers.ts",
+        "tools/node-compat/url-pattern.cjs"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "域名转换、文件 URL 往返和编码分隔符拒绝、urlToHttpOptions",
+        "URLPattern 构造、匹配、属性访问顺序及接收者错误"
+      ],
       "note": ""
     },
     "util": {
@@ -1104,43 +1874,77 @@
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "npm util shim；仅常用格式化/继承/类型判断表面"
+        "基于 npm util 扩展。对象显示、代理和原型信息尚有差异。",
+        "test-util-format.js 中清空原型后显示 Object，未保留旧类名。aborted 的回收路径依赖 WeakRef 和 FinalizationRegistry，未强制触发回收。",
+        "只在同一上下文转移 AbortSignal。对访问器动态返回的信号未验证遗漏转移列表时的错误。"
       ],
       "source_refs": [
-        "tools/node-compat/builtin-registry.json"
+        "tools/node-compat/builtin-registry.json",
+        "tools/node-compat/mime.cjs",
+        "tools/node-compat/parse-env.ts",
+        "tools/node-compat/system-errors.ts",
+        "tools/node-compat/util-text.ts",
+        "tools/node-compat/assertions.ts",
+        "tools/node-compat/rate-limit.ts",
+        "tools/node-compat/util-format.ts",
+        "tools/node-compat/util-diff.ts",
+        "tools/node-compat/abort.ts",
+        "tools/node-compat/text-encoding.ts",
+        "tools/node-compat/signal-transfer.ts",
+        "tools/node-compat/call-sites.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs",
+        "tools/node-compat/handled-promise.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
-        "docs/evidence/node-p0-local-baseline.json"
+        "docs/evidence/node-p0-local-baseline.json",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/diff-interop.mts",
+        "tools/node-compat/encoding-interop.mts",
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/call-sites-interop.mts",
+        "tools/node-compat/worker-services-fixture.cjs"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "MIMEType、MIMEParams 与 parseEnv",
+        "部分比较、格式转义、Unicode 替换、系统错误表、debounce 合并和取消、throttle 并发和时间窗口",
+        "formatWithOptions 数字与颜色、格式占位符、JSON 循环和异常，字符串与数组 diff，aborted 监听和参数校验",
+        "TextEncoder 与 TextDecoder 标签、错误、BOM、分块和脱离的缓冲区",
+        "transferableAbortController、transferableAbortSignal、重复转移、取消原因和延迟通知",
+        "getCallSites 的栈深、参数、入口映射和位置，markPromiseAsHandled 对待定和已拒绝 Promise 的处理"
+      ],
       "note": ""
     },
     "util/types": {
       "alias_of": null,
-      "status": "unverified",
+      "status": "partial",
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "已注册但回退为 util.types 或空对象；未验证导出覆盖与行为"
+        "使用 npm util.types，未验证所有类型判断",
+        "排除 V8 External 的特有表示和判定"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/builtin-registry.json"
       ],
       "evidence": [
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/portable-smoke.ts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "isUint8Array 识别 Buffer"
+      ],
       "note": ""
     },
     "v8": {
       "alias_of": null,
-      "status": "unimplemented",
-      "target_phase": "R13",
+      "status": "unsupported",
+      "target_phase": "out_of_scope",
       "platform_limits": [],
       "restrictions": [
-        "跨引擎等价子集需单独裁决；当前无 V8 宿主接口"
+        "排除 V8 引擎接口，包括堆、快照、序列化格式、覆盖率、Promise 钩子与运行参数"
       ],
       "source_refs": [],
       "evidence": [
@@ -1155,7 +1959,7 @@
       "target_phase": "out_of_scope",
       "platform_limits": [],
       "restrictions": [
-        "严格 CSP 禁止 eval/new Function；不通过 eval 伪造隔离 VM"
+        "排除执行上下文、脚本编译、隔离模块及动态求值接口，保持应用 CSP"
       ],
       "source_refs": [],
       "evidence": [
@@ -1167,33 +1971,107 @@
     },
     "wasi": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "WASI 实验性接口；按运行模型评估，当前未实现"
+        "接受已有实例与线性内存，不开放动态编译。预打开目录仅支持名称和长度查询。未实现的路径、套接字、轮询和文件操作返回 ENOSYS。"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/wasi.ts"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/portable-smoke.ts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "选项校验、启动与初始化、参数和环境编码、内存增长、时钟、随机数、退出码",
+        "finalizeBindings 可显式绑定导入内存"
+      ],
       "note": ""
     },
     "worker_threads": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R11.6",
-      "platform_limits": [],
-      "restrictions": [
-        "当前为单应用 realm/Worker 桥接实验，未提供 Node worker_threads API"
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
       ],
-      "source_refs": [],
+      "restrictions": [
+        "Worker 仅运行预打包条目，支持构建期收集的字符串字面量和无插值模板。退出码可回传父线程。workerData 可携带共享缓冲区和非对称密钥。后续消息支持 JSON 和显式移交的 BoundSocket，尚未支持任意结构化克隆。",
+        "排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义",
+        "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
+        "广播和锁限同一应用实例。工作线程没有定时器，发送定向消息时仅主线程支持超时参数。未支持嵌套 Worker 和跨线程端口转移。",
+        "SHARE_ENV 限同一应用实例。Linux 工作线程仅支持同步启动经宿主授权的应用入口，不支持任意命令、异步子进程或 IPC。",
+        "工作线程标准流共用服务帧，每路待发送数据上限为 1 MiB。"
+      ],
+      "source_refs": [
+        "tools/node-compat/worker-threads.ts",
+        "tools/node-compat/child-port.ts",
+        "tools/node-compat/worker-exit.ts",
+        "tools/node-compat/worker-inline-fixture.cjs",
+        "tools/node-compat/worker-data.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker_data.rs",
+        "crates/cavetto-spidermonkey/src/node_threads.rs",
+        "tools/node-compat/clone-policy.ts",
+        "tools/node-compat/thread-message.ts",
+        "tools/node-compat/bridge.cjs",
+        "crates/cavetto-spidermonkey/src/node_io.rs",
+        "tools/node-compat/thread-services.ts",
+        "tools/node-compat/thread-hub.ts",
+        "tools/node-compat/web-locks.ts",
+        "tools/node-compat/broadcast.ts",
+        "tools/node-compat/message-events.ts",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "tools/node-compat/blob-storage.ts",
+        "tools/node-compat/signal-transfer.ts",
+        "tools/node-compat/thread-net-protocol.ts",
+        "tools/node-compat/thread-net-host.ts",
+        "tools/node-compat/child-net-channel.ts",
+        "tools/node-compat/worker-net.ts",
+        "tools/node-compat/net-bound.ts",
+        "tools/node-compat/process-env.ts",
+        "tools/node-compat/command-sync.ts",
+        "tools/node-compat/command-options.ts",
+        "tools/node-compat/command-provider.ts",
+        "tools/node-compat/worker-command-provider.ts",
+        "tools/node-compat/worker-control.ts",
+        "crates/cavetto-spidermonkey/src/node_io/process.rs",
+        "crates/cavetto-spidermonkey/examples/node_async.rs",
+        "tools/node-compat/worker-stdio.ts"
+      ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tests/node/application.ts",
+        "crates/cavetto-spidermonkey/tests/node_application.rs",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/worker-services-interop.mts",
+        "tools/node-compat/worker-services-fixture.cjs",
+        "tools/node-compat/encoding-interop.mts",
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/worker-net-fixture.cjs",
+        "tools/node-compat/worker-env-fixture.cjs",
+        "tools/node-compat/worker-child-fixture.cjs",
+        "tools/node-compat/worker-stdio-interop.mts",
+        "tools/node-compat/worker-stdio-fixture.cjs"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
+        "线程名称、引用计数、消息端口构造、接收消息、标记不可克隆或转移的对象",
+        "广播顺序、关闭和同步取消息，跨线程广播往返",
+        "定向消息回执、目标无监听器、监听器抛错与超时",
+        "共享锁、独占锁、队列顺序、取消、抢占、查询及诊断事件",
+        "消息端口的事件类型与目标",
+        "同一上下文的本地消息端口转移 ArrayBuffer，重复转移失败后保留原始数据",
+        "同一上下文通过消息端口多次转移 AbortSignal，检查别名和取消通知",
+        "Worker 启动参数和双向消息移交 BoundSocket，保留别名，拒绝重复移交，分块双向收发 131173 字节，退出后重新绑定未认领的端口",
+        "Worker 默认环境快照、显式环境替换、SHARE_ENV 跨线程读写、空值、属性描述符、删除和后续线程的隔离",
+        "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝",
+        "预打包 Worker 的标准输入、二进制输出、错误流、默认转发与跨帧写入"
+      ],
       "note": ""
     },
     "zlib": {
@@ -1202,79 +2080,136 @@
       "target_phase": "R10.6",
       "platform_limits": [],
       "restrictions": [
-        "原生 flate2 一次性压缩 + 浏览器 JS 流式子集；输出 8 MiB/流 64 MiB 上限",
-        "Brotli/Zstd 新 API 与完整 Node zlib 选项未实现"
+        "原生 flate2 单次压缩和共享 JS 流式子集，单次输出上限 8 MiB，流式上限 64 MiB。支持 level 0 刷新及残缺 gzip 帧重置错误",
+        "原生 Brotli 和 Zstd 支持有界单次操作及末尾输出的 Transform。输入含字典及输出各限 8 MiB，不支持中途 flush 或全部调优参数"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_io.rs",
         "tools/node-compat/zlib.cjs",
-        "tools/node-compat/zlib-native.cjs"
+        "tools/node-compat/zlib-native.cjs",
+        "crates/cavetto-spidermonkey/src/node_tasks.rs",
+        "tools/node-compat/codec-options.ts",
+        "tools/node-compat/linux-constants.json"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r4-final.json",
-        "tools/node-compat/zlib-native.cjs"
+        "tools/node-compat/zlib-native.cjs",
+        "crates/cavetto-spidermonkey/tests/node_fs.rs",
+        "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/official-cohorts.json"
       ],
       "tested_surfaces": [
         "一次性压缩/解压与输出预算",
-        "流式分块预算与取消"
+        "流式分块预算与取消",
+        "有界单次 Brotli、Zstd 压缩和解压",
+        "Brotli 字典、Zstd 压缩等级、Deflate 构造与 flush、maxOutputLength、零字节输入"
       ],
       "note": ""
     },
     "node:sea": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
       "platform_limits": [],
-      "restrictions": [],
-      "source_refs": [],
-      "evidence": [
-        "docs/specs/node-compat.md"
+      "restrictions": [
+        "应用并非 Node 单可执行文件，只覆盖普通应用行为，没有 SEA 镜像装载器。"
       ],
-      "tested_surfaces": [],
+      "source_refs": [
+        "tools/node-compat/sea.ts"
+      ],
+      "evidence": [
+        "docs/specs/node-compat.md",
+        "tools/node-compat/official-extra.mts"
+      ],
+      "tested_surfaces": [
+        "普通应用 isSea() 及资源读取参数校验和非 SEA 错误"
+      ],
       "note": ""
     },
     "node:sqlite": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R10.7",
-      "platform_limits": [],
+      "platform_limits": [
+        "浏览器 WASI 暂不注册"
+      ],
       "restrictions": [
-        "SQLite 能力与存储配额/隔离边界需单独评估"
+        "只打开内存数据库。禁止 ATTACH 和原生扩展。每代最多 64 个连接，主库页合计至多 64 MiB，每库 8 MiB，单次查询结果上限 4096 行和 1 MiB。",
+        "备份将主库快照写入应用文件区，不支持附加数据库或增量文件锁。活跃写事务中不能备份，反序列化要求没有打开的会话或事务。",
+        "每个库最多 64 个会话。冲突决策通过回滚后重放应用，回调中修改目标库可能影响结果。变更集和镜像各限 8 MiB。",
+        "回调内仅允许同库的其他语句，授权回调内禁止重入。同库 SQL 嵌套最多 8 层。导入的数据库保持非可信模式。迭代器在第一次 next 时读取全部有界结果。文件数据库锁超时用例尚未通过。"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/sqlite.ts",
+        "crates/cavetto-spidermonkey/src/node_tasks/sqlite.rs",
+        "tools/node-compat/linux-constants.json",
+        "crates/cavetto-spidermonkey/src/node_tasks/sqlite/callbacks.rs"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "crates/cavetto-spidermonkey/tests/node_fs.rs",
+        "tools/node-compat/sqlite-interop.mts",
+        "tools/node-compat/official-extra.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "内存数据库、绑定、查询及禁止磁盘与扩展",
+        "事务、列来源、命名参数、布尔值、TypedArray、DataView 和共享缓冲区绑定",
+        "与 Node.js 双向交换数据库镜像、变更集和补丁集，核对筛选、冲突回滚、标签模板、备份进度与文件完整性",
+        "自定义标量函数、聚合与窗口回调、授权、回调重入和异常恢复、连接限制及防御模式，另验 SQL 诊断和迭代器失效"
+      ],
       "note": ""
     },
     "node:test": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
       "platform_limits": [],
       "restrictions": [
-        "评估作为上层应用测试工具的必要性，当前未实现"
+        "仅运行已打包的进程内测试，未支持文件发现、多进程、模块替换、模拟时钟及完整生命周期。快照限应用文件中的字面量和文本比对，未支持命令行更新。",
+        "排除依赖 V8 精确覆盖率和 Inspector 的采集流程"
       ],
-      "source_refs": [],
+      "source_refs": [
+        "tools/node-compat/test-runner.ts",
+        "tools/node-compat/test-mock.ts",
+        "tools/node-compat/test-assertions.ts"
+      ],
       "evidence": [
-        "docs/specs/node-compat.md"
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/test-runner-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "异步 test 与嵌套子测试",
+        "自定义断言、计划计数、异步等待、预期失败和选项优先级",
+        "调用历史、属性读写、按次数恢复、子测试作用域清理和断言匹配器",
+        "快照字面量比对和文件快照序列化",
+        "测试上下文、完整名称、根与子测试钩子"
+      ],
       "note": ""
     },
     "node:test/reporters": {
       "alias_of": null,
-      "status": "unimplemented",
+      "status": "partial",
       "target_phase": "R13",
       "platform_limits": [],
-      "restrictions": [],
-      "source_refs": [],
-      "evidence": [
-        "docs/specs/node-compat.md"
+      "restrictions": [
+        "支持事件流输入。未接入 Node CLI 的报告器加载和文件重定向。TAP 格式、Spec 覆盖率表、彩色输出及异常堆栈仍有差异。"
       ],
-      "tested_surfaces": [],
+      "source_refs": [
+        "tools/node-compat/test-reporters.ts"
+      ],
+      "evidence": [
+        "docs/specs/node-compat.md",
+        "tools/node-compat/portable-smoke.ts"
+      ],
+      "tested_surfaces": [
+        "dot 消费测试事件",
+        "JUnit 的嵌套套件、跳过计数、时间单位与 XML 转义",
+        "Spec 事件缩进、跳过提示和诊断文本",
+        "LCOV 多文件、匿名函数、分支和行覆盖率排序"
+      ],
       "note": ""
     }
   }

@@ -31,6 +31,21 @@ JOURNAL = "org.example.journal"
 FIRST = "maple syrup"
 SECOND = "mango cake"
 SEPARATE = "ginger tea"
+DOWNGRADE = "cavetto-dev error: application selection failed: version downgrade or changed release identity"
+TRIAL_FAILURE = "Trial aborted after denied staged write"
+
+
+def check_downgrade(event, publisher):
+    """Match the CLI diagnostic to a lower release and an unchanged retained profile."""
+    require(type(event["exit"]) is int and event["exit"] == 1 and event["reason"] == DOWNGRADE
+            and type(event["version"]) is int and event["version"] == 1, "unexpected rejection")
+    require(event["before"] == event["after"], "downgrade changed the retained profile")
+    for state in (event["before"], event["after"]):
+        require(state["id"] == APP and state["publisher"] == publisher
+                and state["installed"] is False and state["enabled"] is False and state["version"] is None
+                and state["sandbox_retained"] is True and state["needs_confirmation"] is False
+                and state["previous"] is None and state["revoked_through"] is None
+                and type(state["highest"]) is int and state["highest"] == 3, "invalid retained downgrade state")
 
 
 def endpoint(url):
@@ -63,7 +78,7 @@ class Distribution:
                 "credential exposed in CLI output")
         if reject:
             require(result.returncode != 0 and not result.stdout, "expected CLI rejection")
-            return None
+            return result
         require(result.returncode == 0, f"{arguments[:2]} failed: {result.stderr[-300:]}")
         response = json.loads(result.stdout)
         require(response.get("ok") is True, f"{arguments[:2]} failed")
@@ -187,9 +202,14 @@ throw new Error("Trial aborted after denied staged write");
             result = self.remote(self.reader, "download", *selection, "--out", package)
             require(info == result, "wrong download receipt")
         require(info["digest"] == sha256(package), "wrong package bytes")
+        if reject:
+            before = self.manage("status")
         result = self.remote(self.reader, "install", *selection, "--data-dir", self.user, reject=reject)
         if reject:
-            self.project.record("downgrade-rejected", version=version)
+            event = dict(version=version, exit=result.returncode, reason=result.stderr.strip(),
+                         before=before, after=self.manage("status"))
+            check_downgrade(event, info["publisher"])
+            self.project.record("downgrade-rejected", **event)
             return
         require(result == info, "unexpected installed identity")
         state = self.manage("status")
@@ -203,7 +223,7 @@ throw new Error("Trial aborted after denied staged write");
     def command(self, app_id):
         return [self.desktop, "--app", app_id, "--data-dir", self.user]
 
-    def expect_error(self, marker, *, app_id=APP, blank=False):
+    def expect_error(self, marker, *, app_id=APP, blank=False, expected_version=None):
         # Use a terminal exactly as an interactive user would. This keeps the
         # expected diagnostic on stderr instead of opening a modal dialog.
         master, terminal = pty.openpty()
@@ -228,7 +248,13 @@ throw new Error("Trial aborted after denied staged write");
             require(process.returncode == 1, "expected a rejected desktop launch")
             os.set_blocking(master, False)
             text = os.read(master, 65536).decode(errors="replace")
-            require(marker in text, f"expected {marker!r}, got {text[-300:]}")
+            require(marker in text, f"missing expected diagnostic {marker!r}")
+            if expected_version is not None:
+                lines = text.splitlines()
+                require(any(head.startswith(f"Cavetto: {app_id} version ")
+                            and action.startswith(f"Version {expected_version} is selected.")
+                            for head, action in zip(lines, lines[1:])),
+                        "desktop did not report the recovered selection")
             if blank:
                 elapsed = time.monotonic() - start
                 require(elapsed >= 30, "blank launch skipped its trial deadline")
@@ -335,7 +361,7 @@ throw new Error("Trial aborted after denied staged write");
         pending = self.manage("status", app_id=JOURNAL)
         require(pending["needs_confirmation"] and pending["version"] == 5
                 and pending["previous"] == 4, "missing blank trial")
-        self.expect_error("No usable frame", app_id=JOURNAL, blank=True)
+        self.expect_error("No usable frame", app_id=JOURNAL, blank=True, expected_version=4)
         state = self.manage("status", app_id=JOURNAL)
         require(state["highest"] == 5 and state["version"] == 4
                 and not state["needs_confirmation"], "failed to restore confirmed journal")
@@ -354,7 +380,7 @@ throw new Error("Trial aborted after denied staged write");
         with self.serving():
             self.publish(2, fail=True)
             self.install(2)
-        self.expect_error("Trial aborted after denied staged write")
+        self.expect_error(TRIAL_FAILURE, expected_version=1)
         self.window("recovered", 1, FIRST)
         with self.serving():
             self.publish(3)

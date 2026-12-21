@@ -7,12 +7,15 @@ or prepared profiles.
 """
 
 import argparse
+from datetime import datetime, timezone
 from importlib import import_module
 import json
 from pathlib import Path
 import re
 import tempfile
 
+from dev_credentials import control_env
+from manager_publisher import package
 from manager_x11 import portal_services
 from project_sdk import engine_version, project_artifact, require, sha256, until
 from project_x11 import desktop
@@ -46,6 +49,7 @@ def artifact(project, profile):
 def shared_revision(native, web):
     build = artifact(native, "debug")
     for project in (web, native):
+        project.check_capabilities(["storage.app"])
         require(project.check_map("save-note", reverse=True) == build["revision"],
                 project.target + " did not load the same revision")
     require(artifact(web, "debug") == build, "bundle changed during host comparison")
@@ -68,21 +72,27 @@ def develop(native, web):
             native.status("No saved note")
             require(native.ready != web.ready and web.ready.is_file(), "development descriptors collided")
             before = shared_revision(native, web)
+            idle = {host: host.watch_result("idle", revision=before["revision"]) for host in (native, web)}
             generation = web.state()["generation"]
             native.source.write_text(original + "\nconst broken: = ;\n")
-            for host in (native, web):
-                until(lambda: "Debug build failed" in host.log.read_text(), host.target + " TSX diagnostic")
+            failed = {host: host.watch_result("build_failed", after=cursor, revision=before["revision"])
+                      for host, cursor in idle.items()}
             require(sha256(native.bundle) == before["bundle_sha256"], "failed build replaced shared code")
             require(web.state()["generation"] == generation, "invalid code reached the Worker")
             native.status("No saved note")
             web.expect_value(browser_note)
             web.status("Saved")
-            native.record("both-builds-rejected")
+            web.check_watch_feedback("build")
+            native.record("both-builds-rejected", visible_warning=True)
+            web.check_inspector_source(before["revision"], keep_open=True)
             native.source.write_text(changed_template(original))
-            web.next_generation(generation)
+            web.next_generation(generation, inspect_reload=True)
+            web.check_watch_feedback()
             web.status("Restored locally")
             web.expect_value(browser_note)
-            until(lambda: "Reloaded native application" in native.log.read_text(), "Linux reload")
+            expected = artifact(native, "debug")["revision"]
+            for host, cursor in failed.items():
+                host.watch_result("reloaded", after=cursor, revision=expected)
             native.record("reloaded", **native.engine_observation())
             after = shared_revision(native, web)
             require(after["revision"] != before["revision"], "change had no effect")
@@ -104,6 +114,12 @@ def develop(native, web):
             web.page.screenshot(path=web.output / "web-validation.png")
             native.record("validated-both", saved_in_native=True)
         require(web.ready.is_file(), "Linux shutdown stopped Web Preview")
+        # A fast run can reach the button while the last save still owns the
+        # short controller lease. Wait for its actual expiry before changing owners.
+        expiry = web.control("status")["session"].get("lease_expires_at")
+        if expiry:
+            deadline = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+            until(lambda: datetime.now(timezone.utc) > deadline, "watcher lease expiry", timeout=8)
         web.reload_button()
         web.status("Restored locally")
         web.expect_value(browser_note)
@@ -116,30 +132,53 @@ def develop(native, web):
     return after
 
 
-def verify_recipients(events):
-    """Correlate the GUI selections (including restarts) with this publisher."""
-    def receipts(target, event):
-        return [item for item in events if item["target"] == target and item["event"] == event]
-
+def published_releases(events):
     def publication(event):
-        return receipts("registry", event)
-
-    def desktop_events(event):
-        return receipts("registry-manager", event)
+        return [item for item in events if item["target"] == "registry" and item["event"] == event]
 
     def digest(value):
         require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value), "invalid digest")
         return value
 
     publishers = publication("provisioned")
-    verified = desktop_events("verified")
-    require(len(publishers) == len(verified) == 1, "missing or ambiguous publisher")
+    require(len(publishers) == 1, "missing or ambiguous publisher")
     key = digest(publishers[0]["publisher"])
-    require(verified[0]["publisher_sha256"] == key, "unexpected desktop publisher")
     releases = publication("published")
-    require([item["version"] for item in releases] == [1, 2, 3], "wrong release sequence")
+    require(all(type(r["version"]) is int for r in releases)
+            and [item["version"] for item in releases] == [1, 2, 3], "wrong release sequence")
     signed = {item["version"]: digest(item["signed_sha256"]) for item in releases}
     require(len(set(signed.values())) == 3, "duplicate signed artifact")
+    return key, signed
+
+
+def verify_downloads(files, events, cli):
+    """Verify archived downloads without installing or executing the sample applications."""
+    publisher, signed = published_releases(events)
+    key = files / "publisher.pub"
+    archives = {version: files / f"Journal {version}.cavetto" for version in signed}
+    expected = {key, *archives.values()}
+    require(not files.is_symlink() and files.is_dir() and set(files.iterdir()) == expected
+            and all(not path.is_symlink() and path.is_file() for path in expected), "unexpected download files")
+    require(sha256(key) == publisher, "publisher fingerprint mismatch")
+    rejected = [e for e in events if e["target"] == "registry" and e["event"] == "downgrade-rejected"]
+    require(len(rejected) == 1, "missing or ambiguous downgrade")
+    registry.check_downgrade(rejected[0], publisher)
+    for version, archive in archives.items():
+        require(sha256(archive) == signed[version], "download digest mismatch")
+        info = package(cli, files, control_env(), "verify", "--package", archive, "--public", key)
+        require(info["id"] == registry.APP and info["version"] == version and info["publisher"] == publisher
+                and info["digest"] == signed[version] and info["capabilities"] == ["storage.app"],
+                "signed download differs from publication")
+
+
+def verify_recipients(events):
+    """Correlate the GUI selections (including restarts) with this publisher."""
+    def desktop_events(event):
+        return [item for item in events if item["target"] == "registry-manager" and item["event"] == event]
+
+    key, signed = published_releases(events)
+    verified = desktop_events("verified")
+    require(len(verified) == 1 and verified[0]["publisher_sha256"] == key, "unexpected desktop publisher")
     expected = [(v, signed[v]) for v in (1, 3)]
     require([(r["version"], r["signed_sha256"]) for r in desktop_events("download-verified")] == expected,
             "download differs from publication")
@@ -153,6 +192,52 @@ def verify_recipients(events):
     removed = desktop_events("downloaded-app-complete")
     require(len(removed) == 1 and removed[0]["app_removed"] is True and removed[0]["private_data_removed"] is True,
             "incomplete removal")
+
+
+def verify_handoff(events):
+    """Check the order across CLI recovery, desktop restarts and the final receipt."""
+    verify_recipients(events)
+    cli = ["first-release", "provisioned", "published", "installed", "closed", "closed", "launch-rejected",
+           "published", "installed", "launch-rejected", "closed",
+           "published", "installed", "closed", "closed", "launch-rejected", "closed",
+           "downgrade-rejected", "installed", "closed", "deleted", "installed", "closed", "deleted", "complete"]
+    gui = ["verified", "download-verified", "download-verified",
+           "trusted-fingerprint", "opened-selection", "saved", "desktop-closed",
+           "opened-selection", "trusted-fingerprint", "opened-selection", "saved", "desktop-closed",
+           "opened-selection", "desktop-closed", "downloaded-app-complete"]
+    phases = [("native", ["shared-revision"] * 2), ("registry", cli), ("registry-manager", gui),
+              ("registry", ["ecosystem-complete"])]
+    expected = [(target, name) for target, names in phases for name in names]
+    names = {name for _, name in expected}
+    # Only the notes app belongs to this release chain. A sibling launches during the concurrency test.
+    steps = [e for e in events if e["event"] in names
+             and (e["event"] not in ("closed", "launch-rejected") or e.get("app_id") == registry.APP)]
+    require([(e["target"], e["event"]) for e in steps] == expected and events[-1] is steps[-1],
+            "invalid ecosystem event order")
+    for step in steps:
+        for field in ("version", "highest", "previous", "exit", "restarts", "last_release"):
+            if step.get(field) is not None:
+                require(type(step[field]) is int, "expected integer " + field)
+    installs = [(e["version"], e["previous"]) for e in steps if e["event"] == "installed"]
+    require(installs == [(1, None), (2, 1), (3, 1), (3, None), (3, None)], "unexpected installation history")
+    closed = [(e["version"], e["highest"]) for e in steps if e["event"] == "closed"]
+    require(closed == [(1, 1), (1, 1), (1, 2), (3, 3), (3, 3), (1, 3), (3, 3), (3, 3)],
+            "unexpected recovery or rollback")
+    cli_end = next(e for e in steps if e["event"] == "complete")
+    require(cli_end["last_release"] == 3 and cli_end["uninstalled"] is True and steps[-2]["restarts"] == 2,
+            "incomplete CLI removal or desktop restarts")
+    builds = [e for e in events if e["event"] == "shared-revision"]
+    release = next(e for e in events if e["event"] == "first-release")
+    published = [e for e in events if e["event"] == "published"]
+    reasons = [e["reason"] for e in steps if e["event"] == "launch-rejected"]
+    require(all(e["failing_trial"] is (e["version"] == 2) for e in published)
+            and reasons == ["disabled", registry.TRIAL_FAILURE, "application busy"],
+            "missing staged write rejection or wrong trial")
+    first, end = published[0], events[-1]
+    require(all(builds[-1][k] == release[k] == first[k] for k in ("source_sha256", "config_sha256"))
+            and release["bundle_sha256"] == first["release_sha256"], "changed first release")
+    require(end["first_signed_sha256"] == first["signed_sha256"] and end["debug_revision"] == builds[-1]["revision"]
+            and end["recipients"] == ["cli", "desktop"], "inconsistent final receipt")
 
 
 def deliver(project, executable, build, portal_prefix):
@@ -169,25 +254,41 @@ def deliver(project, executable, build, portal_prefix):
     require(len(first) == 1 and first[0]["release_sha256"] == release["bundle_sha256"]
             and all(first[0][key] == build[key] for key in ("source_sha256", "config_sha256")),
             "published v1 changed after verification")
+    files = project.output / "downloads"
+    files.mkdir(mode=0o700)
+    manager.stage_downloads(distribution, files, (1, 2, 3))
+    verify_downloads(files, project.report["events"], project.cli)
     manager.install_downloads(distribution, portal_prefix)
-    verify_recipients(project.report["events"])
     captures = {name: sha256(project.output / (name + ".png")) for name in
-                ("linux", "linux-saved", "linux-reopened", "web-validation", "web-restored")}
-    project.record("ecosystem-complete", debug_revision=build["revision"],
-                   first_signed_sha256=first[0]["signed_sha256"], recipients=["cli", "desktop"],
-                   developer_captures=captures)
+                ("linux", "linux-saved", "linux-reopened", "web-build-failed", "web-validation", "web-restored")}
+    receipt = dict(debug_revision=build["revision"], first_signed_sha256=first[0]["signed_sha256"],
+                   recipients=["cli", "desktop"], developer_captures=captures)
+    verify_handoff([*project.report["events"], dict(event="ecosystem-complete", target=project.target, **receipt)])
+    project.record("ecosystem-complete", **receipt)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("dev-home", "sdk", "desktop", "out"):
+    for flag in ("dev-home", "out"):
         parser.add_argument("--" + flag, type=Path, required=True)
+    parser.add_argument("--sdk", type=Path)
+    parser.add_argument("--desktop", type=Path)
+    parser.add_argument("--verify-only", action="store_true", help="Recheck signed downloads and recipient receipts in --out")
     parser.add_argument("--executable", help="installed Chromium executable")
     parser.add_argument("--portal-prefix", type=Path, default=Path("/usr"),
                         help="installation prefix of the XDG portal and GTK backend")
     parser.add_argument("--offline", action="store_true", help="require cached npm packages")
     parser.set_defaults(ime=False)
     args = parser.parse_args()
+    if args.verify_only:
+        root = args.out.resolve(strict=True)
+        events = json.loads((root / "summary.json").read_text())["events"]
+        verify_handoff(events)
+        verify_downloads(root / "downloads", events, args.dev_home.resolve(strict=True) / "bin/cavetto-dev")
+        print("Verified three signed downloads, downgrade rejection and desktop receipts")
+        return
+    if not args.sdk or not args.desktop:
+        parser.error("--sdk and --desktop are required to run the application")
     portal_services(args.portal_prefix.resolve())
     # Unit checks on input provenance do not require a browser installation.
     from playwright.sync_api import sync_playwright

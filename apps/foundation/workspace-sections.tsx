@@ -1,9 +1,12 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createSignal, For, Show } from "solid-js";
-import { Action, Heading, theme } from "./app.tsx";
-import { Apps } from "./workspace-apps.tsx";
+import { Action, applications, Heading, theme } from "./app.tsx";
+import { Apps, type AppsProps } from "./workspace-apps.tsx";
 import { Settings } from "./workspace-settings.tsx";
-import { Box, providerVersion, runtimeLabel, sections, type Mounted, type PaneProps, type Task } from "./workspace-ui.tsx";
+import {
+  Box, canOpenApplication, providerVersion, runtimeIdentity, runtimeLabel, sections,
+  type Mounted, type PaneProps, type Task,
+} from "./workspace-ui.tsx";
 
 const phases: Record<string, string> = {
   waiting: "Waiting for the library", preparing: "Preparing", committing: "Writing", verifying: "Verifying",
@@ -20,12 +23,78 @@ const tips: Record<string, string> = {
 };
 const pageSize = 8;
 
+function warning(phase: string) {
+  return ["failed", "unknown", "conflict"].includes(phase);
+}
+
+function SaveRow(props: { task: Task; id?: string }) {
+  const size = () => {
+    const { prepared, phase, bytes } = props.task;
+    if (bytes === undefined) return "";
+    const progress = prepared !== undefined && ["waiting", "preparing", "committing", "cancelling"].includes(phase);
+    return (progress ? prepared + " / " : "") + bytes + " bytes";
+  };
+  return (
+    <row id={props.id} gap={8} align="center" flexWrap={true} justify="between">
+      <row gap={8} align="center" minWidth={0} flexShrink={1}>
+        <column width={7} height={7} radius={4} flexShrink={0}
+          background={warning(props.task.phase) ? theme().warn : theme().muted} />
+        <label color={warning(props.task.phase) ? theme().warn : theme().ink} fontSize={14} flexShrink={1}>
+          {phases[props.task.phase] || props.task.phase}
+        </label>
+      </row>
+      <Show when={!props.id}>
+        <label color={theme().muted} fontSize={13}>{"Save · " + props.task.id.slice(0, 8)}</label>
+      </Show>
+      <Show when={size()}>
+        <label color={theme().muted} fontSize={13}>{size()}</label>
+      </Show>
+    </row>
+  );
+}
+
+export function RecentSaves(props: PaneProps) {
+  const tasks = () => props.state.workspace?.tasks;
+  return (
+    <column id="home-saves" width="full" minWidth={0} flexShrink={0} padding={14} gap={12} radius={14}
+      background={theme().surface} borderColor={theme().line} borderWidth={1}>
+      <row justify="between" align="center" flexWrap={true} gap={6}>
+        <Heading level={2}>Recent saves</Heading>
+        <Action id="home-activity" quiet compact onClick={() => props.request("workspace", { section: "activity" })}>
+          View activity
+        </Action>
+      </row>
+      <Show when={tasks()?.length} fallback={
+        <column gap={6} minWidth={0}>
+          <label color={theme().ink} fontSize={14}>
+            {tasks() ? "No saves yet." : "Task history is unavailable."}
+          </label>
+          <Show when={tasks()}>
+            <label color={theme().muted} width="full" fontSize={13}>
+              Add an article from Reader to your board, then choose Save as.
+            </label>
+          </Show>
+        </column>
+      }>
+        <For each={tasks()?.slice(0, 3)}>
+          {(task, index) => <SaveRow id={"home-save-" + index()} task={task} />}
+        </For>
+      </Show>
+      <row gap={8} flexWrap={true}>
+        <Show when={tasks()?.length === 0}>
+          <Action id="home-save-reader" compact onClick={() => props.request("reader")}>Open Reader</Action>
+        </Show>
+        <Action id="home-save-files" compact onClick={() => props.request("files")}>Open Files</Action>
+      </row>
+    </column>
+  );
+}
+
 function Activity(props: PaneProps) {
   const tasks = () => props.state.workspace?.tasks;
   const latest = () => props.state.workspace?.latestSave;
   const [offset, setOffset] = createSignal(0);
   const [issues, setIssues] = createSignal(false);
-  const warning = (phase: string) => ["failed", "unknown", "conflict"].includes(phase);
   const filtered = () => (tasks() || []).filter(task => !issues() || warning(task.phase));
   const pages = () => Math.ceil(filtered().length / pageSize);
   const page = () => Math.min(offset(), Math.max(0, pages() - 1));
@@ -73,20 +142,7 @@ function Activity(props: PaneProps) {
             <label id="activity-no-issues" color={theme().muted}>No issues in the available history.</label>
           </Show>
           <For each={filtered().slice(page() * pageSize, (page() + 1) * pageSize)}>
-            {(task: Task) => (
-              <row gap={10} align="center" flexWrap={true} justify="between">
-                <label color={theme().muted} fontSize={13}>{"Save · " + task.id.slice(0, 8)}</label>
-                <Show when={task.bytes !== undefined}>
-                  <label color={theme().muted} fontSize={13}>
-                    {task.prepared !== undefined && ["waiting", "preparing", "committing", "cancelling"].includes(task.phase)
-                      ? task.prepared + " / " + task.bytes + " bytes" : task.bytes + " bytes"}
-                  </label>
-                </Show>
-                <label color={warning(task.phase) ? theme().warn : theme().ink}>
-                  {phases[task.phase] || task.phase}
-                </label>
-              </row>
-            )}
+            {task => <SaveRow task={task} />}
           </For>
           <Show when={pages() > 1}>
             <row gap={10} align="center" flexWrap={true}>
@@ -107,6 +163,8 @@ function Activity(props: PaneProps) {
 
 function Control(props: PaneProps) {
   const info = () => props.state.workspace;
+  const destination = (name: string) =>
+    applications.find(item => item.id === name && canOpenApplication(props.state, item.id));
   return (
     <column gap={16} flexShrink={0}>
       <Box title="Current session">
@@ -126,13 +184,26 @@ function Control(props: PaneProps) {
         <For each={info()?.apps || []}>
           {(app: Mounted) => (
             <row align="center" gap={10} flexWrap={true}>
-              <column flexGrow={1} minWidth={0} width={200} gap={4}>
+              <column flexGrow={1} minWidth={194} gap={4}>
                 <Heading level={3}>{app.name + " · " + providerVersion(app)}</Heading>
-                <Show when={app.generation}>
-                  <label fontSize={13} color={theme().muted}>{"Generation " + app.generation?.slice(0, 8)}</label>
+                <Show when={runtimeIdentity(app)}>
+                  {identity => (
+                    <label id={"control-identity-" + app.name} fontSize={13} color={theme().muted}>
+                      {identity()}
+                    </label>
+                  )}
                 </Show>
               </column>
-              <label color={theme().muted}>{app.visible ? "On screen" : app.running ? "Running" : "Stopped"}</label>
+              <label id={"control-status-" + app.name} color={theme().muted}>
+                {app.visible ? "On screen" : app.running ? "Running" : "Stopped"}
+              </label>
+              <Show when={destination(app.name)} keyed>
+                {item => (
+                  <Action id={"control-open-" + item.id} compact onClick={() => props.request(item.id)}>
+                    {"Open " + item.label}
+                  </Action>
+                )}
+              </Show>
             </row>
           )}
         </For>
@@ -141,7 +212,7 @@ function Control(props: PaneProps) {
   );
 }
 
-export function WorkspaceSection(props: PaneProps) {
+export function WorkspaceSection(props: AppsProps) {
   // Rune stores scroll by the mounted node. A page change needs its own
   // scroll container. Fresh activity, permission or theme data does not.
   return (
@@ -162,7 +233,8 @@ export function WorkspaceSection(props: PaneProps) {
             </Show>
           </row>
           <Show when={section === "apps"}>
-            <Apps state={props.state} request={props.request} />
+            <Apps state={props.state} request={props.request}
+              installedSearch={props.installedSearch} clearSearch={props.clearSearch} />
           </Show>
           <Show when={section === "activity"}><Activity state={props.state} request={props.request} /></Show>
           <Show when={section === "control"}><Control state={props.state} request={props.request} /></Show>

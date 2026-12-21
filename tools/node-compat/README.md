@@ -1,10 +1,176 @@
-# Opt-in Node async compatibility experiment
+# Node.js compatibility on SpiderMonkey
 
-This is an independent research feature on the actual Cavetto Core (SpiderMonkey 153.9.0), not the default runtime. Earlier uncommitted Node compatibility scratch files could not be recovered after the environment was rebuilt. This implementation intentionally uses a fresh single-authority module graph; earlier 67/94 test results are not regression evidence for this tree.
+The native Node adapter uses RustCrypto and ring for cryptographic operations, rustls for TLS, x509-parser for certificates, and ed448-goldilocks-plus for Ed448 and X448 on Linux. It requires no OpenSSL headers, libraries or CLI. The CI scripts generate ephemeral CA and server credentials with rcgen. The stock Node.js reference runner retains its own provider. The adapter leaves `process.versions.openssl` unset. Provider-specific upstream skips are recorded separately from passes.
 
-## Execution handoff (Linux-first)
+Prebundled workers accept nested data, binary buffers, shared memory and asymmetric KeyObject and CryptoKey handles at startup. The structured clone stays inside the process. The native key table preserves allowed operations and export restrictions. Worker messages support JSON and explicit transfers of unadopted BoundSocket handles.
 
-The confirmed next-stage plan is [Linux-first Node.js API compatibility / six-target alignment](../../docs/specs/node-compat.md). Begin A01–A08, then R8.2 through R13 with Linux acceptance before the consolidated six-target gate. The A01/A02 full builtin-module inventory and status ledger is [docs/specs/node-api-ledger.md](../../docs/specs/node-api-ledger.md), generated from Node.js v24.24.0 by `tools/node-compat/generate-api-ledger.cjs`; export-name presence is never treated as behavior compatibility. This is a planned execution change only; the existing workflow and runtime are not changed by this document.
+The application build, native development host and Web Worker share the [opt-in integration](../../docs/specs/node-compat.md). Run `npm ci` and `npm ci --prefix tools/node-compat` at the repository root, then `npm run test:node:engine`. Use `npm run dev -- --node-compat=feed-reader` for a single Foundation app. The [Node.js 24.24.0 ledger](../../docs/specs/node-api-ledger.md) records partial implementations and remaining gaps. The evidence sections below describe the runs and scopes at the time they were recorded.
+
+### Runtime inventory and additional upstream checks
+
+Run from the repository root on Linux x64 with Node.js 24.24.0 after building the bootstrap. Use the same pinned Node checkout as the 142-file runner.
+
+```sh
+cargo build --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --features node-compat --example node_async
+exe=crates/cavetto-spidermonkey/target/debug/examples/node_async
+node tools/node-compat/generate-constants.cjs --check
+node tools/node-compat/runtime-gaps.mts "$exe" > runtime-gaps.json
+python3 tools/node-compat/check-worklist.py runtime-gaps.json --remaining remaining.csv
+node tools/node-compat/diff-interop.mts "$exe" > diff-interop.json
+node tools/node-compat/histogram-interop.mts "$exe" > histogram-interop.json
+node tools/node-compat/sqlite-interop.mts "$exe" > sqlite-interop.json
+node tools/node-compat/encoding-interop.mts "$exe" > encoding-interop.json
+node tools/node-compat/events-interop.mts "$exe" > events-interop.json
+node tools/node-compat/tls-interop.mts "$exe" > tls-interop.json
+node tools/node-compat/socket-interop.mts "$exe" > socket-interop.json
+node tools/node-compat/module-interop.mts "$exe" > module-interop.json
+node tools/node-compat/module-resolution-interop.mts "$exe" /workspace/node-official > module-resolution-interop.json
+node tools/node-compat/process-kill-interop.mts "$exe" /workspace/node-official > process-kill-interop.json
+node tools/node-compat/worker-stdio-interop.mts "$exe" /workspace/node-official > worker-stdio-interop.json
+node tools/node-compat/tls-control-interop.mts "$exe" /workspace/node-official > tls-control-interop.json
+node tools/node-compat/module-hooks-interop.mts "$exe" > module-hooks-interop.json
+node tools/node-compat/http-interop.mts "$exe" > http-interop.json
+node tools/node-compat/http2-interop.mts "$exe" > http2-interop.json
+node tools/node-compat/report-interop.mts "$exe" > report-interop.json
+node tools/node-compat/fork-entry.mts "$exe" > fork-entry.json
+node tools/node-compat/test-runner-interop.mts "$exe" > test-runner-interop.json
+node tools/node-compat/worker-services-interop.mts "$exe" > worker-services-interop.json
+node tools/node-compat/websocket-interop.mts "$exe" > websocket-interop.json
+node tools/node-compat/http-proxy-interop.mts "$exe" /workspace/node-official > http-proxy-interop.json
+node tools/node-compat/official-extra.mts /workspace/node-official "$exe" > extra.jsonl
+```
+
+The module probe compares 22 package and file inputs, search paths, map settings, inline map lookup and mapped stack positions against Node 24 with source maps on and off. The native host can opt in through the application’s own `NODE_OPTIONS=--enable-source-maps`. Only the entry bundle is registered. Its map can be inline or in the application's private files. The standalone `find-package-json` upstream probe passes its first URL checks and fails when it dynamically requires a nested fixture. Subsequent CLI loader cases remain unverified.
+
+The socket probe compares TCP lifecycle properties and byte counters, UDP event order and socket options, and terminal helpers on virtual output. TCP writes are submitted in chunks of at most 1 MiB. The reported bufferSize covers queued JavaScript bytes only. There is no physical TTY.
+
+The events probe compares SocketAddress parsing and cloning, sorted BlockList rules and shared updates, AsyncLocalStorage restoration and property descriptors. It also checks same-realm AbortSignal transfer and exception delivery in nextTick and timer callbacks. Startup throws, unhandled promise rejections and process abort flags are outside the implemented capture path. The separate `domain-set-uncaught-exception-capture-after-load` probe fails on SpiderMonkey stack syntax and the bundled script location after checking the error code.
+
+The upstream SocketAddress file requires private native bindings. Its public behavior is probed separately. Address ordering in BlockList output can differ. IPv6 flow labels above 20 bits throw RangeError here. The reference runtime aborted on an out-of-range input during manual verification. This input is excluded from the automated comparison.
+
+The encoding probe compares byte ranges, partial writes, incremental decoder state, split Unicode sequences, stream output, File properties and local ArrayBuffer transfers. Cross-thread transfers remain unsupported. Run `string-decoder` separately with the extra runner. Its ordinary checks run on both engines. The SpiderMonkey context has at most 128 MiB of heap, below the upstream helper’s 1.75 GiB threshold for the oversized string check. This file is excluded from the extra suite count.
+
+The native SQLite session bindings need libclang and Clang headers at build time. The SQLite interoperability probe exchanges main-database images, changesets and patchsets with Node 24, checks rollback and table filtering, and opens the application backup with stock Node for an integrity check. Eleven upstream SQLite files cover transactions, column metadata, binding, functions, aggregates, authorizers, reentrant calls, configuration and limits. The ESM runner bundles imports and top-level await before executing the entry in an async scope. File-backed connections and host extensions remain unavailable. The separate sqlite-timeout probe needs shared file locks and fails before acquiring one.
+
+The HTTP interoperability probe sends two POST requests over one loopback connection. It compares socket reuse, interim status 102, and declared request and response trailers with stock Node. HTTP/1.1 chunked responses can carry undeclared trailers (up to 100 fields and 16 KiB) even without a TE request header. HTTP/1.1 agents queue per origin and support FIFO and LIFO scheduling. Proxy connections bypass the pool. On complete HTTP/1 response heads, the native writer restores the spelling of application field names across partial writes. Hyper still controls field order. For successive requests, the reader keeps raw header and trailer casing and order when captured fields agree with Hyper. Explicit relaxed validation applies only to ordinary field values. Some llhttp leniency flags remain unsupported. The native HTTP/1.1 server allows up to 100 ms for outstanding replies to drain after peer EOF. A Duplex passed to the server through the connection event accepts one ordinary request with a 1 MiB body limit. It does not handle protocol upgrades or pipelining. The HTTPS IncomingMessage test grants only the pinned agent1 identity and ca1 trust anchor to the loopback host.
+
+The diagnostic report probe checks configuration, errors, environment and network exclusions, CPU and memory fields, and JSON writes in private storage. The Linux runtime uses its existing Rust metrics. Its handle list describes application sockets and timers. V8 heap statistics, native stacks and shared library lists are unavailable. Signal handling is local to the application. Fatal error configuration does not install a host crash handler. The report configuration fixture maps startup flags to public setters before running the unmodified test.
+
+For uploads without an explicit length, the client streams chunked bodies over bounded native socket writes. A connection with pending writes is ineligible for reuse even if the peer has sent a complete response.
+
+The HTTP/2 suite runs all 48 `test-http2-compat-*.js` files in the pinned parallel directory. The compatibility API uses Rust h2 for h2c and negotiated TLS, including 1xx headers, deferred uploads for Expect, trailers, resets and server push. It preserves per-connection opening order while polling independent streams concurrently. The socket diagnostic imports `internal/timers` to inspect the session timer. The upstream runner maps that private import to the same `kTimeout` symbol used by the runtime. It does not add an application-facing internal module.
+
+Client uploads buffer up to 256 KiB and responses stream up to 256 KiB per stream. Push promises are limited to same-origin GET and HEAD requests. The client accepts up to 16 pushes per parent and the server admits up to 16 concurrent pushes per application. CONNECT dispatches a server event with a default 405 response and never opens another transport. The self-dial loopback configuration admits up to 16 concurrent listeners while a fixed listener grant still admits one. Applications may supply a Duplex via `performServerHandshake`, a server connection event or the client’s `createConnection`. The Rust h2 driver exchanges up to 16 KiB per write callback with at most 32 bound transports. An idle memory stream creates no referenced network handle. The interop check compares the HTTP/2 preface and two POST round trips without listener or dial grants. The file response adapter streams regular files through the existing app filesystem. It owns descriptors opened from paths and borrows caller-supplied descriptors and FileHandles.
+
+The extended group includes 20 upstream tests for these transports, backpressure and file responses. Full session controls and pipe responses remain incomplete. Another 13 upstream cases cover raw and sent headers, sensitivity flags, repeated fields, informational responses, end-of-stream flags and trailers. A request authority can differ from the authenticated transport endpoint. The session still uses the originally authorized socket.
+
+Rust h2 validates messages. The simoom-hpack decoder tracks name order and never-indexed flags across HEADERS and CONTINUATION frames. It retains up to 128 pending metadata records per connection, with a 64 KiB compressed block budget and a 32 KiB field list limit. Over-budget or unsynchronized metadata may lose order or flags. On output, the adapter reorders fields only in a single frame of at most 16 KiB when dynamic-table insertions and references keep their order.
+
+The TLS probe compares 414 combinations of hostnames, certificate alternative names and common names on Node and SpiderMonkey. It checks error fields, context construction and protocol defaults. The cipher and certificate compression lists describe the actual Rustls provider. The default ring build exposes nine suites and no certificate compression codecs. A client can supply an authorized CA through a SecureContext. Per-connection cipher selection, protocol limits, curves and session tickets are only partially wired. The standalone identity helper does not replace the provider's handshake checks.
+
+Run `node tools/node-compat/process-interop.mts "$exe" "$node_checkout"` with the pinned Node checkout. The probe runs four upstream finalization fixtures, checks the packaged entry, immutable build metadata and loaded builtins, and compares 1,732 environment flag lookups. The public flag list describes Node 24 syntax. It does not grant CLI capabilities. Both sides skip the separate process-config file without config.gypi. The worker services probe checks finalization isolation. Forced garbage collection timing remains unverified.
+
+The standalone node_async driver emits beforeExit at quiescence. A listener can schedule more work. An explicit exit bypasses beforeExit. Resident application instances stay alive while idle.
+
+Run `node tools/node-compat/tls-ca-interop.mts "$exe"` to compare seven fresh HTTPS requests with the repository's v3 test identity. The probe checks clearing and replacing roots, a per-request override, rollback, a sliced DataView, duplicate roots and rejection of an incorrect hostname. Nine upstream tests exercise the public CA methods. The bundled list comes from the Mozilla snapshot in webpki-root-certs and may differ from the Node snapshot. The extra list contains host-configured roots. The sandbox has no ambient system store. The default inventory initially combines bundled and extra. Rustls only uses roots also authorized by the host.
+
+The [API worklist](api-worklist.csv) retains all 87 original name differences from `991c145`, with scope and validation notes. The inventory still reports excluded names. The optional remaining CSV filters them out and lists prototype members blocked by a missing constructor directly under their parent. Once the constructor exists, the next scan checks these members on its prototype. After reviewing changes, run `python3 tools/node-compat/check-worklist.py runtime-gaps.json --update` to refresh name presence. The check reports newly exposed prototype members for classification and preserves the reviewed scope. Run `node tools/node-compat/directory-interop.mts "$exe"` on Linux to compare recursive directory traversal, buffer sizes and Unix byte names. Dir uses the bounded Rust snapshot taken at open time.
+
+Run `node tools/node-compat/prime-interop.mts "$exe"` for the synchronous and asynchronous prime APIs. Run `node tools/node-compat/official-extra.mts "$node_checkout" "$exe" crypto-prime` for the complete upstream file, including its inline worker exit. At build time, `literalWorkerEntries(entry, text)` uses the workspace Babel parser to collect literal Worker bodies for the worker banner. Supply the returned entries together with any file workers. Interpolated templates and arbitrary runtime source are unsupported. The worker bridge snapshots deferred crypto inputs. Explicit exit stops queued jobs after notifying exit listeners. On natural completion, jobs scheduled by exit listeners still run. A nested explicit exit changes the code without a second notification.
+
+The synchronous `module.registerHooks` chain runs on calls through the application loader and `createRequire`. It supports builtin redirects and JSON supplied by hooks or the private application filesystem. Direct `Module.load` handles JSON without populating the shared require cache. Static imports in the build output bypass runtime hooks. Runtime JavaScript compilation, asynchronous hooks and full package resolution remain unsupported.
+
+Run `node tools/node-compat/call-sites-interop.mts "$exe"` with Node 24.24.0 to compare structured call sites with and without source maps. The native binding reads SpiderMonkey SavedFrame metadata. The test compares a packaged entry, both public aliases, column positions, frame limits and argument errors. It does not cover the Node CLI TypeScript loader or dynamically compiled code.
+
+Run `node tools/node-compat/kem-interop.mts "$exe"` using Node 24.24.0 to exchange encapsulations in both directions for P-256, P-384, P-521, X25519 and all three ML-KEM sizes. This checks synchronous and callback forms, input snapshots, key roles, invalid ciphertext lengths and separate output buffers. X448, RSA-KEM and WebCrypto encapsulation are outside this check.
+
+Run `node tools/node-compat/dh-interop.mts "$exe"` to check MODP14 through MODP18 between Node and SpiderMonkey. Each peer generates its own keys. The test exchanges public values and compares the digests of the resulting secrets. The public MODP parameters are checked by `node tools/node-compat/generate-constants.cjs --check`.
+
+Run `node tools/node-compat/ecdh-interop.mts "$exe"` to compare five curves in compressed, hybrid and uncompressed encodings, generated pairs, imported keys and invalid-point handling.
+
+Run `node tools/node-compat/mac-interop.mts "$exe"` to compare every MAC name and alias using raw keys, KeyObjects, chunked updates and WebCrypto KMAC JWK round trips. The extra runner probes the MAC provider instead of a library version for the six upstream MAC and KMAC files. Assertions are unchanged. The Rust host supports AES-CBC for CMAC and AES-GCM for GMAC. GMAC uses the bounded GCM associated data buffer.
+
+Run `node tools/node-compat/certificate-interop.mts "$exe"` to compare freshly signed SPKAC requests, changed challenges and signatures, PEM exports, and the default heap report. The host does not implement the optional Node secure heap CLI flags.
+
+Run `node tools/node-compat/argon2-interop.mts "$exe"` to compare the three Argon2 variants across the sync, callback and WebCrypto APIs. The probe compares real Node and SpiderMonkey without test helpers. It checks sliced views, 48 bytes of associated data, mutation after dispatch, AES key derivation and 36 errors. For the two additional upstream Argon2 files only, the harness maps the provider version guard to the availability of both public functions. All vector assertions are unchanged. The runtime uses rust-argon2 with sequential lanes inside existing crypto jobs. Memory in KiB multiplied by passes must fit 2,000,000, equivalent to the scrypt work budget.
+
+Run `node tools/node-compat/tls-peer-interop.mts "$exe" /path/to/node` with the pinned Node source checkout. Two fresh TLS connections compare the certificate chain on the wire with the detailed legacy chain including the host root. The Node client uses secp384r1 to match the current Rustls build. The probe also checks the negotiated cipher, certificate copies, RSA and EC fields, repeated OU attributes and closed sockets. Server identities must match the host installation. The same probe compares 848 host, email and IP queries including subject fallback and option validation. The offline wildcard fixture covers whole and partial labels, subdomains and multi-label matching.
+
+Four additional upstream HTTPS tests require the agent8 X.509 v1 leaf and currently fail during Rustls server identity loading. Reproduce them by passing `tls-set-default-ca-certificates-{precedence-empty,precedence-bundled,append-https-request,reset-https-request}` to the extra runner in Bash. They are tracked separately from the extra upstream suite.
+
+The inventory loads the public TLS entry before the private modules. Loading `_tls_common` first on the pinned Node version leaves two circular exports undefined. The public entry exposes both `SecureContext` and `createSecureContext` as functions.
+
+The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 508-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator. Only the test adapter maps private imports from `_http_agent`, `_http_common` and `internal/http` to the runtime Agent, parser flags and kOutHeaders symbol.
+
+Run the file and Worker stream tests from the repository root to check descriptor ordering, backpressure and disconnect handling. Each Worker channel sends one frame of at most 24 KiB and waits for acknowledgement. The parent ends the output streams after receiving the final Worker events.
+
+```sh
+tools/node-compat/node_modules/.bin/esbuild tools/node-compat/file-queue.test.mts tools/node-compat/worker-stdio.test.mts --bundle --platform=node --outdir=tools/node-compat/dist --out-extension:.js=.cjs
+node --test tools/node-compat/dist/file-queue.test.cjs tools/node-compat/dist/worker-stdio.test.cjs
+```
+
+All 17 upstream Utf8Stream files run without source edits. The pinned Node.js [stream implementation](vendor/node/UPSTREAM.md) uses the existing Rust file provider. The Linux runner grants one exact child argv for the stdout fixture. Synchronous application re-entry is disabled by default. The child runs the approved bundle under a new SpiderMonkey instance with isolated storage. Its bounded output reaches the parent descriptor after completion.
+
+The directory and stream probes cover concurrent directory reads and close, aborted stat, read-only directory descriptors, lazy dates, inherited stream options, custom filesystem callbacks, FileHandle lifetimes, vector writes, flush and close. The fork probe provisions the same virtual temporary directory in a fresh child instance. It checks the real child exit status.
+
+The filesystem checks cover hard links, relative and virtual absolute symbolic links, dangling targets, directory junctions and Linux ownership calls. Absolute targets are stored relative to the app root and may break after moves between directory levels. The descriptor smoke test verifies inode sharing and unlink behavior. The sandbox test verifies that preexisting external symlinks do not expose host paths.
+
+The WebSocket client comparison checks subprotocol negotiation, text, Blob, split binary transfers and both close directions against a loopback echo service. Messages and queued bytes are bounded to 8 MiB each. The proxy comparison uses the pinned upstream TLS fixture. It checks proxy authentication, bypass rules, CONNECT, restoration and repeated requests with the idle parser limit set to one. Both peers must fall within the same TCP grant. The comparisons do not exercise secure WebSockets or TLS to the proxy itself.
+
+The worker comparison runs the same parent and worker entry on Node and the native host. It checks local message events, cross-thread broadcast and acknowledgments, shared ownership, lock cancellation and exclusive waiter ordering. The native queue tags service frames separately from ordinary messages. Locks and broadcasts are scoped to one application generation. Cross-thread messages support bounded JSON and explicit BoundSocket transfers. Only the parent supports a directed send timeout. Nested workers and cross-thread MessagePort transfers remain unsupported.
+
+Worker creation copies the current application environment unless the caller supplies a replacement object or selects `worker_threads.SHARE_ENV`. In shared mode each read, write, enumeration or deletion uses the same Rust store within that application. Other applications and the host process keep their own environment. The interop fixture compares three isolated Workers and two shared Workers with stock Node, including descriptors, Unicode and deletion. The upstream suite includes both `worker-process-env-shared` and `worker-process-env`.
+
+On Linux a Worker can run the host-approved application entry through `spawnSync` or `execFileSync`. The main thread and Workers share four process slots. Only the wait for an accepted child is accounted for separately from JS execution, up to five seconds per turn. The Worker cannot launch arbitrary commands or asynchronous children. A dedicated child host reads the optional `environment.json` in its private staging directory into `NodeConfig.env` and removes it before running the application. It never installs these variables in the operating system environment. The interop test checks child exit, PID, stdout, inherited and replacement environments, output overflow, and denial of unlisted arguments on the native host.
+
+The test runner comparison checks scoped mocks, method call counts, expected failures, delayed assertion plans and snapshot comparisons. The native reader accepts literal assignments generated by Node and plain file snapshots under the application file grant. It never executes snapshot code. Test discovery, module mocks, mock timers and CLI snapshot updates remain outside this implementation.
+
+The portable smoke test feeds nested test events to JUnit and Spec, then checks LCOV output for multiple files with out-of-order line hits. These checks cover the public reporters independently of Node CLI process startup and output redirection.
+
+The histogram comparison checks byte-for-byte CBOR exports and cross-runtime imports for 15 layouts. The upstream density tests read the original `qrde-r-oracle.json` fixture. Histogram sharing covers top-level structured clones in one application. Nested graphs and cross-worker transfers remain unverified.
+
+The standalone Linux runner uses a dedicated thread and enables `NodeConfig.allow_thread_priority` for the OS tests. Keep it disabled for shared runtime threads, since a priority change persists beyond the realm. The active TCP handle case uses an ephemeral loopback listener. Reference stdout and stderr go to a regular file to avoid a test-runner pipe changing the active handles.
+
+The suite includes original REPL, WASI validation and resource timing tests. Include `test/report` and `test/wasi` in the upstream sparse checkout. The separate `repl-custom-eval` probe passed on SpiderMonkey but timed out on the reference runtime.
+
+The separate `buffer-constants` probe fails on the V8-specific RangeError message for an oversized string. The runtime reports the Buffer package cap and SpiderMonkey string limit. The smoke test verifies aliases and the exception class.
+
+On Linux, the TCP tests check traffic class on the live socket, reset during and after connection, and event loop references across re-listens and socket timeouts. The runner allows localhost DNS for the net files. Removing a reference keeps the socket in the admission count until its transport closes. The HTTP/2 tests cover invalid fields and status codes, empty header names, and session destruction with requests in flight.
+
+The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The extra upstream suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
+
+Linux fixed-command grants cover spawn, execFile and their synchronous counterparts. exec and execSync split simple quoted arguments and use the same exact executable and argv grants. No shell is started. Synchronous calls wait on a private completion channel, leaving unrelated Node events queued. Cluster supports primary settings and Worker wrappers. Linux hosts implementing the child entry protocol can also grant asynchronous spawn and child_process.fork of one exact application bundle and argument list. The child receives its own file root. Output is delivered on completion. IPC and cluster.fork remain unavailable. The extra runner prebundles same-file worker entries and checks their completion callbacks independently.
+
+### Supplemental signature interop
+
+After building `node_async` and `npm run build:node`, run the following with a Node.js v24.24.0 source checkout.
+
+```sh
+node tools/node-compat/rsa-provider-cases.mts node-official crates/cavetto-spidermonkey/target/debug/examples/node_async
+node tools/node-compat/rsa-vectors.mts node-official crates/cavetto-spidermonkey/target/debug/examples/node_async
+node tools/node-compat/rsa-vectors.mts node-official crates/cavetto-spidermonkey/target/debug/examples/node_async --ec
+```
+
+The first command runs the assertion bodies of the two provider-gated upstream cases separately. It loads the original PSS fixture and tests encrypted PKCS#8 export with the first privateEncrypt/publicDecrypt round trip. It leaves the official SKIP verdicts unchanged. The second command checks 18 upstream RSA PKCS#1 v1.5 and PSS vectors with SHA-2 and SHA-3, including deterministic signatures and tamper rejection. The third command checks 18 ECDSA vectors on the three WebCrypto curves and two EdDSA vectors without a context. All checks are separate from the 142-file report. The full WebCrypto files also exercise SHA-1 signatures and 1024-bit keys.
+
+## Linux local transports
+
+Linux hosts can grant an application-private Unix socket path through `NodeConfig.unix_listen` alongside access to `node-files`. The additional `unix_bindings` list accepts exact file paths or Linux abstract names beginning with NUL. Existing Rust struct literals can set it to `Vec::new()`. The listener pins the parent directory and socket inode. A client can connect only to the current generation's listener. Closing the listener preserves a replacement file. TCP clients can bind a loopback source of the same address family. HTTP/1.1 supports streaming a chunked upload while the client reads the response.
+
+The Linux native runtime reports `linux` through both `process.platform` and `os.platform()`. A `net.BoundSocket` owns one non-listening descriptor until close or adoption by a socket or server. Wildcards map to authorized loopback addresses. The descriptor number returned by `fd()` does not serve as an adoption token. The reactor releases idle reservations on revocation.
+
+List a bound handle in the Worker constructor’s `transferList`, or pass it in the transfer list of `worker.postMessage` or `parentPort.postMessage`. The child can return an unused handle, close it or start a server with it. The host routes each request to the sending thread’s own reservations and connections. Read and write requests use chunks up to 24 KiB. Workers cannot bind or dial independently. The worker services probe checks a 131,173-byte echo, aliases, transfer errors, return to the parent, and port reuse after thread exit. The upstream suite includes `net-boundsocket-transfer-worker`.
+
+Run the additional upstream `net-boundsocket` file separately from the extra upstream suite. It expects unprivileged users to be denied port 1. On Linux hosts allowing unprivileged low ports, the following command uses a private network namespace with the default threshold of 1024. Both runtimes execute the unchanged file as an ordinary user. The command requires user namespaces and iproute2.
+
+```sh
+unshare --user --map-root-user --net sh -ec '
+  ip link set lo up
+  unshare --user --map-user=1000 --map-group=1000 node tools/node-compat/official-extra.mts "$1" "$2" net-boundsocket
+' sh /workspace/node-official "$exe"
+```
+
+The official runner detects IPv6 on the test host and grants a sandbox path for upstream PIPE fixtures. It provisions the matching HTTPS identity and explicitly trusts the fixture CA or the self-signed `rsa_cert.crt`. All native connections verify the peer identity and hostname. If the host provisions a single self-signed certificate as both the trust store and the server identity of an owned local listener, rustls uses direct trust with an exact certificate pin, validity, self-signature and usage checks. Other connections use CA validation. For the upstream agent1 service the host also provisions exact SNI aliases via NodeConfig.local_tls_aliases. Only a connection to an owned loopback listener with rejectUnauthorized set to false may use an alias. The client checks the host-provisioned leaf, CA chain and reference name, preserves the requested SNI and reports the original name mismatch through authorizationError. The drain and Unix socket results measure transport with that trust setting. They do not demonstrate Node's permissive certificate mode.
 
 ## Stage A acceptance (A03/A06/A08)
 
@@ -61,15 +227,21 @@ The Linux workload compares original Node/npm and Cavetto for 1000 real Redis cl
 Six-target CI runs desktop native tests, targets Android/iOS simulators with their actual native test executable, and runs a WASI browser pure-module test. Simulator results must be observed independently of cross-build success. Raw TCP is unsupported in ordinary browser WASI mode; an authorized remote gateway is a separate future provider. No physical mobile execution is claimed by a cross-build. The standalone pool workload is bundled into `dist/pool.js`, reuses the same builtin registry, runs two waves of 1,000 queries with at most 16 native connections, and uses the same Core lifecycle acceptance runner. See `docs/evidence/node-async-1000-local.json` for observed local direct and pool results.
 
 
+## Native script lifetime and local DNS
+
+The standalone official driver checks referenced timers and queued work before finishing a script. An unreferenced timer does not keep it alive. The instance runs exit assertions and releases remaining file descriptors before the driver samples resource counts. Embedded applications remain under host lifecycle control. A failing or unfinished top-level `node:test` case fails the script.
+
+A host may authorize a fixed loopback UDP peer or set both endpoints to the same loopback address with port zero for sockets within one instance. When both endpoints are 127.0.0.1:0 and dual_stack_loopback is enabled, the instance can also use [::1]:0. The two address families have separate destinations even if a port number is reused. A wildcard UDP bind remains scoped to the instance’s loopback interface. Each instance-local receiver retains up to 32 pending sends against the existing byte budget. It matches the source address and payload once per datagram, even if the sender has closed. The oldest record expires when the queue fills. The socket options for broadcast and multicast do not grant new destinations. Membership uses the loopback interface. The Linux socket probe joins and leaves IPv4 groups with and without a source filter. IPv6 source-specific membership returns ENOTSUP. DNS wire queries use the granted datagram transport. Setting a resolver address grants no additional access. The resolver has no TCP fallback or implicit system server.
+
 ## P0 HTTP, filesystem, DNS and compression
 
-Direct upstream reuse is recorded in [the source audit](../../docs/evidence/node-p0-source-audit.md). HTTP/1.1 client requests and responses reuse the existing Rust TCP/TLS authority; no independent egress grant or native HTTP server. The existing gateway's separate HTTP policy is not silently bypassed as a new grant: the trusted host explicitly admits the exact TCP endpoint. Production HTTP policy/forwarded gateway needs a separate integration decision. Request bodies and response bodies are bounded to 8 MiB, one request per connection, with streamed response consumption (no socket pooling, chunked upload, HTTP/2 or upgrade). The portable parser is a compatibility experiment, not a production HTTP security audit.
+Direct upstream reuse is recorded in [the source audit](../../docs/evidence/node-p0-source-audit.md). HTTP/1.1 clients use the existing Rust TCP/TLS authority. The trusted host admits the TCP endpoint separately from any gateway policy. Fixed-length buffered uploads have an 8 MiB limit. The native client supports chunked uploads, pooled sockets and streamed response consumption. HTTP/2 uses a separate h2 transport described above.
 
 The new `storage.app.files` grant opens only a cap-std directory under the trusted App data root, not the host filesystem or existing KV storage. The new `network.dns.lookup` grant permits only trusted host names, and resolution does not implicitly authorize a TCP connection. Sync file APIs are bounded; async file/DNS and codec work is dispatched via the existing Tokio blocking pool with eight outstanding operations per generation and per-operation limits. Permission admission and result delivery are checked; an already executing OS syscall cannot always be interrupted or undone. Watchers, total storage quota, DNS record queries and full OS semantics remain open; the follow-up descriptor provider below replaces the whole-file stream adapter.
 
 Native one-shot compression uses flate2 through the existing binary task bridge, with bounded output (8 MiB cap). JS-facing stream classes and Web use the pinned browserify-zlib/pako implementation. Non-default options may use the portable codec; stateful stream output budgets and newer Brotli/Zstd APIs are not claimed. Native output transfers ownership to an external ArrayBuffer; async input takes one owned copy. It is not whole-path zero-copy.
 
-`vm` adaptation is explicitly out of scope: no eval-based Realm emulation will be advertised as Node VM compatibility.
+Native application compatibility comes first. The [scope](../../docs/specs/node-compat.md) excludes `vm`, `v8`, `inspector`, `inspector/promises` and engine-specific hooks. The fixed upstream sample still includes tests that use these hooks. Native `process.exit(code)` retires only the calling application instance. Its host can read `Runtime::node_exit_code` and the final scene until close or reload.
 
 ### P0 tests
 
@@ -78,6 +250,8 @@ node tools/node-compat/build.cjs
 cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_p0 --test node_async --test runtime
 cargo build --release --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example node_async
 bash tools/node-compat/run-p0-ci.sh
+# Run independent lifetime checks with Node 24 and the native example.
+node tools/node-compat/script-lifetime.mts crates/cavetto-spidermonkey/target/release/examples/node_async
 # Set NODE_SOURCE to a clean Node.js checkout at 5ce7963b998f5e944b6f18def1dbe23e7e2e164d including test/.
 mkdir -p results/node-compat
 out=$(mktemp -d results/node-compat/official-XXXXXXXX)
@@ -111,7 +285,7 @@ Still not supported: raw TCP server/listener APIs, full HTTP client pooling/stre
 - The listener explicitly requests backlog 1200 instead of the platform default; the OS may clamp it. Backlog is distinct from the active connection quota. A single atomically admitted SocketLease follows the native transport across HTTP→WS upgrade; pending JS request slots hold only Weak references. The cap applies across outbound and inbound sockets. Revocation and failed admission release native ownership without requiring a JS turn. Wake notifications are coalesced while already ready, and HTTP events are counted alongside transport events. All metadata and payload quotas remain in effect.
 - Native tests run Express, Koa, and ws on both plain and trusted TLS connections (including invalid framing/upgrade, exact live socket counts, held and undelivered buffered request revocation, and external ArrayBuffer cleanup on generation close), and assert Fastify 5.6 fails closed under strict `APPLICATION_POLICY` (`EvalError: call to Function() blocked by CSP`). Audit finding: while `ajv` and `fast-json-stringify` have standalone precompile modes, Fastify's core router `find-my-way` unconditionally invokes `new Function(...)` in `compilePrefixMatch` (prefixes 2–15 chars) and `HandlerStorage.compile` without an interpreted fallback; Fastify 5.6 is therefore recorded as CSP-restricted without disabling CSP. Linux `run-r5-ci.py` defaults to `['express','koa','ws']` for 1000 concurrent connections per framework and protocol, under actual Node and Runtime (RSA baseline; optional ECDSA comparison). Output includes per-workload Linux kernel queue overflows when readable, engine pump time, successful TLS handshake elapsed-time metrics and the post-close resource witness. TLS timing includes scheduling and I/O, not just cryptography.
 - R5 coverage adds a separate eight-case official cohort to the original fixed 56 and extended 16. Only that cohort is granted an explicit ephemeral loopback listener; no outbound grant, internal Node bindings or production V8 emulation. Harness or policy limitations remain failures/unsupported. Web still verifies portable semantics and absence of unauthorized native transport; it cannot claim native listener compatibility.
-- Scope intentionally remains an opt-in converged `Runtime` / `SourceGeneration` / `Subject` compatibility layer with `node-files` bound under Three-Space `App Sandbox` (`<app_sandbox>/storage/node-files`); production GUI scheduling, browser gateway, HTTP/2, raw TCP listener, streaming HTTP request body, complete graceful shutdown, and unrestricted Node TLS configuration are not implemented.
+- Scope intentionally remains an opt-in converged `Runtime` / `SourceGeneration` / `Subject` compatibility layer with `node-files` bound under Three-Space `App Sandbox` (`<app_sandbox>/storage/node-files`); production GUI scheduling, browser gateway, complete graceful shutdown, and unrestricted Node TLS configuration remain outside this coverage. The native runtime also has separately tested HTTP/2, raw TCP listener and streaming request support.
 
 Reproduce: `cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --lib --test node_server -- --nocapture`, then release-build `node_server` and run `python tools/node-compat/run-r5-ci.py` after building the pinned JS bundles.
 

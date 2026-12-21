@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import time
 
-from dev_credentials import control_env
+from dev_credentials import control_env, session_token
 
 
 def until(check, label, timeout=90):
@@ -133,13 +133,48 @@ class NotesProject:
         subprocess.run(command, cwd=cwd or self.root, env=self.env, check=True, timeout=300)
 
     def control(self, *args, rejected=False):
+        response = self.control_reply(*args, rejected=rejected)
+        return response["error"] if rejected else response["data"]
+
+    def control_reply(self, *args, rejected=False):
         process = subprocess.run([self.cli, "--ready-file", self.ready, *args], cwd=self.root,
                                  capture_output=True, text=True, env=self.env, timeout=55)
         require(process.stdout.strip(), f"cavetto-dev {args[0]} returned no result")
         response = json.loads(process.stdout)
-        require(response.get("ok") is (not rejected), f"cavetto-dev {args[0]} {response.get('summary')}")
-        require((process.returncode == 0) is (not rejected), f"cavetto-dev {args[0]} unexpected exit status")
-        return response["error"] if rejected else response["data"]
+        error = response.get("error") or {}
+        require(response.get("ok") is (not rejected),
+                f"cavetto-dev {args[0]} unexpected result {error.get('code') or response.get('summary')}")
+        require(process.returncode == (2 if rejected else 0), f"cavetto-dev {args[0]} unexpected exit status")
+        return response
+
+    def check_capabilities(self, declared):
+        """Check the active SDK declarations separately from host grants."""
+        config = json.loads((self.root / "cavetto.json").read_text())
+        revision = self.control("app", "update-status")["active_code_revision"]
+        project = self.control("cap", "list").get("project")
+        require(project == {"app_id": config["id"], "code_revision": revision, "declared": declared},
+                f"unexpected active SDK capabilities: {project}")
+        self.record("project-capabilities", **project)
+        return project
+
+    def watch_result(self, outcome, *, after=None, revision=None):
+        """Check the next observed result, including failures, before the next edit."""
+        args = [] if after is None else ["--after", after, "--timeout-ms", "50000"]
+        failed = outcome in ("build_failed", "reload_failed")
+        reply = self.control_reply("watch", *args, rejected=failed)
+        if failed:
+            require(reply["error"]["code"] == "WATCH_" + outcome.upper(), "unexpected save failure")
+        result = reply["data"]
+        require(result["outcome"] == outcome, f"expected {outcome}, got {result['outcome']}")
+        watch = self.control("app", "status")["telemetry"]["project_watch"]
+        require(watch == {"connected": True, "sequence": result["sequence"], "outcome": outcome,
+                          "active_code_revision": result["active_code_revision"]},
+                "watch and app status disagree")
+        active = self.control("app", "update-status")["active_code_revision"]
+        require(watch["active_code_revision"] == active and (revision is None or active == revision),
+                "watch status disagrees with the active build")
+        self.record("project-watch", **watch)
+        return result["cursor"]
 
     def query(self, public_id):
         result = self.control("query", "--id", public_id)
@@ -234,7 +269,7 @@ def project_artifact(project, profile, app_id="org.example.notes", *, guide=Fals
                 bundle_sha256=fingerprint, revision=manifest["code_revision"])
 
 
-def run_guide(description, control, exercise):
+def run_guide(description, control, exercise, *, observer=False):
     """Compile one published SDK example and use its controls on both real hosts."""
     import argparse
     from importlib import import_module
@@ -266,6 +301,8 @@ def run_guide(description, control, exercise):
         original_env = native.env
         with desktop(temp, native.env) as env:
             native.env = env
+            if observer:
+                native.env["CAVETTO_DEV_OBSERVER_TOKEN"] = session_token()
             with native.start("native", 1, False, controls=(control,)):
                 exercise(native, native.click, native.window.key, native.window.screenshot)
         native.env = original_env
@@ -276,6 +313,8 @@ def run_guide(description, control, exercise):
             browser = pw.chromium.launch(executable_path=args.executable)
             try:
                 web = import_module("run-web-project").Project(args, temp, browser, existing=native)
+                if observer:
+                    web.env["CAVETTO_DEV_OBSERVER_TOKEN"] = session_token()
                 with web.start(False, control=control):
                     exercise(web, web.pointer, web.page.keyboard.press,
                              lambda path: web.page.screenshot(path=path))

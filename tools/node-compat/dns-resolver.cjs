@@ -1,0 +1,203 @@
+// Spec: docs/specs/node-compat.md
+// DNS wire queries use the same host-authorized datagram transport as dgram.
+// No system nameservers or new network grants are inferred from setServers.
+const packet = require('dns-packet');
+const {createSocket} = require('./dgram.ts');
+const {isIP} = require('./net-address.ts');
+const {received} = require('./argument-errors.ts');
+const {randomBytes} = require('./crypto.cjs');
+const invalid = (name, expected, value) => Object.assign(new TypeError(
+  'The "' + name + '" argument must be ' + expected + '. Received ' + received(value)),
+  {code:'ERR_INVALID_ARG_TYPE'});
+const queryError = (code, syscall, hostname) => Object.assign(
+  new Error(syscall+' '+code+' '+hostname), {code,errno:code,syscall,hostname});
+function endpoint(input, index) {
+  if (typeof input !== 'string') throw invalid('servers['+index+']','of type string',input);
+  const match = /^\[([^\]]+)\](?::(\d+))?$|^([^:]+):(\d+)$/.exec(input);
+  const address = match ? match[1] ?? match[3] : input;
+  const port = Number(match?.[2] ?? match?.[4] ?? 53);
+  const family = isIP(address);
+  if (!family || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw Object.assign(new TypeError('Invalid IP address: '+input), {code:'ERR_INVALID_IP_ADDRESS'});
+  }
+  return {address,port,family};
+}
+function records(answer, type, options) {
+  const out = [];
+  for (const rr of answer.answers) {
+    if (type !== 'ANY' && type !== rr.type) continue;
+    const {data,ttl} = rr;
+    switch (rr.type) {
+      case 'A': case 'AAAA':
+        out.push(type === 'ANY' ? {type:rr.type,address:data,ttl} :
+          options?.ttl ? {address:data,ttl} : data);
+        break;
+      case 'SRV':
+        out.push({...(type==='ANY'?{type:'SRV'}:{}),name:data.target,
+          port:data.port,priority:data.priority,weight:data.weight});
+        break;
+      case 'PTR': case 'NS': case 'CNAME':
+        out.push(type === 'ANY' ? {type:rr.type,value:data} : data);
+        break;
+      case 'TXT': {
+        const entries=data.map(x=>x.toString());
+        out.push(type==='ANY'?{type:'TXT',entries}:entries);
+        break;
+      }
+      case 'SOA':
+        out.push({...(type==='ANY'?{type:'SOA'}:{}),nsname:data.mname,hostmaster:data.rname,
+          serial:data.serial,refresh:data.refresh,retry:data.retry,expire:data.expire,minttl:data.minimum});
+        break;
+      case 'CAA':
+        out.push({...(type==='ANY'?{type:'CAA'}:{}),critical:data.flags,[data.tag]:data.value});
+        break;
+      case 'NAPTR':
+        out.push({...(type==='ANY'?{type:'NAPTR'}:{}),order:data.order,preference:data.preference,
+          flags:data.flags,service:data.services,regexp:data.regexp,replacement:data.replacement});
+        break;
+      case 'TLSA':
+        out.push({...(type==='ANY'?{type:'TLSA'}:{}),certUsage:data.usage,selector:data.selector,
+          match:data.matchingType,data:Uint8Array.from(data.certificate).buffer});
+        break;
+      case 'MX':
+        out.push({...(type==='ANY'?{type:'MX'}:{}),...data});
+        break;
+    }
+  }
+  return out;
+}
+class BaseResolver {
+  #servers = [];
+  #pending = new Set();
+  #timeout;
+  #tries;
+  constructor({timeout=-1,tries=4}={}) {
+    if (!Number.isInteger(timeout)||timeout < -1||timeout>2147483647||
+        !Number.isInteger(tries)||tries<1||tries>2147483647) {
+      throw Object.assign(new RangeError('Invalid Resolver options'),{code:'ERR_OUT_OF_RANGE'});
+    }
+    this.#timeout = timeout === -1 ? 1000 : timeout;
+    this.#tries = tries;
+  }
+  setServers(list) {
+    if (!Array.isArray(list)) throw invalid('servers','an instance of Array',list);
+    if (this.#pending.size) throw Object.assign(new Error('Resolver busy'),{code:'ERR_DNS_SET_SERVERS_FAILED'});
+    this.#servers = Array.from(list, endpoint);
+  }
+  getServers() {
+    return this.#servers.map(({address,port,family})=>port===53?address:
+      (family===6?'['+address+']':address)+':'+port);
+  }
+  cancel() { for (const cancel of [...this.#pending]) cancel(); }
+  _query(hostname, type, options, reverse=false) {
+    if (typeof hostname !== 'string') throw invalid('hostname','of type string',hostname);
+    if (hostname.includes('\0')) throw Object.assign(new TypeError(
+      "The argument 'name' must be a string without null bytes. Received "+require('util').inspect(hostname)),
+      {code:'ERR_INVALID_ARG_VALUE'});
+    const syscall = reverse ? 'getHostByAddr' : 'query'+type;
+    const fail=code=>queryError(code,syscall,hostname);
+    let name=hostname.replace(/\.$/,'');
+    if (reverse) {
+      if (!isIP(hostname)) throw Object.assign(new Error('Invalid IP address'),{code:'EINVAL'});
+      name=reverseName(hostname);
+    }
+    if (!name || name.length>253 || name.split('.').some(s=>!s||s.length>63)) {
+      return Promise.reject(fail('EBADNAME'));
+    }
+    if (!this.#servers.length) return Promise.reject(fail('ENOTFOUND'));
+    return new Promise((resolve,reject)=>{
+      let done=false, socket, timer, attempt=0;
+      const cancel=()=>finish(fail('ECANCELLED'));
+      const cleanup=()=>{
+        clearTimeout(timer);
+        const old=socket;
+        socket=undefined;
+        if (old) { try { old.close(); } catch {} }
+      };
+      const finish=(error, value)=>{
+        if (done) return;
+        done=true;
+        this.#pending.delete(cancel);
+        cleanup();
+        if (error) reject(error); else resolve(value);
+      };
+      this.#pending.add(cancel);
+      const send=()=>{
+        if(done)return;
+        const {family,address,port}=this.#servers[attempt++ % this.#servers.length];
+        try {
+          const id=randomBytes(2).readUInt16BE();
+          const body=packet.encode({id,type:'query',flags:packet.RECURSION_DESIRED,questions:[{name,type}]});
+          const current=socket=createSocket('udp'+family);
+          current.on('error',e=>{if(socket===current)finish(e)});
+          current.on('message',(data,from)=>{
+            if (current!==socket || from.address!==address || from.port!==port) return;
+            let msg;
+            try { msg=packet.decode(data); } catch { return; }
+            const q=msg.questions[0];
+            if(msg.type!=='response'||msg.id!==id||msg.questions.length!==1||
+              q.type!==type||q.name.toLowerCase()!==name.toLowerCase())return;
+            if (msg.rcode!=='NOERROR') return finish(fail(msg.rcode==='NXDOMAIN'?'ENOTFOUND':'E'+msg.rcode));
+            if(msg.flag_tc)return finish(fail('EBADRESP'));
+            const result=records(msg,type,options);
+            finish(result.length?null:fail('ENODATA'),type==='SOA'?result[0]:result);
+          });
+          current.send(body,port,address);
+          timer=setTimeout(()=>{
+            if(current!==socket)return;
+            cleanup();
+            if(attempt>=this.#tries)finish(fail('ETIMEOUT'));else send();
+          },this.#timeout);
+        } catch(e) { finish(e); }
+      };
+      send();
+    });
+  }
+}
+function reverseName(address) {
+  if(isIP(address)===4)return address.split('.').reverse().join('.')+'.in-addr.arpa';
+  const normalized=new URL('http://['+address+']/').hostname.slice(1,-1);
+  const [left,right]=normalized.split('::');
+  const a=left?left.split(':'):[],b=right?right.split(':'):[];
+  return [...a,...Array(8-a.length-b.length).fill('0'),...b]
+    .map(x=>x.padStart(4,'0')).join('').split('').reverse().join('.')+'.ip6.arpa';
+}
+module.exports=function install(dns) {
+  class Resolver extends BaseResolver {}
+  class PromiseResolver extends BaseResolver {}
+  const shared=new BaseResolver();
+  const types={reverse:'PTR',resolveAny:'ANY',resolveSrv:'SRV',resolve4:'A',resolve6:'AAAA',
+    resolveCaa:'CAA',resolveNaptr:'NAPTR',resolveSoa:'SOA',resolveTlsa:'TLSA',
+    resolveCname:'CNAME',resolveNs:'NS',resolvePtr:'PTR',resolveMx:'MX',resolveTxt:'TXT'};
+  for(const [method,type] of Object.entries(types)){
+    const query=function(name,options){return this._query(name,type,options,method==='reverse')};
+    const callback=function(name,options,cb){
+      if(typeof options==='function'){cb=options;options=undefined}
+      if(typeof cb!=='function')throw invalid('callback','of type function',cb);
+      query.call(this,name,options).then(v=>cb(null,v),e=>cb(e));
+    };
+    Resolver.prototype[method]=callback;
+    PromiseResolver.prototype[method]=query;
+    dns[method]=callback.bind(shared);
+    dns.promises[method]=query.bind(shared);
+  }
+  function recordType(rrtype='A'){
+    if(typeof rrtype!=='string')throw invalid('rrtype','of type string',rrtype);
+    if(!Object.values(types).includes(rrtype))throw Object.assign(new TypeError('Invalid DNS record type: '+rrtype),{code:'ERR_INVALID_ARG_VALUE'});
+    return rrtype;
+  }
+  function resolve(name,rrtype,cb){
+    if(typeof rrtype==='function'){cb=rrtype;rrtype=undefined}
+    const type=recordType(rrtype);
+    if(typeof cb!=='function')throw invalid('callback','of type function',cb);
+    this._query(name,type).then(v=>cb(null,v),e=>cb(e));
+  }
+  function resolvePromise(name,rrtype){return this._query(name,recordType(rrtype))}
+  Resolver.prototype.resolve=resolve;
+  PromiseResolver.prototype.resolve=resolvePromise;
+  dns.resolve=resolve.bind(shared);
+  dns.promises.resolve=resolvePromise.bind(shared);
+  dns.Resolver=Resolver;
+  dns.promises.Resolver=PromiseResolver;
+  for(const key of ['getServers','setServers'])dns[key]=dns.promises[key]=shared[key].bind(shared);
+};

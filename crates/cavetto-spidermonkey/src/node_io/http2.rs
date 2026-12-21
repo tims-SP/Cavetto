@@ -1,0 +1,327 @@
+//! HTTP/2 prior knowledge and negotiated h2 on an already-authorized connection.
+//! Each admitted request keeps its permit through delivery or cancellation.
+use super::{Command, Emitter, Event, Stream};
+use crate::node_hpack::{self, Kind, Marks};
+use anyhow::{bail, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use bytes::Bytes;
+use futures_util::{stream::FuturesUnordered, StreamExt};
+use h2::{client, Reason};
+use hyper::Request;
+use serde_json::{json, Value};
+use std::{collections::HashMap, future::poll_fn, time::Duration};
+use tokio::sync::{mpsc, oneshot};
+
+async fn upload(output: &mut h2::SendStream<Bytes>, request: &Value) -> Result<()> {
+    let mut bytes =
+        Bytes::from(STANDARD.decode(request["body"].as_str().context("missing body")?)?);
+    if bytes.len() > 256 * 1024 {
+        bail!("HTTP/2 request body too large");
+    }
+    while !bytes.is_empty() {
+        output.reserve_capacity(bytes.len());
+        // An early response can close the send half while we are stalled
+        // on flow control. Let fetch await the response, which distinguishes
+        // a valid rejection from a reset or transport error.
+        let Some(capacity) = poll_fn(|cx| output.poll_capacity(cx)).await else {
+            return Ok(());
+        };
+        let n = capacity?;
+        output.send_data(bytes.split_to(n.min(bytes.len())), false)?;
+    }
+    if let Some(pairs) = request["trailers"].as_array() {
+        let mut headers = hyper::HeaderMap::new();
+        for pair in pairs {
+            let (name, value) = field(pair)?;
+            headers.append(name, value);
+        }
+        output.send_trailers(headers)?;
+    } else {
+        output.send_data(Bytes::new(), true)?;
+    }
+    Ok(())
+}
+
+fn field(pair: &Value) -> Result<(hyper::header::HeaderName, hyper::header::HeaderValue)> {
+    let name = hyper::header::HeaderName::from_bytes(
+        pair[0].as_str().context("missing name")?.as_bytes(),
+    )?;
+    let mut value =
+        hyper::header::HeaderValue::from_str(pair[1].as_str().context("missing value")?)?;
+    node_hpack::mark(&name, &mut value, pair[2] == true);
+    Ok((name, value))
+}
+
+async fn fetch(
+    marks: Marks,
+    sender: client::SendRequest<Bytes>,
+    request: Value,
+    deferred: Option<oneshot::Receiver<Value>>,
+    emitter: Emitter,
+    socket: u64,
+) -> Result<Value> {
+    let request_id = request["id"].clone();
+    let method = request["method"].as_str().context("missing method")?;
+    let mut builder = Request::builder()
+        .method(method)
+        .version(hyper::Version::HTTP_2)
+        .uri(request["url"].as_str().context("missing URL")?);
+    for pair in request["headers"].as_array().context("missing headers")? {
+        let (name, value) = field(pair)?;
+        builder = builder.header(name, value);
+    }
+    let end = deferred.is_none()
+        && request["endStream"] == true
+        && request["body"] == ""
+        && request["trailers"].is_null();
+    let mut ready = sender.ready().await?;
+    let head = builder.body(())?;
+    let order = request["order"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    let headers = head.headers().clone();
+    let (mut response, mut output) = ready.send_request(head, end)?;
+    let stream_id = output.stream_id().as_u32();
+    marks.send(stream_id, &order, &headers, true);
+    let mut promises = response.push_promises();
+    let receive = async {
+        // Poll the informational queue first even when the final HEADERS
+        // were received in the same TCP segment.
+        while let Some(head) = poll_fn(|cx| response.poll_informational(cx)).await {
+            let head = head?;
+            let mut headers = fields(head.headers())?;
+            headers[":status"] = json!(head.status().as_u16());
+            emitter.send(Event::Http2(
+                socket,
+                json!([request_id,{"information":headers,"sensitive":marks.take(stream_id, Kind::Response(head.status().as_u16()),head.headers())}]),
+                None,
+            ));
+        }
+        Ok::<_, anyhow::Error>(response.await?)
+    };
+    tokio::pin!(receive);
+    let response = if end {
+        receive.await?
+    } else {
+        let send = async {
+            if let Some(body) = deferred {
+                let message = body.await?;
+                upload(&mut output, &message).await
+            } else {
+                upload(&mut output, &request).await
+            }
+        };
+        tokio::select! {
+            // A final response takes precedence over sending more request
+            // bytes if both halves become ready on the same reactor turn.
+            biased;
+            result=&mut receive=>{
+                let _=output.send_data(Bytes::new(),true);
+                result?
+            }
+            result=send=>{ result?; receive.await? },
+        }
+    };
+    let pushed = async {
+        let mut count = 0;
+        while let Some(promise) = promises.push_promise().await {
+            count += 1;
+            if count > 16 {
+                bail!("HTTP/2 push budget exceeded");
+            }
+            let (req, result) = promise?.into_parts();
+            let id = result.stream_id().as_u32();
+            let mut headers = fields(req.headers())?;
+            headers[":method"] = json!(req.method().as_str());
+            headers[":path"] = json!(req.uri().path_and_query().map(|p| p.as_str()));
+            headers[":scheme"] = json!(req.uri().scheme_str());
+            headers[":authority"] = json!(req.uri().authority().map(|a| a.as_str()));
+            // Promised streams have a separate dispatch key from local JS ids.
+            let key = json!(-(i64::from(id)));
+            emitter.send(Event::Http2(
+                socket,
+                json!([key,{"promised":headers,"sensitive":marks.take(id,Kind::Request,req.headers())}]),
+                None,
+            ));
+            let value = match result.await {
+                Ok(response) => deliver(response, &marks, &emitter, socket, &key)
+                    .await
+                    .unwrap_or_else(stream_error),
+                Err(e) => stream_error(e.into()),
+            };
+            emitter.send(Event::Http2(socket, json!([key, value]), None));
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let (value, ()) = tokio::try_join!(
+        deliver(response, &marks, &emitter, socket, &request_id),
+        pushed
+    )?;
+    Ok(value)
+}
+
+async fn deliver(
+    response: hyper::Response<h2::RecvStream>,
+    marks: &Marks,
+    emitter: &Emitter,
+    socket: u64,
+    request_id: &Value,
+) -> Result<Value> {
+    let mut headers = fields(response.headers())?;
+    headers[":status"] = json!(response.status().as_u16());
+    let stream_id = response.body().stream_id().as_u32();
+    let ended = marks
+        .ended(stream_id, Kind::Response(response.status().as_u16()))
+        .unwrap_or_else(|| response.body().is_end_stream());
+    let order = marks.order(stream_id, Kind::Response(response.status().as_u16()));
+    let mut raw = vec![":status".to_owned(), response.status().as_str().to_owned()];
+    for (name, value) in response.headers() {
+        raw.extend([name.to_string(), value.to_str()?.to_owned()]);
+    }
+    let sensitive = marks.take(
+        stream_id,
+        Kind::Response(response.status().as_u16()),
+        response.headers(),
+    );
+    let mut body = response.into_body();
+    let head =
+        json!({"headers":headers,"order":order,"raw":raw,"sensitive":sensitive,"endStream":ended});
+    emitter.send(Event::Http2(socket, json!([request_id, head]), None));
+    let mut remaining = 256 * 1024usize;
+    while let Some(data) = body.data().await {
+        let data = data?;
+        if data.is_empty() {
+            continue;
+        }
+        remaining = remaining
+            .checked_sub(data.len())
+            .context("HTTP/2 response too large")?;
+        let chunk = json!([request_id,{"data":STANDARD.encode(&data)}]);
+        if emitter
+            .tx
+            .send(Event::Http2(socket, chunk, None))
+            .await
+            .is_err()
+        {
+            bail!("HTTP/2 receiver closed");
+        }
+        emitter
+            .metrics
+            .events
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        emitter.wake.notify();
+        body.flow_control().release_capacity(data.len())?;
+    }
+    let trailers = body.trailers().await?;
+    let sensitive = trailers
+        .as_ref()
+        .map(|h| marks.take(stream_id, Kind::Trailers, h));
+    Ok(json!({"trailers":trailers.as_ref().map(fields).transpose()?,"sensitive":sensitive}))
+}
+
+fn stream_error(error: anyhow::Error) -> Value {
+    match error
+        .downcast_ref::<h2::Error>()
+        .and_then(h2::Error::reason)
+    {
+        Some(Reason::NO_ERROR | Reason::CANCEL) => json!({"trailers":null}),
+        Some(reason) => {
+            json!({"error":format!("Stream closed with error code NGHTTP2_{reason:?}"),"code":"ERR_HTTP2_STREAM_ERROR","rstCode":u32::from(reason)})
+        }
+        None => json!({"error":error.to_string()}),
+    }
+}
+
+// Do not overwrite earlier occurrences of repeatable fields. Preserve each
+// Set-Cookie value, including commas in Expires dates.
+fn fields(input: &hyper::HeaderMap) -> Result<Value> {
+    let mut out = json!({});
+    for name in input.keys() {
+        let values = input
+            .get_all(name)
+            .iter()
+            .map(|v| v.to_str())
+            .collect::<Result<Vec<_>, _>>()?;
+        let key = name.as_str();
+        out[key] = match key {
+            "set-cookie" => json!(values),
+            "cookie" => json!(values.join("; ")),
+            _ => json!(values.join(", ")),
+        };
+    }
+    Ok(out)
+}
+
+pub(super) async fn drive(
+    socket: u64,
+    emitter: &Emitter,
+    stream: Stream,
+    commands: &mut mpsc::Receiver<Command>,
+) -> Result<()> {
+    if let Stream::Tls(tls) = &stream {
+        if tls.get_ref().1.alpn_protocol() != Some(b"h2") {
+            bail!("HTTP/2 ALPN negotiation failed");
+        }
+    }
+    let (stream, marks) = node_hpack::observe(stream, false);
+    let (sender, connection) = client::Builder::new()
+        .max_header_list_size(32768)
+        .handshake::<_, Bytes>(stream)
+        .await
+        .context("HTTP/2 handshake")?;
+    emitter.send(Event::Connected(socket, json!({"alpnProtocol":"h2"}), None));
+    let mut active = FuturesUnordered::new();
+    let mut uploads = HashMap::<u64, oneshot::Sender<Value>>::new();
+    // A clean GOAWAY can finish the connection before the per-stream
+    // tasks publish their already received response frames. Drain those
+    // tasks before Resource::drop announces the transport close.
+    let mut complete = false;
+    tokio::pin!(connection);
+    loop {
+        if complete && active.is_empty() {
+            return Ok(());
+        }
+        tokio::select! {
+            result = &mut connection, if !complete => {
+                result.context("HTTP/2 connection")?;
+                complete = true;
+            },
+            msg = commands.recv() => match msg {
+                Some(Command::Http2(request, None)) => {
+                    if let Some(tx)=request["id"].as_u64().and_then(|id|uploads.remove(&id)){
+                        let _=tx.send(request);
+                    }
+                }
+                Some(Command::Http2(request, Some(permit))) => {
+                    let id=request["id"].as_u64().context("missing stream id")?;
+                    let deferred=if request["deferred"]==true {
+                        let (tx,rx)=oneshot::channel();
+                        uploads.insert(id,tx);
+                        Some(rx)
+                    } else { None };
+                    let sender = sender.clone();
+                    let marks = marks.clone();
+                    let emitter = emitter.clone();
+                    active.push(async move {
+                        let value = match tokio::time::timeout(Duration::from_secs(15), fetch(marks, sender, request, deferred, emitter, socket)).await {
+                            Ok(Ok(value)) => value,
+                            Ok(Err(error)) => stream_error(error),
+                            Err(_) => json!({"error":"HTTP/2 request timed out"}),
+                        };
+                        (id,value,permit)
+                    });
+                }
+                Some(Command::End(_)) | None => return Ok(()),
+                _ => bail!("invalid HTTP/2 command"),
+            },
+            Some(result) = active.next(), if !active.is_empty() => {
+                let (id,value,permit) = result;
+                uploads.remove(&id);
+                emitter.send(Event::Http2(socket, json!([id,value]), Some(permit)));
+            }
+        }
+    }
+}

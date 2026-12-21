@@ -91,6 +91,17 @@ pub struct LiveHostCapabilities {
     pub replay: bool,
 }
 
+/// Manifest constraints of the active SDK build, independent of host grants.
+#[derive(Debug, Serialize)]
+pub struct ProjectCapabilities {
+    /// Verified application identity.
+    pub app_id: String,
+    /// Revision of the code running with these declarations.
+    pub code_revision: String,
+    /// An empty list means the project declares no capabilities.
+    pub declared: Vec<String>,
+}
+
 /// Routes Runtime operations to the active application Host.
 pub trait HostDriver: Send + Sync {
     /// The observed UI backend, independent of the VM and execution mode.
@@ -102,6 +113,11 @@ pub trait HostDriver: Send + Sync {
     /// Return the exact SDK artifact activated by this host. Tooling cannot
     /// supply an unrelated manifest for the same application generation.
     fn active_artifact(&self) -> Option<crate::update::ArtifactManifest> {
+        None
+    }
+
+    /// Report only committed SDK declarations. Other targets return None.
+    fn active_project_capabilities(&self) -> Option<ProjectCapabilities> {
         None
     }
 

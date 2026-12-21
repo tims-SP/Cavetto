@@ -1,5 +1,7 @@
 //! DT4.1–DT4.3: SourceMap v3 VLQ Decoder & Solid 2.0 Component / Source <-> Scene Lookup.
 
+mod project;
+
 use base64::Engine as _;
 use cavetto_scene_mutation::{contract::BoundsRect, Scene};
 use parking_lot::Mutex;
@@ -648,6 +650,7 @@ impl SourceLookupRegistry {
                 "publicId": node_pub,
                 "tag": node_tag,
                 "bounds": bounds.get(nid),
+                "projectSource": project::nearest(&comps),
                 "components": comps,
             }));
         }
@@ -657,6 +660,7 @@ impl SourceLookupRegistry {
             "stale": stale,
             "activeCodeRevision": active_code_revision,
             "sourcemapRevision": g.sourcemap.as_ref().map(|s| s.code_revision.clone()),
+            "sceneRevision": scene.revision(),
             "matches": matches,
         })
     }
@@ -788,6 +792,7 @@ mod tests {
         let matches = by_node["matches"].as_array().unwrap();
         assert_eq!(matches.len(), 1);
         let owners = matches[0]["components"].as_array().unwrap();
+        assert_eq!(matches[0]["projectSource"], json!({"path":"src/main.tsx","line":51,"ownerIndex":0}));
         assert_eq!(owners.len(), 3);
         assert_eq!(owners[0]["component_name"], "Show");
         assert_eq!(owners[0]["node_ids"], json!([2]));

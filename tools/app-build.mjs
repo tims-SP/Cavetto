@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** @param {Uint8Array} bytes */
+/** @param {Uint8Array | string} bytes */
 function digest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -178,11 +178,15 @@ async function publish(directory, files) {
  * @param {{
  *   entry: string, output: string, artifactId: string, framework: string, profile: string,
  *   app?: { name: string, version: number, permissions: readonly string[] },
- *   acceptedModules?: readonly string[], configBytes?: Uint8Array
+ *   acceptedModules?: readonly string[], configBytes?: Uint8Array,
+ *   node?: {
+ *     plugin: (record: (id: string, contents: string) => void) => import("esbuild").Plugin,
+ *     banner: Record<string, string>
+ *   }
  * }} options
  * @returns {Promise<void>}
  */
-export async function buildApplication({ entry, output, artifactId, framework, profile, app, acceptedModules = [], configBytes }) {
+export async function buildApplication({ entry, output, artifactId, framework, profile, app, acceptedModules = [], configBytes, node }) {
   const release = profile === "release";
   const digests = new Map();
   const result = await build({
@@ -198,7 +202,8 @@ export async function buildApplication({ entry, output, artifactId, framework, p
     metafile: true,
     define: { "process.env.NODE_ENV": JSON.stringify(release ? "production" : "development") },
     conditions: release ? ["browser", "module", "default"] : ["development", "browser", "module", "default"],
-    plugins: [solidPlugin(release, app ? "@cavetto/sdk/jsx-runtime" : undefined, digests)],
+    plugins: [solidPlugin(release, app ? "@cavetto/sdk/jsx-runtime" : undefined, digests), ...(node ? [node.plugin((id, contents) => digests.set(path.resolve(id), digest(contents)))] : [])],
+    banner: node?.banner,
     logLevel: "info",
   });
   const bundle = result.outputFiles.find(file => file.path === path.resolve(output));
@@ -235,6 +240,7 @@ export async function buildApplication({ entry, output, artifactId, framework, p
     framework,
     build_profile: profile,
     artifact_format: "source_js",
+    ...(node ? { node_compat: true } : {}),
     sourcemap_file: map ? path.basename(map.path) : null,
     sourcemap_digest: map ? digest(map.contents) : null,
     modules,

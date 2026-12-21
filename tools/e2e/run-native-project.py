@@ -18,53 +18,9 @@ import time
 
 from PIL import Image, ImageChops
 
+from project_ime import compose_pinyin, pinyin
 from project_sdk import NotesProject, require, sha256, until
 from project_x11 import X11, desktop
-
-
-@contextmanager
-def pinyin(temp, env):
-    """Configure Fcitx only within the disposable desktop."""
-    profile = Path(env["XDG_CONFIG_HOME"]) / "fcitx5/profile"
-    profile.parent.mkdir(parents=True, exist_ok=True)
-    profile.write_text("""[Groups/0]
-Name=Default
-Default Layout=us
-DefaultIM=pinyin
-
-[Groups/0/Items/0]
-Name=keyboard-us
-Layout=
-
-[Groups/0/Items/1]
-Name=pinyin
-Layout=
-
-[GroupOrder]
-0=Default
-""")
-    env["XMODIFIERS"] = "@im=fcitx"
-    with (temp / "fcitx.log").open("w") as log:
-        process = subprocess.Popen(
-            ["fcitx5", "-D", "--disable=wayland,waylandim,ibusfrontend,kimpanel,notifications,notificationitem"],
-            env=env, stdout=log, stderr=subprocess.STDOUT,
-        )
-    try:
-        def started():
-            require(process.poll() is None, "Fcitx exited before XIM startup")
-            info = subprocess.check_output(["xprop", "-root", "XIM_SERVERS"], env=env, text=True, timeout=10)
-            return "@server=fcitx" in info
-
-        until(started, "Fcitx XIM", timeout=30)
-        yield
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
 
 
 def field_contrast(frame, bounds):
@@ -200,25 +156,6 @@ class NativeNotes(NotesProject):
 
         until(matches, "exact clipboard text", timeout=15)
 
-    def composition(self, before):
-        def method(name):
-            subprocess.run(["fcitx5-remote", "-s", name], env=self.env, check=True, timeout=10)
-            until(lambda: subprocess.check_output(["fcitx5-remote", "-n"], env=self.env, timeout=10,
-                                                  text=True).strip() == name, "input method " + name, timeout=15)
-
-        method("pinyin")
-        self.window.type("nihao", delay=140)
-        self.window.screenshot(self.output / "composing.png")
-        self.value(before)
-        self.window.key("space")
-        self.value(before + "你好")
-        self.window.type("zhong", delay=140)
-        self.window.key("Escape")
-        self.value(before + "你好")
-        method("keyboard-us")
-        self.record("composed", language="zh-CN", cancelled_second_preedit=True)
-        return before + "你好"
-
     def edit(self):
         w = self.window
         text = "lease renewal 1942"
@@ -252,7 +189,7 @@ class NativeNotes(NotesProject):
         w.key("BackSpace")
         self.value(text)
         if self.report["ime"]:
-            text = self.composition(text)
+            text = compose_pinyin(w, self.output, text, self.value, self.record)
         w.key("ctrl+a")
         self.copy(text)
         w.key("End", "Tab")
@@ -480,18 +417,35 @@ class NativeNotes(NotesProject):
             saved = self.edit()
             previous = self.source.read_text()
             revision = sha256(self.bundle)
+            cursor = self.watch_result("idle")
             self.source.write_text(previous + "\nconst broken: = ;\n")
             until(lambda: "Debug build failed" in self.log.read_text(), "diagnostic for invalid TSX")
             require(sha256(self.bundle) == revision, "failed build overwrote the debug bundle")
             self.value(saved)
             self.status("Saved")
             self.record("build-rejected")
+            # The candidate can boot successfully but fail to serialize its
+            # first Inspector batch. The previous VM must still accept input.
+            active = self.check_capabilities(["storage.app"])
+            failed = self.watch_result("build_failed", after=cursor, revision=active["code_revision"])
+            self.source.write_text(previous + '\nReflect.get(globalThis, "__cavettoInspectorPublish")'
+                                   '("test", { get n() { storage.set("note", "uncommitted");'
+                                   ' throw new Error("Rejected snapshot") } });\n')
+            rejected = self.watch_result("reload_failed", after=failed, revision=active["code_revision"])
+            require(sha256(self.bundle) != revision, "expected a distinct compiled candidate")
+            self.click("note-input")
+            self.focus("note-input")
+            self.window.key("End")
+            self.window.type("x")
+            self.value(saved + "x")
+            self.status("Unsaved changes")
+            self.record("inspector-rejected", previous_vm_interactive=True)
             updated = "// second edition\n" + previous.replace('"Restored"', '"Restored v2"')
             self.source.write_text(updated.replace("Card, Input, Label", "Card, Textarea, Label")
                                    .replace("<Input id=", "<Textarea id="))
             self.status("Restored v2")
             self.value(saved)
-            self.check_map("note-input", reverse=True)
+            self.watch_result("reloaded", after=rejected, revision=self.check_map("note-input", reverse=True))
             self.click("note-input")
             self.focus("note-input")
             self.window.key("ctrl+a")

@@ -7,7 +7,10 @@ mod manager;
 mod trial;
 
 use anyhow::{bail, Context, Result};
-use cavetto_core::{app::default_data_dir, Core};
+use cavetto_core::{
+    app::{default_data_dir, InstalledApp},
+    Core,
+};
 use cavetto_dev_host::{start_host, BundleSource, HostRuntimeInit};
 use cavetto_install::Lease;
 use cavetto_rune_host_renderer::RuneUiBackend;
@@ -126,25 +129,12 @@ fn run(args: Args) -> Result<()> {
             .map_err(anyhow::Error::msg)?
             .join("host");
         let app = Arc::new(core.begin_trusted_app(&id)?);
-        // A confirmed application now owns its own VM lease. Release the
-        // profile transaction before starting any publisher-supplied code.
-        let trial = app.needs_confirmation.then_some(core);
-        let init = start_host(
-            BundleSource::SignedApp(app.clone()),
-            "solid".into(),
-            "release".into(),
-            &cache,
-            Arc::new(RuneUiBackend::for_application(DESKTOP_ID)),
-        )
-        .map_err(anyhow::Error::msg)
-        .context("Could not open the installed application")?;
-        let title = format!("{} — Cavetto", app.info.name);
-        if let Some(core) = trial {
-            return trial::launch(init, title, core, app);
-        }
-        let result = show(init, title);
-        drop(app);
-        return result;
+        let candidate = app.needs_confirmation.then_some(app.info.version);
+        let result = open_installed(core, app, &cache);
+        return match candidate {
+            Some(version) => result.with_context(|| trial::failure(&root, &id, version)),
+            None => result,
+        };
     }
 
     let source = BundleSource::Bundled { feed: args.feed };
@@ -171,6 +161,28 @@ fn run(args: Args) -> Result<()> {
     .map_err(anyhow::Error::msg)
     .context("Could not open your Cavetto workspace")?;
     show(init, "Cavetto".into())
+}
+
+fn open_installed(core: Core, app: Arc<InstalledApp>, cache: &Path) -> Result<()> {
+    // A confirmed application now owns its own VM lease. Release the
+    // profile transaction before starting any publisher-supplied code.
+    let trial = app.needs_confirmation.then_some(core);
+    let init = start_host(
+        BundleSource::SignedApp(app.clone()),
+        "solid".into(),
+        "release".into(),
+        cache,
+        Arc::new(RuneUiBackend::for_application(DESKTOP_ID)),
+    )
+    .map_err(anyhow::Error::msg)
+    .context("Could not open the installed application")?;
+    let title = format!("{} — Cavetto", app.info.name);
+    if let Some(core) = trial {
+        return trial::launch(init, title, core, app);
+    }
+    let result = show(init, title);
+    drop(app);
+    result
 }
 
 fn show(init: HostRuntimeInit, title: String) -> Result<()> {
@@ -200,6 +212,14 @@ fn window_error(reason: String, drawn_frames: u64) -> anyhow::Error {
     })
 }
 
+#[cfg(target_os = "linux")]
+fn dialog_text(error: &anyhow::Error) -> String {
+    // Keep publisher-supplied trial diagnostics out of the trusted dialog.
+    error
+        .downcast_ref::<trial::Failure>()
+        .map_or_else(|| format!("{error:#}"), ToString::to_string)
+}
+
 fn report_error(error: &anyhow::Error, interactive: bool) {
     eprintln!("Cavetto: {error:#}");
     #[cfg(target_os = "linux")]
@@ -208,7 +228,7 @@ fn report_error(error: &anyhow::Error, interactive: bool) {
         if std::io::stderr().is_terminal() {
             return;
         }
-        let text: String = format!("{error:#}")
+        let text: String = dialog_text(error)
             .chars()
             .filter(|c| !c.is_control() || *c == '\n')
             .take(1024)

@@ -53,8 +53,19 @@ class TestNodeApiLedger(unittest.TestCase):
         self.assertEqual(derived, set(registered))
         for name, module in self.ledger["modules"].items():
             canonical = name.removeprefix("node:")
-            self.assertEqual(module["registered_in_runtime"], canonical in set(registered), name)
+            self.assertEqual(module["registered_in_runtime"], name in set(registered), name)
             self.assertEqual(module["canonical"], canonical, name)
+
+    def test_engine_specific_scope_keeps_portable_modules(self):
+        modules = self.ledger["modules"]
+        for name in ("vm", "v8", "inspector", "inspector/promises"):
+            row = modules[name]
+            self.assertEqual(row["target_phase"], "out_of_scope", name)
+            self.assertEqual(row["status"], "unsupported", name)
+            self.assertFalse(row["registered_in_runtime"], name)
+        for name in ("process", "worker_threads", "perf_hooks", "trace_events",
+                     "async_hooks", "util/types", "module", "console"):
+            self.assertNotEqual(modules[name]["target_phase"], "out_of_scope", name)
 
     def test_summary_counts_match_module_rows(self):
         summary = self.ledger["summary"]

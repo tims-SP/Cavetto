@@ -4,11 +4,15 @@
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-use super::{model::Draft, FileDialog, InstallationFile};
+use super::{
+    model::{self, Draft},
+    FileDialog, InstallationFile,
+};
 use anyhow::{bail, ensure, Context, Result};
 use cavetto_core::app;
 use cavetto_registry_client::{Client, Download, Entry};
 use std::{
+    collections::BTreeMap,
     net::SocketAddr,
     path::Path,
     sync::Arc,
@@ -33,6 +37,7 @@ pub(super) enum Action {
 pub(super) struct Browser {
     client: Option<Arc<Client>>,
     catalog: Option<Vec<Entry>>,
+    updates: Option<Vec<usize>>,
     start: usize,
     selected: Option<usize>,
     key: Option<Vec<u8>>,
@@ -46,6 +51,68 @@ impl Browser {
 
     pub fn list(&self) -> Option<&[Entry]> {
         self.catalog.as_deref()
+    }
+
+    /// Whether the current catalog is restricted to potential updates.
+    pub fn updates_only(&self) -> bool {
+        self.updates.is_some()
+    }
+
+    /// Number of listings across the pages of the active filter.
+    pub fn count(&self) -> usize {
+        self.updates
+            .as_ref()
+            .map_or_else(|| self.list().map_or(0, <[Entry]>::len), Vec::len)
+    }
+
+    /// Return only visible rows, paired with the original catalog indices
+    /// that identify the exact releases when a button is clicked.
+    pub fn page(&self) -> impl Iterator<Item = (usize, &Entry)> {
+        let list = self.list().unwrap_or_default();
+        (self.start..self.count())
+            .take(PAGE_SIZE)
+            .map(move |offset| {
+                let index = self.updates.as_ref().map_or(offset, |rows| rows[offset]);
+                (index, &list[index])
+            })
+    }
+
+    /// Switch between the full list and newer listings for verified installations.
+    /// Resets the page locally without contacting the registry or selecting a key.
+    ///
+    /// # Errors
+    /// Requires a loaded catalog with no selected release or pending request.
+    pub fn toggle_updates(&mut self, installed: &[model::Entry]) -> Result<()> {
+        ensure!(
+            !self.busy() && self.selected.is_none(),
+            "Return to the catalog first."
+        );
+        let list = self.list().context("Connect to the registry first.")?;
+        self.updates = if self.updates_only() {
+            None
+        } else {
+            // The listing only claims this identity. Review still verifies
+            // the selected bytes with a separately chosen publisher key.
+            let verified: BTreeMap<_, _> = installed
+                .iter()
+                .filter(|entry| entry.info.is_some())
+                .map(|entry| (&entry.status.id, &entry.status))
+                .collect();
+            Some(
+                list.iter()
+                    .enumerate()
+                    .filter_map(|(index, offer)| {
+                        let status = verified.get(&offer.id)?;
+                        (offer.version > status.version?
+                            && model::check_release(status, &offer.publisher, offer.version)
+                                .is_ok())
+                        .then_some(index)
+                    })
+                    .collect(),
+            )
+        };
+        self.start = 0;
+        Ok(())
     }
 
     pub fn start(&self) -> usize {
@@ -122,24 +189,18 @@ impl Browser {
         match action {
             Action::Connect if self.selected.is_none() => {
                 self.catalog = None;
+                self.updates = None;
                 self.start = 0;
                 self.request(Request::List)?;
             }
             Action::Previous if self.selected.is_none() && self.start >= PAGE_SIZE => {
                 self.start -= PAGE_SIZE
             }
-            Action::Next
-                if self.selected.is_none()
-                    && self
-                        .list()
-                        .is_some_and(|list| list.len() > self.start + PAGE_SIZE) =>
-            {
+            Action::Next if self.selected.is_none() && self.count() > self.start + PAGE_SIZE => {
                 self.start += PAGE_SIZE
             }
             Action::Choose(index)
-                if self.selected.is_none()
-                    && (self.start..self.start + PAGE_SIZE).contains(&index)
-                    && self.list().is_some_and(|list| index < list.len()) =>
+                if self.selected.is_none() && self.page().any(|(i, _)| i == index) =>
             {
                 self.key = None;
                 self.selected = Some(index);

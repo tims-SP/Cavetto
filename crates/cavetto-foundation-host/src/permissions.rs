@@ -51,6 +51,16 @@ fn installed_provider(
     version: Option<u64>,
     installation: Option<&str>,
 ) -> Bundle {
+    provider_script(name, buttons, version, installation, "")
+}
+
+fn provider_script(
+    name: &str,
+    buttons: &[&str],
+    version: Option<u64>,
+    installation: Option<&str>,
+    setup: &str,
+) -> Bundle {
     let script = r#"
         const role = "ROLE";
         if (__cavettoCapabilityCall("os.health", "probe").status !== "denied")
@@ -87,10 +97,11 @@ fn installed_provider(
             request = null;
             return JSON.stringify(value);
         };
-    "#
-    .replace("ROLE", name)
-    .replace("BUTTONS", &json!(buttons).to_string());
+    "#;
+    let script = format!("{setup}\n{script}").replace("ROLE", name)
+        .replace("BUTTONS", &json!(buttons).to_string());
     let manifest = json!({
+        "node_compat": !setup.is_empty(),
         "artifact_id": format!("{name}:release"),
         "artifact_digest": format!("{:x}", Sha256::digest(script.as_bytes())),
         "version": version,
@@ -159,6 +170,33 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         READER,
         json!({"action":"collect","id":article}),
     )?;
+    denied(
+        &mut app,
+        &mut core,
+        SHELL,
+        json!({"action":"read_collected","id":article}),
+    );
+    denied(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"read_collected","id":other}),
+    );
+    denied(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"read_collected","id":"unknown"}),
+    );
+    send(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"read_collected","id":article}),
+    )?;
+    assert_eq!(app.active, READER);
+    send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
+    assert_eq!(app.active, BOARD);
     denied(
         &mut app,
         &mut core,
@@ -533,12 +571,20 @@ fn files_panel_contains_only_authorized_names_and_survives_a_redirected_folder(
     fs::create_dir(&docs).unwrap();
     fs::write(docs.join("article-not-a-public-reference.txt"), b"data").unwrap();
     fs::write(docs.join("article-0123456789abcdef.txt"), b"article").unwrap();
+    let imports = home.join("Imports");
+    fs::create_dir(&imports).unwrap();
+    fs::write(imports.join("江上.TXT"), b"book").unwrap();
+    fs::write(imports.join("maple.png"), b"image").unwrap();
     let payload = app.provider_payload(FILES)?.unwrap();
     assert_eq!(
         payload["files"],
-        json!(["Documents/article-0123456789abcdef.txt"])
+        json!([
+            "Documents/article-0123456789abcdef.txt",
+            "Imports/maple.png",
+            "Imports/江上.TXT"
+        ])
     );
-    assert_eq!(payload["storage"]["cavetto_home"]["file_count"], 2);
+    assert_eq!(payload["storage"]["cavetto_home"]["file_count"], 4);
     let serialized = payload.to_string();
     assert!(!serialized.contains("not-a-public-reference"));
     assert!(!serialized.contains("sandbox_dir") && !serialized.contains("sha256"));
@@ -1889,6 +1935,11 @@ fn activity_tracks_saves_and_reconciliation_without_exposing_files_or_authority(
     assert_eq!(waiting["tasks"][0]["prepared"], 0);
     assert!(waiting["latestSave"].is_null());
     assert!(!waiting.to_string().contains(task.as_str()));
+    let home = json!({"action":"workspace","section":"home"});
+    send(&mut app, &mut runtime, SHELL, home)?;
+    let overview = app.workspace_state(&runtime);
+    assert_eq!(overview["tasks"], waiting["tasks"]);
+    assert!(overview["latestSave"].is_null());
     drop(lock);
     let deadline = Instant::now() + Duration::from_secs(10);
     while app.saving() {
@@ -1904,6 +1955,15 @@ fn activity_tracks_saves_and_reconciliation_without_exposing_files_or_authority(
     else {
         return Err("expected a verified receipt".into());
     };
+    let overview = app.workspace_state(&runtime);
+    assert_eq!(overview["tasks"][0]["phase"], "saved");
+    assert!(overview["latestSave"].is_null());
+    assert_eq!(app.status, "Saved. Open Files for the receipt.");
+    let serialized = overview.to_string();
+    for private in [file.as_str(), sha256.as_str(), article.as_str(), task.as_str()] {
+        assert!(!serialized.contains(private));
+    }
+    send(&mut app, &mut runtime, SHELL, activity.clone())?;
     let saved = app.workspace_state(&runtime);
     assert_eq!(saved["latestSave"], json!({"status":"saved","bytes":bytes}));
     let last = &saved["tasks"][0];
@@ -1927,6 +1987,149 @@ fn activity_tracks_saves_and_reconciliation_without_exposing_files_or_authority(
     let reopened = app.workspace_state(&runtime);
     assert_eq!(reopened["latestSave"], json!({"status":"unknown"}));
     assert_eq!(reopened["tasks"][0]["phase"], "saved");
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[cfg(feature = "node-compat")]
+#[test]
+fn node_storage_follows_foundation_install_across_reload() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(10))?;
+    runtime.configure_node_apps(
+        |_| {
+            Some(cavetto_spidermonkey::NodeConfig::sandboxed(include_str!(
+                "../../../tools/node-compat/dist/bootstrap.js"
+            )))
+        },
+        |_| {},
+    );
+    let sources = || -> Result<Sources, String> {
+        let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
+        for index in [READER, BOARD] {
+            bundles[index] = provider_script(
+                APPS[index],
+                &[],
+                None,
+                None,
+                r#"
+                const fs = require("node:fs");
+                const name = "generation.txt";
+                const prev = fs.existsSync(name) ? fs.readFileSync(name, "utf8") : "";
+                fs.writeFileSync(name, prev + "ROLE");
+                "#,
+            );
+        }
+        Ok(Sources {
+            default_feed: false,
+            bundles,
+            skins: BTreeMap::from([("shell-deck".into(), test_skin_bundle("shell-deck", true))]),
+            articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
+        })
+    };
+    let mut app = Workspace::start(&mut runtime, sources()?, dir.path().join("library"))?;
+    let images = APPS[IMAGES];
+    let retained = app.core.app_sandbox_dir(images)?.join("retained.txt");
+    fs::write(&retained, b"original").map_err(|e| e.to_string())?;
+    let healthy = app.bundled_sources[images].clone();
+    let exited = provider_script(
+        images,
+        &[],
+        None,
+        None,
+        r#"cavettoEmit(JSON.stringify([["create",1,"fragment","",""]])); process.exit(1);"#,
+    );
+    app.bundled_sources.insert(images.into(), exited);
+    app.release_optional(&mut runtime, IMAGES)?;
+    for mode in [Restore::Retry, Restore::Enable, Restore::Install] {
+        match mode {
+            Restore::Retry => {}
+            Restore::Enable => {
+                app.core
+                    .set_app_enabled(images, false)
+                    .map_err(|e| e.to_string())?;
+            }
+            Restore::Install => {
+                app.core
+                    .uninstall_tiered(images, UninstallLevel::RetainAppData)?;
+            }
+        }
+        let before = app
+            .core
+            .install_status(images)
+            .map_err(|e| e.to_string())?
+            .unwrap();
+        let error = app
+            .restore_optional(&mut runtime, images, mode)
+            .unwrap_err();
+        assert!(error.contains("retired generation"), "{error}");
+        assert!(!app.apps.contains_key(&IMAGES));
+        let after = app
+            .core
+            .install_status(images)
+            .map_err(|e| e.to_string())?
+            .unwrap();
+        assert_eq!(
+            (before.installed, before.enabled, before.sandbox_retained),
+            (after.installed, after.enabled, after.sandbox_retained)
+        );
+        assert_eq!(fs::read(&retained).map_err(|e| e.to_string())?, b"original");
+    }
+    app.bundled_sources.insert(images.into(), healthy);
+    app.restore_optional(&mut runtime, images, Restore::Install)?;
+    assert!(runtime.subject(app.apps[&IMAGES].target)?.is_live());
+    let original = app.apps[&BOARD].target;
+    let mut candidate = sources()?;
+    // Exiting after emitting a valid frame must not replace the live board.
+    candidate.bundles[BOARD] = provider_script(
+        APPS[BOARD],
+        &[],
+        None,
+        None,
+        r#"cavettoEmit(JSON.stringify([["create",1,"fragment","",""]])); process.exit(1);"#,
+    );
+    candidate.bundles[READER] = provider(APPS[READER]);
+    let failure = app.reload_with(&mut runtime, candidate, |_, _| Ok(())).unwrap_err();
+    assert!(failure.contains("retired generation"), "{failure}");
+    assert_eq!(app.apps[&BOARD].target, original);
+    assert!(runtime.subject(original)?.is_live());
+    assert!(runtime.scene(original)?.root_id().is_some());
+    app.reload_with(&mut runtime, sources()?, |_, _| Ok(()))?;
+    for index in [READER, BOARD] {
+        let file = app
+            .core
+            .app_sandbox_dir(APPS[index])?
+            .join("storage/node-files/generation.txt");
+        assert_eq!(fs::read_to_string(file).unwrap(), APPS[index].repeat(2));
+    }
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"switch_skin","skin":"deck"}),
+    )?;
+    assert_eq!(app.skin(), Skin::deck());
+    app.close(&mut runtime);
+
+    // A deck that exits with both surfaces present still needs the standard shell.
+    let exited_deck = provider_script(
+        "shell-deck",
+        &[],
+        None,
+        None,
+        r#"cavettoEmit(JSON.stringify([
+            ["create",1,"fragment","",""],
+            ["create",2,"element","column",""], ["attr",2,"id","app-surface"], ["insert",1,2,null],
+            ["create",3,"element","column",""], ["attr",3,"id","aux-surface"], ["insert",1,3,null]
+        ])); process.exit(0);"#,
+    );
+    let app = Workspace::start(
+        &mut runtime,
+        sources()?.with_skin("shell-deck", exited_deck),
+        dir.path().join("library"),
+    )?;
+    assert_eq!(app.skin(), Skin::columns());
+    assert!(runtime.subject(app.shell())?.is_live());
     app.close(&mut runtime);
     Ok(())
 }
