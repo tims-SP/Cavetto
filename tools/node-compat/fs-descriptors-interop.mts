@@ -114,6 +114,54 @@ async function probeFiles(){
     });
     pairs.push([method,history]);
   }
+  const base='cavetto-rmdir-probe';
+  fs.mkdirSync(base);
+  const outcome=(fn)=>{try{fn();return 'no-throw'}catch(e){return e.code}};
+  const tree=base+'/tree';
+  fs.mkdirSync(tree+'/deep',{recursive:true});
+  fs.writeFileSync(tree+'/deep/keep.txt','keep');
+  fs.writeFileSync(base+'/sibling.txt','sib');
+  fs.symlinkSync('tree',base+'/link');
+  fs.rmdirSync(tree,{recursive:true});
+  pairs.push(['recursive.files',fs.readFileSync(base+'/sibling.txt','utf8')]);
+  pairs.push(['recursive.removed',fs.existsSync(tree)]);
+  pairs.push(['recursive.symlink',outcome(()=>fs.rmdirSync(base+'/link',{recursive:true}))]);
+  fs.mkdirSync(tree);
+  fs.writeFileSync(tree+'/a.txt','a');
+  pairs.push(['nonrecursive.nonempty',outcome(()=>fs.rmdirSync(tree))]);
+  fs.unlinkSync(tree+'/a.txt');
+  fs.rmdirSync(tree);
+  pairs.push(['nonrecursive.empty',fs.existsSync(tree)]);
+  fs.mkdirSync(tree+'/x',{recursive:true});
+  fs.rmdirSync(tree,{recursive:true});
+  pairs.push(['deleted',fs.existsSync(tree)]);
+  pairs.push(['sibling.kept',fs.readFileSync(base+'/sibling.txt','utf8')]);
+  pairs.push(['invalidOption.sync',outcome(()=>fs.rmdirSync(base+'/tree',{recursive:'yes'}))]);
+  fs.mkdirSync(tree);
+  let dispatched=false;
+  const deletion=new Promise((resolve,reject)=>fs.rmdir(tree,{recursive:true},err=>{
+    if(err)return reject(err);
+    pairs.push(['rmdir.callback',dispatched,fs.existsSync(tree)]);
+    resolve();
+  }));
+  dispatched=true;
+  await deletion;
+  const sibling=base+'/sibling.txt';
+  for(const ignore of ['',5,{},[],['ok',7],['',1]]){
+    const result=outcome(()=>fs.watch(sibling,{ignore}).close());
+    pairs.push(['watch.ignore',ignore,result]);
+  }
+  const order=[];
+  const reader=fs.createReadStream(sibling,{fs:{...fs,open(p,flags,mode,cb){
+    order.push('open');
+    process.nextTick(()=>cb(Object.assign(new Error('boom'),{code:'EIO'})));
+  }}});
+  await new Promise(resolve=>{
+    reader.on('error',e=>order.push(['error',e.code,reader.destroyed]));
+    reader.once('close',()=>{order.push('close');resolve()});
+  });
+  pairs.push(['readStream.order',order]);
+  fs.rmSync(base,{recursive:true,force:true});
   return pairs;
   }
 function emit(pairs){
@@ -137,7 +185,7 @@ try{
   const ref=run(process.execPath,[probe],dir);
   await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
-  assert.ok(Array.isArray(ref)&&ref.length===44,JSON.stringify(ref));
+  assert.ok(Array.isArray(ref)&&ref.length===60,JSON.stringify(ref));
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 }finally{rmSync(dir,{recursive:true,force:true})}
