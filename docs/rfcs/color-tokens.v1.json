@@ -121,5 +121,10 @@
     { "mode": "light", "base": 1, "state": "hover", "adjust": -0.25, "q": 1.75, "fill": "#E4EDFF" },
     { "mode": "dark", "base": 1, "state": "pressed", "adjust": 0, "q": 3, "fill": "#152A65" },
     { "mode": "dark", "base": 2, "state": "hover", "adjust": -3, "q": 2, "fill": "#102153" }
+  ],
+  "outlineCases": [
+    { "contrast": "standard", "surface": "#666666", "source": "#000000", "fills": ["#000000", "#010101", "#060606"], "needsOutline": [false, false, false] },
+    { "contrast": "enhanced", "surface": "#666666", "source": "#000000", "fills": ["#000000", "#010101", "#060606"], "needsOutline": [true, true, true] },
+    { "contrast": "standard", "surface": "#666666", "source": "#000000", "hoverValue": "#333333", "fills": ["#000000", "#333333", "#060606"], "needsOutline": [false, true, false] }
   ]
 }
