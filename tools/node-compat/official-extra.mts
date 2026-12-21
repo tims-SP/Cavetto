@@ -607,7 +607,8 @@ try {
     const ref = reference.status !== 0 ? "FAIL" : /#\s*skip/i.test(referenceOutput) ? "SKIP" : "PASS";
     const verdict = run.error?.message.includes("ETIMEDOUT") ? "TIMEOUT" : run.status === 0 ? result.verdict ?? "FAIL" : "FAIL";
     if (verdict !== "PASS" || ref !== "PASS") failures++;
-    console.log(JSON.stringify({name,ref,verdict,reason:ref !== "PASS" ? referenceOutput.slice(0,400) : result.error ?? result.reason ?? run.error?.message ?? run.stderr?.slice(-250) ?? ""}));
+    const refReason = ref === "SKIP" ? referenceOutput.slice(0,400) : ref === "FAIL" ? [reference.error?.message, "status=" + reference.status, "signal=" + reference.signal, referenceOutput.slice(0,400)].filter(Boolean).join(" ") : undefined;
+    console.log(JSON.stringify({name,ref,verdict,reason:refReason ?? result.error ?? result.reason ?? run.error?.message ?? run.stderr?.slice(-250) ?? ""}));
   }
 } finally { rmSync(dir,{recursive:true,force:true}); }
 if (failures) process.exitCode = 1;
