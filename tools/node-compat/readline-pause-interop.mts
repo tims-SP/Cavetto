@@ -10,8 +10,7 @@ if(!executable||process.versions.node!=="24.24.0")throw Error("Expected node_asy
 const dir=mkdtempSync(join(tmpdir(),"cavetto-readline-pause-"));
 const probe=join(dir,"entry.cjs");
 const script=String.raw`'use strict';
-const payload = (() => {
-  const readline = process.getBuiltinModule("readline");
+function exercise(readline){
   const PassThrough = process.getBuiltinModule("stream").PassThrough;
   const events = [];
   const input = new PassThrough();
@@ -58,8 +57,8 @@ const payload = (() => {
     afterCloseError: afterCloseError,
     afterCloseResumeError: afterCloseResumeError
   };
-})();
-
+}
+const payload = ["readline","readline/promises"].map(name=>exercise(process.getBuiltinModule(name)));
 const answer=JSON.stringify({status:"PASS",payload:JSON.stringify(payload)});
 if(typeof cavettoEmit==="function"){
   cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","",answer],["insert",1,2,null]]));
@@ -80,5 +79,5 @@ try{
   const ref=run(process.execPath,[probe],dir);
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,join(dir,"app")],dir);
   assert.deepEqual(actual,ref);
-  console.log(JSON.stringify({status:"PASS",events:ref.events}));
+  console.log(JSON.stringify({status:"PASS",events:ref.map((entry:{events:string[]})=>entry.events)}));
 }finally{rmSync(dir,{recursive:true,force:true})}
