@@ -23,6 +23,12 @@ npm run build
 
 编辑 src/main.tsx 即可更改笔记功能。模板通过公开的 Input、Button、Card 和 Label 组件显示文本、保存状态和读写错误。选择 Save 后等待 Saved，再关闭并在相同项目、相同宿主和相同应用 ID 下重启。Restored 表示恢复了上一次保存的本地数据。拒绝访问或不支持存储时会给出错误码。未保存的内存状态会在重载或退出时丢失。
 
+## 显式启用编译期求值
+
+仅在信任所有应用源码、宏模块和构建依赖时运行 `cavetto-app build --trusted-comptime`（调试构建可加 `--profile=debug`）。需要持续开发时，可以在自己的 npm build 脚本中显式加入该参数。普通构建默认拒绝编译期执行；这不是应用权限，也不是沙箱。宏具备本机 Node.js 构建进程的权限。
+
+已有项目需要在 tsconfig.json 中启用 `allowImportingTsExtensions`（新项目模板已启用）。从相对路径 `./values.macro.ts` 导入宏；在宏文件中通过 `@cavetto/sdk/comptime` 导入 `defineConstant` / `defineMacro`。仅使用内联 `comptime()` 时可添加 `/// <reference types="@cavetto/sdk/comptime" />`。将应用宏和可编辑依赖放在 `src/` 内以复用现有开发监听。构建清单记录 esbuild 实际读取的静态文件（包括宏依赖），不自动追踪宏自行读取的文件或网络资源；变更此类外部数据需要主动重建。宏与构建辅助函数不进入应用运行包。
+
 ## 连接本地开发工具
 
 解压配套开发工具，设置 CAVETTO_DEV_HOME 为包含 bin 目录的绝对路径。只在信任的源码目录运行开发命令。启动器会执行该项目的 npm 构建脚本并仅在回环地址绑定开发服务。

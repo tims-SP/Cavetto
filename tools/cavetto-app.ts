@@ -10,7 +10,7 @@ import { launchProject, projectLock } from "./project-dev.mjs";
 
 const USAGE = [
   "cavetto-app init <new-directory> --id=org.example.notes --name=Notes --sdk=<sdk.tgz>",
-  "cavetto-app build [--profile=debug|release]",
+  "cavetto-app build [--profile=debug|release] [--trusted-comptime]",
   "cavetto-app dev [--web] [--no-watch] [--tls]",
 ].join("\n");
 
@@ -78,7 +78,7 @@ async function init(args: readonly string[]): Promise<void> {
   };
   const tsconfig = {
     compilerOptions: {
-      strict: true, noEmit: true, noUncheckedIndexedAccess: true, exactOptionalPropertyTypes: true,
+      strict: true, noEmit: true, allowImportingTsExtensions: true, noUncheckedIndexedAccess: true, exactOptionalPropertyTypes: true,
       target: "ES2022", lib: ["ES2023"], types: [], module: "ESNext", moduleResolution: "bundler",
       jsx: "react-jsx", jsxImportSource: "@cavetto/sdk", resolveJsonModule: true, verbatimModuleSyntax: true,
     },
@@ -100,9 +100,9 @@ async function init(args: readonly string[]): Promise<void> {
 }
 
 async function compile(args: readonly string[]): Promise<void> {
-  const { values: { profile } } = parseArgs({
+  const { values: { profile, "trusted-comptime": trustedComptime } } = parseArgs({
     args,
-    options: { profile: { type: "string", default: "release" } },
+    options: { profile: { type: "string", default: "release" }, "trusted-comptime": { type: "boolean", default: false } },
   });
   if (profile !== "debug" && profile !== "release") throw new Error(USAGE);
   const unlock = await projectLock(process.cwd(), "build-" + profile, 120_000);
@@ -125,6 +125,7 @@ async function compile(args: readonly string[]): Promise<void> {
       profile,
       app,
       configBytes,
+      trustedComptime,
     });
   } finally {
     unlock();

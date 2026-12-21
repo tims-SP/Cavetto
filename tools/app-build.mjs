@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createComptime, isBuildOnlyFile } from "./comptime.mjs";
 
 /** @param {Uint8Array | string} bytes */
 function digest(bytes) {
@@ -81,17 +82,37 @@ function componentLocations(renderer) {
  * @param {boolean} release
  * @param {string | undefined} [renderer]
  * @param {Map<string,string>} [digests]
+ * @param {{ trusted?: boolean, inputs: Map<string,string> }} [comptime]
  * @returns {import("esbuild").Plugin}
  */
-export function solidPlugin(release, renderer, digests) {
+export function solidPlugin(release, renderer, digests, comptime) {
   return {
     name: "solid-universal-jsx",
     setup(builder) {
-      builder.onLoad({ filter: /\.[jt]sx$/ }, async ({ path: file }) => {
+      let compile;
+      builder.onStart(() => {
+        comptime?.inputs.clear();
+        compile = createComptime({ trusted: comptime?.trusted ?? false,
+          record: (file, bytes) => comptime?.inputs.set(file, digest(bytes)) });
+      });
+      builder.onLoad({ filter: /\.(?:[cm]?[jt]s|[jt]sx)$/, namespace: "file" }, async ({ path: file }) => {
+        if (isBuildOnlyFile(file)) throw new Error("Build-only macro module reached runtime bundle: " + file);
+        const jsx = /\.[jt]sx$/.test(file);
+        const dependency = file.split(path.sep).includes("node_modules");
+        if (!jsx && dependency) return;
         const source = await fs.readFile(file);
         digests?.set(file, digest(source));
+        const macro = dependency ? null : await compile(source.toString("utf8"), file, !release);
+        const watchFiles = macro?.watchFiles;
+        if (!jsx) {
+          if (!macro) return { contents: source, loader: "default", resolveDir: path.dirname(file) };
+          const map = macro.map ? "\n//# sourceMappingURL=data:application/json;base64," +
+            Buffer.from(JSON.stringify(macro.map)).toString("base64") : "";
+          return { contents: macro.code + map, loader: "default", resolveDir: path.dirname(file), watchFiles };
+        }
         const rendererModule = renderer ?? workspaceRenderer(file);
-        const compiled = await babel.transformAsync(source.toString("utf8"), {
+        const compiled = await babel.transformAsync(macro?.code ?? source.toString("utf8"), {
+          ...(macro?.map ? { inputSourceMap: macro.map } : {}),
           filename: file,
           sourceFileName: path.basename(file),
           sourceMaps: release ? false : "inline",
@@ -111,7 +132,7 @@ export function solidPlugin(release, renderer, digests) {
           ],
         });
         if (!compiled?.code) throw new Error("No JSX output for " + file);
-        return { contents: compiled.code, loader: "js", resolveDir: path.dirname(file) };
+        return { contents: compiled.code, loader: "js", resolveDir: path.dirname(file), watchFiles };
       });
       // Hash the actual input read by esbuild. A second read can race a source edit.
       if (digests) {
@@ -178,7 +199,7 @@ async function publish(directory, files) {
  * @param {{
  *   entry: string, output: string, artifactId: string, framework: string, profile: string,
  *   app?: { name: string, version: number, permissions: readonly string[] },
- *   acceptedModules?: readonly string[], configBytes?: Uint8Array,
+ *   acceptedModules?: readonly string[], configBytes?: Uint8Array, trustedComptime?: boolean,
  *   node?: {
  *     loader?: (record: (id: string, contents: string) => void) => import("esbuild").Plugin,
  *     plugin: (record: (id: string, contents: string) => void) => import("esbuild").Plugin,
@@ -187,9 +208,10 @@ async function publish(directory, files) {
  * }} options
  * @returns {Promise<void>}
  */
-export async function buildApplication({ entry, output, artifactId, framework, profile, app, acceptedModules = [], configBytes, node }) {
+export async function buildApplication({ entry, output, artifactId, framework, profile, app, acceptedModules = [], configBytes, node, trustedComptime = false }) {
   const release = profile === "release";
   const digests = new Map();
+  const buildInputs = new Map();
   /** @param {string} id @param {string} contents */
   function record(id, contents) {
     digests.set(path.resolve(id), digest(contents));
@@ -210,7 +232,7 @@ export async function buildApplication({ entry, output, artifactId, framework, p
     plugins: [
       // The default file reader handles all remaining modules after loader hooks.
       ...(node?.loader ? [node.loader(record)] : []),
-      solidPlugin(release, app ? "@cavetto/sdk/jsx-runtime" : undefined, digests),
+      solidPlugin(release, app ? "@cavetto/sdk/jsx-runtime" : undefined, digests, { trusted: trustedComptime, inputs: buildInputs }),
       ...(node ? [node.plugin(record)] : []),
     ],
     banner: node?.banner,
@@ -229,16 +251,26 @@ export async function buildApplication({ entry, output, artifactId, framework, p
       throw new Error("cavetto.json changed during the build. Please rebuild.");
     }
   }
-  const modules = Object.keys(result.metafile.inputs).map(moduleId => {
+  // Build-only imports disappear before esbuild sees the application's graph.
+  // Reuse the existing manifest input records; do not treat them as hot modules.
+  const runtimeModules = Object.keys(result.metafile.inputs);
+  const moduleIds = new Set([...runtimeModules, ...[...buildInputs.keys()].map(file =>
+    path.relative(process.cwd(), file).split(path.sep).join("/"))]);
+  const modules = [...moduleIds].map(moduleId => {
     if (app && (path.isAbsolute(moduleId) || moduleId.includes("\\") || moduleId.split("/").includes(".."))) {
       throw new Error("Application modules must be installed or located inside the project: " + moduleId);
     }
-    const sourceDigest = digests.get(path.resolve(moduleId));
+    const runtimeDigest = digests.get(path.resolve(moduleId));
+    const buildDigest = buildInputs.get(path.resolve(moduleId));
+    if (runtimeDigest && buildDigest && runtimeDigest !== buildDigest) {
+      throw new Error("Input changed during the build: " + moduleId);
+    }
+    const sourceDigest = runtimeDigest ?? buildDigest;
     if (!sourceDigest) throw new Error("Missing input digest for " + moduleId);
     return {
       module_id: moduleId,
       digest: sourceDigest,
-      hmr_accepted: !release && acceptedModules.includes(moduleId),
+      hmr_accepted: !release && !buildDigest && acceptedModules.includes(moduleId),
       state_policy: "preserve",
     };
   });

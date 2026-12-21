@@ -25,7 +25,17 @@ const demoTargets = [
 ];
 
 // Keep the integration fixture outside the default application list.
-const testTargets = [["node-smoke", "tests/node/application.ts"]];
+const testTargets = [
+  ["node-smoke", "tests/node/application.ts"],
+  ["comptime-smoke", "tests/comptime/positive/main.tsx"],
+  ["comptime-bad-ts", "tests/comptime/negative/dynamic.ts"],
+  ["comptime-bad-tsx", "tests/comptime/negative/dynamic.tsx"],
+  ["comptime-bad-forged", "tests/comptime/negative/forged.ts"],
+  ["comptime-bad-mutated", "tests/comptime/negative/mutated.tsx"],
+  ["comptime-bad-cross-forged", "tests/comptime/negative/cross-forged.ts"],
+  ["comptime-bad-cross-mutated", "tests/comptime/negative/cross-mutated.tsx"],
+  ["comptime-bad-direct-helper", "tests/comptime/negative/direct-helper.ts"],
+];
 let selected = baselineTargets;
 if (targetArg) {
   selected = [...baselineTargets, ...demoTargets, ...testTargets].filter(([n]) => n === targetArg);
@@ -107,6 +117,7 @@ for (const [name, entry] of selected) {
     artifactId: name + ":" + profileArg,
     framework: name.replace(/^settings-/, ""),
     profile: profileArg,
+    trustedComptime: true,
     node: compat && (!nodeTargets || nodeTargets.has(name))
       ? {
           plugin: record => compat.applicationPlugin(webNode, record),

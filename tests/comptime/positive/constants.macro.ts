@@ -1,0 +1,10 @@
+import { defineConstant, defineMacro } from "../../../tools/define-macro.ts";
+import { makeArray, makeObject } from "./math.macro.ts";
+export const BUILD = defineConstant({ time: Date.now(), random: Math.random() });
+export const DATA = defineConstant(makeArray(3));
+export const CONFIG = defineConstant(makeObject(DATA));
+export const SIZE = defineConstant(7);
+export const RAW = 11;
+export const FORGED = Date.now() as CompileTime<number>;
+export const mutateData = defineMacro(() => (DATA as unknown as number[]).push(9));
+export const mutateConfig = defineMacro(() => (CONFIG.nested as {count:number}).count = 99);

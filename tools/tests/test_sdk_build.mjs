@@ -183,3 +183,57 @@ test("intrinsic JSX keeps its precise source without changing component owners o
   assert.equal(dev.owner("manual"), undefined);
   assert.equal(execute(outputs.debug, false).owner("single"), undefined, "do not guess without a stack");
 });
+
+test("macro expansion preserves JSX locations and records exact transitive dependency bytes", async t => {
+  const { entry, output, manifest } = await project(t);
+  const root = path.dirname(entry);
+  const seed = path.join(root, "seed.ts");
+  const macro = path.join(root, "size.macro.ts");
+  const jsx = path.join(root, "view.tsx");
+  const executed = path.join(root, "executed.txt");
+  await fs.writeFile(seed, "export const seed = 41;");
+  await fs.writeFile(macro, 'import { seed } from "./seed.ts"; import { appendFileSync } from "node:fs";' +
+    'appendFileSync(' + JSON.stringify(executed) + ', "x"); export const size = () => seed;');
+  const source = [
+    'import { size } from "./size.macro.ts";',
+    'import { mount } from ' + JSON.stringify(path.resolve("packages/cavetto-sdk/src/index.ts")) + ';',
+    'const count = size();',
+    'mount(() => <label id="macro-label">{count}</label>);',
+  ].join("\n");
+  await fs.writeFile(jsx, source);
+  const build = trustedComptime => buildApplication({ entry: jsx, output, artifactId: "macro",
+    framework: "solid", profile: "debug", trustedComptime });
+  await assert.rejects(build(false), /requires --trusted-comptime/);
+  await assert.rejects(fs.stat(executed), { code: "ENOENT" });
+  await build(true);
+  assert.equal(await fs.readFile(executed, "utf8"), "x");
+  const inspect = async () => {
+    const sidecar = JSON.parse(await fs.readFile(manifest, "utf8"));
+    for (const file of [seed, macro, jsx]) {
+      const module = sidecar.modules.find(m => path.resolve(m.module_id) === file);
+      assert(module, file);
+      assert.equal(module.digest, createHash("sha256").update(await fs.readFile(file)).digest("hex"));
+      assert.equal(module.hmr_accepted, false);
+    }
+    return sidecar;
+  };
+  const before = await inspect();
+  const { SourceMap } = await import("node:module");
+  const map = JSON.parse(await fs.readFile(output + ".map", "utf8"));
+  const index = map.sources.findIndex(file => file.endsWith("view.tsx"));
+  assert.equal(map.sourcesContent[index], source);
+  const script = await fs.readFile(output, "utf8");
+  const line = script.split("\n").findIndex(line => line.includes('createElement("label"'));
+  assert(line >= 0);
+  const column = script.split("\n")[line].indexOf('createElement("label"');
+  const loc = new SourceMap(map).findEntry(line, column);
+  assert.equal(loc.originalLine, 3);
+  assert.equal(loc.originalColumn, source.split("\n")[3].indexOf("<label") + 1);
+  await fs.writeFile(seed, "export const seed = 42;");
+  await build(true);
+  const after = await inspect();
+  assert.equal(await fs.readFile(executed, "utf8"), "xx");
+  assert.notEqual(after.artifact_digest, before.artifact_digest);
+  assert.notEqual(after.modules.find(m => path.resolve(m.module_id) === seed).digest,
+    before.modules.find(m => path.resolve(m.module_id) === seed).digest);
+});

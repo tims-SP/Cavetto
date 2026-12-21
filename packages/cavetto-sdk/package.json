@@ -21,6 +21,10 @@
       "development": "./dist/debug/index.js",
       "default": "./dist/release/index.js"
     },
+    "./comptime": {
+      "types": "./dist/types/tools/define-macro.d.ts",
+      "default": "./dist/define-macro.ts"
+    },
     "./ui": {
       "types": "./dist/types/packages/ui-kit/solid/index.d.ts",
       "development": "./dist/debug/ui.js",

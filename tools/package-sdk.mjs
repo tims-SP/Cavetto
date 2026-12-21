@@ -54,3 +54,10 @@ await build({
 });
 await fs.chmod(cli, 0o755);
 await fs.copyFile("tools/templates/notes.tsx", path.join(output, "notes.tsx"));
+
+// Build-only helper stays separate from the runtime SDK entry points.
+await fs.copyFile("tools/constant-data.mjs", path.join(output, "constant-data.mjs"));
+await fs.copyFile("tools/define-macro.ts", path.join(output, "define-macro.ts"));
+await fs.copyFile("shared/comptime.d.ts", path.join(output, "types/tools/comptime.d.ts"));
+const macroTypes = path.join(output, "types/tools/define-macro.d.ts");
+await fs.writeFile(macroTypes, '/// <reference path="./comptime.d.ts" />\n' + await fs.readFile(macroTypes, "utf8"));

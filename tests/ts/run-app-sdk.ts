@@ -645,6 +645,49 @@ try {
     assert(opener.hasText(code === "unexpected" ? "IO_ERROR" : code), "missing picker error " + code);
   }
 
+  // The installed CLI shares the compiler but never executes macros by default.
+  fs.writeFileSync(config, JSON.stringify(valid));
+  fs.writeFileSync(path.join(project, "src/seed.ts"), "export const seed = 41;");
+  fs.writeFileSync(path.join(project, "src/values.macro.ts"), `
+    import { defineConstant } from "@cavetto/sdk/comptime";
+    import { seed } from "./seed.ts";
+    export const VALUE = defineConstant(seed);
+  `);
+  fs.writeFileSync(main, `
+    import { mount } from "@cavetto/sdk";
+    import { VALUE } from "./values.macro.ts";
+    const count = comptime(() => VALUE + 1);
+    mount(() => <label id="macro-result">{count}</label>);
+  `);
+  npm(project, buildDebug, /requires --trusted-comptime/);
+  for (const profile of ["debug", "release"]) {
+    const bundle = profile === "debug" ? debug : release;
+    npm(project, ["run", "build", "--", "--profile=" + profile, "--trusted-comptime"]);
+    checkBundle(bundle);
+    assert((await run(bundle, undefined, "macro-result")).hasText("42"));
+    const { modules } = JSON.parse(fs.readFileSync(bundle + ".manifest.json", "utf8"));
+    for (const id of ["src/seed.ts", "src/values.macro.ts", "node_modules/@cavetto/sdk/dist/define-macro.ts"]) {
+      assert(modules.some((module: {module_id: string}) => module.module_id === id), id);
+    }
+  }
+  fs.writeFileSync(path.join(project, "src/seed.ts"), "export const seed = 42;");
+  npm(project, [...buildDebug, "--trusted-comptime"]);
+  checkBundle(debug);
+  assert((await run(debug, undefined, "macro-result")).hasText("43"));
+  // Even explicitly trusted builds must never bundle the helper as runtime code.
+  fs.writeFileSync(main, 'import { defineConstant } from "@cavetto/sdk/comptime"; Object.assign(globalThis, { value: defineConstant(1) });');
+  npm(project, [...buildDebug, "--trusted-comptime"], /Build-only macro module reached runtime bundle/);
+  const tsconfig = path.join(project, "tsconfig.json");
+  const originalTsconfig = fs.readFileSync(tsconfig, "utf8");
+  const aliasConfig = JSON.parse(originalTsconfig);
+  aliasConfig.compilerOptions.paths = { "@cavetto/sdk/comptime": ["./src/fake.ts"] };
+  fs.writeFileSync(tsconfig, JSON.stringify(aliasConfig));
+  fs.writeFileSync(path.join(project, "src/fake.ts"), "export const defineConstant = <T>(x: T) => x;");
+  fs.writeFileSync(main, 'import { VALUE } from "./values.macro.ts"; Object.assign(globalThis, { value: VALUE });');
+  npm(project, [...buildDebug, "--trusted-comptime"], /SDK comptime helper must resolve to the actual compiler helper/);
+  fs.writeFileSync(tsconfig, originalTsconfig);
+  console.log("APP_SDK_COMPTIME_PASS: explicit trust, packaged helpers, dependency edits, helper identity and both profiles");
+
   fs.writeFileSync(main, source);
   fs.writeFileSync(config, JSON.stringify(valid));
   npm(project, ["run", "build"]);
