@@ -393,7 +393,7 @@ const polling=watches.polling(fs,bigint=>Stats.fromMetadata(0,{bigint}));
 fs.watchFile=(path,options,listener)=>polling.watchFile(name(path),options,listener);
 fs.unwatchFile=(path,listener)=>polling.unwatchFile(name(path),listener);
 fs.watch = (path, options, listener) => {assertEncoding(options);return watches.watch(name(path), options, listener)};
-promises.watch = (path, options) => watches.changes(name(path), options);
+promises.watch = (path, options) => watches.changes(()=>name(path), options);
 promises.constants=fs.constants;
 for(const key of ['F_OK','R_OK','W_OK','X_OK'])Object.defineProperty(fs,key,{get(){return legacyConstant(key)},enumerable:true});
 fs.FileReadStream=fs.ReadStream;

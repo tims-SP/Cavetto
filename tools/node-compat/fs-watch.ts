@@ -156,13 +156,55 @@ export function watch(path: string, options: Options | Listener | string = {}, l
   return new FSWatcher(path, typeof options === "string" ? {encoding: options} : options, listener);
 }
 
-export function changes(path: string, options: Options = {}) {
+type ChangeOptions = Options & {maxQueue?:number, overflow?:"ignore"|"error"};
+export async function* changes(resolvePath: () => string, options: ChangeOptions = {}) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw Object.assign(new TypeError(`The "options" argument must be of type object. Received ${received(options)}`), {
+      code: "ERR_INVALID_ARG_TYPE",
+    });
+  }
+  if (options.persistent !== undefined && typeof options.persistent !== "boolean") {
+    throw Object.assign(new TypeError(`The "options.persistent" property must be of type boolean. Received ${received(options.persistent)}`), {
+      code: "ERR_INVALID_ARG_TYPE",
+    });
+  }
+  if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) {
+    throw Object.assign(new TypeError(`The "options.signal" property must be an instance of AbortSignal. Received ${received(options.signal)}`), {
+      code: "ERR_INVALID_ARG_TYPE",
+    });
+  }
+  if (options.encoding !== undefined && typeof options.encoding !== "string") {
+    throw Object.assign(new TypeError(`The "options.encoding" property must be of type string. Received ${received(options.encoding)}`), {
+      code: "ERR_INVALID_ARG_VALUE",
+    });
+  }
+  const limit=options.maxQueue ?? maxPending;
+  if (options.maxQueue !== undefined && typeof options.maxQueue !== "number") {
+    throw Object.assign(new TypeError('The "options.maxQueue" property must be of type number. Received '+received(options.maxQueue)),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  if (!Number.isSafeInteger(limit)) {
+    throw Object.assign(new RangeError('The value of "options.maxQueue" is out of range. Received '+limit),{code:"ERR_OUT_OF_RANGE"});
+  }
+  if (options.overflow !== undefined && options.overflow !== "error" && options.overflow !== "ignore") {
+    throw Object.assign(new TypeError(`The "options.overflow" property must be "error" or "ignore". Received ${received(options.overflow)}`), {
+      code: "ERR_INVALID_ARG_VALUE",
+    });
+  }
+  const {signal,overflow}=options;
+  const abortError=()=>Object.assign(new Error("The operation was aborted",{cause:signal?.reason}),{name:"AbortError",code:"ABORT_ERR"});
+  if (signal?.aborted) throw abortError();
+  const path=resolvePath();
   const queue: Change[] = [];
   let finished = false;
   let failed: unknown;
   let wake: (() => void) | undefined;
   const watcher = new FSWatcher(path, options, (eventType, filename) => {
-    if (queue.length >= maxPending) {
+    // User limits may lower the queue bound, never increase the host cap.
+    if (queue.length >= limit && overflow !== "error") {
+      process.emitWarning("fs.watch() event queue overflow, dropping events", "Warning");
+      return;
+    }
+    if (queue.length >= maxPending || queue.length >= limit) {
       failed = Object.assign(Error("watch queue limit"), {code: "ERR_FS_WATCH_QUEUE_OVERFLOW"});
       watcher.close();
     } else queue.push({eventType, filename});
@@ -170,28 +212,18 @@ export function changes(path: string, options: Options = {}) {
   });
   watcher.once("error", error => { failed = error; wake?.(); });
   watcher.once("close", () => { finished = true; wake?.(); });
-  const iterator = async function*() {
-    try {
-      for (;;) {
-        if (options.signal?.aborted) throw Object.assign(Error("The operation was aborted"), {name: "AbortError", code: "ABORT_ERR"});
-        if (failed) throw failed;
-        const change = queue.shift();
-        if (change) yield change;
-        else if (finished) return;
-        else await new Promise<void>(resolve => { wake = resolve; });
-      }
-    } finally {
-      watcher.close();
+  try {
+    for (;;) {
+      if (signal?.aborted) throw abortError();
+      if (failed) throw failed;
+      const change=queue.shift();
+      if (change) yield change;
+      else if (finished) return;
+      else await new Promise<void>(resolve=>{wake=resolve});
     }
-  }();
-  return {
-    [Symbol.asyncIterator]() { return this; },
-    next: () => iterator.next(),
-    return() {
-      watcher.close();
-      return iterator.return(undefined);
-    },
-  };
+  } finally {
+    watcher.close();
+  }
 }
 
 type FileStat = import("node:fs").Stats | import("node:fs").BigIntStats;
