@@ -216,6 +216,60 @@ async function verifyReading() {
   board.clean();
 }
 
+async function verifyCandidateRemoval(kind: "image" | "video") {
+  const app = open(kind === "image" ? "images" : "video");
+  const ext = kind === "image" ? ".png" : ".mp4";
+  const a = { id: "a", name: "a" + ext };
+  const b = "b" + ext;
+  const c = "c" + ext;
+  const state = kind === "image"
+    ? { items: [{ ...a, edits: { brightness: 0 }, tags: [] }], selected: a.id }
+    : { playlist: [a], current: a.id, position: 0, playing: false };
+  const load = (available: string[], recentImport?: string) => app.load({ ...state, available, recentImport });
+  const remove = kind + "-remove";
+  const confirm = remove + "-confirm";
+  const ask = async () => {
+    await app.click(remove);
+    app.rendered(confirm);
+  };
+
+  await load([a.name, b, c], b);
+  await ask();
+  await app.click(kind + "-file-next");
+  app.rendered(c);
+  await app.click(kind + "-file-prev");
+  app.rendered(b);
+  await app.click(confirm);
+
+  await ask();
+  await app.click(kind + "-browse");
+  await app.click(kind + "-source-pick-1");
+  app.rendered(c);
+  await app.click(confirm);
+
+  await ask();
+  await app.click(kind + "-latest");
+  app.rendered(b);
+  await app.click(confirm);
+
+  await ask();
+  await load([a.name, c]);
+  app.rendered(c);
+  await app.click(confirm);
+  await ask();
+  await load([a.name]);
+  await load([a.name, c]);
+  await app.click(confirm);
+
+  // Reordering and refreshing the same suggested path keeps a fresh prompt.
+  await ask();
+  await load([a.name, c]);
+  await load([b, c, a.name], c);
+  await app.click(confirm, { action: kind === "image" ? "images_remove" : "video_remove", id: a.id });
+  await app.click(confirm);
+  app.clean();
+}
+
 async function verifyImages() {
   const images = open("images");
   const available = ["a.jpg", "b.png", "c.png"];
@@ -789,6 +843,8 @@ await verifyCaptionsLookup();
 await verifyHomeSearch();
 await verifyReading();
 await verifyPassages();
+await verifyCandidateRemoval("image");
+await verifyCandidateRemoval("video");
 await verifyImages();
 await verifyBooks();
 await verifyVideo();

@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { Show } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
@@ -40,7 +40,13 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   const candidate = playlist.item;
   const current = () => state().playlist.find(video => video.id === state().current);
   const captions = createCursor(() => state().subtitle_files ?? [], file => file);
-  const removal = createRemoval(candidate, id => request("video_remove", { id }));
+  // A changed import path retires the prompt, even if the user later returns to it.
+  const importPath = createMemo(files.item);
+  const removal = createMemo(() => {
+    const path = importPath();
+    return createRemoval(() => importPath() === path ? candidate() : undefined,
+      id => request("video_remove", { id }));
+  });
   const canPlay = () => state().playback === "local" || state().playback === "browser";
   const transition = () => state().seeking ? "Seeking…"
     : state().pausing ? "Pausing…" : state().opening ? "Opening…" : "";
@@ -61,16 +67,16 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   function importVideo() {
     const path = files.item();
     if (!path) return;
-    removal.cancel();
+    removal().cancel();
     playlist.follow();
     request("video_import", { path });
   }
   function move(step: -1 | 1) {
-    removal.cancel();
+    removal().cancel();
     playlist.move(step);
   }
   function switchVideo(step: -1 | 1) {
-    removal.cancel();
+    removal().cancel();
     playlist.pin();
     if (step === 1) request("video_next");
     else request("video_previous");
@@ -80,7 +86,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     if (path) request("video_subtitle_file", { path });
   }
   function choose(entry: VideoItem) {
-    removal.cancel();
+    removal().cancel();
     playlist.pin(entry);
   }
   return (
@@ -179,7 +185,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
             <Show when={candidate()?.id !== state().current}>
               <Action id="video-select" primary onClick={() => request("video_select", { id: candidate()?.id })}>Select video</Action>
             </Show>
-            <RemoveItem id="video" removal={removal} label="Remove from playlist"
+            <RemoveItem id="video" removal={removal()} label="Remove from playlist"
               warning={"Remove " + candidate()?.name + " from the playlist? This clears its saved position and subtitles. The file in Home stays."} />
           </Show>
           <Show when={current() && canPlay() && state().subtitle_capable === true}>
