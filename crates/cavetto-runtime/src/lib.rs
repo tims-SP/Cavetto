@@ -4757,7 +4757,7 @@ impl CavettoRuntime {
                 let data = self
                     .host
                     .storage_export_home(dest_dir, paths.as_deref())
-                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                    .map_err(storage_host_error)?;
                 Ok((format!("exported Cavetto Home to {dest_dir}"), data, vec![]))
             }
             "storage.uninstall" => {
@@ -4770,7 +4770,7 @@ impl CavettoRuntime {
                 let data = self
                     .host
                     .storage_uninstall(app, level)
-                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                    .map_err(storage_host_error)?;
                 Ok((format!("uninstalled {app} (level={level})"), data, vec![]))
             }
             "storage.sync" => {
@@ -5160,6 +5160,16 @@ impl CavettoRuntime {
         }
         Ok(res)
     }
+}
+
+fn storage_host_error(message: String) -> (&'static str, String, bool) {
+    // HostDriver uses "CODE: detail". A path or detail can itself contain the code.
+    const UNSUPPORTED: &str = "UNSUPPORTED_CAPABILITY";
+    let code = match message.split(':').next() {
+        Some(UNSUPPORTED) => UNSUPPORTED,
+        _ => "INVALID_ARGUMENT",
+    };
+    (code, message, false)
 }
 
 fn find_gcp_element_by_id<'a>(el: &'a GcpElement, target_id: &str) -> Option<&'a GcpElement> {
@@ -8995,6 +9005,77 @@ mod tests {
         assert_eq!(rows.iter().filter(|row| row["active"] == true).count(), 1);
         assert!(rows.iter().filter(|row| row["active"] == false)
             .all(|row| row["l4Eval"].is_null() && row["windowCapture"].is_null()));
+    }
+
+    #[test]
+    fn storage_host_error_requires_an_exact_leading_code() {
+        for message in [
+            "invalid destination: UNSUPPORTED_CAPABILITY: denied",
+            "out/UNSUPPORTED_CAPABILITY",
+            "UNSUPPORTED_CAPABILITY_EXTRA: denied",
+            "storage.uninstall timed out",
+        ] {
+            assert_eq!(
+                storage_host_error(message.into()),
+                ("INVALID_ARGUMENT", message.into(), false)
+            );
+        }
+        let code = "UNSUPPORTED_CAPABILITY";
+        assert_eq!(storage_host_error(code.into()), (code, code.into(), false));
+    }
+
+    #[test]
+    fn storage_rpc_reports_unsupported_only_after_lease_and_argument_checks() {
+        let (dir, rt) = make_runtime(true);
+        let dest = dir.path().join("export");
+        let call = |principal: &str, method: &str, params, lease_epoch| {
+            rt.handle_request(RuntimeRequest {
+                request_id: String::new(),
+                principal_id: principal.into(),
+                lease_epoch,
+                method: method.into(),
+                params,
+            })
+        };
+        let lease = call(
+            "writer",
+            "session.lease.acquire",
+            json!({"role": "controller"}),
+            None,
+        );
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        for (method, valid, invalid) in [
+            (
+                "storage.export",
+                json!({"destDir": dest, "paths": ["a.txt"]}),
+                json!({"destDir": ""}),
+            ),
+            (
+                "storage.uninstall",
+                json!({"app": "books", "level": "retain"}),
+                json!({"app": ""}),
+            ),
+        ] {
+            for (principal, params, expected) in [
+                ("reader", valid.clone(), "PERMISSION_DENIED"),
+                ("reader", invalid.clone(), "PERMISSION_DENIED"),
+                ("writer", invalid, "INVALID_ARGUMENT"),
+                ("writer", valid, "UNSUPPORTED_CAPABILITY"),
+            ] {
+                let response = call(principal, method, params, Some(epoch));
+                assert_eq!(response["ok"], false);
+                let error = &response["error"];
+                assert_eq!(error["code"], expected, "{method}: {error}");
+                assert_eq!(error["retryable"], false);
+                if expected == "UNSUPPORTED_CAPABILITY" {
+                    assert_eq!(
+                        error["message"],
+                        format!("UNSUPPORTED_CAPABILITY: {method} is not implemented by this host")
+                    );
+                }
+            }
+        }
+        assert!(!dest.exists());
     }
 
     #[test]
