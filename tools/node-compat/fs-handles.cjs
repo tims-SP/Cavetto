@@ -3,7 +3,7 @@
 const {Buffer}=require('buffer');
 const {Readable,Writable}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
-const {ownership,permissions,descriptor,timestamp,creationMode}=require('./fs-metadata.ts');
+const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
 const {assertEncoding}=require('./fs-directory.ts');
 const MAX=8*1024*1024;
 const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
@@ -217,7 +217,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    chmod(mode){return this.#run('fchmod',async fd=>{await call('chmod',fd,[permissions(mode)])})}
    utimes(at,mt){return this.#run('futimes',async fd=>{await call('utimes',fd,[timestamp(at),timestamp(mt)])})}
    stat(o){return this.#run('fstat',async fd=>Stats.fromMetadata(await call('stat',fd,[o?.bigint===true]),o))}
-   truncate(length=0){return this.#run('ftruncate',async fd=>{await call('truncate',fd,[length])})}
+   truncate(length=0){return this.#run('ftruncate',async fd=>{await call('truncate',fd,[lengthOption(length)])})}
    sync(){return this.#run('fsync',async fd=>{await call('sync',fd)})}
    datasync(){return this.#run('fdatasync',async fd=>{await call('datasync',fd)})}
    readFile(o){return this.#run('readFile',async fd=>{
@@ -302,7 +302,13 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(!standard)id(fd);
      wrap(()=> (standard?Promise.resolve(standard):call('stat',fd,[o?.bigint===true])).then(m=>Stats.fromMetadata(m,o)),cb);
    },
-   ftruncateSync(fd,n=0){sync('truncate',fd,[n])},ftruncate(fd,n,cb){if(typeof n==='function'){cb=n;n=0}wrapVoid(()=>call('truncate',fd,[n]),cb)},
+   ftruncateSync(fd,n=0){sync('truncate',id(fd),[lengthOption(n)])},
+   ftruncate(fd,n,cb){
+     if(typeof n==='function'){cb=n;n=0}
+     const fdv=id(fd);
+     const len=lengthOption(n===undefined?0:n);
+     wrapVoid(()=>call('truncate',fdv,[len]),cb);
+   },
    fsyncSync(fd){sync('sync',fd)},fsync(fd,cb){wrapVoid(()=>call('sync',fd),cb)},
    fdatasyncSync(fd){sync('datasync',fd)},fdatasync(fd,cb){wrapVoid(()=>call('datasync',fd),cb)},
  });

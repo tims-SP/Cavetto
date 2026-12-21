@@ -151,10 +151,7 @@ function temporary(prefix) {
  const suffix=Array.from(bytes,v=>chars[v%chars.length]).join('');
  return Buffer.isBuffer(prefix)?Buffer.concat([prefix,Buffer.from(suffix)]):prefix+suffix;
 }
-function lengthOption(value) {
- if(!Number.isSafeInteger(value) || value<0) throw Object.assign(RangeError('invalid length'),{code:'ERR_OUT_OF_RANGE'});
- return value;
-}
+const {lengthOption}=require('./fs-metadata.ts');
 function accessMode(mode=0){
  if(typeof mode!=='number')throw Object.assign(TypeError('Access mode must be a number'),{code:'ERR_INVALID_ARG_TYPE'});
  if(!Number.isInteger(mode)||mode<0||mode>7)throw Object.assign(RangeError('Access mode must be between 0 and 7'),{code:'ERR_OUT_OF_RANGE'});
@@ -173,7 +170,7 @@ function decorate(e,op,p){
    return e;
   }
  }
- const sys=({read:'open',write:'open',access:'access'})[op]||op;
+ const sys=({truncate:'open',read:'open',write:'open',access:'access'})[op]||op;
  const text=({EEXIST:'file already exists',ENOENT:'no such file or directory',EISDIR:'illegal operation on a directory',ENOTDIR:'not a directory',EACCES:'permission denied'})[e.code];
  if(text){e.path=p;e.syscall=sys;e.message=e.code+': '+text+', '+sys+" '"+p+"'";}
  return e;
@@ -297,6 +294,11 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
    if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
    if(k==='mkdtemp')args[0]=tempPrefix(args[0],args[1]);
    else name(args[0]);
+  }
+  if(k==='truncate'){
+   const len=typeof cb==='function'?args[1]:cb;
+   lengthOption(len);
+   name(args[0]);
   }
   if(k==='readdir'||k==='realpath')assertEncoding(args[1]);
   if(k==='readdir'||k==='statfs'||k==='stat'||k==='lstat')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','rm','truncate','unlink','rmdir','rename','access'].includes(k))};
