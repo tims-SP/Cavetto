@@ -205,9 +205,10 @@ export function createTimers(rpc: Control, allocate: () => number) {
     }
   }
 
-  function activeTimers() {
+  function activeTimers(internal: WeakSet<object>) {
     const active = [];
     for (const handle of new Set([...handles.values(), ...firing])) {
+      if (internal.has(handle)) continue;
       const name = handle.activeName();
       if (name) active.push(name);
     }
