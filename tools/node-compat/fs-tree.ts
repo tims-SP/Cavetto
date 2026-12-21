@@ -1,0 +1,139 @@
+// Spec: docs/specs/node-compat.md. All file operations use the scoped fs adapter.
+import {posix as path} from "node:path";
+import {Minimatch} from "minimatch";
+import type {Dirent, Stats} from "node:fs";
+
+type Maybe<T> = T | Promise<T>;
+type Copy = {recursive?: boolean; force?: boolean; errorOnExist?: boolean; mode?: number;
+  preserveTimestamps?: boolean; filter?: (src: string, dest: string) => Maybe<boolean>};
+type Glob = {cwd?: string | URL; exclude?: string[] | ((entry: string | Dirent) => boolean); withFileTypes?: boolean};
+type IO = {
+  stat(file: string): Maybe<Stats | undefined>;
+  list(dir: string): Maybe<Dirent[]>;
+  mkdir(dir: string): Maybe<unknown>;
+  times(file:string,stat:Stats): Maybe<unknown>;
+  copy(src: string,dest: string,mode: number): Maybe<unknown>;
+};
+function failure(code: string, file: string) {
+  return Object.assign(new Error(code+": "+file), {code,path:file});
+}
+function invalid(message: string) { return Object.assign(new TypeError(message),{code:"ERR_INVALID_ARG_TYPE"}); }
+
+function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,void,unknown> {
+  const from=path.resolve(src), to=path.resolve(dest);
+  if (from===to || to.startsWith(from.replace(/\/$/,"")+"/")) {
+    throw failure("ERR_FS_CP_EINVAL",dest);
+  }
+  if (opt.filter!==undefined && typeof opt.filter!=="function") throw invalid("filter must be a function");
+  const queue: [string,string][]=[[src,dest]];
+  while (queue.length) {
+    const [file,target]=queue.pop()!;
+    if (opt.filter && !(yield opt.filter(file,target))) continue;
+    const source=(yield io.stat(file)) as Stats | undefined;
+    if (!source) throw failure("ENOENT",file);
+    const existing=(yield io.stat(target)) as Stats | undefined;
+    if (source.isSymbolicLink() || existing?.isSymbolicLink()) throw failure("ENOTSUP",file);
+    if (source.isDirectory()) {
+      if (!opt.recursive) throw failure("ERR_FS_EISDIR",file);
+      if (existing && !existing.isDirectory()) throw failure("ERR_FS_CP_DIR_TO_NON_DIR",target);
+      if (!existing) yield io.mkdir(target);
+      const entries=(yield io.list(file)) as Dirent[];
+      for (const entry of entries.reverse()) {
+        queue.push([path.join(file,entry.name),path.join(target,entry.name)]);
+      }
+    } else {
+      if (!source.isFile()) throw failure("ENOTSUP",file);
+      if (existing?.isDirectory()) throw failure("ERR_FS_CP_NON_DIR_TO_DIR",target);
+      if (existing && opt.force===false) {
+        if (opt.errorOnExist) throw failure("ERR_FS_CP_EEXIST",target);
+        continue;
+      }
+      if (!existing) yield io.mkdir(path.dirname(target));
+      yield io.copy(file,target,opt.mode ?? 0);
+      if (opt.preserveTimestamps) yield io.times(target,source);
+    }
+  }
+}
+
+function *glob(io: IO,patterns: string | string[],cwd: string,opt: Glob): Generator<Maybe<Dirent[]>,(string | Dirent)[],Dirent[]> {
+  const compile=(expr: string)=>{
+    if (typeof expr!=="string") throw invalid("pattern must be a string or an array of strings");
+    return new Minimatch(expr.replace(/^\.\//,""),{platform:"linux",nonegate:true,nocomment:true});
+  };
+  const include=(Array.isArray(patterns)?patterns:[patterns]).map(compile);
+  const exclude=Array.isArray(opt.exclude)?opt.exclude.map(compile):[];
+  const todo=[""];
+  const matches: (Dirent|string)[]=[];
+  while (todo.length) {
+    const prefix=todo.pop()!;
+    const list=yield io.list(path.join(cwd,prefix));
+    for (const entry of list) {
+      const relative=path.join(prefix,entry.name);
+      const absolute=path.resolve(cwd,relative);
+      const file=opt.withFileTypes ? entry : relative;
+      if (typeof opt.exclude==="function" && opt.exclude(file)) continue;
+      if (exclude.some(rule=>rule.match(relative)||rule.match(absolute))) continue;
+      let descend=false;
+      let found=false;
+      for (const rule of include) {
+        const candidate=rule.pattern.startsWith("/")?absolute:relative;
+        if (!found && rule.match(candidate)) {
+          matches.push(opt.withFileTypes?entry:candidate);
+          found=true;
+        }
+        if (entry.isDirectory() && rule.match(candidate,true)) descend=true;
+      }
+      if (descend && !entry.isSymbolicLink()) todo.push(relative);
+    }
+  }
+  return matches;
+}
+
+export function tree(fs: typeof import("node:fs"),promises: typeof import("node:fs/promises"),name: (p: unknown)=>string) {
+  const sync: IO={
+    times:(file,st)=>fs.utimesSync(file,st.atime,st.mtime),
+    stat:file=>fs.lstatSync(file,{throwIfNoEntry:false}),
+    list:dir=>fs.readdirSync(dir,{withFileTypes:true}),
+    mkdir:dir=>fs.mkdirSync(dir,{recursive:true}),
+    copy:(src,dest,mode)=>fs.copyFileSync(src,dest,mode),
+  };
+  const asyncIO: IO={
+    times:(file,st)=>promises.utimes(file,st.atime,st.mtime),
+    stat:async file=>{
+      try { return await promises.lstat(file); }
+      catch(e) { if ((e as NodeJS.ErrnoException).code==="ENOENT") return undefined; throw e; }
+    },
+    list:dir=>promises.readdir(dir,{withFileTypes:true}),
+    mkdir:dir=>promises.mkdir(dir,{recursive:true}),
+    copy:(src,dest,mode)=>promises.copyFile(src,dest,mode),
+  };
+  function cpSync(src: unknown,dest: unknown,opt: Copy={}) {
+    const work=copy(sync,name(src),name(dest),opt);
+    let step=work.next();
+    while(!step.done) {
+      if (step.value instanceof Promise) throw Object.assign(new TypeError("Synchronous filter returned a Promise"),{code:"ERR_INVALID_RETURN_VALUE"});
+      step=work.next(step.value);
+    }
+  }
+  async function cp(src: unknown,dest: unknown,opt: Copy={}) {
+    const work=copy(asyncIO,name(src),name(dest),opt);
+    let step=work.next();
+    while(!step.done) step=work.next(await step.value);
+  }
+  function globSync(pattern: string|string[],opt: Glob={}) {
+    const work=glob(sync,pattern,name(opt.cwd??process.cwd()),opt);
+    let step=work.next();
+    while(!step.done) {
+      if (step.value instanceof Promise) throw invalid("Expected synchronous readdir");
+      step=work.next(step.value);
+    }
+    return step.value;
+  }
+  async function *iterate(pattern: string|string[],opt: Glob={}) {
+    const work=glob(asyncIO,pattern,name(opt.cwd??process.cwd()),opt);
+    let step=work.next();
+    while(!step.done) step=work.next(await step.value);
+    yield* step.value;
+  }
+  return {cp,cpSync,glob:iterate,globSync};
+}

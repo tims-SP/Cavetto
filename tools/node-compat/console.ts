@@ -1,0 +1,147 @@
+// Spec: docs/specs/node-compat.md
+import {type InspectOptions} from "node:util";
+import {formatWithOptions, format, display, optionError} from "./util-format";
+import {tableText} from "./console-table";
+
+type Sink = {
+  write(text: string, callback?:(err?:Error|null)=>void): unknown;
+  isTTY?:boolean;
+  once?(event:"error",listener:(err:Error)=>void):unknown;
+  listenerCount?(event:"error"):number;
+};
+type Options = {
+  stdout: Sink; stderr?: Sink | undefined; groupIndentation?: number; ignoreErrors?: boolean;
+  inspectOptions?: InspectOptions | Map<Sink,InspectOptions>; colorMode?:boolean|"auto";
+};
+type Level = "log" | "info" | "debug" | "warn" | "error";
+function ignore() {}
+function duration(ms:number) {
+  if(ms<1000) return Number(ms.toFixed(3))+"ms";
+  if(ms<60000) return (ms/1000).toFixed(3)+"s";
+  const rounded=Math.round(ms);
+  const minutes=Math.floor(rounded/60000);
+  const tail=((rounded%60000)/1000).toFixed(3).padStart(6,"0");
+  return minutes>=60 ? Math.floor(minutes/60)+":"+String(minutes%60).padStart(2,"0")+":"+tail+" (h:mm:ss.mmm)" :
+    minutes+":"+tail+" (m:ss.mmm)";
+}
+class Output {
+  readonly #counts = new Map<string, number>();
+  readonly _times = new Map<string, number>();
+  readonly #indent: number;
+  #depth = 0;
+  _stdout: Sink;
+  _stderr: Sink;
+  readonly #options:Options;
+
+  constructor(stream: Sink | Options, stderr?: Sink, ignoreErrors=true) {
+    const options:Options = stream && typeof stream==="object" && "stdout" in stream ?
+      stream : {stdout: stream as Sink, stderr,ignoreErrors};
+    this.#options=options;
+    this._stdout=options.stdout;
+    this._stderr=options.stderr ?? options.stdout;
+    for (const [name,sink] of [["stdout",this._stdout],["stderr",this._stderr]] as const) {
+      if(typeof sink?.write!=="function") throw Object.assign(
+        new TypeError("Console expects a writable stream instance for "+name), {code:"ERR_CONSOLE_WRITABLE_STREAM"});
+    }
+    const inspect=options.inspectOptions;
+    if(inspect!==undefined && (typeof inspect!=="object" || !inspect)) throw optionError("options.inspectOptions",inspect);
+    const {colorMode,groupIndentation=2}=options;
+    if(colorMode!==undefined && colorMode!=="auto" && typeof colorMode!=="boolean") {
+      throw Object.assign(new TypeError("The argument 'colorMode' must be one of: 'auto', true, false. Received "+display(colorMode,{})),{code:"ERR_INVALID_ARG_VALUE"});
+    }
+    if(colorMode!==undefined && inspect && !(inspect instanceof Map) && inspect.colors!==undefined) {
+      throw Object.assign(new TypeError('Option "options.inspectOptions.color" cannot be used in combination with option "colorMode"'),{code:"ERR_INCOMPATIBLE_OPTION_PAIR"});
+    }
+    if(typeof groupIndentation!=="number") throw Object.assign(new TypeError("groupIndentation must be a number"),{code:"ERR_INVALID_ARG_TYPE"});
+    if(!Number.isInteger(groupIndentation)||groupIndentation<0||groupIndentation>1000) {
+      throw Object.assign(new RangeError("groupIndentation must be an integer >= 0 && <= 1000"),{code:"ERR_OUT_OF_RANGE"});
+    }
+    this.#indent=groupIndentation;
+    for(const name of Object.getOwnPropertyNames(Output.prototype)){
+      if(name==="constructor") continue;
+      const method=Reflect.get(this,name);
+      if(typeof method!=="function") continue;
+      const bound=method.bind(this);
+      Object.defineProperty(bound,"name",{value:name,configurable:true});
+      Object.defineProperty(this,name,{value:bound,configurable:true,writable:true,enumerable:true});
+    }
+  }
+  #inspect(sink:Sink):InspectOptions {
+    const {inspectOptions,colorMode}=this.#options;
+    const options=inspectOptions instanceof Map?inspectOptions.get(sink):inspectOptions;
+    return {colors:typeof colorMode==="boolean"?colorMode:!!sink.isTTY,...options};
+  }
+  #print(sink:Sink,args:unknown[]){
+    const prefix=" ".repeat(this.#indent*this.#depth);
+    const text=prefix+formatWithOptions(this.#inspect(sink),...args).replaceAll("\n","\n"+prefix)+"\n";
+    if(this.#options.ignoreErrors===false) return void sink.write(text);
+    try {
+      sink.write(text,err=>{
+        if(err && !sink.listenerCount?.("error")) sink.once?.("error",ignore);
+      });
+    } catch(e) {
+      if(e instanceof Error && /stack size|too much recursion/i.test(e.message)) throw e;
+    }
+  }
+  log(...args:unknown[]) {this.#print(this._stdout,args);}
+  info(...args:unknown[]) {this.#print(this._stdout,args);}
+  debug(...args:unknown[]) {this.#print(this._stdout,args);}
+  warn(...args:unknown[]) {this.#print(this._stderr,args);}
+  error(...args:unknown[]) {this.#print(this._stderr,args);}
+  dir(value:unknown,options?:InspectOptions) {
+    this.#print(this._stdout,[display(value,{customInspect:false,...this.#inspect(this._stdout),...options})]);
+  }
+  dirxml(...args:unknown[]) {this.log(...args);}
+  clear(){
+    if(this._stdout.isTTY && process.env.TERM!=="dumb") this._stdout.write("\x1b[1;1H\x1b[0J");
+  }
+  table(data:unknown,properties?:string[]) {this.log(tableText(data,properties));}
+  assert(condition:unknown,...args:unknown[]) {
+    if(!condition) this.error(args.length ? "Assertion failed: "+format(...args) : "Assertion failed");
+  }
+  trace(...args:unknown[]) {this.error("Trace: "+format(...args)+"\n"+new Error().stack);}
+  count(label="default") {
+    label=""+label;
+    const next=(this.#counts.get(label)??0)+1;
+    this.#counts.set(label,next);
+    this.log(label+": "+next);
+  }
+  countReset(label="default") {
+    if(!this.#counts.delete(""+label)) process.emitWarning("Count for '"+label+"' does not exist");
+  }
+  time(label="default") {
+    label=""+label;
+    if(this._times.has(label)) process.emitWarning("Label '"+label+"' already exists for console.time()");
+    else this._times.set(label,performance.now());
+  }
+  #elapsed(method:string,label:string,args:unknown[]) {
+    const start=this._times.get(label);
+    if(start===undefined) process.emitWarning("No such label '"+label+"' for console."+method+"()");
+    else this.log(label+": "+duration(performance.now()-start),...args);
+  }
+  timeLog(label="default",...args:unknown[]) {this.#elapsed("timeLog",""+label,args);}
+  timeEnd(label="default") {
+    label=""+label;
+    this.#elapsed("timeEnd",label,[]);
+    this._times.delete(label);
+  }
+  group(...args:unknown[]) {
+    if(args.length) this.log(...args);
+    this.#depth++;
+  }
+  groupCollapsed(...args:unknown[]) {this.group(...args);}
+  groupEnd() {this.#depth=Math.max(0,this.#depth-1);}
+}
+
+export const Console=new Proxy(Output,{
+  apply(target,_this,args){return Reflect.construct(target,args);}
+});
+Object.defineProperty(Output,"name",{value:"Console",configurable:true});
+Object.defineProperty(Output.prototype,"constructor",{value:Console,writable:true,configurable:true});
+
+export function createConsole(host: Pick<typeof console,Level>) {
+  return Object.assign(new Console(
+    {write:text=>host.log(text.slice(0,-1))},
+    {write:text=>host.error(text.slice(0,-1))}
+  ),{Console,...host});
+}

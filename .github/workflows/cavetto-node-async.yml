@@ -102,13 +102,15 @@ jobs:
       - name: Build pinned module bundles
         run: |
           npm ci --prefix tools/node-compat --no-audit --no-fund
-          node tools/node-compat/build.cjs
+          npm ci --no-audit --no-fund
+          npm run build:node
+          npx tsc -p tools/node-compat --noEmit
       - name: Native Core permissions and lifecycle (actual engine)
         run: |
           mkdir -p results/node-compat
           set -o pipefail
           cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test runtime
-          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_application --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
           node tools/node-compat/r7-verify-node.cjs results/node-compat/core-test.log
           node tools/node-compat/r81-verify-node.cjs results/node-compat/core-test.log
       - name: Database and R5 HTTP/WS/TLS 1000-client workloads (Linux)
@@ -131,6 +133,8 @@ jobs:
           path: node-official
           sparse-checkout: |
             test/parallel
+            test/report
+            test/wasi
             test/common
             test/fixtures
       - name: Official Node source baseline (stratified sample)
@@ -138,6 +142,83 @@ jobs:
         run: |
           set -o pipefail
           node tools/node-compat/official-baseline.cjs node-official crates/cavetto-spidermonkey/target/release/examples/node_async results/node-compat/official | tee results/node-compat/official.log
+      - name: Public API inventory and supplemental Node checks
+        if: matrix.platform == 'linux'
+        run: |
+          set -o pipefail
+          exe=crates/cavetto-spidermonkey/target/release/examples/node_async
+          node tools/node-compat/generate-constants.cjs --check
+          node tools/node-compat/runtime-gaps.mts "$exe" > results/node-compat/runtime-gaps.json
+          node tools/node-compat/diff-interop.mts "$exe" > results/node-compat/diff-interop.json
+          node tools/node-compat/histogram-interop.mts "$exe" > results/node-compat/histogram-interop.json
+          node tools/node-compat/sqlite-interop.mts "$exe" > results/node-compat/sqlite-interop.json
+          node tools/node-compat/encoding-interop.mts "$exe" > results/node-compat/encoding-interop.json
+          node tools/node-compat/events-interop.mts "$exe" > results/node-compat/events-interop.json
+          node tools/node-compat/socket-interop.mts "$exe" > results/node-compat/socket-interop.json
+          node tools/node-compat/module-interop.mts "$exe" > results/node-compat/module-interop.json
+          node tools/node-compat/http-interop.mts "$exe" > results/node-compat/http-interop.json
+          node tools/node-compat/http2-interop.mts "$exe" > results/node-compat/http2-interop.json
+          node tools/node-compat/http2-diagnostics-interop.mts "$exe" > results/node-compat/http2-diagnostics-interop.json
+          node tools/node-compat/net-diagnostics-interop.mts "$exe" > results/node-compat/net-diagnostics-interop.json
+          node tools/node-compat/http-diagnostics-interop.mts "$exe" > results/node-compat/http-diagnostics-interop.json
+          node tools/node-compat/report-interop.mts "$exe" > results/node-compat/report-interop.json
+          node tools/node-compat/fork-entry.mts "$exe" > results/node-compat/fork-entry.json
+          node tools/node-compat/test-runner-interop.mts "$exe" > results/node-compat/test-runner-interop.json
+          node tools/node-compat/worker-services-interop.mts "$exe" > results/node-compat/worker-services-interop.json
+          node tools/node-compat/websocket-interop.mts "$exe" > results/node-compat/websocket-interop.json
+          node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
+          (ulimit -c 0 && node tools/node-compat/process-abort-interop.mts "$exe" node-official) > results/node-compat/process-abort-interop.json
+          node tools/node-compat/assert-location-test.mts
+          for probe in util-functions util-deprecate style-text path-arguments tty-output \
+              readline-pause readline-terminal readline-display readline-cursor \
+              readline-construct readline-options readline-edit readline-navigation readline-history readline-words \
+              readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix buffer-search \
+              buffer-concat buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
+              child-programs child-diagnostics module-import-trace; do
+            node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
+          done
+          for probe in assert-match assert-string assert-custom assert-negative inspect-expanded assert-cycle inspect-typed assert-failure assert-async buffer-arraybuffer event-watermarks timer-promises child-stdio punycode inspect-getters url-convert url-warning querystring tls-finished tls-finished-peer tls-ticket-value addon tls-session tls-session-state tls-ticket-keys tls-ticket-rotation module-register module-diagnostics cluster-fork process-execve trace-sigint process-credentials event-warning custom-event event-registration tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace events-once get-listeners tracing-channel diagnostics-early diagnostics-resource rejection listener-count event-limits readline-lines assert-ok strip-types run-main main-script main-trace main-build domain-stack tls-sni tls-sigalgs really-exit compile-cache format esm worker-limits tls-export module-hooks module-resolution process-kill worker-stdio worker-cpu tls-control tls-fragment; do
+            node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
+          done
+          node tools/node-compat/official-extra.mts node-official "$exe" process-dlopen-undefined-exports > results/node-compat/dlopen.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" path-basename path-dirname path-extname path-isabsolute path-join path-makelong path-normalize path-parse-format path-posix-exists path-posix-relative-on-windows path-relative path-resolve path-win32-exists path-zero-length-strings > results/node-compat/path.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" url-domain-ascii-unicode url-format-invalid-input url-format-whatwg url-format url-invalid-file-url-path-input url-parse-deprecation url-parse-format url-parse-query url-pathtofileurl url-relative url-revokeobjecturl url-urltooptions > results/node-compat/url.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" punycode util-inspect-getters-accessing-this > results/node-compat/utility.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" string-decoder > results/node-compat/string-decoder.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" timers-api-refs timers-args timers-clear-null-does-not-throw-error timers-clear-object-does-not-throw-error timers-clear-timeout-interval-equivalent \
+              timers-clearImmediate-als timers-clearImmediate timers-destroyed timers-dispose timers-immediate-promisified \
+              timers-immediate-queue timers-immediate-unref-nested-once timers-immediate-unref-simple timers-immediate-unref timers-immediate \
+              timers-interval-promisified timers-invalid-clear timers-max-duration-warning timers-nan-duration-emit-once-per-process timers-nan-duration-warning-promises \
+              timers-nan-duration-warning timers-negative-duration-warning-emit-once-per-process timers-negative-duration-warning timers-nested timers-next-tick \
+              timers-non-integer-delay timers-not-emit-duration-zero timers-ordering timers-promises-scheduler timers-promises \
+              timers-refresh-in-callback timers-refresh timers-this timers-throw-when-cb-not-function timers-timeout-promisified \
+              timers-timeout-to-interval timers-timeout-with-non-integer timers-to-primitive timers-unref timers-unrefd-interval-still-fires \
+              timers-unrefed-in-beforeexit timers-unrefed-in-callback timers-user-call timers-zero-timeout \
+              string-decoder-end string-decoder-fuzz buffer-compare-offset buffer-compare buffer-copy buffer-equals > results/node-compat/timer-buffer.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" assert-checktag assert-deep-with-error buffer-arraybuffer > results/node-compat/assert-buffer.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" assert-class assert-first-line assert-typedarray-deepequal assert-fail assert-fail-deprecation assert-if-error > results/node-compat/assert-views.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" assert-async assert-class-destructuring assert-calltracker-calls assert-calltracker-report assert-calltracker-verify > results/node-compat/assert-async.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" readline-async-iterators-backpressure readline-async-iterators-destroy readline-async-iterators readline-carriage-return-between-chunks readline-input-onerror readline-interface-escapecodetimeout > results/node-compat/readline-iterators.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" tls-ticket-invalid-arg tls-secure-session tls-session-timeout-errors > results/node-compat/tls-session.jsonl
+          emitters=(node-official/test/parallel/test-event-emitter-*.js)
+          test "${#emitters[@]}" -eq 26
+          emitters=("${emitters[@]##*/test-}")
+          node tools/node-compat/official-extra.mts node-official "$exe" "${emitters[@]%.js}" > results/node-compat/emitters.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" cluster-worker-no-exit cluster-message cluster-worker-wait-server-close cluster-fork-stdio cluster-fork-env cluster-disconnect-before-exit cluster-disconnect-idle-worker cluster-worker-isconnected cluster-worker-isdead cluster-worker-exit cluster-worker-init cluster-worker-events cluster-worker-kill cluster-worker-kill-signal cluster-process-disconnect cluster-worker-disconnect cluster-worker-destroy cluster-worker-forced-exit cluster-worker-death cluster-worker-disconnect-on-error cluster-worker-handle-close cluster-invalid-message cluster-disconnect-exitedAfterDisconnect-race cluster-disconnect-race cluster-kill-disconnect cluster-concurrent-disconnect cluster-fork-windowsHide > results/node-compat/cluster-fork.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" process-execve-validation process-execve-worker-threads process-execve process-execve-on-exit process-execve-permission-granted process-execve-permission-fail process-execve-socket net-eaddrinuse > results/node-compat/execve.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" trace-sigint-in-worker > results/node-compat/trace-worker.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" process-euid-egid process-uid-gid process-initgroups process-setgroups > results/node-compat/process-credentials.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" | tee results/node-compat/extra.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" domain-set-uncaught-exception-capture-after-load > results/node-compat/domain-capture.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" runner-assert > results/node-compat/runner-assert.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" tls-socket-constructor-alpn-options-parsing tls-alpn-callback-sync-write tls-alpn-callback-sync-end tls-server-connection-server > results/node-compat/tls-wrap.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" events-once events-add-abort-listener events-listener-count-with-listener events-getmaxlisteners events-list readline-line-separators readline-input-onerror > results/node-compat/input-events.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-bind-store diagnostics-channel-udp diagnostics-channel-worker-threads worker-event diagnostics-channel-tracing-channel-promise-unhandled diagnostics-channel-symbol-named diagnostics-channel-tracing-channel-callback diagnostics-channel-tracing-channel-callback-early-exit diagnostics-channel-tracing-channel-promise-early-exit diagnostics-channel-tracing-channel-args-types diagnostics-channel-has-subscribers diagnostics-channel-tracing-channel-callback-default-context diagnostics-channel-tracing-channel-callback-error diagnostics-channel-tracing-channel-sync-run-stores diagnostics-channel-tracing-channel-sync-early-exit diagnostics-channel-tracing-channel-sync-error diagnostics-channel-tracing-channel-sync > results/node-compat/diagnostics-channel.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" stream-event-names stream-err-multiple-callback-construction stream-pipe-objectmode-to-non-objectmode stream-readable-default-encoding > results/node-compat/stream-state.jsonl
+          TERM=xterm node tools/node-compat/official-extra.mts node-official "$exe" readline-csi readline-promises-csi readline-tab-complete readline-promises-tab-complete readline-interface readline-promises-interface > results/node-compat/readline-terminal.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" http2-generic-streams-sendfile > results/node-compat/http2-duplex-file.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-http2-client-stream-body-multiple-buffers diagnostics-channel-http2-client-stream-body-multiple-buffers-and-strings diagnostics-channel-http2-client-stream-body-no-chunks diagnostics-channel-http2-client-stream-body-single-buffer diagnostics-channel-http2-client-stream-body-single-string diagnostics-channel-http2-client-stream-close diagnostics-channel-http2-client-stream-close-error diagnostics-channel-http2-client-stream-created diagnostics-channel-http2-client-stream-error diagnostics-channel-http2-client-stream-finish diagnostics-channel-http2-client-stream-start diagnostics-channel-http2-server-stream-close diagnostics-channel-http2-server-stream-close-error diagnostics-channel-http2-server-stream-created diagnostics-channel-http2-server-stream-created-start-timing diagnostics-channel-http2-server-stream-error diagnostics-channel-http2-server-stream-finish diagnostics-channel-http2-server-stream-start > results/node-compat/diagnostics-http2.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-net diagnostics-channel-http-server-start diagnostics-channel-http > results/node-compat/diagnostics-http-net.jsonl
       - name: R6 request context and AWS-LC TLS comparison (Linux)
         if: matrix.platform == 'linux'
         run: |

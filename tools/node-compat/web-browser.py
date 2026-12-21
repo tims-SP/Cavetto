@@ -2,7 +2,7 @@ import hashlib, http.server, json, os, pathlib, threading
 from playwright.sync_api import sync_playwright
 root=pathlib.Path(__file__).resolve().parents[2]
 source=(root/'tools/node-compat/dist/web.js').read_text()
-boot={'source':source,'manifest':json.dumps({'artifact_id':'node-pure-web','artifact_digest':hashlib.sha256(source.encode()).hexdigest()})}
+boot={'source':source,'manifest':json.dumps({'artifact_id':'node-pure-web','node_compat':True,'artifact_digest':hashlib.sha256(source.encode()).hexdigest()})}
 handler=lambda *a,**k:http.server.SimpleHTTPRequestHandler(*a,directory=str(root),**k)
 server=http.server.ThreadingHTTPServer(('127.0.0.1',0),handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()

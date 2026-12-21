@@ -1,25 +1,473 @@
 const {Duplex}=require('stream');
+const {idle}=require('./http-symbols.ts');
+const {EventEmitter}=require('events');
 const {Buffer}=require('buffer');
 const b=require('./bridge.cjs'),timers=require('./timers.cjs'),context=require('./async-context.cjs');
-function error(reason){let e=new Error(reason);e.code=String(reason).startsWith('EACCES')?'EACCES':'ECONNRESET';return e}
-class Socket extends Duplex{
- constructor(opts={}){super({allowHalfOpen:!!opts.allowHalfOpen,autoDestroy:true});this._scope=context.snapshot();this._id=null;this.connecting=false;this.pending=true;this._wantRead=false;this._writes=new Map();this._timeout=null;this._timeoutMs=0}
- connect(port,host,cb){let o;if(typeof port==='object'){o=port;cb=typeof host==='function'?host:cb}else{o={port,host:typeof host==='string'?host:undefined};cb=typeof host==='function'?host:cb}
- if(cb)this.once('connect',cb);this._scope=context.snapshot();this.connecting=true;this.remoteAddress=o.host||'127.0.0.1';this.remotePort=Number(o.port);
- try{this._id=b.rpc('connect',this.remoteAddress,this.remotePort,null,false);b.sockets.set(this._id,this);if(this._wantRead)this._read()}catch(e){queueMicrotask(()=>this.destroy(e))}return this}
- hostConnected(tls){this.connecting=false;this.pending=false;this._touch();if(tls){this.authorized=true;this._tlsInfo=tls;this.emit('secureConnect')}else this.emit('connect');this.emit('ready');if(this._wantRead)this._read()}
- hostData(bytes){this._touch();this.push(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength))}
- hostWritten(cb){const f=this._writes.get(cb);if(f){this._writes.delete(cb);this._touch();f()}}
- hostClosed(reason){this._id=null;this.connecting=false;this.pending=false;for(const cb of this._writes.values())cb(error(reason||'socket closed'));this._writes.clear();if(reason)this.destroy(error(reason));else{this.push(null);this.destroy()}}
- _read(){this._wantRead=true;if(this._id!==null)b.rpc('command',this._id,'resume')}
- _write(chunk,enc,cb){if(this._id===null){cb(error('socket not connected'));return}const id=b.nextId();this._writes.set(id,context.bind(cb));if(!b.write(this._id,id,chunk)){this._writes.delete(id);cb(error('EACCES: write rejected or queue full'))}}
- _final(cb){if(this._id!==null)b.rpc('command',this._id,'end');cb()}
- _destroy(err,cb){if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
- _touch(){if(this._timeoutMs){if(this._timeout)timers.clearTimeout(this._timeout);this._timeout=timers.setTimeout(()=>this.emit('timeout'),this._timeoutMs)}}
- setTimeout(ms,cb){if(cb)this.once('timeout',cb);if(this._timeout)timers.clearTimeout(this._timeout);this._timeoutMs=ms;this._touch();return this}
- setNoDelay(){return this}setKeepAlive(){return this}ref(){return this}unref(){return this}destroySoon(){this.end();return this}address(){return {address:this.remoteAddress,port:this.remotePort,family:'IPv4'}}
+const {route}=require('./http-proxy.ts');
+const fragment=require('./tls-fragment.ts');
+const dc=require('./diagnostics.ts');
+const netClientSocketChannel=dc.channel('net.client.socket');
+const netServerSocketChannel=dc.channel('net.server.socket');
+const netServerListen=dc.tracingChannel('net.server.listen');
+const addresses=require('./net-address.ts');
+const bound=require('./net-bound.ts');
+const {BoundSocket}=bound;
+const dns=require('./dns.cjs').promises;
+function error(reason,code){
+ return Object.assign(new Error(reason),{code:code||(String(reason).startsWith('EACCES')?'EACCES':'ECONNRESET')});
 }
-function createConnection(...a){return new Socket().connect(...a)}
-function isIPv4(s){return typeof s==='string'&&/^\d+\.\d+\.\d+\.\d+$/.test(s)&&s.split('.').every(n=>+n<=255)}
-function isIPv6(s){return typeof s==='string'&&s.includes(':')&&/^[\da-fA-F:.]+$/.test(s)}
-module.exports={Socket,Stream:Socket,connect:createConnection,createConnection,isIPv4,isIPv6,isIP:s=>isIPv4(s)?4:isIPv6(s)?6:0,createServer(){throw Error('ENOTSUP: server capability not installed')}};
+let selectFamily=true,attemptTimeout=250;
+function setDefaultAutoSelectFamily(value){
+ if(typeof value!=='boolean')throw Object.assign(TypeError('value must be of type boolean'),{code:'ERR_INVALID_ARG_TYPE'});
+ selectFamily=value;
+}
+function checkedAttemptTimeout(value){
+ if(typeof value!=='number')throw Object.assign(TypeError('value must be of type number'),{code:'ERR_INVALID_ARG_TYPE'});
+ if(!Number.isInteger(value)||value<1||value>2147483647)throw Object.assign(RangeError('value out of range'),{code:'ERR_OUT_OF_RANGE'});
+ return Math.max(10,value);
+}
+function setDefaultAutoSelectFamilyAttemptTimeout(value){
+ attemptTimeout=checkedAttemptTimeout(value);
+}
+function portNumber(port){
+ if((typeof port!=='number' && typeof port!=='string') || String(port).trim()==='' ||
+    !Number.isInteger(+port) || +port<0 || +port>65535) throw error('invalid port','ERR_SOCKET_BAD_PORT');
+ return Number(port);
+}
+function writeAfterFIN(data,encoding,callback){
+ if(!this.writableEnded)return Duplex.prototype.write.call(this,data,encoding,callback);
+ const err=error('This socket has been ended by the other party','EPIPE');
+ const done=typeof encoding==='function'?encoding:callback;
+ if(typeof done==='function')process.nextTick(done,err);
+ this.destroy(err);
+ return false;
+}
+function onReadableStreamEnd(){
+ if(!this.allowHalfOpen)this.write=writeAfterFIN;
+ if(this[idle])this.destroy();
+}
+class Socket extends Duplex{
+ constructor(opts={}){
+  super({allowHalfOpen:!!opts.allowHalfOpen,autoDestroy:true,highWaterMark:opts.highWaterMark,readableHighWaterMark:opts.readableHighWaterMark,writableHighWaterMark:opts.writableHighWaterMark});
+  if(b.clusterEvents.has(0) && Number.isInteger(opts.fd) && opts.fd>=4){
+   return require('./cluster-pipe.ts').openPipe(0,opts.fd);
+  }
+  this._scope=context.snapshot();
+  this._id=null;
+  this.connecting=false;
+  this.on('end',onReadableStreamEnd);
+  this._local=null;
+  this._peer=null;
+  this._wantRead=false;
+  this._writes=new Map();
+  this._timeout=null;
+  this._timeoutMs=0;
+  this._bytesRead=0;
+  this._bytesWritten=0;
+  this._inFlight=0;
+  this._unref=false;
+  this._pipe=false;
+  if(opts.handle instanceof BoundSocket){
+   const {address}=bound.transfer(opts.handle,this);
+   this._pipe=typeof address==='string';
+   this._local=this._pipe?{address}:address;
+  }
+  this._noDelay=opts.noDelay;
+  if(opts.keepAlive)this.setKeepAlive(true,opts.keepAliveInitialDelay);
+ }
+ emit(event,...args){
+  if(event==='close'&&!args.length)return super.emit(event,!!this._hadError);
+  return super.emit(event,...args);
+ }
+ connect(port,host,cb){
+  let o;
+  if(typeof port==='object'){o=port;cb=typeof host==='function'?host:cb}
+  else if(typeof port==='string'&&!/^\d+$/.test(port)){o={path:port};cb=typeof host==='function'?host:cb}
+  else{o={port,host:typeof host==='string'?host:undefined};cb=typeof host==='function'?host:cb}
+  if(cb)this.once('connect',cb);
+  return this._connect(o,null);
+ }
+ _connect(o,name,ca,alpnProtocols=null,session=null){
+  if(netClientSocketChannel.hasSubscribers){ netClientSocketChannel.publish({socket:this}); }
+  const reservation=bound.reserved(this);
+  if(reservation){
+   if(o.localPort!==undefined||o.localAddress!==undefined)
+    bound.invalidValue("Cannot specify localPort or localAddress with a bound socket");
+   if((o.path!==undefined)!==this._pipe)bound.invalidValue("Bound socket type does not match destination");
+  }
+  if(o.autoSelectFamily!==undefined&&typeof o.autoSelectFamily!=='boolean'){
+   throw Object.assign(TypeError('autoSelectFamily must be of type boolean'),{code:'ERR_INVALID_ARG_TYPE'});
+  }
+  this._attemptTimeout=o.autoSelectFamilyAttemptTimeout===undefined?attemptTimeout:checkedAttemptTimeout(o.autoSelectFamilyAttemptTimeout);
+  if(this.connecting||this._id!==null)throw error('socket already connected','ERR_SOCKET_ALREADY_BOUND');
+  if(this.destroyed){
+   this._undestroy();
+   if(this.write===writeAfterFIN)delete this.write;
+   this._hadError=false;
+   this._bytesRead=this._bytesWritten=this._inFlight=0;
+   this._local=this._peer=this._destination=this._resolving=null;
+   this._wantRead=false;
+  }
+  this._scope=context.snapshot();
+  this._pipe=o.path!==undefined;
+  if(o.noDelay!==undefined)this._noDelay=!!o.noDelay;
+  if(o.keepAlive!==undefined)this.setKeepAlive(o.keepAlive,o.keepAliveInitialDelay);
+  const signal=o.signal;
+  if(signal!==undefined){
+   if(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function')
+    throw Object.assign(TypeError('Expected an AbortSignal'),{code:'ERR_INVALID_ARG_TYPE'});
+   const abort=()=>this.destroy(require('./events.ts').abortError(signal));
+   if(signal.aborted){queueMicrotask(abort);return this}
+   signal.addEventListener('abort',abort,{once:true});
+   this.once('close',()=>signal.removeEventListener('abort',abort));
+  }
+  if(o.path!==undefined){
+   this.connecting=true;
+   try{
+    this._id=b.rpc('unix_connect',o.path,name,ca,reservation?.id);
+    if(reservation)bound.consumed(this);
+    b.sockets.set(this._id,this);
+    if(this._unref)this._option("ref",false);
+    if(this._wantRead)this._read();
+   }catch(e){queueMicrotask(()=>this.destroy(e))}
+   return this;
+  }
+  const port=portNumber(o.port);
+  this.connecting=true;
+  const host=o.host||'localhost';
+  const open=(ip,family)=>{
+   if(this.destroyed)return;
+   const type=family===6?'IPv6':'IPv4';
+   if(o.blockList?.check(ip,type))throw error('IP address blocked','ERR_IP_BLOCKED');
+   this._destination={address:ip,port,family:type};
+   if(reservation && reservation.address.family!==type)
+    throw Object.assign(error('connect EINVAL','EINVAL'),{syscall:'connect',address:ip,port});
+   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id,alpnProtocols,
+     name!==null && !!this._trace,session,name!==null && !!this.encrypted,
+     this._tlsVersion);
+   if(reservation)bound.consumed(this);
+   b.sockets.set(this._id,this);
+   if(this._unref)this._option("ref",false);
+   if(this._wantRead)this._read();
+  };
+  const family=addresses.isIP(host);
+  if(family){
+   try{open(host,family)}catch(e){queueMicrotask(()=>this.destroy(e))}
+  }else{
+   // Resolving a name never grants TCP. Each address is rechecked by the host.
+   const all=(o.autoSelectFamily??selectFamily)&&!o.family&&!o.localAddress;
+   // The implicit loopback address needs no DNS permission. Preserve the
+   // lookup turn so a synchronous server.close() runs before the connect.
+   const resolve=o.lookup===undefined
+    ?(!o.host
+      ?Promise.resolve([o.family===6 ? {address:"::1",family:6} : {address:"127.0.0.1",family:4}])
+      :dns.lookup(host,{family:o.family,all}).then(value=>Array.isArray(value)?value:[value]))
+    :new Promise((resolve,reject)=>{
+      o.lookup(host,{family:o.family||0,hints:o.hints||0,all},(err,value,family)=>{
+       if(err){reject(err);return}
+       resolve(Array.isArray(value)?value:[{address:value,family}]);
+      });
+    });
+   this._resolving=resolve.then(rows=>{
+    if(!rows.length)throw error('No addresses returned by lookup','ENOTFOUND');
+    if(this.destroyed)return;
+    for(const [i,row] of rows.entries()){
+     if(!row||!row.family||addresses.isIP(row.address)!==row.family)throw error('Invalid address returned by lookup','ERR_INVALID_IP_ADDRESS');
+     this.emit('lookup',null,row.address,row.family,host);
+     try{open(row.address,row.family);return}catch(e){
+      if(i===rows.length-1||e.code!=='EACCES')throw e;
+     }
+    }
+   },e=>{
+    if(!this.destroyed)this.emit('lookup',e,undefined,undefined,host);
+    throw e;
+   });
+   this._resolving.then(()=>{this._resolving=null},e=>this.destroy(e));
+  }
+  if(o.timeout)this.setTimeout(o.timeout);
+  return this;
+ }
+ _adoptEndpoints(info){
+  const endpoint=(address,port,family)=>address ? {address,port,family:family??('IPv'+addresses.isIP(address))} : null;
+  this._local=endpoint(info.localAddress,info.localPort,info.localFamily);
+  this._peer=endpoint(info.remoteAddress,info.remotePort,info.remoteFamily);
+ }
+ hostConnected(tls,local){
+  if(local)this._local=local;
+  if(this._destination)this._peer=this._destination;
+  this.connecting=false;this._touch();
+  this._applyOptions();
+  if(tls){this.authorized=!this.authorizationError;this._tlsInfo=tls;this.emit('secureConnect')}
+  else this.emit('connect');
+  this.emit('ready');if(this._wantRead)this._read();else if(!this.destroyed&&!this.isPaused())this.read(0);
+ }
+ hostData(bytes){if(this[idle])return this.destroy();this._bytesRead+=bytes.byteLength;this._touch();this.push(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength))}
+ hostWritten(cb){const f=this._writes.get(cb);if(f){this._writes.delete(cb);this._touch();f()}}
+ hostClosed(reason){this._id=null;this.connecting=false;for(const cb of this._writes.values())cb(error(reason||'socket closed'));this._writes.clear();if(reason)this.destroy(error(reason));else{this.push(null);this.destroy()}}
+ _read(){this._wantRead=true;if(this._id!==null)b.rpc('command',this._id,'resume')}
+ _write(chunk,enc,cb){
+  if(this._resolving){this._resolving.then(()=>this._write(chunk,enc,cb),cb);return}
+  if(this._id===null){cb(error('socket not connected'));return}
+  // Keep only one bounded native payload in flight. Writable retains the
+  // original chunk until all slices finish, and calls the user callback once.
+  let offset=0;
+  const advance=context.bind(err=>{
+   if(err||offset===chunk.length){
+    this._inFlight=0;
+    cb(err);
+    return;
+   }
+   const id=b.nextId();
+   // A TLS socket may cap the plaintext handed to the native provider. The
+   // bound is private per-instance state, never derived from peer data.
+   const bound=fragment.getMaxSendFragment(this);
+   const limit=this.encrypted&&bound>0?bound:1024*1024;
+   const part=chunk.subarray(offset,offset+limit);
+   this._writes.set(id,advance);
+   if(!b.write(this._id,id,part)){
+    this._writes.delete(id);
+    this._inFlight=0;
+    cb(error('EACCES: write rejected or queue full'));
+    return;
+   }
+   offset+=part.length;
+   this._inFlight=offset;
+   this._bytesWritten+=part.length;
+  });
+  advance();
+ }
+ _final(cb){
+  if(this._resolving){this._resolving.then(()=>this._final(cb),cb);return}
+  // A TLS peer may have already sent EOF. Wait for close_notify to flush
+  // before Writable can auto-destroy and cancel the native socket.
+  if(this.encrypted && this._id!==null){
+   const id=b.nextId();
+   this._writes.set(id,context.bind(cb));
+   if(b.rpc('command',this._id,'end',String(id)))return;
+   this._writes.delete(id);
+   cb(error('TLS shutdown rejected'));
+   return;
+  }
+  if(this._id!==null)b.rpc('command',this._id,'end');
+  cb();
+ }
+ _cleanup(err,cb){bound.release(this);this._hadError=!!err;this.connecting=false;if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
+ _destroy(err,cb){
+  // A TLS peer that already sent EOF may be waiting for our close_notify. When
+  // the application explicitly destroys the socket after secureConnection on
+  // the server side, flush the alert through _final and wait for the native
+  // ACK before cancelling the host socket. Any error, pending write, or
+  // already-closed state keeps the ordinary immediate teardown path.
+  if(this.encrypted && !err && (this.readableEnded || (this._tlsInfo && this.server)) && this._id!==null &&
+     !this.writableEnded && this._writes.size===0 && !this._closingTls){
+   this._closingTls=true;
+   this._final(finalErr=>{
+    this._closingTls=false;
+    this._cleanup(finalErr||err,cb);
+   });
+   return;
+  }
+  this._cleanup(err,cb);
+ }
+ _touch(){if(this._timeoutMs){if(this._timeout)timers.clearTimeout(this._timeout);this._timeout=timers.setTimeout(()=>this.emit('timeout'),this._timeoutMs).unref()}}
+ setTimeout(ms,cb){if(cb)this.once('timeout',cb);if(this._timeout)timers.clearTimeout(this._timeout);this.timeout=this._timeoutMs=ms;this._touch();return this}
+ _option(key,value){
+  if(this._id!==null)return b.rpc('socket_option',this._id,key,value);
+ }
+ _applyOptions(){
+  if(this._pipe)return;
+  if(this._tos!==undefined)this._option('tos',this._tos);
+  if(this._noDelay!==undefined)this._option('nodelay',this._noDelay);
+  if(this._keepAlive)this._option('keepalive',this._keepAlive);
+ }
+ setNoDelay(enabled=true){
+  this._noDelay=!!enabled;
+  if(!this.connecting&&!this._pipe)this._option('nodelay',this._noDelay);
+  return this;
+ }
+ setKeepAlive(enabled=false,delay=0){
+  this._keepAlive=[!!enabled,Math.max(0,Math.trunc(delay))];
+  if(!this.connecting&&!this._pipe)this._option('keepalive',this._keepAlive);
+  return this;
+ }
+ setTypeOfService(tos){
+  if(typeof tos!=='number'||Number.isNaN(tos)){
+   throw Object.assign(TypeError('The "tos" argument must be of type number. Received '+require('./argument-errors.ts').received(tos)),{code:'ERR_INVALID_ARG_TYPE'});
+  }
+  if(!Number.isInteger(tos)||tos<0||tos>255){
+   const expected=Number.isInteger(tos)?'>= 0 && <= 255':'an integer';
+   throw Object.assign(RangeError('The value of "tos" is out of range. It must be '+expected+'. Received '+tos),{code:'ERR_OUT_OF_RANGE'});
+  }
+  this._tos=tos;
+  if(!this.connecting&&!this._pipe)this._option('tos',tos);
+  return this;
+ }
+ getTypeOfService(){
+  const current=!this.connecting&&!this._pipe?this._option('tos',null):null;
+  return current??this._tos??0;
+ }
+ resetAndDestroy(){
+  if(this._pipe)throw Object.assign(TypeError('This handle type cannot be sent'),{code:'ERR_INVALID_HANDLE_TYPE'});
+  if(this.destroyed)return this;
+  if(this.connecting){
+   const reset=()=>this.resetAndDestroy();
+   this.once('connect',reset);
+   this.once('close',()=>this.removeListener('connect',reset));
+   return this;
+  }
+  if(this._id===null)return this.destroy(error('Socket is closed','ERR_SOCKET_CLOSED'));
+  this._option('reset',true);
+  return this.destroy();
+ }
+ ref(){this._unref=false;this._option('ref',true);return this}
+ unref(){this._unref=true;this._option('ref',false);return this}
+ destroySoon(){this.end();return this}
+ address(){return this.localAddress ? {...this._local} : {}}
+ get pending(){return this.connecting||(this._id===null&&!this._tlsTransport)}
+ get readyState(){
+  if(this.connecting)return 'opening';
+  if(this.readable)return this.writable?'open':'readOnly';
+  return this.writable?'writeOnly':'closed';
+ }
+ // Writable counts the current write until its callback. That chunk is
+ // already included in the number of bytes accepted by the native queue.
+ get bufferSize(){return this._id===null&&!this._tlsTransport&&!this.connecting?undefined:Math.max(0,this.writableLength-this._inFlight)}
+ get bytesWritten(){return this._bytesWritten===undefined?undefined:this._bytesWritten+(this.bufferSize??0)}
+ get bytesRead(){return this._bytesRead}
+ get localAddress(){return this._id===null&&!this._tlsTransport&&!bound.reserved(this)?undefined:this._local?.address}
+ get localPort(){return this._id===null&&!this._tlsTransport&&!bound.reserved(this)?undefined:this._local?.port}
+ get localFamily(){return this._id===null&&!this._tlsTransport&&!bound.reserved(this)?undefined:this._local?.family}
+ get remoteAddress(){return this._peer?.address}
+ get remotePort(){return this._peer?.port}
+ get remoteFamily(){return this._peer?.family}
+}
+for(const key of ['readyState','bufferSize','bytesWritten','bytesRead','localAddress','localPort','localFamily','remoteAddress','remotePort','remoteFamily']){
+ Object.defineProperty(Socket.prototype,key,{configurable:false,enumerable:key!=='readyState'&&key!=='bufferSize'});
+}
+class Server extends EventEmitter{
+ get listening(){return this._listening}
+ constructor(options,listener){
+  super();
+  if(typeof options==='function'){listener=options;options={}}
+  this.options=options||{};
+  this._id=null;
+  this._address=null;
+  this._connections=new Set();
+  this._listening=false;
+  if(listener)this.on('connection',listener);
+ }
+ listen(port=0,host,backlog,callback){
+  if(this._id!==null)throw error('server already listening','ERR_SERVER_ALREADY_LISTEN');
+  if(typeof backlog==='function')callback=backlog;
+  if(typeof host==='function'){callback=host;host=undefined}
+  if(typeof port==='function'){callback=port;port=0}
+  if(netServerListen.hasSubscribers){ netServerListen.asyncStart.publish({server:this,options:typeof port==="object"?port:{port,host,backlog}}); }
+  const binding=port instanceof BoundSocket ? bound.transfer(port,this) : undefined;
+  if(binding)port=typeof binding.address==='string'?{path:binding.address}:{host:binding.address.address,port:binding.address.port};
+  const path=typeof port==='object'?port.path:typeof port==='string'&&!/^\d+$/.test(port)?port:undefined;
+  if(typeof port==='object'){host=port.host;port=port.port}
+  if(host==='localhost')host='127.0.0.1';
+  let endpoint;
+  try{
+   endpoint=path!==undefined?b.rpc('unix_listen',path,true,!!this._tls,0,0,binding?.id)
+    :b.rpc('server_listen',host||'127.0.0.1',portNumber(port),!!this._tls,true,false,0,0,0,binding?.id,this._tls?this._alpnProtocols:null,!!this._alpnCallback,!!this._trace,
+      this._tls&&typeof this.getTicketKeys==='function'?this.getTicketKeys().toString('base64'):undefined,this._tlsVersion);
+   if(binding)bound.consumed(this);
+  }catch(e){
+   bound.release(this);
+   if(e.code!=='EADDRINUSE'){
+    if(netServerListen.hasSubscribers)netServerListen.error.publish({server:this,error:e});
+    throw e;
+   }
+   const address=path??host??'127.0.0.1';
+   const where=path??(address+':'+port);
+   Object.assign(e,{syscall:'listen',address,errno:-98,
+    message:'listen EADDRINUSE: address already in use '+where});
+   if(path===undefined)e.port=Number(port);
+   if(netServerListen.hasSubscribers)netServerListen.error.publish({server:this,error:e});
+   process.nextTick(()=>this.emit('error',e));
+   return this;
+  }
+  this._id=endpoint.id;
+  if(this._unref)this.unref();
+  this._address=binding?.address??endpoint.path??{address:endpoint.address,family:endpoint.family,port:endpoint.port};
+  this._scope=context.snapshot();
+  this._listening=true;
+  b.servers.set(this._id,this);
+  if(callback)this.once('listening',callback);
+  if(netServerListen.hasSubscribers)netServerListen.asyncEnd.publish({server:this});
+  queueMicrotask(()=>{if(this.listening){
+    if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
+    this.emit('listening');
+   }});
+  return this;
+ }
+ _socket(){return new Socket(this.options)}
+ _accept(id,info){
+  // A completed TLS handshake can follow close() for an already accepted socket.
+  if((!this.listening && !this._tls) || this._connections.size>=this.maxConnections ||
+     (this.options.blockList && (!info.remoteAddress || !info.remoteFamily ||
+      this.options.blockList.check(info.remoteAddress,info.remoteFamily)))){
+   b.rpc('command',id,'close');
+   if(info.helloToken!==undefined)this._tlsHelloFailed(info.helloToken);
+   this.emit('drop',info);
+   return;
+  }
+  const socket=info.helloToken===undefined?this._socket():this._takeHello(info.helloToken);
+  if(!socket||socket.destroyed){b.rpc('command',id,'close');return}
+  if(info.rawToken!==undefined&&!this._attachRaw(socket,info.rawToken)){
+   b.rpc('command',id,'close');
+   socket.destroy();
+   return;
+  }
+  socket._adoptEndpoints(info);
+  Object.assign(socket,{server:this,_scope:this._scope,_id:id});
+  socket._pipe=typeof this._address==="string";
+  socket._applyOptions();
+  if(this._tls){
+   socket._tlsInfo=info;socket.servername=info.servername??false;
+   const negotiated=info.alpnProtocol;
+   socket.alpnProtocol=typeof negotiated==="string"&&negotiated!==""?negotiated:false;
+  }
+  if(this.options.pauseOnConnect)socket.pause();
+  b.sockets.set(id,socket);
+  this._connections.add(socket);
+  socket.once('close',()=>{this._connections.delete(socket);this._finishClose()});
+  context.scope(this._scope,()=>{
+   if(!this.emit(this._tls?'secureConnection':'connection',socket))socket.destroy();
+   if(netServerSocketChannel.hasSubscribers){ netServerSocketChannel.publish({socket}); }
+   // Start a bounded read for a FIN even if the peer never sends data.
+   if(!socket.destroyed&&!socket.isPaused())socket.read(0);
+  },undefined,[]);
+ }
+ ref(){this._unref=false;if(this._id!==null)b.rpc('server_ref',this._id,true);return this}
+ unref(){this._unref=true;if(this._id!==null)b.rpc('server_ref',this._id,false);return this}
+ getConnections(callback){queueMicrotask(()=>callback(null,this._connections.size))}
+ address(){return this._address}
+ close(cb){
+  if(this._id===null){if(cb)queueMicrotask(()=>cb(error('server is not running','ERR_SERVER_NOT_RUNNING')));return this}
+  if(cb)this.once('close',cb);
+  b.rpc('server_close',this._id);
+  this._listening=false;
+  return this;
+ }
+ _closed(){this._listening=false;this._address=null;this._id=null;this._finishClose()}
+ _finishClose(){if(this._id===null&&!this._connections.size)this.emit('close')}
+}
+Object.defineProperty(Server.prototype,"listening",{enumerable:true});
+function createConnection(...args){return new Socket(typeof args[0]==='object'&&args[0]||{}).connect(...args)}
+// Node also accepts net.Server(listener) and net.Socket() without new.
+function callable(ctor,name){
+ Object.defineProperty(ctor,'name',{value:name});
+ const wrapper=new Proxy(ctor,{apply(target,receiver,args){return Reflect.construct(target,args)}});
+ Object.defineProperty(ctor.prototype,'constructor',{value:wrapper});
+ return wrapper;
+}
+const TcpSocket=callable(Socket,'Socket'), TcpServer=callable(Server,'Server');
+module.exports={BoundSocket,getDefaultAutoSelectFamily:()=>selectFamily,setDefaultAutoSelectFamily,
+ getDefaultAutoSelectFamilyAttemptTimeout:()=>attemptTimeout,setDefaultAutoSelectFamilyAttemptTimeout,Socket:TcpSocket,Stream:TcpSocket,connect:createConnection,createConnection,...addresses,Server:TcpServer,createServer:(...args)=>new Server(...args)};
+
+// Host-backed platform feature probe for the official common/net helper.
+Object.defineProperty(module.exports,Symbol.for("cavetto.net.canBindLoopback"),{
+ value:address=>b.rpc("can_bind_loopback",address)
+});

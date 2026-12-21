@@ -2,10 +2,22 @@
 const {Buffer}=require('buffer');
 exports.installEncoding=()=>{
  globalThis.Buffer=Buffer;
- globalThis.TextEncoder=class{encode(s=''){return Uint8Array.from(Buffer.from(String(s),'utf8'))}encodeInto(s,v){const bytes=this.encode(s),n=Math.min(bytes.length,v.length);v.set(bytes.subarray(0,n));return {read:n===bytes.length?String(s).length:0,written:n}}};
- globalThis.TextDecoder=class{decode(b=new Uint8Array()){return Buffer.from(b.buffer||b,b.byteOffset||0,b.byteLength).toString('utf8')}};
-
- globalThis.btoa=s=>Buffer.from(String(s),'latin1').toString('base64');
- globalThis.atob=s=>Buffer.from(String(s),'base64').toString('latin1');
+ const {TextEncoder, TextDecoder}=require("./text-encoding.ts");
+ Object.assign(globalThis,{TextEncoder, TextDecoder});
+ require("./buffer-codecs.ts").installBufferCodecs();
+ globalThis.DOMException??=require("./dom-exception.ts").DomError;
+ globalThis.btoa=function btoa(input) {
+   if(!arguments.length) throw new TypeError("btoa requires an argument");
+   const text=`${input}`;
+   if(/[^\x00-\xff]/.test(text))throw new DOMException("Invalid character","InvalidCharacterError");
+   return Buffer.from(text,"latin1").toString("base64");
+ };
+ globalThis.atob=function atob(input) {
+   if(!arguments.length) throw new TypeError("atob requires an argument");
+   let text=`${input}`.replace(/[\t\n\f\r ]/g,"");
+   if(text.length%4===0) text=text.replace(/={1,2}$/,"");
+   if(text.length%4===1 || /[^A-Za-z0-9+/]/.test(text))throw new DOMException("Invalid character","InvalidCharacterError");
+   return Buffer.from(text,"base64").toString("latin1");
+ };
 };
 exports.installCrypto=crypto=>{globalThis.crypto=crypto.webcrypto;globalThis.CryptoKey=crypto.CryptoKey;};

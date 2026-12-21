@@ -9,6 +9,95 @@ const closeTask=(fd)=>new Promise((res,rej)=>graceful.close(fd,e=>e?rej(e):res()
 async function main(){
  const start=performance.now();
  await fsp.mkdir(p,{recursive:true});
+ // Utf8Stream.destroy() flushes and closes before the write callback
+ // necessarily runs. A native close must not invalidate a submitted write.
+ await Promise.all(Array.from({length:16},async (_,index)=>{
+  const path=p+'/flush-'+index;
+  const fd=fs.openSync(path,'w');
+  const bytes=Buffer.from('pending '+index);
+  const write=new Promise((resolve,reject)=>fs.write(fd,bytes,(error,count)=>error?reject(error):resolve(count)));
+  const flush=new Promise((resolve,reject)=>fs.fsync(fd,error=>error?reject(error):resolve())).then(()=>closeTask(fd));
+  const [count]=await Promise.all([write,flush]);
+  assert.strictEqual(count,bytes.length);
+  assert.deepStrictEqual(fs.readFileSync(path),bytes);
+  fs.unlinkSync(path);
+ }));
+ const tmp=fs.mkdtempDisposableSync(p+'/tree-');
+ const root=tmp.path;
+ try{
+  fs.mkdirSync(root+'/src/sub',{recursive:true});
+  fs.writeFileSync(root+'/src/sub/a.txt','from source');
+  fs.writeFileSync(root+'/src/skip.js','excluded');
+  if (typeof process.getuid === 'function') {
+    const previous=process.umask(0o200);
+    try {
+      fs.writeFileSync(root+'/mask','sample');
+      assert.strictEqual(fs.statSync(root+'/mask').mode & 0o700,0o400);
+      const masked=await fsp.open(root+'/mask-async','wx');
+      try {
+        assert.strictEqual((await masked.stat()).mode & 0o700,0o400);
+      } finally {await masked.close();}
+      await fsp.mkdir(root+'/maskedDir');
+      assert.strictEqual((await fsp.stat(root+'/maskedDir')).mode & 0o700,0o500);
+    } finally {process.umask(previous);}
+    assert.strictEqual(process.umask(),previous);
+    const file=root+'/src/sub/a.txt';
+    const handle=await fsp.open(file,'r+');
+    try {
+      if(process.platform==='linux'){
+        await handle.chown(-1,-1);
+        fs.fchownSync(handle.fd,-1,-1);
+        const link=root+'/src/sub/link';
+        await fsp.symlink('./a.txt',link);
+        assert.strictEqual((await fsp.readlink(link,{encoding:'buffer'})).toString(),'./a.txt');
+        assert.strictEqual(fs.realpathSync(link),file);
+        await fsp.chown(link,-1,-1);
+        await fsp.lchown(link,-1,-1);
+        assert.strictEqual((await fsp.lstat(link)).isSymbolicLink(),true);
+        await fsp.unlink(link);
+        await fsp.link(file,link);
+        assert.strictEqual((await handle.stat()).nlink,2);
+        assert.strictEqual(fs.statSync(link).ino,fs.statSync(file).ino);
+        assert.strictEqual(fs.readFileSync(link,'utf8'),'from source');
+        await assert.rejects(fsp.link(file,link),{code:'EEXIST'});
+        await fsp.unlink(link);
+        assert.strictEqual((await handle.stat()).nlink,1);
+        await assert.rejects(fsp.lchmod(file,0o600),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
+      }
+      await handle.chmod('600');
+      assert.strictEqual((await handle.stat()).mode & 0o777,0o600);
+      fs.fchmodSync(handle.fd,0o400);
+      assert.strictEqual(fs.statSync(file).mode & 0o777,0o400);
+      await new Promise((res,rej)=>fs.fchmod(handle.fd,0o600,e=>e?rej(e):res()));
+      await handle.utimes(100,200);
+      assert.strictEqual((await handle.stat()).mtimeMs,200000);
+      fs.futimesSync(handle.fd,200,300);
+      assert.strictEqual(fs.statSync(file).mtimeMs,300000);
+    } finally {await handle.close();}
+    await fsp.utimes(file,new Date(100000),'400');
+    assert.strictEqual(fs.statSync(file).mtimeMs,400000);
+    assert((await fsp.statfs(root,{bigint:true})).bsize > 0n);
+  }
+  fs.cpSync(root+'/src',root+'/sync',{recursive:true,preserveTimestamps:typeof process.getuid === 'function'});
+  if (typeof process.getuid === 'function')assert.strictEqual(fs.statSync(root+'/sync/sub/a.txt').mtimeMs,400000);
+  assert.strictEqual(fs.readFileSync(root+'/sync/sub/a.txt','utf8'),'from source');
+  assert.throws(()=>fs.cpSync(root+'/src',root+'/src/new',{recursive:true}),{code:'ERR_FS_CP_EINVAL'});
+  assert.throws(()=>fs.cpSync(root+'/src/sub/a.txt',root+'/sync/sub/a.txt',{force:false,errorOnExist:true}),{code:'ERR_FS_CP_EEXIST'});
+  await fsp.cp(root+'/src',root+'/async',{recursive:true,filter:async file=>!file.endsWith('skip.js')});
+  assert(!fs.existsSync(root+'/async/skip.js'));
+  await new Promise((resolve,reject)=>fs.cp(root+'/src',root+'/cb',{recursive:true},err=>err?reject(err):resolve()));
+  assert.deepStrictEqual(fs.globSync('**/*.txt',{cwd:root}).sort(),['async/sub/a.txt','cb/sub/a.txt','src/sub/a.txt','sync/sub/a.txt']);
+  const files=[];
+  for await(const entry of fsp.glob('**/*.js',{cwd:root,exclude:['sync/**']}))files.push(entry);
+  assert.deepStrictEqual(files.sort(),['cb/skip.js','src/skip.js']);
+  const found=await new Promise((resolve,reject)=>fs.glob('sub/*',{cwd:root+'/src',withFileTypes:true},(e,v)=>e?reject(e):resolve(v)));
+  assert.strictEqual(found[0].name,'a.txt');
+  assert(found[0].isFile());
+  assert.strictEqual(fs.constants,fsp.constants);
+  assert.strictEqual(fs.FileReadStream,fs.ReadStream);
+ }finally{tmp.remove()}
+ assert(!fs.existsSync(root));
+
  for(let i=0;i<16;i++)assert.throws(()=>fs.open(p+'/invalid-callback','w',null),e=>e.code==='ERR_INVALID_ARG_TYPE');
  assert(!fs.existsSync(p+'/invalid-callback'),'invalid callback must not start file mutation');
 
@@ -23,6 +112,26 @@ async function main(){
  let output=0;
  await assert.rejects(pipeline(Readable.from([packed]),zlib.createGunzip({maxOutputLength:65536}),new Writable({write(b,_e,cb){output+=b.length;cb()}})),e=>e.code==='ERR_BUFFER_TOO_LARGE');
  assert(output<=65536,'codec output budget');
+
+ // Burst past the simultaneous Rust job limit. The queue snapshots
+ // submitted views even when the same JS buffer is immediately reused.
+ const batch=await fsp.open(p+'/batch','w+');
+ try{
+  const byte=Buffer.alloc(1);
+  const writes=[];
+  for(let i=0;i<32;i++){
+    byte[0]=i;
+    writes.push(batch.write(byte,0,1,i));
+  }
+  byte[0]=255;
+  await Promise.all(writes);
+  assert.deepStrictEqual([...fs.readFileSync(p+'/batch')],Array.from({length:32},(_,i)=>i));
+ }finally{await batch.close();}
+ assert.strictEqual(fs.Utf8Stream.name,'Utf8Stream');
+ assert.strictEqual(fs.Utf8Stream.length,0);
+ assert.throws(()=>new fs.Utf8Stream({fd:1,contentMode:"other"}),{code:'ERR_INVALID_ARG_VALUE'});
+ assert.throws(()=>new fs.Utf8Stream({fd:1,maxLength:-1}),{code:'ERR_OUT_OF_RANGE'});
+ assert.throws(()=>fs.writeSync(1,'blocked'),{code:'EBADF'});
 
  const fd=await new Promise((res,rej)=>graceful.open(p+'/small','w+',(e,n)=>e?rej(e):res(n)));
  assert(Number.isInteger(fd));

@@ -11,6 +11,8 @@ import { createInterface } from "node:readline";
 import path from "node:path";
 
 const args = process.argv.slice(2);
+const nodeFlags = args.filter(arg => arg === "--node-compat" || arg.startsWith("--node-compat="));
+if (nodeFlags.length) process.env.CAVETTO_NODE_WEB = "1";
 if (args.includes("--hermes") || args.includes("--rebuild-hermes-wasm")) {
   throw Error("--hermes has been retired; Web Preview runs exclusively on SpiderMonkey WASI.");
 }
@@ -56,7 +58,7 @@ runOrFail("bash", ["tools/build-core-web.sh"]);
 // 2. Ensure debug JS bundles and source manifests exist
 if (!installation) {
   console.log(`[Cavetto Web Preview] Building debug JS bundles (primary: ${target})...`);
-  runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug"]);
+  runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug", ...nodeFlags]);
 }
 
 // 3. Ensure `cavetto-web-bridge` & `cavetto-dev` binaries exist
@@ -120,7 +122,7 @@ function triggerRebuildAndReload(changedFile) {
   rebuilding = true;
   try {
     console.log(`[preview:web] Change detected (${changedFile}); rebuilding JS bundles...`);
-    runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug"]);
+    runOrFail("node", ["tools/build.mjs", "--all", "--profile=debug", ...nodeFlags]);
     if (readyInfo) {
       const call = (...args) => spawnSync(cliBin, ["--target", readyInfo.session_id, ...args], { encoding: "utf8" });
       if (!leaseAcquired) leaseAcquired = call("acquire").status === 0;

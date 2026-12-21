@@ -271,6 +271,22 @@ impl App {
 
     fn handle(&mut self, command: JsCmd) {
         match command {
+            #[cfg(feature = "node-compat")]
+            JsCmd::NodeReady(target) => {
+                let previous = self.core.scene(target).ok().map(Scene::revision);
+                let pumped = self.core.pump_node_ready(target).and_then(|ready| {
+                    if !ready || previous == Some(self.core.scene(target)?.revision()) {
+                        return Ok(());
+                    }
+                    if let Some(workspace) = &mut self.workspace {
+                        workspace.sync_node_scene(&self.core, target)?;
+                    }
+                    self.publish(None)
+                });
+                if let Err(error) = pumped {
+                    self.record_publish_error(error);
+                }
+            }
             JsCmd::DispatchEvents {
                 generation,
                 events,
@@ -506,6 +522,8 @@ pub(super) fn spawn(
     debug_ctrl: Option<Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>>,
 ) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
     let (tx, rx) = js_queue::channel();
+    #[cfg(feature = "node-compat")]
+    let notify = tx.node_waker();
     let (ready, startup) = mpsc::sync_channel(1);
     let owner = std::thread::Builder::new()
         .name("cavetto-core".into())
@@ -514,6 +532,15 @@ pub(super) fn spawn(
                 let system_root = data_root.parent().unwrap_or(&data_root).join("system");
                 let root = data_root.join("foundation");
                 let mut core = Runtime::new(system_root.clone(), Duration::from_secs(3))?;
+                #[cfg(feature = "node-compat")]
+                core.configure_node_apps(
+                    |_| {
+                        Some(cavetto_spidermonkey::NodeConfig::sandboxed(include_str!(
+                            "../../../tools/node-compat/dist/bootstrap.js"
+                        )))
+                    },
+                    notify,
+                );
                 let (workspace, target) = match bundle {
                     RuntimeBundle::App(bundle) => {
                         (None, core.activate(bundle, &[])?)
@@ -654,6 +681,52 @@ mod responsiveness {
         RuntimeBundle::App(
             Bundle::from_trusted_manifest(&manifest.to_string(), source.into()).unwrap(),
         )
+    }
+
+    #[cfg(feature = "node-compat")]
+    #[test]
+    fn idle_node_callback_publishes_without_input() {
+        let source = r#"
+            cavettoEmit(JSON.stringify([
+                ["create",1,"fragment","",""], ["create",2,"text","","pending"], ["insert",1,2,null]
+            ]));
+            setImmediate(async () => {
+                const fs = require("node:fs/promises");
+                await fs.writeFile("answer", "ready");
+                cavettoEmit(JSON.stringify([["text",2,await fs.readFile("answer", "utf8")]]));
+            });
+        "#;
+        let manifest = json!({
+            "artifact_id": "idle-node",
+            "node_compat": true,
+            "artifact_digest": format!("{:x}", Sha256::digest(source)),
+        });
+        let bundle = Bundle::from_trusted_manifest(&manifest.to_string(), source.into()).unwrap();
+        let root = std::env::temp_dir().join(format!("cavetto-node-{}", uuid::Uuid::new_v4()));
+        let shared = Arc::new((Mutex::new(SharedHostState::default()), Condvar::new()));
+        let (wake, _rx) = async_channel::bounded(1);
+        let (tx, _, owner) = spawn(
+            RuntimeBundle::App(bundle),
+            root.join("app"),
+            shared.clone(),
+            wake,
+            Arc::new(Mutex::new(None)),
+            None,
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut state = shared.0.lock();
+        while state.scene.text_content(1) != "ready" {
+            assert!(
+                !shared.1.wait_until(&mut state, deadline).timed_out(),
+                "idle Node publication failed: {:?}",
+                state.last_publish_error
+            );
+        }
+        drop(state);
+        tx.close();
+        owner.join().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     // A process owns a single Runtime. Exercise the real owner, including fault

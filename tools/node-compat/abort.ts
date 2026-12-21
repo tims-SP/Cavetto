@@ -1,0 +1,176 @@
+// Spec: docs/specs/node-compat.md
+import {checkTargetLimit, setTargetLimit} from "./event-target-limits.ts";
+import {AbortController as BaseController, AbortSignal as BaseSignal} from "abort-controller";
+
+const resistantOption = Symbol("resistant");
+type ResistantOptions = AddEventListenerOptions & {[resistantOption]?: boolean};
+
+// Keep EventTarget listener introspection in sync with once/removal semantics.
+type Handler = EventListenerOrEventListenerObject;
+function trackAbortListeners(signal: EventTarget) {
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  const entries = new Map<Handler, Map<boolean, EventListener>>();
+  let count = 0;
+  let current: Event | undefined;
+  const resistant = new Set<EventListener>();
+  function forget(fn: Handler, capture: boolean) {
+    const variants = entries.get(fn);
+    const entry = variants?.get(capture);
+    if (entry && variants?.delete(capture)) {
+      count--;
+      resistant.delete(entry);
+    }
+    if (!variants?.size) entries.delete(fn);
+  }
+  // onabort may stop dispatch before the first tracked listener runs.
+  add("abort", event => { current = event; }, {once: true});
+  Object.defineProperties(signal, {
+    listenerCount: {value: (type: string) => type === "abort"
+      ? count : 0},
+    listeners: {value: (type: string) => type === "abort"
+      ? Array.from(entries, ([fn, group]) => Array(group.size).fill(fn)).flat() : []},
+    addEventListener: {configurable:true, writable:true, value(type: string, fn: Handler | null, opts?: ResistantOptions | boolean) {
+      if (type !== "abort" || !fn) return add(type, fn, opts);
+      const capture = typeof opts === "boolean" ? opts : !!opts?.capture;
+      const once = typeof opts === "object" && !!opts?.once;
+      const isResistant = typeof opts === "object" && !!opts?.[resistantOption];
+      const group = entries.get(fn) ?? new Map<boolean, EventListener>();
+      if (group.has(capture)) return;
+      const invoke = (event: Event) => {
+        // The base dispatcher may have retained a listener removed by an earlier callback.
+        if (entries.get(fn)?.get(capture) !== invoke) return;
+        if (once) forget(fn, capture);
+        if (typeof fn === "function") fn.call(signal, event);
+        else fn.handleEvent(event);
+      };
+      add(type, invoke, opts);
+      group.set(capture, invoke);
+      if (isResistant) resistant.add(invoke);
+      entries.set(fn, group);
+      count++;
+      checkTargetLimit(signal, type, count, "[AbortSignal]");
+    }},
+    removeEventListener: {configurable:true, writable:true, value(type: string, fn: Handler | null, opts?: EventListenerOptions | boolean) {
+      if (type !== "abort" || !fn) return remove(type, fn, opts);
+      const capture = typeof opts === "boolean" ? opts : !!opts?.capture;
+      const entry = entries.get(fn)?.get(capture);
+      if (entry) remove(type, entry, opts);
+      forget(fn, capture);
+    }},
+  });
+  return () => {
+    const event = current;
+    current = undefined;
+    if (!event) return;
+    // Ordinary dispatch already removed once listeners. Deliver the original
+    // event only to protected registrations skipped by stopImmediatePropagation.
+    for (const invoke of Array.from(resistant)) {
+      if (!resistant.has(invoke)) continue;
+      remove("abort", invoke);
+      invoke(event);
+    }
+    current = undefined;
+  };
+}
+
+export function resistAbort(signal: AbortSignal, listener: EventListener): () => void {
+  const opts: ResistantOptions = {once: true, [resistantOption]: true};
+  signal.addEventListener("abort", listener, opts);
+  return () => signal.removeEventListener("abort", listener, opts);
+}
+
+// Retain the same signal identity as readable-stream and other bundled packages.
+export class AbortController extends BaseController {
+  #reason: unknown;
+  readonly #flushAbort: () => void;
+  constructor() {
+    super();
+    setTargetLimit(this.signal, 0);
+    this.#flushAbort = trackAbortListeners(this.signal as unknown as EventTarget);
+    Object.defineProperties(this.signal, {
+      reason: {get: () => this.#reason},
+      throwIfAborted: {value: () => {
+        if (this.signal.aborted) throw this.#reason;
+      }},
+    });
+  }
+
+  override abort(reason: unknown = new DOMException("This operation was aborted","AbortError")) {
+    if (this.signal.aborted) return;
+    this.#reason = reason;
+    super.abort();
+    this.#flushAbort();
+  }
+}
+
+export const AbortSignal = Object.assign(BaseSignal, {
+  abort(reason?: unknown) {
+    const controller = new AbortController();
+    controller.abort(reason);
+    return controller.signal;
+  },
+  timeout(delay: number) {
+    if (!Number.isInteger(delay) || delay < 0 || delay > 0xffffffff) {
+      throw Object.assign(new RangeError("Invalid abort timeout"), {code: "ERR_OUT_OF_RANGE"});
+    }
+    if (typeof setTimeout !== "function") {
+      throw Object.assign(new Error("Timer provider unavailable"), {code: "ENOTSUP"});
+    }
+    const controller = new AbortController();
+    setTimeout(() => {
+      controller.abort(new DOMException("The operation was aborted due to timeout","TimeoutError"));
+    }, delay).unref();
+    return controller.signal;
+  },
+  any(signals: globalThis.AbortSignal[]) {
+    if (!Array.isArray(signals) || !signals.every(signal => signal instanceof BaseSignal)) {
+      throw Object.assign(new TypeError("Expected AbortSignal array"), {code: "ERR_INVALID_ARG_TYPE"});
+    }
+    const controller = new AbortController();
+    const aborted = signals.find(signal => signal.aborted);
+    if (aborted) {
+      controller.abort(aborted.reason);
+      return controller.signal;
+    }
+    const remove: (() => void)[] = [];
+    for (const signal of new Set(signals)) {
+      const notify = () => {
+        for (const cleanup of remove) cleanup();
+        controller.abort(signal.reason);
+      };
+      signal.addEventListener("abort", notify, {once: true});
+      remove.push(() => signal.removeEventListener("abort", notify));
+    }
+    return controller.signal;
+  },
+});
+
+type Watch = {signal:WeakRef<globalThis.AbortSignal>,listener:()=>void};
+const watches = typeof FinalizationRegistry==="function" ?
+  new FinalizationRegistry<Watch>(({signal,listener})=>signal.deref()?.removeEventListener("abort",listener)) : undefined;
+
+// Keep the closure separate from the caller's stack and never retain the resource.
+function waitForAbort(signal:globalThis.AbortSignal,ref:WeakRef<object>|undefined) {
+  let listener:()=>void;
+  const done=new Promise<void>(resolve=>{
+    listener=()=>{
+      if(ref) watches?.unregister(ref);
+      if(!ref || ref.deref()!==undefined) resolve();
+    };
+    signal.addEventListener("abort",listener,{once:true});
+  });
+  return {done,listener:listener!};
+}
+
+export async function aborted(signal:globalThis.AbortSignal,resource:object) {
+  if(!(signal instanceof BaseSignal)) throw Object.assign(new TypeError("signal is not of type AbortSignal."),{code:"ERR_INVALID_ARG_TYPE"});
+  if(!resource || (typeof resource!=="object" && typeof resource!=="function")) {
+    throw Object.assign(new TypeError('The "resource" argument must be of type object.'),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  if(signal.aborted) return;
+  const ref=typeof WeakRef==="function" ? new WeakRef(resource) : undefined;
+  const {done,listener}=waitForAbort(signal,ref);
+  if(ref) watches?.register(resource,{signal:new WeakRef(signal),listener},ref);
+  return done;
+}

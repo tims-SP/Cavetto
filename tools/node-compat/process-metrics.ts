@@ -1,0 +1,84 @@
+// Spec: docs/specs/node-compat.md
+import {received} from "./argument-errors.ts";
+import {rpc} from "./bridge.cjs";
+
+function invalid(name: string, expected: string, value: unknown): never {
+  const where = name.includes(".") ? "property" : "argument";
+  throw Object.assign(new TypeError(`The "${name}" ${where} must be of type ${expected}. Received ${received(value)}`),
+    {code:"ERR_INVALID_ARG_TYPE"});
+}
+function micros(name: string, value: unknown) {
+  if (typeof value !== "number") invalid(name,"number",value);
+  if (!(value >= 0 && value <= Number.MAX_SAFE_INTEGER)) {
+    throw Object.assign(new RangeError(`The property '${name}' is invalid. Received ${value}`),{code:"ERR_INVALID_ARG_VALUE"});
+  }
+  return value;
+}
+function cpu(thread: boolean, prevValue?: {user: number; system: number}) {
+  let user = 0, system = 0;
+  if (prevValue) {
+    if (typeof prevValue !== "object" || Array.isArray(prevValue)) invalid("prevValue","object",prevValue);
+    user = micros("prevValue.user",prevValue.user);
+    system = micros("prevValue.system",prevValue.system);
+  }
+  const usage = rpc("resource_usage",thread);
+  return {user:usage.userCPUTime-user,system:usage.systemCPUTime-system};
+}
+function rss() {return rpc("process_rss");}
+
+export const processMetrics = {
+  cpuUsage:(prev?: NodeJS.CpuUsage) => cpu(false,prev),
+  threadCpuUsage:(prev?: NodeJS.CpuUsage) => cpu(true,prev),
+  resourceUsage:()=>rpc("resource_usage",false),
+  availableMemory:()=>rpc("process_memory").available,
+  constrainedMemory:()=>rpc("process_memory").constrained,
+  // The embedded engine does not expose V8 heap or backing-store counters.
+  memoryUsage:Object.assign(()=>({rss:rss()}),{rss}),
+};
+
+export const machineInfo = {
+  cpus:()=>rpc("os_cpus"),
+  networkInterfaces:()=>rpc("os_interfaces"),
+  freemem:()=>rpc("process_memory").free,
+  userInfo(options?: {encoding?: string}) {
+    const encoding = options?.encoding;
+    const user = rpc("os_user");
+    if (typeof encoding === "string" && (encoding === "buffer" || Buffer.isEncoding(encoding))) {
+      for (const key of ["username","shell","homedir"]) {
+        const bytes = Buffer.from(user[key]);
+        user[key] = encoding === "buffer" ? bytes : bytes.toString(encoding);
+      }
+    }
+    return Object.assign(Object.create(null),user);
+  },
+  getPriority(pid=0) {
+    checkPid(pid,"get");
+    return rpc("os_priority");
+  },
+  setPriority(pid: number, priority?: number) {
+    if (priority === undefined) {priority=pid;pid=0;}
+    checkPid(pid,"set");
+    if (typeof priority !== "number") invalid("priority","number",priority);
+    if (!Number.isInteger(priority) || priority < -20 || priority > 19)
+      throw Object.assign(new RangeError('The value of "priority" is out of range.'),{code:"ERR_OUT_OF_RANGE"});
+    try {rpc("os_set_priority",priority);}
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+      priorityError("set",true);
+    }
+  },
+};
+
+function checkPid(pid: number,operation: "get"|"set") {
+  if (typeof pid !== "number") invalid("pid","number",pid);
+  if (!Number.isInteger(pid) || pid < -2147483648 || pid > 2147483647)
+    throw Object.assign(new RangeError('The value of "pid" is out of range.'),{code:"ERR_OUT_OF_RANGE"});
+  if (pid !== 0 && pid !== process.pid) priorityError(operation,false);
+}
+function priorityError(operation: "get"|"set",forbidden:boolean): never {
+  const syscall = "uv_os_"+operation+"priority";
+  const info = forbidden ? {errno:-13,code:"EACCES",message:"permission denied",syscall}
+    : {errno:-3,code:"ESRCH",message:"no such process",syscall};
+  throw Object.assign(new Error(`A system error occurred: ${syscall} returned ${info.code} (${info.message})`),
+    {name:"SystemError",code:"ERR_SYSTEM_ERROR",info,errno:info.errno,syscall});
+}

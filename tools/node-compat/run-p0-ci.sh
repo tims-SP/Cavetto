@@ -3,10 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out="$PWD/results/node-compat"; mkdir -p "$out"; T="$(mktemp -d)"; pid=""
 trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null||true; fi; rm -rf "$T"' EXIT
-openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 -subj '/CN=Cavetto fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -keyout "$T/ca.key" -out "$T/ca.pem" >/dev/null 2>&1
-openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$T/server.key" -out "$T/server.csr" >/dev/null 2>&1
-printf 'basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$T/ext.cnf"
-openssl x509 -req -in "$T/server.csr" -CA "$T/ca.pem" -CAkey "$T/ca.key" -CAcreateserial -days 2 -extfile "$T/ext.cnf" -out "$T/server.pem" >/dev/null 2>&1
+cargo run --locked --release --manifest-path crates/cavetto-spidermonkey/Cargo.toml --features node-compat --example node_tls_fixture -- "$T"
 export BENCH_HOST_CA="$(cat "$T/ca.pem")" NODE_EXTRA_CA_CERTS="$T/ca.pem" BENCH_APP_FILES=1 BENCH_DNS_HOSTS=localhost BENCH_CONNECTIONS=1000
 for mode in http https; do
  if [ "$mode" = http ]; then export BENCH_TLS=0 BENCH_PORT=18181; else export BENCH_TLS=1 BENCH_PORT=18443; fi

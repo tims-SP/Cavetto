@@ -1,0 +1,77 @@
+// Spec: docs/specs/node-compat.md
+// The child only has access to the service channel and its own tickets.
+import {checkTransfer} from "./clone-policy.ts";
+import {DomError} from "./dom-exception.ts";
+import {packWorkerData,unpackWorkerData} from "./worker-data.ts";
+import type {NetReply,NetRequest,Returned,Ticket,Transfer,Address} from "./thread-net-protocol.ts";
+
+let send:(frame:NetRequest)=>void;
+const receivers=new Map<number,{receive:(frame:NetReply)=>void;referenced:boolean}>();
+const held=new WeakMap<BoundSocket,Ticket>();
+const pipes=new WeakSet<BoundSocket>();
+const cleanup=new FinalizationRegistry<number>(id=>send({kind:"net",op:"release",id}));
+export function setupNet(post:typeof send) { send=post; }
+export function command(frame:NetRequest) { send(frame); }
+export function route(id:number,receive:(frame:NetReply)=>void) {
+  receivers.set(id,{receive,referenced:true});
+}
+export function forget(id:number) {receivers.delete(id);}
+export function reference(id:number,referenced:boolean) {
+  const target=receivers.get(id);
+  if(!target || target.referenced===referenced) return;
+  target.referenced=referenced;
+  send({kind:"net",op:referenced?"ref":"unref",id});
+}
+export function netBusy() {
+  for(const entry of receivers.values()) if(entry.referenced) return true;
+  return false;
+}
+export function receiveNet(frame:NetReply) { receivers.get(frame.id)?.receive(frame); }
+export function unpackTransfer(frame:Transfer,buffers:unknown[]=[],keys:unknown[]=[]) {
+  const handles=frame.tickets.map(ticket=>{
+    const handle=Object.create(BoundSocket.prototype) as BoundSocket;
+    if(typeof ticket.address==="string") pipes.add(handle);
+    held.set(handle,ticket);
+    cleanup.register(handle,ticket.id,handle);
+    return handle;
+  });
+  return unpackWorkerData(frame.data,[...handles,...buffers],keys);
+}
+export function sendBack(value:unknown,list:readonly unknown[],post:(frame:Returned)=>void) {
+  checkTransfer(list);
+  const handles=list.map(item=>{
+    if(!(item instanceof BoundSocket) || !held.has(item))
+      throw new DomError("Expected an unadopted BoundSocket","DataCloneError");
+    return item;
+  });
+  if(new Set(handles).size!==handles.length) throw new DomError("Duplicate transfer","DataCloneError");
+  const {data,buffers,ids}=packWorkerData(value,handles);
+  if(ids.length || buffers.length!==handles.length) throw new DomError("Unsupported transfer","DataCloneError");
+  checkTransfer(handles);
+  post({kind:"returnBindings",ids:handles.map(handle=>live(handle).id),data});
+  for(const handle of handles) consume(handle);
+}
+function live(handle:BoundSocket) {
+  const ticket=held.get(handle);
+  if(!ticket) throw Object.assign(Error("The bound socket has already been adopted by a server or socket"),
+    {code:"ERR_SOCKET_HANDLE_ADOPTED"});
+  return ticket;
+}
+export function consume(handle:BoundSocket) {
+  const ticket=live(handle);
+  cleanup.unregister(handle);
+  held.delete(handle);
+  return ticket;
+}
+export function copy(address:Address) {
+  return typeof address==="string"?address:{...address};
+}
+export class BoundSocket {
+  constructor() {
+    throw Object.assign(Error("Worker requires a transferred socket"),{code:"EACCES"});
+  }
+  address() {return copy(live(this).address);}
+  fd() {return live(this).fd;}
+  get isPipe() {return pipes.has(this);}
+  close() {send({kind:"net",id:consume(this).id,op:"release"});}
+}

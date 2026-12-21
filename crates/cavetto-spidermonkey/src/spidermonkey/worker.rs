@@ -43,17 +43,40 @@ impl Worker {
         budget: Duration,
         cache: Option<Arc<StencilCache>>,
         cache_stats: Option<Arc<Mutex<StencilCacheStats>>>,
-    ) -> Result<(Self, Scene), String> {
+    ) -> Result<(Self, Completed), String> {
         let (worker, reply) = Self::launch(
             engine,
             bundle.artifact_id,
             bundle.source,
             Some(host),
+            #[cfg(feature = "node-compat")]
+            None,
             budget,
             cache,
             cache_stats,
         )?;
-        Ok((worker, reply.scene))
+        Ok((worker, reply))
+    }
+
+    #[cfg(feature = "node-compat")]
+    pub(crate) fn node_child(
+        init: super::worker_data::Init,
+        engine: JSEngineHandle,
+        source: String,
+        budget: Duration,
+    ) -> Result<Self, String> {
+        let (worker, startup) = Self::launch(
+            engine,
+            "node-worker.js".into(),
+            source,
+            None,
+            Some(init),
+            budget,
+            None,
+            None,
+        )?;
+        startup.value?;
+        Ok(worker)
     }
 
     pub(crate) fn isolated(
@@ -68,6 +91,8 @@ impl Worker {
             engine,
             "isolated.js".into(),
             source,
+            None,
+            #[cfg(feature = "node-compat")]
             None,
             budget,
             None,
@@ -106,6 +131,7 @@ impl Worker {
         name: String,
         source: String,
         host: Option<Host>,
+        #[cfg(feature = "node-compat")] init: Option<super::worker_data::Init>,
         budget: Duration,
         cache: Option<Arc<StencilCache>>,
         cache_stats: Option<Arc<Mutex<StencilCacheStats>>>,
@@ -115,6 +141,18 @@ impl Worker {
         let (ready_tx, ready_rx) = sync_channel(1);
         let interrupt = Arc::<Interrupt>::default();
         let stop = interrupt.clone();
+        #[cfg(all(feature = "node-compat", target_os = "linux"))]
+        if let Some(node) = host.as_ref().and_then(|host| host.node.as_ref()) {
+            let target = Arc::downgrade(&interrupt);
+            node.borrow_mut().start_sigint(move || {
+                let target = target.upgrade()?;
+                let (tx, rx) = sync_channel(1);
+                *target.trace.lock().ok()? = Some(tx);
+                target.poke();
+                // An idle realm has no active JS frames to print.
+                rx.recv_timeout(Duration::from_millis(250)).ok()
+            })?;
+        }
         #[cfg(feature = "devtools")]
         let debug = Arc::<DebugSession>::default();
         #[cfg(feature = "devtools")]
@@ -128,11 +166,27 @@ impl Worker {
         }
         #[cfg(feature = "devtools")]
         let debug_for_thread = debug.clone();
+        #[cfg(feature = "node-compat")]
+        let stack_size = init.as_ref().and_then(|i| i.stack_size).unwrap_or(4 << 20);
+        #[cfg(not(feature = "node-compat"))]
+        let stack_size = 4 << 20;
         let thread = thread::Builder::new()
             .name("cavetto-js".into())
-            .stack_size(4 << 20)
+            .stack_size(stack_size)
             .spawn(move || {
+                #[cfg(feature = "node-compat")]
+                let child = match init.map(super::worker_data::Child::new).transpose() {
+                    Ok(child) => child,
+                    Err(err) => {
+                        drop(replies.send(Err(err)));
+                        return;
+                    }
+                };
                 let state = State {
+                    #[cfg(feature = "node-compat")]
+                    child,
+                    #[cfg(feature = "node-compat")]
+                    exit_code: Cell::new(None),
                     #[cfg(feature = "node-compat")]
                     async_context: host.as_ref().and_then(|h| h.node.as_ref()).map(|n| {
                         let n = n.borrow();
@@ -167,6 +221,15 @@ impl Worker {
                         Ok(commands.recv().ok())
                     },
                 ) {
+                    #[cfg(feature = "node-compat")]
+                    if let Some(code) = state.exit_code.get() {
+                        let _ = replies.send(Ok(Completed {
+                            scene: state.scene.take(),
+                            value: Ok(String::new()),
+                            exit_code: Some(code),
+                        }));
+                        return;
+                    }
                     let _ = replies.send(Err(e));
                 }
             })
@@ -211,21 +274,27 @@ impl Worker {
         Ok(start)
     }
 
-    pub(crate) fn receive(
+    pub(crate) fn receive(&self, start: Instant) -> Reply {
+        self.receive_with_wait(start, || Duration::ZERO)
+    }
+
+    pub(crate) fn receive_with_wait(
         &self,
         #[cfg_attr(not(feature = "devtools"), allow(unused_mut))] mut start: Instant,
+        native_wait: impl Fn() -> Duration,
     ) -> Reply {
         loop {
+            let budget = self.budget.saturating_add(native_wait());
             #[cfg(feature = "devtools")]
             let wait_for = if self.debug.is_paused_flag() {
                 Duration::from_millis(50)
             } else {
-                self.budget
+                budget
                     .saturating_sub(start.elapsed())
                     .min(Duration::from_millis(50))
             };
             #[cfg(not(feature = "devtools"))]
-            let wait_for = self.budget.saturating_sub(start.elapsed());
+            let wait_for = budget.saturating_sub(start.elapsed());
 
             match self.replies.recv_timeout(wait_for) {
                 Ok(result) => return result,
@@ -238,7 +307,8 @@ impl Worker {
                         start = Instant::now();
                         continue;
                     }
-                    if start.elapsed() >= self.budget {
+                    // A native wait can begin after recv_timeout was armed.
+                    if start.elapsed() >= self.budget.saturating_add(native_wait()) {
                         self.interrupt.request();
                         return Err("SpiderMonkey execution budget exceeded".into());
                     }
@@ -275,6 +345,8 @@ unsafe impl Send for InterruptTarget {}
 #[derive(Default)]
 pub(super) struct Interrupt {
     pub(super) requested: AtomicBool,
+    #[cfg(all(feature = "node-compat", target_os = "linux"))]
+    pub(super) trace: Mutex<Option<SyncSender<String>>>,
     pub(super) target: Mutex<Option<InterruptTarget>>,
 }
 

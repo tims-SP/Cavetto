@@ -1,0 +1,268 @@
+// Spec: docs/specs/node-compat.md
+import {EventEmitter} from "node:events";
+
+import {eventTargetSnapshots} from "./message-events.ts";
+import {received} from "./argument-errors.ts";
+import {setTargetLimit, targetLimit} from "./event-target-limits.ts";
+import {resistAbort} from "./abort.ts";
+
+import {validateMaxListeners} from "./listener-limit.ts";
+
+type Emitter = EventEmitter | EventTarget;
+type Listener = (...args: unknown[]) => void;
+type Name = string | symbol;
+type Options = {signal?: AbortSignal; close?: Name[]};
+type OnOptions = {
+  signal?: AbortSignal;
+  close?: Name[];
+  highWaterMark?: number;
+  highWatermark?: number;
+  lowWaterMark?: number;
+  lowWatermark?: number;
+};
+
+const WATERMARK_DATA = Symbol.for("nodejs.watermarkData");
+
+export function abortError(signal: AbortSignal) {
+  return Object.assign(new Error("The operation was aborted", {cause: signal.reason}), {
+    name: "AbortError", code: "ABORT_ERR",
+  });
+}
+
+function listen(target: Emitter, name: Name, callback: Listener) {
+  if ("on" in target) {
+    target.on(name, callback);
+    return () => target.removeListener(name, callback);
+  }
+  if (typeof name !== "string") throw new TypeError("Expected string event name");
+  target.addEventListener(name, callback);
+  return () => target.removeEventListener(name, callback);
+}
+
+export function addAbortListener(signal: AbortSignal, listener: EventListener) {
+  if (typeof signal !== "object" || signal === null || !("aborted" in signal)) {
+    throw invalidArg(`The "signal" argument must be an instance of AbortSignal. Received ${received(signal)}`);
+  }
+  if (typeof listener !== "function") {
+    throw invalidArg(`The "listener" argument must be of type function. Received ${received(listener)}`);
+  }
+  let remove: (() => void) | undefined;
+  if (signal.aborted) queueMicrotask(() => Reflect.apply(listener, undefined, []));
+  else remove = resistAbort(signal, listener);
+  return {
+    __proto__: null,
+    [Symbol.dispose]() {
+      remove?.();
+      remove = undefined;
+    },
+  };
+}
+
+function invalidArg(message: string) {
+  return Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
+}
+
+function outOfRange(message: string) {
+  return Object.assign(new RangeError(message), {code: "ERR_OUT_OF_RANGE"});
+}
+
+function onceSignal(options: unknown): AbortSignal | undefined {
+  if (typeof options !== "object" || options === null || Array.isArray(options)) {
+    throw invalidArg(`The "options" argument must be of type object. Received ${received(options)}`);
+  }
+  const {signal} = options as Options;
+  if (signal !== undefined && (typeof signal !== "object" || signal === null || !("aborted" in signal))) {
+    throw invalidArg(`The "options.signal" property must be an instance of AbortSignal. Received ${received(signal)}`);
+  }
+  return signal;
+}
+
+function validateOnceTarget(target: unknown): asserts target is Emitter {
+  const source = target as {on?:unknown;addEventListener?:unknown};
+  if (typeof source.on !== "function" && typeof source.addEventListener !== "function") {
+    throw invalidArg(`The "emitter" argument must be an instance of EventEmitter. Received ${received(target)}`);
+  }
+}
+
+export async function once(target: Emitter, name: Name, options: Options = {}) {
+  const signal = onceSignal(options);
+  if (signal?.aborted) throw abortError(signal);
+  return new Promise<unknown[]>((resolve, reject) => {
+    validateOnceTarget(target);
+    const off: (() => void)[] = [];
+    function cleanup() { for (const remove of off) remove(); }
+    function fail(error: unknown) { cleanup(); reject(error); }
+    off.push(listen(target, name, (...args) => { cleanup(); resolve(args); }));
+    if (name !== "error" && "on" in target) off.push(listen(target, "error", fail));
+    if (signal) off.push(resistAbort(signal, () => fail(abortError(signal))));
+  });
+}
+
+function validateWatermark(value: number, name: string) {
+  if (typeof value !== "number") {
+    throw invalidArg(`The "options.${name}" property must be of type number. Received ${received(value)}`);
+  }
+  if (!Number.isSafeInteger(value) || value < 1) {
+    const range = Number.isInteger(value) ? ">= 1 && <= 9007199254740991" : "an integer";
+    const shown = Math.abs(value) > 2 ** 32 ? String(value).replace(/\B(?=(\d{3})+(?!\d))/g, "_") : String(value);
+    throw outOfRange(`The value of "options.${name}" is out of range. It must be ${range}. Received ${shown}`);
+  }
+  return value;
+}
+
+function privateQueue<T>(
+  target: Emitter,
+  name: Name,
+  options: OnOptions,
+  mapper: (args: unknown[]) => T,
+) {
+  const signal = onceSignal(options);
+  const close = options.close ?? [];
+  const high = validateWatermark(options.highWaterMark ?? options.highWatermark ?? Number.MAX_SAFE_INTEGER, "highWaterMark");
+  const low = validateWatermark(options.lowWaterMark ?? options.lowWatermark ?? 1, "lowWaterMark");
+  if (signal?.aborted) throw abortError(signal);
+  const off: (() => void)[] = [];
+  const queue: T[] = [];
+  type Result = IteratorResult<T, undefined>;
+  const waiters: {resolve: (result: Result) => void; reject: (reason: unknown) => void}[] = [];
+  let closed = false;
+  let failure: unknown;
+  let paused = false;
+  const done: Result = {done: true, value: undefined};
+  function finish(error?: unknown) {
+    if (closed) return;
+    closed = true;
+    for (const remove of off) remove();
+    if (error !== undefined) {
+      const next = waiters.shift();
+      if (next) next.reject(error);
+      else failure = error;
+    }
+    for (const waiter of waiters.splice(0)) waiter.resolve(done);
+  }
+  off.push(listen(target, name, (...args) => {
+    const next = waiters.shift();
+    if (next) next.resolve({done: false, value: mapper(args)});
+    else {
+      queue.push(mapper(args));
+      if (!paused && queue.length > high) {
+        paused = true;
+        (target as Emitter & {pause(): void}).pause();
+      }
+    }
+  }));
+  if (name !== "error" && "on" in target) off.push(listen(target, "error", finish));
+  if (signal) off.push(listen(signal, "abort", () => finish(abortError(signal))));
+  for (const event of close) off.push(listen(target, event, () => finish()));
+  const iterator: AsyncIterableIterator<T> = {
+    [Symbol.asyncIterator]() { return this; },
+    async next(): Promise<Result> {
+      if (queue.length) {
+        const value = queue.shift()!;
+        if (paused && queue.length < low) {
+          paused = false;
+          // Already queued events survive close. Draining them must not
+          // resume a closed source (readline rejects that operation).
+          if (!closed) (target as Emitter & {resume(): void}).resume();
+        }
+        return {done: false, value};
+      }
+      if (failure !== undefined) {
+        const error = failure;
+        failure = undefined;
+        throw error;
+      }
+      if (closed) return done;
+      return new Promise((resolve, reject) => waiters.push({resolve, reject}));
+    },
+    async return(): Promise<Result> {
+      finish();
+      return done;
+    },
+    async throw(error: Error): Promise<Result> {
+      finish(error);
+      throw error;
+    },
+  };
+  Object.defineProperty(iterator, WATERMARK_DATA, {value: {
+    get size() { return queue.length; },
+    get low() { return low; },
+    get high() { return high; },
+    get isPaused() { return paused; },
+  }});
+  return iterator;
+}
+
+export function on(target: Emitter, name: Name, options: OnOptions = {}) {
+  validateOnceTarget(target);
+  return privateQueue<unknown[]>(target, name, options, (args) => args);
+}
+
+export function onLine(target: EventEmitter) {
+  return privateQueue(target, "line", {close: ["close"], highWaterMark: 1024}, args => String(args[0]));
+}
+
+export function getEventListeners(emitter: Emitter, eventName: Name) {
+  const source = emitter as EventEmitter;
+  if (typeof source.listeners === "function") return source.listeners(eventName);
+  const snapshot = eventTargetSnapshots(emitter, String(eventName));
+  if (snapshot) return snapshot;
+  throw invalidTarget("emitter", emitter);
+}
+function invalidTarget(name: string, value: unknown) {
+  return Object.assign(new TypeError(
+    `The "${name}" argument must be an instance of EventEmitter or EventTarget. Received ${received(value)}`),
+    {code: "ERR_INVALID_ARG_TYPE"});
+}
+export function getMaxListeners(target: Emitter) {
+  if (typeof (target as EventEmitter | null)?.getMaxListeners === "function")
+    return EventEmitter.prototype.getMaxListeners.call(target);
+  const value=targetLimit(target);
+  if (value === undefined) throw invalidTarget("emitter", target);
+  return value;
+}
+export function setMaxListeners(count = EventEmitter.defaultMaxListeners, ...targets: Emitter[]) {
+  validateMaxListeners(count);
+  if (!targets.length) {
+    EventEmitter.defaultMaxListeners = count;
+    return;
+  }
+  for (const target of targets) {
+    if (targetLimit(target) !== undefined) setTargetLimit(target, count);
+    else if (typeof (target as EventEmitter | null)?.setMaxListeners === "function") (target as EventEmitter).setMaxListeners(count);
+    else throw invalidTarget("eventTargets", target);
+  }
+}
+
+import {AsyncResource} from "./async-hooks.cjs";
+
+export class EventEmitterAsyncResource extends EventEmitter {
+  readonly #asyncResource: InstanceType<typeof AsyncResource>;
+  static #resourceOf(value:EventEmitterAsyncResource) {
+    if (!value || typeof value !== "object" || !(#asyncResource in value)) {
+      const error = new TypeError("Cannot read private member #asyncResource from an object whose class did not declare it");
+      // Preserve the actual SpiderMonkey frame names and script locations.
+      if (error.stack) error.stack = error.stack.replace(/^([^@\n]*)@(.+?:\d+:\d+)$/gm,
+        (_frame:string,name:string,location:string)=>"    at "+(name ? name+" ("+location+")" : location));
+      throw error;
+    }
+    return value.#asyncResource;
+  }
+  get asyncResource() { return EventEmitterAsyncResource.#resourceOf(this); }
+  constructor(options: string | {name?:string; captureRejections?:boolean; triggerAsyncId?:number; requireManualDestroy?:boolean} = {}) {
+    const settings = typeof options === "string" ? {name:options} : options;
+    super(settings);
+    const name = settings.name ?? (new.target === EventEmitterAsyncResource ? undefined : new.target.name);
+    if (typeof name !== "string") {
+      throw Object.assign(new TypeError("options.name must be a string"), {code:"ERR_INVALID_ARG_TYPE"});
+    }
+    this.#asyncResource = new AsyncResource(name,settings);
+    Object.defineProperty(this.asyncResource,"eventEmitter",{value:this});
+  }
+  override emit(name: string | symbol, ...args: unknown[]): boolean {
+    return EventEmitterAsyncResource.#resourceOf(this).runInAsyncScope(super.emit,this,name,...args);
+  }
+  emitDestroy() { EventEmitterAsyncResource.#resourceOf(this).emitDestroy(); }
+  get asyncId() { return EventEmitterAsyncResource.#resourceOf(this).asyncId(); }
+  get triggerAsyncId() { return EventEmitterAsyncResource.#resourceOf(this).triggerAsyncId(); }
+}

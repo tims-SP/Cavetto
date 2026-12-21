@@ -94,6 +94,9 @@ function buildReference() {
   const names = [...Module.builtinModules].sort();
   let totalExports = 0;
   try {
+    // Loading _tls_common before the public module exposes half-initialized
+    // circular exports on Node 24. Resolve the public entry point first.
+    require('node:tls');
     for (const name of names) {
       const record = { canonical: name.replace(/^node:/, ''), load_status: 'ok', exports: {} };
       try {
@@ -160,7 +163,7 @@ function buildLedger(reference, registeredSet) {
     const ref = reference.modules[name];
     const entry = policy.modules[name];
     const canonical = name.replace(/^node:/, '');
-    const registered = registeredSet.has(canonical);
+    const registered = registeredSet.has(name);
     if (registered) {
       registeredModules += 1;
       registeredReferenceExports += ref.export_count;

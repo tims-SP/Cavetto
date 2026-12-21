@@ -1,0 +1,514 @@
+//! Prebundled worker entries run in separate, interruptible SpiderMonkey contexts.
+//! The generation owns both bounded channels and joins every child on retirement.
+use super::{
+    node_io::{Metrics, TaskReference, Wake},
+    spidermonkey::{Input, Worker},
+};
+use anyhow::{anyhow, bail, Context, Result};
+use mozjs::rust::JSEngineHandle;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        Arc, Mutex,
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+// Preserve ordering with normal messages without interpreting user data as
+// a broadcast subscription or a lock request.
+enum Inbox {
+    Message(String),
+    Service(String),
+}
+
+struct Child {
+    loader: bool,
+    deferred: VecDeque<Value>,
+    reference: TaskReference,
+    tx: Option<SyncSender<Inbox>>,
+    rx: Option<Receiver<Value>>,
+    stop: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+    owner: Option<JoinHandle<Result<u8>>>,
+}
+
+fn wait_for_registration(
+    rx: &Receiver<Value>,
+    deferred: &mut VecDeque<Value>,
+    key: u64,
+) -> Result<Value> {
+    let deadline = std::time::Instant::now() + Duration::from_millis(750);
+    while deferred.len() < 128 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let frame = rx.recv_timeout(left).map_err(|error| match error {
+            mpsc::RecvTimeoutError::Timeout => {
+                anyhow!("ERR_WORKER_INIT_FAILED: loader initialization timed out")
+            }
+            mpsc::RecvTimeoutError::Disconnected => {
+                anyhow!("ERR_WORKER_INIT_FAILED: loader closed")
+            }
+        })?;
+        if frame[0] == "message" && frame[1]["id"] == key {
+            return Ok(frame[1].clone());
+        }
+        deferred.push_back(frame);
+    }
+    bail!("ENOBUFS: pending loader events");
+}
+
+impl Child {
+    fn cancel(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.tx.take();
+        self.rx.take();
+    }
+}
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        self.cancel();
+        if let Some(owner) = self.owner.take() {
+            // The generation is gone, so there is no JS error recipient.
+            if owner.join().is_err() {
+                eprintln!("Node worker owner panicked during shutdown");
+            }
+        }
+    }
+}
+
+/// Only the application's virtual environment is shared. A lock covers one
+/// operation, never a JS callback, a channel wait or thread shutdown.
+#[derive(Default)]
+pub(crate) struct SharedEnvironment(Mutex<Vec<(String, String)>>);
+
+impl SharedEnvironment {
+    pub(crate) fn access(&self, request: &Value) -> Result<Value> {
+        let mut entries = self
+            .0
+            .lock()
+            .map_err(|_| anyhow!("EIO: worker environment"))?;
+        let key = || request[1].as_str().context("EINVAL: environment key");
+        match request[0].as_str() {
+            Some("get") => {
+                let name = key()?;
+                Ok(json!(entries
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v)))
+            }
+            Some("snapshot") => Ok(json!(*entries)),
+            Some("keys") => Ok(json!(entries.iter().map(|(k, _)| k).collect::<Vec<_>>())),
+            Some("delete") => {
+                let name = key()?;
+                entries.retain(|(k, _)| k != name);
+                Ok(Value::Null)
+            }
+            Some("set") => {
+                let name = key()?;
+                let value = request[2].as_str().context("EINVAL: environment value")?;
+                if let Some((_, old)) = entries.iter_mut().find(|(k, _)| k == name) {
+                    value.clone_into(old);
+                } else {
+                    entries.push((name.to_owned(), value.to_owned()));
+                }
+                Ok(Value::Null)
+            }
+            _ => bail!("EINVAL: environment operation"),
+        }
+    }
+}
+
+pub(super) struct Threads {
+    #[cfg(target_os = "linux")]
+    pub(super) entry: Option<Arc<super::node_io::WorkerEntry>>,
+    metrics: Arc<Metrics>,
+    engine: JSEngineHandle,
+    entries: BTreeMap<String, String>,
+    children: BTreeMap<u64, Child>,
+    environment: Option<Arc<SharedEnvironment>>,
+    broadcast_ref: Option<TaskReference>,
+    wake: Arc<Wake>,
+}
+
+use super::spidermonkey::worker_data::{ClonePacket, Init};
+
+impl Threads {
+    pub fn new(
+        engine: JSEngineHandle,
+        source: &str,
+        wake: Arc<Wake>,
+        metrics: Arc<Metrics>,
+    ) -> Result<Self> {
+        // Only parse the digest-checked build banner. JS never hands the host code.
+        let entries = match source.strip_prefix("// cavetto-workers ") {
+            Some(body) => {
+                let line = body.lines().next().context("missing worker entries")?;
+                if line.len() > 8 << 20 {
+                    bail!("worker bundle exceeds budget");
+                }
+                serde_json::from_str(line).context("invalid worker entries")?
+            }
+            None => BTreeMap::new(),
+        };
+        Ok(Self {
+            engine,
+            entries,
+            #[cfg(target_os = "linux")]
+            entry: None,
+            metrics,
+            children: BTreeMap::new(),
+            environment: None,
+            broadcast_ref: None,
+            wake,
+        })
+    }
+
+    pub fn op(
+        &mut self,
+        op: &str,
+        id: u64,
+        args: &Value,
+        packet: Option<ClonePacket>,
+        crypto: &super::node_crypto::CryptoTable,
+    ) -> Result<Value> {
+        let payload = |index: usize| {
+            args[index]
+                .as_str()
+                .filter(|s| s.len() <= 262144)
+                .map(str::to_owned)
+                .context("EINVAL: worker message")
+        };
+        match op {
+            "worker_env" => {
+                if args[0] == "init" {
+                    if self.environment.is_some() {
+                        bail!("EALREADY: worker environment");
+                    }
+                    let entries: Vec<(String, String)> = serde_json::from_value(args[1].clone())?;
+                    self.environment = Some(Arc::new(SharedEnvironment(Mutex::new(entries))));
+                    return Ok(Value::Null);
+                }
+                return self
+                    .environment
+                    .as_ref()
+                    .context("EINVAL: worker environment")?
+                    .access(args);
+            }
+            "worker_start" => {
+                let path = args[1].as_str().context("EINVAL: worker path")?;
+                let source = self
+                    .entries
+                    .get(path)
+                    .context("ERR_WORKER_PATH: entry not bundled")?;
+                if self.children.len() >= 4 || self.children.contains_key(&id) {
+                    bail!("EAGAIN: worker limit");
+                }
+                let data = payload(2)?;
+                let stack_size = worker_stack_size(&data)?;
+                let source = source.clone();
+                let engine = self.engine.clone();
+                let wake = self.wake.clone();
+                let (tx, incoming) = mpsc::sync_channel(16);
+                let (outgoing, rx) = mpsc::sync_channel(128);
+                let init = Init {
+                    #[cfg(feature = "node-compat")]
+                    stack_size,
+                    #[cfg(target_os = "linux")]
+                    entry: self.entry.clone(),
+                    #[cfg(target_os = "linux")]
+                    wait: Arc::default(),
+                    environment: if args[4] == true {
+                        Some(
+                            self.environment
+                                .clone()
+                                .context("EINVAL: worker environment")?,
+                        )
+                    } else {
+                        None
+                    },
+                    packet,
+                    keys: crypto.worker_keys(&args[3]).map_err(anyhow::Error::msg)?,
+                    sender: outgoing.clone(),
+                    wake: wake.clone(),
+                };
+                let stop = Arc::new(AtomicBool::new(false));
+                let stopped = stop.clone();
+                let done = Arc::new(AtomicBool::new(false));
+                let finished = done.clone();
+                let owner = thread::Builder::new()
+                    .name("cavetto-node-worker".into())
+                    .spawn(move || {
+                        let result = run_child(
+                            init, engine, source, data, incoming, &outgoing, &stopped, &wake,
+                        );
+                        finished.store(true, Ordering::Release);
+                        drop(outgoing);
+                        wake.notify();
+                        result
+                    })
+                    .context("start Node worker owner")?;
+                self.children.insert(
+                    id,
+                    Child {
+                        loader: path == "cavetto:module-hooks",
+                        deferred: VecDeque::new(),
+                        reference: TaskReference::new(&self.metrics),
+                        tx: Some(tx),
+                        rx: Some(rx),
+                        stop,
+                        done,
+                        owner: Some(owner),
+                    },
+                );
+            }
+            "broadcast_ref" => {
+                let active = args[1].as_bool().context("EINVAL: broadcast ref")?;
+                if active && self.broadcast_ref.is_none() {
+                    self.broadcast_ref = Some(TaskReference::new(&self.metrics));
+                } else if !active {
+                    self.broadcast_ref = None;
+                }
+            }
+            "worker_loader_wait" => {
+                // register() reports initialize errors to its caller synchronously.
+                // Leave online, service and earlier import replies in FIFO order
+                // for the ordinary event pump. Never execute guest code here.
+                let key = args[1].as_u64().context("EINVAL: loader request")?;
+                let child = self
+                    .children
+                    .get_mut(&id)
+                    .filter(|child| child.loader)
+                    .context("EINVAL: loader worker required")?;
+                let rx = child.rx.as_ref().context("EPIPE: loader closed")?;
+                return wait_for_registration(rx, &mut child.deferred, key);
+            }
+            "worker_ref" => {
+                if let Some(child) = self.children.get_mut(&id) {
+                    child
+                        .reference
+                        .set(args[1].as_bool().context("EINVAL: worker ref")?);
+                }
+            }
+            "worker_post" | "worker_service" => {
+                let service = op == "worker_service";
+                let sent = if let Some(sender) = self.children.get(&id).and_then(|c| c.tx.as_ref())
+                {
+                    let text = payload(1)?;
+                    let item = if service {
+                        Inbox::Service(text)
+                    } else {
+                        Inbox::Message(text)
+                    };
+                    match sender.try_send(item) {
+                        Ok(()) => true,
+                        Err(mpsc::TrySendError::Full(_)) => bail!("ENOBUFS: worker inbox full"),
+                        Err(mpsc::TrySendError::Disconnected(_)) => false,
+                    }
+                } else {
+                    false
+                };
+                if service {
+                    return Ok(Value::Bool(sent));
+                }
+            }
+            "worker_stop" => {
+                if let Some(child) = self.children.get_mut(&id) {
+                    child.cancel();
+                    self.wake.notify();
+                }
+            }
+            _ => bail!("ENOTSUP: worker operation"),
+        }
+        Ok(Value::Null)
+    }
+
+    pub fn poll(&mut self, out: &mut Vec<Value>) {
+        self.children.retain(|&id, child| {
+            if let Some(rx) = &child.rx {
+                for index in 0..16 {
+                    let next = child.deferred.pop_front().map_or_else(|| rx.try_recv(), Ok);
+                    match next {
+                        Ok(message) => out.push(json!(["worker", id, message])),
+                        Err(TryRecvError::Disconnected) => break,
+                        Err(TryRecvError::Empty) => return true,
+                    }
+                    if index == 15 {
+                        self.wake.notify();
+                        return true;
+                    }
+                }
+            } else if !child.done.load(Ordering::Acquire) {
+                // A stop request must never wait for a running JS turn on the parent.
+                return true;
+            }
+            let cancelled = child.stop.load(Ordering::Acquire);
+            let mut code = u8::from(cancelled);
+            if let Some(owner) = child.owner.take() {
+                let result = owner
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow!("worker panicked")));
+                if !cancelled {
+                    match result {
+                        Ok(status) => code = status,
+                        Err(error) => {
+                            out.push(json!(["worker", id, ["error", error.to_string()]]));
+                            code = 1;
+                        }
+                    }
+                }
+            }
+            out.push(json!(["worker", id, ["exit", code]]));
+            false
+        });
+    }
+}
+
+/// Extract the portable stackSizeMb from the startup JSON and convert it to a
+/// checked OS thread stack size. SpiderMonkey needs at least 1 MiB plus system
+/// overhead, so the OS thread floor is 2 MiB; the default remains 4 MiB.
+fn worker_stack_size(data: &str) -> Result<Option<usize>> {
+    let value: Value = serde_json::from_str(data).context("decode worker startup")?;
+    let Some(limits) = value.get("resourceLimits") else {
+        return Ok(None);
+    };
+    let Some(stack) = limits.get("stackSizeMb") else {
+        return Ok(None);
+    };
+    let mb = stack.as_f64().context("EINVAL: stackSizeMb")?;
+    if !mb.is_finite() || mb <= 0.0 {
+        bail!("EINVAL: stackSizeMb");
+    }
+    let bytes = mb * 1024.0 * 1024.0;
+    if !bytes.is_finite() || bytes >= isize::MAX as f64 {
+        bail!("EINVAL: stackSizeMb overflow");
+    }
+    let requested = bytes as usize;
+    Ok(Some(requested.max(2 << 20)))
+}
+
+fn run_child(
+    init: Init,
+    engine: JSEngineHandle,
+    source: String,
+    data: String,
+    incoming: Receiver<Inbox>,
+    outgoing: &SyncSender<Value>,
+    stopped: &AtomicBool,
+    wake: &Wake,
+) -> Result<u8> {
+    #[cfg(target_os = "linux")]
+    let wait = init.wait.clone();
+    let worker = Worker::node_child(init, engine, source, Duration::from_secs(1))
+        .map_err(anyhow::Error::msg)?;
+    let send = |value| {
+        outgoing.send(value).context("worker owner closed")?;
+        wake.notify();
+        Ok::<_, anyhow::Error>(())
+    };
+    let call = |name, argument| {
+        #[cfg(target_os = "linux")]
+        wait.reset();
+        let started = worker
+            .send(Default::default(), Input::Call { name, argument })
+            .map_err(anyhow::Error::msg)?;
+        #[cfg(target_os = "linux")]
+        let reply = worker.receive_with_wait(started, || wait.elapsed());
+        #[cfg(not(target_os = "linux"))]
+        let reply = worker.receive(started);
+        reply
+            .map_err(anyhow::Error::msg)?
+            .value
+            .map_err(anyhow::Error::msg)
+    };
+    send(json!(["online", null]))?;
+    call(c"__cavettoThreadStart", data)?;
+    while !stopped.load(Ordering::Acquire) {
+        let result = call(c"__cavettoThreadTake", "null".into())?;
+        if result.len() > 1 << 20 {
+            bail!("worker output exceeds budget");
+        }
+        let batch: Value = serde_json::from_str(&result).context("decode worker output")?;
+        for message in batch["messages"]
+            .as_array()
+            .context("invalid worker output")?
+        {
+            send(json!(["message", message]))?;
+        }
+        if batch["done"] == true {
+            return Ok(batch["exitCode"].as_u64().unwrap_or(0) as u8);
+        }
+        let Ok(message) = incoming.recv() else { break };
+        match message {
+            Inbox::Message(value) => call(c"__cavettoThreadReceive", value)?,
+            Inbox::Service(value) => call(c"__cavettoThreadService", value)?,
+        };
+    }
+    Ok(0)
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::*;
+
+    #[test]
+    fn shared_variables_stay_in_one_application() -> Result<()> {
+        let env = SharedEnvironment::default();
+        let other = SharedEnvironment::default();
+        env.access(&json!(["set", "a", "first"]))?;
+        thread::scope(|scope| -> Result<()> {
+            let child = scope.spawn(|| -> Result<()> {
+                assert_eq!(env.access(&json!(["get", "a"]))?, "first");
+                env.access(&json!(["set", "b", ""]))?;
+                env.access(&json!(["set", "a", "second"]))?;
+                Ok(())
+            });
+            child
+                .join()
+                .map_err(|_| anyhow!("environment thread panicked"))?
+        })?;
+        assert_eq!(env.access(&json!(["keys"]))?, json!(["a", "b"]));
+        assert!(env.access(&json!(["set", "a", false])).is_err());
+        assert_eq!(
+            env.access(&json!(["snapshot"]))?,
+            json!([["a", "second"], ["b", ""]])
+        );
+        assert_eq!(other.access(&json!(["get", "a"]))?, Value::Null);
+        env.access(&json!(["delete", "a"]))?;
+        assert_eq!(env.access(&json!(["keys"]))?, json!(["b"]));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod loader_tests {
+    use super::*;
+
+    #[test]
+    fn synchronous_registration_preserves_other_frames() -> Result<()> {
+        let (tx, rx) = mpsc::sync_channel(8);
+        let mut deferred = VecDeque::new();
+        let frames = [
+            json!(["online", null]),
+            json!(["message",{"id":1}]),
+            json!(["service",{"id":2}]),
+        ];
+        for frame in &frames {
+            tx.send(frame.clone())?;
+        }
+        tx.send(json!(["message",{"id":2,"ok":false}]))?;
+        tx.send(json!(["message",{"id":3}]))?;
+        drop(tx);
+        assert_eq!(
+            wait_for_registration(&rx, &mut deferred, 2)?,
+            json!({"id":2,"ok":false})
+        );
+        assert_eq!(deferred, frames);
+        assert_eq!(rx.try_recv()?, json!(["message",{"id":3}]));
+        assert!(wait_for_registration(&rx, &mut deferred, 4).is_err());
+        Ok(())
+    }
+}

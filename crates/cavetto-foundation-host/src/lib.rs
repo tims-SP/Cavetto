@@ -453,17 +453,9 @@ fn reconcile_startup_receipt(
     Ok((receipt, status))
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch"
-)]
-fn setup_core_generation(
-    core: &mut Core,
-    runtime: &mut Runtime,
-    targets: &mut [Target; 8],
-    shell_bundles: &BTreeMap<String, Bundle>,
-    articles: &mut [Article],
-) -> Result<([Subject; 8], [MountId; 8], Vec<ResourceRef>, String), String> {
+// Core installs and validates the application identities before any Node
+// profile can bind its private storage. Reload still stages all workers first.
+fn activate_subjects(core: &mut Core) -> Result<[Subject; 8], String> {
     let collect = Feature::new(Operation::Collect, 1);
     let save = Feature::new(Operation::Save, 1);
     let shell_sub = activate_core_app(
@@ -558,10 +550,57 @@ fn setup_core_generation(
         Vec::new(),
         vec!["storage.app".into()],
     )?;
-    let mut subjects = [
+    Ok([
         shell_sub, reader_sub, board_sub, files_sub, home_sub, images_sub, books_sub, video_sub,
-    ];
+    ])
+}
 
+fn activate_bundle(
+    core: &Core,
+    runtime: &mut Runtime,
+    app: &str,
+    bundle: Bundle,
+) -> Result<Target, String> {
+    if bundle.requires_node() {
+        return runtime.activate_in_sandbox(bundle, &[], Some(core.app_sandbox_dir(app)?));
+    }
+    runtime.activate(bundle, &[])
+}
+
+// A skin may be selected for the first time after workspace startup. Install
+// its private storage before probing JS, without replacing the active shell.
+fn probe_shell(
+    core: &mut Core,
+    runtime: &mut Runtime,
+    app: &str,
+    bundle: Bundle,
+) -> Result<Target, String> {
+    if bundle.requires_node() && core.app_sandbox_dir(app).is_err() {
+        activate_core_app(
+            core,
+            app,
+            &format!("{app}:foundation"),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )?;
+        core.close(app);
+    }
+    activate_bundle(core, runtime, app, bundle)
+}
+
+#[expect(
+    clippy::type_complexity,
+    reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch"
+)]
+fn setup_core_generation(
+    core: &mut Core,
+    mut subjects: [Subject; 8],
+    runtime: &mut Runtime,
+    targets: &mut [Target; 8],
+    shell_bundles: &BTreeMap<String, Bundle>,
+    articles: &mut [Article],
+) -> Result<([Subject; 8], [MountId; 8], Vec<ResourceRef>, String), String> {
     core.exchange()
         .register(&subjects[BOARD], Operation::Collect, 1)?;
     core.exchange()
@@ -590,7 +629,7 @@ fn setup_core_generation(
     if desired_skin == Skin::deck() {
         if let Some(deck_bundle) = shell_bundles.get("shell-deck").cloned() {
             let probe = (|| -> Result<(), String> {
-                let cand_target = runtime.activate(deck_bundle, &[])?;
+                let cand_target = probe_shell(core, runtime, "shell-deck", deck_bundle)?;
                 let cand_scene = runtime.scene(cand_target)?.clone();
                 if cand_scene.find_by_public_id("app-surface").is_none()
                     || cand_scene.find_by_public_id("aux-surface").is_none()
@@ -697,6 +736,9 @@ impl Workspace {
             skins,
             mut articles,
         } = sources;
+        if bundles.len() != APPS.len() {
+            return Err("expected one bundle for each foundation app".into());
+        }
 
         if let Some(shell_b) = bundles.first() {
             shell_bundles.insert("shell".to_string(), shell_b.clone());
@@ -706,15 +748,25 @@ impl Workspace {
         }
 
         let start = (|| -> Result<Self, String> {
-            for bundle in bundles {
-                live.push(runtime.activate(bundle, &[])?);
+            let prepared = bundles
+                .iter()
+                .any(Bundle::requires_node)
+                .then(|| activate_subjects(&mut core))
+                .transpose()?;
+            for (name, bundle) in APPS.into_iter().zip(bundles) {
+                live.push(activate_bundle(&core, runtime, name, bundle)?);
             }
+            let subjects = match prepared {
+                Some(subjects) => subjects,
+                None => activate_subjects(&mut core)?,
+            };
             let mut targets: [Target; 8] = live
                 .as_slice()
                 .try_into()
                 .map_err(|_| "missing foundation app")?;
             let (subjects, mounts, resources, active_shell_app) = setup_core_generation(
                 &mut core,
+                subjects,
                 runtime,
                 &mut targets,
                 &shell_bundles,
@@ -786,6 +838,9 @@ impl Workspace {
             skins,
             mut articles,
         } = sources;
+        if bundles.len() != APPS.len() {
+            return Err("expected one bundle for each foundation app".into());
+        }
 
         if let Some(shell_b) = bundles.first() {
             shell_bundles.insert("shell".to_string(), shell_b.clone());
@@ -795,8 +850,8 @@ impl Workspace {
         }
 
         let staged = (|| -> Result<([Target; 8], T), String> {
-            for bundle in bundles {
-                live.push(runtime.activate(bundle, &[])?);
+            for (name, bundle) in APPS.into_iter().zip(bundles) {
+                live.push(activate_bundle(&self.core, runtime, name, bundle)?);
             }
             let cand_targets: [Target; 8] = live
                 .as_slice()
@@ -828,8 +883,10 @@ impl Workspace {
             self.core.close(app);
         }
 
+        let subjects = activate_subjects(&mut self.core)?;
         let (subjects, mounts, resources, active_shell_app) = setup_core_generation(
             &mut self.core,
+            subjects,
             runtime,
             &mut cand_targets,
             &shell_bundles,
@@ -908,7 +965,7 @@ impl Workspace {
         self.core.presentation().recover()?;
         if self.active_shell_app != "shell" {
             if let Some(default_bundle) = self.shell_bundles.get("shell").cloned() {
-                let cand = runtime.activate(default_bundle, &[])?;
+                let cand = activate_bundle(&self.core, runtime, "shell", default_bundle)?;
                 self.core.close(&self.active_shell_app);
                 let sub = activate_core_app(
                     &mut self.core,
@@ -1106,6 +1163,19 @@ impl Workspace {
             chrome?;
         }
 
+        self.compose_scenes(runtime)
+    }
+
+    /// Synchronize async mutations without dispatching state messages back to JS.
+    #[cfg(feature = "node-compat")]
+    pub fn sync_node_scene(&mut self, runtime: &Runtime, target: Target) -> Result<(), String> {
+        if !self.targets.contains(&target) {
+            return Err("Node target outside workspace".into());
+        }
+        self.compose_scenes(runtime)
+    }
+
+    fn compose_scenes(&mut self, runtime: &Runtime) -> Result<(), String> {
         for idx in [SHELL, READER, BOARD, FILES, HOME, IMAGES, BOOKS, VIDEO] {
             let sc = runtime.scene(self.targets[idx])?.clone();
             self.core
@@ -1208,7 +1278,7 @@ impl Workspace {
                 .get(want_app)
                 .cloned()
                 .ok_or_else(|| format!("skin bundle '{want_app}' unavailable"))?;
-            let cand_target = runtime.activate(bundle, &[])?;
+            let cand_target = probe_shell(&mut self.core, runtime, want_app, bundle)?;
             let cand_probe = (|| -> Result<(Subject, MountId), String> {
                 let payload = json!({
                     "type": "state",

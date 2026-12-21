@@ -2,7 +2,11 @@
 
 Cavetto hosts applications in GPUI. [AGENTS.md](AGENTS.md) explains the engineering workflow. [The product catalog](docs/product/catalog.json) records decisions, implementation and verification separately. See the [unified architecture overview (中文)](docs/ARCHITECTURE_MAP.zh-CN.md) for runtime diagrams, platform boundaries and review history.
 
-[Cavetto Core](docs/specs/runtime-and-core.md) is tracked in [PR #53](https://github.com/tims-SP/Cavetto/pull/53). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm run test:core` to exercise independent JavaScript application instances without a window. The Foundation workspace hosts eight SolidJS applications through [Foundation Host](crates/cavetto-foundation-host/README.md); see [the workspace guide](#run-the-foundation-workspace).
+[Cavetto Core](docs/specs/runtime-and-core.md) is tracked in [PR #53](https://github.com/tims-SP/Cavetto/pull/53). The default development command runs the [Foundation article workflow](docs/product/features/FTR-ECO-003-article-save.md) with SpiderMonkey. Run `npm ci && npm ci --prefix tools/node-compat && npm run test:core` to exercise independent JavaScript application instances without a window. The Foundation workspace hosts eight SolidJS applications through [Foundation Host](crates/cavetto-foundation-host/README.md); see [the workspace guide](#run-the-foundation-workspace).
+
+## Use Node.js APIs in an application
+
+After `npm ci`, install the pinned compatibility dependencies with `npm ci --prefix tools/node-compat`. Run `npm run dev -- --node-compat=feed-reader` to enable Node builtins for that application, or `npm run test:node:engine` to run the native compatibility tests. The default development profile grants private application files only. The [integration guide](docs/specs/node-compat.md) covers worker entry points, network permissions and Web limits. Check the [module ledger](docs/specs/node-api-ledger.md) for individual API restrictions.
 
 ## Run Cavetto
 

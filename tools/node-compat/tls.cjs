@@ -1,10 +1,456 @@
-const {Socket}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
-class TLSSocket extends Socket{constructor(){super({});this.encrypted=true;this.authorized=false}getPeerCertificate(){throw Error('ENOTSUP: certificate introspection')}getProtocol(){return this._tlsInfo?.protocol||null}isSessionReused(){return this._tlsInfo?.resumed===true}}
-function connect(o,cb){if(typeof o==='number')o={port:o};const s=new TLSSocket();if(typeof cb==='function')s.once('secureConnect',cb);
- s._scope=context.snapshot();s.connecting=true;s.remoteAddress=o.host||o.socket?.remoteAddress||'127.0.0.1';s.remotePort=o.port||o.socket?.remotePort;
- try{if(o.rejectUnauthorized===false)throw Error('EACCES: mandatory certificate verification');
- const name=o.servername||s.remoteAddress;
- if(o.socket){const old=o.socket;s._id=old._id;old._id=null;b.sockets.set(s._id,s);if(!b.rpc('command',s._id,'upgrade',name))throw Error('TLS upgrade rejected');s.once('close',()=>old.emit('close'))}
- else{s._id=b.rpc('connect',s.remoteAddress,+s.remotePort,name,true);b.sockets.set(s._id,s)}
- }catch(e){queueMicrotask(()=>s.destroy(e))}return s}
-module.exports={connect,TLSSocket,createSecureContext:o=>Object.freeze({...o}),rootCertificates:[]};
+const {getCACertificates,setDefaultCACertificates,hasDefaultOverride}=require("./tls-ca.ts");
+const peer=require("./tls-peer.ts");
+const {X509Certificate,createHash,randomBytes}=require("./crypto.cjs");
+const tlsContext=require("./tls-context.ts");
+const tlsSni=require("./tls-sni.ts");
+const fragment=require("./tls-fragment.ts");
+const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
+// Only a live ClientHello callback can select the identity used by rustls.
+const activeHellos=new WeakMap();
+const offeredSessions=new WeakMap();
+// During a pending dial Node exposes the offered ticket. Keep only a bounded
+// index of public ticket values. Only the host can decide to resume a session.
+const sessionTickets=new Map();
+class TLSSocket extends Socket{
+ #session=null;
+ #ticket;
+ #hasCA;#rejectUnauthorized;#servername;
+ constructor(socket,settings){
+  const wrap=socket instanceof Socket && settings?.isServer===true;
+  const options=wrap ? settings : socket??settings??{};
+  super(options);
+  this.encrypted=true;
+  this._trace=options.enableTrace===true;
+  this.authorized=false;
+  this.authorizationError=null;
+  this.#hasCA=options.ca!==undefined||hasDefaultOverride();
+  this.#rejectUnauthorized=options.rejectUnauthorized!==false;
+  this.#servername=options.servername;
+  this.servername=null;
+  this.alpnProtocol=null;
+  if((wrap || socket==null) && options.ALPNProtocols!=null){
+   const protocols=options.ALPNProtocols;
+   if(!Array.isArray(protocols)&&!ArrayBuffer.isView(protocols))throw TypeError('Must give a Buffer as first argument');
+   if(Array.isArray(protocols))for(const entry of protocols){
+    if(typeof entry!=='string')throw Object.assign(TypeError('Expected an ALPN protocol string'),{code:'ERR_INVALID_ARG_TYPE'});
+   }
+   this._alpnWire=require('./alpn.ts').alpnWire(protocols);
+  }
+  if(wrap)this.#wrapServer(socket,options);
+ }
+ #wrapServer(socket,options){
+  const fail=(message,code)=>Object.assign(new Error(message),{code});
+  if(socket.encrypted||socket.server==null||socket._id===null||socket.destroyed||socket._pipe)
+   throw fail('TLS server requires an accepted raw socket','ERR_TLS_INVALID_STATE');
+  if(options.requestCert)
+   throw fail('TLS identity and trust policy are host supplied','EACCES');
+  if(options.ALPNCallback!==undefined)
+   throw Object.assign(TypeError('ALPN callbacks require a TLS listener'),{code:'ENOTSUP'});
+  tlsContext.validate(options,true);
+  if(options.secureContext!=null){
+   const digest=tlsContext.contextIdentity(options.secureContext);
+   if(!digest || !b.rpc('tls_identity',digest))throw fail('TLS identity must be installed by the host','EACCES');
+  }else tlsContext.serverOptions(options,createHash);
+  const id=socket._id;
+  if(!b.rpc('tls_accept',id,this._alpnWire??null,this._trace)){
+   throw fail('TLS handshake rejected','ERR_TLS_INVALID_STATE');
+  }
+  this._scope=socket._scope;
+  this._adoptEndpoints(socket);
+  this.server=socket.server;
+  this._id=id;
+  this.secureConnecting=true;
+  socket._id=null;
+  b.sockets.set(id,this);
+  this.once('close',()=>socket.destroy());
+  socket.once('close',()=>this.destroy());
+ }
+ setServername(name){
+  if(typeof name!=='string')throw Object.assign(TypeError('The "name" argument must be of type string. Received '+require('./argument-errors.ts').received(name)),{code:'ERR_INVALID_ARG_TYPE'});
+  if(this._tlsInfo?.server)throw Object.assign(Error('Cannot set servername on a server socket'),{code:'ERR_TLS_SNI_FROM_SERVER'});
+  if(this.destroyed)throw new TypeError('Cannot set servername on a destroyed socket');
+  this.#servername=name;
+ }
+ connect(...args){
+  const cb=typeof args.at(-1)==='function'?args.pop():undefined;
+  const port=args.shift();
+  const host=typeof args[0]==='string'?args.shift():undefined;
+  const o=tlsContext.clientOptions(typeof port==='object'?port:{port,host,...args[0]});
+  if(cb)this.once('secureConnect',cb);
+  return dial(this,o,this.#servername);
+ }
+ enableTrace(){
+  if(this.destroyed)return null;
+  this._trace=true;
+  if(this._id!==null)b.rpc('command',this._id,'tls_trace');
+ }
+ disableRenegotiation(){
+  // The native provider never performs legacy renegotiation, so this is an
+  // idempotent guarantee rather than a toggle.
+ }
+ renegotiate(options,callback){
+  if(typeof options==='function'){callback=options;options=undefined}
+  if(options===undefined||options===null||typeof options!=='object'||Array.isArray(options))
+   throw Object.assign(TypeError('The "options" argument must be of type object. Received '+require('./argument-errors.ts').received(options)),{code:'ERR_INVALID_ARG_TYPE'});
+  if(callback!==undefined&&typeof callback!=='function')
+   throw Object.assign(TypeError('The "callback" argument must be of type function. Received '+require('./argument-errors.ts').received(callback)),{code:'ERR_INVALID_ARG_TYPE'});
+  if(this.destroyed)return;
+  // The native provider supports TLS 1.2 and 1.3 but never legacy
+  // renegotiation, so a successful handshake cannot be emulated.
+  const error=this.getProtocol()==='TLSv1.2'
+   ?Object.assign(Error('Renegotiation is not supported'),{code:'ERR_TLS_RENEGOTIATION_UNSUPPORTED'})
+   :Object.assign(Error('Renegotiation is not supported in TLS 1.3'),{code:'ERR_SSL_WRONG_SSL_VERSION'});
+  if(callback)process.nextTick(callback,error);
+  return false;
+ }
+ hostClosed(reason){
+  if(this.connecting && !this._tlsInfo && /^(?:tls handshake eof|Connection reset by peer(?: \(os error \d+\))?)$/.test(reason)){
+   // Like the TLS client in Node, surface EOF before reporting that the
+   // transport closed without establishing a secure connection.
+   this._id=null;
+   this.connecting=false;
+   this.once('end',()=>this.destroy(Object.assign(
+    Error('Client network socket disconnected before secure TLS connection was established'),
+    {code:'ECONNRESET'})));
+   this.push(null);
+   this.resume();
+   return;
+  }
+  super.hostClosed(reason);
+ }
+ hostConnected(info,local){
+  const negotiated=info?.alpnProtocol;
+  this.alpnProtocol=typeof negotiated==='string'&&negotiated!==""?negotiated:false;
+  if(info?.server && this.secureConnecting){
+   this.secureConnecting=false;
+   this.servername=info.servername??false;
+   this._tlsInfo=info;
+   this.emit('secure');
+   if(!this.destroyed&&!this.isPaused())this.read(0);
+   return;
+  }
+  // Only a successful native chain and hostname check reaches this callback.
+  // A self-signed leaf pinned by the host is not an application trust root.
+  if(info?.localAlias){
+   this.authorizationError='ERR_TLS_CERT_ALTNAME_INVALID';
+  }else if(info?.selfSignedLeaf&&!this.#hasCA){
+   this.authorizationError='DEPTH_ZERO_SELF_SIGNED_CERT';
+   if(this.#rejectUnauthorized){
+    this.connecting=false;
+    this.destroy(Object.assign(Error('self-signed certificate'),{code:this.authorizationError}));
+    return;
+   }
+  }
+  if(!info?.resumed)this.#ticket=typeof info?.ticket==='string'?info.ticket:undefined;
+  if(typeof info?.session==='string'){
+   const copy=Buffer.from(info.session,'base64');
+   if(copy.length===32)this.#session=copy;
+  }
+  super.hostConnected(info,local);
+ }
+ getPeerCertificate(detailed=false){
+  return this.destroyed?null:peer.legacyPeer(X509Certificate,this._tlsInfo?.peer,detailed);
+ }
+ getPeerX509Certificate(){
+  if(!this.destroyed)return peer.peerX509(X509Certificate,this._tlsInfo?.peer);
+ }
+ getX509Certificate(){
+  if(!this.destroyed && this._tlsInfo?.server){
+   const leaf=this._tlsInfo.localLeaf??b.rpc("tls_local_certificate");
+   if(leaf)return new X509Certificate(Buffer.from(leaf,"base64"));
+  }
+ }
+ getCertificate(){return this.destroyed?null:(this.getX509Certificate()?.toLegacyObject()??{})}
+ getCipher(){return this.destroyed?null:tlsContext.cipherInfo(this._tlsInfo?.cipher)}
+ getSharedSigalgs(){return this.destroyed?null:(this._tlsInfo?.sharedSigalgs?.slice()??[])}
+ getEphemeralKeyInfo(){
+  if(this.destroyed||this._tlsInfo?.server)return null;
+  return peer.ephemeralKey(this._tlsInfo?.group);
+ }
+ getProtocol(){return this.destroyed?null:(this._tlsInfo?.protocol??"TLSv1.3")}
+ getFinished(){
+  return this.destroyed?null:this._tlsInfo?.finished?Buffer.from(this._tlsInfo.finished,'base64'):undefined;
+ }
+ getPeerFinished(){
+  return this.destroyed?null:this._tlsInfo?.peerFinished?Buffer.from(this._tlsInfo.peerFinished,'base64'):undefined;
+ }
+ getTLSTicket(){
+  if(this.destroyed)return null;
+  if(this.#ticket!==undefined)return Buffer.from(this.#ticket,'base64');
+ }
+ getSession(){
+  if(this.destroyed)return null;
+  return this.#session===null?undefined:Buffer.from(this.#session);
+ }
+ setSession(session){
+  if(session===undefined)return;
+  if(this.destroyed){
+   if(typeof session==='string'||Buffer.isBuffer(session))return;
+   throw TypeError("Cannot read properties of null (reading 'setSession')");
+  }
+  if(typeof session!=='string'&&!ArrayBuffer.isView(session))
+   throw Object.assign(TypeError('Session must be a buffer'),{code:'ERR_INVALID_ARG_TYPE'});
+  // A token is only an offer. The Rust store validates the destination and
+  // trust policy before passing the corresponding session to rustls.
+  offeredSessions.delete(this);
+  if(typeof session==='string'?session.length!==32:session.byteLength!==32)return;
+  const copy=typeof session==='string'?Buffer.from(session,'latin1'):
+   Buffer.from(new Uint8Array(session.buffer,session.byteOffset,session.byteLength));
+  const token=copy.toString('base64');
+  offeredSessions.set(this,token);
+  if(!this._tlsInfo)this.#ticket=sessionTickets.get(token);
+ }
+ _setHostSession([value,ticket]){
+  if(typeof value!=='string')return;
+  const copy=Buffer.from(value,'base64');
+  if(copy.length!==32)return;
+  this.#session=copy;
+  if(typeof ticket==='string'){
+   if(sessionTickets.size>=128)sessionTickets.delete(sessionTickets.keys().next().value);
+   sessionTickets.set(value,ticket);
+   if(!this.isSessionReused())this.#ticket=ticket;
+  }
+  // A resumed handshake can refresh rustls state without a new Node session event.
+  if(!this.isSessionReused())this.emit('session',Buffer.from(copy));
+ }
+
+ isSessionReused(){return this._tlsInfo?.resumed===true}
+ exportKeyingMaterial(length,label,context){
+  const exportKeying=require('./tls-export.ts');
+  const size=exportKeying.validateLength(length);
+  const name=exportKeying.validateLabel(label);
+  const data=exportKeying.validateContext(context);
+  exportKeying.validateEstablished(this._tlsInfo,this._id);
+  const out=b.rpc('tls_export',this._id,size,name,data===null?null:data.toString('base64'));
+  if(typeof out!=='string')throw Object.assign(Error('TLS keying material unavailable'),{code:'ERR_TLS_INVALID_STATE'});
+  return Buffer.from(out,'base64');
+ }
+ setKeyCert(options){
+  if(this.destroyed)return;
+  const digest=tlsSni.keyCertIdentity(options);
+  const hello=activeHellos.get(this);
+  if(!hello)throw Object.assign(Error('No pending TLS handshake'),{code:'ERR_TLS_INVALID_STATE'});
+  hello.identity=digest;
+ }
+ setMaxSendFragment(size){
+  if(typeof size!=='number'){
+   throw Object.assign(TypeError('The "size" argument must be of type number. Received '+require('./argument-errors.ts').received(size)),{code:'ERR_INVALID_ARG_TYPE'});
+  }
+  if(!Number.isInteger(size)||size<-2147483648||size>2147483647){
+   const expected=Number.isInteger(size)?'>= -2147483648 && <= 2147483647':'an integer';
+   throw Object.assign(RangeError('The value of "size" is out of range. It must be '+expected+'. Received '+size),{code:'ERR_OUT_OF_RANGE'});
+  }
+  if(this.destroyed)throw new TypeError('Cannot set max send fragment on a destroyed socket');
+  // The native provider only supports the documented 512..16384 range. An
+  // unsupported size is rejected without disturbing the previous bound.
+  if(size<512||size>16384)return false;
+  fragment.setMaxSendFragment(this,size);
+  return true;
+ }
+}
+// Shared dial path for tls.connect() and TLSSocket#connect(). The optional
+// override carries a servername set with setServername() before connecting.
+function dial(s,o,override){
+ s._tlsVersion=tlsVersion(o);
+ if(o.enableTrace===true)s._trace=true;
+ if(o.session!==undefined)s.setSession(o.session);
+ const sessionToken=offeredSessions.get(s)??null;
+ offeredSessions.delete(s);
+ let protocols=null;
+ if(o.path===undefined && !o.socket){
+  protocols=o.ALPNProtocols===undefined ? s._alpnWire??null : require('./alpn.ts').alpnWire(o.ALPNProtocols);
+ }
+ try{
+  // Verification is mandatory. A request for a permissive policy still uses
+  // the same host-controlled trust store and hostname checks as every dial.
+  const name=override||o.servername||o.host||o.socket?.remoteAddress||'localhost';
+  if(o.ca!==undefined){
+   if(o.socket)throw Object.assign(Error('Custom CA for upgraded sockets unsupported'),{code:'ENOTSUP'});
+   const list=Array.isArray(o.ca)?o.ca:[o.ca];
+   const ca=list.map(cert=>{
+    if(typeof cert==='string')return cert;
+    if(Buffer.isBuffer(cert)||cert instanceof Uint8Array)return Buffer.from(cert).toString('utf8');
+    throw Object.assign(TypeError('Invalid CA certificate'),{code:'ERR_INVALID_ARG_TYPE'});
+   }).join('\n');
+   if(!ca.trim()||ca.length>256*1024)throw Object.assign(Error('Invalid CA bundle'),{code:'ERR_INVALID_ARG_VALUE'});
+   return s._connect(o,name,ca,protocols,sessionToken);
+  }
+  if(!o.socket)return s._connect(o,name,undefined,protocols,sessionToken);
+  const old=o.socket;
+  s._scope=context.snapshot();
+  s.connecting=true;
+  s._adoptEndpoints(old);
+  s._id=old._id;
+  old._id=null;
+  b.sockets.set(s._id,s);
+  if(!b.rpc('command',s._id,'upgrade',name))throw Error('TLS upgrade rejected');
+  s.once('close',()=>old.emit('close'));
+ }catch(e){queueMicrotask(()=>s.destroy(e))}
+ return s;
+}
+function connect(...args){
+ const cb=typeof args.at(-1)==='function'?args.pop():undefined;
+ const port=args.shift();
+ const host=typeof args[0]==='string'?args.shift():undefined;
+ const o=tlsContext.clientOptions(typeof port==='object'?port:{port,host,...args[0]});
+ const s=new TLSSocket(o);
+ if(cb)s.once('secureConnect',cb);
+ return dial(s,o);
+}
+function tlsVersion(options){
+ const method=options?.secureProtocol;
+ if(options?.maxVersion==='TLSv1.2'||/^TLSv1_2(_client|_server)?_method$/.test(method))return 'TLSv1.2';
+ if(options?.minVersion==='TLSv1.3'||/^TLSv1_3(_client|_server)?_method$/.test(method))return 'TLSv1.3';
+ return null;
+}
+function copyTicketKeys(keys){
+ if(!ArrayBuffer.isView(keys))throw Object.assign(TypeError('The "buffer" argument must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(keys)),{code:'ERR_INVALID_ARG_TYPE'});
+ if(keys.byteLength!==48)throw Object.assign(Error('Session ticket keys must be a 48-byte buffer'),{code:'ERR_INTERNAL_ASSERTION'});
+ return Buffer.from(new Uint8Array(keys.buffer,keys.byteOffset,keys.byteLength));
+}
+class Server extends TcpServer{
+ #ticketKeys;
+ constructor(options,listener){
+  if(typeof options==='function'){listener=options;options={}}
+  const protocols=tlsContext.validate(options??{},true);
+  const initialTicketKeys=!options?.ticketKeys
+   ?randomBytes(48)
+   :copyTicketKeys(options.ticketKeys);
+  options=tlsContext.serverOptions(options,createHash);
+  if(options?.requestCert){
+   throw Object.assign(Error('TLS identity and trust policy are host supplied'),{code:'EACCES'});
+  }
+  super(options);
+  this.#ticketKeys=initialTicketKeys;
+  const {ALPNProtocols,ALPNCallback}=options??{};
+  if(ALPNCallback!==undefined){
+   if(typeof ALPNCallback!=='function')throw Object.assign(TypeError('Expected an ALPN callback'),{code:'ERR_INVALID_ARG_TYPE'});
+   if(ALPNProtocols!==undefined)throw Object.assign(TypeError('Conflicting ALPN options'),{code:'ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS'});
+  }
+  this._tls=true;
+  this._tlsVersion=tlsVersion(options);
+  this._alpnProtocols=protocols;
+  this._alpnCallback=ALPNCallback;
+  this._trace=options?.enableTrace===true;
+  this._hello=new Map();
+  if(listener)this.on('secureConnection',listener);
+ }
+ #raw=new Map();
+ _rawConnection(info){
+  const {remoteAddress,remoteFamily,rawToken}=info;
+  if(this._connections.size>=this.maxConnections ||
+     (this.options.blockList && (!remoteAddress || !remoteFamily ||
+      this.options.blockList.check(remoteAddress,remoteFamily)))){
+   b.rpc('tls_raw',rawToken,false);
+   this.emit('drop',info);
+   return;
+  }
+  const raw=new Socket();
+  raw._adoptEndpoints(info);
+  Object.assign(raw,{server:this,_scope:this._scope,_tlsTransport:true});
+  if(this.options.pauseOnConnect)raw.pause();
+  this.#raw.set(rawToken,raw);
+  raw.once('close',()=>{
+   raw._tlsTransport=false;
+   if(this.#raw.get(rawToken)===raw)this.#raw.delete(rawToken);
+   b.rpc('tls_raw',rawToken,false);
+  });
+  let allow=false;
+  try{
+   context.scope(this._scope,()=>this.emit('connection',raw),undefined,[]);
+   allow=!raw.destroyed;
+  }finally{
+   if(!b.rpc('tls_raw',rawToken,allow)||!allow)this._rawClosed(rawToken);
+  }
+ }
+ _attachRaw(socket,token){
+  const raw=this.#raw.get(token);
+  if(!raw||raw.destroyed)return false;
+  // rustls owns the TCP stream. Never put decrypted data on this socket.
+  this.#raw.delete(token);
+  raw.once('close',()=>socket.destroy());
+  socket.once('close',()=>raw.destroy());
+  return true;
+ }
+ _rawClosed(token){
+  const raw=this.#raw.get(token);
+  if(!raw)return;
+  this.#raw.delete(token);
+  if(!raw.destroyed)raw.destroy();
+ }
+ _tlsHello({token,servername,protocols}){
+  const socket=this._socket();
+  socket.server=this;
+  socket.servername=servername??false;
+  socket._scope=this._scope;
+  // Writable already serializes _write and _final while a socket is
+  // resolving. Keep the same backpressure until _accept installs the id.
+  const {promise,resolve,reject}=Promise.withResolvers();
+  socket._resolving=promise;
+  // A rejected handshake may have no writes waiting for it.
+  promise.catch(()=>{});
+  this._hello.set(token,{socket,resolve,reject});
+  const hello={identity:null};
+  activeHellos.set(socket,hello);
+  try{
+   const selected=context.scope(this._scope,this._alpnCallback,socket,[{servername,protocols:protocols.slice()}]);
+   const index=protocols.indexOf(selected);
+   if(index<0&&selected!==undefined)
+    throw Object.assign(TypeError('The ALPN callback returned an invalid protocol'),{code:'ERR_TLS_ALPN_CALLBACK_INVALID_RESULT'});
+   if(!b.rpc('tls_hello_reply',token,socket.destroyed?-1:index,hello.identity))this._tlsHelloFailed(token);
+  }catch(error){
+   b.rpc('tls_hello_reply',token,-1,null);
+   this._tlsHelloFailed(token);
+   throw error;
+  }finally{activeHellos.delete(socket)}
+ }
+ _closed(){
+  for(const token of this.#raw.keys())this._rawClosed(token);
+  for(const token of this._hello.keys())this._tlsHelloFailed(token);
+  super._closed();
+ }
+ _takeHello(token,failed=false){
+  const pending=this._hello.get(token);
+  if(!pending)return;
+  this._hello.delete(token);
+  pending.socket._resolving=null;
+  if(failed || pending.socket.destroyed){
+   pending.reject(Object.assign(Error('TLS handshake failed'),{code:'ERR_TLS_HANDSHAKE_FAILED'}));
+  }else pending.resolve();
+  return pending.socket;
+ }
+ _tlsHelloFailed(token){
+  this._takeHello(token,true)?.destroy();
+ }
+ addContext(servername,context){
+  return tlsSni.addContext(this,servername,context);
+ }
+ setSecureContext(options){
+  return tlsSni.setSecureContext(this,options);
+ }
+ getTicketKeys(){
+  return Buffer.from(this.#ticketKeys);
+ }
+ setTicketKeys(keys){
+  const copy=copyTicketKeys(keys);
+  if(this._id!==null && typeof this.address()!=="string"){
+   if(!b.rpc("tls_ticket_keys",this._id,copy.toString("base64")))throw Object.assign(Error('Session ticket keys update rejected'),{code:'ERR_TLS_INVALID_STATE'});
+  }
+  this.#ticketKeys=copy;
+ }
+ listen(...args){
+  const result=super.listen(...args);
+  if(this._id!==null)tlsSni.syncContexts(this);
+  return result;
+ }
+ _socket(){return new TLSSocket(this.options)}
+}
+module.exports={
+ ...tlsContext.inventory(b.rpc("tls_capabilities")),
+ checkServerIdentity:require("./tls-identity.ts").checkServerIdentity,
+ convertALPNProtocols:require('./alpn.ts').convertALPNProtocols,
+ connect,TLSSocket,Server,createServer:(...args)=>new Server(...args),
+ SecureContext:tlsContext.SecureContext,createSecureContext:tlsContext.createSecureContext,
+ getCACertificates,setDefaultCACertificates,
+ get rootCertificates(){return getCACertificates("bundled")},
+};

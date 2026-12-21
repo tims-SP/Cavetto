@@ -1,0 +1,230 @@
+import {TimerDeadlines} from "./timer-deadlines.ts";
+import {AsyncResource} from "./async-hooks.cjs";
+
+type Operation = "timer" | "immediate" | "clear" | "timer_ref";
+type Control = {
+  (op: Operation, ...args: (number | boolean)[]): boolean;
+  (op: "now"): number;
+};
+type Callback = (...args: unknown[]) => void;
+
+export function createTimers(rpc: Control, allocate: () => number) {
+  let warnedNegative = false;
+  let warnedNaN = false;
+  function coerceDelay(value: number) {
+    const ms = +value;
+    if (Number.isNaN(ms)) {
+      if (!warnedNaN) {
+        warnedNaN = true;
+        process.emitWarning(`${ms} is not a number.\nTimeout duration was set to 1.`, "TimeoutNaNWarning");
+      }
+    } else if (ms < 0) {
+      if (!warnedNegative) {
+        warnedNegative = true;
+        process.emitWarning(`${ms} is a negative number.\nTimeout duration was set to 1.`, "TimeoutNegativeWarning");
+      }
+    } else if (ms > 2147483647) {
+      process.emitWarning(`${ms} does not fit into a 32-bit signed integer.\nTimeout duration was set to 1.`, "TimeoutOverflowWarning");
+    }
+    return ms >= 1 && ms <= 2147483647 ? ms : 1;
+  }
+  // Keep the user-visible numeric id stable on refresh. A stale event already
+  // copied out of the native queue must never fire a replacement schedule.
+  const handles = new Map<number, Handle>();
+  const schedules = new Map<number, (early?: boolean) => Generator<void>>();
+  const deadlines = new TimerDeadlines();
+  const firing = new Set<Handle>();
+  class Handle {
+    readonly #id = allocate();
+    #schedule = this.#id;
+    #referenced = true;
+    #closed = false;
+    #resource: InstanceType<typeof AsyncResource> | undefined;
+    readonly #callback: Callback;
+    readonly #args: unknown[];
+    #delay: number;
+    #duration: number;
+    #repeat: boolean;
+    readonly #immediate: boolean;
+    declare _repeat: number | null;
+
+    constructor(fn: Callback, delay: number, repeat: boolean, args: unknown[], immediate: boolean) {
+      this.#callback = fn;
+      this.#duration = delay;
+      this.#delay = Math.trunc(delay);
+      this.#repeat = repeat;
+      this.#args = args;
+      this.#immediate = immediate;
+      if (!immediate) this._repeat = repeat ? delay : null;
+      this.#start();
+    }
+
+    #start() {
+      const handle = this;
+      const due = this.#immediate ? 0 : rpc("now") + this.#delay;
+      const admitted = this.#immediate
+        ? rpc("immediate", this.#schedule)
+        : rpc("timer", this.#schedule, this.#delay, this.#repeat);
+      if (!admitted) throw Object.assign(new Error("timer budget exceeded"), {code: "ENOBUFS"});
+      try {
+        this.#resource = new AsyncResource(this.#immediate ? "Immediate" : "Timeout");
+      } catch (error) {
+        rpc("clear", this.#schedule);
+        throw error;
+      }
+      if (!this.#referenced) rpc("timer_ref", this.#schedule, false);
+      handles.set(this.#id, this);
+      const id = this.#schedule;
+      if (this.#immediate) {
+        schedules.set(id, function* () { yield* handle.#fire(); });
+        return;
+      }
+      deadlines.add(id, due);
+      let first = true;
+      let skipNext = false;
+      schedules.set(id, function* (early = false) {
+        if (skipNext) { skipNext = false; return; }
+        if (first) {
+          // Tokio can deliver a later deadline first. A callback may clear or
+          // refresh this handle, so recheck its original ID after every call.
+          if (!early) {
+            while (schedules.has(id)) {
+              const prior = deadlines.first();
+              if (prior === undefined || prior === id) break;
+              yield* schedules.get(prior)!(true);
+            }
+          }
+          if (!schedules.has(id)) return;
+          deadlines.remove(id);
+          first = false;
+        }
+        if (early) {
+          // The next native interval notification belongs to this first tick.
+          if (handle.#repeat) skipNext = true;
+          else rpc("clear", id);
+        }
+        yield* handle.#fire();
+      });
+    }
+
+    #remove() {
+      handles.delete(this.#id);
+      schedules.delete(this.#schedule);
+      deadlines.remove(this.#schedule);
+      this.#resource = undefined;
+    }
+
+    *#fire() {
+      const resource = this.#resource;
+      if (!resource) return;
+      if (!this.#repeat) {
+        this.#remove();
+        if (!this.#immediate) firing.add(this);
+      }
+      try {
+        resource.runInAsyncScope(this.#callback, this, ...this.#args);
+      } finally {
+        firing.delete(this);
+        if (!this.#repeat) resource.emitDestroy();
+        if (!this.#repeat && !this.#immediate && !this.#closed && !this.#resource && typeof this._repeat === "number" && this._repeat > 0) {
+          this.#duration = coerceDelay(this._repeat);
+          this.#delay = Math.trunc(this.#duration);
+          this.#repeat = true;
+          this.#schedule = allocate();
+          this.#start();
+        }
+      }
+      yield;
+    }
+
+    #reference(value: boolean) {
+      if (this.#resource && this.#referenced !== value) rpc("timer_ref", this.#schedule, value);
+      this.#referenced = value;
+      return this;
+    }
+    ref() { return this.#reference(true); }
+    unref() { return this instanceof Handle ? this.#reference(false) : this; }
+    get _idleTimeout() { return this.#duration; }
+    get _destroyed() { return !this.#resource; }
+    hasRef() { return this.#referenced; }
+    activeName() {
+      if (!this.#referenced || this.#closed) return undefined;
+      return this.#immediate ? "Immediate" : "Timeout";
+    }
+    refresh() {
+      if (this.#closed || this.#immediate) return this;
+      this.#cancel();
+      this.#schedule = allocate();
+      this.#start();
+      return this;
+    }
+
+    #cancel() {
+      const resource = this.#resource;
+      if (resource) {
+        this.#remove();
+        rpc("clear", this.#schedule);
+        resource.emitDestroy();
+      }
+    }
+
+    close() {
+      this.#closed = true;
+      this.#cancel();
+      return this;
+    }
+
+    [Symbol.toPrimitive]() { return this.#id; }
+    [Symbol.dispose]() { this.close(); }
+  }
+
+  class Timeout extends Handle {}
+  class Immediate extends Handle {}
+  Object.defineProperty(Timeout, "name", {value: "Timeout"});
+  Object.defineProperty(Immediate, "name", {value: "Immediate"});
+
+  function timer(fn: Callback, ms = 1, repeat = false, args: unknown[] = [], immediate = false) {
+    if (typeof fn !== "function") {
+      throw Object.assign(new TypeError("callback must be a function"), {code: "ERR_INVALID_ARG_TYPE"});
+    }
+    const delay = coerceDelay(ms);
+    return immediate
+      ? new Immediate(fn, delay, repeat, args, true)
+      : new Timeout(fn, delay, repeat, args, false);
+  }
+
+  function clear(value: unknown, immediate = false) {
+    if (immediate) {
+      if (value instanceof Immediate) value.close();
+      return;
+    }
+    if (value instanceof Timeout) value.close();
+    else if (typeof value === "number" || typeof value === "string") {
+      const handle = handles.get(+value);
+      if (handle instanceof Timeout) handle.close();
+    }
+  }
+
+  function activeTimers() {
+    const active = [];
+    for (const handle of new Set([...handles.values(), ...firing])) {
+      const name = handle.activeName();
+      if (name) active.push(name);
+    }
+    return active;
+  }
+  function* flushDue() {
+    if (deadlines.first() === undefined) return;
+    const now = rpc("now");
+    for (;;) {
+      const id = deadlines.firstDue(now);
+      if (id === undefined) break;
+      yield* schedules.get(id)!(true);
+    }
+  }
+  function* fire(id: number) {
+    const schedule = schedules.get(id);
+    if (schedule) yield* schedule();
+  }
+  return {timer, clear, activeTimers, fire, flushDue};
+}

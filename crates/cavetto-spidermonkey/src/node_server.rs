@@ -1,7 +1,7 @@
-//! Scoped native HTTP/1 listener. Hyper owns parsing, framing and persistence;
+//! Scoped native HTTP/1 and HTTP/2 listener. Hyper and h2 own wire framing;
 //! the JS adapter owns Node request/response semantics. No JSAPI on reactor
 //! threads. Native listener and response resources are bounded and cancellable.
-use super::node_io::{Metrics, SocketLease, Wake, MAX_QUEUED_BYTES, MAX_SOCKETS};
+use super::node_io::{NetworkRef, Acceptor, Metrics, SocketLease, Wake, MAX_QUEUED_BYTES, MAX_SOCKETS};
 use bytes::Bytes;
 use cavetto_capability_gateway::DynamicPermissionEngine;
 use cavetto_evidence_store::ExecutionContext;
@@ -12,7 +12,7 @@ use hyper::{
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     convert::Infallible,
     net::SocketAddr,
     pin::Pin,
@@ -24,12 +24,24 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf},
     runtime::Handle,
     sync::{mpsc, oneshot, watch},
 };
 use tokio_rustls::TlsAcceptor;
 
+#[cfg(target_os = "linux")]
+pub(super) mod unix;
+mod bound;
+pub(super) mod contexts;
+mod tickets;
+mod chunked;
+mod validation;
+mod field_case;
+mod http2;
+mod accepted;
+mod hello;
+pub const UNIX_LISTEN: &str = "network.unix.listen";
 pub const LISTEN_CAPABILITY: &str = "network.tcp.listen";
 pub const SERVER_ID_BASE: u64 = 1 << 40;
 const REQUEST_LIMIT: usize = 1024 * 1024;
@@ -67,11 +79,17 @@ struct Events {
 }
 impl Events {
     fn send(&self, e: Event) -> Result<(), Event> {
-        if let Err(e) = self.tx.try_send(e) {
-            self.metrics.event_overflow.store(true, Ordering::Release);
-            self.overflow.send_replace(true);
-            self.wake.notify();
-            return Err(e.into_inner());
+        match self.tx.try_send(e) {
+            Ok(()) => {}
+            // Listener and request guards can outlive the application when
+            // process.exit() drops its receiver. No live queue is full then.
+            Err(mpsc::error::TrySendError::Closed(event)) => return Err(event),
+            Err(mpsc::error::TrySendError::Full(event)) => {
+                self.metrics.event_overflow.store(true, Ordering::Release);
+                self.overflow.send_replace(true);
+                self.wake.notify();
+                return Err(event);
+            }
         }
         self.metrics.events.fetch_add(1, Ordering::Relaxed);
         self.wake.notify();
@@ -79,6 +97,8 @@ impl Events {
     }
 }
 struct ListenerGrant {
+    validation: u64,
+    stop_accepting: watch::Sender<bool>,
     permissions: Arc<DynamicPermissionEngine>,
     handle: String,
     generation: String,
@@ -96,7 +116,14 @@ impl Drop for ListenerGrant {
             .release_generation_handle(&self.handle, &self.generation);
     }
 }
-struct ListenerGuard {
+// Fields drop in declaration order, including when Tokio cancels the task.
+// A zero listener count or a close event must imply the OS socket is closed.
+struct BoundListener {
+    socket: Arc<tokio::net::TcpListener>,
+    guard: Arc<ListenerGuard>,
+}
+pub(super) struct ListenerGuard {
+    _reference: Arc<NetworkRef>,
     metrics: Arc<Metrics>,
     events: Events,
     listener: u64,
@@ -104,28 +131,46 @@ struct ListenerGuard {
 }
 impl Drop for ListenerGuard {
     fn drop(&mut self) {
-        self.grant.cancel.send_replace(true);
-        self.grant
-            .permissions
-            .release_generation_handle(&self.grant.handle, &self.grant.generation);
+        // Normal server.close stops accepting while existing requests finish.
+        // A permission revocation must still interrupt all of those requests.
+        if !*self.grant.stop_accepting.borrow() {
+            self.grant.cancel.send_replace(true);
+            self.grant.permissions.release_generation_handle(
+                &self.grant.handle, &self.grant.generation,
+            );
+        }
         self.metrics.active_listeners.fetch_sub(1, Ordering::AcqRel);
         let _ = self.events.send(Event::ListenerClosed(self.listener));
     }
 }
 type SharedInput = Arc<Mutex<Option<BodyInput>>>;
 struct RequestGuard {
+    // HTTP/2 can complete its response before the request EOF is polled.
+    // The upload task orders pending read credits before the final Done.
+    after_reads: Option<oneshot::Sender<RequestGuard>>,
+    _busy: Arc<()>,
     id: u64,
-    metrics: Arc<Metrics>,
+    referenced: Option<Arc<Metrics>>,
     events: Events,
     finished: bool,
     input: SharedInput,
 }
+impl RequestGuard {
+    fn finish(mut self) {
+        self.finished = true;
+        if let Some(upload) = self.after_reads.take() {
+            // A closed or cancelled upload drops the guard immediately.
+            let _ = upload.send(self);
+        }
+    }
+}
+
 impl Drop for RequestGuard {
     fn drop(&mut self) {
         self.input.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self.metrics
-            .active_http_requests
-            .fetch_sub(1, Ordering::AcqRel);
+        if let Some(metrics) = &self.referenced {
+            metrics.active_http_requests.fetch_sub(1, Ordering::AcqRel);
+        }
         let _ = self.events.send(Event::Done(self.id, self.finished));
     }
 }
@@ -147,7 +192,20 @@ impl BodyInput {
         v
     }
 }
+// With an application Duplex, accepting a DATA frame into h2 is not a
+// completed JS write. Wait until h2 has released the last Bytes slice and
+// the underlying Duplex has acknowledged the flush.
+#[derive(Clone, Default)]
+pub(super) struct FlushQueue(Arc<Mutex<Vec<(Events, u64, u64)>>>);
+impl FlushQueue {
+    pub(super) fn complete(&self) {
+        for (events, id, cb) in self.0.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            let _ = events.send(Event::Write(id, cb));
+        }
+    }
+}
 struct Chunk {
+    flush: Option<(FlushQueue, Events, u64)>,
     bytes: Vec<u8>,
     metrics: Arc<Metrics>,
     cb: u64,
@@ -159,20 +217,71 @@ impl AsRef<[u8]> for Chunk {
 }
 impl Drop for Chunk {
     fn drop(&mut self) {
+        if let Some((queue, events, id)) = self.flush.take() {
+            queue.0.lock().unwrap_or_else(|e| e.into_inner()).push((events, id, self.cb));
+        }
         self.metrics
             .queued
             .fetch_sub(self.bytes.len(), Ordering::AcqRel);
     }
 }
 struct ReplyHead {
+    names: field_case::Names,
     status: StatusCode,
     headers: hyper::HeaderMap,
     rejection: Option<Chunk>,
 }
+struct Interim {
+    bytes: Vec<u8>,
+    status: u16,
+    headers: hyper::HeaderMap,
+}
+type Trailers = Arc<Mutex<Option<hyper::HeaderMap>>>;
+// A supplied Duplex has no listener, network grant or upgrade lease.
+// All network requests keep the original grant and revalidate it on delivery.
+#[derive(Clone)]
+struct RequestGrant {
+    flush: Option<FlushQueue>,
+    listener: Option<Arc<ListenerGrant>>,
+    cancel: watch::Sender<bool>,
+    stop_accepting: watch::Sender<bool>,
+}
+impl From<Arc<ListenerGrant>> for RequestGrant {
+    fn from(listener: Arc<ListenerGrant>) -> Self {
+        Self {
+            cancel: listener.cancel.clone(),
+            stop_accepting: listener.stop_accepting.clone(),
+            listener: Some(listener),
+            flush: None,
+        }
+    }
+}
+impl RequestGrant {
+    // In-process streams have no native handle. Like other JS streams they
+    // inherit liveness from the supplied transport (if it has a handle).
+    fn reference(&self, metrics: &Arc<Metrics>) -> Option<Arc<Metrics>> {
+        self.listener.as_ref()?;
+        metrics.active_http_requests.fetch_add(1, Ordering::AcqRel);
+        Some(metrics.clone())
+    }
+
+    fn valid(&self) -> bool {
+        !*self.cancel.borrow() && self.listener.as_ref().is_none_or(|grant| grant.valid())
+    }
+}
 struct RequestSlot {
-    grant: Arc<ListenerGrant>,
+    h2: Option<Arc<http2::Parent>>,
+    // HTTP/1 abort tears down the transport. HTTP/2 only cancels this stream.
+    close_on_abort: Option<watch::Sender<bool>>,
+    interim: Option<mpsc::Sender<Interim>>,
+    reset: Option<Arc<AtomicU64>>,
+    trailers: Trailers,
+    raw_trailers: Option<chunked::Fields>,
+    grant: RequestGrant,
     head: Option<oneshot::Sender<ReplyHead>>,
+    pending_head: Option<ReplyHead>,
     output: Option<mpsc::Sender<Chunk>>,
+    read_credit: Option<mpsc::Sender<()>>,
     body: SharedInput,
     abort: watch::Sender<bool>,
     upgrade: Option<hyper::upgrade::OnUpgrade>,
@@ -192,16 +301,25 @@ pub struct UpgradeTicket {
     pub lease: Arc<SocketLease>,
 }
 enum Event {
+    RawConnection(u64, u64, Value, accepted::Gate),
+    RawClosed(u64, u64),
+    ClientHello(u64, u64, Value, hello::Reply),
+    HelloFailed(u64, u64),
+    Connection(u64, u64, Value, ConnectionControl),
+    Trailers(u64, Vec<String>, Vec<String>),
+    ConnectionClosed(u64, u64),
     Request(u64, Value, RequestSlot),
+    Data(u64, usize),
     Write(u64, u64),
     Done(u64, bool),
     ListenerClosed(u64),
 }
 struct ReplyBody {
+    trailers: Option<Trailers>,
     immediate: Option<Chunk>,
     rx: Option<mpsc::Receiver<Chunk>>,
     guard: Option<RequestGuard>,
-    grant: Option<Arc<ListenerGrant>>,
+    grant: Option<RequestGrant>,
     abort: Option<watch::Receiver<bool>>,
     events: Option<Events>,
     id: u64,
@@ -209,6 +327,7 @@ struct ReplyBody {
 impl ReplyBody {
     fn empty() -> Self {
         Self {
+            trailers: None,
             immediate: None,
             rx: None,
             guard: None,
@@ -219,9 +338,8 @@ impl ReplyBody {
         }
     }
     fn finish(&mut self) {
-        if let Some(mut guard) = self.guard.take() {
-            guard.finished = true;
-            drop(guard)
+        if let Some(guard) = self.guard.take() {
+            guard.finish();
         }
     }
 }
@@ -254,17 +372,26 @@ impl Body for ReplyBody {
         match Pin::new(rx).poll_recv(cx) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(None) => {
+                self.rx = None;
+                let trailers = self.trailers.take().and_then(|fields| {
+                    fields.lock().unwrap_or_else(|e| e.into_inner()).take()
+                });
                 self.finish();
+                if let Some(fields) = trailers {
+                    return Poll::Ready(Some(Ok(Frame::trailers(fields))));
+                }
                 Poll::Ready(None)
             }
-            Poll::Ready(Some(chunk)) => {
+            Poll::Ready(Some(mut chunk)) => {
                 let cb = chunk.cb;
                 chunk
                     .metrics
                     .written
                     .fetch_add(chunk.bytes.len() as u64, Ordering::Relaxed);
                 if let Some(events) = &self.events {
-                    if events.send(Event::Write(self.id, cb)).is_err() {
+                    if let Some(queue) = self.grant.as_ref().and_then(|g| g.flush.as_ref()).filter(|_| !chunk.bytes.is_empty()) {
+                        chunk.flush = Some((queue.clone(), events.clone(), self.id));
+                    } else if events.send(Event::Write(self.id, cb)).is_err() {
                         return Poll::Ready(Some(Err(std::io::Error::other(
                             "completion queue full",
                         ))));
@@ -288,13 +415,77 @@ fn reject(status: StatusCode) -> Response<ReplyBody> {
 fn latin1(v: &[u8]) -> String {
     v.iter().map(|x| char::from(*x)).collect()
 }
-async fn service(
-    mut req: Request<Incoming>,
+// One frame per readable-stream demand. Do not drain an unbounded body into JS.
+async fn read_upload<B: Body<Data = Bytes> + Unpin>(
+    mut body: B,
+    mut requests: mpsc::Receiver<()>,
+    mut after_reads: Option<oneshot::Receiver<RequestGuard>>,
+    id: u64,
+    events: Events,
+    output: SharedInput,
+    original: Option<chunked::Request>,
+) -> Result<(), ()> {
+    let mut received = 0usize;
+    loop {
+        // Once a response is finished, service already granted reads first.
+        // Do not wait for a new read when the application ignored the body.
+        let request = if let Some(done) = after_reads.as_mut() {
+            tokio::select! {
+                biased;
+                request = requests.recv() => request,
+                _ = done => break,
+            }
+        } else {
+            requests.recv().await
+        };
+        if request.is_none() {
+            break;
+        }
+        let data = loop {
+            let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await else {
+                return events.send(Event::Data(id, 0)).map_err(|_| ());
+            };
+            match frame.map_err(|_| ())?.into_data() {
+                Ok(data) if !data.is_empty() => break data,
+                Ok(_) => {}
+                Err(frame) => {
+                    if let Ok(fields) = frame.into_trailers() {
+                        let raw = original.as_ref().and_then(|capture| capture.trailers(&fields))
+                            .unwrap_or_else(|| flat_fields(&fields));
+                        let sensitive=fields.iter().filter(|(_,v)|v.is_sensitive()).map(|(k,_)|k.to_string()).collect();
+                        events.send(Event::Trailers(id, raw, sensitive)).map_err(|_| ())?;
+                    }
+                }
+            }
+        };
+        let n = data.len();
+        received = received.checked_add(n).ok_or(())?;
+        if received > 8 * 1024 * 1024 || !reserve(&events.metrics, n) {
+            return Err(());
+        }
+        events.metrics.read.fetch_add(n as u64, Ordering::Relaxed);
+        let input = BodyInput { bytes: data.to_vec(), metrics: events.metrics.clone() };
+        *output.lock().unwrap_or_else(|e| e.into_inner()) = Some(input);
+        events.send(Event::Data(id, n)).map_err(|_| ())?;
+    }
+    Ok(())
+}
+
+async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
+    mut req: Request<B>,
+    h2_reply: Option<Arc<http2::Parent>>,
+    reset: Option<Arc<AtomicU64>>,
+    close_on_abort: Option<watch::Sender<bool>>,
+    busy: Arc<()>,
+    mut writer: Option<Box<dyn AsyncWrite + Send + Unpin>>,
+    mut original: Option<chunked::Request>,
+    field_names: Option<field_case::PendingNames>,
+    connection: u64,
     server: u64,
-    local: SocketAddr,
-    peer: SocketAddr,
+    local: Option<SocketAddr>,
+    peer: Option<SocketAddr>,
     encrypted: bool,
-    grant: Arc<ListenerGrant>,
+    grant: RequestGrant,
     events: Events,
     metrics: Arc<Metrics>,
     lease: Weak<SocketLease>,
@@ -303,9 +494,9 @@ async fn service(
         return reject(StatusCode::FORBIDDEN);
     }
     // This is an origin HTTP server, not CONNECT/forward proxy.
-    if req.method() == hyper::Method::CONNECT
-        || req.uri().scheme().is_some()
-        || req.uri().authority().is_some()
+    if req.version() != hyper::Version::HTTP_2
+        && (req.method() == hyper::Method::CONNECT
+            || req.uri().scheme().is_some() || req.uri().authority().is_some())
     {
         return reject(StatusCode::BAD_REQUEST);
     }
@@ -323,7 +514,7 @@ async fn service(
                     v.split(',')
                         .any(|x| x.trim().eq_ignore_ascii_case("upgrade"))
                 });
-        if !websocket
+        if local.is_none() || !websocket
             || req.headers().contains_key(hyper::header::TRANSFER_ENCODING)
             || req
                 .headers()
@@ -347,21 +538,40 @@ async fn service(
     if lengths > 1 || lengths > 0 && req.headers().contains_key(hyper::header::TRANSFER_ENCODING) {
         return reject(StatusCode::BAD_REQUEST);
     }
+    // A complete small chunked request can already be buffered alongside
+    // the head. Consume those frames before an immediate response can
+    // release the upload slot. Partial requests still use read credits.
+    let mut ready_trailers = Vec::new();
+    let transfers = req.headers().get_all(hyper::header::TRANSFER_ENCODING);
+    if transfers.iter().count() > 1 && !(grant.listener.as_ref()
+        .is_some_and(|g|g.validation & validation::LENIENT_TRANSFER != 0)
+        && transfers.iter().all(|value|value.as_bytes().eq_ignore_ascii_case(b"chunked"))) {
+        return reject(StatusCode::BAD_REQUEST);
+    }
+    let streaming = (req.headers().contains_key(hyper::header::TRANSFER_ENCODING)
+        && !original.as_ref().is_some_and(chunked::Request::complete))
+        || (h2_reply.is_some() && !req.body().is_end_stream());
     let (parts, mut body) = req.into_parts();
     let mut input = BodyInput {
         bytes: Vec::new(),
         metrics: metrics.clone(),
     };
     let mut cancel = grant.cancel.subscribe();
+    if !streaming {
     let result = tokio::select! {biased; _=cancelled(&mut cancel)=>Err(StatusCode::FORBIDDEN),r=tokio::time::timeout(IO_TIMEOUT,async{
         loop{
             let frame=std::future::poll_fn(|cx|Pin::new(&mut body).poll_frame(cx)).await;
             match frame{
-                Some(Ok(frame))=>if let Ok(data)=frame.into_data(){
+                Some(Ok(frame))=>match frame.into_data(){
+                Ok(data)=>{
                     if input.bytes.len().saturating_add(data.len())>REQUEST_LIMIT{return Err(StatusCode::PAYLOAD_TOO_LARGE)}
                     if !reserve(&metrics,data.len()){return Err(StatusCode::SERVICE_UNAVAILABLE)}
                     metrics.read.fetch_add(data.len() as u64,Ordering::Relaxed);input.bytes.extend_from_slice(&data);
                 },
+                Err(frame)=>if let Ok(fields)=frame.into_trailers(){
+                    ready_trailers=original.as_ref().and_then(|capture|capture.trailers(&fields))
+                        .unwrap_or_else(||flat_fields(&fields));
+                }},
                 Some(Err(_))=>return Err(StatusCode::BAD_REQUEST),
                 None=>return Ok(())
             }
@@ -370,32 +580,69 @@ async fn service(
     if let Err(status) = result {
         return reject(status);
     }
+    }
     if !grant.valid() {
         return reject(StatusCode::FORBIDDEN);
     }
     let rid = id();
-    metrics.active_http_requests.fetch_add(1, Ordering::AcqRel);
     let input_len = input.bytes.len();
-    let input = Arc::new(Mutex::new(Some(input)));
+    let input = Arc::new(Mutex::new((!streaming).then_some(input)));
     let mut guard = RequestGuard {
+        after_reads: None,
+        _busy: busy,
         id: rid,
-        metrics: metrics.clone(),
+        referenced: grant.reference(&metrics),
         events: events.clone(),
         finished: false,
         input: input.clone(),
     };
-    let (head_tx, head_rx) = oneshot::channel();
+    let (head_tx, mut head_rx) = oneshot::channel();
+    let (interim_tx, mut notices) = mpsc::channel::<Interim>(16);
     let (tx, rx) = mpsc::channel(8);
     let (abort, mut aborted) = watch::channel(false);
-    let raw: Vec<_> = parts
-        .headers
-        .iter()
-        .flat_map(|(k, v)| [k.as_str().to_string(), latin1(v.as_bytes())])
-        .collect();
-    let meta = json!({"server":server,"method":parts.method.as_str(),"url":parts.uri.to_string(),"version":if parts.version==hyper::Version::HTTP_10{"1.0"}else{"1.1"},"rawHeaders":raw,"body":input_len,"remoteAddress":peer.ip().to_string(),"remotePort":peer.port(),"localAddress":local.ip().to_string(),"localPort":local.port(),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    let raw = original.as_mut().and_then(|request| request.headers.take())
+        .unwrap_or_else(|| flat_fields(&parts.headers));
+    let stream_id = h2_reply.as_ref().map(|r| r.id);
+    let meta = json!({"server":server,"connection":connection,"streamId":stream_id,"sensitive":h2_reply.as_ref().map(|r|&r.sensitive),"order":h2_reply.as_ref().map(|r|&r.order),"endAfterHeaders":h2_reply.as_ref().map(|r|r.ended),"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"rawTrailers":ready_trailers,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    let read_credit = if streaming {
+        let (credit, requests) = mpsc::channel(1);
+        let after_reads = h2_reply.as_ref().map(|_| {
+            let (done, completion) = oneshot::channel();
+            guard.after_reads = Some(done);
+            completion
+        });
+        let output = input.clone();
+        let events = events.clone();
+        let stop = abort.clone();
+        let mut cancel = grant.cancel.subscribe();
+        let mut aborted = abort.subscribe();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = cancelled(&mut cancel) => {},
+                _ = cancelled(&mut aborted) => {},
+                result = tokio::time::timeout(IO_TIMEOUT, read_upload(body, requests, after_reads, rid, events, output, original)) => {
+                    if !matches!(result, Ok(Ok(()))) { stop.send_replace(true); }
+                }
+            }
+        });
+        Some(credit)
+    } else {
+        None
+    };
+    let trailers = Arc::new(Mutex::new(None));
+    let raw_trailers = (parts.version == hyper::Version::HTTP_11).then(chunked::Fields::default);
     let slot = RequestSlot {
+        raw_trailers: raw_trailers.clone(),
+        close_on_abort,
+        h2: h2_reply.clone(),
+        interim: (writer.is_some() || h2_reply.is_some()).then_some(interim_tx),
+        reset,
+        trailers: trailers.clone(),
+        read_credit,
         grant: grant.clone(),
         head: Some(head_tx),
+        pending_head: None,
         output: Some(tx),
         body: input,
         abort: abort.clone(),
@@ -405,7 +652,36 @@ async fn service(
     if events.send(Event::Request(rid, meta, slot)).is_err() {
         return reject(StatusCode::SERVICE_UNAVAILABLE);
     }
-    let head = tokio::select! {biased;_=cancelled(&mut cancel)=>return reject(StatusCode::FORBIDDEN),_=cancelled(&mut aborted)=>return reject(StatusCode::SERVICE_UNAVAILABLE),r=tokio::time::timeout(IO_TIMEOUT,head_rx)=>match r{Ok(Ok(v))=>v,_=>return reject(StatusCode::GATEWAY_TIMEOUT)}};
+    // Informational responses precede the final response. Drain
+    // already accepted notices in order, under the same deadline and grant.
+    let wait_head = async {
+        loop {
+            tokio::select! {
+                biased;
+                Some(notice) = notices.recv() => {
+                    if let Some(reply) = &h2_reply {
+                        let mut response = Response::builder().status(notice.status).body(()).ok()?;
+                        *response.headers_mut() = notice.headers;
+                        reply.sender.lock().unwrap_or_else(|e|e.into_inner()).send_informational(response).ok()?;
+                    } else {
+                        let output = writer.as_mut()?;
+                        output.write_all(&notice.bytes).await.ok()?;
+                        output.flush().await.ok()?;
+                    }
+                }
+                head = &mut head_rx => return head.ok(),
+            }
+        }
+    };
+    let head = tokio::select! {
+        biased;
+        _ = cancelled(&mut cancel) => return reject(StatusCode::FORBIDDEN),
+        _ = cancelled(&mut aborted) => return reject(StatusCode::SERVICE_UNAVAILABLE),
+        result = tokio::time::timeout(IO_TIMEOUT, wait_head) => match result {
+            Ok(Some(head)) => head,
+            _ => return reject(StatusCode::GATEWAY_TIMEOUT),
+        },
+    };
     if !grant.valid() {
         return reject(StatusCode::FORBIDDEN);
     }
@@ -414,11 +690,11 @@ async fn service(
         || head.status == StatusCode::NO_CONTENT
         || head.status == StatusCode::NOT_MODIFIED;
     let mut response = if suppressed {
-        guard.finished = true;
-        drop(guard);
+        guard.finish();
         Response::new(ReplyBody::empty())
     } else {
         Response::new(ReplyBody {
+            trailers: Some(trailers),
             immediate: head.rejection,
             rx: Some(rx),
             guard: Some(guard),
@@ -428,51 +704,254 @@ async fn service(
             id: rid,
         })
     };
+    if let Some(names) = field_names {
+        let mut spelling = head.names;
+        if !suppressed && head.headers.contains_key(hyper::header::TRANSFER_ENCODING) {
+            spelling.trailers = raw_trailers;
+        }
+        names.set(spelling);
+    }
     *response.status_mut() = head.status;
     *response.headers_mut() = head.headers;
     response
 }
+// Hyper owns parsing. Retain access to the transport on a header deadline
+// so the server can send a 408 after Hyper relinquishes the connection.
+// The lock is never held across await or shared between concurrent writers.
+type Prefix = Arc<Mutex<chunked::Capture>>;
+struct HttpTransport<I> {
+    io: Arc<Mutex<I>>,
+    prefix: Prefix,
+    relaxed: bool,
+    active: Weak<()>,
+    eof_deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    casing: Option<field_case::Writer>,
+    output: chunked::Output,
+}
+
+impl<I> HttpTransport<I> {
+    fn new(io: Arc<Mutex<I>>, prefix: Prefix) -> Self {
+        Self { io, prefix, relaxed: false, active: Weak::new(), eof_deadline: None, casing: None, output: chunked::Output::default() }
+    }
+}
+
+fn flat_fields(headers: &hyper::HeaderMap) -> Vec<String> {
+    headers.iter().flat_map(|(name, value)| {
+        [name.as_str().to_owned(), latin1(value.as_bytes())]
+    }).collect()
+}
+
+struct ConnectionControl {
+    drain: watch::Sender<bool>,
+    server: u64,
+    active: Weak<()>,
+    stop: watch::Sender<bool>,
+}
+
+impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, dst: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let before = dst.filled().len();
+        let result = Pin::new(&mut *self.io.lock().unwrap_or_else(|e| e.into_inner())).poll_read(cx, dst);
+        if matches!(result, Poll::Ready(Ok(()))) {
+            // Hyper normally treats EOF during a response as immediate
+            // cancellation. If the peer half-closes after pipelining, the
+            // last handler can still be queued in the JS event loop. Give
+            // it a bounded drain window, without suppressing disconnect
+            // notification indefinitely for a streaming response.
+            if dst.remaining() != 0 && dst.filled().len() == before && self.active.strong_count() > 1 {
+                use std::future::Future;
+                let deadline = self.eof_deadline.get_or_insert_with(|| {
+                    Box::pin(tokio::time::sleep(Duration::from_millis(100)))
+                });
+                if deadline.as_mut().poll(cx).is_pending() {
+                    return Poll::Pending;
+                }
+            }
+            let mut capture=self.prefix.lock().unwrap_or_else(|e| e.into_inner());
+            capture.read(&mut dst.filled_mut()[before..],self.relaxed);
+        }
+        result
+    }
+}
+impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, src: &[u8]) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(casing) = this.casing.as_mut() else {
+            return Pin::new(&mut *io).poll_write(cx, src);
+        };
+        let prepared = casing.prepare(src, &mut this.output);
+        let result = this.output.write(&mut *io, cx, prepared);
+        if let Poll::Ready(Ok(written)) = result {
+            casing.advance(written);
+        }
+        result
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
+        std::task::ready!(this.output.drain(&mut *io, cx))?;
+        Pin::new(&mut *io).poll_flush(cx)
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
+        std::task::ready!(this.output.drain(&mut *io, cx))?;
+        Pin::new(&mut *io).poll_shutdown(cx)
+    }
+}
+
+struct ConnectionGuard(Events, u64, u64);
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(Event::ConnectionClosed(self.1, self.2));
+    }
+}
+
 async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     stream: I,
+    h2: bool,
     server: u64,
-    local: SocketAddr,
-    peer: SocketAddr,
+    local: Option<SocketAddr>,
+    peer: Option<SocketAddr>,
     encrypted: bool,
+    server_name: Option<String>,
     grant: Arc<ListenerGrant>,
     events: Events,
     metrics: Arc<Metrics>,
     lease: Arc<SocketLease>,
+    header_deadline: Duration,
 ) {
+    let connection = id();
+    if h2 {
+        let _guard = ConnectionGuard(events.clone(), server, connection);
+        http2::serve(stream, connection, server, local, peer, encrypted, grant.into(), events, metrics, Arc::downgrade(&lease)).await;
+        return;
+    }
+    let active = Arc::new(());
+    let relaxed = grant.validation & validation::RELAXED != 0;
+    let prefix = Prefix::default();
+    let (serving, mut in_handler) = watch::channel(false);
+    let first = prefix.clone();
+    let (stop_socket, mut socket_cancel) = watch::channel(false);
+    let (drain, mut ending) = watch::channel(false);
+    let _connection = {
+        let meta = json!({"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),
+            "localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"servername":server_name});
+        let control = ConnectionControl {
+            drain,
+            server,
+            active: Arc::downgrade(&active),
+            stop: stop_socket.clone(),
+        };
+        if events.send(Event::Connection(server, connection, meta, control)).is_err() { return; }
+        ConnectionGuard(events.clone(), server, connection)
+    };
     let mut cancel = grant.cancel.subscribe();
+    let mut stop = grant.stop_accepting.subscribe();
+    // An ordinary close drains in-flight replies. Revocation always wins.
+    macro_rules! drive_connection {
+        ($conn:ident) => {{
+            tokio::pin!($conn);
+            tokio::select! {
+                biased;
+                _ = cancelled(&mut cancel) => false,
+                _ = cancelled(&mut socket_cancel) => false,
+                _ = async {
+                    tokio::select! {
+                        _ = cancelled(&mut stop) => {},
+                        _ = cancelled(&mut ending) => {},
+                    }
+                    // Node leaves the selected response headers intact when
+                    // server.close() is called from inside its handler.
+                    let _ = tokio::time::timeout(IO_TIMEOUT, in_handler.wait_for(|busy| !*busy)).await;
+                } => {
+                    $conn.as_mut().graceful_shutdown();
+                    tokio::select! {
+                        biased;
+                        _ = cancelled(&mut cancel) => {},
+                        _ = cancelled(&mut socket_cancel) => {},
+                        _ = tokio::time::timeout(IO_TIMEOUT, &mut $conn) => {},
+                    }
+                    false
+                },
+                result = &mut $conn => result.is_err_and(|e| e.is_timeout()),
+            }
+        }};
+    }
     let weak = Arc::downgrade(&lease);
-    let svc = service_fn(|req| {
+    let io = Arc::new(Mutex::new(stream));
+    let response_io = io.clone();
+    let activity = Arc::downgrade(&active);
+    let casing = Some(field_case::Writer::default());
+    let names = casing.as_ref().map(|writer| writer.names.clone());
+    let svc = service_fn(move |req: Request<Incoming>| {
+        let writer = if req.version() == hyper::Version::HTTP_11 {
+            let stream = HttpTransport::new(response_io.clone(), Prefix::default());
+            Some(Box::new(stream) as Box<dyn AsyncWrite + Send + Unpin>)
+        } else {
+            None
+        };
+        let prefix = first.lock().unwrap_or_else(|e| e.into_inner()).request(req.headers(),relaxed);
+        let serving = serving.clone();
+        serving.send_replace(true);
+        let field_names = names.clone();
+        let close_on_abort = Some(stop_socket.clone());
+        let busy = active.clone();
         let grant = grant.clone();
         let events = events.clone();
         let metrics = metrics.clone();
         let lease = weak.clone();
         async move {
-            Ok::<_, Infallible>(
-                service(
-                    req, server, local, peer, encrypted, grant, events, metrics, lease,
-                )
-                .await,
-            )
+            let response = service(
+                req, None, None, close_on_abort, busy, writer, prefix, field_names,
+                connection, server, local, peer, encrypted, grant.into(), events, metrics, lease,
+            ).await;
+            serving.send_replace(false);
+            Ok::<_, Infallible>(response)
         }
     });
     let mut builder = http1::Builder::new();
     builder
         .timer(TokioTimer::new())
-        .header_read_timeout(IO_TIMEOUT)
+        .header_read_timeout(header_deadline)
         .keep_alive(true)
         .max_buf_size(16384)
+        .title_case_headers(true)
         .half_close(false);
-    let conn = builder
-        .serve_connection(TokioIo::new(stream), svc)
-        .with_upgrades();
-    tokio::select! {biased;_=cancelled(&mut cancel)=>{},_=conn=>{}}
+    let timed_out = {
+        let mut transport = HttpTransport::new(io.clone(), prefix);
+        transport.active = activity;
+        transport.relaxed = relaxed;
+        transport.casing = casing;
+        let conn = builder
+            .serve_connection(TokioIo::new(transport), svc)
+            .with_upgrades();
+        drive_connection!(conn)
+    };
+    if timed_out {
+        let mut stream = HttpTransport::new(io, Prefix::default());
+        let reply = async {
+            stream.write_all(b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n").await?;
+            stream.shutdown().await
+        };
+        tokio::select! {
+            biased;
+            _ = cancelled(&mut cancel) => {},
+            _ = tokio::time::timeout(IO_TIMEOUT, reply) => {},
+        }
+    }
 }
 struct Listener {
+    reference: Weak<NetworkRef>,
+    #[cfg(target_os = "linux")]
+    unix: Option<Weak<unix::Pin>>,
+    tcp: Option<(SocketAddr, Weak<tokio::net::TcpListener>)>,
     grant: Arc<ListenerGrant>,
+    /// Dynamic SNI resolver for a raw TCP TLS listener. `None` for HTTP,
+    /// plaintext and Unix listeners, which keep the single-identity config.
+    resolver: Option<Arc<contexts::Resolver>>,
+    tickets: Option<Arc<tickets::Switch>>,
 }
 pub struct NodeServer {
     runtime: Handle,
@@ -483,8 +962,19 @@ pub struct NodeServer {
     events: Events,
     rx: mpsc::Receiver<Event>,
     metrics: Arc<Metrics>,
+    dual_stack: bool,
+    listener_limit: usize,
+    reserved: HashMap<u64, bound::Held<bound::TcpBinding>>,
+    released: std::collections::VecDeque<SocketAddr>,
+    #[cfg(target_os = "linux")]
+    unix_reserved: HashMap<u64, bound::Held<unix::Reservation>>,
     listeners: HashMap<u64, Listener>,
+    ticket_domains: tickets::Domains,
+    hellos: HashMap<u64, hello::Reply>,
+    raw_tls: HashMap<u64, accepted::Gate>,
     requests: HashMap<u64, RequestSlot>,
+    connections: HashMap<u64, ConnectionControl>,
+    draining: HashSet<u64>,
 }
 impl NodeServer {
     pub fn new(
@@ -492,6 +982,8 @@ impl NodeServer {
         permissions: Arc<DynamicPermissionEngine>,
         ctx: ExecutionContext,
         endpoint: Option<SocketAddr>,
+        self_dial: bool,
+        dual_stack: bool,
         identity: Option<(String, String)>,
         wake: Arc<Wake>,
         metrics: Arc<Metrics>,
@@ -512,26 +1004,231 @@ impl NodeServer {
             },
             rx,
             metrics,
+            dual_stack,
+            reserved: HashMap::new(),
+            released: Default::default(),
+            #[cfg(target_os = "linux")]
+            unix_reserved: HashMap::new(),
+            listener_limit: if self_dial { 16 } else { 1 },
             listeners: HashMap::new(),
+            ticket_domains: tickets::Domains::default(),
+            hellos: HashMap::new(),
+            raw_tls: HashMap::new(),
             requests: HashMap::new(),
+            connections: HashMap::new(),
+            draining: HashSet::new(),
         }
     }
-    pub fn listen(&mut self, host: &str, port: u16, tls: bool) -> Result<Value, String> {
+    pub(super) fn paired_ipv6(&self, addr: SocketAddr) -> bool {
+        self.dual_stack && addr.is_ipv6() && addr.ip().is_loopback()
+    }
+
+    /// The standalone replacement may reclaim a single live loopback
+    /// listener. Never derive a port grant from guest environment variables.
+    #[cfg(target_os = "linux")]
+    pub(super) fn replacement_listener(&self) -> Option<SocketAddr> {
+        if self.listeners.len() != 1 {
+            return None;
+        }
+        let addr = self.listeners.values().next()?.tcp.as_ref()?.0;
+        if self.endpoint?.ip() != addr.ip() || !addr.ip().is_loopback() {
+            return None;
+        }
+        self.own_listener(addr).map(|_| addr)
+    }
+
+    // Pin the actual bound socket through the connect handshake so another
+    // process cannot replace it between checking ownership and dialing.
+    pub(super) fn own_listener(&self, addr: SocketAddr) -> Option<Arc<tokio::net::TcpListener>> {
+        self.listeners.values().find_map(|entry| {
+            let (local, socket) = entry.tcp.as_ref()?;
+            if *local == addr && !*entry.grant.stop_accepting.borrow() && entry.grant.valid() {
+                socket.upgrade()
+            } else {
+                None
+            }
+        })
+    }
+
+    fn accept_tls(&self, tls: bool, raw: bool, h2: bool) -> Result<Option<TlsAcceptor>, String> {
+        Ok(self.accept_tls_with(tls, raw, h2, Vec::new(), None, None)?.0)
+    }
+
+    pub(super) fn upgrade_acceptor(&self, protocols: Vec<Vec<u8>>) -> Result<TlsAcceptor, String> {
+        let (acceptor, _) = self.accept_tls_with(true, true, false, protocols, None, None)?;
+        acceptor.ok_or_else(|| "EACCES: TLS identity not installed".into())
+    }
+
+    /// Build the TLS acceptor and, for a raw TCP listener, the dynamic SNI
+    /// resolver handle that `tls_context_set` mutates. The resolver keeps the
+    /// original single-identity configuration as its fallback, so a listener
+    /// with no installed contexts behaves exactly as before.
+    fn accept_tls_with(
+        &self,
+        tls: bool,
+        raw: bool,
+        h2: bool,
+        protocols: Vec<Vec<u8>>,
+        tickets: Option<Arc<tickets::Switch>>,
+        version: Option<&str>,
+    ) -> Result<(Option<TlsAcceptor>, Option<Arc<contexts::Resolver>>), String> {
+        if !tls {
+            return Ok((None, None));
+        }
+        let (cert, key) = self
+            .identity
+            .as_ref()
+            .ok_or("EACCES: trusted TLS identity not installed")?;
+        let cert = rustls_pemfile::certs(&mut std::io::BufReader::new(cert.as_bytes()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "EINVAL: certificate")?;
+        let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(key.as_bytes()))
+            .map_err(|_| "EINVAL: key")?
+            .ok_or("EINVAL: private key")?;
+        // Keep the upstream security preference ranking. The TLS trace
+        // experiment showed P-384 causes a HelloRetryRequest for clients
+        // offering only an initial X25519 share; reordering kx_groups
+        // does not override rustls 0.23.49 NamedGroup::rank().
+        let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+            super::node_io::finished::provider(),
+        ))
+        .with_protocol_versions(super::node_io::tls_versions(version))
+        .map_err(|_| "EINVAL: TLS version")?
+        .with_no_client_auth()
+        .with_single_cert(cert, key)
+        .map_err(|_| "EINVAL: TLS identity")?;
+        if h2 {
+            cfg.alpn_protocols = vec![b"h2".to_vec()];
+        } else if !raw {
+            cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        } else {
+            cfg.alpn_protocols = protocols;
+        }
+        if let Some(provider) = tickets {
+            cfg.ticketer = provider;
+            cfg.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+        }
+        let resolver = if raw {
+            let fallback = cfg.cert_resolver.clone();
+            let resolver = Arc::new(contexts::Resolver::new(fallback));
+            cfg.cert_resolver = resolver.clone();
+            Some(resolver)
+        } else {
+            None
+        };
+        Ok((Some(TlsAcceptor::from(Arc::new(cfg))), resolver))
+    }
+
+    /// Install or clear one SNI context on a raw TCP TLS listener. Only the
+    /// host-resolved identity reaches this method; the application supplies a
+    /// digest that `resolve_identity` already matched against host config.
+    pub(super) fn set_tls_context(
+        &self,
+        listener: u64,
+        pattern: Option<&str>,
+        identity: Arc<rustls::sign::CertifiedKey>,
+    ) -> Result<(), String> {
+        let entry = self
+            .listeners
+            .get(&listener)
+            .filter(|entry| entry.grant.valid() && !*entry.grant.stop_accepting.borrow())
+            .ok_or("EACCES: listener unavailable")?;
+        let resolver = entry
+            .resolver
+            .as_ref()
+            .ok_or("EACCES: SNI contexts require a raw TCP TLS listener")?;
+        // Do not accept resumptions across a change of identity or SNI routing.
+        if let Some(switch) = &entry.tickets {
+            switch.disable();
+        }
+        resolver.set(pattern, identity)
+    }
+
+    pub(super) fn raw_tls_decision(&mut self, token: u64, allow: bool) -> bool {
+        let Some(gate) = self.raw_tls.get(&token) else { return false };
+        if allow && gate.borrow().is_some() {return false;}
+        gate.send(Some(allow)).is_ok()
+    }
+
+    pub(super) fn reply_hello(
+        &mut self,
+        token: u64,
+        index: Option<usize>,
+        identity: Option<Arc<rustls::sign::CertifiedKey>>,
+    ) -> bool {
+        let Some(reply) = self.hellos.remove(&token) else { return false };
+        match index {
+            Some(index) => reply.send(hello::Choice { index, identity }).is_ok(),
+            None => true, // dropping the sender rejects this handshake
+        }
+    }
+
+    pub(super) fn rotate_tickets(&mut self, listener: u64, keys: &[u8]) -> Result<(), String> {
+        let switch = self
+            .listeners
+            .get(&listener)
+            .filter(|entry| entry.grant.valid() && !*entry.grant.stop_accepting.borrow())
+            .and_then(|entry| entry.tickets.as_ref())
+            .ok_or("EACCES: no active raw TLS listener")?;
+        switch.rotate(self.ticket_domains.select(keys)?)
+    }
+
+    pub fn listen(
+        &mut self,
+        host: &str,
+        port: u16,
+        tls: bool,
+        raw: Option<Acceptor>,
+        h2: bool,
+        timeouts: [u64; 2],
+        validation: u64,
+        reservation: Option<u64>,
+        protocols: Vec<Vec<u8>>,
+        callback: bool,
+        trace: bool,
+        ticket_keys: Option<Vec<u8>>,
+        version: Option<&str>,
+    ) -> Result<Value, String> {
+        if callback && (!tls || raw.is_none() || h2 || !protocols.is_empty()) {
+            return Err("EINVAL: ALPN callback requires raw TLS without protocol list".into());
+        }
+        let header_deadline = timeouts.into_iter().filter(|v| *v != 0)
+            .map(Duration::from_millis).fold(IO_TIMEOUT, Duration::min);
         if self.metrics.event_overflow.load(Ordering::Acquire) {
             return Err("EIO: event queue failed".into());
         }
         let ip: std::net::IpAddr = host
             .parse()
             .map_err(|_| "EINVAL: numeric loopback listener required")?;
-        let requested = SocketAddr::new(ip, port);
+        let binding = reservation.map(|key| self.take_tcp(key)).transpose()?;
+        let requested = binding.as_ref().map_or(SocketAddr::new(ip, port), |b| b.scope);
+        let ip = requested.ip();
+        let port = requested.port();
+        if port != 0 && self.own_listener(requested).is_some() {
+            return Err("EADDRINUSE: listener in use".into());
+        }
+        // Keep the IPv4 listener alive through bind. An ephemeral grant never
+        // authorizes selecting a free, unrelated fixed port on the other family.
+        let _mirror = if self.paired_ipv6(requested) && port != 0 {
+            let v4 = SocketAddr::from(([127, 0, 0, 1], port));
+            Some(self.own_listener(v4).ok_or("EACCES: no matching IPv4 listener")?)
+        } else {
+            None
+        };
+        let scope = if self.paired_ipv6(requested) {
+            "[::1]:0".to_owned()
+        } else if self.endpoint == Some(requested) {
+            requested.to_string()
+        } else {
+            return Err("EACCES: listener endpoint not granted".into());
+        };
         if !ip.is_loopback()
-            || self.endpoint != Some(requested)
             || !self
                 .permissions
                 .evaluate(
                     &self.ctx,
                     LISTEN_CAPABILITY,
-                    Some(&requested.to_string()),
+                    Some(&scope),
                     None,
                     false,
                 )
@@ -539,71 +1236,42 @@ impl NodeServer {
         {
             return Err("EACCES: listener endpoint not granted".into());
         }
-        if self.listeners.len() >= 1 {
-            return Err("EMFILE: one listener per generation".into());
+        if self.listeners.len() >= self.listener_limit {
+            return Err("EMFILE: listener budget".into());
         }
-        let tls = if tls {
-            let (cert, key) = self
-                .identity
-                .as_ref()
-                .ok_or("EACCES: trusted TLS identity not installed")?;
-            let cert = rustls_pemfile::certs(&mut std::io::BufReader::new(cert.as_bytes()))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| "EINVAL: certificate")?;
-            let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(key.as_bytes()))
-                .map_err(|_| "EINVAL: key")?
-                .ok_or("EINVAL: private key")?;
-            // Keep the upstream security preference ranking. The TLS trace
-            // experiment showed P-384 causes a HelloRetryRequest for clients
-            // offering only an initial X25519 share; reordering kx_groups
-            // does not override rustls 0.23.49 NamedGroup::rank().
-            let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
-                super::node_crypto::tls_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .map_err(|_| "EINVAL: TLS version")?
-            .with_no_client_auth()
-            .with_single_cert(cert, key)
-            .map_err(|_| "EINVAL: TLS identity")?;
-            Some(TlsAcceptor::from(Arc::new(cfg)))
+        let tickets = if let Some(keys) = ticket_keys {
+            if !tls || raw.is_none() || h2 {
+                return Err("EINVAL: ticket keys require raw TLS".into());
+            }
+            Some(Arc::new(tickets::Switch::new(
+                self.ticket_domains.select(&keys)?,
+            )))
         } else {
             None
         };
-        let (cancel, _) = watch::channel(false);
-        let signal = cancel.clone();
-        let handle = self
-            .permissions
-            .register_host_locked_handle(
-                LISTEN_CAPABILITY,
-                &self.ctx.generation_id,
-                &requested.to_string(),
-                "http.listener",
-                Arc::new(move || {
-                    signal.send_replace(true);
-                }),
-            )
-            .map_err(|error| error.to_string())?;
-        let grant = Arc::new(ListenerGrant {
-            permissions: self.permissions.clone(),
-            handle,
-            generation: self.ctx.generation_id.clone(),
-            scope: requested.to_string(),
-            cancel,
-        });
+        let (tls, resolver) =
+            self.accept_tls_with(tls, raw.is_some(), h2, protocols, tickets.clone(), version)?;
+        let kind = if raw.is_some() { "tcp.listener" } else { "http.listener" };
+        let grant = self.tcp_grant(scope, validation, kind)?;
         // std::net::TcpListener uses a platform default backlog (128 on this
         // Linux baseline). Explicit backlog matches the audited admission cap.
         // OS may clamp it; never expands the active connection quota.
-        let socket = socket2::Socket::new(
-            socket2::Domain::for_address(requested),
-            socket2::Type::STREAM,
-            Some(socket2::Protocol::TCP),
-        )
-        .map_err(|_| "EIO: listener socket")?;
-        socket.bind(&requested.into()).map_err(|e| match e.kind() {
-            std::io::ErrorKind::AddrInUse => "EADDRINUSE: listener in use",
-            std::io::ErrorKind::PermissionDenied => "EACCES: listener denied",
-            _ => "EIO: listener bind failed",
-        })?;
+        let socket = if let Some(binding) = binding {
+            binding.socket
+        } else {
+            let socket = socket2::Socket::new(
+                socket2::Domain::for_address(requested),
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            )
+            .map_err(|_| "EIO: listener socket")?;
+            socket.bind(&requested.into()).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AddrInUse => "EADDRINUSE: listener in use",
+                std::io::ErrorKind::PermissionDenied => "EACCES: listener denied",
+                _ => "EIO: listener bind failed",
+            })?;
+            socket
+        };
         socket
             .listen(MAX_SOCKETS as i32)
             .map_err(|_| "EIO: listener backlog")?;
@@ -619,38 +1287,125 @@ impl NodeServer {
             let _entered = self.runtime.enter();
             tokio::net::TcpListener::from_std(socket).map_err(|_| "EIO: listener registration")?
         };
+        let listener = Arc::new(listener);
         let sid = id();
+        let reference=Arc::new(NetworkRef::new(&self.metrics));
         self.listeners.insert(
             sid,
             Listener {
+                reference:Arc::downgrade(&reference),
+                #[cfg(target_os = "linux")]
+                unix: None,
+                tcp: Some((local, Arc::downgrade(&listener))),
                 grant: grant.clone(),
+                resolver,
+                tickets,
             },
         );
         let events = self.events.clone();
         let metrics = self.metrics.clone();
         metrics.active_listeners.fetch_add(1, Ordering::AcqRel);
+        let bound = BoundListener {
+            socket: listener,
+            guard: Arc::new(ListenerGuard {
+                _reference:reference,
+                metrics: metrics.clone(),
+                events: events.clone(),
+                listener: sid,
+                grant: grant.clone(),
+            }),
+        };
         self.runtime.spawn(async move{
-            let _guard=ListenerGuard{metrics:metrics.clone(),events:events.clone(),listener:sid,grant:grant.clone()};
+            let listener = bound;
+            let mut stop = grant.stop_accepting.subscribe();
             let mut cancel=grant.cancel.subscribe();let mut overflow=events.overflow.subscribe();
             loop{
-                let accepted=tokio::select!{biased;_=cancelled(&mut cancel)=>break,_=cancelled(&mut overflow)=>{grant.cancel.send_replace(true);break},r=listener.accept()=>r};
+                let accepted=tokio::select!{biased;_=cancelled(&mut stop)=>break,_=cancelled(&mut cancel)=>break,_=cancelled(&mut overflow)=>{grant.cancel.send_replace(true);break},r=listener.socket.accept()=>r};
                 let Ok((stream,peer))=accepted else{break};
                 if !grant.valid(){break}
                 metrics.accepted_sockets.fetch_add(1,Ordering::Relaxed);
                 let Ok(lease)=SocketLease::admit(&metrics) else{drop(stream);continue};
-                let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();
+                let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();let raw=raw.clone().map(|r| (r, listener.guard.clone()));
                 tokio::spawn(async move{
                     if stream.set_nodelay(true).is_err(){return}
+                    if raw.is_some(){lease.attach(&stream);}
+                    let metadata = || json!({
+                        "server": sid, "remoteAddress":peer.ip().to_string(), "remotePort":peer.port(),
+                        "remoteFamily": if peer.is_ipv4(){"IPv4"}else{"IPv6"},
+                        "localAddress":local.ip().to_string(), "localPort": local.port(),
+                        "localFamily":if local.is_ipv4(){"IPv4"}else{"IPv6"},
+                    });
                     if let Some(tls)=tls{
                         let mut c=grant.cancel.subscribe();
+                        let stream = super::node_io::trace::Transport::incoming(
+                            stream, raw.as_ref().map(|(acceptor,_)|acceptor), &lease, trace,
+                        );
                         let handshake_started=std::time::Instant::now();
-                        let stream=tokio::select!{biased;_=cancelled(&mut c)=>return,r=tokio::time::timeout(Duration::from_secs(5),tls.accept(stream))=>match r{Ok(Ok(s))=>s,_=>return}};
+                        let mut connection = if raw.is_some() {
+                            let Ok(mut tcp) = accepted::Guard::new(sid, metadata(), &events) else {return};
+                            tokio::select! {
+                                biased;
+                                _ = cancelled(&mut c) => return,
+                                allow = tokio::time::timeout(Duration::from_secs(5), tcp.accepted()) => {
+                                    if !matches!(allow, Ok(true)) { return; }
+                                }
+                            }
+                            Some(tcp)
+                        } else { None };
+                        let mut token = None;
+                        let accepted = {
+                            let handshake = async {
+                                if callback {
+                                    hello::accept(tls, stream, &events, sid, &mut token).await
+                                } else {
+                                    tls.accept(stream).await
+                                }
+                            };
+                            tokio::select! {
+                                biased;
+                                _ = cancelled(&mut c) => None,
+                                _ = accepted::cancelled(&mut connection) => None,
+                                result = tokio::time::timeout(Duration::from_secs(5), super::node_io::finished::measure(contexts::with_leaf(handshake))) => result.ok(),
+                            }
+                        };
+                        let Some(((Ok(stream), leaf, sigalgs), finished)) = accepted else {
+                            if let Some(token) = token {
+                                let _ = events.send(Event::HelloFailed(sid, token));
+                            }
+                            return;
+                        };
+                        if h2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") { return; }
                         let handshake_ns=handshake_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
                         metrics.tls_handshakes.fetch_add(1,Ordering::Relaxed);
                         metrics.tls_handshake_ns.fetch_add(handshake_ns,Ordering::Relaxed);
                         metrics.tls_handshake_max_ns.fetch_max(handshake_ns,Ordering::Relaxed);
-                        serve(stream,sid,local,peer,true,grant,events,metrics,lease).await;
-                    }else{serve(stream,sid,local,peer,false,grant,events,metrics,lease).await}
+                        if let Some((acceptor, guard)) = raw {
+                            if grant.valid() {
+                                let mut info = metadata();
+                                let tls = stream.get_ref().1;
+                                info["servername"] = json!(tls.server_name());
+                                if let Some(tcp) = &connection {info["rawToken"] = json!(tcp.token);}
+                                if let Some(token) = token { info["helloToken"] = json!(token); }
+                                if let Some(leaf) = leaf {
+                                    use base64::{engine::general_purpose::STANDARD, Engine};
+                                    info["localLeaf"] = json!(STANDARD.encode(leaf.as_ref()));
+                                }
+                                info["sharedSigalgs"] = json!(sigalgs);
+                                super::node_io::describe_tls(&mut info, tls);
+                                finished.publish(&mut info);
+                                acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, info).await;
+                            }
+                        } else {
+                            let name = stream.get_ref().1.server_name().map(str::to_owned);
+                            serve(stream,h2,sid,Some(local),Some(peer),true,name,grant,events,metrics,lease,header_deadline).await;
+                        }
+                    } else if let Some((acceptor, guard)) = raw {
+                        if grant.valid() {
+                            acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, metadata()).await;
+                        }
+                    } else {
+                        serve(stream,h2,sid,Some(local),Some(peer),false,None,grant,events,metrics,lease,header_deadline).await
+                    }
                 });
             }
         });
@@ -658,9 +1413,14 @@ impl NodeServer {
             json!({"id":sid,"address":local.ip().to_string(),"port":local.port(),"family":if local.is_ipv4(){"IPv4"}else{"IPv6"}}),
         )
     }
+    pub fn reference(&self, id:u64, active:bool) {
+        if let Some(guard)=self.listeners.get(&id).and_then(|s|s.reference.upgrade()) {
+            guard.set(active);
+        }
+    }
     pub fn close(&mut self, id: u64) -> bool {
         if let Some(listener) = self.listeners.get(&id) {
-            listener.grant.cancel.send_replace(true);
+            listener.grant.stop_accepting.send_replace(true);
             true
         } else {
             false
@@ -672,12 +1432,16 @@ impl NodeServer {
         status: u16,
         headers: &Value,
         rejection: Option<&str>,
+        defer: bool,
     ) -> Result<Option<UpgradeTicket>, String> {
         let slot = self
             .requests
             .get_mut(&id)
             .filter(|r| r.valid())
             .ok_or("EACCES: response unavailable")?;
+        if slot.head.is_none() || slot.pending_head.is_some() {
+            return Err("EINVAL: headers already sent".into());
+        }
         let status = StatusCode::from_u16(status).map_err(|_| "EINVAL: HTTP status")?;
         if status.is_informational()
             && !(status == StatusCode::SWITCHING_PROTOCOLS && slot.upgrade.is_some())
@@ -689,6 +1453,7 @@ impl NodeServer {
             return Err("EFBIG: response header count".into());
         }
         let mut out = hyper::HeaderMap::new();
+        let mut names = field_case::Names::default();
         let mut size = 0usize;
         for pair in pairs {
             let key = pair[0].as_str().ok_or("EINVAL: header name")?;
@@ -697,12 +1462,24 @@ impl NodeServer {
             if size > 16384 {
                 return Err("EFBIG: response headers".into());
             }
+            let spelling = key;
             let key = hyper::header::HeaderName::from_bytes(key.as_bytes())
                 .map_err(|_| "EINVAL: header name")?;
             let bytes = value
                 .chars()
                 .map(|c| u8::try_from(c as u32).map_err(|_| "EINVAL: header value"))
                 .collect::<Result<Vec<_>, _>>()?;
+            let mut bytes = bytes;
+            let original = if slot.raw_trailers.is_some() && slot.grant.listener.as_ref()
+                .is_some_and(|g|g.validation & validation::RELAXED != 0)
+                && validation::ordinary(&key) && bytes.iter().copied().any(validation::extra) {
+                let original = bytes.clone();
+                for b in &mut bytes {
+                    if validation::extra(*b) { *b=b'?'; }
+                }
+                Some(original)
+            } else { None };
+            names.push(spelling, original);
             let value = hyper::header::HeaderValue::from_bytes(&bytes)
                 .map_err(|_| "EINVAL: header value")?;
             if key == hyper::header::CONTENT_LENGTH
@@ -720,6 +1497,8 @@ impl NodeServer {
             {
                 return Err("EINVAL: transfer encoding".into());
             }
+            let mut value = value;
+            if slot.reset.is_some() { crate::node_hpack::mark(&key, &mut value, pair[2]==true); }
             out.append(key, value);
         }
         if out.contains_key(hyper::header::CONTENT_LENGTH)
@@ -756,6 +1535,7 @@ impl NodeServer {
             }
             slot.output.take();
             Some(Chunk {
+                flush: None,
                 bytes,
                 metrics: self.metrics.clone(),
                 cb: 0,
@@ -777,23 +1557,34 @@ impl NodeServer {
             }
             Some(UpgradeTicket {
                 upgrade: slot.upgrade.take().ok_or("EINVAL: not an upgrade")?,
-                scope: slot.grant.scope.clone(),
+                scope: slot.grant.listener.as_ref().ok_or("EINVAL: missing listener")?.scope.clone(),
                 parent: slot.grant.cancel.subscribe(),
                 lease: slot.lease.upgrade().ok_or("ECONNRESET: socket ended")?,
             })
         } else {
             None
         };
-        slot.head
-            .take()
-            .ok_or("EINVAL: headers already sent")?
-            .send(ReplyHead {
-                status,
-                headers: out,
-                rejection,
-            })
-            .map_err(|_| "ECONNRESET: response ended")?;
+        // Queue a validated header until flushHeaders, the first write, or end.
+        // Hyper can then transmit headers and the first payload in the same poll.
+        let flush = !defer || ticket.is_some() || rejection.is_some();
+        if let Some(parent) = &slot.h2 {
+            let order=pairs.iter().filter_map(|pair|pair[0].as_str().map(str::to_ascii_lowercase)).collect::<Vec<_>>();
+            parent.marks.send(parent.id,&order,&out,false);
+        }
+        slot.pending_head = Some(ReplyHead { names, status, headers: out, rejection });
+        if flush {
+            self.flush_head(id)?;
+        }
         Ok(ticket)
+    }
+    pub fn flush_head(&mut self, id: u64) -> Result<(), String> {
+        let slot = self.requests.get_mut(&id).filter(|r| r.valid())
+            .ok_or("EACCES: response unavailable")?;
+        if let Some(head) = slot.pending_head.take() {
+            slot.head.take().ok_or("EINVAL: missing header sender")?
+                .send(head).map_err(|_| "ECONNRESET: response ended")?;
+        }
+        Ok(())
     }
     pub fn active(&self, id: u64) -> bool {
         self.requests.get(&id).is_some_and(RequestSlot::valid)
@@ -802,7 +1593,7 @@ impl NodeServer {
         let Some(slot) = self
             .requests
             .get(&id)
-            .filter(|r| r.valid() && r.head.is_none())
+            .filter(|r| r.valid() && (r.head.is_none() || r.pending_head.is_some()))
         else {
             return false;
         };
@@ -814,27 +1605,158 @@ impl NodeServer {
             .write_copy
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
         tx.try_send(Chunk {
+            flush: None,
             bytes: bytes.to_vec(),
             metrics: self.metrics.clone(),
             cb,
         })
         .is_ok()
     }
-    pub fn end(&mut self, id: u64) -> bool {
-        if let Some(r) = self.requests.get_mut(&id).filter(|r| r.valid()) {
-            r.output.take();
-            true
-        } else {
-            false
+    pub fn information(&self, id: u64, status: u64, pairs: &Value) -> Result<(), String> {
+        let slot = self.requests.get(&id).filter(|slot| slot.valid())
+            .ok_or("EACCES: request unavailable")?;
+        if slot.head.is_none() || slot.pending_head.is_some() {
+            return Err("ERR_HTTP_HEADERS_SENT: final response already committed".into());
+        }
+        if !(100..200).contains(&status) || status == 101 {
+            return Err("EINVAL: invalid informational status".into());
+        }
+        let reason = match status {
+            100 => "Continue",
+            102 => "Processing",
+            103 => "Early Hints",
+            _ => "unknown",
+        };
+        let mut headers = hyper::HeaderMap::new();
+        let mut bytes = format!("HTTP/1.1 {status} {reason}\r\n").into_bytes();
+        let pairs = pairs.as_array().ok_or("EINVAL: informational headers")?;
+        if pairs.len() > 100 {
+            return Err("EFBIG: informational header count".into());
+        }
+        for pair in pairs {
+            let name = pair[0].as_str().ok_or("EINVAL: field name")?;
+            let text = pair[1].as_str().ok_or("EINVAL: field value")?;
+            if bytes.len() + name.len() + text.len() + 6 > 16384 {
+                return Err("EFBIG: informational response".into());
+            }
+            let field = hyper::header::HeaderName::from_bytes(name.as_bytes())
+                .map_err(|_| "EINVAL: invalid informational name")?;
+            if field == hyper::header::CONTENT_LENGTH || field == hyper::header::TRANSFER_ENCODING {
+                return Err("EINVAL: informational response framing".into());
+            }
+            let value = text.chars().map(|c| u8::try_from(c as u32))
+                .collect::<Result<Vec<_>, _>>().map_err(|_| "EINVAL: invalid field")?;
+            let checked = hyper::header::HeaderValue::from_bytes(&value).map_err(|_| "EINVAL: invalid field")?;
+            if slot.reset.is_some() {
+                let mut checked = checked;
+                crate::node_hpack::mark(&field, &mut checked, pair[2]==true);
+                headers.append(field, checked);
+            }
+            bytes.extend_from_slice(name.as_bytes());
+            bytes.extend_from_slice(b": ");
+            bytes.extend_from_slice(&value);
+            bytes.extend_from_slice(b"\r\n");
+        }
+        bytes.extend_from_slice(b"\r\n");
+        let permit = slot.interim.as_ref().ok_or("ENOTSUP: HTTP/1.1 required")?
+            .try_reserve().map_err(|_| "ENOBUFS: interim response queue")?;
+        if let Some(parent) = &slot.h2 {
+            parent.marks.interim(parent.id);
+        }
+        permit.send(Interim { bytes, status: status as u16, headers });
+        Ok(())
+    }
+    pub fn destroy_connection(&self, id: u64) {
+        if let Some(connection) = self.connections.get(&id) {
+            // Flush stream cancellations before GOAWAY closes the transport.
+            for parent in self.requests.values().filter_map(|r| r.h2.as_ref()) {
+                if parent.connection == id {
+                    parent.sender.lock().unwrap_or_else(|e| e.into_inner())
+                        .send_reset(h2::Reason::CANCEL);
+                }
+            }
+            connection.stop.send_replace(true);
         }
     }
-    pub fn abort(&mut self, id: u64) -> bool {
+    pub fn end_connection(&self, id: u64) {
+        if let Some(connection) = self.connections.get(&id) {
+            connection.drain.send_replace(true);
+        }
+    }
+    pub fn close_connections(&self, server: u64, idle_only: bool) {
+        for control in self.connections.values() {
+            if control.server == server && (!idle_only || control.active.strong_count() <= 1) {
+                control.stop.send_replace(true);
+            }
+        }
+    }
+    pub fn end(&mut self, id: u64, fields: &Value) -> Result<bool, String> {
+        if let Some(r) = self.requests.get_mut(&id).filter(|r| r.valid()) {
+            if let Some(pairs) = fields.as_array().filter(|pairs| !pairs.is_empty()) {
+                if pairs.len() > 100 {
+                    return Err("EFBIG: trailer count".into());
+                }
+                let mut output = hyper::HeaderMap::new();
+                let mut raw = Vec::new();
+                let mut size = 0;
+                for pair in pairs {
+                    let name = pair[0].as_str().ok_or("EINVAL: trailer name")?;
+                    let value = pair[1].as_str().ok_or("EINVAL: trailer value")?;
+                    size += name.len() + value.len() + 4;
+                    if size > 16384 {
+                        return Err("EFBIG: trailer size".into());
+                    }
+                    let key = hyper::header::HeaderName::from_bytes(name.as_bytes())
+                        .map_err(|_| "EINVAL: trailer name")?;
+                    let bytes = value.chars().map(|c| u8::try_from(c as u32))
+                        .collect::<Result<Vec<_>, _>>().map_err(|_| "EINVAL: trailer value")?;
+                    let val = hyper::header::HeaderValue::from_bytes(&bytes)
+                        .map_err(|_| "EINVAL: trailer value")?;
+                    if r.raw_trailers.is_some() {
+                        // Keep the same field exclusions as Hyper's H1 encoder.
+                        use hyper::header::*;
+                        if !matches!(key, AUTHORIZATION | CACHE_CONTROL | CONTENT_ENCODING
+                            | CONTENT_LENGTH | CONTENT_RANGE | CONTENT_TYPE | HOST | MAX_FORWARDS
+                            | SET_COOKIE | TRAILER | TRANSFER_ENCODING | TE | CONNECTION | UPGRADE) {
+                            raw.extend_from_slice(name.as_bytes());
+                            raw.extend_from_slice(b": ");
+                            raw.extend_from_slice(val.as_bytes());
+                            raw.extend_from_slice(b"\r\n");
+                        }
+                    } else {
+                        let mut val=val;
+                        if r.reset.is_some() { crate::node_hpack::mark(&key, &mut val, pair[2]==true); }
+                        output.append(key, val);
+                    }
+                }
+                if let Some(fields) = &r.raw_trailers {
+                    *fields.lock().unwrap_or_else(|e| e.into_inner()) = raw;
+                } else {
+                    *r.trailers.lock().unwrap_or_else(|e| e.into_inner()) = Some(output);
+                }
+            }
+            r.output.take();
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+    pub fn abort(&mut self, id: u64, reason: u32) -> bool {
         if let Some(r) = self.requests.remove(&id) {
+            if let Some(reset) = r.reset { reset.store(u64::from(reason) + 1, Ordering::Release); }
+            if let Some(stop) = r.close_on_abort {
+                stop.send_replace(true);
+            }
             r.abort.send_replace(true);
             true
         } else {
             false
         }
+    }
+    pub fn read_upload(&self, id: u64) -> bool {
+        self.requests.get(&id).filter(|slot| slot.valid())
+            .and_then(|slot| slot.read_credit.as_ref())
+            .is_some_and(|tx| tx.try_send(()).is_ok())
     }
     pub fn take_read(&mut self, id: u64, n: usize) -> Option<Vec<u8>> {
         self.requests
@@ -848,10 +1770,52 @@ impl NodeServer {
             .map(BodyInput::take)
     }
     pub fn drain(&mut self, out: &mut Vec<Value>) {
+        self.prune_reservations();
         let first = out.len();
         for _ in 0..EVENT_LIMIT {
             let Ok(event) = self.rx.try_recv() else { break };
             match event {
+                Event::RawConnection(server, token, info, gate) => {
+                    if !gate.is_closed() && self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
+                        self.raw_tls.insert(token, gate);
+                        out.push(json!(["tls_raw", server, info]));
+                    }
+                }
+                Event::RawClosed(server, token) => {
+                    self.raw_tls.remove(&token);
+                    out.push(json!(["tls_raw_closed", server, token]));
+                }
+                Event::ClientHello(server, token, info, reply) => {
+                    if !reply.is_closed() && self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
+                        self.hellos.insert(token, reply);
+                        out.push(json!(["tls_hello", server, info]));
+                    }
+                }
+                Event::HelloFailed(server, token) => {
+                    self.hellos.remove(&token);
+                    out.push(json!(["tls_hello_failed", server, token]));
+                }
+                Event::Connection(server, id, info, control) => {
+                    self.connections.insert(id, control);
+                    if !info.is_null() && self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
+                        out.push(json!(["http_connection", server, [id, info]]));
+                    }
+                }
+                Event::ConnectionClosed(server, id) => {
+                    self.connections.remove(&id);
+                    out.push(json!(["http_disconnected", server, id]));
+                    if self.draining.contains(&server)
+                        && !self.connections.values().any(|c| c.server == server)
+                    {
+                        self.draining.remove(&server);
+                        out.push(json!(["listener_closed", server, null]));
+                    }
+                }
+                Event::Trailers(id, values, sensitive) => {
+                    if self.requests.get(&id).is_some_and(RequestSlot::valid) {
+                        out.push(json!(["http_trailers", id, {"raw":values,"sensitive":sensitive}]));
+                    }
+                }
                 Event::Request(id, meta, slot) => {
                     if slot.valid() {
                         self.requests.insert(id, slot);
@@ -860,6 +1824,11 @@ impl NodeServer {
                             Value::from(id),
                             meta,
                         ]));
+                    }
+                }
+                Event::Data(id, n) => {
+                    if self.requests.get(&id).is_some_and(RequestSlot::valid) {
+                        out.push(json!(["http_data", id, n]));
                     }
                 }
                 Event::Write(id, cb) => {
@@ -873,7 +1842,13 @@ impl NodeServer {
                 }
                 Event::ListenerClosed(id) => {
                     self.listeners.remove(&id);
-                    out.push(json!(["listener_closed", id, null]));
+                    // server.close() stops accepting immediately but the
+                    // JS server still owns its connections until they close.
+                    if self.connections.values().any(|c| c.server == id) {
+                        self.draining.insert(id);
+                    } else {
+                        out.push(json!(["listener_closed", id, null]));
+                    }
                 }
             }
         }
@@ -901,6 +1876,82 @@ impl Drop for NodeServer {
         }
         for (_, request) in self.requests.drain() {
             request.abort.send_replace(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn http2_response_waits_for_credited_eof_only() {
+        for (read, cancelled) in [(true, false), (false, false), (true, true)] {
+            let (tx, mut rx) = mpsc::channel(2);
+            let events = Events {
+                tx,
+                wake: Arc::new(Wake::default()),
+                metrics: Arc::new(Metrics::default()),
+                overflow: watch::channel(false).0,
+            };
+            let (credit, requests) = mpsc::channel(1);
+            let (done, completion) = oneshot::channel();
+            let input = Arc::new(Mutex::new(None));
+            let guard = RequestGuard {
+                after_reads: Some(done),
+                _busy: Arc::new(()),
+                id: 7,
+                referenced: None,
+                events: events.clone(),
+                finished: false,
+                input: input.clone(),
+            };
+            if read {
+                assert!(credit.try_send(()).is_ok());
+                assert!(credit.try_send(()).is_err());
+            }
+            // Deliberately finish before the upload task has been scheduled.
+            if cancelled {
+                drop(completion);
+                guard.finish();
+                assert!(matches!(rx.try_recv(), Ok(Event::Done(7, true))));
+                continue;
+            }
+            guard.finish();
+            assert!(rx.try_recv().is_err());
+            let body = http_body_util::Empty::<Bytes>::new();
+            let result = read_upload(body, requests, Some(completion), 7, events, input, None).await;
+            assert!(result.is_ok());
+            if read {
+                assert!(matches!(rx.try_recv(), Ok(Event::Data(7, 0))));
+            }
+            assert!(matches!(rx.try_recv(), Ok(Event::Done(7, true))));
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn teardown_and_overflow_are_distinct() {
+        for closed in [false, true] {
+            let (tx, mut rx) = mpsc::channel(1);
+            let events = Events {
+                tx,
+                wake: Arc::new(Wake::default()),
+                metrics: Arc::new(Metrics::default()),
+                overflow: watch::channel(false).0,
+            };
+            if closed {
+                rx.close();
+            } else {
+                assert!(events.send(Event::ListenerClosed(1)).is_ok());
+            }
+            assert!(matches!(
+                events.send(Event::ListenerClosed(2)),
+                Err(Event::ListenerClosed(2))
+            ));
+            assert_eq!(events.metrics.event_overflow.load(Ordering::Acquire), !closed);
+            assert_eq!(*events.overflow.borrow(), !closed);
+            assert_eq!(events.metrics.events.load(Ordering::Relaxed), u64::from(!closed));
         }
     }
 }
