@@ -56,8 +56,9 @@ def check(window, root, frames):
         save(page + " drag+copy", window.screenshot(screen.path))
         print(page, "static", "unchanged" if page in missing else "copied")
 
-    def field(page, x, y):
-        window.click(x, y)
+    def field(page, *point):
+        if point:
+            window.click(*point)
         offer(sample)
         window.key("ctrl+v")
         see("Maple")
@@ -82,10 +83,12 @@ def check(window, root, frames):
     window.click(240, 160)
     see("Amber river garden")
     static("Reader", 317, 285, 487, b"Amber river garden")
-    window.click(740, 136)
-    see("Search article text")
-    field("Reader", 86, 190)
-    window.click(740, 136)
+    see("Find text")
+    window.click(928, 138)
+    see("Close search")
+    # Opening the inline search hands focus directly to its input.
+    field("Reader")
+    window.click(928, 138)
     see("Find text")
     window.click(1331, 218)
     see("Staging board", "Silver Harbor")
