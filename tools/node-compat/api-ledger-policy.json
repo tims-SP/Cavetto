@@ -2257,7 +2257,8 @@
         "tools/node-compat/url-helpers.ts",
         "tools/node-compat/url-pattern.cjs",
         "tools/node-compat/url-format.ts",
-        "tools/node-compat/legacy-url.ts"
+        "tools/node-compat/legacy-url.ts",
+        "tools/node-compat/url-domain.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2265,7 +2266,9 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/url-convert-interop.mts",
         "tools/node-compat/url-warning-interop.mts",
-        "tools/node-compat/url-invalid-interop.mts"
+        "tools/node-compat/url-invalid-interop.mts",
+        "tools/node-compat/url-domain-interop.mts",
+        "tools/node-compat/url-http-options-interop.mts"
       ],
       "tested_surfaces": [
         "域名转换、文件 URL 往返和编码分隔符拒绝、urlToHttpOptions",
@@ -2273,7 +2276,9 @@
         "旧式 URL 解析和相对解析、两种格式化、文件 URL 字节与路径、HTTP 选项、撤销对象 URL 缺参错误",
         "DEP0169 与 DEP0170 在应用入口首次调用及重复调用的警告内容、顺序和次数",
         "test-url-parse-deprecation.js 的应用警告和独立 node_modules 子进程不报警告。",
-        "以同一组非法类型、认证信息、空字符和 Unicode 域名对照旧式 parse。完整上游文件仍超时。"
+        "以同一组非法类型、认证信息、空字符和 Unicode 域名对照旧式 parse。完整上游文件仍超时。",
+        "domainToASCII 和 domainToUnicode 共享参数与主机名转换，对照端口、转义、无效 ASCII 标签、Unicode 和 IPv4 及 IPv6。",
+        "urlToHttpOptions 对照访问器顺序、空原型目标、符号属性、路径与认证字段。"
       ],
       "note": ""
     },

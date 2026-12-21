@@ -207,6 +207,8 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [ALPN 对照](../../tools/node-compat/tls-alpn-interop.mts) 在原生 TCP 上检查协议列表快照、长度、握手结果与回调顺序。[未连接套接字对照](../../tools/node-compat/tls-constructor-interop.mts) 检查空底层套接字、第二参数、错误与销毁时序。[服务端升级对照](../../tools/node-compat/tls-wrap-interop.mts) 在首次读取前将已接受的原生 TCP 连接交给 rustls。保留原有授权和撤销句柄，使用与宿主默认身份匹配的原始选项或 SecureContext，检查身份拒绝后原连接仍然可用、ALPN、异步 secure 事件和双端关闭。此路径暂不支持 ALPNCallback、客户端证书请求和已开始读取的套接字。
 - [Punycode 对照](../../tools/node-compat/punycode-interop.mts) 以 2.3.1 软件包适配 Node 的 2.1.0 内置接口。编码、解码、邮件域名及错误消息使用同一组输入。两个导入名称共享对象和每个应用上下文的首次警告状态。内部域名转换不触发该警告。只验证入口路径的包识别。
 - [访问器对照](../../tools/node-compat/inspect-getters-interop.mts) 验证 util 与 sys 共享的 inspect 在指定 getters 选项时如何访问实例、隐藏原型属性、遮蔽属性、异常与循环引用。未选择的 getter 不执行。清空实例原型后恢复旧类名的上游格式化断言仍未通过。
+- [域名转换对照](../../tools/node-compat/url-domain-interop.mts) 核对 domainToASCII 和 domainToUnicode 的参数转换、端口、IPv4 与 IPv6、国际化域名和无效编码。TLS 的主机名检查仍走严格解析。
+- [HTTP 选项对照](../../tools/node-compat/url-http-options-interop.mts) 核对 urlToHttpOptions 复制可枚举属性的顺序、访问器异常、凭证解码和空原型结果。
 - [URL 转换对照](../../tools/node-compat/url-convert-interop.mts) 验证文件 URL 的字符串和原始字节路径、UNC、非法转义、空选项和 HTTP 参数。相对路径对照使用与虚拟根相同的工作目录。纯转换不授予文件访问权限。
 - [诊断频道时序对照](../../tools/node-compat/diagnostics-early-interop.mts) 验证无订阅时 tracePromise 原样返回、traceCallback 直接传递回调，以及随后订阅不会收到旧调用的事件。官方 `test-diagnostics-channel-tracing-channel-promise-unhandled.js` 还验证原始拒绝原因。
 - [资源创建对照](../../tools/node-compat/diagnostics-resource-interop.mts) 验证 UDP 的构造顺序、实例身份、非法类型及退订。Linux 官方用例 `diagnostics-channel-udp`、`diagnostics-channel-worker-threads` 和 `worker-event` 验证创建通知。Worker 使用独立的线程编号，父子线程和消息路由共享同一编号。
