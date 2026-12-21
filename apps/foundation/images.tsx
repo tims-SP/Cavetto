@@ -185,6 +185,11 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <row width="full" minWidth={0} justify="between" align="center" flexWrap={true} gap={8}>
               <label id="image-name" fontWeight="semibold" fontSize={19} color={theme().ink}>{item()?.name}</label>
               <Action id="image-export" primary onClick={() => request("images_export", { id: item()?.id })}>Export PNG</Action>
+              <Show when={state().receipt?.status === "conflict" && state().receipt?.copyFor === item()?.id}>
+                <Action id="image-export-copy" compact onClick={() => request("images_export", { id: item()?.id, copy: true })}>
+                  Save a copy
+                </Action>
+              </Show>
             </row>
             <column background="#08080A" radius={12} minWidth={0} width="full" minHeight={248}
               align="center" justify="center" overflow="hidden">

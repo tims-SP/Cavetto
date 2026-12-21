@@ -1292,11 +1292,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   const unavailable = new Set();
   const indexes = {images:"images.json", books:"books.json", video:"videos.json"};
-  // Image names identify the original. Excerpt names identify the rendered Markdown.
+  // Keep the original image slot. Explicit copies use the rendered PNG digest.
   const imageExportPath = id => "Documents/images/image-" + id + ".png";
+  const imageCopyPath = sha256 => imageExportPath(sha256.slice(0, 16));
+  const canCopyImage = profile === "release" && Boolean(resources.open) && !boot.installation;
   const excerptExportPath = sha256 => "Documents/books/excerpt-" + sha256.slice(0, 12) + ".md";
   const unconfirmed = "Export unconfirmed.";
-  async function mediaExportReceipt(key, state, {file, bytes, sha256}) {
+  async function mediaExportReceipt(key, state, {file, bytes, sha256, copyOf}) {
     const image = key === indexes.images;
     // Allow for PNG overhead on a 32-megapixel RGBA canvas. An excerpt
     // contains three bounded strings and a passage number.
@@ -1305,13 +1307,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) {
       return {status:"unknown"};
     }
-    const matches = image ? state.items.some(item => file === imageExportPath(item.id))
+    const matches = image ? state.items.some(item => copyOf === undefined
+      ? file === imageExportPath(item.id)
+      : copyOf === item.id && file === imageCopyPath(sha256))
       : file === excerptExportPath(sha256);
     if (!matches) return {status:"unknown"};
     try {
       const actual = await library.readHome(file, bytes);
       if (actual.byteLength === bytes && await digest(actual) === sha256) {
-        return {status:"saved", file, bytes, sha256};
+        const result = {status:"saved", file, bytes, sha256};
+        if (image && copyOf !== undefined) result.copyOf = copyOf;
+        return result;
       }
     } catch {
       // A committed file may be unreadable. Never retry the write or remove it.
@@ -1985,7 +1991,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
   }
 
-  async function applyImages(previous, {action, path, id, edit, tag}) {
+  async function applyImages(previous, {action, path, id, edit, tag, copy}) {
     const images = {...previous, items:previous.items.map(item => ({...item, edits:{...item.edits}})), receipt:null};
     if (action === "images_import") {
       if (images.items.length >= IMAGE_COUNT) throw new Error("Image library supports up to 200 images");
@@ -2037,17 +2043,48 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else if (action === "images_export") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
+      const offer = previous.receipt;
+      if (copy !== undefined && (copy !== true || !canCopyImage ||
+          offer?.status !== "conflict" || offer.copyFor !== id)) {
+        throw Error("Export this image again before saving a copy.");
+      }
       try {
         const png = await renderImage(await readImage(item), item.edits, "export");
         const bytes = await png.arrayBuffer();
-        const file = imageExportPath(item.id);
         const sha256 = await digest(bytes);
-        await library.writeHome(file, bytes);
-        images.receipt = await mediaExportReceipt(indexes.images, images, {file, bytes:bytes.byteLength, sha256});
-        images.status = images.receipt.status === "saved" ? "Exported · " + item.name : unconfirmed;
+        if (copy && offer.copyDigest !== sha256) {
+          images.status = "Image changed. Export PNG again before saving a copy.";
+          return persistMedia("images.json", previous, images);
+        }
+        const file = copy ? imageCopyPath(sha256) : imageExportPath(id);
+        let exists = false;
+        try {
+          await library.writeHome(file, bytes);
+        } catch (error) {
+          if (!error.message?.startsWith("conflict:")) throw error;
+          exists = true;
+        }
+        // A matching copy is an idempotent retry. A short name alone never
+        // proves that an existing destination contains these rendered bytes.
+        const result = await mediaExportReceipt(indexes.images, images,
+          {file, bytes:bytes.byteLength, sha256, copyOf:copy ? id : undefined});
+        if (exists && (!copy || result.status !== "saved")) {
+          images.receipt = {status:"conflict", reason:"The destination could not be written."};
+          images.status = "Already exists. Existing file unchanged.";
+          if (!copy && canCopyImage && result.status !== "saved" && imageCopyPath(sha256) !== file) {
+            images.receipt.copyFor = id;
+            images.receipt.copyDigest = sha256;
+            images.status += " Save a copy to keep both.";
+          }
+        } else {
+          images.receipt = result;
+          if (result.status !== "saved") images.status = unconfirmed;
+          else if (copy) images.status = exists ? "Copy already saved." : "Copy exported.";
+          else images.status = "Exported · " + item.name;
+        }
       } catch (error) {
-        images.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:"The destination could not be written."};
-        images.status = images.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
+        images.receipt = {status:"failed", reason:"The destination could not be written."};
+        images.status = "Export failed";
       }
     } else if (action === "images_remove") {
       const idx = images.items.findIndex(item => item.id === id);
