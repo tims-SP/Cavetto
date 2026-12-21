@@ -642,3 +642,162 @@ fn release_followed_save_after_provider_publication() -> Result<(), String> {
     }
     Ok(())
 }
+
+// FTR-ECO-002: the selected history row and Files' latest receipt are independent.
+#[test]
+#[ignore = "requires node tools/build.mjs --foundation"]
+fn release_activity_paging_does_not_reassign_the_latest_receipt() -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let spaces = StorageSpaces::unified(root);
+    let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, release_sources()?, spaces.clone())?;
+    let files = app.apps[&FILES].subject.clone();
+    let board = app.apps[&BOARD].subject.clone();
+    let home = app.core.home_root().to_owned();
+    let submit = |core: &mut Core, bytes: Vec<u8>| -> Result<TaskId, String> {
+        let lease = core.hold_app_storage(&board, ())?;
+        Ok(queue_save(core, &board, &files, lease, &home, Folder::Documents, bytes)?.0)
+    };
+
+    // Exercise concurrent provider workers, not two simultaneous picker UIs.
+    let lock = fs::File::create(home.join(".save.lock")).unwrap();
+    lock.lock().unwrap();
+    let a = submit(&mut app.core, ARTICLE.to_vec())?;
+    let b = submit(&mut app.core, changed_article())?;
+    let tasks = app.core.tasks();
+    let mut watch = tasks.watch(&files, &a)?;
+    assert!(!watch.recv_timeout(WAIT)?.is_terminal());
+    let cursor = watch.cursor()?;
+    assert!(tasks
+        .resume(&files, &b, &cursor)
+        .err()
+        .unwrap()
+        .contains("RESYNC_REQUIRED"));
+    let mut other = tasks.watch(&files, &b)?;
+    assert!(!other.recv_timeout(WAIT)?.is_terminal());
+    let unread = other.cursor()?;
+    drop(other);
+    drop(lock);
+    let first = tasks.watch(&files, &a)?.wait(WAIT)?;
+    let second = tasks.watch(&files, &b)?.wait(WAIT)?;
+    assert_eq!(first.id, a);
+    assert_eq!(second.id, b);
+    for (row, data) in [(&first, ARTICLE.to_vec()), (&second, changed_article())] {
+        let Status::Succeeded(receipt) = &row.status else {
+            panic!("missing save receipt")
+        };
+        assert_eq!(receipt.sha256, sha256_hex(&data));
+        assert_eq!(
+            fs::read(home.join("Documents").join(&receipt.name)).unwrap(),
+            data
+        );
+    }
+    let mut resumed = tasks.resume(&files, &a, &cursor)?;
+    assert_eq!(resumed.take_initial()?.unwrap(), first);
+    let consumed = resumed.cursor()?;
+    assert!(tasks
+        .resume(&files, &a, &consumed)?
+        .take_initial()?
+        .is_none());
+    for _ in 0..8 {
+        let id = submit(&mut app.core, ARTICLE.to_vec())?;
+        assert_eq!(
+            app.core.tasks().watch(&files, &id)?.wait(WAIT)?.status,
+            Status::Failed(SaveError::Conflict)
+        );
+    }
+    app.close(&mut runtime);
+
+    // The next save is followed and interrupted after publication in another process.
+    child(root, "release-bound", EXIT);
+    let mut app = Workspace::start_with_spaces(&mut runtime, release_sources()?, spaces.clone())?;
+    let provider = &app.apps[&FILES].subject;
+    let tasks = app.core.tasks();
+    assert!(tasks
+        .resume(provider, &a, &consumed)?
+        .take_initial()?
+        .is_none());
+    let mut missed = tasks.resume(provider, &b, &unread)?;
+    assert_eq!(missed.take_initial()?.unwrap(), second);
+    assert!(tasks
+        .resume(provider, &b, &missed.cursor()?)?
+        .take_initial()?
+        .is_none());
+    let text = |app: &Workspace, id: &str| {
+        let scene = app.scene();
+        scene.text_content(
+            scene
+                .find_by_public_id(id)
+                .unwrap_or_else(|| panic!("missing {id}")),
+        )
+    };
+    release_click(&mut app, &mut runtime, "nav-activity")?;
+    assert_eq!(text(&app, "activity-count"), "11 tasks");
+    assert!(text(&app, "activity-watch-update").ends_with("Check Files"));
+    let latest = text(&app, "activity-result");
+    assert!(latest.starts_with("Recovered after interruption"));
+    let selected = &a.as_str()[..8];
+    let button = format!("activity-follow-{selected}");
+    release_click(&mut app, &mut runtime, "activity-next")?;
+    for id in [&a, &b] {
+        assert_eq!(
+            text(&app, &format!("activity-follow-{}", &id.as_str()[..8])),
+            "Select"
+        );
+    }
+    release_click(&mut app, &mut runtime, "activity-filter")?;
+    assert_eq!(text(&app, "activity-count"), "9 tasks");
+    assert_eq!(text(&app, "activity-page"), "1 / 2");
+    release_click(&mut app, &mut runtime, "activity-next")?;
+    assert!(app.scene().find_by_public_id(&button).is_none());
+    release_click(&mut app, &mut runtime, "activity-filter")?;
+    assert_eq!(text(&app, "activity-page"), "2 / 2");
+    release_click(&mut app, &mut runtime, &button)?;
+    let line = format!("Selected · {selected} · Saved");
+    assert_eq!(text(&app, "activity-watch-selected"), line);
+    assert_eq!(text(&app, "activity-result"), latest);
+    release_click(&mut app, &mut runtime, "activity-open-files")?;
+    assert!(text(&app, "file-receipt").contains("Original save unconfirmed"));
+    release_click(&mut app, &mut runtime, "nav-activity")?;
+    assert_eq!(text(&app, "activity-result"), latest);
+    assert_eq!(text(&app, "activity-watch-selected"), line);
+    println!("11 tasks, 9 issues, {line}, latest {latest}");
+    app.close(&mut runtime);
+    let mut app = Workspace::start_with_spaces(&mut runtime, release_sources()?, spaces)?;
+    release_click(&mut app, &mut runtime, "nav-activity")?;
+    assert_eq!(text(&app, "activity-watch-selected"), line);
+    assert!(app
+        .scene()
+        .find_by_public_id("activity-watch-update")
+        .is_none());
+    assert_eq!(app.take_activity_completion()?, None);
+    // The cursor for an older row cannot initiate recovery on a fresh boot.
+    assert_eq!(text(&app, "activity-result"), "Check Files");
+    let rows = app.core.tasks().history(&app.apps[&FILES].subject)?;
+    assert_eq!(rows.len(), 11);
+    assert_eq!(rows[0].status, Status::Failed(SaveError::UnknownOutcome));
+    for saved in [&first, &second] {
+        assert_eq!(rows.iter().filter(|r| *r == saved).count(), 1);
+    }
+    let interrupted = &rows[0].id.as_str()[..8];
+    release_click(
+        &mut app,
+        &mut runtime,
+        &format!("activity-follow-{interrupted}"),
+    )?;
+    assert_eq!(text(&app, "activity-result"), latest);
+    assert_eq!(app.take_activity_completion()?, None);
+    app.core.exchange().revoke(
+        &app.apps[&BOARD].subject,
+        &app.apps[&FILES].subject,
+        crate::Operation::Save,
+        1,
+    );
+    release_click(&mut app, &mut runtime, "activity-next")?;
+    release_click(&mut app, &mut runtime, &button)?;
+    assert_eq!(text(&app, "activity-watch-selected"), line);
+    assert_eq!(text(&app, "activity-result"), "Check Files");
+    app.close(&mut runtime);
+    Ok(())
+}

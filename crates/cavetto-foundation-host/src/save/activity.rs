@@ -68,9 +68,18 @@ impl Workspace {
         let Some(binding) = &record.binding else {
             return;
         };
+        // History selection and the latest Files result are independent.
+        // Another row cannot initiate recovery. It may only preserve the
+        // same previously verified receipt after all checks below pass again.
+        let followed = row.id == binding.task
+            && matches!(row.status, Status::Failed(SaveError::UnknownOutcome));
+        let rechecking = matches!(
+            &self.receipt,
+            Some(Receipt::Recovered { file, sha256, bytes })
+                if file == &record.file && sha256 == &record.sha256 && Some(*bytes) == record.bytes
+        );
         self.receipt = Some(Receipt::Unknown);
-        if row.id != binding.task
-            || !matches!(row.status, Status::Failed(SaveError::UnknownOutcome))
+        if !(followed || rechecking)
             || !self.provider_allowed(Link::Save)
             || self.root != self.core.home_root()
             || !self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
