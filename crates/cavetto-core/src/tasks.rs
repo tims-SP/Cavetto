@@ -479,10 +479,8 @@ impl Tasks {
                 Ok(record) => {
                     jobs.insert(record.snapshot.id.clone(), Job::new(record));
                 }
-                Err(reason) => issues.push(format!(
-                    "task {} requires recovery: {reason}",
-                    path.file_name().unwrap().to_string_lossy()
-                )),
+                // Filenames and deserialization errors can contain private input.
+                Err(error) => issues.push(format!("task requires recovery: {}", error.kind())),
             }
         }
         Ok(Self {
@@ -512,7 +510,23 @@ impl Tasks {
         if snapshot.total > MAX_BYTES as u64 || snapshot.completed > snapshot.total {
             return Err(io::Error::other("invalid task progress"));
         }
-        if !record.snapshot.is_terminal() {
+        // A receipt is historical evidence, never authority to reopen a path.
+        // Keep contradictory evidence intact on disk for independent inspection.
+        if let Status::Succeeded(receipt) = &snapshot.status {
+            if snapshot.completed != snapshot.total
+                || receipt.bytes != snapshot.total
+                || !valid_name(&receipt.name)
+                || receipt.sha256.len() != 64
+                || !receipt
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                record
+                    .snapshot
+                    .finish(Status::Failed(SaveError::UnknownOutcome));
+            }
+        } else if !record.snapshot.is_terminal() {
             record
                 .snapshot
                 .finish(Status::Failed(SaveError::UnknownOutcome));
@@ -1102,6 +1116,58 @@ mod tests {
             Status::Cancelled
         );
         assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn reopened_watch_never_reports_an_inconsistent_receipt_as_saved() {
+        let journal = tempdir().unwrap();
+        let dest = tempdir().unwrap();
+        let caller = Subject::test("board");
+        let provider = Subject::test("files");
+        let mut tasks = Tasks::open(journal.path()).unwrap();
+        let (id, job) = tasks.admit(&caller, &provider, 4).unwrap();
+        let mut watch = tasks.watch(&provider, &id).unwrap();
+        watch.take_initial().unwrap().unwrap();
+        let cursor = watch.cursor().unwrap();
+        let status = job.write(dest.path(), "a", b"data", None).unwrap();
+        job.complete(journal.path(), status);
+        drop(tasks);
+
+        let path = journal.path().join(format!("{}.json", id.as_str()));
+        let valid: Record = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for fault in 0..4 {
+            let mut record = valid.clone();
+            let Status::Succeeded(receipt) = &mut record.snapshot.status else {
+                panic!("missing test receipt");
+            };
+            match fault {
+                0 => receipt.bytes += 1,
+                1 => record.snapshot.completed -= 1,
+                2 => receipt.name = "../other".into(),
+                _ => receipt.sha256 = "x".repeat(64),
+            }
+            let damaged = serde_json::to_vec(&record).unwrap();
+            fs::write(&path, &damaged).unwrap();
+            let reopened = Tasks::open(journal.path()).unwrap();
+            let mut resumed = reopened.resume(&provider, &id, &cursor).unwrap();
+            let first = resumed.take_initial().unwrap().unwrap();
+            assert_eq!(first.status, Status::Failed(SaveError::UnknownOutcome));
+            assert_eq!(fs::read(&path).unwrap(), damaged);
+            assert_eq!(fs::read(dest.path().join("a")).unwrap(), b"data");
+        }
+    }
+
+    #[test]
+    fn malformed_task_diagnostics_do_not_echo_private_values() {
+        let journal = tempdir().unwrap();
+        fs::write(
+            journal.path().join("private-marker.json"),
+            br#"{"caller":"private-marker"}"#,
+        )
+        .unwrap();
+        let reopened = Tasks::open(journal.path()).unwrap();
+        assert_eq!(reopened.recovery_issues().len(), 1);
+        assert!(!reopened.recovery_issues()[0].contains("private-marker"));
     }
 
     #[test]

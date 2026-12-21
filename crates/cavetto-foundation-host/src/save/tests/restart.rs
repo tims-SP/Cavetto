@@ -186,7 +186,12 @@ fn publish(root: &Path, stage: String) -> Result<(), String> {
     Err(format!("worker missed checkpoint: {:?}", watch.wait(WAIT)))
 }
 
-fn recover(root: &Path, expected: &str) -> Result<Value, String> {
+fn recover(root: &Path, scenario: &str) -> Result<Value, String> {
+    let expected = match scenario {
+        "changed" => "unknown",
+        "preexisting" => "recovered",
+        status => status,
+    };
     let observed: Snapshot =
         serde_json::from_slice(&fs::read(root.join("observer.json")).unwrap()).unwrap();
     let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
@@ -206,7 +211,21 @@ fn recover(root: &Path, expected: &str) -> Result<Value, String> {
     assert_eq!(label, &observed.id.as_str()[..8]);
     assert!(!row.to_string().contains(observed.id.as_str()));
     let first_open = !root.join("first.json").exists();
-    let watch = app.workspace_state(&runtime)["activityWatch"].clone();
+    // Files can verify content independently. That does not establish which
+    // task published it or authorize disclosing its receipt to the Shell.
+    let activity = app.workspace_state(&runtime);
+    let latest = &activity["latestSave"];
+    assert_eq!(latest["status"], expected);
+    let summary = json!([&row, latest, &activity["activityWatch"]]).to_string();
+    for private in [
+        observed.id.as_str(),
+        &sha256_hex(ARTICLE),
+        "Archive/",
+        "article-",
+    ] {
+        assert!(!summary.contains(private));
+    }
+    let watch = &activity["activityWatch"];
     assert_eq!(watch["selected"], label);
     assert_eq!(watch["updated"], first_open);
     assert_eq!(watch["error"], false);
@@ -227,7 +246,10 @@ fn recover(root: &Path, expected: &str) -> Result<Value, String> {
     let destination = app.core.home_root().join(&record.file);
     let entries = fs::read_dir(destination.parent().unwrap()).unwrap().count();
     let modified = destination.metadata().and_then(|meta| meta.modified()).ok();
-    if expected == "unknown" {
+    if scenario == "changed" {
+        assert_eq!(entries, 1);
+        assert_eq!(fs::read(destination).unwrap(), changed_article());
+    } else if expected == "unknown" {
         assert_eq!(entries, 0);
         assert!(!destination.try_exists().unwrap());
     } else {
@@ -261,6 +283,42 @@ fn child(root: &Path, stage: &str, expected_exit: i32) -> u32 {
         }
         thread::sleep(Duration::from_millis(15));
     }
+}
+
+fn changed_article() -> Vec<u8> {
+    let mut bytes = ARTICLE.to_vec();
+    bytes[0] ^= 1;
+    bytes
+}
+
+#[test]
+fn matching_content_is_not_proof_of_publication_and_replacement_stays_unknown() -> Result<(), String>
+{
+    for scenario in ["preexisting", "changed"] {
+        let root = tempfile::tempdir().unwrap();
+        let home = StorageSpaces::unified(root.path()).home_root;
+        let file = home.join(format!(
+            "Archive/article-{}.txt",
+            &sha256_hex(ARTICLE)[..16]
+        ));
+        if scenario == "preexisting" {
+            // The writer never got past intent. Identical bytes already existed.
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, ARTICLE).unwrap();
+            child(root.path(), "intent", EXIT);
+        } else {
+            child(root.path(), "published", EXIT);
+            assert_eq!(fs::read(&file).unwrap(), ARTICLE);
+            fs::write(&file, changed_article()).unwrap();
+        }
+        let before = file.metadata().unwrap().modified().unwrap();
+        child(root.path(), &format!("recover-{scenario}"), 0);
+        let first: Value =
+            serde_json::from_slice(&fs::read(root.path().join("first.json")).unwrap()).unwrap();
+        assert_eq!(recover(root.path(), scenario)?, first);
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), before);
+    }
+    Ok(())
 }
 
 #[test]
