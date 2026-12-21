@@ -163,7 +163,18 @@ async function gather(data,o){
 }
 
 const {statfsCounters,ownership,permissions,timestamp,creationMode}=require('./fs-metadata.ts');
-const dirMode=o=>creationMode(typeof o==='string'||typeof o==='number'?o:o?.mode,0o777);
+function invalidMkdirType(value, expected, label) {
+  return Object.assign(
+    TypeError(`The "${label}" argument must be of type ${expected}. Received ${received(value)}`),
+    {code:'ERR_INVALID_ARG_TYPE'});
+}
+function mkdirOptions(options,promise=false) {
+  const simple=typeof options==='number'||typeof options==='string';
+  const {recursive=false}=simple?{}:options??{};
+  if(typeof recursive!=='boolean')throw invalidMkdirType(recursive,'boolean','options.recursive');
+  const mode=simple?options:options?.mode;
+  return [recursive,creationMode(promise&&mode===null?undefined:mode,0o777)];
+}
 function symlinkArgs(target,path,type) {
  if(type!=null&&!['file','dir','junction'].includes(type))
   throw Object.assign(TypeError('Invalid symlink type'),{code:'ERR_INVALID_ARG_VALUE'});
@@ -225,7 +236,7 @@ const fs={
  appendFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag||'a',creationMode(o?.mode,0o666)],toBytes(d,o))},
  statSync(p,o){return statOptions(()=>s('stat',p,o?.bigint===true),o)},
  lstatSync(p,o){return statOptions(()=>s('lstat',p,o?.bigint===true),o)},
- mkdirSync(p,o){return s('mkdir',p,o?.recursive===true,dirMode(o))??undefined},
+ mkdirSync(p,o){return s('mkdir',p,...mkdirOptions(o))??undefined},
  readdirSync(p,o){assertEncoding(o);if(o?.withFileTypes&&!o.recursive)return typedListing(p,o,false);return listing(name(p),s('readdir',p,o?.recursive===true),o)},
  opendirSync(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),s('readdir',p,opts.recursive===true),opts)},
  realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
@@ -266,7 +277,7 @@ const promises={
  async writeFile(p,d,o){p=name(p);const data=await gather(d,o);abort(o?.signal);try{await taskAsync('fs.write',[p,o?.flag||'w',creationMode(o?.mode,0o666)],data)}catch(e){throw decorate(e,'write',p)}abort(o?.signal)},
  async appendFile(p,d,o){return promises.writeFile(p,d,{...(typeof o==='string'?{encoding:o}:o),flag:o?.flag||'a'})},
  stat(p,o){return statAsync('stat',p,o)},lstat(p,o){return statAsync('lstat',p,o)},
- async mkdir(p,o){return (await a('mkdir',p,o?.recursive===true,dirMode(o)))??undefined},
+ async mkdir(p,o){return (await a('mkdir',name(p),...mkdirOptions(o,true)))??undefined},
  async readdir(p,o){assertEncoding(o);if(o&&typeof o==='object')o={...o};if(o?.withFileTypes&&!o.recursive)return typedListing(p,o,true);return listing(name(p),await a('readdir',p,o?.recursive===true),o)},
  async opendir(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),await a('readdir',p,opts.recursive===true),opts)},
  async realpath(p,o){assertEncoding(o);return encoded(await a('realpath',p),o)},
@@ -294,6 +305,10 @@ const promises={
 };
 for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['opendir','mkdir','mkdtemp','unlink','rmdir'].includes(k)){
    if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
+   if(k==='mkdir'){
+     const options=mkdirOptions(args[1]),path=name(args[0]);
+     return wrap(()=>a('mkdir',path,...options).then(value=>value??undefined),cb);
+   }
    if(k==='rmdir')args[1]=validateRmdirOptions(args[1]);
    if(k==='mkdtemp')args[0]=tempPrefix(args[0],args[1]);
    else name(args[0]);
