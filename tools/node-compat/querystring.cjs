@@ -16,9 +16,22 @@ function unescapeBuffer(value,spaces=false){
  return result.subarray(0,n);
 }
 function unescape(value,spaces){try{return decodeURIComponent(value)}catch{return unescapeBuffer(value,spaces).toString()}}
+// String-hint conversion keeps the error stable across hosts while propagating
+// exceptions thrown inside application-defined conversion hooks.
+function primitiveString(value) {
+  const convert = value[Symbol.toPrimitive];
+  const hooks = convert == null ? ['toString', 'valueOf'] : [Symbol.toPrimitive];
+  for (const key of hooks) {
+    const fn = key === Symbol.toPrimitive ? convert : value[key];
+    if (typeof fn !== 'function') continue;
+    const text = Reflect.apply(fn, value, key === Symbol.toPrimitive ? ['string'] : []);
+    if (text === null || (typeof text !== 'object' && typeof text !== 'function')) return '' + text;
+  }
+  throw new TypeError('Cannot convert object to primitive value');
+}
 function escape(value){
  if(typeof value==='symbol')throw new TypeError('Cannot convert a Symbol value to a string');
- const input=typeof value==='object'&&value!==null?String(value):''+value;
+ const input=typeof value==='object'&&value!==null?primitiveString(value):''+value;
  // Node combines a surrogate and the following UTF-16 code unit even for
  // malformed pairs. A trailing surrogate is an ERR_INVALID_URI.
  const text=input.replace(/[\ud800-\udfff][\s\S]?/g,pair=>{
@@ -39,17 +52,21 @@ function parse(input, sep, eq, options) {
   sep = String(sep || '&') || '&';
   eq = String(eq || '=') || '=';
 
-  const decode = getCodec(options, 'decodeURIComponent');
-  const custom = decode !== undefined && decode !== unescape;
-  // Preserve empty fields without invoking user code. Custom decoders get
-  // encoded spaces, and failures fall back independently for each field.
-  const decodeField = src => {
-    if (!src) return '';
-    const prepared = src.replace(/\+/g, custom ? '%20' : ' ');
-    if (custom) {
-      try { return decode(prepared); } catch {}
-    }
-    return unescape(prepared);
+  const decode = getCodec(options, 'decodeURIComponent') || exportsObj.unescape;
+  const custom = decode !== unescape;
+  // Characters that are part of a prospective delimiter are literal if
+  // the match fails. Record only spaces and escaped bytes seen as data.
+  const space = custom ? '%20' : ' ';
+  let start = 0;
+  let pieces = '';
+  let hex = 0;
+  const finish = end => {
+    const raw = pieces + input.slice(start, end);
+    const encoded = hex === 3;
+    pieces = '';
+    hex = 0;
+    if (!raw || (!custom && !encoded)) return raw;
+    try { return decode(raw); } catch { return exportsObj.unescape(raw, true); }
   };
 
   const maxKeys = options != null && typeof options === 'object' && typeof options.maxKeys === 'number'
@@ -58,31 +75,18 @@ function parse(input, sep, eq, options) {
   const hasLimit = maxKeys > 0 && Number.isInteger(maxKeys);
   let count = 0;
 
-  let start = 0;
   const len = input.length;
-  while (start <= len) {
-    if (hasLimit && count >= maxKeys) break;
-    let end = input.indexOf(sep, start);
-    if (end < 0) end = len;
-    const part = input.slice(start, end);
-    const next = end + sep.length;
-    start = next;
-    count++;
-    if (part.length === 0) continue;
+  const sepLen = sep.length;
+  const eqLen = eq.length;
 
-    const at = part.indexOf(eq);
-    let rawKey, rawValue;
-    if (at < 0) {
-      rawKey = part;
-      rawValue = '';
-    } else {
-      rawKey = part.slice(0, at);
-      rawValue = part.slice(at + eq.length);
-    }
-
-    const key = decodeField(rawKey);
-    const value = decodeField(rawValue);
-
+  let key;
+  let inValue = false;
+  const emit = end => {
+    if (!inValue && start === end && pieces === '') return;
+    const last = finish(end);
+    if (!inValue) key = last;
+    const value = inValue ? last : '';
+    inValue = false;
     const existing = out[key];
     if (existing === undefined) {
       out[key] = value;
@@ -91,7 +95,43 @@ function parse(input, sep, eq, options) {
     } else {
       out[key] = [existing, value];
     }
+  };
+
+  let sepIndex = 0;
+  let eqIndex = 0;
+
+  // Separators take precedence over the assignment token. A failed prefix
+  // remains part of the field and is not rescanned for overlapping matches.
+  for (let i = 0; i < len; i++) {
+    if (input[i] === sep[sepIndex]) {
+      if (++sepIndex === sepLen) {
+        emit(i - sepLen + 1);
+        if (hasLimit && ++count === maxKeys) return out;
+        start = i + 1;
+        sepIndex = eqIndex = 0;
+      }
+      continue;
+    }
+    sepIndex = 0;
+    if (!inValue && input[i] === eq[eqIndex]) {
+      if (++eqIndex === eqLen) {
+        key = finish(i - eqLen + 1);
+        inValue = true;
+        start = i + 1;
+      }
+      continue;
+    }
+    eqIndex = 0;
+    if (input[i] === '+') {
+      pieces += input.slice(start, i) + space;
+      start = i + 1;
+      if (!inValue && hex < 3) hex = 0;
+    } else if (!custom && hex < 3) {
+      if (input[i] === '%') hex = 1;
+      else if (hex) hex = nibble(input.charCodeAt(i)) < 0 ? 0 : hex + 1;
+    }
   }
+  emit(len);
   return out;
 }
 
@@ -106,7 +146,7 @@ function stringify(obj, sep, eq, options) {
   sep = sep || '&';
   eq = eq || '=';
   if (obj == null || typeof obj !== 'object') return '';
-  const encode = getCodec(options, 'encodeURIComponent') || escape;
+  const encode = getCodec(options, 'encodeURIComponent') || exportsObj.escape;
   const encodeField = v => {
     const res = encode(v);
     return typeof res === 'string' ? res : '' + res;

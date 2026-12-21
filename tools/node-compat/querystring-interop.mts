@@ -45,6 +45,11 @@ state.escape={
   pair:capture(()=>qs.escape('\ud83d\ude00')),
   reversedPair:capture(()=>qs.escape('\ude00\ud83d')),
   trailingHigh:capture(()=>qs.escape('a\ud800')),
+  customPrimitive:capture(()=>qs.escape({[Symbol.toPrimitive](hint){return hint+'+x';}})),
+  customValue:capture(()=>qs.escape({toString(){return {};},valueOf(){return 'a b';}})),
+  customThrow:capture(()=>qs.escape({toString(){throw Error('coercion');}})),
+  nullProto:capture(()=>qs.escape(Object.create(null))),
+  array:capture(()=>qs.escape(['a','b'])),
 };
 state.unescape={
   plain:capture(()=>qs.unescape('abc')),
@@ -55,12 +60,15 @@ state.unescape={
   trailingPercent:capture(()=>qs.unescape('abc%')),
   multibyte:capture(()=>qs.unescape('%E2%98%83')),
   empty:capture(()=>qs.unescape('')),
+  nullByte:capture(()=>qs.unescape('%00')),
+  mixedCase:capture(()=>qs.unescape('%2a%2A')),
 };
 state.unescapeBuffer={
   spaces:capture(()=>Array.from(qs.unescapeBuffer('a+b c%20d'))),
   plusRaw:capture(()=>Array.from(qs.unescapeBuffer('a+b',false))),
   malformed:capture(()=>Array.from(qs.unescapeBuffer('%E0%A4%A'))),
   empty:capture(()=>Array.from(qs.unescapeBuffer(''))),
+  nullByte:capture(()=>Array.from(qs.unescapeBuffer('%00'))),
 };
 state.parse={
   basic:capture(()=>qs.parse('a=1&b=2')),
@@ -74,6 +82,8 @@ state.parse={
   maxKeys:capture(()=>qs.parse('a=1&b=2&c=3&d=4',undefined,undefined,{maxKeys:2})),
   maxKeysZero:capture(()=>qs.parse('a=1&b=2',undefined,undefined,{maxKeys:0})),
   maxKeysRepeated:capture(()=>qs.parse('a=1&a=2&b=3&c=4',undefined,undefined,{maxKeys:2})),
+  maxKeysFractional:capture(()=>qs.parse('a=1&b=2&c=3',undefined,undefined,{maxKeys:1.5})),
+  maxKeysNonfinite:capture(()=>qs.parse('a=1&b=2',undefined,undefined,{maxKeys:Infinity})),
   nullOpts:capture(()=>qs.parse('a=1',undefined,undefined,null)),
   nonFunctionDecode:capture(()=>qs.parse('a=1',undefined,undefined,{decodeURIComponent:'nope'})),
   decodeOrder:capture(()=>{
@@ -82,10 +92,28 @@ state.parse={
     return {calls,out};
   }),
   throwingDecode:capture(()=>qs.parse('a=%ZZ',undefined,undefined,{decodeURIComponent(){throw Error('boom');}})),
+  decodeReference:capture(()=>{
+    const calls=[];
+    let receiver=null;
+    const opts={decodeURIComponent:function(v){receiver=this;calls.push({v,t:this===opts?'opts':this===undefined?'undefined':typeof this});return v;}};
+    const out=qs.parse('a=1&b=2',undefined,undefined,opts);
+    return {calls,receiverIsGlobal:receiver===globalThis,out};
+  }),
+  decodeThrowFallback:capture(()=>qs.parse('a=%ZZ&b=x+y',undefined,undefined,{decodeURIComponent(){throw Error('boom');}})),
+  decodeFallbackIdentity:capture(()=>{
+    const calls=[];
+    const out=qs.parse('a=x%20y&b=%E2%98%83',undefined,undefined,{decodeURIComponent(v){calls.push(v);throw Error('boom');}});
+    return {calls,out};
+  }),
+  decodeNonStringReturn:capture(()=>qs.parse('a=1',undefined,undefined,{decodeURIComponent(){return 123;}})),
+  decodeUndefinedReturn:capture(()=>qs.parse('a=1',undefined,undefined,{decodeURIComponent(){return undefined;}})),
   nonString:capture(()=>qs.parse(123)),
   nullInput:capture(()=>qs.parse(null)),
   undefinedInput:capture(()=>qs.parse(undefined)),
   emptyInput:capture(()=>qs.parse('')),
+  bufferInput:capture(()=>qs.parse(Buffer.from('a=1&b=2'))),
+  separatorMultichar:capture(()=>qs.parse('a::1;b::2','::','::')),
+  separatorUnicode:capture(()=>qs.parse('a=1\u2028b=2',undefined,'\u2028')),
 };
 state.stringify={
   basic:capture(()=>qs.stringify({a:'1',b:'2'})),
@@ -108,10 +136,23 @@ state.stringify={
     return {calls,out};
   }),
   throwingEncode:capture(()=>qs.stringify({a:'1'},undefined,undefined,{encodeURIComponent(){throw Error('bang');}})),
+  encodeThrowFallback:capture(()=>qs.stringify({a:'x y',b:'p+q'},undefined,undefined,{encodeURIComponent(){throw Error('bang');}})),
+  encodeReceiver:capture(()=>{
+    const calls=[];
+    let receiver=null;
+    const opts={encodeURIComponent:function(v){receiver=this;calls.push({v,t:this===opts?'opts':this===undefined?'undefined':typeof this});return v;}};
+    const out=qs.stringify({a:'1',b:'2'},undefined,undefined,opts);
+    return {calls,receiverIsGlobal:receiver===globalThis,out};
+  }),
+  encodeNonStringReturn:capture(()=>qs.stringify({a:'1'},undefined,undefined,{encodeURIComponent(){return 123;}})),
+  encodeUndefinedReturn:capture(()=>qs.stringify({a:'1'},undefined,undefined,{encodeURIComponent(){return undefined;}})),
   nonObject:capture(()=>qs.stringify('abc')),
   nullInput:capture(()=>qs.stringify(null)),
   undefinedInput:capture(()=>qs.stringify(undefined)),
   emptyObject:capture(()=>qs.stringify({})),
+  separatorMultichar:capture(()=>qs.stringify({a:'1',b:'2'},'::','::')),
+  separatorUnicode:capture(()=>qs.stringify({a:'1',b:'2'},undefined,'\u2028')),
+  nullProtoObject:capture(()=>{const o=Object.create(null);o.a='1';o.b='2';return qs.stringify(o);}),
 };
 state.fields=capture(()=>{
  const calls=[];
@@ -126,15 +167,22 @@ state.order=capture(()=>{
   const out=qs.stringify(obj,undefined,undefined,{encodeURIComponent(x){calls.push(x);return x}});
   return {out,calls};
 });
-state.limits=capture(()=>[null,1,1.5,0,-1,Infinity].map(maxKeys=>qs.parse("&&a=1&b=2",undefined,undefined,{maxKeys})));
+state.limits=capture(()=>[null,1,1.5,0,-1,Infinity,-Infinity,NaN].map(maxKeys=>qs.parse("&&a=1&b=2",undefined,undefined,{maxKeys})));
 state.separator=capture(()=>[qs.parse("a1b1c",1,2),qs.stringify({a:"b",c:"d"},1,2)]);
 state.aliases={
   decodeSame:qs.decode===qs.parse,
   encodeSame:qs.encode===qs.stringify,
+  decodeBehavior:capture(()=>qs.decode('a=1&a=2')),
+  encodeBehavior:capture(()=>qs.encode({a:'x y'})),
 };
 state.roundTrip=capture(()=>{
   const src='a=1&a=2&b=x+y&c=%E2%98%83';
   return qs.stringify(qs.parse(src));
+});
+state.throwFallback=capture(()=>{
+  const d=qs.parse('a=%ZZ&b=2',undefined,undefined,{decodeURIComponent(){throw Error('d');}});
+  const e=qs.stringify({a:'x y',b:'2'},undefined,undefined,{encodeURIComponent(){throw Error('e');}});
+  return {d,e};
 });
 function finish(){
   const answer=JSON.stringify({status:'PASS',payload:JSON.stringify(state)});
@@ -146,7 +194,7 @@ finish();`;
 function run(cmd:string,args:string[],cwd:string){
   const r=spawnSync(cmd,args,{cwd,encoding:"utf8",timeout:15000,
     env:{...process.env,NODE_OPTIONS:"",BENCH_DENY:"1",BENCH_APP_FILES:"1"}});
-  const line=r.stdout?.match(/^result=(\{.*\})$/m)?.[1];
+  const line=r.stdout?.match(/^result=(\{[^\r\n]*\})$/m)?.[1];
   assert.ok(r.status===0&&line,r.error?.message??(r.stdout+r.stderr).slice(0,1200));
   return JSON.parse(JSON.parse(line).payload);
 }
