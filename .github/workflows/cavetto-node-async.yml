@@ -177,7 +177,7 @@ jobs:
           node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
           (ulimit -c 0 && node tools/node-compat/process-abort-interop.mts "$exe" node-official) > results/node-compat/process-abort-interop.json
           node tools/node-compat/assert-location-test.mts
-          for probe in util-types util-functions util-deprecate style-text path-arguments tty-output \
+          for probe in util-keys diff-input util-types util-functions util-deprecate style-text path-arguments tty-output \
               readline-pause readline-terminal readline-display readline-cursor \
               readline-construct readline-options readline-edit readline-navigation readline-history readline-words \
               readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix buffer-search \
@@ -188,6 +188,9 @@ jobs:
           for probe in assert-match assert-string assert-custom assert-negative inspect-expanded assert-cycle inspect-typed assert-failure assert-async buffer-arraybuffer event-watermarks timer-promises child-stdio punycode inspect-getters url-convert url-warning querystring tls-finished tls-finished-peer tls-ticket-value addon tls-session tls-session-state tls-ticket-keys tls-ticket-rotation module-register module-diagnostics cluster-fork process-execve trace-sigint process-credentials event-warning custom-event event-registration event-cleanup tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace events-once get-listeners tracing-channel diagnostics-early diagnostics-resource rejection listener-count event-limits readline-lines assert-ok strip-types run-main main-script main-trace main-build domain-stack tls-sni tls-sigalgs really-exit compile-cache format esm worker-limits tls-export module-hooks module-resolution process-kill worker-stdio worker-cpu tls-control tls-fragment; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
           done
+          node tools/node-compat/official-extra.mts node-official "$exe" assert-myers-diff util-debounce util-deprecate util-deprecate-invalid-code util-inherits util-isDeepStrictEqual util-isPartialDeepStrictEqual util-primordial-monkeypatching > results/node-compat/util-public.jsonl
+          # Both processes need a controlling terminal for the upstream color checks.
+          TERM=xterm exe="$exe" script -qec 'node tools/node-compat/official-extra.mts node-official "$exe" util-styletext util-styletext-hex' /dev/null > results/node-compat/util-terminal.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" process-dlopen-undefined-exports > results/node-compat/dlopen.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" path path-basename path-dirname path-extname path-isabsolute path-join path-makelong path-normalize path-parse-format path-posix-exists path-posix-relative-on-windows path-relative path-resolve path-win32-exists path-zero-length-strings > results/node-compat/path.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" url-domain-ascii-unicode url-format-invalid-input url-format-whatwg url-format url-invalid-file-url-path-input url-parse-deprecation url-parse-format url-parse-query url-pathtofileurl url-relative url-revokeobjecturl url-urltooptions > results/node-compat/url.jsonl

@@ -219,6 +219,9 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [终端输出](../../tools/node-compat/tty-output-interop.mts) 只在 Linux 显式选择 `NodeEntry::TerminalOutput` 且标准错误连接真实终端时开放 fd 2。默认启动、存储和输入权限不变。回调和 Promise 接口共用 [暂停与关闭流程](../../tools/node-compat/readline-pause-interop.mts)，关闭后排空队列不会恢复输入。
 - [路径参数](../../tools/node-compat/path-arguments-interop.mts) 对照 POSIX 和 win32 的参数错误，保留虚拟工作目录。[旧式 URL 错误](../../tools/node-compat/url-invalid-interop.mts) 将同一批 Unicode 域名送入两个引擎，完整上游枚举仍有超时。
 - [模块注册对照](../../tools/node-compat/module-register-interop.mts) 验证 isModuleNamespaceObject 只识别加载器创建的命名空间。缓存命中保留身份，默认导出、伪造标签和包裹命名空间的代理返回 false。isProxy 查询 SpiderMonkey 的脚本代理类，不调用代理陷阱。
+- [生成器和异步函数](../../tools/node-compat/util-types-interop.mts) 对照普通、异步、生成器方法和函数，以及暂停和完成后的生成器对象。对象判定读取原生类且不推进迭代器。函数判定读取内建函数源码，区分 async 关键字、同名方法与参数。括号形式的异步箭头函数还依赖其原型。
+- [属性枚举](../../tools/node-compat/util-keys-interop.mts) 验证应用替换 Object.keys 后的对象显示、数组、嵌套多行输出与自定义检查函数，保留应用设置。
+- [差异输入](../../tools/node-compat/diff-input-interop.mts) 补充字符串、数组、空输入、重复项和错误字段。util.diff 与内部断言适配层共享 Myers 算法，在创建编辑路径前检查总长度。内部入口仅供显式开启内部测试接口的官方用例使用。
 - [类型判定](../../tools/node-compat/util-types-interop.mts) 对照真实对象、伪造原型和标签、抛出异常的标签访问器及已撤销的代理。显式启用 Node 后，类型判定通过 SpiderMonkey 的内置类查询、弱集合及视图的内建方法完成。判定保留迭代器位置，不把 Promise 标记为已处理，后者由[拒绝事件时序](../../tools/node-compat/rejection-interop.mts)验证。
 - [工具函数](../../tools/node-compat/util-functions-interop.mts) 核对继承及回调时序，另验 [弃用告警](../../tools/node-compat/util-deprecate-interop.mts) 和 [终端样式](../../tools/node-compat/style-text-interop.mts)。
 - [Buffer 与 ArrayBuffer 对照](../../tools/node-compat/buffer-arraybuffer-interop.mts) 覆盖 `Buffer.from`、旧式调用和构造器的共享视图、偏移与长度转换、无效输入和伪造原型。旧式调用的弃用警告另行跟踪。Linux 官方文件 `assert-checktag` 和 `assert-deep-with-error` 对照内建对象标记以及错误原因缺失、显式 undefined 和嵌套错误的比较与差异输出。

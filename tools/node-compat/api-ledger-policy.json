@@ -2301,7 +2301,8 @@
         "tools/node-compat/process-trace-sigint.ts",
         "crates/cavetto-spidermonkey/src/node_host/sigint.rs",
         "tools/node-compat/assert-error.ts",
-        "tools/node-compat/util-functions.ts"
+        "tools/node-compat/util-functions.ts",
+        "tools/node-compat/myers-diff.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2322,7 +2323,9 @@
         "tools/node-compat/util-deprecate-interop.mts",
         "tools/node-compat/style-text-interop.mts",
         "tools/node-compat/util-vt-interop.mts",
-        "tools/node-compat/web.cjs"
+        "tools/node-compat/web.cjs",
+        "tools/node-compat/util-keys-interop.mts",
+        "tools/node-compat/diff-input-interop.mts"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
@@ -2340,7 +2343,9 @@
         "Assert 选项、match 与 doesNotMatch 参数校验、长字符串显示和 skipPrototype 数组差异",
         "自定义消息与正反断言的差异输出、循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息",
         "inherits、callbackify 回调时序、deprecate 去重及 styleText 颜色、嵌套与错误",
-        "stripVTControlCharacters 的参数错误、转义序列、颜色、超链接和不完整输入"
+        "stripVTControlCharacters 的参数错误、转义序列、颜色、超链接和不完整输入",
+        "替换 Object.keys 后的 inspect、format 和 formatWithOptions，含嵌套记录与自定义显示",
+        "diff 字符串、数组、重复项、空输入、非字符串校验及 Myers 长度上限"
       ],
       "note": ""
     },
@@ -2350,7 +2355,7 @@
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "部分类型仍使用 npm util.types，未完整验证生成器等类型。模块命名空间判定仅覆盖当前加载器实际创建的对象。",
+        "部分类型依赖 npm util.types。异步和生成器函数判定依赖函数源码前缀。括号形式的异步箭头函数若更改了函数原型，可能误判。模块命名空间判定仅覆盖当前加载器创建的对象。",
         "排除 V8 External 的特有表示和判定"
       ],
       "source_refs": [
@@ -2359,7 +2364,8 @@
         "tools/node-compat/util-types.ts",
         "tools/node-compat/namespace-brand.ts",
         "tools/node-compat/module-register.ts",
-        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "tools/node-compat/function-types.ts"
       ],
       "evidence": [
         "tools/node-compat/bootstrap.cjs",
@@ -2371,7 +2377,8 @@
       "tested_surfaces": [
         "isUint8Array 识别 Buffer",
         "isProxy 识别可调用、嵌套和撤销的代理，isModuleNamespaceObject 识别已缓存的 JSON 模块和内置模块命名空间",
-        "内置类型、集合迭代器、Promise 和二进制视图的真实对象、伪造原型、标签和代理对照"
+        "内置类型、集合迭代器、Promise 和二进制视图的真实对象、伪造原型、标签和代理对照",
+        "异步函数、生成器函数、同步和异步生成器对象，覆盖函数绑定、代理、伪造标签、暂停与完成后的游标"
       ],
       "note": ""
     },
