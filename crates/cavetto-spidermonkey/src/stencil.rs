@@ -430,7 +430,18 @@ pub(crate) struct StencilCache {
 
 impl StencilCache {
     pub(crate) fn open(cache_dir: PathBuf, engine_version: &str) -> Result<Self, String> {
-        fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
+        if let Err(error) = fs::create_dir_all(&cache_dir) {
+            // Only a regular file at the cache leaf is recoverable here.
+            // Activation records the I/O failures and uses the live stencil.
+            // Keep the same path so a later activation can cache again.
+            if error.kind() != std::io::ErrorKind::AlreadyExists
+                || !cache_dir
+                    .symlink_metadata()
+                    .is_ok_and(|entry| entry.is_file())
+            {
+                return Err(error.to_string());
+            }
+        }
         Ok(Self::in_directory(cache_dir, engine_version))
     }
 
