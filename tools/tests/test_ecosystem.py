@@ -181,7 +181,7 @@ class DowngradeChecks(unittest.TestCase):
         self.status = dict(installed=False, highest=3, id=self.info["id"], publisher=self.info["publisher"],
                            sandbox_retained=True, version=None, needs_confirmation=False, enabled=False,
                            previous=None, revoked_through=None)
-        self.error = "cavetto-dev error: application selection failed: version downgrade or changed release identity\n"
+        self.error = "cavetto-dev error: version downgrade or changed release identity\n"
 
     def attempt(self, *, code=1, error=None, output="", before=None, after=None):
         def run(command, **kwargs):
@@ -194,6 +194,18 @@ class DowngradeChecks(unittest.TestCase):
         states = [before or self.status, after or self.status]
         with patch.object(self.d, "manage", side_effect=states), patch.object(suite.registry.subprocess, "run", run):
             self.d.install(1, reject=True)
+
+    def test_only_archived_receipts_may_have_the_old_store_prefix(self):
+        legacy = "cavetto-dev error: application selection failed: version downgrade or changed release identity"
+        with self.assertRaises(AssertionError):
+            self.attempt(error=legacy)
+        self.d.project.record.assert_not_called()
+        self.attempt()
+        archived = {**self.d.project.record.call_args.kwargs, "reason": legacy}
+        suite.registry.check_downgrade(archived, self.info["publisher"], archived=True)
+        for changes in ({"reason": legacy + " (offline)"}, {"exit": 2}, {"after": {**self.status, "highest": 1}}):
+            with self.subTest(changes=changes), self.assertRaises(AssertionError):
+                suite.registry.check_downgrade({**archived, **changes}, self.info["publisher"], archived=True)
 
     def test_unrelated_failure_is_not_a_downgrade(self):
         for args in (dict(code=-9), dict(code=2), dict(error="connection refused"), dict(error=""),

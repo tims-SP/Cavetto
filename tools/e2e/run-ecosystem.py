@@ -151,7 +151,7 @@ def published_releases(events):
     return key, signed
 
 
-def verify_downloads(files, events, cli):
+def verify_downloads(files, events, cli, *, archived=False):
     """Verify archived downloads without installing or executing the sample applications."""
     publisher, signed = published_releases(events)
     key = files / "publisher.pub"
@@ -162,7 +162,7 @@ def verify_downloads(files, events, cli):
     require(sha256(key) == publisher, "publisher fingerprint mismatch")
     rejected = [e for e in events if e["target"] == "registry" and e["event"] == "downgrade-rejected"]
     require(len(rejected) == 1, "missing or ambiguous downgrade")
-    registry.check_downgrade(rejected[0], publisher)
+    registry.check_downgrade(rejected[0], publisher, archived=archived)
     for version, archive in archives.items():
         require(sha256(archive) == signed[version], "download digest mismatch")
         info = package(cli, files, control_env(), "verify", "--package", archive, "--public", key)
@@ -284,7 +284,7 @@ def main():
         root = args.out.resolve(strict=True)
         events = json.loads((root / "summary.json").read_text())["events"]
         verify_handoff(events)
-        verify_downloads(root / "downloads", events, args.dev_home.resolve(strict=True) / "bin/cavetto-dev")
+        verify_downloads(root / "downloads", events, args.dev_home.resolve(strict=True) / "bin/cavetto-dev", archived=True)
         print("Verified three signed downloads, downgrade rejection and desktop receipts")
         return
     if not args.sdk or not args.desktop:

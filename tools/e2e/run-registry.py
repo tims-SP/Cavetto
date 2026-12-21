@@ -31,13 +31,16 @@ JOURNAL = "org.example.journal"
 FIRST = "maple syrup"
 SECOND = "mango cake"
 SEPARATE = "ginger tea"
-DOWNGRADE = "cavetto-dev error: application selection failed: version downgrade or changed release identity"
+DOWNGRADE = "cavetto-dev error: version downgrade or changed release identity"
+# Old receipts predate the typed InstallError propagated through AppError::Trust.
+ARCHIVED_DOWNGRADE = "cavetto-dev error: application selection failed: version downgrade or changed release identity"
 TRIAL_FAILURE = "Trial aborted after denied staged write"
 
 
-def check_downgrade(event, publisher):
+def check_downgrade(event, publisher, *, archived=False):
     """Match the CLI diagnostic to a lower release and an unchanged retained profile."""
-    require(type(event["exit"]) is int and event["exit"] == 1 and event["reason"] == DOWNGRADE
+    reasons = (DOWNGRADE, ARCHIVED_DOWNGRADE) if archived else (DOWNGRADE,)
+    require(type(event["exit"]) is int and event["exit"] == 1 and event["reason"] in reasons
             and type(event["version"]) is int and event["version"] == 1, "unexpected rejection")
     require(event["before"] == event["after"], "downgrade changed the retained profile")
     for state in (event["before"], event["after"]):
