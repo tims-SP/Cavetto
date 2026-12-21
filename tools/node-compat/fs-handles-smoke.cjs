@@ -190,6 +190,10 @@ async function main(){
  const privateBuffer=Buffer.alloc(8*1024*1024);
  // The actual OS request may finish before revoke, but this result has not
  // been delivered to JS. Revocation must suppress it even in that case.
+ const watch=fs.watch(p,{recursive:true});
+ const changes=[];
+ watch.on('change',(kind,name)=>changes.push([kind,name]));
+ const watchError=new Promise(resolve=>watch.once('error',resolve));
  const pending=held[7].read(privateBuffer,0,privateBuffer.length,0).then(v=>({ok:v}),e=>({error:e}));
 
  const proceed=new Promise(resolve=>{globalThis.__cavettoReceive=()=>{resolve();return JSON.stringify({accepted:true})}});
@@ -208,6 +212,10 @@ async function main(){
 
  for(const h of held.slice(0,8)){await assert.rejects(h.read(Buffer.alloc(1)),e=>e.code==='EACCES'||e.code==='EBADF');try{await h.close()}catch(e){assert.strictEqual(e.code,'EBADF')}}
  await assert.rejects(fsp.open(p+'/small','r'),e=>e.code==='EACCES');
+ assert.strictEqual((await watchError).code,'EACCES');
+ assert.deepStrictEqual(changes,[]);
+ await new Promise(resolve=>setTimeout(resolve,40));
+ assert(!process.getActiveResourcesInfo().includes('FSEventWrap'));
  state({status:'PASS',bytes:total,range:6,descriptor_cap:128,revoked:8,pending_result_denied:true,codec_budget:true,elapsed_ms:performance.now()-start});
 }
 main().catch(e=>state({status:'FAIL',error:String(e),stack:e.stack}));

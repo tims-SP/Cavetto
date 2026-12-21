@@ -1,6 +1,6 @@
 //! Native TCP provider for an opt-in Node adapter. A shared Tokio reactor owns
 //! sockets; no JS engine calls occur on an I/O thread.
-use cavetto_capability_gateway::DynamicPermissionEngine;
+use cavetto_capability_gateway::{DynamicPermissionEngine, CAP_NET_HTTP};
 use cavetto_evidence_store::ExecutionContext;
 use serde_json::{json, Value};
 use std::{
@@ -265,12 +265,25 @@ impl Drop for TimerGuard {
         self.0.active_timers.fetch_sub(1, Ordering::Relaxed);
     }
 }
+struct HttpBinding {
+    handle: String,
+    origin: String,
+    permissions: Arc<DynamicPermissionEngine>,
+    generation: String,
+}
+impl Drop for HttpBinding {
+    fn drop(&mut self) {
+        self.permissions
+            .release_generation_handle(&self.handle, &self.generation);
+    }
+}
 struct Socket {
     lease: std::sync::Weak<SocketLease>,
     tx: mpsc::Sender<Command>,
     cancel: watch::Sender<bool>,
     handle: String,
     read_credit: bool,
+    http: Option<HttpBinding>,
 }
 enum Event {
     TlsTrace(String),
@@ -428,6 +441,7 @@ impl Acceptor {
                 cancel,
                 handle,
                 read_credit: false,
+                http: None,
             },
             info,
             guard,
@@ -1180,6 +1194,7 @@ impl NodeIo {
                 cancel,
                 handle,
                 read_credit: false,
+                http: None,
             },
         );
         Ok((id,resource,commands,rx))
@@ -1292,12 +1307,59 @@ impl NodeIo {
                 cancel,
                 handle,
                 read_credit: false,
+                http: None,
             },
         );
         self.runtime
             .spawn(run_upgrade(resource, upgrade, commands, rx, parent));
         Ok(())
     }
+    pub fn bind_http(&mut self, id: u64, host: &str, origin: &str) -> Result<(), String> {
+        let socket = self.valid(id).ok_or("EACCES: socket unavailable")?;
+        if socket.http.is_some() {
+            return if self.http_origin(id)?.eq_ignore_ascii_case(origin) {
+                Ok(())
+            } else {
+                Err("EACCES: HTTP origin already bound".into())
+            };
+        }
+        let cancel = socket.cancel.clone();
+        let handle = self
+            .permissions
+            .register_host_locked_handle(
+                CAP_NET_HTTP,
+                &self.ctx.generation_id,
+                host,
+                "network.http",
+                Arc::new(move || {
+                    cancel.send_replace(true);
+                }),
+            )
+            .map_err(|_| "EACCES: HTTP authorization unavailable")?;
+        let socket = self.sockets.get_mut(&id).ok_or("EACCES: socket unavailable")?;
+        socket.http = Some(HttpBinding {
+            handle,
+            origin: origin.to_owned(),
+            permissions: self.permissions.clone(),
+            generation: self.ctx.generation_id.clone(),
+        });
+        Ok(())
+    }
+
+    pub fn http_origin(&self, id: u64) -> Result<&str, String> {
+        let socket = self
+            .valid(id)
+            .ok_or("EACCES: socket unavailable")?;
+        let binding = socket
+            .http
+            .as_ref()
+            .ok_or("EACCES: HTTP binding unavailable")?;
+        if !self.permissions.is_handle_active(&binding.handle) {
+            return Err("EACCES: HTTP binding revoked".into());
+        }
+        Ok(binding.origin.as_str())
+    }
+
     pub fn write(&self, id: u64, cb: u64, bytes: &[u8]) -> bool {
         if let Some(session) = self.duplex.get(&id) {
             return session.feed(bytes);

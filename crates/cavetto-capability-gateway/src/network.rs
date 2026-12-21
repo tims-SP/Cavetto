@@ -20,6 +20,86 @@ use url::Url;
 
 pub const CAP_NET_HTTP: &str = "network.http";
 
+#[derive(Debug, Clone)]
+pub struct HttpScope {
+    method: String,
+    scheme: String,
+    host: String,
+    port: u16,
+    path_prefix: String,
+}
+
+impl HttpScope {
+    fn covers_origin(&self, url: &Url, host: &str) -> bool {
+        self.scheme == url.scheme()
+            && self.host == host
+            && Some(self.port) == url.port_or_known_default()
+    }
+
+    pub fn new(method: &str, url_prefix: &str) -> Result<Self, String> {
+        reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "invalid HTTP method")?;
+        let parsed = parse_scoped_url(url_prefix)?;
+        let host = NetworkGateway::validate_url_security(&parsed)?;
+        if parsed.query().is_some() {
+            return Err("URL prefix must not contain a query".into());
+        }
+        Ok(Self {
+            method: method.into(),
+            scheme: parsed.scheme().into(),
+            host,
+            port: parsed.port_or_known_default().ok_or("URL missing port")?,
+            path_prefix: parsed.path().into(),
+        })
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    fn matches(&self, method: &str, url: &Url, host: &str) -> bool {
+        method == self.method
+            && self.covers_origin(url, host)
+            && reject_ambiguous_path(url.path()).is_ok()
+            && url
+                .path()
+                .strip_prefix(&self.path_prefix)
+                .is_some_and(|rest| {
+                    rest.is_empty() || self.path_prefix.ends_with('/') || rest.starts_with('/')
+                })
+    }
+}
+
+// Check the wire path before the URL parser can remove dot segments.
+fn parse_scoped_url(input: &str) -> Result<Url, String> {
+    if input.contains(['#', '\\']) || input.bytes().any(|b| b <= 32 || b == 127) {
+        return Err("invalid HTTP URL".into());
+    }
+    let (_, rest) = input.split_once("://").ok_or("missing HTTP authority")?;
+    let resource = rest.split('?').next().unwrap_or_default();
+    let (authority, path) = resource.split_once('/').unwrap_or((resource, ""));
+    if authority.is_empty() || authority.contains('@') {
+        return Err("expected an HTTP host without credentials".into());
+    }
+    reject_ambiguous_path(path)?;
+    Url::parse(input).map_err(|_| "invalid HTTP URL".into())
+}
+
+fn reject_ambiguous_path(path: &str) -> Result<(), String> {
+    for token in path.split('%').skip(1) {
+        let decoded = token
+            .get(..2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            .ok_or("malformed percent encoding in path")?;
+        if matches!(decoded, b'.' | b'/' | b'\\' | b'%' | 0..=31 | 127) {
+            return Err("ambiguous path encoding".into());
+        }
+    }
+    if path.split('/').any(|segment| matches!(segment, "." | "..")) {
+        return Err("ambiguous path traversal".into());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HttpRequestSpec {
     pub method: String,
@@ -60,6 +140,7 @@ pub struct NetworkGateway {
     evidence: Option<Arc<dyn EvidenceStoreBackend>>,
     seq: AtomicU64,
     reactor: OnceLock<Result<tokio::runtime::Runtime, String>>,
+    scopes: OnceLock<Vec<HttpScope>>,
     #[cfg(test)]
     pub(crate) test_loopback: bool,
 }
@@ -95,9 +176,103 @@ impl NetworkGateway {
             evidence,
             seq: AtomicU64::new(0),
             reactor: OnceLock::new(),
+            scopes: OnceLock::new(),
             #[cfg(test)]
             test_loopback: false,
         })
+    }
+
+    pub(crate) fn install_scopes(&self, scopes: Vec<HttpScope>) -> Result<(), String> {
+        self.scopes
+            .set(scopes)
+            .map_err(|_| "network scopes already installed".to_string())
+    }
+
+    /// Preconnect admits only the origin, never a method or a stream.
+    pub(crate) fn authorize_http_origin(
+        &self,
+        ctx: &ExecutionContext,
+        origin: &str,
+    ) -> Result<String, String> {
+        let parsed = parse_scoped_url(origin)?;
+        if parsed.query().is_some() || parsed.path() != "/" {
+            return Err("HTTP/2 origin must not contain a query or path".into());
+        }
+        let host = Self::validate_url_security(&parsed)?;
+        let redacted = Self::redact_url(&parsed);
+        if !self.scopes.get().is_some_and(|scopes| {
+            scopes
+                .iter()
+                .any(|scope| scope.covers_origin(&parsed, &host))
+        }) {
+            self.emit_network_audit(ctx, "CONNECT", &redacted, "deny", "origin_denied", None);
+            return Err("origin not authorized by an installed network scope".into());
+        }
+        self.check_host(ctx, "CONNECT", &redacted, &host)?;
+        Ok(host)
+    }
+
+    fn authorize_hop(
+        &self,
+        ctx: &ExecutionContext,
+        method: &str,
+        url: &Url,
+    ) -> Result<String, String> {
+        let redacted = Self::redact_url(url);
+        let host = match Self::validate_url_security(url) {
+            Ok(h) => h,
+            Err(e) => {
+                self.emit_network_audit(ctx, method, &redacted, "deny", "ssrf_blocked", None);
+                return Err(e);
+            }
+        };
+
+        if let Some(scopes) = self.scopes.get() {
+            if !scopes.iter().any(|scope| scope.matches(method, url, &host)) {
+                self.emit_network_audit(ctx, method, &redacted, "deny", "scope_denied", None);
+                return Err("request not authorized by an installed network scope".into());
+            }
+        }
+
+        self.check_host(ctx, method, &redacted, &host)?;
+        Ok(host)
+    }
+
+    fn check_host(
+        &self,
+        ctx: &ExecutionContext,
+        method: &str,
+        redacted: &str,
+        host: &str,
+    ) -> Result<(), String> {
+        let perm = self
+            .permissions
+            .evaluate(ctx, CAP_NET_HTTP, Some(host), None, true);
+        if !perm.allowed {
+            self.emit_network_audit(ctx, method, redacted, "deny", "permission_denied", None);
+            return Err(format!(
+                "network permission denied ({:?}): {}",
+                perm.state, perm.reason
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn authorize_http(
+        &self,
+        ctx: &ExecutionContext,
+        method: &str,
+        url: &str,
+    ) -> Result<(), String> {
+        if self.scopes.get().is_none() {
+            return Err("network scopes not installed".into());
+        }
+        reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "invalid HTTP method")?;
+        let parsed = parse_scoped_url(url)?;
+        let redacted = Self::redact_url(&parsed);
+        self.authorize_hop(ctx, method, &parsed)?;
+        self.emit_network_audit(ctx, method, &redacted, "allow", "permitted", None);
+        Ok(())
     }
 
     pub fn redact_url(url: &Url) -> String {
@@ -229,45 +404,18 @@ impl NetworkGateway {
             return Err("the transport owns the Host header".into());
         }
 
-        let mut current_url = Url::parse(&spec.url).map_err(|e| format!("invalid URL: {e}"))?;
+        let mut current_url = if self.scopes.get().is_some() {
+            parse_scoped_url(&spec.url)?
+        } else {
+            Url::parse(&spec.url).map_err(|e| format!("invalid URL: {e}"))?
+        };
         let method_upper = spec.method.to_ascii_uppercase();
         let method = reqwest::Method::from_bytes(method_upper.as_bytes())
             .map_err(|e| format!("invalid HTTP method: {e}"))?;
 
         for hop in 0..=spec.max_redirects {
             let redacted = Self::redact_url(&current_url);
-            let host = match Self::validate_url_security(&current_url) {
-                Ok(h) => h,
-                Err(e) => {
-                    self.emit_network_audit(
-                        ctx,
-                        &method_upper,
-                        &redacted,
-                        "deny",
-                        "ssrf_blocked",
-                        None,
-                    );
-                    return Err(e);
-                }
-            };
-
-            let perm = self
-                .permissions
-                .evaluate(ctx, CAP_NET_HTTP, Some(&host), None, true);
-            if !perm.allowed {
-                self.emit_network_audit(
-                    ctx,
-                    &method_upper,
-                    &redacted,
-                    "deny",
-                    "permission_denied",
-                    None,
-                );
-                return Err(format!(
-                    "network permission denied ({:?}): {}",
-                    perm.state, perm.reason
-                ));
-            }
+            let host = self.authorize_hop(ctx, &method_upper, &current_url)?;
 
             enum HopOutcome {
                 Redirect {

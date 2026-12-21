@@ -770,9 +770,38 @@ impl Authority {
                             return Err("EACCES: capability revoked".into());
                         }
                         let prefix = parent.to_string_lossy().replace('\\', "/");
-                        for e in dir.read_dir(p.join(&parent)).map_err(ioerr)? {
-                            let e = e.map_err(ioerr)?;
-                            let t = e.file_type().map_err(ioerr)?;
+                        let listing = match dir.read_dir(p.join(&parent)) {
+                            Ok(listing) => listing,
+                            Err(e)
+                                if snapshot
+                                    && e.kind() == std::io::ErrorKind::NotFound
+                                    && !parent.as_os_str().is_empty() =>
+                            {
+                                continue
+                            }
+                            Err(e) => return Err(ioerr(e)),
+                        };
+                        for e in listing {
+                            let e = match e {
+                                Ok(e) => e,
+                                Err(e)
+                                    if snapshot
+                                        && e.kind() == std::io::ErrorKind::NotFound =>
+                                {
+                                    continue
+                                }
+                                Err(e) => return Err(ioerr(e)),
+                            };
+                            let t = match e.file_type() {
+                                Ok(t) => t,
+                                Err(e)
+                                    if snapshot
+                                        && e.kind() == std::io::ErrorKind::NotFound =>
+                                {
+                                    continue
+                                }
+                                Err(e) => return Err(ioerr(e)),
+                            };
                             let name = e.file_name();
                             bytes += name.len() + prefix.len();
                             if entries.len() >= 16384 || bytes > MAX_BINARY {
@@ -791,9 +820,17 @@ impl Authority {
                                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                                     Err(e) => return Err(ioerr(e)),
                                 };
+                                let mut value = metadata_json(meta);
+                                if args[1].as_bool() == Some(true) && t.is_symlink() {
+                                    let target = match dir.metadata(p.join(&relative)) {
+                                        Ok(target) => metadata_json(target),
+                                        Err(_) => Value::Null,
+                                    };
+                                    value["target"] = target;
+                                }
                                 entries.push(json!([
                                     relative.to_string_lossy().replace('\\', "/"),
-                                    metadata_json(meta)
+                                    value
                                 ]));
                             } else {
                                 #[cfg(unix)]

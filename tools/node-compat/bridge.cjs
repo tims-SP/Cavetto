@@ -132,6 +132,7 @@ Object.defineProperty(globalThis,'__cavettoNodePump',{value:pump,writable:false,
 function startWorker(id,filename,input,ids,buffers,shareEnv){
  return result(control(JSON.stringify(['worker_start',[id,filename,input,ids,shareEnv]]),buffers));
 }
+const watchResources=new Map(), watchTimers=new WeakSet();
 function activeResources() {
  const active=Array(fileQueue.pending).fill('FSReqCallback');
  for(const {op} of tasks.values()) {
@@ -143,6 +144,7 @@ function activeResources() {
  for(const server of servers.values())if(server.listening)active.push(server.path?'PipeServerWrap':'TCPServerWrap');
  for(const child of childEvents.values())if(child.referenced)active.push('ProcessWrap');
  for(const worker of workerEvents.values())if(worker.referenced)active.push('Worker');
- return active.concat(activeTimers());
+ for(const count of watchResources.values())for(let i=0;i<count;i++)active.push('FSEventWrap');
+ return active.concat(activeTimers(watchTimers));
 }
-module.exports={iterations,activeResources,childEvents,clusterEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};
+module.exports={iterations,activeResources,watchResources,watchTimers,childEvents,clusterEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};

@@ -11,7 +11,9 @@ export {BroadcastChannel} from "./broadcast.ts";
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
 import {netBusy,receiveNet,unpackTransfer,setupNet,sendBack} from "./child-net-channel.ts";
-import type {NetReply,Transfer,Ticket} from "./thread-net-protocol.ts";
+import {filesBusy,receiveFile,setupFiles} from "./worker-files.ts";
+import type {FileReply} from "./thread-file-protocol.ts";
+import type {NetReply,Transfer} from "./thread-net-protocol.ts";
 import {encodeMessage} from "./thread-message.ts";
 import {Readable,Writable} from "node:stream";
 import {childStdio} from "./worker-stdio.ts";
@@ -19,11 +21,11 @@ type CpuRequest = {kind: "cpu"; request: number};
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
-type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Ticket[]; environment: [unknown, unknown][]; stdin?: boolean; resourceLimits?: {stackSizeMb?: number}};
+type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Transfer["tickets"]; environment: [unknown, unknown][]; stdin?: boolean; resourceLimits?: {stackSizeMb?: number}};
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadReceive: (message: unknown) => void;
-  __cavettoThreadService: (frame:Reply|NetReply|Transfer|CpuRequest)=>void;
+  __cavettoThreadService: (frame:Reply|NetReply|FileReply|Transfer|CpuRequest)=>void;
   __cavettoThreadTake: () => string;
 };
 const input = host.__cavettoThreadInput;
@@ -61,7 +63,9 @@ installFinalization(process);
 process.exit=exit;
 connect(threadId,frame=>transmit("service",encodeMessage(frame)));
 setupNet(frame=>transmit("service",encodeMessage(frame)));
+setupFiles(frame=>transmit("service",encodeMessage(frame)));
 host.__cavettoThreadService=frame=>runEntry(()=>{
+  if(frame.kind==="file") return receiveFile(frame);
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="cpu") return deliverCpu(frame);
   if(frame.kind==="bindings") { parentPort.emit("message",unpackTransfer(frame));return; }
@@ -133,7 +137,7 @@ host.__cavettoThreadReceive = message => runEntry(()=>{ parentPort.emit("message
 host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
-  const idle=()=>(closed || !parentPort.listenerCount("message")) && !busy() && !netBusy() &&
+  const idle=()=>(closed || !parentPort.listenerCount("message")) && !busy() && !netBusy() && !filesBusy() &&
     !childStdio.stdinWaiting() && childStdio.pendingOutput() === 0;
   if (idle()) runEntry(()=>{process.emit("beforeExit",exitCode())});
   const done=hasExited()||idle();
