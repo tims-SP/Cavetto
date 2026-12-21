@@ -1,6 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
-import { createMemo, createSignal, Show } from "solid-js";
+import { createMemo, createSignal, flush, Show } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { FilterSummary } from "./work-list.tsx";
 
@@ -34,6 +34,7 @@ interface StorageInfo {
 interface FileState {
   backend?: string;
   picker?: string;
+  remoteOffer?: { id: string; label: string };
   files: string[];
   listError?: string;
   task?: FileTask;
@@ -44,6 +45,34 @@ interface FileState {
   canOpenHome?: boolean;
   importPending?: boolean;
   importStatus?: string;
+}
+
+// The provider supplies a display name, never a URL or an account credential.
+// Keep the opaque handle out of labels, node IDs and diagnostic values.
+function remoteDestination(offer: FileState["remoteOffer"]) {
+  if (!offer || typeof offer.id !== "string" || !offer.id.trim() || typeof offer.label !== "string") return;
+  const label = offer.label.trim();
+  if (!label || label.includes(offer.id)) return;
+  if (/[:@?#%=\\\p{C}]|\/\/|\b(?:bearer|password|token)\b/iu.test(label)) return;
+  return { id: offer.id, label };
+}
+
+// Scene values are observable even when the UI only shows a generic error.
+function publicReceipt(result?: SaveReceipt): SaveReceipt | undefined {
+  if (!result) return;
+  const { status, file, reason, bytes, sha256 } = result;
+  if (status === "failed") {
+    return reason && failureHelp(reason) ? { status, reason } : { status };
+  }
+  if (status === "cancelled") return { status };
+  if (status !== "saved" && status !== "recovered" && status !== "conflict") return { status: "unknown" };
+  const receipt: SaveReceipt = { status };
+  if (typeof file === "string" && /^(Documents|Archive)\/article-[a-f0-9]{16}\.txt$/.test(file)) receipt.file = file;
+  if (status !== "conflict") {
+    if (typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0) receipt.bytes = bytes;
+    if (typeof sha256 === "string" && /^[a-f0-9]{64}$/.test(sha256)) receipt.sha256 = sha256;
+  }
+  return receipt;
 }
 
 function quantity(value: number, unit: "app" | "file" | "byte") {
@@ -83,7 +112,11 @@ function receiptValue(result?: SaveReceipt) {
 function recovery(result?: SaveReceipt) {
   if (result?.status === "cancelled") return "To try again, select the article on Board and choose Save as…";
   if (result?.status !== "failed") return;
-  switch (result.reason) {
+  return failureHelp(result.reason) ?? "Check your files first. To try again, select the article on Board and choose Save as…";
+}
+
+function failureHelp(reason?: string) {
+  switch (reason) {
     case "Destination unavailable":
       return "The folder is unavailable. On Board, choose Save as… and pick a different folder.";
     case "Save access expired or revoked":
@@ -95,8 +128,6 @@ function recovery(result?: SaveReceipt) {
     case "Library unavailable":
     case "Files storage unavailable":
       return "Check storage space and file access. On Board, choose Save as… to try again.";
-    default:
-      return "Check your files first. To try again, select the article on Board and choose Save as…";
   }
 }
 
@@ -153,7 +184,7 @@ start<FileState>({ files: [] }, (state, request) => {
     return typeof value === "string" ? value : value.exact;
   };
   const [receiptDetails, setReceiptDetails] = createSignal<string>();
-  const receipt = () => state().receipt;
+  const receipt = createMemo(() => publicReceipt(state().receipt));
   const saving = () => state().task && state().task?.phase !== "finished";
   // A held press follows progress on one task, never a replacement save.
   const cancellableId = () => {
@@ -211,20 +242,65 @@ start<FileState>({ files: [] }, (state, request) => {
         </Show>
       </row>
       <Show when={picker()} keyed>
-        {current => (
-          <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
-            <Heading id="picker-title" level={3}>{"Save “" + current.title + "” in Cavetto Home"}</Heading>
-            {/* The host offers only a title. Import and sync support confer no remote save grant. */}
-            <label id="save-destination-scope" role="status" width="full" color={theme().muted} fontSize={13}>
-              WebDAV is unavailable for this save.
-            </label>
-            <row flexWrap={true} gap={6}>
-              <Action id="save-documents" primary onClick={() => { if (state() === current.frame) request("documents"); }}>Documents</Action>
-              <Action id="save-archive" onClick={() => { if (state() === current.frame) request("archive"); }}>Archive</Action>
-              <Action id="save-cancel" quiet onClick={() => { if (state() === current.frame) request("cancel"); }}>Cancel</Action>
-            </row>
-          </column>
-        )}
+        {current => {
+          const offer = remoteDestination(current.frame.remoteOffer);
+          const [step, setStep] = createSignal<"choose" | "review" | "pending">("choose");
+          function currentRequest() {
+            // Solid batches writes. A replacement state or Back can arrive
+            // before the tick that removes a queued press's original target.
+            flush();
+            return state() === current.frame && step() !== "pending";
+          }
+          function finish(action: "documents" | "archive" | "cancel" | "save_remote") {
+            if (!currentRequest()) return;
+            if (action === "save_remote") {
+              if (!offer || step() !== "review") return;
+              request("save_remote", { id: offer.id });
+            } else {
+              if (action !== "cancel" && step() !== "choose") return;
+              request(action);
+            }
+            if (offer) setStep("pending");
+          }
+          function prompt() {
+            if (!offer) return "WebDAV is unavailable for this save.";
+            if (step() === "pending") return "Waiting for Files…";
+            if (step() === "review") return "Upload a copy to WebDAV · " + offer.label + "?";
+            return "Choose Cavetto Home or WebDAV.";
+          }
+          return (
+            <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
+              <Heading id="picker-title" level={3}>{"Save “" + current.title + "”" + (offer ? "" : " in Cavetto Home")}</Heading>
+              <label id="save-destination-scope" role="status" width="full" color={theme().muted} fontSize={13}>
+                {prompt()}
+              </label>
+              <Show when={step() === "choose" && offer} keyed>
+                {target => (
+                  <Action id="save-remote" fullWidth onClick={() => { if (currentRequest()) setStep("review"); }}>
+                    {"WebDAV · " + target.label}
+                  </Action>
+                )}
+              </Show>
+              <Show when={step() === "review"}>
+                <Action id="save-remote-back" fullWidth onClick={() => { if (currentRequest()) setStep("choose"); }}>
+                  Back to destinations
+                </Action>
+              </Show>
+              <row flexWrap={true} gap={6}>
+                <Show when={step() === "choose"}>
+                  <Action id="save-documents" primary onClick={() => finish("documents")}>Documents</Action>
+                  <Action id="save-archive" onClick={() => finish("archive")}>Archive</Action>
+                </Show>
+                <Show when={step() === "review"}>
+                  <Action id="save-remote-confirm" primary onClick={() => finish("save_remote")}>Confirm upload</Action>
+                </Show>
+                <Show when={step() !== "pending"}>
+                  <Action id="save-cancel" quiet onClick={() => finish("cancel")}>Cancel</Action>
+                </Show>
+              </row>
+            </column>
+          );
+        }}
       </Show>
       <Show when={state().task}>
         <row gap={10} align="center" flexWrap={true}>
