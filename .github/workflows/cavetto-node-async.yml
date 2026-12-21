@@ -168,6 +168,7 @@ jobs:
           node tools/node-compat/rsa-provider-cases.mts node-official "$exe" > results/node-compat/provider-assertions.jsonl
           node tools/node-compat/http-interop.mts "$exe" > results/node-compat/http-interop.json
           node tools/node-compat/http2-interop.mts "$exe" > results/node-compat/http2-interop.json
+          node tools/node-compat/http2-concurrent-interop.mts "$exe" > results/node-compat/http2-concurrent-interop.json
           node tools/node-compat/http2-diagnostics-interop.mts "$exe" > results/node-compat/http2-diagnostics-interop.json
           node tools/node-compat/net-diagnostics-interop.mts "$exe" > results/node-compat/net-diagnostics-interop.json
           node tools/node-compat/http-accept-interop.mts "$exe" > results/node-compat/http-accept.json
