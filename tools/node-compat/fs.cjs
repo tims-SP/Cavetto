@@ -34,9 +34,6 @@ function wrap(start,cb,voidResult){if(typeof cb!=='function')throw Object.assign
 class Stats {
  static fromMetadata(metadata,options){
    const stats=new Stats(metadata);
-   for(const key of ['file','directory','symlink','socket']){
-     if(Object.hasOwn(stats,key))Object.defineProperty(stats,key,{enumerable:false});
-   }
    if(options?.bigint===true){
      for(const [key,value] of Object.entries(stats)){
        if(typeof value==='string'||typeof value==='number')stats[key]=BigInt(value);
@@ -54,7 +51,13 @@ class Stats {
    m.symlink=(m.mode&0o170000)===0o120000;
 
   }
-  Object.assign(this,m);this.mode=m.mode??(m.directory?0o40700:m.file?0o100600:0);}
+  Object.assign(this,m);
+  this.mode=m.mode??(m.directory?0o40700:m.file?0o100600:0);
+  // Native type predicates share one representation with legacy Stats.
+   for(const key of ['file','directory','symlink','socket']){
+     if(Object.hasOwn(this,key))Object.defineProperty(this,key,{enumerable:false});
+   }
+ }
  isFile(){return this.file}isDirectory(){return this.directory}isSymbolicLink(){return this.symlink}
  isBlockDevice(){return (Number(this.mode)&0o170000)===0o060000}
  isCharacterDevice(){return (Number(this.mode)&0o170000)===0o020000}
