@@ -94,6 +94,18 @@ jobs:
             libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev libpulse0 \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool imagemagick x11-utils xfwm4 dbus-daemon libglib2.0-bin
+      - name: Check the two MSVC FFmpeg dependency rules before Cargo
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/cavetto-acceptance-20261222' && inputs.target == 'windows' && github.event.inputs.targets == 'windows'
+        id: ffmpeg_probe
+        # Defer this extra assertion until the native gates have also run.
+        continue-on-error: true
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
+          python tools/build_media.py fetch || exit /b 1
+          python tools/e2e/run-ffmpeg-two-objects.py || exit /b 1
       - name: Build trusted sources and Dev CLI
         run: |
           npm ci --no-audit --no-fund
@@ -251,6 +263,9 @@ jobs:
           FONTCONFIG_FILE="$fonts" cargo test --locked -p cavetto-dev-host --test responsiveness \
             input_and_scroll_during_real_js_stalls -- --ignored --nocapture --test-threads=1 | grep 'IR01/02 JS interval' | tee target/reports/overlap.txt
           test "$(wc -l < target/reports/overlap.txt)" -eq 2
+      - name: Require the temporary MSVC probe to pass before packaging
+        if: steps.ffmpeg_probe.outcome == 'failure'
+        run: exit 1
       - name: Package the accepted development build
         run: python tools/package_core.py "$TARGET_NAME"
       - name: Play from the extracted Web Preview launcher

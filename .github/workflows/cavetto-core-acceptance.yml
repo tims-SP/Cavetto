@@ -84,7 +84,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Split only single-platform diagnostics on the temporary acceptance branch.
+  # Keep automatic runs and multi-platform acceptance on the original key.
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/codex/cavetto-acceptance-20261222' &&
+      (inputs.targets == 'windows' || inputs.targets == 'macos' || inputs.targets == 'ios-simulator') &&
+      format('-{0}', inputs.targets) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
