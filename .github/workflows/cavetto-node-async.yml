@@ -232,7 +232,7 @@ jobs:
           node tools/node-compat/official-extra.mts node-official "$exe" \
             buffer-indexof buffer-iterator buffer-concat buffer-includes buffer-inheritance buffer-no-negative-allocation \
             buffer-parent-property buffer-prototype-inspect buffer-resizable buffer-safe-unsafe \
-            buffer-slow fs-readfile-fd fs-promises-readfile-with-fd fs-readfile-flags fs-read-file-sync fs-readv fs-readv-promises fs-readv-promisify > results/node-compat/buffer-views.jsonl
+            buffer-slow buffer-fill fs-readfile-buffer-option fs-readfile-fd fs-promises-readfile-with-fd fs-readfile-flags fs-read-file-sync fs-readv fs-readv-promises fs-readv-promisify > results/node-compat/buffer-views.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" stream-event-names stream-err-multiple-callback-construction stream-pipe-objectmode-to-non-objectmode stream-readable-default-encoding > results/node-compat/stream-state.jsonl
           TERM=xterm node tools/node-compat/official-extra.mts node-official "$exe" readline-csi readline-promises-csi readline-tab-complete readline-promises-tab-complete readline-interface readline-promises-interface > results/node-compat/readline-terminal.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" http2-generic-streams-sendfile > results/node-compat/http2-duplex-file.jsonl

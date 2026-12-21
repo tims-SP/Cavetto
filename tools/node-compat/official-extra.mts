@@ -9,8 +9,9 @@ import config from "./build.cjs";
 import programs from "./precompiled-programs.cjs";
 import loaderConfig from "./loader-build.cjs";
 
-const [, , checkout, executable, ...selection] = process.argv;
-if (!checkout || !executable) throw Error("Expected Node checkout and node_async executable");
+const [, , sourceRoot, executable, ...selection] = process.argv;
+if (!sourceRoot || !executable) throw Error("Expected Node checkout and node_async executable");
+const checkout = resolve(sourceRoot);
 const binary = resolve(executable);
 const here = import.meta.dirname;
 const manifest = JSON.parse(readFileSync(join(here,"official-cohorts.json"),"utf8"));
