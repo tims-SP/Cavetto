@@ -5,6 +5,7 @@ const {Readable,Writable}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
 const {assertEncoding}=require('./fs-directory.ts');
+const {validateOffsetLengthRead,validateOffsetLengthWrite}=require('./fs-range.cjs');
 const MAX=8*1024*1024;
 const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
 const mode=(v,def=0o666)=>v===undefined||v===null?def:permissions(v);
@@ -35,12 +36,13 @@ function readArgs(buffer,offset,length,position){
  offset??=0;
  if(typeof offset!=='number')throw fail('The "offset" argument must be of type number. Received '+require('./argument-errors.ts').received(offset));
  if(!Number.isInteger(offset))throw rangeError('offset','It must be an integer.',offset);
- if(offset<0)throw rangeError('offset','It must be >= 0.',offset);
+ if(offset<0||offset>Number.MAX_SAFE_INTEGER)throw rangeError('offset','It must be >= 0 && <= '+Number.MAX_SAFE_INTEGER+'.',offset);
  length=Number(length??bytes.length-offset);
  if(!Number.isInteger(length))throw rangeError('length','It must be an integer.',length);
  if(length<0)throw rangeError('length','It must be >= 0.',length);
  if(!bytes.length&&length>0)throw fail("The argument 'buffer' is empty and cannot be written. Received "+require('util').inspect(buffer),'ERR_INVALID_ARG_VALUE');
- if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset>bytes.length||length>bytes.length-offset||length>MAX)throw rangeError('length','It must be <= '+Math.min(MAX,Math.max(bytes.length-offset,0))+'.',length);
+ validateOffsetLengthRead(offset,length,bytes.length);
+ if(length>MAX)throw rangeError('length','It must be <= '+Math.min(MAX,Math.max(bytes.length-offset,0))+'.',length);
  return {buffer,bytes,offset,length,position:readPosition(position)};
 }
 function writeArgs(data,offset,length,position){
@@ -55,10 +57,9 @@ function writeArgs(data,offset,length,position){
  if(offset===undefined||offset===null)offset=0;
  else if(typeof offset!=='number')throw fail('The "offset" argument must be of type number. Received '+require('./argument-errors.ts').received(offset));
  else if(!Number.isInteger(offset))throw rangeError('offset','It must be an integer.',offset);
- else if(offset<0)throw rangeError('offset','It must be >= 0.',offset);
+ else if(offset<0||offset>Number.MAX_SAFE_INTEGER)throw rangeError('offset','It must be >= 0 && <= '+Number.MAX_SAFE_INTEGER+'.',offset);
  if(typeof length!=='number')length=bytes.length-offset;
- else if(!Number.isInteger(length))throw rangeError('length','It must be an integer.',length);
- else if(length<0)throw rangeError('length','It must be >= 0.',length);
+ validateOffsetLengthWrite(offset,length,bytes.length);
  checkRange(bytes,offset,length);
  return {buffer:data,bytes:bytes.subarray(offset,offset+length),position:pos(position)};
 }

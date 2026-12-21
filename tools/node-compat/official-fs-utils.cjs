@@ -3,3 +3,4 @@
 const {BigIntStats}=require('./official-bindings.cjs').internalBinding('fs');
 const {validateRmdirOptions}=require('./fs-rmdir.cjs');
 module.exports={BigIntStats,validateRmdirOptions};
+Object.assign(module.exports,require('./fs-range.cjs'));
