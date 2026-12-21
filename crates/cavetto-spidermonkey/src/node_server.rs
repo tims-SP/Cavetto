@@ -808,6 +808,55 @@ impl Drop for ConnectionGuard {
     }
 }
 
+// Register HTTP/1 sockets in accept order. Spawning the worker first can
+// let a later request reach JS before the earlier connection event.
+struct AcceptedHttp {
+    active: Arc<()>,
+    stop_socket: watch::Sender<bool>,
+    socket_cancel: watch::Receiver<bool>,
+    ending: watch::Receiver<bool>,
+    guard: ConnectionGuard,
+}
+
+fn register_http(
+    events: &Events,
+    server: u64,
+    local: Option<SocketAddr>,
+    peer: Option<SocketAddr>,
+    encrypted: bool,
+    server_name: Option<String>,
+) -> Option<AcceptedHttp> {
+    let connection = id();
+    let active = Arc::new(());
+    let (stop_socket, socket_cancel) = watch::channel(false);
+    let (drain, ending) = watch::channel(false);
+    let meta = json!({
+        "remoteAddress": peer.map(|addr| addr.ip().to_string()),
+        "remotePort": peer.map(|addr| addr.port()),
+        "localAddress": local.map(|addr| addr.ip().to_string()),
+        "localPort": local.map(|addr| addr.port()),
+        "encrypted": encrypted,
+        "servername": server_name,
+    });
+    let control = ConnectionControl {
+        drain,
+        server,
+        active: Arc::downgrade(&active),
+        stop: stop_socket.clone(),
+    };
+    if events.send(Event::Connection(server, connection, meta, control)).is_err() {
+        return None;
+    }
+    let guard = ConnectionGuard(events.clone(), server, connection);
+    Some(AcceptedHttp {
+        active,
+        stop_socket,
+        socket_cancel,
+        ending,
+        guard,
+    })
+}
+
 async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     stream: I,
     h2: bool,
@@ -815,38 +864,27 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
     encrypted: bool,
-    server_name: Option<String>,
+    accepted: Option<AcceptedHttp>,
     grant: Arc<ListenerGrant>,
     events: Events,
     metrics: Arc<Metrics>,
     lease: Arc<SocketLease>,
     header_deadline: Duration,
 ) {
-    let connection = id();
     if h2 {
+        let connection = id();
         let _guard = ConnectionGuard(events.clone(), server, connection);
         http2::serve(stream, connection, server, local, peer, encrypted, grant.into(), events, metrics, Arc::downgrade(&lease)).await;
         return;
     }
-    let active = Arc::new(());
+    let Some(AcceptedHttp {
+        active, stop_socket, mut socket_cancel, mut ending, guard: connection_guard,
+    }) = accepted else { return };
+    let connection = connection_guard.2;
     let relaxed = grant.validation & validation::RELAXED != 0;
     let prefix = Prefix::default();
     let (serving, mut in_handler) = watch::channel(false);
     let first = prefix.clone();
-    let (stop_socket, mut socket_cancel) = watch::channel(false);
-    let (drain, mut ending) = watch::channel(false);
-    let _connection = {
-        let meta = json!({"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),
-            "localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"servername":server_name});
-        let control = ConnectionControl {
-            drain,
-            server,
-            active: Arc::downgrade(&active),
-            stop: stop_socket.clone(),
-        };
-        if events.send(Event::Connection(server, connection, meta, control)).is_err() { return; }
-        ConnectionGuard(events.clone(), server, connection)
-    };
     let mut cancel = grant.cancel.subscribe();
     let mut stop = grant.stop_accepting.subscribe();
     // An ordinary close drains in-flight replies. Revocation always wins.
@@ -1326,8 +1364,13 @@ impl NodeServer {
                 metrics.accepted_sockets.fetch_add(1,Ordering::Relaxed);
                 let Ok(lease)=SocketLease::admit(&metrics) else{drop(stream);continue};
                 let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();let raw=raw.clone().map(|r| (r, listener.guard.clone()));
+                if stream.set_nodelay(true).is_err(){continue}
+                let accepted = if !h2 && raw.is_none() && tls.is_none() {
+                    register_http(&events, sid, Some(local), Some(peer), false, None)
+                } else {
+                    None
+                };
                 tokio::spawn(async move{
-                    if stream.set_nodelay(true).is_err(){return}
                     if raw.is_some(){lease.attach(&stream);}
                     let metadata = || json!({
                         "server": sid, "remoteAddress":peer.ip().to_string(), "remotePort":peer.port(),
@@ -1397,14 +1440,17 @@ impl NodeServer {
                             }
                         } else {
                             let name = stream.get_ref().1.server_name().map(str::to_owned);
-                            serve(stream,h2,sid,Some(local),Some(peer),true,name,grant,events,metrics,lease,header_deadline).await;
+                            let accepted = if h2 { None } else {
+                                register_http(&events, sid, Some(local), Some(peer), true, name)
+                            };
+                            serve(stream,h2,sid,Some(local),Some(peer),true,accepted,grant,events,metrics,lease,header_deadline).await;
                         }
                     } else if let Some((acceptor, guard)) = raw {
                         if grant.valid() {
                             acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, metadata()).await;
                         }
                     } else {
-                        serve(stream,h2,sid,Some(local),Some(peer),false,None,grant,events,metrics,lease,header_deadline).await
+                        serve(stream,h2,sid,Some(local),Some(peer),false,accepted,grant,events,metrics,lease,header_deadline).await
                     }
                 });
             }
