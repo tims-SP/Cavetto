@@ -426,6 +426,34 @@ impl Core {
         {
             return Err("caller selected another save provider".into());
         }
+        self.authorize_save_destination(caller, provider, root, name)
+    }
+
+    /// Check the exact provider generation confirmed by the Host for this save.
+    /// As with [`Self::authorize_save`], borrowed bytes still require the owner's
+    /// delegation and [`Exchange::accept_save`] for this same provider.
+    ///
+    /// # Errors
+    /// Rejects an unavailable or undeclared selection, missing authority, or
+    /// an invalid destination. The default provider is never substituted.
+    pub fn authorize_selected_save(
+        &self,
+        caller: &Subject,
+        provider: &Subject,
+        root: &Path,
+        name: &str,
+    ) -> Result<PathBuf, String> {
+        self.resolve_selected_dependency(caller, exchange::Operation::Save, 1, provider)?;
+        self.authorize_save_destination(caller, provider, root, name)
+    }
+
+    fn authorize_save_destination(
+        &self,
+        caller: &Subject,
+        provider: &Subject,
+        root: &Path,
+        name: &str,
+    ) -> Result<PathBuf, String> {
         if self.running[provider.app()]
             .manifest
             .as_ref()
