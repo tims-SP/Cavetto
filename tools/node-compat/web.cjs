@@ -3,6 +3,24 @@ const zlib=require('node:zlib');
 const crypto=require('node:crypto');
 const {AsyncLocalStorage}=require('node:async_hooks'),jose=require('jose'),{AsyncLocalStorageContextManager}=require('@opentelemetry/context-async-hooks'),otel=require('@opentelemetry/api');
 const check=(v,m)=>{if(!v)throw Error(m)};
+{
+  const {PassThrough} = require('node:stream');
+  const {createInterface} = require('node:readline');
+  const {stripVTControlCharacters} = require('node:util');
+  const input = new PassThrough();
+  const rl = createInterface({input, terminal: true});
+  const lines = [];
+  rl.on('history', h => lines.push('history ' + h[0]));
+  rl.on('line', line => lines.push('line ' + line));
+  rl.write('ac');
+  rl.write(null, {name: 'left'});
+  rl.write('b');
+  rl.write('\n');
+  check(JSON.stringify(rl.history) === '["abc"]', 'readline history');
+  check(lines.join('|') === 'history abc|line abc', 'readline history before line');
+  rl.close();
+  check(stripVTControlCharacters('\u001ba') === '\u001ba', 'stripVTControlCharacters preserves ESC a');
+}
 check(require("node:module").isBuiltin("crypto") && !require("module").isBuiltin("fs"), "WASI module limits");
 const loader=require("node:module");
 const webRequire=loader.createRequire("/app/web.cjs");

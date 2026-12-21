@@ -1,5 +1,9 @@
 // Spec: docs/specs/node-compat.md
-import {Readline} from "./cursor.ts";
+import {inspect} from "node:util";
+import {received} from "./argument-errors.ts";
+import {TerminalEditor} from "./readline-editor.ts";
+import {LineHistory, type LineHistoryOptions} from "./readline-history.ts";
+import {moveCursor, Readline} from "./cursor.ts";
 export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
 import {EventEmitter} from "node:events";
 import {StringDecoder} from "node:string_decoder";
@@ -9,7 +13,9 @@ import {columns, displayPosition} from "./readline-display.ts";
 type CompleterResult = [string[], string];
 type Completer = (line: string, callback: (error: Error | null, result?: CompleterResult) => void) => void | CompleterResult | Promise<CompleterResult>;
 
-type Options = {
+type EditKey = Parameters<TerminalEditor["edit"]>[0];
+type Options = LineHistoryOptions & {
+  tabSize?: number;
   input: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream | undefined;
   terminal?: boolean;
@@ -25,6 +31,33 @@ type Answer = (line: string) => void;
 
 const isBreak = (ch: string | undefined) => ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
 
+function validateEditingOptions(setup: {completer?: unknown; tabSize?: unknown}): void {
+  if (setup.completer !== undefined && typeof setup.completer !== "function") {
+    throw Object.assign(new TypeError("The argument 'completer' is invalid. Received " + inspect(setup.completer)), {
+      code: "ERR_INVALID_ARG_VALUE",
+    });
+  }
+
+  const tabSize = setup.tabSize;
+  if (tabSize !== undefined) {
+    if (typeof tabSize !== "number") {
+      throw Object.assign(new TypeError('The "tabSize" argument must be of type number. Received ' + received(tabSize)), {
+        code: "ERR_INVALID_ARG_TYPE",
+      });
+    }
+    if (!Number.isInteger(tabSize)) {
+      throw Object.assign(new RangeError(`The value of "tabSize" is out of range. It must be an integer. Received ${inspect(tabSize, {colors: false})}`), {
+        code: "ERR_OUT_OF_RANGE",
+      });
+    }
+    if (tabSize < 1 || tabSize > 4_294_967_295) {
+      throw Object.assign(new RangeError(`The value of "tabSize" is out of range. It must be >= 1 && <= 4294967295. Received ${inspect(tabSize, {colors: false})}`), {
+        code: "ERR_OUT_OF_RANGE",
+      });
+    }
+  }
+}
+
 class LineReader extends EventEmitter {
   readonly input: NodeJS.ReadableStream;
   readonly output: NodeJS.WritableStream | undefined;
@@ -32,28 +65,52 @@ class LineReader extends EventEmitter {
   readonly #decoder = new StringDecoder("utf8");
   readonly #dumb: boolean;
   readonly #signal: AbortSignal | undefined;
-  readonly #crlfDelay: number;
+  readonly crlfDelay: number;
   #crAt = -Infinity;
   #prompt: string;
-  #completer: Completer | undefined;
+  completer: Completer | undefined;
   #tabCount = 0;
   #question: {answer: Answer; cancel?: (error: Error) => void; cleanup: () => void} | undefined;
   declare closed?: boolean;
   declare paused?: boolean;
   #iterator: AsyncIterableIterator<string> | undefined;
-  line = "";
+  readonly #editor = new TerminalEditor();
+  readonly #history: LineHistory;
+  #prefix: string | undefined;
+  tabSize: number;
+  get line() { return this.#editor.line; }
+  set line(value: string) { this.#editor.reset(value); }
+  get cursor(): number | undefined { return this.terminal ? this.#editor.cursor : undefined; }
+  set cursor(value: number) { this.#editor.cursor = value; }
+  get history() { return this.#history.history; }
+  set history(value: string[]) { this.#history.history = value; }
+  get historyIndex() { return this.#history.historyIndex; }
+  set historyIndex(value: number) { this.#history.historyIndex = value; }
+  get historySize() { return this.#history.historySize; }
+  set historySize(value: number) { this.#history.historySize = value; }
+  get removeHistoryDuplicates() { return this.#history.removeHistoryDuplicates; }
+  set removeHistoryDuplicates(value: boolean) { this.#history.removeHistoryDuplicates = value; }
   escapeCodeTimeout: number;
 
-  constructor(options: Options | NodeJS.ReadableStream, output?: NodeJS.WritableStream) {
+  constructor(options: Options | NodeJS.ReadableStream, output?: NodeJS.WritableStream,
+              completer?: Completer, terminal?: boolean) {
     super();
-    const setup: Options = "input" in options ? options : {input: options, output};
-    this.terminal = setup.terminal ?? false;
+    const setup: Options = "input" in options ? options : {
+      input: options, output,
+      ...(completer !== undefined && {completer}),
+      ...(terminal !== undefined && {terminal}),
+    };
+    this.#history = new LineHistory(setup);
+    validateEditingOptions(setup);
+    this.tabSize = setup.tabSize ?? 8;
+    this.terminal = setup.terminal === undefined ?
+      !!(setup.output as {isTTY?: boolean} | undefined)?.isTTY : !!setup.terminal;
     this.#dumb = process.env.TERM === "dumb";
     this.input = setup.input;
     this.output = setup.output;
     this.#prompt = setup.prompt ?? "> ";
-    this.#completer = setup.completer;
-    this.#crlfDelay = Math.max(100, setup.crlfDelay ?? 100);
+    this.completer = setup.completer;
+    this.crlfDelay = Math.max(100, setup.crlfDelay || 100);
     this.#signal = setup.signal;
     if (setup.escapeCodeTimeout === undefined) {
       this.escapeCodeTimeout = 500;
@@ -84,8 +141,42 @@ class LineReader extends EventEmitter {
     input.setRawMode?.(mode);
   };
 
-  #keypress = (text: string | undefined) => {
-    if (text) this.#data(text);
+  #handleKey(key: EditKey): boolean {
+    const {name} = key;
+    const ctrl = !!key.ctrl;
+    if (name === "enter" || name === "return") return false;
+    if ((name === "up" || (ctrl && name === "p")) || (name === "down" || (ctrl && name === "n"))) {
+      const dir = name === "up" || name === "p" ? "up" : "down";
+      const cursor = this.cursor;
+      const prefix = this.#prefix ??= this.line.slice(0, cursor ?? 0);
+      const next = this.#history.navigate(dir, this.line, prefix);
+      this.line = next;
+      this.#refreshLine();
+      return true;
+    }
+    this.#prefix = undefined;
+    if (ctrl && name === "d" && this.line.length === 0) {
+      this.endInput();
+      return true;
+    }
+    const oldLine = this.line;
+    const oldCursor = this.cursor;
+    const changed = this.#editor.edit(key);
+    if (!changed) return false;
+    if (!this.output) return true;
+    const oldCursorPos = displayPosition(this.#prompt + oldLine.slice(0,oldCursor),this.columns,this.tabSize);
+    const newCursorPos = this.getCursorPos();
+    if (oldCursorPos.rows === newCursorPos.rows && this.line === oldLine) {
+      moveCursor(this.output, newCursorPos.cols - oldCursorPos.cols, 0);
+    } else {
+      this.#refreshLine();
+    }
+    return true;
+  }
+
+  #keypress = (text: string | undefined, key?: EditKey) => {
+    if (!this.#dumb && key && this.#handleKey(key)) return;
+    if (text) this.#data(text, true);
   };
 
   #fail = (error: Error) => this.emit("error", error);
@@ -96,6 +187,8 @@ class LineReader extends EventEmitter {
   };
   #emitLine() {
     const line = this.line;
+    if (this.terminal && this.#history.add(line)) this.emit("history", this.history);
+    this.#prefix = undefined;
     this.line = "";
     const request = this.#question;
     if (request) {
@@ -104,38 +197,40 @@ class LineReader extends EventEmitter {
       request.answer(line);
     } else this.emit("line", line);
   }
-  #data = (chunk: string | Buffer) => {
+  #data = (chunk: string | Buffer, keypress = false) => {
     const text = typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
     if (!text) return;
-    let start = text[0] === "\n" && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.#crlfDelay ? 1 : 0;
+    let start = text[0] === "\n" && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
     for (let i = start; i < text.length && !this.closed; i++) {
       if (text[i] !== "\t") this.#tabCount = 0;
       if (this.terminal && (this.#dumb ? text[i] !== "\n" && text[i] !== "\r" : !isBreak(text[i]))) {
-        if (text[i] === "\x04") { this.endInput(); return; }
-        if (text[i] === "\t" && this.#completer) {
+        if (keypress && text[i] === "\x04") { this.endInput(); return; }
+        if (keypress && text[i] === "\t" && this.completer) {
           this.#complete();
           start = i + 1;
           continue;
         }
-        if (text[i] === "\x15") {
+        if (keypress && text[i] === "\x15") {
           this.line = "";
           this.output?.write("\r\x1b[0J" + this.#prompt);
           start = i + 1;
           continue;
         }
-        if (text[i] === "\x7f" || text[i] === "\b") {
+        if (keypress && (text[i] === "\x7f" || text[i] === "\b")) {
           if (this.line) {
             this.line = Array.from(this.line).slice(0,-1).join("");
             this.output?.write("\b \b");
           }
-        } else if (text[i] === "\x03") {
+        } else if (keypress && text[i] === "\x03") {
           this.line = "";
           this.emit("SIGINT");
-        } else if (text[i] !== "\x04") {
+        } else {
           const char = String.fromCodePoint(text.codePointAt(i)!);
-          this.line += char;
-          this.output?.write(char);
+          const append = this.cursor === this.line.length;
+          this.#editor.insert(char);
+          if (append) this.output?.write(char);
+          else this.#refreshLine();
           i += char.length - 1;
         }
         start = i + 1;
@@ -151,11 +246,11 @@ class LineReader extends EventEmitter {
       start = i + 1;
       this.#emitLine();
     }
-    if (!this.closed) this.line += text.slice(start);
+    if (!this.closed && start < text.length) this.line += text.slice(start);
   };
   #refreshLine() {
     this.output?.write("\x1b[1G\x1b[0J" + this.#prompt + this.line);
-    const pos = displayPosition(this.#prompt + this.line, this.columns, 8);
+    const pos = this.getCursorPos();
     this.output?.write("\x1b[" + (pos.cols + 1) + "G");
   }
   get columns() {
@@ -163,7 +258,7 @@ class LineReader extends EventEmitter {
     return output?.columns ?? Infinity;
   }
   #complete() {
-    if (!this.#completer) return;
+    if (!this.completer) return;
     const line = this.line;
     this.pause();
     let settled = false;
@@ -220,7 +315,7 @@ class LineReader extends EventEmitter {
     const callback = (error: Error | null, result?: CompleterResult) => settle(error, result);
     let returned: void | CompleterResult | Promise<CompleterResult>;
     try {
-      returned = this.#completer(line, callback);
+      returned = this.completer(line, callback);
     } catch (error) {
       settle(error as Error);
       return;
@@ -260,8 +355,8 @@ class LineReader extends EventEmitter {
   }
   getCursorPos() {
     const prompt = this.#prompt;
-    const text = prompt + this.line;
-    const pos = displayPosition(text, this.columns, 8);
+    const text = prompt + this.line.slice(0, this.cursor);
+    const pos = displayPosition(text, this.columns, this.tabSize);
     return {cols: pos.cols, rows: pos.rows};
   }
   protected endInput() { if (!this.line) this.close(); }
@@ -287,10 +382,14 @@ class LineReader extends EventEmitter {
   setPrompt(prompt: string) { this.#prompt = prompt; }
   getPrompt() { return this.#prompt; }
   prompt() { this.resume(); this.output?.write(this.#prompt); }
-  write(data: string | Buffer | null, key?: {ctrl?:boolean; name?:string}) {
+  write(data: string | Buffer | null, key?: EditKey) {
     this.resume();
-    if (this.terminal && key?.ctrl && key.name === "u") this.#data("\x15");
-    else if (data !== null) this.#data(data);
+    if (this.terminal) {
+      if (key && this.#handleKey(key)) return;
+      if (key?.name === "enter" || key?.name === "return") return this.#data(key.name === "enter" ? "\n" : "\r");
+      this.#prefix = undefined;
+    }
+    if (data != null) this.#data(data, !!key);
   }
   pause() {
     if (this.closed) throw Object.assign(new Error("readline was closed"), {code: "ERR_USE_AFTER_CLOSE"});
@@ -328,26 +427,38 @@ class LineReader extends EventEmitter {
   }
 }
 
-export class Interface extends LineReader {
+const CallbackInterface = class Interface extends LineReader {
   question(prompt: string, options: QuestionOptions | Answer, callback?: Answer) {
     const answer = typeof options === "function" ? options : callback;
     if (!answer) throw new TypeError("Expected question callback");
     this.ask(prompt, typeof options === "function" ? {} : options, answer);
   }
-}
+};
 
-class PromiseInterface extends LineReader {
+const PromiseInterface = class Interface extends LineReader {
   question(prompt: string, options: QuestionOptions = {}) {
     return new Promise<string>((resolve, reject) => this.ask(prompt, options, resolve, reject));
   }
-}
+};
+export const Interface = new Proxy(CallbackInterface, {
+  apply(target, _this, args: ConstructorParameters<typeof LineReader>) { return new target(...args); },
+});
+Object.defineProperty(Interface.prototype, "constructor", {value: Interface});
 
-export const createInterface = (...args: ConstructorParameters<typeof LineReader>) => new Interface(...args);
+export function createInterface(...args: ConstructorParameters<typeof LineReader>) {
+  return new Interface(...args);
+}
 export const promises = {
   Readline,
   Interface: PromiseInterface,
-  createInterface: (...args: ConstructorParameters<typeof LineReader>) => new PromiseInterface(...args),
+  createInterface: function(...args: ConstructorParameters<typeof LineReader>) {
+    return new PromiseInterface(...args);
+  },
 };
+
+// Preserve the public names when bundling with identifier minification.
+for (const ctor of [Interface, PromiseInterface]) Object.defineProperty(ctor, "name", {value: "Interface"});
+for (const factory of [createInterface, promises.createInterface]) Object.defineProperty(factory, "name", {value: "createInterface"});
 
 const listening = new WeakSet<NodeJS.ReadableStream>();
 const keys: Record<string,string> = {

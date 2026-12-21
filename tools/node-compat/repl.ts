@@ -42,8 +42,6 @@ type Options = {
 export class REPLServer extends Interface {
   readonly _domain = new EventEmitter();
   readonly commands: Record<string, Command> = Object.create(null);
-  readonly history: string[] = [];
-  readonly historySize: number;
   readonly useGlobal: boolean;
   readonly useColors: boolean;
   readonly ignoreUndefined: boolean;
@@ -112,12 +110,14 @@ export class REPLServer extends Interface {
       this.#evaluate(contents.replace(/\n$/, ""));
     }});
     this.once("close", () => this.emit("exit"));
+    this.on("history", () => {
+      if (this.#historyPath) process.getBuiltinModule("fs").writeFileSync(this.#historyPath,this.history.join("\n"));
+    });
     this.on("line", (line:string) => {
-      if (this.historySize > 0 && line.trim() && line !== this.history[0]) {
+      if (!this.terminal && this.historySize > 0 && line.trim() && line !== this.history[0]) {
         this.history.unshift(line);
         if (this.history.length > this.historySize) this.history.pop();
         this.emit("history", this.history);
-        if (this.#historyPath) process.getBuiltinModule("fs").writeFileSync(this.#historyPath,this.history.join("\n"));
       }
       if (this.editorMode) { this.#buffer += line + "\n"; return; }
       const cmd = /^\s*\.([^\s\d]\S*)\s*(.*)$/.exec(line);
@@ -198,9 +198,9 @@ export class REPLServer extends Interface {
       callback(null,[[prefix],token]);
     };
   }
-  completer(line: string, callback: Completion) {
+  override completer = (line: string, callback: Completion) => {
     this.complete(line, this.editorMode ? this.completeOnEditorMode(callback) : callback);
-  }
+  };
   complete(line:string, callback: Completion) {
     const token = /[.\w$]*$/.exec(line)?.[0] ?? "";
     const keys = new Set<string>();
