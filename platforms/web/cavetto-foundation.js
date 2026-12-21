@@ -1271,20 +1271,24 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     return true;
   }
-  let home = defaultHome(), homeNotice = "";
-  try {
-    const saved = await library.read("home.json", null);
-    if (saved !== null) {
-      if (validHome(saved)) home = saved;
-      else {
-        const previous = await library.read("home.previous.json", null);
-        if (validHome(previous)) { home = previous; homeNotice = "Could not load this layout. Showing the previous one."; }
-        else homeNotice = "Could not load this layout. Showing the built-in layout.";
-      }
+  async function readHomeLayout(key) {
+    try {
+      return await library.read(key);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      // Only a missing file returns undefined. Truncated JSON needs recovery.
+      return null;
     }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    homeNotice = "Could not load this layout. Showing the built-in layout.";
+  }
+  let home = defaultHome(), homeNotice = "";
+  const savedHome = await readHomeLayout("home.json");
+  if (validHome(savedHome)) home = savedHome;
+  else if (savedHome !== undefined) {
+    const previous = await readHomeLayout("home.previous.json");
+    if (validHome(previous)) {
+      home = previous;
+      homeNotice = "Could not load this layout. Showing the previous one.";
+    } else homeNotice = "Could not load this layout. Showing the built-in layout.";
   }
   const unavailable = new Set();
   const indexes = {images:"images.json", books:"books.json", video:"videos.json"};
@@ -1717,9 +1721,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return media;
   }
   async function saveHome(next) {
-    if (home.placements.every(p => p.contract === 1)) await library.store("home.previous.json", home);
+    if (!validHome(next)) throw Error("Invalid Home layout");
+    // During recovery the backup may be the only intact copy. Leave it in
+    // place until the edited layout has been committed as the current one.
+    if (!homeNotice) await library.store("home.previous.json", home);
     await library.store("home.json", next);
     home = next;
+    homeNotice = "";
   }
   async function publish(layout = skin) {
     observe();
@@ -1965,7 +1973,6 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       status = "Home · Layout · " + edit;
     } else if (owner === 4 && action === "home_reset") {
       await saveHome(defaultHome());
-      homeNotice = "";
       status = "Home · Layout reset";
     } else if (owner === 5) {
       images = await updateMedia("images.json", images, applyImages, request);
