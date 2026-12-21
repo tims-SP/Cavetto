@@ -99,6 +99,16 @@ EXERCISE = """async ({key, files, releases}) => {
   }});
   await check(one, releases[0]);
   await reject("stale trial after rollback");
+  await select({...stable, enabled:false});
+  await reject("disabled installation", one);
+  await select({...stable, enabled:"true"});
+  await reject("invalid availability", one);
+  await select(stable);
+  await reject("disabled during verification", one, {...store, async load(...args) {
+    const bytes = await store.load(...args);
+    await select({...stable, enabled:false});
+    return bytes;
+  }});
   return {accepted, refused};
 }"""
 

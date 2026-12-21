@@ -18,6 +18,22 @@ function checkRecord(saved, id) {
       !saved.publicKey.every(n => Number.isInteger(n) && n >= 0 && n <= 255) ||
       !version(saved.highest) || !hash(saved.digest)) throw Error("Invalid package record");
   const {active, state, candidate} = saved;
+  if (saved.enabled !== undefined && typeof saved.enabled !== "boolean") throw Error("Invalid availability");
+  const {retained, cleanup} = saved;
+  if (retained !== undefined && (active !== null || !validInstallation(retained?.installation) ||
+      retained.installation === saved.installation || !["a", "b"].includes(retained.slot) ||
+      !version(retained.epoch) || !hash(retained.digest) || !version(retained.version) ||
+      retained.version > saved.highest ||
+      (retained.version === saved.highest && retained.digest !== saved.digest))) {
+    throw Error("Invalid retained snapshot");
+  }
+  if (cleanup !== undefined) {
+    const target = cleanup?.installation;
+    if (candidate !== null || (target === null ? state !== "uninstalled" :
+        !validInstallation(target) || target === saved.installation || target === retained?.installation)) {
+      throw Error("Invalid cleanup");
+    }
+  }
   if (saved.installation !== undefined && !validInstallation(saved.installation)) {
     throw Error("Invalid installation");
   }
@@ -46,7 +62,7 @@ function checkRecord(saved, id) {
 function checkSelection(saved, info, key) {
   if (saved == null) return;
   checkRecord(saved, info.id);
-  if (saved.enabled === false || saved.publisher !== info.publisher ||
+  if (saved.enabled === false || saved.cleanup || saved.publisher !== info.publisher ||
       !new Uint8Array(key).every((byte, i) => byte === saved.publicKey[i]) ||
       saved.candidate || info.version < saved.highest ||
       (info.version === saved.highest && saved.digest !== info.digest)) {
@@ -71,11 +87,77 @@ async function inspect(verify, digest, bytes, key) {
 function settled(record, active = record.active) {
   const result = {...record, active, state:active ? "stable" : "uninstalled", candidate:null};
   if (!active?.storage) delete result.installation;
+  if (active && record.retained) {
+    result.cleanup = {installation:record.retained.installation};
+    delete result.retained;
+  }
   return result;
+}
+
+// The selection is the commit point on both backends. Until a tombstone or
+// replacement is durable, no bytes of the previous installation are removed.
+async function cleanupSlots(store, record) {
+  const {id, cleanup, ...rest} = record;
+  checkRecord(record, id);
+  if (!cleanup || JSON.stringify(await store.read(id)) !== JSON.stringify(record)) {
+    throw Error("Cleanup target changed");
+  }
+  await store.clearSlots(id, cleanup.installation, record.state === "uninstalled");
+  if (JSON.stringify(await store.read(id)) !== JSON.stringify(record)) throw Error("Cleanup superseded");
+  const complete = {id, ...rest};
+  await store.select(id, complete);
+  return complete;
+}
+
+async function changeInstallation(store, digest, verify, expected, action, signal) {
+  const {id} = expected;
+  const row = await store.read(id);
+  checkRecord(row, id);
+  if (JSON.stringify(row) !== JSON.stringify(expected)) throw Error("Installation changed");
+  const key = new Uint8Array(row.publicKey).buffer;
+  if (await digest(key) !== row.publisher) throw Error("Publisher changed");
+  signal.throwIfAborted();
+  if (action === "retry" && row.cleanup) return cleanupSlots(store, row);
+  if (row.cleanup || row.candidate) throw Error("Complete the pending operation first");
+  if (row.active) {
+    const info = await inspect(verify, digest, await store.load(id, row.active.slot, MAX_PACKAGE), key);
+    if (info.id !== id || info.version !== row.active.version || info.digest !== row.active.digest) {
+      throw Error("Installed package changed");
+    }
+  } else if (!row.retained || action !== "delete") throw Error("No installed app");
+  if (JSON.stringify(await store.read(id)) !== JSON.stringify(row)) throw Error("Stale confirmation");
+  signal.throwIfAborted();
+  if (action === "enable" || action === "disable") {
+    return store.select(id, {...row, enabled:action === "enable"});
+  }
+  if (action !== "keep" && action !== "delete") throw Error("Unknown removal policy");
+  const removed = settled(row, null);
+  delete removed.enabled;
+  delete removed.retained;
+  removed.cleanup = {installation:null};
+  if (action === "keep" && row.installation) {
+    const {slot, epoch, digest, version} = row.active;
+    removed.retained = {installation:row.installation, slot, epoch, digest, version};
+  } else if (action === "delete") {
+    removed.cleanup.installation = row.retained?.installation ?? row.installation ?? null;
+  }
+  checkRecord(removed, id);
+  await store.select(id, removed);
+  await cleanupSlots(store, removed);
 }
 
 async function discardTrial(store, record) {
   const {id, installation, candidate} = record;
+  const restored = settled(record);
+  if (!record.active) {
+    // An interrupted reinstall has its own namespace. Never consume the
+    // retained source or leave an untracked copy after a failed deletion.
+    restored.cleanup = {installation:installation ?? null};
+    checkRecord(restored, id);
+    await store.select(id, restored);
+    try { return await cleanupSlots(store, restored); }
+    catch { return restored; }
+  }
   // A crash may land after persisting the candidate copy but before selecting
   // it. Only discard that generation, never the previous confirmed slot.
   if (record.state === "activating" && validInstallation(installation)) {
@@ -88,27 +170,28 @@ async function discardTrial(store, record) {
       // A stale inactive copy is unreachable. A retry replaces it in full.
     }
   }
-  await store.select(id, settled(record));
+  await store.select(id, restored);
+  return restored;
 }
 
 // Reopen under the workspace single-writer lock. The previous pointer, if
 // any, is the only eligible release. A crash cannot turn a trial into consent.
 async function recover(store, verify, digest, id) {
   if (!validId(id)) throw Error("Invalid application directory");
-  const record = await store.read(id);
+  let record = await store.read(id);
   if (record == null) return null; // orphaned staging slot before first selection
   checkRecord(record, id);
   const key = new Uint8Array(record.publicKey).buffer;
   if (await digest(key) !== record.publisher) throw Error("Publisher pin mismatch");
-  if (record.candidate) await discardTrial(store, record);
-  if (!record.active) return null;
+  if (record.candidate) record = await discardTrial(store, record);
+  if (!record.active) return record.cleanup || record.retained ? {record} : null;
   const {slot, version, digest:expected} = record.active;
   const bytes = await store.load(id, slot, MAX_PACKAGE);
   const info = await inspect(verify, digest, bytes, key);
   if (info.id !== id || info.version !== version || info.digest !== expected) {
     throw Error("Active release mismatch");
   }
-  return {...info, enabled:record.enabled !== false};
+  return {record, info};
 }
 
 // Only the trusted render adapter holds issue(). A plain object echoed from
@@ -134,6 +217,7 @@ async function install(store, digest, verify, trial, selection, signal, committi
   const {id, publisher, version} = info;
   const previous = await store.read(id);
   checkSelection(previous, info, key);
+  if (JSON.stringify(previous) !== selection.snapshot) throw Error("Selection changed");
   if (previous?.active?.digest === info.digest) throw Error("Already installed");
   const slot = previous?.active?.slot === "a" ? "b" : "a";
   signal.throwIfAborted();
@@ -148,6 +232,9 @@ async function install(store, digest, verify, trial, selection, signal, committi
   const candidate = {slot, version, digest:info.digest, token:crypto.randomUUID(), epoch, storage};
   const record = {schema:1, id, publisher, installation, publicKey:Array.from(new Uint8Array(key)),
     highest:version, digest:info.digest, active:previous?.active ?? null, state:"pending", candidate};
+  if (previous?.retained) record.retained = previous.retained;
+  checkRecord(record, id);
+  if (JSON.stringify(await store.read(id)) !== selection.snapshot) throw Error("Installation changed");
   signal.throwIfAborted();
   await store.select(id, record);
   let lease;
@@ -165,7 +252,8 @@ async function install(store, digest, verify, trial, selection, signal, committi
     await lease.stage();
     const current = await store.read(id);
     checkRecord(current, id);
-    if (current.state !== "activating" || current.candidate.token !== candidate.token ||
+    if (JSON.stringify(current) !== JSON.stringify(activating) ||
+        current.state !== "activating" || current.candidate.token !== candidate.token ||
         current.candidate.epoch !== painted.epoch || current.candidate.storage !== storage ||
         current.installation !== installation || current.enabled === false ||
         current.publisher !== publisher || current.digest !== info.digest ||
@@ -175,7 +263,15 @@ async function install(store, digest, verify, trial, selection, signal, committi
     }
     signal.throwIfAborted();
     committing();
-    await store.select(id, settled(record, {slot, version, digest:info.digest, storage, ...painted}));
+    const stable = settled(record, {slot, version, digest:info.digest, storage, ...painted});
+    await store.select(id, stable);
+    if (stable.cleanup) {
+      // A cleanup failure cannot undo a successful installation. The manager
+      // retains the exact retired namespace for an explicit retry.
+      try { await cleanupSlots(store, stable); }
+      catch { return false; }
+    }
+    return true;
   } catch (error) {
     const current = await store.read(id);
     if (current?.candidate?.token === candidate.token) {
@@ -276,6 +372,12 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
   const close = dialog.querySelector("#package-close");
   const status = dialog.querySelector('[role="status"]');
   const details = dialog.querySelector("dl");
+  const list = dialog.querySelector("#package-list");
+  const confirm = dialog.querySelector("#package-confirm");
+  const cancelAction = dialog.querySelector("#package-cancel");
+  // Keep installation IDs, retained data pointers and confirmation snapshots
+  // private to the host. The Shell receives only the installed projection.
+  const managed = new Map();
   let session, view;
   const trial = open && hostModule ? startTrial : null;
   async function startTrial(token, signal, issue, info, epoch, installedStorage) {
@@ -309,14 +411,16 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
     view?.remove();
     view = undefined;
     if (dialog.open) dialog.close();
+    list.replaceChildren();
     details.replaceChildren();
     status.textContent = "";
   }
   function show() {
-    if (session || dialog.open) return;
+    if (active || session || dialog.open) return;
     session = new AbortController();
     const {signal} = session;
     let choice, bytes, candidate, busy = false, committing = false;
+    let pendingAction;
     const on = (node, event, fn) => node.addEventListener(event, fn, {signal});
     const direct = event => event.isTrusted && event.button === 0 && dialog.open && !busy &&
       !signal.aborted && document.visibilityState === "visible" && navigator.userActivation?.isActive;
@@ -325,12 +429,19 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
         view?.remove();
         view = undefined;
       }
-      bytes = candidate = undefined;
+      bytes = candidate = pendingAction = undefined;
       busy = committing = close.disabled = false;
       details.replaceChildren();
       details.hidden = key.hidden = approve.hidden = denyStorage.hidden = true;
       file.hidden = complete;
-      status.textContent = message;
+      confirm.hidden = cancelAction.hidden = true;
+      list.hidden = complete || !managed.size;
+      list.replaceChildren();
+      if (!list.hidden) {
+        for (const item of managed.values()) showRow(item);
+      }
+      status.textContent = !complete && review.incomplete
+        ? (message + " Some installed packages could not be verified.").trim() : message;
     }
     function describe(label, value) {
       const term = document.createElement("dt"), entry = document.createElement("dd");
@@ -338,8 +449,85 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       entry.textContent = value;
       details.append(term, entry);
     }
+    function showRow({record, info}) {
+      const {id, active, retained, cleanup} = record;
+      const row = document.createElement("article");
+      const title = document.createElement("h3");
+      const subtitle = document.createElement("p");
+      const controls = document.createElement("div");
+      title.textContent = info?.name ?? id;
+      subtitle.textContent = (active ? id + " · v" + active.version + " · " +
+        (record.enabled === false ? "Disabled" : "Enabled") :
+        retained ? "Uninstalled · Private data kept" : "Uninstalled") +
+        (cleanup ? " · Cleanup incomplete" : "");
+      row.append(title, subtitle, controls);
+      list.append(row);
+      function add(action, label, prompt) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.action = action;
+        button.textContent = label;
+        controls.append(button);
+        button.addEventListener("click", event => {
+          if (!direct(event) || !button.isConnected || list.hidden) return;
+          pendingAction = {record, action};
+          list.hidden = file.hidden = true;
+          if (info) describe("App", info.name);
+          describe("App ID", id);
+          describe("Version", String(active?.version ?? retained?.version ?? record.highest));
+          describe("Publisher fingerprint (SHA-256)", record.publisher);
+          details.hidden = confirm.hidden = cancelAction.hidden = false;
+          confirm.dataset.action = action;
+          confirm.textContent = label;
+          status.textContent = prompt;
+          cancelAction.focus();
+        });
+      }
+      if (cleanup) {
+        add("retry", "Retry cleanup", "Finish the previous cleanup. Files in Cavetto Home stay untouched.");
+        return;
+      }
+      if (active) {
+        if (record.enabled === false) add("enable", "Enable", "Allow this app to open again with its existing permissions?");
+        else add("disable", "Disable", "Prevent this app from opening? Its private data and permissions will be kept.");
+        add("keep", "Uninstall and keep data", "Remove the app and its permissions? Reinstall from the same publisher to use the saved data again.");
+      }
+      add("delete", active ? "Uninstall and delete data" : "Delete retained data",
+        "Permanently delete this app’s private data" + (active ? " and uninstall it" : "") +
+        "? This cannot be undone. Files in Cavetto Home will be kept.");
+    }
+    on(cancelAction, "click", event => {
+      if (direct(event) && pendingAction) reset("No changes made.");
+    });
+    on(confirm, "click", async event => {
+      if (!direct(event) || !pendingAction) return;
+      const {record, action} = pendingAction;
+      busy = committing = close.disabled = true;
+      confirm.hidden = cancelAction.hidden = true;
+      status.textContent = "Saving changes…";
+      let message = "Close the running app and try again.";
+      try {
+        await navigator.locks.request("cavetto-package-selection", {ifAvailable:true}, async lock => {
+          if (!lock || signal.aborted) return;
+          try {
+            await changeInstallation(store, digest, verify, record, action, signal);
+            message = {enable:"App enabled.", disable:"App disabled.", keep:"Uninstalled. Private data kept.",
+              delete:"Private data deleted.", retry:"Cleanup finished."}[action];
+          } catch {
+            message = "Could not confirm the change. Check the current app status and try again.";
+          }
+          await review.recover();
+          if (managed.get(record.id)?.record.cleanup) message = "Cleanup incomplete. Choose Retry cleanup.";
+          review.onchange?.();
+        });
+      } catch {
+        message = "Could not open the package manager. Close this window and try again.";
+      }
+      if (!signal.aborted) reset(message);
+    });
     async function pick(event, isKey) {
-      if (!direct(event) || isKey !== Boolean(bytes) || candidate) return;
+      if (!direct(event) || isKey !== Boolean(bytes) || candidate || pendingAction) return;
+      list.hidden = true;
       const extension = isKey ? "pub" : "cavetto";
       choice = chooseLocalFile(() => direct(event), [extension]);
       busy = true;
@@ -373,7 +561,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       checkSelection(current, info, data);
       if (signal.aborted) return;
       if (current?.active?.digest === info.digest) return reset("This release is already installed.");
-      candidate = {info, bytes, key:data};
+      candidate = {info, bytes, key:data, snapshot:JSON.stringify(current)};
       describe("Application", info.name);
       describe("ID", info.id);
       describe("Version", String(info.version));
@@ -391,6 +579,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       approve.textContent = asksStorage ? "Trust, allow storage and install" : "Trust publisher and install";
       denyStorage.hidden = !asksStorage;
       status.textContent = "Check the fingerprint against the publisher’s trusted record before installing." +
+        (current?.retained ? " Saved private data will be restored. Choose its access again." : "") +
         (asksStorage ? " Allowing storage lets this version read and save private app data, including data from earlier versions." : "") +
         (info.capabilities.some(id => id !== "storage.app") ? " Other requested permissions are unavailable." : "");
       approve.hidden = false;
@@ -410,20 +599,27 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       status.textContent = "Checking the first frame. Close to cancel.";
       try {
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
-        await navigator.locks.request("cavetto-package-selection", {signal:deadline}, () =>
-          install(store, digest, verify, trial, candidate, deadline, () => {
-            committing = close.disabled = true;
-            status.textContent = "Finishing installation…";
-          }));
-        await review.recover();
-        review.onchange?.();
-        if (!signal.aborted) reset("Installed. This is a read-only view of the first frame.", true);
+        const cleaned = await navigator.locks.request("cavetto-package-selection", {signal:deadline}, async () => {
+          try {
+            return await install(store, digest, verify, trial, candidate, deadline, () => {
+              committing = close.disabled = true;
+              status.textContent = "Finishing installation…";
+            });
+          } finally {
+            // Recovery may retire an interrupted candidate. Never scan during
+            // another writer's trial, including after a lock acquisition timeout.
+            await review.recover();
+            review.onchange?.();
+          }
+        });
+        if (!signal.aborted) reset(cleaned ? "Installed. This is a read-only view of the first frame."
+          : "Installed. Reopen Manage packages to retry cleanup of the previous copy.", true);
       } catch {
-        if (!signal.aborted) reset("Could not complete installation. The previous selection is unchanged.");
+        if (!signal.aborted) reset("Could not confirm installation. Check the app status and try again.");
       }
     });
     signal.addEventListener("abort", () => choice?.cancel(), {once:true});
-    on(close, "click", finish);
+    on(close, "click", () => { if (!committing) finish(); });
     on(dialog, "cancel", event => { event.preventDefault(); if (!committing) finish(); });
     on(dialog, "keydown", event => event.stopPropagation());
     on(window, "pagehide", finish);
@@ -580,6 +776,8 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
         signal.throwIfAborted();
         latest.active.storage = decision;
         await store.select(item.id, latest);
+        const catalog = managed.get(item.id);
+        if (catalog) catalog.record = latest;
         item.access = {capability:"storage.app", state:decision};
         review.onchange?.();
         if (!signal.aborted) closeApp();
@@ -598,15 +796,19 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
     close() { closeApp(); finish(); }, installed:[], incomplete:false,
     async recover() {
       const installed = [];
+      managed.clear();
       let incomplete = false;
       try {
         for (const id of await store.ids()) {
           try {
-            const info = await recover(store, verify, digest, id);
+            const entry = await recover(store, verify, digest, id);
+            if (!entry) continue;
+            managed.set(id, entry);
+            const {info, record} = entry;
             // An installed identity alone does not authorize a launch.
             if (info) installed.push({id, label:info.name, version:info.version,
               publisher:info.publisher, digest:info.digest, capabilities:info.capabilities,
-              enabled:info.enabled && Boolean(appDialog && trial), running:false});
+              enabled:record.enabled !== false && Boolean(appDialog && trial), running:false});
           } catch { incomplete = true; }
         }
       } catch { incomplete = true; }

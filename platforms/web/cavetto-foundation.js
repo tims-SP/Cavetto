@@ -775,6 +775,23 @@ export async function openLibrary(installation, authority) {
           const dir = await directoryPath(root, path.slice(0, -1), false);
           await dir.removeEntry(path.at(-1));
         },
+        // A committed removal may be retried after any of these writes.
+        // Never traverse the Home directory or remove the publisher pin.
+        async clearSlots(id, installation, removePackages) {
+          const remove = async path => {
+            try {
+              const dir = await directoryPath(root, path.slice(0, -1), false);
+              await dir.removeEntry(path.at(-1));
+            } catch (error) {
+              if (error.name !== "NotFoundError") throw error;
+            }
+          };
+          for (const slot of ["a", "b"]) {
+            if (removePackages) await remove(["system", "packages", id, slot]);
+            if (installation) await remove(businessPath(id, installation, slot));
+          }
+          if (installation) await remove(["sandboxes", id, "business", installation]);
+        },
         readBusiness:(id, installation, slot, limit) =>
           readPath(root, businessPath(id, installation, slot), null, limit),
         writeBusiness:(id, installation, slot, data, limit) =>
@@ -921,6 +938,14 @@ export async function openLibrary(installation, authority) {
       load:(id, slot) => read("state", "system/packages/" + id + "/" + slot),
       dropBusiness:(id, installation, slot) => transaction("state", "readwrite",
         t => t.delete(businessPath(id, installation, slot).join("/"))),
+      clearSlots:(id, installation, removePackages) => transaction("state", "readwrite", table => {
+        let last;
+        for (const slot of ["a", "b"]) {
+          if (removePackages) last = table.delete("system/packages/" + id + "/" + slot);
+          if (installation) last = table.delete(businessPath(id, installation, slot).join("/"));
+        }
+        return last;
+      }),
       readBusiness:(id, installation, slot) =>
         read("state", businessPath(id, installation, slot).join("/")),
       writeBusiness:(id, installation, slot, data, limit) => {
