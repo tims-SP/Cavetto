@@ -291,14 +291,12 @@ fn main() -> Result<std::process::ExitCode, String> {
             && snap["queued_bytes"] == 0
     };
     while start.elapsed() < Duration::from_secs(180) {
-        // A timer with unref() must not extend the script lifetime by the
-        // host poll timeout. Drain already queued completions without waiting.
-        let only_unref = official && {
-            let snap = observer.snapshot();
-            snap["active_timers"] != 0 && idle(&snap)
-        };
-        let advanced = if only_unref {
-            core.pump_node_ready(target)?
+        // A queued unreferenced Immediate does not keep a standalone script
+        // alive. Decide before polling, while all handles still have their
+        // reference state. Resident UI apps and cluster IPC have separate owners.
+        let standalone = !cluster_child && (official || child);
+        let advanced = if standalone && idle(&observer.snapshot()) {
+            false
         } else {
             core.node_wait(target, Duration::from_millis(50))?
         };
@@ -330,6 +328,16 @@ fn main() -> Result<std::process::ExitCode, String> {
                 return Ok(std::process::ExitCode::from(code as u8));
             }
             if !official && !advanced && idle(&observer.snapshot()) {
+                core.close(target)?;
+                return Ok(std::process::ExitCode::SUCCESS);
+            }
+        }
+        if child && !cluster_child && !official {
+            if let Some(code) = exit_code {
+                core.close(target)?;
+                return Ok(std::process::ExitCode::from(code as u8));
+            }
+            if !advanced && idle(&observer.snapshot()) {
                 core.close(target)?;
                 return Ok(std::process::ExitCode::SUCCESS);
             }
