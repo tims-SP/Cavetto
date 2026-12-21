@@ -23,6 +23,6 @@ export function stringToFlags(value: unknown): number {
   if (value == null) return flags.O_RDONLY;
   if (typeof value === "number" && Number.isSafeInteger(value)) return value;
   const bits = typeof value === "string" ? modes.get(value) : undefined;
-  if (bits === undefined) throw Object.assign(new TypeError("Invalid file flags"), {code: "ERR_INVALID_ARG_VALUE"});
+  if (bits === undefined) throw Object.assign(new TypeError("The argument 'flags' is invalid. Received " + require("util").inspect(value)), {code: "ERR_INVALID_ARG_VALUE"});
   return bits;
 }

@@ -88,22 +88,28 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
   target.set(data);
   return output(target.subarray(0,data.byteLength),o);
  }
- function bufferedSync(p,o,x){
+ function bufferedSync(p,o,x,flags){
   const own=typeof p!=='number';
-  const fd=own?openS(p,'r'):id(p);
+  const fd=own?openS(p,flags):id(p);
   try{
+   if(x===undefined)return output(sync('readFile',fd),o);
    const size=new Stats(sync('stat',fd)).size;
    const target=destination(x,size);
    const data=sync('readFile',fd);
    return finishRead(target,data,o);
   }finally{if(own)sync('close',fd)}
  }
- async function bufferedAsync(p,o,x){
+ async function bufferedAsync(p,o,x,flags){
   const own=typeof p!=='number';
   abort(o?.signal);
-  const fd=own?await openA(p,'r'):id(p);
+  const fd=own?await openA(p,flags):id(p);
   try{
    abort(o?.signal);
+   if(x===undefined){
+    const data=await call('readFile',fd);
+    abort(o?.signal);
+    return output(data,o);
+   }
    const size=new Stats(await call('stat',fd)).size;
    abort(o?.signal);
    const target=destination(x,size);
@@ -239,18 +245,27 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
   if (isEmpty(p)) return p;
   return name(p);
  }
- function readAsync(p, o, target) {
+ function readFlags(o,label='flags'){
+   const value=o?.flag;
+   if(typeof value==='number'){
+     if(!Number.isInteger(value))throw rangeError(label,'It must be an integer.',value);
+     if(!isFd(value))throw rangeError(label,'It must be >= -2147483648 && <= 2147483647.',value);
+   }
+   return checkFlags(value);
+ }
+ function readAsync(p, o, target, flags) {
   if (isEmpty(p)) return Promise.reject(emptyPathError());
-  if (target !== undefined) return bufferedAsync(p, o, target);
+  if (target !== undefined || flags) return bufferedAsync(p, o, target, flags);
   return typeof p === 'number' ? call('readFile', p).then(v => output(v, o)) : readFile(p, o);
  }
  fs.readFileSync=(p,o)=>{
    assertEncoding(o);
    const target=readBuffer(o);
+   const flags=isFd(p)?0:readFlags(o);
    p=readPath(p,true);
    if(isEmpty(p))throw emptyPathError();
    if(typeof p==='number'&&p<0)throw rangeError('fd','It must be >= 0 && <= 2147483647.',p);
-   if(target!==undefined)return bufferedSync(p,o,target);
+   if(target!==undefined || flags)return bufferedSync(p,o,target,flags);
    return typeof p==='number'?output(sync('readFile',p),o):readFileSync(p,o);
  };
  fs.writeFileSync=(p,d,o)=>typeof p==='number'?(sync('writeFile',p,[],dataBytes(d,o)),undefined):writeFileSync(p,d,o);
@@ -260,7 +275,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    assertEncoding(o);
    const target=readBuffer(o);
    abort(o?.signal);
-   return readAsync(readPath(p,false),o,target);
+   return readAsync(readPath(p,false),o,target,readFlags(o));
  };
  promises.writeFile=(p,d,o)=>p instanceof FileHandle?p.writeFile(d,o):writeFile(p,d,o);
  promises.appendFile=(p,d,o)=>p instanceof FileHandle?p.appendFile(d,o):appendFile(p,d,o);
@@ -272,8 +287,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    if(!isFd(p)){
      try{abort(o?.signal)}catch(error){cb(error);return}
    }
+   const flags=isFd(p)?0:readFlags(o,'options.flag');
    p=readPath(p,true);
-   wrap(()=>readAsync(p,o,target),cb);
+   wrap(()=>readAsync(p,o,target,flags),cb);
  };
  fs.writeFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.writeFile(p,d,o),cb)};
  fs.appendFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.appendFile(p,d,o),cb)};
