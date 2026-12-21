@@ -28,6 +28,8 @@ static NEXT_DESCRIPTOR: AtomicU64 = AtomicU64::new(3);
 struct TrackedFile {
     file: File,
     append: bool,
+    #[cfg(target_os = "linux")]
+    wasi_nonblock: bool,
     metrics: Arc<Metrics>,
 }
 impl Drop for TrackedFile {
@@ -350,6 +352,8 @@ impl FileTable {
             *guard = Some(TrackedFile {
                 file,
                 append,
+                #[cfg(target_os = "linux")]
+                wasi_nonblock: false,
                 metrics: self.metrics.clone(),
             });
             Ok(())
@@ -451,6 +455,43 @@ impl FileTable {
                 f.file.metadata().map_err(ioerr)?,
                 args[1].as_bool() == Some(true),
             )),
+            #[cfg(target_os = "linux")]
+            "fs.fd.status" => {
+                if !f.file.metadata().map_err(ioerr)?.is_file() {
+                    return Err("EINVAL: status requires a regular file".into());
+                }
+                let host = rustix::fs::fcntl_getfl(&f.file).map_err(|e| ioerr(std::io::Error::from(e)))?;
+                // Linux uvwasi reports the low 16 bits of F_GETFL. The host
+                // forces NONBLOCK during open, independently of the guest flag.
+                let mut visible = 0x8000 | (host.bits() & 3);
+                if host.contains(rustix::fs::OFlags::DSYNC) {
+                    visible |= 4096;
+                }
+                if f.append {
+                    visible |= 1024;
+                }
+                if f.wasi_nonblock {
+                    visible |= 2048;
+                }
+                empty(json!(visible))
+            }
+            #[cfg(target_os = "linux")]
+            "fs.fd.setFlags" => {
+                if !f.file.metadata().map_err(ioerr)?.is_file() {
+                    return Err("EINVAL: setFlags requires a regular file".into());
+                }
+                let requested = args[1]
+                    .as_u64()
+                    .filter(|v| *v <= u16::MAX as u64)
+                    .ok_or("EINVAL: file flags")? as u16;
+                let mut flags = rustix::fs::fcntl_getfl(&f.file).map_err(|e| ioerr(std::io::Error::from(e)))?;
+                // Do not forward arbitrary WASI bits or remove mandatory host flags.
+                flags.set(rustix::fs::OFlags::APPEND, requested & 1 != 0);
+                rustix::fs::fcntl_setfl(&f.file, flags).map_err(|e| ioerr(std::io::Error::from(e)))?;
+                f.append = flags.contains(rustix::fs::OFlags::APPEND);
+                f.wasi_nonblock = requested & 4 != 0;
+                empty(Value::Null)
+            }
             "fs.fd.allocate" => {
                 let offset = args[1]
                     .as_u64()
