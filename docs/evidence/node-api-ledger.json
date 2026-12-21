@@ -2838,7 +2838,7 @@
       "tested_surfaces": [
         "选项校验、启动与初始化、参数和环境编码、内存增长、时钟、随机数、退出码",
         "finalizeBindings 可显式绑定导入内存",
-        "Linux 对照 preview1 和 unstable 的 fd_seek、fd_tell、fd_pread、fd_pwrite、fd_filestat_get、fd_filestat_set_size、fd_sync、fd_datasync、fd_allocate、fd_advise、fd_filestat_set_times、fd_renumber，验证撤权后拒绝访问"
+        "Linux 对照 preview1 和 unstable 的 fd_seek、fd_tell、fd_pread、fd_pwrite、fd_filestat_get、fd_filestat_set_size、fd_sync、fd_datasync、fd_allocate、fd_advise、fd_filestat_set_times、fd_renumber、fd_fdstat_get、fd_fdstat_set_flags、fd_fdstat_set_rights，验证只可收窄的实例权限、重编号、追加写和撤权后拒绝访问"
       ],
       "note": ""
     },
