@@ -98,7 +98,7 @@ if (!__CAVETTO_WEB__) {
   Object.assign(util,{transferableAbortController,transferableAbortSignal});
 }
 Object.assign(util,{aborted:abort.aborted, ...require("./util-diff.ts"),inspect:formatting.inspectValue,format:formatting.format,formatWithOptions:formatting.formatWithOptions});
-Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("@pkgjs/parseargs")});
+Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-functions.ts"), ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("@pkgjs/parseargs")});
 const viewTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag).get;
 Object.assign(util.types,{
   isFloat16Array:value=>viewTag.call(value)==="Float16Array",
