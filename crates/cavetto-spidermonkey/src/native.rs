@@ -190,7 +190,6 @@ impl MessagePort<'_> {
     }
 
     /// Last completed scene, including any mutations from a drain.
-    #[cfg(feature = "devtools")]
     pub fn scene(&self) -> &Scene {
         &self.0.scene
     }
@@ -208,8 +207,10 @@ impl MessagePort<'_> {
     ///
     /// # Errors
     /// Rejects stale snapshots, invalid listeners and failed worker turns.
-    #[cfg(feature = "devtools")]
     pub fn dispatch(&mut self, origin: &Scene, events: &[HostEvent]) -> Result<&Scene, String> {
+        if !self.0.generation.subject().is_live() {
+            return Err("retired generation".into());
+        }
         if !self.0.scene.same_snapshot(origin) {
             return Err("stale input snapshot".into());
         }
@@ -1327,7 +1328,7 @@ impl Runtime {
     /// an idle port leaves the generation running.
     ///
     /// # Errors
-    /// Rejects duplicate, stale or closed targets before submitting any work.
+    /// Rejects duplicate, stale, retired or closed targets before submitting any work.
     pub fn message_ports<const N: usize>(
         &mut self,
         targets: [Target; N],
@@ -1335,6 +1336,10 @@ impl Runtime {
         let mut ports = targets.map(|_| None);
         for app in self.instances.values_mut() {
             if let Some(index) = targets.iter().position(|target| *target == app.target) {
+                // Failed instances retain their target for reload only.
+                if !app.generation.subject().is_live() {
+                    return Err("retired generation".into());
+                }
                 ports[index] = Some(MessagePort(app));
             }
         }

@@ -37,11 +37,20 @@ function edit(value) {
     if (!call("set", value).ok) throw Error("save");
     cavettoEmit(JSON.stringify([["text", 3, value]]));
 }
+let pending = null;
 globalThis.__cavettoReceive = value => {
+    if (value?.type === "drain") {
+        const reply = pending;
+        pending = null;
+        return JSON.stringify(reply);
+    }
     if (value !== null) edit(value);
     return JSON.stringify(call("get").value);
 };
-globalThis.__cavettoDispatchEvent = ([event]) => edit(event.text);
+globalThis.__cavettoDispatchEvent = ([event]) => {
+    edit(event.text);
+    pending = event.text;
+};
 cavettoEmit(JSON.stringify([
     ["create",1,"fragment","",""], ["create",2,"element","input",""],
     ["insert",1,2,null], ["event",2,"input",true],
@@ -112,7 +121,8 @@ fn foreground_saves_during_peer_budget_and_survives_retirement() -> Result<(), S
     let a = rt.activate(load.clone(), STORAGE)?;
     let b = rt.activate(editor.clone(), STORAGE)?;
     let mut seq = 0;
-    let initial = input(rt.scene(b)?, "initial", &mut seq);
+    let original = rt.scene(b)?.clone();
+    let initial = input(&original, "initial", &mut seq);
     rt.dispatch(b, &initial)?;
     assert_eq!(rt.message(b, &Value::Null)?, "initial");
 
@@ -194,26 +204,33 @@ fn foreground_saves_during_peer_budget_and_survives_retirement() -> Result<(), S
     assert!(saved < batch);
 
     assert!(rt.app_worker_owners(Some("busy"))?.is_empty());
+    assert!(rt.message_ports([a, b]).is_err());
     let a = rt.reload(a, load, STORAGE)?;
     let owner = rt.subject(a)?.clone();
     let before = rt.app_thread_cpu_time(b)?;
     let ready = observer(&rt, a)?;
+    assert!(rt.message_ports([b, b]).is_err());
     let [mut slow, mut fast] = rt.message_ports([a, b])?;
+    let drain = json!({"type":"drain"});
     let mut times = Vec::new();
     std::thread::scope(|scope| -> Result<(), String> {
-        let task = scope.spawn(move || slow.message(&json!("second")));
+        let task = scope.spawn(move || {
+            let outcome = slow.message(&json!("second"));
+            let retired = slow.scene().clone();
+            assert!(slow.dispatch(&retired, &[]).is_err());
+            outcome
+        });
         ready("second")?;
         for i in 0..32 {
             let text = format!("pane-{}-{i}", i % 2);
             let now = Instant::now();
-            #[cfg(feature = "devtools")]
-            {
-                let scene = fast.scene().clone();
-                fast.dispatch(&scene, &input(&scene, &text, &mut seq))?;
-                assert_eq!(fast.scene().text_content(3), text);
-            }
-            #[cfg(not(feature = "devtools"))]
-            assert_eq!(fast.message(&json!(text))?, text);
+            let scene = fast.scene().clone();
+            let events = input(&scene, &text, &mut seq);
+            let updated = fast.dispatch(&scene, &events)?;
+            assert_eq!(updated.text_content(3), text);
+            assert_eq!(fast.message(&drain)?, text);
+            assert!(fast.dispatch(&scene, &events).is_err());
+            assert_eq!(fast.message(&drain)?, Value::Null);
             assert_eq!(fast.message(&Value::Null)?, text);
             times.push(now.elapsed());
         }
@@ -236,14 +253,27 @@ fn foreground_saves_during_peer_budget_and_survives_retirement() -> Result<(), S
     assert!(rt.app_worker_owners(Some("busy"))?.is_empty());
     assert!(rt.message(a, &Value::Null).is_err());
     rt.close(a)?;
+    assert!(rt.message_ports([a, b]).is_err());
     assert_eq!(rt.message(b, &Value::Null)?, "pane-1-31");
     assert!(rt.dispatch(b, &initial).is_err());
     let next = input(rt.scene(b)?, "after", &mut seq);
     rt.dispatch(b, &next)?;
-    let b = rt.reload(b, editor, STORAGE)?;
-    assert_eq!(rt.message(b, &Value::Null)?, "after");
+    let fresh = rt.reload(b, editor, STORAGE)?;
+    assert!(rt.message_ports([b]).is_err());
+    let [mut recovered] = rt.message_ports([fresh])?;
+    let current = recovered.scene().clone();
+    assert_eq!(original.revision(), current.revision());
+    assert!(current.accepts_host_event(&initial[0]));
+    assert!(recovered.dispatch(&original, &initial).is_err());
+    assert_eq!(recovered.message(&drain)?, Value::Null);
+    assert_eq!(recovered.message(&Value::Null)?, "after");
+    let events = input(&current, "recovered", &mut seq);
+    recovered.dispatch(&current, &events)?;
+    assert_eq!(recovered.message(&drain)?, "recovered");
+    assert_eq!(recovered.message(&Value::Null)?, "recovered");
     rt.close(shell)?;
-    rt.close(b)?;
+    rt.close(fresh)?;
+    assert!(rt.message_ports([fresh]).is_err());
     assert!(rt.app_worker_owners(None)?.is_empty());
     Ok(())
 }
