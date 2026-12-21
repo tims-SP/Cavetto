@@ -154,6 +154,7 @@ class LineReader extends EventEmitter {
       const cursor = this.cursor;
       const prefix = this.#prefix ??= this.line.slice(0, cursor ?? 0);
       const next = this.#history.navigate(dir, this.line, prefix);
+      if (next === undefined) return true;
       this.line = next;
       this.#refreshLine();
       return true;
@@ -207,6 +208,8 @@ class LineReader extends EventEmitter {
     if (!text) return;
     let start = text[0] === "\n" && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
+    const rawTerminalWrite = this.terminal && !this.#dumb && !keypress;
+    let segmentStart = start;
     for (let i = start; i < text.length && !this.closed; i++) {
       if (text[i] !== "\t") this.#tabCount = 0;
       if (this.terminal && (this.#dumb ? text[i] !== "\n" && text[i] !== "\r" : !isBreak(text[i]))) {
@@ -249,6 +252,9 @@ class LineReader extends EventEmitter {
         continue;
       }
       if (!isBreak(text[i])) continue;
+      // In a raw write, even empty slices on either side of a separator
+      // reach the application's Writable. Decoded Enter keys only emit CRLF.
+      if (rawTerminalWrite && i === segmentStart) this.output?.write("");
       if (this.terminal) this.output?.write("\r\n");
       this.line += text.slice(start, i);
       if (text[i] === "\r") {
@@ -256,8 +262,10 @@ class LineReader extends EventEmitter {
         else if (i === text.length - 1) this.#crAt = performance.now();
       }
       start = i + 1;
+      segmentStart = start;
       this.#emitLine();
     }
+    if (rawTerminalWrite && segmentStart === text.length && !this.closed) this.output?.write("");
     if (!this.closed && start < text.length) this.line += text.slice(start);
   };
   #refreshLine() {
@@ -423,7 +431,7 @@ class LineReader extends EventEmitter {
     this.resume();
     if (this.terminal) {
       if (key && this.#handleKey(key)) return;
-      if (key?.name === "enter" || key?.name === "return") return this.#data(key.name === "enter" ? "\n" : "\r");
+      if (key?.name === "enter" || key?.name === "return") return this.#data(key.name === "enter" ? "\n" : "\r", true);
       this.#prefix = undefined;
     }
     if (data != null) this.#data(data, !!key);

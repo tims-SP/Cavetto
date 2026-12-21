@@ -52,10 +52,10 @@ export class LineHistory {
     return true;
   }
 
-  navigate(direction: "up" | "down", line: string, prefix: string): string {
+  navigate(direction: "up" | "down", line: string, prefix: string): string | undefined {
     const search = prefix || "";
     if (direction === "up") {
-      if (this.history.length === 0 || this.historyIndex >= this.history.length) return line;
+      if (this.history.length === 0 || this.historyIndex >= this.history.length) return undefined;
       let index = this.historyIndex + 1;
       while (index < this.history.length &&
         (!this.history[index]!.startsWith(search) || line === this.history[index])) {
@@ -65,7 +65,7 @@ export class LineHistory {
       if (index === this.history.length) return search;
       return this.history[index]!;
     }
-    if (this.historyIndex <= -1 || this.history.length === 0) return line;
+    if (this.historyIndex <= -1 || this.history.length === 0) return undefined;
     let index = this.historyIndex - 1;
     while (index >= 0 &&
       (!this.history[index]!.startsWith(search) || line === this.history[index])) {
