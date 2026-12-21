@@ -134,6 +134,20 @@ fn process_exit_is_instance_local_and_stops_jobs() -> Result<(), String> {
     rt.close(live)
 }
 
+fn wait_http_state(rt: &mut Runtime, t: Target, expected: &str) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let text = rt.scene(t)?.text_content(1);
+        if text == expected {
+            return Ok(());
+        }
+        if text.starts_with("test-error:") || Instant::now() >= deadline {
+            return Err(format!("expected {expected}, got {text}"));
+        }
+        rt.node_wait(t, Duration::from_millis(50))?;
+    }
+}
+
 #[test]
 fn managed_http_scope_revokes_network_capability() -> Result<(), String> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -250,44 +264,143 @@ fn managed_http_scope_revokes_network_capability() -> Result<(), String> {
         cfg.endpoint = Some(addr);
         cfg
     };
-    fn wait(rt: &mut Runtime, t: Target, expected: &str) -> Result<(), String> {
-        let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
-            let text = rt.scene(t)?.text_content(1);
-            if text == expected {
-                return Ok(());
-            }
-            if text.starts_with("test-error:") || Instant::now() >= deadline {
-                return Err(format!("expected {expected}, got {text}"));
-            }
-            rt.node_wait(t, Duration::from_millis(50))?;
-        }
-    }
     // Neither the declaration nor the trusted TCP endpoint supplies a URL scope.
     rt.configure_node_apps(move |_| Some(config()), |_| {});
     let no_grant = rt.activate(bundle(true)?, &["network.http"])?;
-    wait(&mut rt, no_grant, "no-access")?;
+    wait_http_state(&mut rt, no_grant, "no-access")?;
     rt.close(no_grant)?;
     rt.configure_node_apps_with_http(
         move |_| {
             let scope = cavetto_capability_gateway::network::HttpScope::new(
                 "GET",
                 &format!("http://{addr}/allowed"),
-            ).unwrap();
+            )
+            .unwrap();
             Some((config(), vec![scope]))
         },
         |_| {},
     );
     let undeclared = rt.activate(bundle(true)?, &[])?;
-    wait(&mut rt, undeclared, "no-access")?;
+    wait_http_state(&mut rt, undeclared, "no-access")?;
     rt.close(undeclared)?;
     let target = rt.activate(bundle(false)?, &["network.http"])?;
-    wait(&mut rt, target, "assigned")?;
+    wait_http_state(&mut rt, target, "assigned")?;
     rt.revoke_node_capability(target, "network.http")?;
     rt.message(target, &serde_json::json!({"third":true}))?;
-    wait(&mut rt, target, "EACCES")?;
+    wait_http_state(&mut rt, target, "EACCES")?;
     rt.message(target, &serde_json::json!({"third":false}))?;
-    wait(&mut rt, target, "revoked")?;
+    wait_http_state(&mut rt, target, "revoked")?;
+    rt.close(target)?;
+    server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn revoking_network_http_closes_pending_get_but_keeps_tcp_net() -> Result<(), String> {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let (request_tx, request_rx) = mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let accept = || loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(2))
+                }
+                Err(err) => panic!("accept: {err}"),
+            }
+        };
+        let mut socket = accept();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+            assert!(request.len() < 16384);
+        }
+        assert!(request.starts_with(b"GET /pending HTTP/1.1\r\n"));
+        request_tx
+            .send(())
+            .expect("owner waits for request headers");
+        assert_eq!(
+            socket.read(&mut [0]).unwrap(),
+            0,
+            "revocation should close the HTTP socket"
+        );
+        let mut tcp = accept();
+        tcp.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+        let mut ping = [0; 4];
+        tcp.read_exact(&mut ping).unwrap();
+        assert_eq!(&ping, b"ping");
+        tcp.write_all(b"pong").unwrap();
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let mut rt = Runtime::new(temp.path().into(), Duration::from_secs(10))?;
+    let source = format!(
+        "const port = {};\n{}",
+        addr.port(),
+        r#"
+        const {http, net} = __cavettoNodeModules;
+        cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));
+        const state = v => cavettoEmit(JSON.stringify([['text',2,v]]));
+        const req = http.get({hostname:'127.0.0.1', port, path:'/pending'}, () => state('unexpected-response'));
+        req.on('error', e => state(e.code));
+        globalThis.__cavettoReceive = () => {
+            const sock = net.connect({port,host:'127.0.0.1'}, () => sock.write('ping'));
+            let received = '';
+            sock.on('data', chunk => {
+                received += chunk;
+                if (received === 'pong') { sock.end(); state('pong'); }
+            });
+            sock.on('error', e => state('net-error:' + e.code));
+            return JSON.stringify({accepted: true});
+        };
+        "#,
+    );
+    let manifest = serde_json::json!({
+        "artifact_id": "http-revoke-pending",
+        "artifact_digest": format!("{:x}", Sha256::digest(source.as_bytes())),
+        "node_compat": true,
+    });
+    let bundle = Bundle::from_trusted_manifest(&manifest.to_string(), source)?;
+    rt.configure_node_apps_with_http(
+        move |_| {
+            let mut cfg = NodeConfig::sandboxed(BOOT);
+            cfg.endpoint = Some(addr);
+            let scope = cavetto_capability_gateway::network::HttpScope::new(
+                "GET",
+                &format!("http://{addr}/pending"),
+            )
+            .unwrap();
+            Some((cfg, vec![scope]))
+        },
+        |_| {},
+    );
+    let target = rt.activate(bundle, &["network.http"])?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while request_rx.try_recv().is_err() {
+        if Instant::now() >= deadline {
+            return Err("server never observed pending GET".into());
+        }
+        rt.node_wait(target, Duration::from_millis(20))?;
+    }
+    rt.revoke_node_capability(target, "network.http")?;
+    wait_http_state(&mut rt, target, "EACCES")?;
+    rt.message(target, &serde_json::json!({"raw":true}))?;
+    wait_http_state(&mut rt, target, "pong")?;
     rt.close(target)?;
     server.join().unwrap();
     Ok(())
