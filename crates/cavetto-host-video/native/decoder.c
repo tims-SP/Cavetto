@@ -276,6 +276,9 @@ int32_t cv_next(CvDecoder *s) {
 int64_t cv_duration_us(const CvDecoder *s) { return s ? s->duration : -1; }
 int32_t cv_has_audio(const CvDecoder *s) { return s && s->sound; }
 int64_t cv_pts_us(const CvDecoder *s) { return s ? s->pts : -1; }
+#ifndef __wasm__
+int64_t cv_video_end_us(const CvDecoder *s) { return s ? s->next_video : -1; }
+#endif
 const uint8_t *cv_data(const CvDecoder *s) { return s ? s->data : NULL; }
 uint32_t cv_len(const CvDecoder *s) { return s ? s->len : 0; }
 uint32_t cv_width(const CvDecoder *s) { return s ? s->width : 0; }

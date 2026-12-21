@@ -45,7 +45,7 @@ fn loading_cannot_replace_a_checkpoint_but_seeking_to_zero_can() {
     assert_eq!(player.status().checkpoint_position(), Some(0.));
 }
 
-fn wait(player: &Player, predicate: impl Fn(&Status) -> bool) -> Status {
+pub(super) fn wait(player: &Player, predicate: impl Fn(&Status) -> bool) -> Status {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let state = player.status();
@@ -184,4 +184,53 @@ fn real_av_seek_captions_speed_and_completion() {
     wait(&stopped, |s| s.paused && s.checkpoint_position().is_some());
     drop(stopped.cancel_on_drop());
     wait(&stopped, |s| s.finished);
+}
+
+#[test]
+#[ignore = "requires ffmpeg for a slideshow with ten seconds per frame"]
+fn real_pause_and_reopen_inside_a_single_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("slides.mp4");
+    assert!(crate::child_command("ffmpeg")
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=160x90:r=1/10",
+            "-frames:v",
+            "3",
+            "-threads",
+            "1",
+            "-g",
+            "1",
+            "-c:v",
+            "mpeg4",
+        ])
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success());
+    let open =
+        |start| Player::launch_file(File::open(&file).unwrap(), start, |_, _, _| true).unwrap();
+    let track = "1\n00:00:10,300 --> 00:00:19,900\nSecond cue\n";
+    let player = open(10.);
+    player.set_captions(Some(track)).unwrap();
+    wait(&player, |s| s.caption.as_deref() == Some("Second cue"));
+    player.set_paused(true).unwrap();
+    let paused = wait(&player, |s| s.paused);
+    let saved = paused.checkpoint_position().unwrap();
+    assert!((10.3..19.9).contains(&saved), "{paused:?}");
+    drop(player);
+
+    let mut reopened = open(saved);
+    reopened.set_paused(true).unwrap();
+    reopened.set_captions(Some(track)).unwrap();
+    let restored = wait(&reopened, |s| s.paused && s.caption.is_some());
+    assert_eq!(restored.caption, paused.caption);
+    assert!((restored.checkpoint_position().unwrap() - saved).abs() < 0.1);
+    reopened.seek(saved).unwrap();
+    wait(&reopened, |s| s.checkpoint_position() == Some(saved));
 }

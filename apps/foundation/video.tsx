@@ -126,7 +126,8 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
               <label id="video-position" width={canPlay() ? 180 : "full"} color={theme().ink} fontWeight="medium" fontSize={18}>
                 {clock() + "s · " + playbackStatus()}
               </label>
-              <Show when={canPlay() && state().surface && state().caption}>
+              {/* Clearing a track can precede the decoder's next caption sample. */}
+              <Show when={canPlay() && state().surface && state().subtitle_loaded !== false && state().caption}>
                 <label id="video-caption-text" width={220} minWidth={0} flexGrow={1} color={theme().ink}>
                   {state().caption}
                 </label>

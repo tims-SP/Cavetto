@@ -19,6 +19,8 @@ CvDecoder *cv_open(int64_t length);
 /* read and its context must remain valid until cv_close, including during seek.
  * Return the number of bytes read, zero for EOF or a negative value on error. */
 CvDecoder *cv_open_io(int64_t length, CvRead read, void *opaque);
+/* Exclusive end of the most recent CV_VIDEO output, before the next read. */
+int64_t cv_video_end_us(const CvDecoder *s);
 #endif
 void cv_close(CvDecoder *s);
 int32_t cv_next(CvDecoder *s);

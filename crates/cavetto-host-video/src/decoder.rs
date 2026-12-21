@@ -24,6 +24,7 @@ unsafe extern "C" {
     fn cv_seek(handle: *mut CvHandle, us: i64) -> i32;
     fn cv_next(handle: *mut CvHandle) -> i32;
     fn cv_pts_us(handle: *mut CvHandle) -> i64;
+    fn cv_video_end_us(handle: *mut CvHandle) -> i64;
     fn cv_duration_us(handle: *mut CvHandle) -> i64;
     fn cv_has_audio(handle: *mut CvHandle) -> i32;
     fn cv_width(handle: *mut CvHandle) -> u32;
@@ -41,6 +42,7 @@ struct IoState {
 pub(crate) enum Packet {
     Video {
         pts: i64,
+        end: i64,
         width: u32,
         height: u32,
         rgba: Arc<[u8]>,
@@ -175,6 +177,8 @@ impl Decoder {
                 // SAFETY: `self.handle` is valid as above. The getters read scalar metadata from
                 // the C handle on the same thread, before any operation invalidates borrows.
                 let pts = unsafe { cv_pts_us(self.handle) };
+                // SAFETY: scalar metadata for this video output, before another decoder call.
+                let end = unsafe { cv_video_end_us(self.handle) };
                 // SAFETY: `self.handle` is valid; scalar getter.
                 let width = unsafe { cv_width(self.handle) };
                 // SAFETY: `self.handle` is valid; scalar getter.
@@ -220,6 +224,7 @@ impl Decoder {
 
                 Ok(Packet::Video {
                     pts,
+                    end,
                     width,
                     height,
                     rgba,

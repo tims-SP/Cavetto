@@ -157,6 +157,7 @@ mod tests;
 
 struct Frame {
     pts: i64,
+    end: i64,
     w: u32,
     h: u32,
     pixels: Arc<[u8]>,
@@ -178,6 +179,7 @@ struct Session {
     // confirmed media time instead of charging for the pause interval.
     anchor: i64,
     started: Instant,
+    displayed_end: i64,
     audio_started: bool,
     ended: bool,
     last_end: i64,
@@ -198,6 +200,7 @@ impl Session {
             sound: VecDeque::new(),
             anchor: 0,
             started: Instant::now(),
+            displayed_end: 0,
             audio_started: false,
             ended: false,
             last_end: 0,
@@ -282,10 +285,17 @@ impl Session {
                     self.started = Instant::now();
                 }
                 self.state.position = Some(frame.pts);
+                self.displayed_end = frame.end;
             }
         }
-        if self.state.position.is_some() {
+        if let Some(position) = self.state.position {
             let now = self.clock();
+            // A still frame may span several subtitle cues. Save the clock
+            // within that frame, never a point in an unconfirmed audio tail.
+            let end = self
+                .displayed_end
+                .min(self.state.duration_us.unwrap_or(i64::MAX));
+            self.state.position = Some(position.max(now.min(end - 1)));
             self.state.caption = self.captions.as_ref().and_then(|c| c.text_at(now));
         }
         Ok(())
@@ -410,13 +420,15 @@ impl Session {
             match self.decoder.next()? {
                 Packet::Video {
                     pts,
+                    end,
                     width,
                     height,
                     rgba,
                 } => {
-                    self.last_end = self.last_end.max(pts);
+                    self.last_end = self.last_end.max(end);
                     self.frames.push_back(Frame {
                         pts,
+                        end,
                         w: width,
                         h: height,
                         pixels: rgba,
