@@ -524,8 +524,12 @@ enum StorageAction {
     Export {
         #[arg(long)]
         dest: String,
+        /// Comma-separated relative paths. Use --path for names containing commas.
         #[arg(long, value_delimiter = ',')]
         paths: Option<Vec<String>>,
+        /// One literal relative path. Repeat for multiple files.
+        #[arg(long, conflicts_with = "paths")]
+        path: Option<Vec<String>>,
     },
     Uninstall {
         #[arg(long)]
@@ -553,8 +557,9 @@ impl StorageAction {
                 }
                 Ok(("storage.cleanup", json!({"scope":scope, "app":app})))
             }
-            Self::Export { dest, paths } => {
-                if !valid(dest) || paths.as_ref().is_some_and(|paths| paths.iter().any(|path| !valid(path))) {
+            Self::Export { dest, paths, path } => {
+                let paths = path.as_ref().or(paths.as_ref());
+                if !valid(dest) || paths.is_some_and(|paths| paths.iter().any(|path| !valid(path))) {
                     return Err("storage export requires a non-empty destination and valid paths".into());
                 }
                 Ok(("storage.export", json!({"destDir":dest, "paths":paths})))
