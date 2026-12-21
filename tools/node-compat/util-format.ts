@@ -191,7 +191,7 @@ function displayTypedArray(value: unknown, options: InspectOptions): string | un
 }
 
 function displayExpanded(value: unknown, options: InspectOptions): string | undefined {
-  if (options.compact !== false || options.colors || options.customInspect !== false || options.showHidden) return undefined;
+  if (options.compact !== false || options.colors || options.showHidden) return undefined;
   const depthLimit = options.depth === null ? Infinity : options.depth ?? 2;
   const maxArrayLength = options.maxArrayLength === null ? Infinity : options.maxArrayLength ?? 100;
   const active = new Set<object>();
@@ -206,6 +206,7 @@ function displayExpanded(value: unknown, options: InspectOptions): string | unde
       }).join(" +\n  ");
     }
     if (item === null || typeof item !== "object") return display(item,options);
+    if (options.customInspect !== false && custom in item) return undefined;
     if (active.has(item) || active.size >= 64) return undefined;
     if(item instanceof Date || item instanceof RegExp || item instanceof Set || item instanceof Map ||
        ArrayBuffer.isView(item) || item instanceof ArrayBuffer) return undefined;
