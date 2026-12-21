@@ -32,6 +32,7 @@ class Output {
   _stdout: Sink;
   _stderr: Sink;
   readonly #options:Options;
+  readonly #onerror = new WeakMap<Sink,(err?:Error|null)=>void>();
 
   constructor(stream: Sink | Options, stderr?: Sink, ignoreErrors=true) {
     const options:Options = stream && typeof stream==="object" && "stdout" in stream ?
@@ -71,14 +72,22 @@ class Output {
     const options=inspectOptions instanceof Map?inspectOptions.get(sink):inspectOptions;
     return {colors:typeof colorMode==="boolean"?colorMode:!!sink.isTTY,...options};
   }
+  #onerrorFor(sink:Sink) {
+    let handler=this.#onerror.get(sink);
+    if(!handler) {
+      handler=err=>{
+        if(err && !sink.listenerCount?.("error")) sink.once?.("error",ignore);
+      };
+      this.#onerror.set(sink,handler);
+    }
+    return handler;
+  }
   #print(sink:Sink,args:unknown[]){
     const prefix=" ".repeat(this.#indent*this.#depth);
     const text=prefix+formatWithOptions(this.#inspect(sink),...args).replaceAll("\n","\n"+prefix)+"\n";
     if(this.#options.ignoreErrors===false) return void sink.write(text);
     try {
-      sink.write(text,err=>{
-        if(err && !sink.listenerCount?.("error")) sink.once?.("error",ignore);
-      });
+      sink.write(text,this.#onerrorFor(sink));
     } catch(e) {
       if(e instanceof Error && /stack size|too much recursion/i.test(e.message)) throw e;
     }
