@@ -21,20 +21,43 @@ function calls(fn:unknown) {
 function nthCalledWith(fn:unknown,n:number,...args:unknown[]) {
   integer(n,"n",1);
   const history=calls(fn);
-  assert.ok(history.length>=n,`Expected mock function to have been called at least ${n} times, but it was called ${history.length} times`);
-  assert.deepStrictEqual(history[n-1]?.arguments,args,`Expected call ${n} of mock function to have been called with: ${String(args)}`);
+  if (history.length<n) throw new assert.AssertionError({
+    actual:history.length,
+    expected:n,
+    operator:"nthCalledWith",
+    message:`Expected mock function to have been called at least ${n} times, but it was called ${history.length} times`,
+  });
+  assert.deepStrictEqual(history[n-1]?.arguments,args,`Expected call ${n} of mock function to have been called with:`);
 }
 const matchers = {
-  called(fn:unknown) { assert.ok(calls(fn).length,"Expected mock function to have been called"); },
+  called(fn:unknown) {
+    const actual=calls(fn).length;
+    if (actual===0) throw new assert.AssertionError({
+      actual:0,
+      expected:undefined,
+      operator:"called",
+      message:"Expected mock function to have been called",
+    });
+  },
   callCount(fn:unknown,count:number) {
     const actual=calls(fn).length;
     integer(count,"count",0);
-    assert.strictEqual(actual,count,`Expected mock function to have been called ${count} times, but it was called ${actual} times`);
+    if (actual!==count) throw new assert.AssertionError({
+      actual,
+      expected:count,
+      operator:"callCount",
+      message:`Expected mock function to have been called ${count} times, but it was called ${actual} times`,
+    });
   },
   nthCalledWith,
   lastCalledWith(fn:unknown,...args:unknown[]) {
     const n=calls(fn).length;
-    assert.ok(n,"Expected mock function to have been called");
+    if (n===0) throw new assert.AssertionError({
+      actual:0,
+      expected:undefined,
+      operator:"lastCalledWith",
+      message:"Expected mock function to have been called",
+    });
     nthCalledWith(fn,n,...args);
   },
 };
