@@ -9,48 +9,72 @@ function required(name:string):never {
 type Init = {bubbles?:boolean; cancelable?:boolean; composed?:boolean};
 type State = {target:unknown; current:unknown; cancelled:boolean; stopped:boolean};
 const states = new WeakMap<Event,State>();
+function eventState(target:Event):State {
+  const state=states.get(target);
+  if (!state) throw Object.assign(new TypeError('Value of "this" must be of type Event'),{code:"ERR_INVALID_THIS"});
+  return state;
+}
 export class Event {
-  get type() { return this.#type; }
+  get type() { eventState(this); return this.#type; }
   #type:string;
-  get bubbles() { return this.#bubbles; }
+  get bubbles() { eventState(this); return this.#bubbles; }
   #bubbles:boolean;
-  get cancelable() { return this.#cancelable; }
+  get cancelable() { eventState(this); return this.#cancelable; }
   #cancelable:boolean;
-  get composed() { return this.#composed; }
+  get composed() { eventState(this); return this.#composed; }
   #composed:boolean;
   get isTrusted() { return false; }
-  get timeStamp() { return this.#timeStamp; }
+  get timeStamp() { eventState(this); return this.#timeStamp; }
   readonly #timeStamp=globalThis.performance?.now() ?? Date.now();
   constructor(type:string,opts:Init={}) {
-    if (!arguments.length) required("Event");
+    if (!arguments.length) {
+      throw Object.assign(new TypeError('The "type" argument must be specified'),{code:"ERR_MISSING_ARGS"});
+    }
+    options(arguments[1]);
     this.#type=`${type}`;
     this.#bubbles=!!opts?.bubbles;
     this.#cancelable=!!opts?.cancelable;
     this.#composed=!!opts?.composed;
     states.set(this,{target:null,current:null,cancelled:false,stopped:false});
   }
-  get target() { return states.get(this)?.target; }
-  get currentTarget() { return states.get(this)?.current; }
-  get srcElement() { return this.target; }
-  get eventPhase() { return this.currentTarget ? 2 : 0; }
-  get defaultPrevented() { return states.get(this)?.cancelled; }
-  composedPath() { return this.currentTarget ? [this.currentTarget] : []; }
-  preventDefault() { if (this.cancelable) states.get(this)!.cancelled=true; }
+  get target() { return eventState(this).target; }
+  get currentTarget() { return eventState(this).current; }
+  get srcElement() { return eventState(this).target; }
+  get eventPhase() { return eventState(this).current ? 2 : 0; }
+  get defaultPrevented() { return eventState(this).cancelled; }
+  composedPath() { const state=eventState(this); return state.current ? [state.current] : []; }
+  preventDefault() { const state=eventState(this); if (this.#cancelable) state.cancelled=true; }
   #stopped=false;
-  get cancelBubble() { return this.#stopped; }
-  set cancelBubble(value:boolean) { if(value) this.#stopped=true; }
-  get returnValue() { return !this.defaultPrevented; }
+  get cancelBubble() { eventState(this); return this.#stopped; }
+  set cancelBubble(value:boolean) { eventState(this); if(value) this.#stopped=true; }
+  get returnValue() { return !eventState(this).cancelled; }
   initEvent(type:string,bubbles=false,cancelable=false) {
-    if(this.currentTarget) return;
+    if (!arguments.length) {
+      throw Object.assign(new TypeError('The "type" argument must be specified'),{code:"ERR_MISSING_ARGS"});
+    }
+    const state=eventState(this);
+    if(state.current) return;
     this.#type=`${type}`;
     this.#bubbles=!!bubbles;
     this.#cancelable=!!cancelable;
     this.#composed=false;
     this.#stopped=false;
-    states.set(this,{current:null,target:null,cancelled:false,stopped:false});
+    state.current=null;
+    state.target=null;
+    state.cancelled=false;
+    state.stopped=false;
   }
-  stopPropagation() { this.cancelBubble=true; }
-  stopImmediatePropagation() { this.stopPropagation();states.get(this)!.stopped=true; }
+  stopPropagation() { eventState(this); this.cancelBubble=true; }
+  stopImmediatePropagation() { const state=eventState(this); this.stopPropagation(); state.stopped=true; }
+  [Symbol.for("nodejs.util.inspect.custom")](depth:number,options:{depth?:number|null},inspect:typeof import("node:util").inspect) {
+    const state=eventState(this);
+    const name=this.constructor.name;
+    if(depth<0) return name;
+    if(depth===0) return name+" [Object]";
+    const opts={...options};
+    if(typeof opts.depth==="number") opts.depth--;
+    return name+" "+inspect({type:this.#type,defaultPrevented:state.cancelled,cancelable:this.#cancelable,timeStamp:this.#timeStamp},opts);
+  }
   get [Symbol.toStringTag]() { return "Event"; }
 }
 

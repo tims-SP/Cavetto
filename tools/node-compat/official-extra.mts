@@ -316,7 +316,8 @@ const makeHarness = (exposeInternals:boolean): Plugin => ({
     });
     // Keep probes that require private event symbols unsupported.
     b.onResolve({filter:/^internal\/event_target$/},args=>{
-      if (/test-timers-(timeout|interval|immediate)-promisified\.js$/.test(args.importer))
+      if (/test-timers-(timeout|interval|immediate)-promisified\.js$/.test(args.importer) ||
+          (exposeInternals && /test-events-customevent\.js$/.test(args.importer)))
         return {path:join(here,"official-event-target.cjs")};
     });
     // The socket test inspects the live session timer via this internal key.
