@@ -39,7 +39,14 @@ def drive(options, env, *, host, cli, storage, **_):
     held = tasks.with_name("tasks-held")
     article = ElementTree.parse(options.feed).find("./channel/item")
     title = article.findtext("title")
-    content = f"{title}\n\n{article.findtext('description')}\n".encode()
+    # Both repository RSS fixtures have a one-page article. Compute the
+    # expectation from the selected input, independently of the Files receipt.
+    link = article.findtext("link", "").strip()
+    body = article.findtext("description").strip()
+    if body.startswith("<p>"):
+        body = "".join(ElementTree.fromstring(body).itertext()).strip()
+    header = f"{title}\n{link}" if link else title
+    content = f"{header}\n\n{body}\n".encode()
     digest = hashlib.sha256(content).hexdigest()
     relative = f"Documents/article-{digest[:16]}.txt"
     target = storage / relative
@@ -97,6 +104,7 @@ def drive(options, env, *, host, cli, storage, **_):
         try:
             with suppress(Interrupted), view.session():
                 view.click("nav-reader", "article-title", title)
+                view.node("article-body", body)
                 view.click("collect", "board-title", title)
                 view.click("save-as", "picker-title", title)
                 with hold_writer(storage, None, None):
