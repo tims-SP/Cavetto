@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>Harbour journal</title>
+    <link>https://example.org/harbour</link>
+    <description>Notes from the coast</description>
+    <item>
+      <guid isPermaLink="false">harbour-17</guid>
+      <title>Morning ferry</title>
+      <link>https://example.org/harbour/17</link>
+      <description><![CDATA[<p>At 07:15 the <b>blue ferry</b> returned to Pier 3.</p>]]></description>
+      <media:content url="https://example.org/harbour/17.jpg" type="image/jpeg" medium="image"/>
+    </item>
+  </channel>
+</rss>
