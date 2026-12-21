@@ -1223,11 +1223,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       progress.page < (article.pages?.length ?? 1));
   }
   let progress = null;
-  try {
-    const saved = await library.read("reader-progress.json", null, 4096);
-    if (validProgress(saved)) progress = {id:saved.id, page:saved.page};
-  } catch {
-    // Progress is optional and a damaged checkpoint cannot block reading.
+  // A session feed can contain the same article IDs as the saved feed.
+  const persistProgress = feedSource !== "override";
+  if (persistProgress) {
+    try {
+      const saved = await library.read("reader-progress.json", null, 4096);
+      if (validProgress(saved)) progress = {id:saved.id, page:saved.page};
+    } catch {
+      // Progress is optional and a damaged checkpoint cannot block reading.
+    }
   }
   let receipt = await lastSave(library);
   // Dismissing a picker changes the Files result, but never starts a task.
@@ -1849,7 +1853,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       await selectFeed(gesture);
     } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
       try {
-        await library.store("reader-progress.json", {id, page:request.page}, 4096);
+        if (persistProgress) await library.store("reader-progress.json", {id, page:request.page}, 4096);
         progress = {id, page:request.page};
       } catch {
         status = "Could not save the reading position.";
