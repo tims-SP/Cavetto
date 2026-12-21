@@ -120,15 +120,7 @@ function copyArgs(src,dest,mode){
  return [src,dest,copyOptions(mode)];
 }
 function copyError(error,src,dest){
- const s=rawPath(src,'src'),d=rawPath(dest,'dest');
- const entry=require('./linux-constants.json').systemErrors.find(([,e])=>e[0]===error.code);
- if(!entry)return error;
- error.errno=entry[0];
- error.syscall='copyfile';
- error.path=s;
- error.dest=d;
- error.message=error.code+': '+entry[1][1]+", copyfile '"+s+"' -> '"+d+"'";
- return error;
+ return decorate(error,'copyfile',rawPath(src,'src'),rawPath(dest,'dest'));
 }
 function requireCopySupport(options){
  if(options.forced)throw Object.assign(Error('unsupported copy mode'),{code:'ENOTSUP'});
@@ -162,27 +154,39 @@ function accessMode(mode=0){
  if(!Number.isInteger(mode)||mode<0||mode>7)throw Object.assign(RangeError('Access mode must be between 0 and 7'),{code:'ERR_OUT_OF_RANGE'});
  return mode;
 }
-function decorate(e,op,p){
+function decorate(e,op,p,dest){
  if(binaryPaths.has(p))p=Buffer.from(p.unixBytes,'base64').toString();
- if(e.code==='ENOENT')e.errno=-2;
- if(e.code==='EACCES')e.errno=-13;
- if(e.code==='EISDIR'){
-  e.errno=-21;
-  if(op==='read'){
-   e.syscall='read';
-   e.message='EISDIR: illegal operation on a directory, read';
-   delete e.path;
-   return e;
-  }
+ if(dest!==undefined&&binaryPaths.has(dest))dest=Buffer.from(dest.unixBytes,'base64').toString();
+ const entry=require('./linux-constants.json').systemErrors.find(([,s])=>s[0]===e.code);
+ if(!entry)return e;
+ e.errno=entry[0];
+ if(e.code==='EISDIR'&&op==='read'){
+  e.syscall='read';
+  e.message='EISDIR: illegal operation on a directory, read';
+  delete e.path;
+  delete e.dest;
+  return e;
  }
- const sys=({truncate:'open',readdir:'scandir',read:'open',write:'open',access:'access'})[op]||op;
- if(op==='rmdir')e.syscall='rmdir';
- const text=({EEXIST:'file already exists',ENOENT:'no such file or directory',EISDIR:'illegal operation on a directory',ENOTDIR:'not a directory',EACCES:'permission denied'})[e.code];
- if(text){e.path=p;e.syscall=sys;e.message=e.code+': '+text+', '+sys+" '"+p+"'";}
+ const sys=({truncate:'open',readdir:'scandir',read:'open',write:'open',access:'access',utimes:'utime',lutimes:'utime'})[op]||op;
+ e.syscall=sys;
+ const text=entry[1][1];
+ if(dest!==undefined){
+  e.path=p;
+  e.dest=dest;
+  e.message=e.code+': '+text+', '+sys+" '"+p+"' -> '"+dest+"'";
+ }else{
+  e.path=p;
+  delete e.dest;
+  e.message=e.code+': '+text+', '+sys+" '"+p+"'";
+ }
  return e;
 }
-const s=(op,p,...a)=>{p=name(p);try{return taskSync('fs.'+op,[p,...a])}catch(e){throw decorate(e,op,p)}};
-const a=async(op,p,...args)=>{p=name(p);try{return await taskAsync('fs.'+op,[p,...args])}catch(e){throw decorate(e,op,p)}};
+function operationError(error,op,path,other){
+ if(op==='symlink')return decorate(error,op,other,path);
+ return decorate(error,op,path,op==='link'||op==='rename'?other:undefined);
+}
+const s=(op,p,...a)=>{p=name(p);try{return taskSync('fs.'+op,[p,...a])}catch(e){throw operationError(e,op,p,a[0])}};
+const a=async(op,p,...args)=>{p=name(p);try{return await taskAsync('fs.'+op,[p,...args])}catch(e){throw operationError(e,op,p,args[0])}};
 const abort=signal=>{if(signal?.aborted)throw Object.assign(Error('The operation was aborted'),{name:'AbortError',code:'ABORT_ERR'})};
 async function gather(data,o){
  const signal=o?.signal;abort(signal);
@@ -284,7 +288,7 @@ const fs={
   prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){
    const path=temporary(prefix);
-   try{fs.mkdirSync(path);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw e}
+   try{fs.mkdirSync(path);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw decorate(e,'mkdtemp',path)}
   }
   throw Object.assign(Error('temporary directory collision'),{code:'EEXIST'});
  },
@@ -325,7 +329,7 @@ const promises={
   prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){
    const path=temporary(prefix);
-   try{await promises.mkdir(path);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw e}
+   try{await promises.mkdir(path);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw decorate(e,'mkdtemp',path)}
   }
   throw Object.assign(Error('temporary directory collision'),{code:'EEXIST'});
  },

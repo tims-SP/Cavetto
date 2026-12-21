@@ -405,6 +405,11 @@ try {
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
+    if (text.includes("fixtures.path('keys')")) {
+      // Preserve the non-empty directory in the upstream fixture tree.
+      const file = "keys/agent1-cert.pem";
+      Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+    }
     if (text.includes("fixtures.fileURL('a.js')")) {
       Object.assign(fixtures,{"a.js":readFileSync(join(checkout,"test/fixtures/a.js"),"base64")});
     }
