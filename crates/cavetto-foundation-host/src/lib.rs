@@ -2085,7 +2085,14 @@ impl Workspace {
             (FILES, OpenHomeFolder {}) => self.begin_library(false)?,
             (FILES, CancelImport {}) if self.library.request.is_some() => self.library.cancel(),
             (FILES, CleanupCaches) if !self.saving() => {
-                let receipt = self.core.cleanup_storage(CleanupScope::AllCaches)?;
+                let Ok(receipt) = self.core.cleanup_storage(CleanupScope::AllCaches) else {
+                    // Earlier directories may already be empty. Refresh Files before
+                    // returning the error because dispatch skips its normal publish.
+                    let message = "Cache cleanup incomplete. Check folder access and retry. Home preserved.";
+                    self.status = message.into();
+                    self.publish(runtime)?;
+                    return Err(message.into());
+                };
                 self.status = format!(
                     "Cleaned {} B caches · Home preserved",
                     receipt.reclaimed_bytes
