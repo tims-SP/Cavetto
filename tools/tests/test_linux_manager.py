@@ -509,7 +509,7 @@ class InstallationStateTest(unittest.TestCase):
         failure = subprocess.CalledProcessError(2, ["tool", "--secret", "/private/key.pk8"])
         with tempfile.TemporaryDirectory() as root, patch.object(manager, "Publisher", side_effect=failure):
             out = Path(root)
-            args = SimpleNamespace(out=out, desktop=Path(__file__), repair=False, compact=False)
+            args = SimpleNamespace(out=out, desktop=Path(__file__), repair=False, repair_rollback=False, compact=False)
             with self.assertRaises(SystemExit) as error:
                 manager.run(args)
             summary = (out / "summary.json").read_text()
