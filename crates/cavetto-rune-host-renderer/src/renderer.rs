@@ -454,7 +454,11 @@ fn decorate(view: &RuneView, mut el: El, v: &VisualProps, recipe: &StyleRecipe) 
     el
 }
 
-fn subtree_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
+fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
+    // Reduce only this paint sample. Converting many turns to f32 radians
+    // first can move an exact quarter turn outside Rune's CPU tolerance.
+    t.rotate_deg %= 360.;
+
     // Test skew * scale before the CPU fallback drops either component.
     // Neither rotation nor the pivot or translation affects invertibility.
     let sx = t.skew_x_deg.to_radians().tan();
