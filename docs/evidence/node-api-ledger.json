@@ -2692,23 +2692,27 @@
       "reference_export_count": 43,
       "platform_limits": [],
       "restrictions": [
-        "部分类型仍使用 npm util.types，未完整验证生成器、模块命名空间和代理判定",
+        "部分类型仍使用 npm util.types，未完整验证生成器等类型。模块命名空间判定仅覆盖当前加载器实际创建的对象。",
         "排除 V8 External 的特有表示和判定"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/util-types.ts",
+        "tools/node-compat/namespace-brand.ts",
+        "tools/node-compat/module-register.ts",
         "crates/cavetto-spidermonkey/src/spidermonkey.rs"
       ],
       "evidence": [
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/util-types-interop.mts",
-        "tools/node-compat/rejection-interop.mts"
+        "tools/node-compat/rejection-interop.mts",
+        "tools/node-compat/module-register-interop.mts"
       ],
       "tested_surfaces": [
         "isUint8Array 识别 Buffer",
+        "isProxy 识别可调用、嵌套和撤销的代理，isModuleNamespaceObject 识别已缓存的 JSON 模块和内置模块命名空间",
         "内置类型、集合迭代器、Promise 和二进制视图的真实对象、伪造原型、标签和代理对照"
       ],
       "note": ""
