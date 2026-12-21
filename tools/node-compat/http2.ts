@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Rust h2 owns framing, flow control and connection state. Delivery to JS is bounded.
 export {sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings} from "./http2-settings.ts";
+import {promisify} from "node:util";
 import {channel} from "./diagnostics.ts";
 import {received} from "./argument-errors.ts";
 import {resistAbort} from "./abort.ts";
@@ -305,6 +306,21 @@ export function connect(authority: URL | string, options: Options | (() => void)
   if (listener) session.once("connect", listener);
   return session;
 }
+
+Object.defineProperty(connect,promisify.custom,{
+  enumerable:false,
+  configurable:false,
+  writable:false,
+  value:function(authority:URL|string,options?:Options){
+    return new Promise<ClientSession>((resolve,reject)=>{
+      const session=connect(authority,options);
+      const onConnect=()=>{session.removeListener("error",onError);resolve(session);};
+      const onError=(error:Error)=>{session.removeListener("connect",onConnect);reject(error);};
+      session.once("connect",onConnect);
+      session.once("error",onError);
+    });
+  },
+});
 
 type Handler = (req: Http2ServerRequest, res: Http2ServerResponse) => void;
 function server(tls: boolean, options: Options | Handler = {}, listener?: Handler) {
