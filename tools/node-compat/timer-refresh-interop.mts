@@ -47,6 +47,14 @@ async function run(){
     const id=+iv;
     state.interval.identity=iv.refresh()===iv && +iv===id;
   });
+  state.interleavings=[];
+  for(let round=0;round<20;round++){
+    state.interleavings.push(await new Promise(done=>{
+      const log=[];
+      for(const [i,d] of [1,1.8,1.1,1].entries())nodeSetTimeout(()=>{log.push(i);},d);
+      nodeSetTimeout(()=>done(log.slice()),2);
+    }));
+  }
   emit(state);
 }
 run().catch(err=>emit({error:String(err)}));`;
@@ -67,6 +75,7 @@ try{
   assert.equal(ref.loops,10);
   for(const record of ref.order) assert.deepEqual(record,{log:["second","first"],identity:true,id:true,unrefState:false,afterRefresh:false,refState:true});
   assert.deepEqual(ref.interval,{ticks:2,order:["timeout","tick","tick"],identity:true});
+  for(const order of ref.interleavings) assert.deepEqual(order,[0,1,2,3]);
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",loops:ref.loops,intervalTicks:ref.interval.ticks}));
 }finally{rmSync(dir,{recursive:true,force:true})}

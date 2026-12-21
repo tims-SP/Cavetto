@@ -1,22 +1,38 @@
+import {TimerDeadlines} from "./timer-deadlines.ts";
 import {AsyncResource} from "./async-hooks.cjs";
 
 type Operation = "timer" | "immediate" | "clear" | "timer_ref";
-type Control = (op: Operation, ...args: (number | boolean)[]) => boolean;
+type Control = {
+  (op: Operation, ...args: (number | boolean)[]): boolean;
+  (op: "now"): number;
+};
 type Callback = (...args: unknown[]) => void;
 
 export function createTimers(rpc: Control, allocate: () => number) {
+  let warnedNegative = false;
+  let warnedNaN = false;
+  function coerceDelay(value: number) {
+    const ms = +value;
+    if (Number.isNaN(ms)) {
+      if (!warnedNaN) {
+        warnedNaN = true;
+        process.emitWarning(`${ms} is not a number.\nTimeout duration was set to 1.`, "TimeoutNaNWarning");
+      }
+    } else if (ms < 0) {
+      if (!warnedNegative) {
+        warnedNegative = true;
+        process.emitWarning(`${ms} is a negative number.\nTimeout duration was set to 1.`, "TimeoutNegativeWarning");
+      }
+    } else if (ms > 2147483647) {
+      process.emitWarning(`${ms} does not fit into a 32-bit signed integer.\nTimeout duration was set to 1.`, "TimeoutOverflowWarning");
+    }
+    return ms >= 1 && ms <= 2147483647 ? ms : 1;
+  }
   // Keep the user-visible numeric id stable on refresh. A stale event already
   // copied out of the native queue must never fire a replacement schedule.
   const handles = new Map<number, Handle>();
   const schedules = new Map<number, (early?: boolean) => void>();
-  // Native sleeps run independently. Equal-delay timers have ordered first
-  // deadlines, including intervals and timers reinserted by refresh().
-  const firstByDelay = new Map<number, Set<number>>();
-  function forgetFirst(delay: number, id: number) {
-    const pending = firstByDelay.get(delay);
-    if (pending?.delete(id) && !pending.size) firstByDelay.delete(delay);
-  }
-
+  const deadlines = new TimerDeadlines();
   const firing = new Set<Handle>();
   class Handle {
     readonly #id = allocate();
@@ -27,12 +43,14 @@ export function createTimers(rpc: Control, allocate: () => number) {
     readonly #callback: Callback;
     readonly #args: unknown[];
     readonly #delay: number;
+    readonly #duration: number;
     readonly #repeat: boolean;
     readonly #immediate: boolean;
 
     constructor(fn: Callback, delay: number, repeat: boolean, args: unknown[], immediate: boolean) {
       this.#callback = fn;
-      this.#delay = delay;
+      this.#duration = delay;
+      this.#delay = Math.trunc(delay);
       this.#repeat = repeat;
       this.#args = args;
       this.#immediate = immediate;
@@ -40,6 +58,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
     }
 
     #start() {
+      const due = this.#immediate ? 0 : rpc("now") + this.#delay;
       const admitted = this.#immediate
         ? rpc("immediate", this.#schedule)
         : rpc("timer", this.#schedule, this.#delay, this.#repeat);
@@ -57,24 +76,25 @@ export function createTimers(rpc: Control, allocate: () => number) {
         schedules.set(id, () => this.#fire());
         return;
       }
-      let group = firstByDelay.get(this.#delay);
-      if (!group) firstByDelay.set(this.#delay, group = new Set());
-      group.add(id);
+      deadlines.add(id, due);
+      let first = true;
       let skipNext = false;
       schedules.set(id, (early = false) => {
         if (skipNext) { skipNext = false; return; }
-        if (!early) {
-          const pending = firstByDelay.get(this.#delay);
-          if (pending && pending.has(id)) {
-            for (const prior of pending) {
-              if (prior === id) break;
-              if (!pending.has(id)) return;
-              schedules.get(prior)?.(true);
+        if (first) {
+          // Tokio can deliver a later deadline first. A callback may clear or
+          // refresh this handle, so recheck its original ID after every call.
+          if (!early) {
+            while (schedules.has(id)) {
+              const prior = deadlines.first();
+              if (prior === undefined || prior === id) break;
+              schedules.get(prior)!(true);
             }
           }
+          if (!schedules.has(id)) return;
+          deadlines.remove(id);
+          first = false;
         }
-        if (!schedules.has(id)) return;
-        forgetFirst(this.#delay, id);
         if (early) {
           // The next native interval notification belongs to this first tick.
           if (this.#repeat) skipNext = true;
@@ -87,7 +107,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
     #remove() {
       handles.delete(this.#id);
       schedules.delete(this.#schedule);
-      forgetFirst(this.#delay, this.#schedule);
+      deadlines.remove(this.#schedule);
       this.#resource = undefined;
     }
 
@@ -112,8 +132,8 @@ export function createTimers(rpc: Control, allocate: () => number) {
       return this;
     }
     ref() { return this.#reference(true); }
-    unref() { return this.#reference(false); }
-    get _idleTimeout() { return this.#delay; }
+    unref() { return this instanceof Handle ? this.#reference(false) : this; }
+    get _idleTimeout() { return this.#duration; }
     get _destroyed() { return !this.#resource; }
     hasRef() { return this.#referenced; }
     activeName() {
@@ -147,17 +167,31 @@ export function createTimers(rpc: Control, allocate: () => number) {
     [Symbol.dispose]() { this.close(); }
   }
 
+  class Timeout extends Handle {}
+  class Immediate extends Handle {}
+  Object.defineProperty(Timeout, "name", {value: "Timeout"});
+  Object.defineProperty(Immediate, "name", {value: "Immediate"});
+
   function timer(fn: Callback, ms = 1, repeat = false, args: unknown[] = [], immediate = false) {
     if (typeof fn !== "function") {
       throw Object.assign(new TypeError("callback must be a function"), {code: "ERR_INVALID_ARG_TYPE"});
     }
-    const delay = Math.trunc(+ms);
-    return new Handle(fn, delay > 0 && delay <= 2147483647 ? delay : 1, repeat, args, immediate);
+    const delay = coerceDelay(ms);
+    return immediate
+      ? new Immediate(fn, delay, repeat, args, true)
+      : new Timeout(fn, delay, repeat, args, false);
   }
 
-  function clear(value: unknown) {
-    if (value instanceof Handle) value.close();
-    else if (typeof value === "number" || typeof value === "string") handles.get(+value)?.close();
+  function clear(value: unknown, immediate = false) {
+    if (immediate) {
+      if (value instanceof Immediate) value.close();
+      return;
+    }
+    if (value instanceof Timeout) value.close();
+    else if (typeof value === "number" || typeof value === "string") {
+      const handle = handles.get(+value);
+      if (handle instanceof Timeout) handle.close();
+    }
   }
 
   function activeTimers() {
