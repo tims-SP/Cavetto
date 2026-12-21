@@ -45,6 +45,16 @@ impl Pump<'_> {
                 if rx.is_closed() || !debug.is_paused() {
                     return Ok(Some(command));
                 }
+                // Preparing a reload requires both borrowed ports back. Parking
+                // it here would stop provider input even after the caller times
+                // out. Reject before preparation and leave the stop intact.
+                if matches!(command, JsCmd::HotReload { .. }) {
+                    js_queue::cancel(
+                        command,
+                        "resume or detach the paused Shell before reloading",
+                    );
+                    continue;
+                }
                 let start = Instant::now();
                 let live = || !rx.is_closed();
                 let mut edit;
