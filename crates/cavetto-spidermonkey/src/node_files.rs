@@ -407,6 +407,14 @@ impl FileTable {
                 let n = amount(&args[1])?;
                 let pos = position(&args[2])?;
                 let mut buf = vec![0; n];
+                // Positioned read avoids seek offset limits and preserves the cursor.
+                #[cfg(unix)]
+                let n = match pos {
+                    Some(offset) => cap_std::fs::FileExt::read_at(&f.file, &mut buf, offset),
+                    None => f.file.read(&mut buf),
+                }
+                .map_err(ioerr)?;
+                #[cfg(not(unix))]
                 let n = at_position(&mut f.file, pos, |file| file.read(&mut buf)).map_err(ioerr)?;
                 buf.truncate(n);
                 body(buf)
