@@ -129,9 +129,16 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
   target.set(data);
   return output(target.subarray(0,data.byteLength),o);
  }
+ // Opening a directory read-only succeeds on Linux. Our regular-file
+ // provider refuses it earlier, so readFile must report the read stage.
+ function readOpenError(e,flags){
+   return e.code==='EISDIR'&&(flags&3)===0?decorate(e,'read'):e;
+ }
  function bufferedSync(p,o,x,flags){
   const own=typeof p!=='number';
-  const fd=own?openS(p,flags):id(p);
+  let fd;
+  if(own){try{fd=openS(p,flags)}catch(e){throw readOpenError(e,flags)}}
+  else fd=id(p);
   try{
    if(x===undefined)return output(sync('readFile',fd),o);
    const size=binding.fstat(fd,false)[8];
@@ -143,7 +150,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  async function bufferedAsync(p,o,x,flags){
   const own=typeof p!=='number';
   abort(o?.signal);
-  const fd=own?await openA(p,flags):id(p);
+  let fd;
+  if(own){try{fd=await openA(p,flags)}catch(e){throw readOpenError(e,flags)}}
+  else fd=id(p);
   try{
    abort(o?.signal);
    if(x===undefined){

@@ -158,6 +158,7 @@ pub(super) fn open_regular_mode(
         return Err("ENOTSUP: synchronous flags unavailable".into());
     }
     match dir.metadata(path) {
+        Ok(m) if m.is_dir() => return Err("EISDIR: illegal operation on a directory".into()),
         Ok(m) if !m.is_file() => return Err("ENOTSUP: not a regular file".into()),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(ioerr(e)),
         _ => {}
@@ -178,7 +179,11 @@ pub(super) fn open_regular_mode(
         options.custom_flags(libc::O_NONBLOCK | sync);
     }
     let file = dir.open_with(path, options).map_err(ioerr)?;
-    if !file.metadata().map_err(ioerr)?.is_file() {
+    let metadata = file.metadata().map_err(ioerr)?;
+    if metadata.is_dir() {
+        return Err("EISDIR: illegal operation on a directory".into());
+    }
+    if !metadata.is_file() {
         return Err("ENOTSUP: not a regular file".into());
     }
     Ok(file)

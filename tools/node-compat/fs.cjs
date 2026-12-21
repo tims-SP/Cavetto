@@ -144,6 +144,15 @@ function decorate(e,op,p){
  if(binaryPaths.has(p))p=Buffer.from(p.unixBytes,'base64').toString();
  if(e.code==='ENOENT')e.errno=-2;
  if(e.code==='EACCES')e.errno=-13;
+ if(e.code==='EISDIR'){
+  e.errno=-21;
+  if(op==='read'){
+   e.syscall='read';
+   e.message='EISDIR: illegal operation on a directory, read';
+   delete e.path;
+   return e;
+  }
+ }
  const sys=({read:'open',write:'open',access:'access'})[op]||op;
  const text=({EEXIST:'file already exists',ENOENT:'no such file or directory',EISDIR:'illegal operation on a directory',ENOTDIR:'not a directory',EACCES:'permission denied'})[e.code];
  if(text){e.path=p;e.syscall=sys;e.message=e.code+': '+text+', '+sys+" '"+p+"'";}
