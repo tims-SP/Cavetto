@@ -53,6 +53,17 @@ function writeArgs(data,offset,length,position){
 function sync(op,fd,args=[],bytes){return taskSync('fs.fd.'+op,[id(fd),...args],bytes)}
 function call(op,fd,args=[],bytes){return taskAsync('fs.fd.'+op,[id(fd),...args],bytes)}
 function install(fs,promises,Stats,name,decorate,output,gather,abort){
+ // Numeric fstat records keep readFile size discovery on the same descriptor
+ // when an internal test intercepts the stat completion (size is slot 8).
+ const statFields=['dev','mode','nlink','uid','gid','rdev','blksize','ino','size','blocks'];
+ const record=m=>{const stats=new Stats(m);return Float64Array.from(statFields,k=>stats[k]??0)};
+ const binding={fstat(fd,bigint,req){
+   if(bigint)throw fail('BigInt fstat not supported');
+   if(!req)return record(sync('stat',fd));
+   call('stat',fd).then(record).then(v=>req.oncomplete(null,v),e=>req.oncomplete(e));
+   return req;
+ }};
+ Object.defineProperty(fs,Symbol.for('cavetto.fs.binding'),{value:binding});
  // The realm has virtual standard streams. Never query host fd 0/1/2.
  function standardStats(fd){
    if(fd!==0&&fd!==1&&fd!==2)return;
@@ -123,7 +134,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
   const fd=own?openS(p,flags):id(p);
   try{
    if(x===undefined)return output(sync('readFile',fd),o);
-   const size=new Stats(sync('stat',fd)).size;
+   const size=binding.fstat(fd,false)[8];
    const target=destination(x,size);
    const data=sync('readFile',fd);
    return finishRead(target,data,o);
@@ -140,7 +151,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
     abort(o?.signal);
     return output(data,o);
    }
-   const size=new Stats(await call('stat',fd)).size;
+   const size=await new Promise((resolve,reject)=>binding.fstat(fd,false,{oncomplete(err,stats){if(err)reject(err);else resolve(stats[8])}}));
    abort(o?.signal);
    const target=destination(x,size);
    abort(o?.signal);
