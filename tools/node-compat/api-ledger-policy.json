@@ -245,6 +245,7 @@
         "tools/node-compat/README.md",
         "docs/evidence/node-p0-local-baseline.json",
         "tools/node-compat/official-extra.mts",
+        "tools/node-compat/assert-error-fields-interop.mts",
         "tools/node-compat/assert-async-interop.mts",
         "tools/node-compat/assert-failure-interop.mts",
         "tools/node-compat/assert-cycle-interop.mts",
@@ -258,6 +259,7 @@
       "tested_surfaces": [
         "官方样本中可由纯 JS shim 执行的基础断言",
         "CallTracker 计数、错误报告及 Assert 解构行为",
+        "顶层 Error 实例的可枚举字段、符号键、非枚举属性、嵌套 throws 消息与负向断言。引擎生成的嵌套错误堆栈仍有差异。",
         "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记",
         "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序",
         "fail 和 ifError 的错误身份、栈标题、返回值与参数边界，以及类型化数组与字节缓冲区的部分匹配",
@@ -292,6 +294,7 @@
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
+        "tools/node-compat/assert-error-fields-interop.mts",
         "tools/node-compat/assert-async-interop.mts",
         "tools/node-compat/assert-failure-interop.mts",
         "tools/node-compat/assert-cycle-interop.mts",
@@ -305,6 +308,7 @@
       "tested_surfaces": [
         "strict 断言、throw 和异步 reject",
         "严格断言与扩展比较在同一应用实例共存",
+        "顶层 Error 实例的可枚举字段、符号键、非枚举属性、嵌套 throws 消息与负向断言。引擎生成的嵌套错误堆栈仍有差异。",
         "错误原因的存在性、递归比较与差异消息，以及 Date、global 和 process 的类型标记",
         "rejects 与 doesNotReject 的校验、同步抛出、错误对象身份、异步拒绝及微任务时序",
         "fail 和 ifError 的错误身份、栈标题、返回值与参数边界，以及类型化数组与字节缓冲区的部分匹配",
@@ -407,6 +411,7 @@
       ],
       "source_refs": [
         "tools/node-compat/child-process.ts",
+        "tools/node-compat/precompiled-programs.cjs",
         "crates/cavetto-spidermonkey/src/node_io/process.rs",
         "tools/node-compat/command-sync.ts",
         "tools/node-compat/command-options.ts",
@@ -431,10 +436,12 @@
         "tools/node-compat/worker-child-fixture.cjs",
         "tools/node-compat/worker-services-interop.mts",
         "tools/node-compat/cluster-fork-interop.mts",
+        "tools/node-compat/child-programs-interop.mts",
         "tools/node-compat/child-diagnostics-interop.mts",
         "tools/node-compat/child-stdio-interop.mts"
       ],
       "tested_surfaces": [
+        "Linux 通过 NodeEntry::Programs 按完整参数选择预打包程序。CommonJS、ESM、同步与异步执行、输出、退出时序和参数变更拒绝。",
         "Linux 固定命令 spawn/execFile，默认拒绝、参数和路径拒绝、输出配额、超时与运行中撤权",
         "固定命令的 spawnSync、execFileSync、exec、execSync 与 Promise 结果、ref 和 unref、退出码及信号",
         "Linux 由宿主授权预打包入口与完整参数，spawnSync 按虚拟 execPath 启动 SpiderMonkey 子进程，输出重定向到应用描述符",
@@ -694,6 +701,7 @@
         "tools/node-compat/net-diagnostics-interop.mts",
         "tools/node-compat/http-diagnostics-interop.mts",
         "tools/node-compat/http2-diagnostics-interop.mts",
+        "tools/node-compat/child-programs-interop.mts",
         "tools/node-compat/child-diagnostics-interop.mts",
         "tools/node-compat/diagnostics-resource-interop.mts",
         "tools/node-compat/README.md",
@@ -704,7 +712,7 @@
       ],
       "tested_surfaces": [
         "module.require 追踪覆盖 Module.require 与 createRequire 的独立调用、重复加载、错误身份、父文件与退订。另验显式注册的 .cjs 主入口及原生加载器的 module.import 追踪、内置模块别名和失败顺序。其他静态打包引用仍未覆盖。",
-        "Linux 上 child_process 构造事件、固定入口 spawn 成功与 EACCES 错误时序，以及 cluster.fork 的子进程身份。未覆盖任意命令和动态脚本。",
+        "Linux 上 child_process 构造事件、固定入口 spawn 成功与 ENOENT、EACCES 错误时序，以及 cluster.fork 的子进程身份。未覆盖任意命令和动态脚本。",
         "Linux 上 TCP 监听诊断和套接字事件、HTTP/1 客户端和服务端诊断时序及错误",
         "Linux 上 HTTP/2 客户端和服务端的流创建、开始、完成、出错和关闭，以及客户端正文写入和发送完成",
         "Linux 的 udp.socket 和 worker_threads 在成功构造时传递原始对象",
