@@ -41,13 +41,27 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   const [size, setSize] = createSignal(18);
   const files = createImportCursor(() => state().available, () => state().shelf, () => state().recentImport);
   const shelf = createCursor(() => state().shelf, book => book.id, () => state().current?.id);
-  const book = shelf.item;
-  // A change of import candidate ends the current shelf confirmation. Keep
-  // the prompt on an ordinary host refresh that still selects the same path.
+  // A missing imported copy leaves no current ID in the host payload.
+  // Never offer to open or remove the first of several books by default.
+  const needsChoice = createMemo(() => !state().current && shelf.count() > 1);
+  const recovery = createMemo(() => {
+    if (!needsChoice()) return;
+    const [picked, pick] = createSignal<string>();
+    return { picked, pick };
+  });
+  function book() {
+    const choice = recovery();
+    const item = shelf.item();
+    return !choice || choice.picked() === item?.id ? item : undefined;
+  }
+  // A missing reading copy can return with the same shelf ID. Retire
+  // the prompt on loss of the open book, but keep it on ordinary refresh.
   const candidate = createMemo(files.item);
+  const readingId = createMemo(() => state().current?.id);
   const removal = createMemo(() => {
     const path = candidate();
-    return createRemoval(() => candidate() === path ? book() : undefined,
+    const current = readingId();
+    return createRemoval(() => candidate() === path && readingId() === current ? book() : undefined,
       id => request("books_remove", { id }));
   });
   const excerpts = () => state().excerpts ?? [];
@@ -71,6 +85,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   function toggleBookmark() {
     const current = state().current;
     if (!current) return;
+    removal().cancel();
     const { id, position, bookmarks: marks = [] } = current;
     // Send the desired state. A retry before acknowledgement must not invert it.
     const next = bookmarks().marked
@@ -89,11 +104,11 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       || note.passage < 1 || note.passage > source.passages) return;
     return source;
   });
-  function openSource() {
-    const source = excerptSource();
+  // Opening a highlighted book changes the reading context without moving
+  // the shelf cursor. Retire its removal prompt even if opening fails.
+  function openBook(source: BookSummary | undefined) {
     if (!source || source.id === state().current?.id) return;
-    removal().cancel();
-    shelf.pin(source);
+    choose(source);
     // Open the saved checkpoint first. Only the returned Host state can
     // tell us the correct delta for a subsequent Go to passage action.
     request("books_select", { id: source.id });
@@ -111,6 +126,14 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     removal().cancel();
     request("books_page", { delta: position - current.position });
   }
+  function turnPage(step: -1 | 1) {
+    const current = state().current;
+    if (current) jump(current.position + step);
+  }
+  function changeSize(value: number) {
+    removal().cancel();
+    setSize(value);
+  }
   function importBook() {
     const path = files.item();
     if (!path) return;
@@ -120,7 +143,8 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   }
   function move(step: -1 | 1) {
     removal().cancel();
-    shelf.move(step);
+    const item = shelf.move(step);
+    if (item) recovery()?.pick(item.id);
   }
   const savedExcerpt = createMemo(() => {
     const current = state().current;
@@ -132,6 +156,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   function saveExcerpt() {
     const current = state().current;
     if (!current?.revision || excerptFull()) return;
+    removal().cancel();
     const existing = savedExcerpt();
     if (existing) {
       notes().pin(existing);
@@ -148,6 +173,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   function choose(entry: BookSummary) {
     removal().cancel();
     shelf.pin(entry);
+    recovery()?.pick(entry.id);
   }
   return (
     <column id="books" gap={15} width="full" minWidth={0} flexShrink={0}>
@@ -158,7 +184,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       <MediaImport id="book" candidates={files} available={!!state().available?.length} onImport={importBook} />
       <panel height={1} width="full" background={theme().line} />
       <row id="book-desk" gap={18} align="start" minWidth={0} flexWrap={true}>
-        <Show when={book()}>
+        <Show when={shelf.count() > 0}>
           <column width={258} flexGrow={1} flexShrink={1} minWidth={214} gap={12}
             padding={12} radius={12} background={theme().group}>
             <Heading level={3}>Bookshelf</Heading>
@@ -167,29 +193,36 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 title={(entry: BookSummary) => entry.title || entry.name}
                 keywords={(entry: BookSummary) => [entry.author, entry.name].filter(part => part)}
                 placeholder="Title, author or filename" onPick={choose} />
-              <row flexWrap={true} gap={6}>
-                <Action id="book-prev" compact onClick={() => move(-1)}>Previous book</Action>
-                <Action id="book-next" compact onClick={() => move(1)}>Next book</Action>
-              </row>
             </Show>
-            <label id="book-selection" fontSize={14} color={theme().muted}>{"On shelf · " + book()?.name}</label>
-            <Show when={book()?.id !== state().current?.id}>
-              <label fontWeight="semibold" color={theme().ink}>{book()?.title}</label>
-              <Show when={book()?.author}>
-                <label color={theme().muted} fontSize={14}>{book()?.author}</label>
+            <Show when={book()}>
+              <Show when={shelf.count() > 1}>
+                <row flexWrap={true} gap={6}>
+                  <Action id="book-prev" compact onClick={() => move(-1)}>Previous book</Action>
+                  <Action id="book-next" compact onClick={() => move(1)}>Next book</Action>
+                </row>
               </Show>
-              <Action id="book-select" primary onClick={() => request("books_select", { id: book()?.id })}>Open book</Action>
+              <label id="book-selection" fontSize={14} color={theme().muted}>{"On shelf · " + book()?.name}</label>
+              <Show when={book()?.id !== state().current?.id}>
+                <label fontWeight="semibold" color={theme().ink}>{book()?.title}</label>
+                <Show when={book()?.author}>
+                  <label color={theme().muted} fontSize={14}>{book()?.author}</label>
+                </Show>
+                <Action id="book-select" primary onClick={() => openBook(book())}>Open book</Action>
+              </Show>
+              <RemoveItem id="book" removal={removal()} label="Remove from shelf"
+                warning={"Remove " + book()?.name + " and its bookmarks? Saved excerpts and the original in Home stay."} />
             </Show>
-            <RemoveItem id="book" removal={removal()} label="Remove from shelf"
-              warning={"Remove " + book()?.name + " and its bookmarks? Saved excerpts and the original in Home stay."} />
           </column>
         </Show>
         <column width={390} flexGrow={4} flexShrink={1} minWidth={236} gap={16} padding={6}>
           <Show when={state().current} fallback={
-            <label id="book-empty" color={theme().muted}>Open a book to start reading.</label>
+            <label id="book-empty" color={theme().muted}>
+              {shelf.count() ? "Choose a book on the shelf and select Open book. Keep the entry to retain progress and bookmarks."
+                : "Open a book to start reading."}
+            </label>
           }>
             <row align="center" justify="between" gap={8} flexWrap={true}>
-              <ReadingSize id="book" size={size()} onChange={setSize} />
+              <ReadingSize id="book" size={size()} onChange={changeSize} />
               <Action id="book-bookmark" onClick={toggleBookmark}>
                 {bookmarks().marked ? "Remove bookmark" : "Bookmark"}
               </Action>
@@ -207,10 +240,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
             <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
             <row flexWrap={true} gap={8}>
               <Show when={(state().current?.position ?? 0) > 0}>
-                <Action id="book-page-prev" onClick={() => request("books_page", { delta: -1 })}>Previous page</Action>
+                <Action id="book-page-prev" onClick={() => turnPage(-1)}>Previous page</Action>
               </Show>
               <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
-                <Action id="book-page-next" onClick={() => request("books_page", { delta: 1 })}>Next page</Action>
+                <Action id="book-page-next" onClick={() => turnPage(1)}>Next page</Action>
               </Show>
               <Action id="book-excerpt" primary disabled={excerptFull()} onClick={saveExcerpt}>
                 {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
@@ -254,7 +287,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                   <Action id="book-excerpt-next" compact onClick={() => notes().move(1)}>Next excerpt</Action>
                 </Show>
                 <Show when={excerptSource() && excerptSource()?.id !== state().current?.id}>
-                  <Action id="book-excerpt-open" compact onClick={openSource}>Open source book</Action>
+                  <Action id="book-excerpt-open" compact onClick={() => openBook(excerptSource())}>Open source book</Action>
                 </Show>
                 <Show when={excerptPosition() !== undefined}>
                   <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>
