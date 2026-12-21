@@ -52,6 +52,19 @@ const script=String.raw`'use strict';
     revoke();
     check("revoked",proxy);
   }
+  const proxyCases = [
+    ["plain", {}],
+    ["forged-module", Object.defineProperty({}, Symbol.toStringTag, { value: "Module" })],
+    ["proxy-throwing", new Proxy({}, { get() { throw new Error("get"); }, getPrototypeOf() { throw new Error("proto"); } })],
+    ["proxy-function", new Proxy(function () {}, {})],
+    ["nested-proxy",new Proxy(new Proxy({},{}),{})],
+  ];
+  for (const [label,value] of proxyCases) {
+    trace.push([label, t.isProxy(value), t.isModuleNamespaceObject(value)]);
+  }
+  const revoked = Proxy.revocable({}, { get() { throw new Error("revoked"); } });
+  revoked.revoke();
+  trace.push(["revoked-proxy", t.isProxy(revoked.proxy), t.isModuleNamespaceObject(revoked.proxy)]);
   trace.push(["iterators",mapIt.next().value,setIt.next().value]);
   trace.push(["thenable",t.isPromise({then(){},catch(){}})]);
   trace.push(["private",typeof globalThis.__cavettoBuiltinClass]);
@@ -75,6 +88,10 @@ try{
   const ref=run(process.execPath,[probe],dir);
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,join(dir,"app")],dir);
   assert.deepEqual(ref[0],["shared",true]);
+  assert.deepEqual(ref.slice(-9,-3),[
+    ["plain",false,false],["forged-module",false,false],["proxy-throwing",true,false],
+    ["proxy-function",true,false],["nested-proxy",true,false],["revoked-proxy",true,false],
+  ]);
   assert.deepEqual(ref.slice(-3),[["iterators",[1,2],1],["thenable",false],["private","undefined"]]);
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));

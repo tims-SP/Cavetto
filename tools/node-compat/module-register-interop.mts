@@ -45,7 +45,7 @@ try {
   assert.deepEqual(referenceObservation,{
     status:"PASS",registerReturnsUndefined:[true,true],syncFulfilled:false,identity:true,asyncFulfilled:true,
     jsonValue:{isMainThread:false,isInternalThread:true,loads:1,origin:"alpha",tag:"beta",type:"json"},
-    builtin:true,errors:["ERR_FIXTURE","ERR_MODULE_NOT_FOUND","ERR_LOADER_CHAIN_INCOMPLETE","ERR_INVALID_RETURN_VALUE","ERR_LOADER_CHAIN_INCOMPLETE","ERR_FIXTURE","async-observed"]
+    builtin:true,namespaces:[true,true,true,false,false,false,false,true],errors:["ERR_FIXTURE","ERR_MODULE_NOT_FOUND","ERR_LOADER_CHAIN_INCOMPLETE","ERR_INVALID_RETURN_VALUE","ERR_LOADER_CHAIN_INCOMPLETE","ERR_FIXTURE","async-observed"]
   });
   assert.deepEqual(actualObservation,referenceObservation);
   assert.deepEqual(referenceObservation.status,"PASS");
