@@ -2092,8 +2092,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       task = startSave(library, FOLDERS[action], source, ++sequence, wake, remote, transfer);
       status = "Saving…";
     } else if (owner === 3 && !task && action === "cleanup_caches") {
-      const c = await library.cleanupCaches("all_caches");
-      status = `Cleaned ${c.reclaimed_bytes} B caches · Home preserved`;
+      try {
+        const c = await library.cleanupCaches("all_caches");
+        status = `Cleaned ${c.reclaimed_bytes} B caches · Home preserved`;
+      } catch {
+        // Let dispatch publish fresh Files usage even after a partial OPFS cleanup.
+        status = library.backend === "OPFS"
+          ? "Cache cleanup failed. Some caches may have been cleared. Try again."
+          : "Cache cleanup failed. No caches were cleared. Try again.";
+      }
     } else if (owner === 4 && action === "home_add") {
       if (!["news","files"].includes(provider)) throw Error("unknown Home provider");
       const next = structuredClone(home);
