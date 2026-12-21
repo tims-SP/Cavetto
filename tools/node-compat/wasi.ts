@@ -99,6 +99,49 @@ export class WASI {
       dirs.set(3 + dirs.size, encoder.encode(name));
     }
 
+    const required: Readonly<Record<string, bigint>> = {
+      fd_datasync: 1n, fd_read: 2n, fd_seek: 4n, fd_fdstat_set_flags: 8n,
+      fd_sync: 16n, fd_tell: 32n, fd_write: 64n, fd_advise: 128n, fd_allocate: 256n,
+      fd_filestat_get: 1n << 21n, fd_filestat_set_size: 1n << 22n,
+      fd_filestat_set_times: 1n << 23n, fd_pread: 6n, fd_pwrite: 68n,
+    };
+    type Rights = {base: bigint; inheriting: bigint};
+    const reduced = new Map<number, Rights>();
+    const uint64 = (value: unknown): value is bigint =>
+      typeof value === "bigint" && value >= 0n && value <= 0xffffffffffffffffn;
+    function rights(fd: number): Rights | undefined {
+      const stored = reduced.get(fd);
+      if (stored) return stored;
+      if (!files.has(fd)) return dirs.has(fd) ? {base: 0xfbffe98n, inheriting: 0xfffffffn} : undefined;
+      // These are uvwasi's maximum rights. The file's actual open mode
+      // and Rune grant are enforced separately by every host operation.
+      return {base: 0x8e001ffn, inheriting: 0n};
+    }
+    function setRights(fd: number, base: unknown, inheriting: unknown): number {
+      const current = rights(fd);
+      if (!current) return BADF;
+      if (!uint64(base) || !uint64(inheriting)) return INVAL;
+      if ((base & ~current.base) !== 0n || (inheriting & ~current.inheriting) !== 0n) return NOTCAPABLE;
+      const file = files.get(fd);
+      if (file !== undefined && file >= 3) taskSync("fs.fd.stat",[file,false]);
+      reduced.set(fd, {base, inheriting});
+      return 0;
+    }
+    function fdStat(view: DataView, fd: number, out: number): number {
+      if (out < 0 || out + 24 > view.byteLength) return OVERFLOW;
+      const current = rights(fd);
+      if (!current) return BADF;
+      const file = files.get(fd);
+      const type = file !== undefined ? 4 : 3;
+      if (file !== undefined && file < 3) return NOTCAPABLE;
+      const flags = file === undefined ? 0x8000 : taskSync("fs.fd.status",[file]);
+      view.setUint8(out, type);
+      // Bytes 1 and 4..7 are padding and are preserved.
+      view.setUint16(out + 2, flags, true);
+      view.setBigUint64(out + 8, current.base, true);
+      view.setBigUint64(out + 16, current.inheriting, true);
+      return 0;
+    }
     function withFile(fd:number, action:(file:number)=>number) {
       const file = files.get(fd);
       if (file === undefined) return dirs.has(fd) ? NOTCAPABLE : BADF;
@@ -203,7 +246,15 @@ export class WASI {
         new Uint8Array(view.buffer,ptr,name.length).set(name);
         return 0;
       },
-      fd_close(_view,fd) { return files.delete(fd) || dirs.delete(fd) ? 0 : BADF; },
+      fd_close(_view,fd) {
+        reduced.delete(fd);
+        return files.delete(fd) || dirs.delete(fd) ? 0 : BADF;
+      },
+      fd_fdstat_get: fdStat,
+      fd_fdstat_set_flags: (_v,fd,flags)=>withFile(fd,file=>{
+        taskSync("fs.fd.setFlags",[file,flags]);
+        return 0;
+      }),
       fd_renumber(_v,from,to) {
         if (from === to) return 0;
         const file = files.get(from), dir = dirs.get(from);
@@ -212,6 +263,10 @@ export class WASI {
         // Only replace caller-supplied virtual files. Never close host stdio.
         const target = files.get(to);
         if (target !== undefined && target >= 3) fs.closeSync(target);
+        const limit = reduced.get(from);
+        if (limit) reduced.set(to,limit);
+        else reduced.delete(to);
+        reduced.delete(from);
         if (file !== undefined) {
           files.delete(from); dirs.delete(to); files.set(to,file);
         } else {
@@ -236,13 +291,12 @@ export class WASI {
       sched_yield: ()=>0,
     };
     const pending = [
-      "fd_fdstat_get","fd_fdstat_set_flags","fd_fdstat_set_rights",
       "fd_readdir",
       "path_create_directory","path_filestat_get",
       "path_filestat_set_times","path_link","path_open","path_readlink","path_remove_directory","path_rename",
       "path_symlink","path_unlink_file","poll_oneoff","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
     ];
-    for (const name of [...Object.keys(calls),"fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
+    for (const name of [...Object.keys(calls),"fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
       this.wasiImport[name] = (...args) => {
         if (!this.#memory) {
           throw Object.assign(new Error("wasi.start() has not been called"), {code:"ERR_WASI_NOT_STARTED"});
@@ -250,6 +304,14 @@ export class WASI {
         try {
           const view = new DataView(this.#memory.buffer);
           const u32 = (n:number|bigint|undefined)=>Number(n)>>>0;
+          const fd = u32(args[0]);
+          if (name === "fd_fdstat_set_rights") return setRights(fd,args[1],args[2]);
+          const need = required[name];
+          if (need !== undefined) {
+            const current = rights(fd);
+            if (!current) return BADF;
+            if ((current.base & need) !== need) return NOTCAPABLE;
+          }
           if (name === "fd_seek") {
             const offset = args[1];
             if (typeof offset !== "bigint" || BigInt.asIntN(64,offset) !== offset) return INVAL;

@@ -200,7 +200,8 @@ async function main(){
  for(const status of [api.fd_seek(0,1n,0,16),api.fd_tell(0,16),api.fd_filestat_get(0,32),
    api.fd_pread(0,0,1,0n,8),api.fd_pwrite(0,0,1,0n,8),api.fd_filestat_set_size(0,1n),
    api.fd_sync(0),api.fd_datasync(0),api.fd_allocate(0,0n,1n),api.fd_advise(0,0n,1n,0),
-   api.fd_filestat_set_times(0,1n,1n,5)]){
+   api.fd_filestat_set_times(0,1n,1n,5),api.fd_fdstat_get(0,32),api.fd_fdstat_set_flags(0,1),
+   api.fd_fdstat_set_rights(0,0n,0n)]){
    assert(status===2||status===8,'expected EACCES or EBADF from revoked WASI descriptor, got '+status);
  }
  assert.deepStrictEqual(new Uint8Array(memory.buffer,0,128),prior);
