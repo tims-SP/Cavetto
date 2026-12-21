@@ -8,7 +8,14 @@ export function createTimers(rpc: Control, allocate: () => number) {
   // Keep the user-visible numeric id stable on refresh. A stale event already
   // copied out of the native queue must never fire a replacement schedule.
   const handles = new Map<number, Handle>();
-  const schedules = new Map<number, () => void>();
+  const schedules = new Map<number, (early?: boolean) => void>();
+  // Native sleeps run independently. Equal-delay timers have ordered first
+  // deadlines, including intervals and timers reinserted by refresh().
+  const firstByDelay = new Map<number, Set<number>>();
+  function forgetFirst(delay: number, id: number) {
+    const pending = firstByDelay.get(delay);
+    if (pending?.delete(id) && !pending.size) firstByDelay.delete(delay);
+  }
 
   const firing = new Set<Handle>();
   class Handle {
@@ -45,12 +52,42 @@ export function createTimers(rpc: Control, allocate: () => number) {
       }
       if (!this.#referenced) rpc("timer_ref", this.#schedule, false);
       handles.set(this.#id, this);
-      schedules.set(this.#schedule, () => this.#fire());
+      const id = this.#schedule;
+      if (this.#immediate) {
+        schedules.set(id, () => this.#fire());
+        return;
+      }
+      let group = firstByDelay.get(this.#delay);
+      if (!group) firstByDelay.set(this.#delay, group = new Set());
+      group.add(id);
+      let skipNext = false;
+      schedules.set(id, (early = false) => {
+        if (skipNext) { skipNext = false; return; }
+        if (!early) {
+          const pending = firstByDelay.get(this.#delay);
+          if (pending && pending.has(id)) {
+            for (const prior of pending) {
+              if (prior === id) break;
+              if (!pending.has(id)) return;
+              schedules.get(prior)?.(true);
+            }
+          }
+        }
+        if (!schedules.has(id)) return;
+        forgetFirst(this.#delay, id);
+        if (early) {
+          // The next native interval notification belongs to this first tick.
+          if (this.#repeat) skipNext = true;
+          else rpc("clear", id);
+        }
+        this.#fire();
+      });
     }
 
     #remove() {
       handles.delete(this.#id);
       schedules.delete(this.#schedule);
+      forgetFirst(this.#delay, this.#schedule);
       this.#resource = undefined;
     }
 
