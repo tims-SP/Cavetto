@@ -758,6 +758,37 @@ export async function openLibrary(installation, authority) {
       await walk(home, "", 0);
       return found.sort();
     };
+    // Serialize the absence check, creation and rollback across Board writers
+    // for this library. Never infer ownership from an empty index on restore.
+    const storeBoard = (value, limit = Infinity) => navigator.locks.request("cavetto-board/" + name, async () => {
+      const path = statePath("board.json");
+      const dir = await directoryPath(root, path.slice(0, -1), true);
+      const leaf = path.at(-1);
+      if (await existing(dir, leaf)) return writePath(root, path, value, limit);
+      const data = new Blob([JSON.stringify(value)], {type:"application/json"});
+      if (data.size > limit) throw Error("Saved state exceeds the size limit");
+      const created = await dir.getFileHandle(leaf, {create:true});
+      const initial = await created.getFile();
+      if (initial.size !== 0) throw Error("Board index changed during creation");
+      let writer;
+      try {
+        writer = await created.createWritable();
+        await writer.write(data);
+        await writer.close();
+      } catch (error) {
+        await writer?.abort().catch(() => {});
+        try {
+          const current = await existing(dir, leaf);
+          if (current && await current.isSameEntry(created)) {
+            const file = await current.getFile();
+            if (file.size === 0 && file.lastModified === initial.lastModified) await dir.removeEntry(leaf);
+          }
+        } catch {
+          // Keep an unverifiable entry and surface the original write failure.
+        }
+        throw error;
+      }
+    });
     return {
       backend:"OPFS",
       async [archiveBooks]() {
@@ -831,7 +862,8 @@ export async function openLibrary(installation, authority) {
         return file.size === size ? file.arrayBuffer() : null;
       },
       read:(key, fallback, limit) => readPath(root, statePath(key), fallback, limit),
-      store:(key, value, limit) => writePath(root, statePath(key), value, limit),
+      store:(key, value, limit) => key === "board.json"
+        ? storeBoard(value, limit) : writePath(root, statePath(key), value, limit),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
       stats:opfsSpaceReport,
