@@ -431,6 +431,7 @@
         "tools/node-compat/worker-child-fixture.cjs",
         "tools/node-compat/worker-services-interop.mts",
         "tools/node-compat/cluster-fork-interop.mts",
+        "tools/node-compat/child-diagnostics-interop.mts",
         "tools/node-compat/child-stdio-interop.mts"
       ],
       "tested_surfaces": [
@@ -689,9 +690,11 @@
       "evidence": [
         "tools/node-compat/module-diagnostics-interop.mts",
         "tools/node-compat/main-trace-interop.mts",
+        "tools/node-compat/module-import-trace-interop.mts",
         "tools/node-compat/net-diagnostics-interop.mts",
         "tools/node-compat/http-diagnostics-interop.mts",
         "tools/node-compat/http2-diagnostics-interop.mts",
+        "tools/node-compat/child-diagnostics-interop.mts",
         "tools/node-compat/diagnostics-resource-interop.mts",
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
@@ -700,7 +703,8 @@
         "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
-        "module.require 追踪覆盖 Module.require 与 createRequire 的独立调用、重复加载、错误身份、父文件与退订。另验显式注册的 .cjs 主入口，其他静态打包引用和动态导入仍未覆盖。",
+        "module.require 追踪覆盖 Module.require 与 createRequire 的独立调用、重复加载、错误身份、父文件与退订。另验显式注册的 .cjs 主入口及原生加载器的 module.import 追踪、内置模块别名和失败顺序。其他静态打包引用仍未覆盖。",
+        "Linux 上 child_process 构造事件、固定入口 spawn 成功与 EACCES 错误时序，以及 cluster.fork 的子进程身份。未覆盖任意命令和动态脚本。",
         "Linux 上 TCP 监听诊断和套接字事件、HTTP/1 客户端和服务端诊断时序及错误",
         "Linux 上 HTTP/2 客户端和服务端的流创建、开始、完成、出错和关闭，以及客户端正文写入和发送完成",
         "Linux 的 udp.socket 和 worker_threads 在成功构造时传递原始对象",
@@ -1226,6 +1230,7 @@
       "evidence": [
         "tools/node-compat/module-diagnostics-interop.mts",
         "tools/node-compat/main-trace-interop.mts",
+        "tools/node-compat/module-import-trace-interop.mts",
         "docs/specs/node-compat.md",
         "tests/node/application.ts",
         "crates/cavetto-spidermonkey/tests/node_application.rs",
@@ -1245,7 +1250,7 @@
         "tools/node-compat/addon-interop.mts"
       ],
       "tested_surfaces": [
-        "module.require 追踪覆盖 Module.require 与 createRequire 的独立调用、重复加载、错误身份、父文件与退订。另验显式注册的 .cjs 主入口，其他静态打包引用和动态导入仍未覆盖。",
+        "module.require 追踪覆盖 Module.require 与 createRequire 的独立调用、重复加载、错误身份、父文件与退订。另验显式注册的 .cjs 主入口及原生加载器的 module.import 追踪、内置模块别名和失败顺序。其他静态打包引用仍未覆盖。",
         "普通应用中 createRequire、isBuiltin、名称别名与单实例，限制内置白名单",
         "Module 的子模块关系及内置模块引用、CommonJS 包装字符串、SourceMap 正向查找",
         "findPackageJSON 的包根、自引用、作用域包、相对路径、文件 URL 和错误路径，globalPaths 与 require.resolve.paths 查找顺序，Source Map 配置、入口映射缓存和堆栈位置",
