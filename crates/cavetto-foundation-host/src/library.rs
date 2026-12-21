@@ -3,11 +3,13 @@
 use super::{Action, Workspace, FILES};
 use cavetto_core::file_import::{LibraryAction, LibraryError, LibraryRequest, LibraryResult};
 use cavetto_scene_mutation::contract::HostEvent;
+use serde_json::Value;
 
 #[derive(Default)]
 pub(super) struct Library {
     pub(super) request: Option<LibraryRequest>,
     pub(super) status: Option<String>,
+    recent: Option<String>,
 }
 
 pub(super) fn import_limit(extension: &str) -> Option<u64> {
@@ -47,6 +49,20 @@ fn failure(err: LibraryError) -> &'static str {
 }
 
 impl Library {
+    /// Only suggest a Home path the receiving provider already lists.
+    /// A suggestion never grants access or imports into a private index.
+    pub(super) fn suggest(&self, payload: &mut Value) {
+        let Some(recent) = self.recent.as_deref() else {
+            return;
+        };
+        if payload["available"]
+            .as_array()
+            .is_some_and(|paths| paths.iter().any(|path| path.as_str() == Some(recent)))
+        {
+            payload["recentImport"] = Value::from(recent);
+        }
+    }
+
     pub(super) fn cancel(&mut self) {
         if self.request.take().is_some() {
             self.status = Some("Selection cancelled.".into());
@@ -90,6 +106,7 @@ impl Workspace {
             return Err("operation denied for this provider or task state".into());
         }
         let action = if import {
+            self.library.recent = None;
             LibraryAction::Import(import_limit)
         } else {
             LibraryAction::OpenFolder
@@ -122,7 +139,9 @@ impl Workspace {
             Ok(Some(LibraryResult::Selected(_))) => failure(LibraryError::Denied).into(),
             Ok(Some(LibraryResult::Cancelled)) => "Selection cancelled.".into(),
             Ok(Some(LibraryResult::Imported(entry))) => {
-                format!("Imported {} · {} bytes", entry.relative_path, entry.bytes)
+                let message = format!("Imported {} · {} bytes", entry.relative_path, entry.bytes);
+                self.library.recent = Some(entry.relative_path);
+                message
             }
             Err(error) => failure(error).into(),
         };
@@ -135,6 +154,26 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_import_only_refers_to_an_exact_visible_candidate() {
+        let mut library = Library::default();
+        let mut visible = serde_json::json!({"available": ["Imports/A.txt", "Imports/Café.txt"]});
+        library.suggest(&mut visible);
+        assert!(visible.get("recentImport").is_none());
+        library.recent = Some("Imports/Café.txt".into());
+        for mut denied in [
+            serde_json::json!({}),
+            serde_json::json!({"available":[]}),
+            serde_json::json!({"available":["Imports/Cafe\u{301}.txt", "Imports/café.txt"]}),
+        ] {
+            library.suggest(&mut denied);
+            assert!(denied.get("recentImport").is_none());
+        }
+        library.suggest(&mut visible);
+        assert_eq!(visible["recentImport"], "Imports/Café.txt");
+        assert_eq!(visible["available"][0], "Imports/A.txt");
+    }
 
     #[test]
     fn library_offers_only_media_supported_by_the_native_providers() {

@@ -400,6 +400,24 @@ async function verifyHomeSearch() {
     const app = open(name);
     const prefix = "Imports/Sketches from our summer journey - ";
     const paths = ["First", "Ink", "Cloud", "Rain", "江上"].map(file => prefix + file + "." + extension);
+    const suggested = open(name);
+    const refresh = (recentImport: string, taken: string[] = []) => suggested.load({
+      [collection]: taken.map(path => ({ name: path, id: path, title: path, edits: { brightness: 0 }, tags: [] })),
+      available: paths,
+      recentImport,
+    });
+    await refresh(paths[3]!);
+    suggested.rendered("Latest from Files");
+    await suggested.click(id + "-import", { action: name + "_import", path: paths[3] });
+    await suggested.click(id + "-file-prev");
+    await refresh(paths[4]!);
+    await suggested.click(id + "-import", { action: name + "_import", path: paths[2] });
+    await suggested.click(id + "-latest");
+    await suggested.click(id + "-import", { action: name + "_import", path: paths[4] });
+    await refresh(paths[4]!, [paths[4]!]);
+    await suggested.click(id + "-latest");
+    await suggested.click(id + "-import", { action: name + "_import", path: paths[0] });
+    suggested.clean();
     const load = (available: string[]) => app.load({ [collection]: [], available });
     await load(paths);
     await app.click(id + "-browse");

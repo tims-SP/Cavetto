@@ -1209,6 +1209,9 @@ impl Workspace {
         let mut msgs: Vec<(Target, Value)> = Vec::new();
         for &idx in &sync_apps {
             if let Some(mut payload) = self.provider_payload(idx)? {
+                if matches!(idx, IMAGES | BOOKS | VIDEO) {
+                    self.library.suggest(&mut payload);
+                }
                 payload["theme"] = json!(self.dashboard.theme());
                 if idx == HOME {
                     payload["unavailable"] = json!(unavailable);

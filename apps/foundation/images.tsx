@@ -26,6 +26,7 @@ interface ImageItem {
 interface ImageState {
   items: ImageItem[];
   available?: string[];
+  recentImport?: string;
   selected?: string | null;
   status?: string;
   receipt?: Record<string, unknown> | null;
@@ -34,7 +35,7 @@ interface ImageState {
 start<ImageState>({ items: [], available: [], selected: null }, (state, request) => {
   type View = "Images" | "Hidden" | "Favorites";
   const [view, setView] = createSignal<View>("Images");
-  const files = createImportCursor(() => state().available, () => state().items);
+  const files = createImportCursor(() => state().available, () => state().items, () => state().recentImport);
   function matches(image: ImageItem, group: View) {
     if (image.hidden) return group === "Hidden";
     return group === "Images" || (group === "Favorites" && image.favorite);

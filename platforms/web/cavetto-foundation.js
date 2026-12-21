@@ -568,7 +568,7 @@ async function importFile(library, extensions, file, cancelled) {
   }
   try {
     if (await digest(await library.readHome(destination, IMPORT_LIMIT)) === hash) {
-      return "Imported · " + destination;
+      return {message:"Imported · " + destination, destination};
     }
   } catch {
     // A read failure after a committed write cannot establish a failed write.
@@ -1035,7 +1035,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   const vms = [];
   const changes = APPS.map(() => []);
   let task = null, snapshot = null, sequence = 0;
-  let importTask = null, importStatus = "", importChanged = false;
+  let importTask = null, importStatus = "", importChanged = false, recentImport = null;
   let closed = false, player;
   const close = () => {
     if (closed) return;
@@ -1543,10 +1543,11 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       return data;
     }
     if (index === 4) return homePayload(layout);
-    if (index === 5) return imagePayload();
-    if (index === 6) return bookStatePayload();
-    if (index === 7) return videoPayload();
-    return null;
+    const media = index === 5 ? await imagePayload() : index === 6 ? await bookStatePayload()
+      : index === 7 ? await videoPayload() : null;
+    // A verified copy is a hint only within this provider's own scan.
+    if (recentImport && media?.available.includes(recentImport)) media.recentImport = recentImport;
+    return media;
   }
   async function saveHome(next) {
     if (home.placements.every(p => p.contract === 1)) await library.store("home.previous.json", home);
@@ -1715,12 +1716,14 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       // Keep the VM and host event loop live while the user decides. Only
       // the active generation can deliver the resulting Files update.
       const selection = chooseImport(library, importExtensions, localFiles, gesture);
+      recentImport = null;
       importTask = selection;
       importStatus = "Choose a file to copy to Home.";
-      selection.result.then(message => {
+      selection.result.then(result => {
         if (closed || importTask !== selection) return;
         importTask = null;
-        importStatus = message;
+        importStatus = typeof result === "string" ? result : result.message;
+        recentImport = typeof result === "string" ? null : result.destination;
         importChanged = true;
         wake();
       });

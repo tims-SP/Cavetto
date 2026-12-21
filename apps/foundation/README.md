@@ -34,6 +34,8 @@ Reader 在自己的存储空间保存所选文件的副本。原文件被移动�
 
 支持系统文件选择器的环境可在 **Files** 选择 **Import a file…**，将单个受支持的图片、文本类图书或视频复制到 Cavetto Home 的 `Imports/`。上限为 32 MiB，Linux 本地字幕文件上限为 512 KiB。拒绝隐藏名、空文件和已有目标。**Open folder** 仅在宿主支持打开 Cavetto Home 时出现。
 
+复制成功后打开 **Images**、**Books** 或 **Video**。如果应用能列出这个文件且尚未收录，**Latest from Files** 会标出刚复制的候选文件。已手动选择其他文件时，点 **Use latest** 切回最新文件。核对完整相对路径后，点 **Import image**、**Import book** 或 **Add video** 确认。再次选文件或重启工作台会清除上次提示。
+
 ## 实现与权限
 
 `shell.tsx` 和 `shell-deck.tsx` 共用 `workspace.tsx` 与 `workspace-sections.tsx`。共享外观与控件位于 `app.tsx`。Provider 分别位于 `home.tsx`、`feed-reader.tsx`、`staging-board.tsx`、`file-manager.tsx`、`images.tsx`、`books.tsx` 和 `video.tsx`。

@@ -28,6 +28,7 @@ interface BookCurrent {
 interface BookState {
   shelf: BookSummary[];
   available?: string[];
+  recentImport?: string;
   current?: BookCurrent | null;
   excerpts?: Array<{ index: number; title: string; chapter: string; passage: number; text: string; revision?: string }>;
   status?: string;
@@ -36,7 +37,7 @@ interface BookState {
 
 start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (state, request) => {
   const [size, setSize] = createSignal(18);
-  const files = createImportCursor(() => state().available, () => state().shelf);
+  const files = createImportCursor(() => state().available, () => state().shelf, () => state().recentImport);
   const shelf = createCursor(() => state().shelf, book => book.id, () => state().current?.id);
   const book = shelf.item;
   const removal = createRemoval(book, id => request("books_remove", { id }));

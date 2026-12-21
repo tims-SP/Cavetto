@@ -218,6 +218,8 @@ def drive(options, browser, *, host, cli, boots, **_):
         canvas.report["import"] = observed
         canvas.snapshot("files")
         click("nav-books", "book-candidate", "笔记.txt")
+        node("book-origin", "From Home")
+        assert not canvas.read("book-latest"), "Cancelled selection retained a stale hint"
         click("book-import", "book-passage", "Cavetto")
         click("book-page-next", "book-passage", "真实文件导入")
         click("book-bookmark", "book-bookmark", "Remove bookmark")

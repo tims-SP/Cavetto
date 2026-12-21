@@ -82,10 +82,16 @@ def exercise_libraries(view, read_home, preview):
     return {image["file"]: png, book["file"]: excerpt}
 
 
-def start_playlist(view):
+def start_playlist(view, *, from_files=False):
     click = view.click
-    click("nav-video", "video-candidate", "a.mp4")
-    click("video-file-next", "video-candidate", "b.mp4")
+    if from_files:
+        click("nav-video", "video-candidate", "Imports/b.mp4")
+        view.node("video-origin", "Latest from Files")
+        click("video-file-prev", "video-candidate", "Imports/a.mp4")
+        click("video-latest", "video-candidate", "Imports/b.mp4")
+    else:
+        click("nav-video", "video-candidate", "a.mp4")
+        click("video-file-next", "video-candidate", "b.mp4")
     click("video-import", "video-current", "b.mp4")
     click("video-import", "video-current", "a.mp4")
 

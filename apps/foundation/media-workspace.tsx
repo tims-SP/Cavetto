@@ -15,6 +15,7 @@ interface ImportProps {
 
 export function MediaImport(props: ImportProps) {
   const [browsing, setBrowsing] = createSignal(false);
+  const latest = () => props.candidates.recent() === props.candidates.item();
   const title = () => props.id === "video" ? "Add video" : "Import " + props.id;
   const hint = () => props.available
     ? "All available " + props.id + "s " + (props.id === "video" ? "added." : "imported.")
@@ -28,12 +29,17 @@ export function MediaImport(props: ImportProps) {
       <row align="center" minWidth={0} flexWrap={true} gap={8}>
         <column width={204} flexGrow={1} flexShrink={1} minWidth={160} gap={3}>
           <Show when={props.candidates.item()}>
-            <label fontSize={12} color={theme().muted}>From Home</label>
+            <label id={props.id + "-origin"} fontSize={12} color={theme().muted}>
+              {latest() ? "Latest from Files" : "From Home"}
+            </label>
           </Show>
           <label id={props.id + "-candidate"} fontSize={14} color={theme().ink}>
             {props.candidates.item() ?? hint()}
           </label>
         </column>
+        <Show when={!browsing() && props.candidates.recent() && !latest()}>
+          <Action id={props.id + "-latest"} compact quiet onClick={() => props.candidates.follow()}>Use latest</Action>
+        </Show>
         <Show when={browsing() || props.candidates.count() > 1}>
           <Action id={props.id + "-browse"} compact quiet onClick={() => setBrowsing(!browsing())}>
             {browsing() ? "Cancel" : "Browse files"}

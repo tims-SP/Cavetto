@@ -387,7 +387,9 @@ def seek_limits(options, browser, fixtures, *, host, cli, boots, **_):
             })
             node("file-list", "Imports/" + name)
             canvas.report.setdefault("originals", {})[name] = hashlib.sha256(data).hexdigest()
-        click("nav-video", "video-candidate", "a.mp4")
+        click("nav-video", "video-candidate", "Imports/tail.mkv")
+        node("video-origin", "Latest from Files")
+        click("video-file-prev", "video-candidate", "Imports/a.mp4")
         click("video-import", "video-current", "a.mp4")
         # The library may contain a position from a longer version of the file.
         click("video-forward", "video-position", "10.0s")
@@ -475,7 +477,7 @@ def drive(options, browser, clip, *, host, cli, boots, **_):
                       files={"name":name, "mimeType":mime, "buffer":data})
                 node("file-list", "Imports/" + name)
                 originals["Imports/" + name] = hashlib.sha256(data).hexdigest()
-        start_playlist(canvas)
+        start_playlist(canvas, from_files=options.video_only)
         if options.expect_unsupported:
             node("video-position", "Playback unavailable")
             assert not read("video-play"), "Unsupported playback must not be actionable"

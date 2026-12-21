@@ -14,6 +14,7 @@ interface VideoItem {
 interface VideoState {
   playlist: VideoItem[];
   available?: string[];
+  recentImport?: string;
   current?: string | null;
   position: number;
   playing: boolean;
@@ -33,7 +34,7 @@ interface VideoState {
 }
 
 start<VideoState>({ playlist: [], available: [], current: null, position: 0, playing: false }, (state, request) => {
-  const files = createImportCursor(() => state().available, () => state().playlist);
+  const files = createImportCursor(() => state().available, () => state().playlist, () => state().recentImport);
   const playlist = createCursor(() => state().playlist, video => video.id, () => state().current);
   const candidate = playlist.item;
   const current = () => state().playlist.find(video => video.id === state().current);
