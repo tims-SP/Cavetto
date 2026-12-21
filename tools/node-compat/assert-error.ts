@@ -14,9 +14,26 @@ function render(value: unknown, seen: Set<object>): string {
   seen.add(value);
   try {
     let out = `[${value.name}: ${value.message}]`;
-    if (Object.hasOwn(value, "cause")) {
-      out += ` {\n  [cause]: ${render(value.cause, seen).replace(/\n/g, "\n  ")}\n}`;
+    const props: string[] = [];
+    const keys = Reflect.ownKeys(value).filter(key =>
+      Object.prototype.propertyIsEnumerable.call(value, key));
+    for (const key of keys) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc) continue;
+      const text = "value" in desc
+        ? render(desc.value, seen)
+        : desc.get ? "[Getter]" : desc.set ? "[Setter]" : "undefined";
+      const label = typeof key === "symbol" ? String(key) :
+        /^[a-zA-Z_]\w*$/.test(key) ? key : inspect(key, {
+          compact:false, customInspect:false, breakLength:Infinity, depth:10,
+          sorted:true, getters:true, maxArrayLength:Infinity,
+        });
+      props.push(`${label}: ${text.replace(/\n/g, "\n  ")}`);
     }
+    if (Object.hasOwn(value, "cause") && !keys.includes("cause")) {
+      props.push(`[cause]: ${render(value.cause, seen).replace(/\n/g, "\n  ")}`);
+    }
+    if (props.length) out += ` {\n  ${props.sort().join(",\n  ")}\n}`;
     return out;
   } finally {
     seen.delete(value);
@@ -133,7 +150,9 @@ export function installErrorAssertions(equal: Equal): Equal {
       const [a,b,message] = args;
       if (!(a instanceof Error && b instanceof Error) ||
           !(Object.hasOwn(a,"cause") || Object.hasOwn(b,"cause") ||
-            a instanceof AggregateError || b instanceof AggregateError)) {
+            a instanceof AggregateError || b instanceof AggregateError ||
+            Reflect.ownKeys(a).some(k=>k!=="cause" && Object.prototype.propertyIsEnumerable.call(a,k)) ||
+            Reflect.ownKeys(b).some(k=>k!=="cause" && Object.prototype.propertyIsEnumerable.call(b,k)))) {
         try { return Reflect.apply(original,this,args); }
         catch (error) {
           if (positive && error instanceof assert.AssertionError && error.generatedMessage &&
@@ -152,12 +171,30 @@ export function installErrorAssertions(equal: Equal): Equal {
       const error = new assert.AssertionError({
         actual: a, expected: b,
         operator: positive ? "deepStrictEqual" : "notDeepStrictEqual",
-        ...(generated && !positive ? {} : {message:generated ? formatMessage(a,b) : String(message)}),
+        message: generated
+          ? positive ? formatMessage(a,b) : 'Expected "actual" not to be strictly deep-equal to:\n\n'+render(a,new Set())+"\n"
+          : String(message),
       });
       error.generatedMessage = generated;
       throw error;
     };
   }
+  const throws = assert.throws;
+  const handler: ProxyHandler<typeof throws> & {__proto__:null} = {
+    __proto__:null,
+    apply(target,receiver,args) {
+      try { return Reflect.apply(target,receiver,args); }
+      catch(error) {
+        if (error instanceof assert.AssertionError && error.generatedMessage &&
+            error.operator==="throws" && error.message.startsWith("Expected values to be strictly deep-equal:\n") &&
+            !error.message.endsWith("\n")) error.message+="\n";
+        throw error;
+      }
+    }
+  };
+  const wrappedThrows = new Proxy(throws,handler);
+  Object.assign(assert,{throws:wrappedThrows});
+  Object.assign(assert.strict,{throws:wrappedThrows});
   const loose = assert.deepEqual;
   const notLoose = assert.notDeepEqual;
   Object.assign(assert,{

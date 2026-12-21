@@ -168,13 +168,34 @@ function displayExpanded(value: unknown, options: InspectOptions): string | unde
 
   function format(item: unknown, depth: number): string | undefined {
     if (typeof item === "function") return undefined;
+    if (typeof item==="string" && item.length>76 && item.includes("\n")) {
+      return item.split(/(?<=\n)/).map(part=>{
+        const rendered=display(part,options);
+        if (!part.includes("'") || part.includes('"') || !rendered.startsWith("'")) return rendered;
+        return '"'+rendered.slice(1,-1).replaceAll("\\'", "'")+'"';
+      }).join(" +\n  ");
+    }
     if (item === null || typeof item !== "object") return display(item,options);
     if (active.has(item) || active.size >= 64) return undefined;
+    if(item instanceof Date || item instanceof RegExp || item instanceof Set || item instanceof Map ||
+       ArrayBuffer.isView(item) || item instanceof ArrayBuffer) return undefined;
     const array = Array.isArray(item);
     const proto = Object.getPrototypeOf(item);
-    if (array ? proto!==Array.prototype : proto!==Object.prototype && proto!==null) return undefined;
+    let prefix = proto === null ? "[Object: null prototype] " : "";
+    if (array && proto!==Array.prototype) return undefined;
+    if (!array && proto!==Object.prototype && proto!==null) {
+      const ctor=Object.getOwnPropertyDescriptor(proto,"constructor")?.value;
+      if (typeof ctor!=="function" || !ctor.name) return undefined;
+      if (item instanceof Error) {
+        const message=Object.getOwnPropertyDescriptor(item,"message")?.value;
+        if (typeof message!=="string" || Object.hasOwn(item,"cause")) return undefined;
+        prefix="["+ctor.name+": "+message+"] ";
+      } else {
+        if (Function.prototype.toString.call(ctor).includes("[native code]") || Symbol.toStringTag in item) return undefined;
+        prefix=ctor.name+" ";
+      }
+    }
     if (array && item.length>maxArrayLength) return undefined;
-    const prefix = proto === null ? "[Object: null prototype] " : "";
     const parts: string[] = [], extras: string[] = [];
     let index = 0;
     function gap(end:number) {
@@ -202,6 +223,7 @@ function displayExpanded(value: unknown, options: InspectOptions): string | unde
       }
       if (array) gap(item.length);
       if (options.sorted) extras.sort(typeof options.sorted==="function" ? options.sorted : undefined);
+      if(item instanceof Error && !extras.length) return prefix.trimEnd();
       const content=parts.concat(extras).join(",\n");
       return prefix+(array?"[":"{")+(content?"\n  "+content.replaceAll("\n","\n  ")+"\n":"")+(array?"]":"}");
     } finally {

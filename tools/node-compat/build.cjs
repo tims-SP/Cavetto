@@ -38,6 +38,14 @@ function makeBoot(web) {
   return {
     name: "shared-pure-modules",
     setup(build) {
+      // Public assertion errors expose function and constructor names even
+      // when the rest of the bootstrap is minified.
+      const assertionModule=require.resolve("assert/");
+      build.onLoad({filter:/assert[.]js$/},args=>{
+        if (fs.realpathSync(args.path)!==assertionModule) return;
+        return {contents:esbuild.transformSync(fs.readFileSync(args.path,"utf8"),
+          {keepNames:true,loader:"js",legalComments:"inline"}).code,loader:"js"};
+      });
       // The pinned assert comparator overwrites an active path entry when
       // only one side repeats. Keep the pair for the lifetime of the descent.
       const comparator=require.resolve("assert/build/internal/util/comparisons.js");
