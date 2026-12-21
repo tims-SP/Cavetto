@@ -6,6 +6,10 @@ use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
 fn sources(delay: u32) -> Result<Sources, String> {
+    board_sources(delay, "", false)
+}
+
+fn board_sources(delay: u32, setup: &str, node: bool) -> Result<Sources, String> {
     let roles = [
         "shell",
         "feed-reader",
@@ -45,7 +49,12 @@ fn sources(delay: u32) -> Result<Sources, String> {
             }
             return "null";
         };
+        BOARD_SETUP
         "#
+        .replace(
+            "BOARD_SETUP",
+            if role == "staging-board" { setup } else { "" },
+        )
         .replace("ROLE", role)
         .replace("IDS", &ids.to_string())
         .replace("DELAY", &delay.to_string())
@@ -55,6 +64,7 @@ fn sources(delay: u32) -> Result<Sources, String> {
         .zip(&scripts)
         .map(|(role, source)| {
             let manifest = json!({
+                "node_compat": node && role == "staging-board",
                 "artifact_id": format!("{role}:release"),
                 "artifact_digest": format!("{:x}", Sha256::digest(source.as_bytes()))
             });
@@ -121,5 +131,102 @@ fn foreground_click_does_not_replay_unchanged_companion_state() -> Result<(), St
         // Count deliveries instead of assuming a wall-clock threshold on busy machines.
         assert_eq!(deliveries, [1, 1, 1, 1, 2, 3]);
     }
+    Ok(())
+}
+
+fn click_home(app: &mut Workspace, runtime: &mut Runtime, seq: u32) -> Result<(), String> {
+    let scene = app.scene();
+    let node = scene.find_by_public_id("home").unwrap();
+    let click = serde_json::from_value(json!({
+        "event_id":seq, "event_type":"click", "target_node_id":node,
+        "window_id":"test", "scene_revision":scene.revision(), "phase":"target",
+        "value":null, "pointer_capture":false, "sequence":seq, "timestamp_monotonic_ns":0
+    }))
+    .unwrap();
+    let home = states(app, "home");
+    let shell = states(app, "shell");
+    app.dispatch(runtime, &[click])?;
+    assert_eq!(
+        app.scene().node(node).unwrap().attrs["label"],
+        seq.to_string()
+    );
+    assert_eq!(states(app, "home"), home + 1);
+    assert_eq!(states(app, "shell"), shell + 1);
+    Ok(())
+}
+
+#[test]
+fn broken_candidate_keeps_live_sibling_and_its_receipts() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().join("vm"), Duration::from_secs(3))?;
+    let mut app = Workspace::start(&mut runtime, sources(0)?, dir.path().join("data"))?;
+    click_home(&mut app, &mut runtime, 1)?;
+    let original = app.shell();
+    let before = app.scene().clone();
+    let broken = board_sources(0, "throw new Error('broken board candidate');", false)?;
+    let error = app
+        .reload_with::<()>(&mut runtime, broken, |_, _| {
+            panic!("broken candidate staged")
+        })
+        .unwrap_err();
+    assert!(error.contains("broken board candidate"), "{error}");
+    assert_eq!(app.shell(), original);
+    assert!(app.scene().same_snapshot(&before));
+    click_home(&mut app, &mut runtime, 2)?;
+    assert_eq!(states(&app, "staging-board"), 1);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[cfg(feature = "node-compat")]
+#[test]
+fn exited_candidate_and_later_timer_exit_do_not_block_home() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().join("vm"), Duration::from_secs(10))?;
+    let (wake, ready) = std::sync::mpsc::channel();
+    runtime.configure_node_apps(
+        |_| {
+            Some(cavetto_spidermonkey::NodeConfig::sandboxed(include_str!(
+                "../../../tools/node-compat/dist/bootstrap.js"
+            )))
+        },
+        move |target| {
+            let _ = wake.send(target);
+        },
+    );
+    let board = |setup| board_sources(0, setup, true);
+    let mut app = Workspace::start(&mut runtime, board("")?, dir.path().join("data"))?;
+    let original = app.shell();
+    let before = app.scene().clone();
+    let error = app
+        .reload_with::<()>(&mut runtime, board("process.exit(1);")?, |_, _| {
+            panic!("exited candidate staged")
+        })
+        .unwrap_err();
+    assert!(error.contains("retired generation"), "{error}");
+    assert_eq!(app.shell(), original);
+    assert!(app.scene().same_snapshot(&before));
+    click_home(&mut app, &mut runtime, 1)?;
+    let timed = board("setTimeout(() => process.exit(17), 1);")?;
+    app.reload_with(&mut runtime, timed, |_, _| Ok(()))?;
+    assert!(runtime.scene(original).is_err());
+    let target = ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    let frame = runtime.scene(target)?.clone();
+    assert!(runtime.pump_node_ready(target)?);
+    assert_eq!(runtime.node_exit_code(target)?, Some(17));
+    assert!(runtime.subject(target).is_err());
+    assert!(runtime.scene(target)?.same_snapshot(&frame));
+    // No scene revision change, so the owner has no new frame to synchronize.
+    click_home(&mut app, &mut runtime, 2).expect("Home after Board exit");
+    app.recover_shell(&mut runtime)
+        .expect("refresh must exclude an exited companion");
+    assert_eq!(states(&app, "staging-board"), 1);
+    click_home(&mut app, &mut runtime, 3)?;
+    app.reload_with(&mut runtime, board("")?, |_, _| Ok(()))?;
+    assert!(!runtime.pump_node_ready(target)?);
+    assert!(runtime.scene(target).is_err());
+    assert_eq!(states(&app, "staging-board"), 1);
+    click_home(&mut app, &mut runtime, 4)?;
+    app.close(&mut runtime);
     Ok(())
 }

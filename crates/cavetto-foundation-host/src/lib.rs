@@ -1306,6 +1306,12 @@ impl Workspace {
                 }
                 let target = self.apps[&idx].target;
                 if idx != self.active {
+                    // Node retains a final scene after exit. It can still be
+                    // composed, but cannot receive or acknowledge another state.
+                    #[cfg(feature = "node-compat")]
+                    if runtime.node_exit_code(target)?.is_some() {
+                        continue;
+                    }
                     // Recompute the authorized projection first. Never elide an
                     // input owner's reply, a changed projection or a new scene.
                     let mut hash = Sha256::new();
