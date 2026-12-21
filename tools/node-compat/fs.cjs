@@ -179,6 +179,15 @@ function symlinkArgs(target,path,type) {
  return [name(path),dest,type];
 }
 function linkArgs(existing,path){return [name(existing,'existingPath'),name(path,'newPath')]}
+const fsConstants=Object.assign(Object.create(null),require('./linux-constants.json').fs,require('./fs-flags.ts').flags);
+let warnedConstant=false, warnedExists=false;
+function legacyConstant(key){
+ if(!warnedConstant){
+  warnedConstant=true;
+  process.emitWarning('fs.'+key+' is deprecated, use fs.constants.'+key+' instead','DeprecationWarning','DEP0176');
+ }
+ return fsConstants[key];
+}
 const fs={
  lchmod:undefined,lchmodSync:undefined,
  linkSync(existing,path){s('link',...linkArgs(existing,path))},
@@ -190,7 +199,7 @@ const fs={
  utimesSync(p,at,mt){s('utimes',p,timestamp(at),timestamp(mt))},
  lutimesSync(p,at,mt){s('lutimes',p,timestamp(at),timestamp(mt))},
  chmodSync(p,mode){s('chmod',p,permissions(mode))},
- constants:Object.freeze({...require('./linux-constants.json').fs,...require('./fs-flags.ts').flags}),
+ constants:Object.freeze(fsConstants),
  Stats:LegacyStats,Dirent,Dir,
  readFileSync(p,o){return output(s('read',p),o)},
  writeFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag||'w',creationMode(o?.mode,0o666)],toBytes(d,o))},
@@ -213,7 +222,15 @@ const fs={
  },
  unlinkSync(p){p=name(p);s('unlink',p);watches.noteUnlink(p)},rmdirSync(p){s('rmdir',p)},renameSync(p,q){s('rename',name(p,'oldPath'),name(q,'newPath'))},
  accessSync(p,mode){s('access',p,accessMode(mode))},
- existsSync(p){try{s('access',p);return true}catch{return false}},
+ existsSync(p){
+  try{s('access',p);return true}catch(e){
+   if(!warnedExists&&e.code==='ERR_INVALID_ARG_TYPE'){
+    warnedExists=true;
+    process.emitWarning('Passing invalid argument types to fs.existsSync is deprecated','DeprecationWarning','DEP0187');
+   }
+   return false;
+  }
+ },
 };
 const promises={
  async link(existing,path){await a('link',...linkArgs(existing,path))},
@@ -312,7 +329,7 @@ fs.unwatchFile=(path,listener)=>polling.unwatchFile(name(path),listener);
 fs.watch = (path, options, listener) => watches.watch(name(path), options, listener);
 promises.watch = (path, options) => watches.changes(name(path), options);
 promises.constants=fs.constants;
-for(const key of ['F_OK','R_OK','W_OK','X_OK'])Object.defineProperty(fs,key,{value:fs.constants[key],enumerable:true});
+for(const key of ['F_OK','R_OK','W_OK','X_OK'])Object.defineProperty(fs,key,{get(){return legacyConstant(key)},enumerable:true});
 fs.FileReadStream=fs.ReadStream;
 fs.FileWriteStream=fs.WriteStream;
 fs.mkdtempDisposableSync=(prefix,options)=>{
