@@ -53,5 +53,5 @@ python3 tools/docs_catalog.py --impact CMP-FOUNDATION-APPS
 - **产品目录（SSOT）**：[`product/catalog.json`](product/catalog.json)（只读汇总与引用矩阵：[`product/feature-catalog.md`](product/feature-catalog.md) · [`product/README.md`](product/README.md) · [`product/feature-inbox.md`](product/feature-inbox.md)）
 - **品牌、设计与组件体系**：[`brand/`](brand) · [`design-system/`](design-system) · [`ui-kit/`](ui-kit)
 - **非规范目录（不约束现行实现）**：[`rfcs/`](rfcs)（含生态、Shell、TV 等提案）· [`research/`](research)（研究交接）· [`evidence/`](evidence)（历史验证快照与基线数据）· [`archive/`](archive)（已退役 Hermes 与旧设计归档）
-- 通用颜色 Token 提案 — [设计目标](rfcs/COLOR_TOKEN_DESIGN_GOALS.md) · [v1 设计与验收](rfcs/COLOR_TOKENS.md) · [明暗输入与配对样本](rfcs/color-tokens.v1.json)
+- 通用颜色 Token 提案 — [设计目标](rfcs/COLOR_TOKEN_DESIGN_GOALS.md) · [v1 规则、计算与组合场景](rfcs/COLOR_TOKENS.md) · [明暗输入、配对与状态样本](rfcs/color-tokens.v1.json)
 - [Agent 指令与 MCP 设计对照](research/AGENTS_AND_MCP.zh-CN.md) — 平台加载规则、开源项目实例、Cavetto 工具清单实测与验收示例（调研）

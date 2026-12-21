@@ -100,5 +100,26 @@
       "link": "#F5C623",
       "divider": "#333333"
     }
+  ],
+  "tints": [
+    { "mode": "light", "q": 1, "fill": "#F0F4FF", "text": "#335EEA" },
+    { "mode": "light", "q": 1.5, "fill": "#E8EFFF", "text": "#335EEA" },
+    { "mode": "light", "q": 1.75, "fill": "#E4EDFF", "text": "#335EEA" },
+    { "mode": "light", "q": 2, "fill": "#E1EAFF", "text": "#325DE8" },
+    { "mode": "light", "q": 3, "fill": "#D5E2FF", "text": "#3058DD" },
+    { "mode": "dark", "q": 1, "fill": "#08153B", "text": "#4E79F0" },
+    { "mode": "dark", "q": 1.5, "fill": "#0C1C48", "text": "#5580F1" },
+    { "mode": "dark", "q": 1.75, "fill": "#0E1F4E", "text": "#5A83F2" },
+    { "mode": "dark", "q": 2, "fill": "#102153", "text": "#5C86F2" },
+    { "mode": "dark", "q": 3, "fill": "#152A65", "text": "#6A92F5" }
+  ],
+  "boundaries": [
+    { "mode": "light", "a": "#FFFFFF", "b": "#335EEA", "lines": ["#000000"] },
+    { "mode": "light", "a": "#555555", "b": "#AAAAAA", "lines": ["#A5A5A5", "#595959"] }
+  ],
+  "overlays": [
+    { "mode": "light", "base": 1, "state": "hover", "adjust": -0.25, "q": 1.75, "fill": "#E4EDFF" },
+    { "mode": "dark", "base": 1, "state": "pressed", "adjust": 0, "q": 3, "fill": "#152A65" },
+    { "mode": "dark", "base": 2, "state": "hover", "adjust": -3, "q": 2, "fill": "#102153" }
   ]
 }
