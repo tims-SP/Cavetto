@@ -459,6 +459,23 @@ impl Runtime {
     /// Headless host waits for real reactor readiness; never call this on a UI thread.
     #[cfg(feature = "node-compat")]
     pub fn node_wait(&mut self, target: Target, timeout: Duration) -> Result<bool, String> {
+        self.node_wait_for_io(target, timeout, false)
+    }
+
+    /// At standalone exit, wait for reactor completions just as on an active
+    /// turn, but do not let an unreferenced timer alone keep the script alive.
+    #[cfg(feature = "node-compat")]
+    pub fn node_wait_idle(&mut self, target: Target, timeout: Duration) -> Result<bool, String> {
+        self.node_wait_for_io(target, timeout, true)
+    }
+
+    #[cfg(feature = "node-compat")]
+    fn node_wait_for_io(
+        &mut self,
+        target: Target,
+        timeout: Duration,
+        idle: bool,
+    ) -> Result<bool, String> {
         if self.node_exit_code(target)?.is_some() {
             return Ok(false);
         }
@@ -466,24 +483,13 @@ impl Runtime {
         if !observer.wait(timeout) {
             return Ok(false);
         }
-        self.pump_node(target, observer, false)
+        self.pump_node(target, observer, idle)
     }
 
     /// Called only on the owning thread. Stale wake messages after close/reload
     /// are harmless. Consume readiness before polling so new work re-arms it.
     #[cfg(feature = "node-compat")]
     pub fn pump_node_ready(&mut self, target: Target) -> Result<bool, String> {
-        self.poll_node_ready(target, false)
-    }
-
-    /// Drain pending completions after a standalone script releases its last reference.
-    #[cfg(feature = "node-compat")]
-    pub fn pump_node_idle(&mut self, target: Target) -> Result<bool, String> {
-        self.poll_node_ready(target, true)
-    }
-
-    #[cfg(feature = "node-compat")]
-    fn poll_node_ready(&mut self, target: Target, idle: bool) -> Result<bool, String> {
         let Some(observer) = self
             .instances
             .get(&target.instance)
@@ -495,7 +501,7 @@ impl Runtime {
         if self.node_exit_code(target)?.is_some() || !observer.wake.take() {
             return Ok(false);
         }
-        self.pump_node(target, observer, idle)
+        self.pump_node(target, observer, false)
     }
 
     #[cfg(feature = "node-compat")]

@@ -212,7 +212,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [Promise 转换](../../tools/node-compat/timer-promisify-interop.mts) 验证 `setTimeout` 和 `setImmediate` 的转换结果与 Promise 模块入口相同，检查取消原因和跨类型清除。
 - [定时器微任务](../../tools/node-compat/timer-phase-interop.mts) 在同一轮 Timeout 和 Immediate 回调之间运行 nextTick 与 Promise，允许撤销已到期的后续回调。宿主在前一回调返回后处理微任务，继续使用本轮的截止时间。
 - [退出前的文件回调](../../tools/node-compat/idle-interop.mts) 对照读取成功、ENOENT 和最后一次 nextTick。独立入口仍需交付已完成的 I/O，未引用的计时器不延长进程生存期。
-- [双工流文件响应](../../tools/node-compat/http2-duplex-interop.mts) 在同一 HTTP/2 会话内依次请求四次文件和一次缺失路径。自定义双工流没有 TCP 引用，已接纳的请求持有独立引用直到响应交付或取消，空闲会话不额外计数。
+- [双工流文件响应](../../tools/node-compat/http2-duplex-interop.mts) 在同一 HTTP/2 会话内依次请求四次文件和一次缺失路径。自定义双工流没有 TCP 引用，独立入口在退出前等待当前轮的 I/O 通知，不要求对端关闭未结束的响应。
 - [回调顺序](../../tools/node-compat/timer-nexttick-interop.mts) 检查同一批定时器中的 nextTick、嵌套取消和递归 Immediate。独立测试适配器使用宿主单调时钟测量间隔，按上游要求同步等待。Promise 用例从宿主 EventTarget 读取实际监听器数量。没有向应用发布内部绑定。
 - [定时器刷新](../../tools/node-compat/timer-refresh-interop.mts) 验证首次触发顺序。相同延迟的定时器在刷新后排到队尾，数字标识和引用状态不变。上游诊断通过共享适配文件调用 `setUnrefTimeout`，应用没有新增内部模块入口。
 - [定时器取消](../../tools/node-compat/timer-abort-interop.mts) 覆盖阻止事件传播后的拒绝、原因对象身份及释放。包含三种 Promise 定时器和 `scheduler.wait`。

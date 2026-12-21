@@ -297,7 +297,7 @@ fn main() -> Result<std::process::ExitCode, String> {
         let standalone = !cluster_child && (official || child);
         let advanced = if standalone && idle(&observer.snapshot()) {
             // Completed I/O may be queued after its last reference was released.
-            core.pump_node_idle(target)?
+            core.node_wait_idle(target, Duration::from_millis(50))?
         } else {
             core.node_wait(target, Duration::from_millis(50))?
         };

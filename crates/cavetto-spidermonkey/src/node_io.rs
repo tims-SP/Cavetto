@@ -222,10 +222,8 @@ mod duplex;
 mod http2;
 mod websocket;
 mod proxy;
-type Http2Permit = (tokio::sync::OwnedSemaphorePermit, Option<TaskReference>);
-
 enum Command {
-    Http2(Value, Option<Http2Permit>),
+    Http2(Value, Option<tokio::sync::OwnedSemaphorePermit>),
     Write(u64, Payload),
     Datagram(u64, Payload, Arc<datagram::LocalPeer>),
     Resume,
@@ -284,7 +282,7 @@ enum Event {
     Wire(u64, Vec<u8>, tokio::sync::oneshot::Sender<()>),
     Consumed(u64),
     DuplexClosed(u64, String),
-    Http2(u64, Value, Option<Http2Permit>),
+    Http2(u64, Value, Option<tokio::sync::OwnedSemaphorePermit>),
     // Listener and socket events have separate queues. Keep the listener
     // alive across the handshake until JS delivery is ordered before close.
     Accepted(u64, Socket, Value, Arc<super::node_server::ListenerGuard>),
@@ -956,16 +954,8 @@ impl NodeIo {
         let permit = if request["finish"] == true {
             None
         } else {
-            let permit = self.h2_limit.clone().try_acquire_owned()
-                .map_err(|_| "ENOBUFS: HTTP/2 stream budget")?;
-            // Generic duplex streams have no TCP lease. Keep the request alive
-            // until delivery or cancellation, without retaining an idle session.
-            let reference = if self.duplex.contains_key(&id) {
-                Some(TaskReference::new(&self.metrics))
-            } else {
-                None
-            };
-            Some((permit, reference))
+            Some(self.h2_limit.clone().try_acquire_owned()
+                .map_err(|_| "ENOBUFS: HTTP/2 stream budget")?)
         };
         let command = Command::Http2(request.clone(), permit);
         let tx = if let Some(session) = self.duplex.get(&id) {

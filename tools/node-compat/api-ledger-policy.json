@@ -1130,7 +1130,7 @@
         "Http2ServerRequest 与 Http2ServerResponse 的伪首部、状态码、分次写入、尾字段、流超时和关闭，客户端在正文结束前接收响应头和数据帧",
         "48 个上游 http2-compat 文件覆盖客户端请求尾字段、真实 1xx、100-continue、103、CONNECT 事件、同源推送、重置与关闭、代理套接字和超时",
         "performServerHandshake、createConnection、手动 connection 事件、重复绑定、写入背压和双方关闭。对照 HTTP/2 前言和两次 POST 的流编号及正文长度",
-        "respondWithFile、respondWithFD、FileHandle、范围读取、statCheck、取消、错误、推送和描述符释放。自定义双工流会话连续发送文件和处理 ENOENT，保留在途请求直到响应交付或取消",
+        "respondWithFile、respondWithFD、FileHandle、范围读取、statCheck、取消、错误、推送和描述符释放。自定义双工流会话连续发送文件和处理 ENOENT，独立入口等待就绪事件且不强制对端结束未完成的响应",
         "双向敏感首部、重复字段与原始顺序、默认伪头、单值校验、1xx、sentHeaders、endAfterHeaders 和双向尾字段",
         "空字段名、非法与已删除字段、响应状态码校验、priority 弃用警告，以及在并发流处理期间销毁服务端会话"
       ],
