@@ -103,10 +103,41 @@ function statOptions(run, options) {
   throw e;
  }
 }
+const COPYFILE_EXCL=1;
+const COPYFILE_FICLONE_FORCE=4;
 function copyOptions(mode) {
- if(typeof mode!=='number')throw require('./module-errors.ts').invalidType('mode','number',mode);
- if(mode!==0 && mode!==1) throw Object.assign(Error('unsupported copy mode'),{code:'ENOTSUP'});
- return {flag:mode===1?'wx':'w'};
+ if(mode==null)mode=0;
+ if(typeof mode!=='number')throw Object.assign(TypeError('mode must be int32 or null/undefined'),{code:'ERR_INVALID_ARG_TYPE'});
+ if(!Number.isFinite(mode))throw Object.assign(RangeError('mode is out of range'),{code:'ERR_OUT_OF_RANGE'});
+ mode=Math.trunc(mode);
+ if(mode<0||mode>7)throw Object.assign(RangeError('mode is out of range: >= 0 && <= 7'),{code:'ERR_OUT_OF_RANGE'});
+ const flag=(mode&COPYFILE_EXCL)?'wx':'w';
+ // An optional reflink may fall back to a regular copy.
+ return {flag,forced:(mode&COPYFILE_FICLONE_FORCE)!==0};
+}
+function copyArgs(src,dest,mode){
+ name(src,'src');name(dest,'dest');
+ return [src,dest,copyOptions(mode)];
+}
+function copyError(error,src,dest){
+ const s=rawPath(src,'src'),d=rawPath(dest,'dest');
+ const entry=require('./linux-constants.json').systemErrors.find(([,e])=>e[0]===error.code);
+ if(!entry)return error;
+ error.errno=entry[0];
+ error.syscall='copyfile';
+ error.path=s;
+ error.dest=d;
+ error.message=error.code+': '+entry[1][1]+", copyfile '"+s+"' -> '"+d+"'";
+ return error;
+}
+function requireCopySupport(options){
+ if(options.forced)throw Object.assign(Error('unsupported copy mode'),{code:'ENOTSUP'});
+}
+async function copyAsync(src,dest,options){
+ try{
+   requireCopySupport(options);
+   await promises.writeFile(dest,await promises.readFile(src),options);
+ }catch(error){throw copyError(error,src,dest)}
 }
 let warnedTemplate=false;
 function tempPrefix(prefix,o){
@@ -242,7 +273,13 @@ const fs={
  realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync(p,o){s('rm',p,o?.recursive===true,o?.force===true)},
- copyFileSync(p,q,mode=0){const options=copyOptions(mode);name(p);name(q);fs.writeFileSync(q,fs.readFileSync(p),options)},
+ copyFileSync(p,q,mode){
+  const [src,dest,options]=copyArgs(p,q,mode);
+  try{
+    requireCopySupport(options);
+    fs.writeFileSync(dest,fs.readFileSync(src),options);
+  }catch(error){throw copyError(error,src,dest)}
+ },
  mkdtempSync(prefix,o){
   prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){
@@ -283,7 +320,7 @@ const promises={
  async realpath(p,o){assertEncoding(o);return encoded(await a('realpath',p),o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
  async rm(p,o){await a('rm',p,o?.recursive===true,o?.force===true)},
- async copyFile(p,q,mode=0){const options=copyOptions(mode);await promises.writeFile(q,await promises.readFile(p),options)},
+ async copyFile(p,q,mode){return copyAsync(...copyArgs(p,q,mode))},
  async mkdtemp(prefix,o){
   prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){
@@ -319,8 +356,11 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
    name(args[0]);
   }
   if(k==='readdir'||k==='realpath')assertEncoding(args[1]);
-  if(['chmod','utimes','lutimes','realpath','copyFile'].includes(k))name(args[0]);
-  if(k==='copyFile')name(args[1]);
+  if(['chmod','utimes','lutimes','realpath'].includes(k))name(args[0]);
+  if(k==='copyFile'){
+    const params=copyArgs(...args);
+    return wrap(()=>copyAsync(...params),cb,true);
+  }
   if(k==='readdir'||k==='statfs'||k==='stat'||k==='lstat')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','rm','truncate','unlink','rmdir','rename','access'].includes(k))};
 // The Linux reference exposes undefined callback/sync lchmod properties.
 promises.lchmod=async()=>{throw Object.assign(Error('The lchmod() method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'})};
