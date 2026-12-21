@@ -25,6 +25,7 @@ class LineReader extends EventEmitter {
   readonly output: NodeJS.WritableStream | undefined;
   readonly terminal: boolean;
   readonly #decoder = new StringDecoder("utf8");
+  readonly #dumb: boolean;
   readonly #signal: AbortSignal | undefined;
   readonly #crlfDelay: number;
   #crAt = -Infinity;
@@ -40,6 +41,7 @@ class LineReader extends EventEmitter {
     super();
     const setup: Options = "input" in options ? options : {input: options, output};
     this.terminal = setup.terminal ?? false;
+    this.#dumb = process.env.TERM === "dumb";
     this.input = setup.input;
     this.output = setup.output;
     this.#prompt = setup.prompt ?? "> ";
@@ -59,8 +61,24 @@ class LineReader extends EventEmitter {
     this.#signal?.addEventListener("abort", this.#onClose, {once: true});
     this.input.on("error", this.#fail);
     this.input.on("end", this.#end);
-    this.input.on("data", this.#data);
+    if (this.terminal) {
+      this.#setRawMode(true);
+      emitKeypressEvents(this.input, this);
+      this.input.on("keypress", this.#keypress);
+    } else {
+      this.input.on("data", this.#data);
+    }
+    this.input.resume();
   }
+
+  #setRawMode = (mode: boolean) => {
+    const input = this.input as NodeJS.ReadableStream & {setRawMode?: (mode: boolean) => void};
+    input.setRawMode?.(mode);
+  };
+
+  #keypress = (text: string | undefined) => {
+    if (text) this.#data(text);
+  };
 
   #fail = (error: Error) => this.emit("error", error);
   #end = () => {
@@ -84,7 +102,7 @@ class LineReader extends EventEmitter {
     let start = text[0] === "\n" && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.#crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
     for (let i = start; i < text.length && !this.closed; i++) {
-      if (this.terminal && text[i] !== "\n" && text[i] !== "\r") {
+      if (this.terminal && (this.#dumb ? text[i] !== "\n" && text[i] !== "\r" : !isBreak(text[i]))) {
         if (text[i] === "\x04") { this.endInput(); return; }
         if (text[i] === "\x7f" || text[i] === "\b") {
           if (this.line) {
@@ -124,6 +142,10 @@ class LineReader extends EventEmitter {
     this.input.removeListener("error", this.#fail);
     this.input.removeListener("end", this.#end);
     this.input.removeListener("data", this.#data);
+    if (this.terminal) {
+      this.input.removeListener("keypress", this.#keypress);
+      this.#setRawMode(false);
+    }
     this.#signal?.removeEventListener("abort", this.#onClose);
     this.#question?.cleanup();
     this.#question?.cancel?.(new Error("readline closed"));
@@ -197,10 +219,19 @@ const keys: Record<string,string> = {
   "\r":"return","\n":"enter","\t":"tab","\b":"backspace","\x7f":"backspace"," ":"space","\x1b":"escape",
 };
 const escapeKeys: Record<string,string> = {
-  "[A":"up","[B":"down","[C":"right","[D":"left","[H":"home","[F":"end","[Z":"tab",
+  "[A":"up","[B":"down","[C":"right","[D":"left","[E":"clear","[F":"end","[G":"home","[H":"home","[Z":"tab",
+  "[a":"up","[b":"down","[c":"right","[d":"left","[e":"clear",
+  "OA":"up","OB":"down","OC":"right","OD":"left","OE":"clear","OF":"end","OH":"home",
+  "Oa":"up","Ob":"down","Oc":"right","Od":"left","Oe":"clear",
+  "[P":"f1","[Q":"f2","[R":"f3","[S":"f4",
   "[1~":"home","[2~":"insert","[3~":"delete","[4~":"end","[5~":"pageup","[6~":"pagedown",
-  "[7~":"home","[8~":"end","OP":"f1","OQ":"f2","OR":"f3","OS":"f4","[15~":"f5","[17~":"f6",
-  "[18~":"f7","[19~":"f8","[20~":"f9","[21~":"f10","[23~":"f11","[24~":"f12",
+  "[7~":"home","[8~":"end","[11~":"f1","[12~":"f2","[13~":"f3","[14~":"f4",
+  "[[A":"f1","[[B":"f2","[[C":"f3","[[D":"f4","[[E":"f5","[[5~":"pageup","[[6~":"pagedown",
+  "OP":"f1","OQ":"f2","OR":"f3","OS":"f4","[15~":"f5","[17~":"f6",
+  "[18~":"f7","[19~":"f8","[20~":"f9","[21~":"f10","[22~":"f11","[23~":"f11","[24~":"f12",
+  "[2$":"insert","[2^":"insert","[3$":"delete","[3^":"delete",
+  "[5$":"pageup","[5^":"pageup","[6$":"pagedown","[6^":"pagedown",
+  "[7$":"home","[7^":"home","[8$":"end","[8^":"end",
   "[200~":"paste-start","[201~":"paste-end",
 };
 export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {escapeCodeTimeout?: number}) {
@@ -211,21 +242,35 @@ export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {esc
   let timeout: NodeJS.Timeout | undefined;
   const escape = "\x1b";
   function emit(sequence: string) {
-    const meta = sequence.startsWith(escape);
-    const ch = meta && sequence.length > 1 ? sequence.slice(1) : sequence;
-    const special = /^([O[])(\d*)(?:;(\d+))?([~a-zA-Z])$/.exec(ch);
+    let meta = false;
+    let ch = sequence;
+    if (ch.startsWith(escape) && ch.length > 1) {
+      meta = true;
+      ch = ch.slice(1);
+      if (ch.startsWith(escape) && ch.length > 1) ch = ch.slice(1);
+    }
+    const special = /^(\[\[?|O)(\d*)(?:;(\d+))?([~a-zA-Z^$])$/.exec(ch);
     if (special) {
-      const modifier = Number(special[3] ?? 1)-1;
-      const code = special[1]!+(special[4] === "~" ? special[2] : "")+special[4];
+      const prefix = special[1]!;
+      const num = special[2]!;
+      const suffix = special[4]!;
+      const keepNum = suffix === "~" || suffix === "^" || suffix === "$" || suffix === "m";
+      const code = prefix + (keepNum ? num : "") + suffix;
+      const modifier = Math.max(0, Number(special[3] ?? (keepNum ? 1 : num || 1)) - 1);
+      const ctrl = !!(modifier & 4) || suffix === "^" || (prefix === "O" && /^[a-e]$/.test(suffix));
+      const shift = !!(modifier & 1) || suffix === "$" || (prefix === "[" && (/^[a-e]$/.test(suffix) || suffix === "Z"));
       const name = escapeKeys[code] ?? (code.startsWith("O") ? escapeKeys["["+code.slice(1)] : undefined);
-      stream.emit("keypress",undefined,{sequence,name:name ?? "undefined",code,
-        ctrl:!!(modifier & 4),meta:!!(modifier & 10),shift:!!(modifier & 1) || code === "[Z"});
+      stream.emit("keypress", undefined, {sequence, name: name ?? "undefined", code, ctrl, meta: !!(modifier & 10), shift});
+      return;
+    }
+    if (ch === escape) {
+      stream.emit("keypress", undefined, {sequence, name: "escape", ctrl: false, meta: true, shift: false});
       return;
     }
     const ctrl = ch.charCodeAt(0) < 32 && !keys[ch];
     const name = keys[ch] ?? (ctrl ? String.fromCharCode(ch.charCodeAt(0)+96) :
       /^[a-z0-9]$/i.test(ch) ? ch.toLowerCase() : undefined);
-    stream.emit("keypress",meta ? undefined : ch,{sequence,name,ctrl,meta,shift:/^[A-Z]$/.test(ch)});
+    stream.emit("keypress", meta ? undefined : ch, {sequence, name, ctrl, meta, shift: /^[A-Z]$/.test(ch)});
   }
   function flush() {
     if (pending) {
@@ -244,7 +289,8 @@ export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {esc
     }
     for (const char of typeof data === "string" ? data : decoder.write(Buffer.from(data))) {
       pending += char;
-      if (pending === escape || /^\x1b[O[]([0-9;]{0,24})$/.test(pending)) continue;
+      if (pending === escape || /^\x1b[O[]([0-9;]{0,24})$/.test(pending) || /^\x1b\[\[([0-9;]{0,24})$/.test(pending)) continue;
+      if (pending === escape + escape) continue;
       flush();
     }
     if (pending) timeout = setTimeout(flush,options?.escapeCodeTimeout ?? 500);
