@@ -335,6 +335,13 @@ const makeHarness = (exposeInternals:boolean): Plugin => ({
     b.onLoad({filter:/.*/,namespace:"extra-timers-binding"},()=>({contents:'exports.internalBinding=name=>{if(name!=="timers")throw Error("Unsupported internalBinding: "+name);return {getLibuvNow:()=>Number(process.hrtime.bigint()/1000000n)};};',loader:"js"}));
     b.onResolve({filter:/^\.\.\/common\/countdown$/},()=>({path:join(checkout,"test/common/countdown.js")}));
     b.onResolve({filter:/^\.\/$/},args=>args.importer===join(checkout,"test/common/countdown.js")?{path:"../common",namespace:"extra-helper"}:undefined);
+    // Keep Node's watch helper intact, resolving its relative imports to
+    // the same virtual common, fixtures and tmpdir as the test itself.
+    b.onResolve({filter:/^\.\/(index|fixtures|tmpdir)\.js$/}, args=>{
+      if (args.importer!==join(checkout,"test/common/watch.js")) return;
+      const helper=args.path.slice(2,-3);
+      return {path:helper==="index"?"../common":"../common/"+helper,namespace:"extra-helper"};
+    });
     b.onResolve({filter:/^internal\/util$/},()=>({path:join(here,"official-util.cjs")}));
     b.onResolve({filter:/^\.\.\/(?:common|common\/index\.mjs|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
       ({path:arg.path==="../common/index.mjs"?"../common":arg.path,namespace:"extra-helper"}));
@@ -395,7 +402,7 @@ try {
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
-    for (const file of ["file-to-read-with-bom.txt","file-to-read-without-bom.txt","elipses.txt","printA.js","baz.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
+    for (const file of ["file-to-read-with-bom.txt","file-to-read-without-bom.txt","elipses.txt","printA.js","baz.js","empty.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
       if (text.includes("fixtures.path('"+file+"')")) {
         Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
       }

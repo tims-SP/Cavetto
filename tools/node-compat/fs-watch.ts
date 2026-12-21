@@ -6,7 +6,40 @@ import {Buffer} from "node:buffer";
 import {taskAsync, taskSync} from "./bridge.cjs";
 import {setTimeout, clearTimeout} from "./timers.cjs";
 
-type Options = {recursive?: boolean, signal?: AbortSignal, encoding?: string, persistent?: boolean};
+import {matchesGlob} from "./path-glob.ts";
+import {received} from "./argument-errors.ts";
+
+function makeIgnore(input: unknown): (name: string) => boolean {
+  if (input === undefined || input === null) return () => false;
+  const list: unknown[] = Array.isArray(input) ? input : [input];
+  const matcher = matchesGlob(false);
+  const tests: ((name: string) => boolean)[] = [];
+  for (const item of list) {
+    if (typeof item === "function") {
+      tests.push(item as (name: string) => boolean);
+    } else if (item instanceof RegExp) {
+      const re = new RegExp(item.source, item.flags);
+      tests.push(name => { re.lastIndex=0; return re.test(name); });
+    } else if (typeof item === "string") {
+      if (item.length === 0) {
+        throw Object.assign(new TypeError("The \"ignore\" argument must not be empty string"), {
+          code: "ERR_INVALID_ARG_VALUE",
+        });
+      }
+      const scoped = item.includes("/");
+      tests.push(name => matcher(scoped ? name : name.slice(name.lastIndexOf("/")+1),item));
+    } else {
+      throw Object.assign(new TypeError(`The "ignore" argument must be a string or function. Received ${received(item)}`), {
+        code: "ERR_INVALID_ARG_TYPE",
+      });
+    }
+  }
+  if (tests.length === 0) return () => false;
+  return (name: string) => tests.some(test => test(name));
+}
+
+
+type Options = {ignore?:unknown, recursive?: boolean, signal?: AbortSignal, encoding?: string, persistent?: boolean};
 type Entry = {size: number, mtimeMs: number, ino?: number, mode: number};
 type Snapshot = [string, Entry][];
 type Change = {eventType: "change" | "rename", filename: string | Buffer};
@@ -34,6 +67,7 @@ export class FSWatcher extends EventEmitter {
   };
   #args: [string, boolean];
   #previous: Map<string, Entry>;
+  #ignore: (name:string)=>boolean;
   #options: Options;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #referenced: boolean;
@@ -45,6 +79,10 @@ export class FSWatcher extends EventEmitter {
     if (options.encoding && options.encoding !== "buffer" && !Buffer.isEncoding(options.encoding)) {
       throw Object.assign(new TypeError("Unknown encoding"), {code: "ERR_INVALID_ARG_VALUE"});
     }
+    if (options.recursive !== undefined && typeof options.recursive !== "boolean") {
+      throw Object.assign(new TypeError('The "options.recursive" property must be of type boolean. Received '+received(options.recursive)),{code:"ERR_INVALID_ARG_TYPE"});
+    }
+    this.#ignore=makeIgnore(options.ignore);
     this.#prefix = resolve("/", path).replace(/\/?$/, "/");
     this.#options = {...options};
     this.#args = [path, !!options.recursive];
@@ -79,13 +117,20 @@ export class FSWatcher extends EventEmitter {
     this.#unlinked = new Set();
     for (const name of new Set([...current.keys(), ...this.#previous.keys(), ...unlinked])) {
       const before = this.#previous.get(name), after = current.get(name);
+      const rename = unlinked.has(name) || !before || !after || before.ino !== after.ino;
+      if (!rename && before.size===after.size && before.mtimeMs===after.mtimeMs && before.mode===after.mode) continue;
+      try {
+        if (this.#ignore(name)) continue;
+      } catch (error) {
+        this.close();
+        this.emit("error", error);
+        return;
+      }
+      if (this.#closed) return;
       const encoding = this.#options.encoding;
       const filename = !encoding || encoding === "utf8" ? name :
         encoding === "buffer" ? Buffer.from(name) : Buffer.from(name).toString(encoding as BufferEncoding);
-      if (unlinked.has(name) || !before || !after || before.ino !== after.ino) this.emit("change", "rename", filename);
-      else if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.mode !== after.mode) {
-        this.emit("change", "change", filename);
-      }
+      this.emit("change", rename ? "rename" : "change", filename);
       if (this.#closed) return;
     }
     this.#previous = current;
