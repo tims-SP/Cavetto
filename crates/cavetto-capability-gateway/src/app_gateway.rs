@@ -185,6 +185,38 @@ impl AppGateway {
         self.network.execute_guarded(&self.ctx, spec, admission)
     }
 
+    /// Install the host's immutable URL constraints for this generation. They
+    /// apply to streaming requests and every hop of the built-in transport.
+    pub fn grant_http_scopes(
+        &self,
+        generation: &str,
+        scopes: Vec<crate::network::HttpScope>,
+    ) -> Result<(), String> {
+        let _state = self.admitted(generation, crate::CAP_NET_HTTP)?;
+        if _state.installation.is_some() {
+            return Err("HTTP URL scopes require a session gateway".into());
+        }
+        let hosts: Vec<String> = scopes.iter().map(|scope| scope.host().to_owned()).collect();
+        self.network.install_scopes(scopes)?;
+        if hosts.is_empty() {
+            return Ok(());
+        }
+        self.permissions
+            .grant(
+                &self.ctx,
+                crate::CAP_NET_HTTP,
+                GrantScope::HostLocked { hosts },
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    /// Authorize a hop for a streaming transport that independently pins its
+    /// TCP peer. Recheck immediately before writing even on an existing socket.
+    pub fn authorize_http(&self, generation: &str, method: &str, url: &str) -> Result<(), String> {
+        let _state = self.admitted(generation, crate::CAP_NET_HTTP)?;
+        self.network.authorize_http(&self.ctx, method, url)
+    }
+
     /// Confirm a single Host-supplied selection. This does not open a file
     /// or grant future access to arbitrary paths supplied by the app.
     pub fn picked_file(&self, generation: &str, path: &Path) -> Result<(), String> {
@@ -359,6 +391,48 @@ impl AppGateway {
 mod tests {
     use super::*;
     use crate::CAP_NET_HTTP;
+
+    #[test]
+    fn http_scope_exact_boundary_and_denials() {
+        use crate::network::HttpScope;
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = AppGateway::session(dir.path().into(), "g").unwrap();
+        let url = "https://api.example.org/v1/x?token=private";
+        let check = |method, url| gateway.authorize_http("g", method, url);
+        assert!(check("GET", url).is_err());
+        let scope = HttpScope::new("GET", "https://api.example.org:443/v1").unwrap();
+        gateway.grant_http_scopes("g", vec![scope]).unwrap();
+        assert!(gateway.grant_http_scopes("g", vec![]).is_err());
+        check("GET", url).unwrap();
+        check("GET", "https://api.example.org/v1").unwrap();
+        assert!(check("POST", url).is_err());
+        assert!(gateway.authorize_http("old", "GET", url).is_err());
+        for target in [
+            "https://api.example.org/v10/x",
+            "https://api.example.org:8443/v1/x",
+            "http://api.example.org/v1/x",
+            "https://api.example.org.evil/v1/x",
+            "https://user:pw@api.example.org/v1/",
+            "https://api.example.org/v1/#frag",
+            "https://api.example.org/v1/%2e%2e/v1/x",
+            "https://api.example.org/v1/%2f/x",
+            "https://api.example.org/v1/../v1/x",
+            "https://api.example.org/v1/%252F",
+        ] {
+            assert!(check("GET", target).is_err(), "{target}");
+        }
+        let spec = serde_json::from_value(serde_json::json!({"method":"POST","url":url})).unwrap();
+        assert!(gateway
+            .request_http("g", spec)
+            .unwrap_err()
+            .contains("scope"));
+        gateway.set_os_denied("g", CAP_NET_HTTP, true).unwrap();
+        assert!(check("GET", url).unwrap_err().contains("OS policy"));
+        gateway.set_os_denied("g", CAP_NET_HTTP, false).unwrap();
+        assert!(check("GET", url).is_err());
+        gateway.shutdown();
+        assert!(check("GET", url).unwrap_err().contains("stale"));
+    }
 
     #[test]
     fn application_egress_requires_host_scope_and_live_generation() {
