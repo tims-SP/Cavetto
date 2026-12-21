@@ -411,8 +411,45 @@ fs.exists=(p,cb)=>{
 Object.defineProperty(fs.exists,require("util").promisify.custom,{
   value: path=>new Promise(resolve=>fs.exists(path,resolve))
 });
-fs.realpathSync.native=fs.realpathSync;
-fs.realpath.native=fs.realpath;
+// The JS variants report the first failing lstat. The native and
+// promise variants surface realpath errors for the requested path.
+function* missingPrefixes(target,error){
+  if(typeof target!=='string'||!['ENOENT','ENOTDIR'].includes(error.code))throw error;
+  const absolute=require('path').resolve(target);
+  let pos=0;
+  while(pos<absolute.length){
+    let end=absolute.indexOf('/',pos+1);
+    if(end===-1)end=absolute.length;
+    yield absolute.slice(0,end);
+    pos=end;
+  }
+}
+function legacyRealpathSync(path, options) {
+  assertEncoding(options);
+  const target = name(path);
+  try { return encoded(s('realpath', target), options); } catch (error) {
+    for(const candidate of missingPrefixes(target,error))fs.lstatSync(candidate);
+    throw error;
+  }
+}
+function legacyRealpath(path, options, callback) {
+  if (typeof options === 'function') { callback = options; options = undefined; }
+  assertEncoding(options);
+  const target = name(path);
+  return wrap(async()=>{
+    try{return encoded(await a('realpath',target),options)}
+    catch(error){
+      for(const candidate of missingPrefixes(target,error))await promises.lstat(candidate);
+      throw error;
+    }
+  },callback,false);
+}
+const nativeRealpathSync=fs.realpathSync;
+const nativeRealpath=fs.realpath;
+fs.realpathSync=legacyRealpathSync;
+fs.realpath=legacyRealpath;
+fs.realpathSync.native=nativeRealpathSync;
+fs.realpath.native=nativeRealpath;
 fs.promises=promises;
 fs.openAsBlob=(path,options)=>require('./file-blob.ts').openAsBlob(fs,name(path),options);
 require('./fs-handles.cjs')(fs,promises,Stats,name,decorate,output,gather,abort);
