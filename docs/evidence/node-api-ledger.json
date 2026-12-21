@@ -445,7 +445,8 @@
       "restrictions": [
         "buffer 6.0.3 加 Blob、File 和编码适配，未覆盖全部 Node 编码及边界",
         "嵌套 DOMException 克隆与完整 transfer 列表仍待验证。",
-        "容量由 buffer 6 和 SpiderMonkey 决定。字符串超过上限时的 RangeError 文本与 V8 有差异。"
+        "容量由 buffer 6 和 SpiderMonkey 决定。字符串超过上限时的 RangeError 文本与 V8 有差异。",
+        "SlowBuffer 容量上限为 2147483647，Node 24 为 9007199254740991。超限错误文本保留各自上限。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -457,7 +458,13 @@
         "tools/node-compat/blob-storage.ts",
         "tools/node-compat/dom-exception.ts",
         "tools/node-compat/buffer-codecs.ts",
-        "tools/node-compat/buffer-compare.ts"
+        "tools/node-compat/buffer-compare.ts",
+        "tools/node-compat/buffer-concat.ts",
+        "tools/node-compat/buffer-search.ts",
+        "tools/node-compat/buffer-read.ts",
+        "tools/node-compat/buffer-write.ts",
+        "tools/node-compat/buffer-inspect.ts",
+        "tools/node-compat/argument-errors.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -465,7 +472,12 @@
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/encoding-interop.mts",
-        "tools/node-compat/buffer-arraybuffer-interop.mts"
+        "tools/node-compat/buffer-arraybuffer-interop.mts",
+        "tools/node-compat/buffer-concat-interop.mts",
+        "tools/node-compat/buffer-search-interop.mts",
+        "tools/node-compat/buffer-read-interop.mts",
+        "tools/node-compat/buffer-write-interop.mts",
+        "tools/node-compat/buffer-inspect-interop.mts"
       ],
       "tested_surfaces": [
         "isUtf8、isAscii、Blob 不可变性和 stream",
@@ -477,7 +489,8 @@
         "Buffer 常量描述符与字符串长度越界异常",
         "七种字节编解码器、BigUint64 别名、视图借用、File 属性与单独克隆",
         "Buffer.compare、实例 compare、equals 和 copy，偏移与边界错误、字节视图、重叠和多字节类型数组复制",
-        "ArrayBuffer 的共享视图、构造形式、品牌检查、参数转换及越界错误"
+        "ArrayBuffer 的共享视图、构造形式、品牌检查、参数转换及越界错误",
+        "concat、includes 与双向搜索，整数、浮点与 BigInt 读写、别名、越界后字节、inspect、SlowBuffer 与告警"
       ],
       "note": ""
     },
@@ -971,7 +984,8 @@
         "EventEmitterAsyncResource 资源引用、嵌套上下文切换、调用次序与接收者检查",
         "原生 CustomEvent 的 detail、构造错误与分发，EventTarget 的注册、重复、捕获、移除、取消及接收者校验",
         "EventEmitter、EventTarget 和 AbortSignal 的超限警告，覆盖异步通知、对象身份、去重、重置、符号事件及移除顺序",
-        "on 的高低水位及别名、挂起读取、暂停恢复、关闭后排空与无效选项"
+        "on 的高低水位及别名、挂起读取、暂停恢复、关闭后排空与无效选项",
+        "背压队列关闭后仍能读取剩余事件，不再恢复已关闭的输入流"
       ],
       "note": ""
     },
@@ -1659,12 +1673,14 @@
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/path-arguments-interop.mts"
       ],
       "tested_surfaces": [
         "POSIX 和 Windows 路径子模块身份、normalize、join、format",
         "matchesGlob 的 Windows、POSIX 语法和两者隔离",
-        "Linux 对照 Node 24 路径拆分、格式化、参数错误、盘符和设备名处理。Windows 宿主未验证。"
+        "Linux 对照 Node 24 路径拆分、格式化、参数错误、盘符和设备名处理。Windows 宿主未验证。",
+        "共享参数校验，覆盖 POSIX、win32 路径和无效参数的错误字段"
       ],
       "note": ""
     },
@@ -1688,12 +1704,14 @@
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/path-arguments-interop.mts"
       ],
       "tested_surfaces": [
         "POSIX 和 Windows 路径子模块身份、normalize、join、format",
         "matchesGlob 的 POSIX 通配符",
-        "Linux 对照 Node 24 路径拆分、格式化、参数错误、盘符和设备名处理。Windows 宿主未验证。"
+        "Linux 对照 Node 24 路径拆分、格式化、参数错误、盘符和设备名处理。Windows 宿主未验证。",
+        "共享参数校验，覆盖 POSIX、win32 路径和无效参数的错误字段"
       ],
       "note": ""
     },
@@ -1717,12 +1735,14 @@
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/path-arguments-interop.mts"
       ],
       "tested_surfaces": [
         "POSIX 和 Windows 路径子模块身份、normalize、join、format",
         "matchesGlob 的 Windows 通配符",
-        "Linux 对照 Node 24 路径拆分、格式化、参数错误、盘符和设备名处理。Windows 宿主未验证。"
+        "Linux 对照 Node 24 路径拆分、格式化、参数错误、盘符和设备名处理。Windows 宿主未验证。",
+        "共享参数校验，覆盖 POSIX、win32 路径和无效参数的错误字段"
       ],
       "note": ""
     },
@@ -1959,14 +1979,16 @@
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/readline-lines-interop.mts",
-        "tools/node-compat/event-watermarks-interop.mts"
+        "tools/node-compat/event-watermarks-interop.mts",
+        "tools/node-compat/readline-pause-interop.mts"
       ],
       "tested_surfaces": [
         "终端和非终端对 U+2028、U+2029 的不同处理及拆分的 UTF-8 字节",
         "CRLF 跨块、尾行和异步迭代",
         "emitKeypressEvents 的监听顺序、移除和重新订阅",
         "REPL 终端回显与 Ctrl+D 退出",
-        "共享异步迭代器、提前退出、空首行、背压恢复及 escapeCodeTimeout 参数校验"
+        "共享异步迭代器、提前退出、空首行、背压恢复及 escapeCodeTimeout 参数校验",
+        "两个入口共用暂停、恢复和关闭状态，验证重复调用、覆写和关闭后错误"
       ],
       "note": ""
     },
@@ -1983,15 +2005,19 @@
       ],
       "source_refs": [
         "tools/node-compat/readline.ts",
-        "tools/node-compat/cursor.ts"
+        "tools/node-compat/cursor.ts",
+        "tools/node-compat/events.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/readline-pause-interop.mts",
+        "tools/node-compat/event-watermarks-interop.mts"
       ],
       "tested_surfaces": [
         "非交互输入回答 question",
-        "Readline 光标操作的缓存、回滚和提交"
+        "Readline 光标操作的缓存、回滚和提交",
+        "两个入口共用暂停、恢复和关闭状态，验证重复调用、覆写和关闭后错误"
       ],
       "note": ""
     },
@@ -2416,23 +2442,30 @@
       "reference_export_count": 3,
       "platform_limits": [],
       "restrictions": [
-        "应用没有真实 TTY，终端流构造明确失败。未验证真实终端的原始模式切换，环境颜色探测未覆盖全部终端。"
+        "默认不连接宿主终端。Linux 的 TerminalOutput 仅开放经核验的标准错误输出，不授予终端输入与原始模式。其他平台未验证。"
       ],
       "source_refs": [
         "tools/node-compat/tty.ts",
         "tools/node-compat/cursor.ts",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/tty-output.ts",
+        "tools/node-compat/stdio.ts",
+        "crates/cavetto-spidermonkey/src/native.rs",
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/examples/node_async.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/socket-interop.mts",
-        "crates/cavetto-spidermonkey/tests/node_server.rs"
+        "crates/cavetto-spidermonkey/tests/node_server.rs",
+        "tools/node-compat/tty-output-interop.mts"
       ],
       "tested_surfaces": [
-        "isatty 返回 false，拒绝无效文件描述符",
-        "原生 Socket 原型继承、虚拟输出上的光标移动与清屏、窗口尺寸读取、常见环境变量下的颜色深度"
+        "默认 isatty 返回 false，拒绝无效文件描述符",
+        "原生 Socket 原型继承、虚拟输出上的光标移动与清屏、窗口尺寸读取、常见环境变量下的颜色深度",
+        "Linux 在显式授权并确认 fd 2 为终端后写入真实伪终端，验证管道和未授权路径"
       ],
       "note": ""
     },
@@ -2461,14 +2494,16 @@
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/url-convert-interop.mts",
-        "tools/node-compat/url-warning-interop.mts"
+        "tools/node-compat/url-warning-interop.mts",
+        "tools/node-compat/url-invalid-interop.mts"
       ],
       "tested_surfaces": [
         "域名转换、文件 URL 往返和编码分隔符拒绝、urlToHttpOptions",
         "URLPattern 构造、匹配、属性访问顺序及接收者错误",
         "旧式 URL 解析和相对解析、两种格式化、文件 URL 字节与路径、HTTP 选项、撤销对象 URL 缺参错误",
         "DEP0169 与 DEP0170 在应用入口首次调用及重复调用的警告内容、顺序和次数",
-        "test-url-parse-deprecation.js 的应用警告和独立 node_modules 子进程不报警告。"
+        "test-url-parse-deprecation.js 的应用警告和独立 node_modules 子进程不报警告。",
+        "以同一组非法类型、认证信息、空字符和 Unicode 域名对照旧式 parse。完整上游文件仍超时。"
       ],
       "note": ""
     },
@@ -2484,7 +2519,7 @@
         "基于 npm util 扩展。对象显示、代理和原型信息尚有差异。",
         "test-util-format.js 中清空原型后显示 Object，未保留旧类名。aborted 的回收路径依赖 WeakRef 和 FinalizationRegistry，未强制触发回收。",
         "只在同一上下文转移 AbortSignal。对访问器动态返回的信号未验证遗漏转移列表时的错误。",
-        "显式移除原型后的原构造器名称仍丢失，test-util-format.js 未通过。",
+        "官方 callbackify 栈断言依赖 V8，deprecate 文件还使用私有 internal/util.pendingDeprecate。",
         "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。"
       ],
       "source_refs": [
@@ -2505,7 +2540,8 @@
         "tools/node-compat/handled-promise.ts",
         "tools/node-compat/process-trace-sigint.ts",
         "crates/cavetto-spidermonkey/src/node_host/sigint.rs",
-        "tools/node-compat/assert-error.ts"
+        "tools/node-compat/assert-error.ts",
+        "tools/node-compat/util-functions.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2521,7 +2557,10 @@
         "tools/node-compat/trace-sigint-interop.mts",
         "tools/node-compat/inspect-getters-interop.mts",
         "tools/node-compat/inspect-typed-interop.mts",
-        "tools/node-compat/inspect-expanded-interop.mts"
+        "tools/node-compat/inspect-expanded-interop.mts",
+        "tools/node-compat/util-functions-interop.mts",
+        "tools/node-compat/util-deprecate-interop.mts",
+        "tools/node-compat/style-text-interop.mts"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
@@ -2537,7 +2576,8 @@
         "伪造 Date 原型与普通对象的分行显示",
         "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目",
         "Assert 选项、match 与 doesNotMatch 参数校验、长字符串显示和 skipPrototype 数组差异",
-        "自定义消息与正反断言的差异输出、循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息"
+        "自定义消息与正反断言的差异输出、循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息",
+        "inherits、callbackify 回调时序、deprecate 去重及 styleText 颜色、嵌套与错误"
       ],
       "note": ""
     },
