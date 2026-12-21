@@ -127,8 +127,18 @@ function requireCopySupport(options){
 }
 async function copyAsync(src,dest,options){
  try{
-   requireCopySupport(options);
-   await promises.writeFile(dest,await promises.readFile(src),options);
+  requireCopySupport(options);
+  const data=await promises.readFile(src);
+  const mode=(await promises.stat(src)).mode;
+  const owner=mode&0o700;
+  let handle;
+  try{
+   handle=await promises.open(dest,options.flag,owner);
+   await handle.writeFile(data);
+   await handle.chmod(owner);
+  }finally{
+   if(handle)await handle.close();
+  }
  }catch(error){throw copyError(error,src,dest)}
 }
 let warnedTemplate=false;
@@ -278,12 +288,21 @@ const fs={
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync(p,o){s('rm',p,o?.recursive===true,o?.force===true)},
  copyFileSync(p,q,mode){
-  const [src,dest,options]=copyArgs(p,q,mode);
+ const [src,dest,options]=copyArgs(p,q,mode);
+ try{
+  requireCopySupport(options);
+  const data=fs.readFileSync(src);
+  const owner=fs.statSync(src).mode&0o700;
+  let fd;
   try{
-    requireCopySupport(options);
-    fs.writeFileSync(dest,fs.readFileSync(src),options);
-  }catch(error){throw copyError(error,src,dest)}
- },
+   fd=fs.openSync(dest,options.flag,owner);
+   fs.writeFileSync(fd,data);
+   fs.fchmodSync(fd,owner);
+  }finally{
+   if(fd!==undefined)fs.closeSync(fd);
+  }
+ }catch(error){throw copyError(error,src,dest)}
+},
  mkdtempSync(prefix,o){
   prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){

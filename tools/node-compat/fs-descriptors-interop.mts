@@ -420,6 +420,12 @@ async function probeFiles(){
     pairs.push(["prom-eexist", err(await fs.promises.copyFile(src, base + "/p1.txt", 1).catch((e) => e))]);
     pairs.push(["prom-missing", err(await fs.promises.copyFile(missing, base + "/p2.txt").catch((e) => e))]);
     pairs.push(["prom-flag", err(await fs.promises.copyFile(src, base + "/p3.txt", "bogus").catch((e) => e))]);
+    fs.chmodSync(src, 0o700);
+    fs.copyFileSync(src, dst);
+    pairs.push(["sync-mode", fs.statSync(dst).mode & 0o777]);
+    fs.chmodSync(src, 0o600);
+    await fs.promises.copyFile(src, dst);
+    pairs.push(["promise-mode", fs.statSync(dst).mode & 0o777]);
     fs.rmSync(base, { recursive: true, force: true });
   }
   {
@@ -666,7 +672,7 @@ try{
   const ref=run(process.execPath,[probe],dir);
   await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
-  assert.ok(Array.isArray(ref)&&ref.length===212,JSON.stringify(ref));
+  assert.ok(Array.isArray(ref)&&ref.length===214,JSON.stringify(ref));
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 }finally{rmSync(dir,{recursive:true,force:true})}
