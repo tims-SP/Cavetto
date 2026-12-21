@@ -395,19 +395,30 @@ fn signed_launch_preserves_pending_revocation_until_exclusive_reinstall() {
     let open =
         |id| AppGateway::open_declared_with_storage(root, root.join("business"), id, "gen", &[]);
     let live = open("first").unwrap();
-    assert!(AppGateway::rebind_retained(root, "next").is_err());
+    assert_eq!(
+        AppGateway::rebind_retained(root, "next")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::WouldBlock
+    );
     drop(live);
 
     let owner = root.join("grant-owner");
     let pending = root.join("grants.json.revoking");
     std::fs::remove_file(&owner).unwrap();
     std::fs::write(&pending, b"interrupted revocation").unwrap();
-    assert!(open("first").is_err());
+    assert_eq!(
+        open("first").err().unwrap().kind(),
+        std::io::ErrorKind::InvalidData
+    );
     assert!(!owner.exists());
     assert_eq!(std::fs::read(&pending).unwrap(), b"interrupted revocation");
 
     AppGateway::rebind_retained(root, "next").unwrap();
     assert!(!pending.exists());
-    assert!(open("first").is_err());
+    assert_eq!(
+        open("first").err().unwrap().kind(),
+        std::io::ErrorKind::InvalidData
+    );
     assert!(open("next").is_ok());
 }

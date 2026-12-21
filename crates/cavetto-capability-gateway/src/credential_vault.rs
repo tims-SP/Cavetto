@@ -76,7 +76,7 @@ impl CredentialVault {
             .read(true)
             .write(true)
             .open(lock_path)?;
-        let _lease = crate::FileLock::acquire(lock).map_err(io::Error::other)?;
+        let _lease = crate::FileLock::acquire(lock)?;
         let Some(current) = Self::snapshot(root)? else {
             return Err(io::Error::other("credential vault metadata missing"));
         };

@@ -84,7 +84,6 @@ impl InstallStore {
             bytes,
             None,
         )
-        .map_err(AppError::Store)
     }
 
     pub(crate) fn app_key(&self, app: &str) -> Result<[u8; 32]> {

@@ -1,7 +1,7 @@
 //! Spec: docs/specs/rune-backend.md. Only host-defined controls enter
 //! this Scene. Package-supplied values are text, never actions or styles.
 use super::{
-    model::{Change, Draft, Entry, Review},
+    model::{Change, Draft, Entry, Review, APP_STORAGE},
     registry, Action, FileDialog, InstallationFile, Manager, Page, RuneUiBackend,
 };
 use cavetto_core::{app::AppInfo, storage::UninstallLevel};
@@ -149,7 +149,7 @@ impl Tree {
             )
         };
         self.text(parent, &requested, 14, DIM);
-        if info.capabilities.iter().any(|cap| cap == "storage.app") {
+        if info.capabilities.iter().any(|cap| cap == APP_STORAGE) {
             self.text(
                 parent,
                 "Unless denied, this app can read and write its private storage on launch, including any retained data. This does not include Home files.",
@@ -551,8 +551,10 @@ impl Tree {
         if let Some(change) = pending {
             self.text(parent, change.label(status), 18, INK);
             let message = match change {
-                Change::BlockStorage => "Storage is allowed. Block this app from reading or writing its private data? Existing data will be kept.".into(),
-                Change::AllowStorage => "Storage is blocked. Allow this app to read and write its private data again?".into(),
+                Change::BlockStorage => "Storage is allowed. Block this app from reading or \
+                    writing its private data? Existing data will be kept.".into(),
+                Change::AllowStorage => "Storage is blocked. Allow this app to read and write \
+                    its private data again?".into(),
                 Change::Availability if status.enabled => "The app will be unavailable until re-enabled. No files will be deleted.".into(),
                 Change::Availability => "The app can be opened again. No permissions will be granted.".into(),
                 Change::Rollback => format!("Restore version {} and keep the app’s private data. The current release will no longer be selected.", status.previous.unwrap_or_default()),

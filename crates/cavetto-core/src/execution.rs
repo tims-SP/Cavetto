@@ -87,7 +87,7 @@ impl SourceGeneration {
         let (subject, lifetime) = Subject::bind(app.into(), installation.into(), instance, version);
         let gateway = Arc::new(AppGateway::session(storage, subject.generation())?);
         let declarations: Arc<[String]> = declarations.iter().map(|s| s.to_string()).collect();
-        Self::bind_source(subject, lifetime, gateway, declarations)
+        Ok(Self::bind_source(subject, lifetime, gateway, declarations))
     }
 
     /// Prepares a generation for an installed application.
@@ -98,7 +98,7 @@ impl SourceGeneration {
     /// # Errors
     ///
     /// Returns an error when the gateway cannot open the declared capabilities or storage.
-    pub fn prepare_installed(app: &crate::app::InstalledApp) -> Result<(Self, Execution), String> {
+    pub fn prepare_installed(app: &crate::app::InstalledApp) -> std::io::Result<(Self, Execution)> {
         let (subject, lifetime) = Subject::bind(
             app.info.id.clone(),
             app.installation.clone(),
@@ -113,7 +113,7 @@ impl SourceGeneration {
             &app.info.capabilities,
         )?);
         let declarations: Arc<[String]> = app.info.capabilities.clone().into();
-        Self::bind_source(subject, lifetime, gateway, declarations)
+        Ok(Self::bind_source(subject, lifetime, gateway, declarations))
     }
 
     fn bind_source(
@@ -121,13 +121,13 @@ impl SourceGeneration {
         lifetime: Arc<()>,
         gateway: Arc<AppGateway>,
         declarations: Arc<[String]>,
-    ) -> Result<(Self, Execution), String> {
+    ) -> (Self, Execution) {
         let endpoint = Execution {
             subject: subject.clone(),
             gateway: gateway.clone(),
             capabilities: Some(declarations.clone()),
         };
-        Ok((
+        (
             Self {
                 subject,
                 declarations,
@@ -135,7 +135,7 @@ impl SourceGeneration {
                 gateway,
             },
             endpoint,
-        ))
+        )
     }
 
     pub fn subject(&self) -> &Subject {

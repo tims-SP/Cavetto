@@ -629,10 +629,22 @@ fn signed_authority_corruption_keeps_denial() {
     let marker = fs::read(&grants).unwrap();
     let record = sandbox.join("grant-owner");
     fs::remove_file(&record).unwrap();
-    assert!(SourceGeneration::prepare_installed(&app).is_err());
+    assert_eq!(
+        SourceGeneration::prepare_installed(&app)
+            .err()
+            .unwrap()
+            .kind(),
+        std::io::ErrorKind::InvalidData
+    );
     assert_eq!(fs::read(&grants).unwrap(), marker);
     fs::write(&record, "gen-forged").unwrap();
-    assert!(SourceGeneration::prepare_installed(&app).is_err());
+    assert_eq!(
+        SourceGeneration::prepare_installed(&app)
+            .err()
+            .unwrap()
+            .kind(),
+        std::io::ErrorKind::InvalidData
+    );
     assert_eq!(fs::read(&grants).unwrap(), marker);
 }
 

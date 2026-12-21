@@ -538,6 +538,7 @@ impl InstallStore {
             artifact,
             None,
         )
+        .map_err(err)
     }
 
     pub(crate) fn install_package(
@@ -553,6 +554,7 @@ impl InstallStore {
             artifact,
             migrate,
         )
+        .map_err(err)
     }
 
     fn select(
@@ -562,20 +564,25 @@ impl InstallStore {
         revision: Revision,
         artifact: &[u8],
         migrate: Option<migration::Transform<'_>>,
-    ) -> Result<(), String> {
-        let dir = self.dir(app)?;
-        let data_root = self.data_root_for_app(app)?;
-        self.ensure_idle(app).map_err(err)?;
+    ) -> crate::app::Result<()> {
+        use crate::app::AppError;
+        let dir = self.dir(app).map_err(AppError::Store)?;
+        let data_root = self.data_root_for_app(app).map_err(AppError::Store)?;
+        self.ensure_idle(app)?;
         if publisher.trim().is_empty() || artifact.is_empty() || digest(artifact) != revision.sha256
         {
-            return Err("missing publisher, empty artifact or invalid SHA-256".into());
+            return Err(AppError::Store(
+                "missing publisher, empty artifact or invalid SHA-256".into(),
+            ));
         }
         let version = revision.version;
         let schema = revision.schema;
-        let prior = Record::read(&dir, &data_root)?;
+        let prior = Record::read(&dir, &data_root).map_err(AppError::Store)?;
         let first = prior.is_none();
-        if first && dir.try_exists().map_err(err)? {
-            return Err("installation metadata missing, recovery required".into());
+        if first && dir.try_exists()? {
+            return Err(AppError::Store(
+                "installation metadata missing, recovery required".into(),
+            ));
         }
         let mut record = prior.unwrap_or_else(|| Record {
             format: 0,
@@ -594,42 +601,47 @@ impl InstallStore {
             credential_cleanup: None,
         });
         if record.app != app || record.publisher != publisher {
-            return Err("publisher or app identity mismatch".into());
+            return Err(AppError::Store("publisher or app identity mismatch".into()));
         }
         if record.latest.publisher_key != revision.publisher_key {
-            return Err("cannot change the installed package type".into());
+            return Err(AppError::Store(
+                "cannot change the installed package type".into(),
+            ));
         }
         if revision.signed_app() && record.health == Health::Activating {
-            return Err("reopen the store to recover the previous launch".into());
+            return Err(AppError::Store(
+                "reopen the store to recover the previous launch".into(),
+            ));
         }
         if record.revoked_through.is_some_and(|floor| version <= floor) {
-            return Err("release revoked".into());
+            return Err(AppError::Store("release revoked".into()));
         }
         let schema_change = matches!(record.data, DataState::Owned(current) if current != schema);
         if schema_change && migrate.is_none() {
-            return Err("provider data migration required".into());
+            return Err(AppError::Store("provider data migration required".into()));
         }
         if migrate.is_some()
             && (!schema_change || record.active.is_none() || record.health != Health::Stable)
         {
-            return Err("migration requires an installed stable release and a new schema".into());
+            return Err(AppError::Store(
+                "migration requires an installed stable release and a new schema".into(),
+            ));
         }
         if record.health != Health::Stable
             && record.previous.as_ref().is_some_and(|r| r.schema != schema)
             && record.active.as_ref() != Some(&revision)
         {
-            return Err("finish the current migration first".into());
+            return Err(AppError::Store("finish the current migration first".into()));
         }
         if let Some(active) = &record.active {
-            active.verify(&dir)?;
+            active.verify(&dir).map_err(AppError::Store)?;
             // A confirmed rollback can select a version below the high-water
             // mark. Reopening those exact bytes is not a new selection.
             if active == &revision {
                 return Ok(());
             }
         }
-        cavetto_install::check_version(version, record.latest.version, record.latest == revision)
-            .map_err(|error| error.to_string())?;
+        cavetto_install::check_version(version, record.latest.version, record.latest == revision)?;
         // The first signed install has no old pointer to recover. Publish
         // its complete, synced directory in one rename. Interrupted staging
         // must not create an unrepairable entry in the installation index.
@@ -638,8 +650,7 @@ impl InstallStore {
             Some(
                 tempfile::Builder::new()
                     .prefix(".install-")
-                    .tempdir_in(&self.spaces.system_root)
-                    .map_err(err)?,
+                    .tempdir_in(&self.spaces.system_root)?,
             )
         } else {
             None
@@ -648,24 +659,26 @@ impl InstallStore {
             Some(temp) => temp.path().to_path_buf(),
             None => destination.clone(),
         };
-        fs::create_dir_all(&dir).map_err(err)?;
-        sync_dir(&self.root).map_err(err)?;
+        fs::create_dir_all(&dir)?;
+        sync_dir(&self.root)?;
         if !first {
-            record.cleanup(&dir, &data_root).map_err(err)?;
+            record.cleanup(&dir, &data_root)?;
         }
         if record.data == DataState::Deleted {
-            if data_root.try_exists().map_err(err)? {
-                if fs::read_dir(&data_root).map_err(err)?.next().is_some() {
-                    return Err("unbound provider data requires recovery".into());
+            if data_root.try_exists()? {
+                if fs::read_dir(&data_root)?.next().is_some() {
+                    return Err(AppError::Store(
+                        "unbound provider data requires recovery".into(),
+                    ));
                 }
             } else {
-                fs::create_dir_all(&data_root).map_err(err)?;
+                fs::create_dir_all(&data_root)?;
                 if let Some(parent) = data_root.parent() {
-                    sync_dir(parent).map_err(err)?;
+                    sync_dir(parent)?;
                 }
             }
         } else if !data_root.is_dir() {
-            return Err("provider data directory missing".into());
+            return Err(AppError::Store("provider data directory missing".into()));
         }
         // A JS trial owns its own bounded storage snapshot. Sharing the live
         // directory would let a failing startup overwrite the known-good data.
@@ -674,14 +687,15 @@ impl InstallStore {
             revision.signed_app() && record.health == Health::Stable && record.business.is_some();
         if migrate.is_some() || snapshot {
             let transform = migrate.unwrap_or_else(|| Box::new(Ok));
-            let next = migration::stage(&data_root, record.business, transform)?;
+            let next = migration::stage(&data_root, record.business, transform)
+                .map_err(AppError::Store)?;
             record.previous_business = record.business;
             record.business = Some(next);
         } else if record.health == Health::Stable {
             record.previous_business = None;
         }
-        publish(&dir, &revision.path(&dir), artifact).map_err(err)?;
-        revision.verify(&dir)?;
+        publish(&dir, &revision.path(&dir), artifact)?;
+        revision.verify(&dir).map_err(AppError::Store)?;
         if record.active.as_ref() != Some(&revision) {
             // Multiple imports before first launch must keep the last
             // confirmed revision rather than a never-activated intermediate.
@@ -713,11 +727,11 @@ impl InstallStore {
         record
             .installation
             .get_or_insert_with(|| Uuid::new_v4().to_string());
-        record.commit(&dir, &data_root)?;
+        record.commit(&dir, &data_root).map_err(AppError::Store)?;
         if let Some(staging) = staging {
-            fs::rename(staging.path(), destination).map_err(err)?;
-            sync_dir(&self.root).map_err(err)?;
-            sync_dir(&self.spaces.system_root).map_err(err)?;
+            fs::rename(staging.path(), destination)?;
+            sync_dir(&self.root)?;
+            sync_dir(&self.spaces.system_root)?;
         }
         Ok(())
     }

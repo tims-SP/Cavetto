@@ -8,6 +8,7 @@ use parking_lot::{Mutex, MutexGuard};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -25,8 +26,12 @@ pub struct AppGateway {
 pub struct FileLock(File);
 
 impl FileLock {
-    pub fn acquire(file: File) -> Result<Self, String> {
-        file.try_lock().map_err(|e| e.to_string())?;
+    /// Take an exclusive lease without waiting for the current owner.
+    ///
+    /// # Errors
+    /// Returns `WouldBlock` on contention, or the underlying file error.
+    pub fn acquire(file: File) -> io::Result<Self> {
+        file.try_lock()?;
         Ok(Self(file))
     }
 }
@@ -36,6 +41,13 @@ impl Drop for FileLock {
         // A concurrent fork may briefly retain the descriptor after close.
         let _ = self.0.unlock();
     }
+}
+
+/// Only the host may rotate a retained sandbox to a different installation.
+#[derive(Clone, Copy)]
+enum OwnerPolicy {
+    RequireMatch,
+    AllowRebind,
 }
 
 struct State {
@@ -78,8 +90,9 @@ impl AppGateway {
             installation,
             generation,
             declarations,
-            true,
+            OwnerPolicy::AllowRebind,
         )
+        .map_err(|error| error.to_string())
     }
 
     /// Rotate the owner of a retained sandbox under the installer's exclusive lease.
@@ -87,9 +100,9 @@ impl AppGateway {
     ///
     /// # Errors
     /// Rejects unavailable or unsafe authority files and an already running owner.
-    pub fn rebind_retained(root: &Path, installation: &str) -> Result<(), String> {
+    pub fn rebind_retained(root: &Path, installation: &str) -> io::Result<()> {
         let _lock = Self::lock_authority(root, installation)?;
-        Self::bind_owner(root, installation, true)
+        Self::bind_owner(root, installation, OwnerPolicy::AllowRebind)
     }
 
     /// Bind the verified installation's declared capabilities. Authorization
@@ -107,15 +120,25 @@ impl AppGateway {
         installation: &str,
         generation: &str,
         declarations: &[String],
-    ) -> Result<Self, String> {
-        Self::open_installation(root, storage, installation, generation, declarations, false)
+    ) -> io::Result<Self> {
+        Self::open_installation(
+            root,
+            storage,
+            installation,
+            generation,
+            declarations,
+            OwnerPolicy::RequireMatch,
+        )
     }
 
-    fn lock_authority(root: &Path, installation: &str) -> Result<FileLock, String> {
+    fn lock_authority(root: &Path, installation: &str) -> io::Result<FileLock> {
         if installation.trim().is_empty() {
-            return Err("missing installation identity".into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing installation identity",
+            ));
         }
-        fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        fs::create_dir_all(root)?;
         for guarded in [
             root.join("gateway.lock"),
             root.join("grant-owner"),
@@ -124,9 +147,14 @@ impl AppGateway {
         ] {
             match fs::symlink_metadata(&guarded) {
                 Ok(metadata) if metadata.is_file() => {}
-                Ok(_) => return Err("unsafe application installation state".into()),
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unsafe application installation state",
+                    ))
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err("cannot inspect application installation state".into()),
+                Err(error) => return Err(error),
             }
         }
         let lock = File::options()
@@ -134,35 +162,35 @@ impl AppGateway {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(root.join("gateway.lock"))
-            .map_err(|e| e.to_string())?;
+            .open(root.join("gateway.lock"))?;
         FileLock::acquire(lock)
-            .map_err(|e| format!("cannot acquire application installation: {e}"))
     }
 
-    fn bind_owner(root: &Path, installation: &str, allow_rebind: bool) -> Result<(), String> {
+    fn bind_owner(root: &Path, installation: &str, policy: OwnerPolicy) -> io::Result<()> {
         let owner = root.join("grant-owner");
         let grants = root.join("grants.json");
         let pending = DynamicPermissionEngine::revocation_path(&grants);
-        let exists = |path: &Path| path.try_exists().map_err(|e| e.to_string());
-        let bound = exists(&owner)?;
-        if bound && fs::read_to_string(&owner).map_err(|e| e.to_string())? == installation {
+        let bound = owner.try_exists()?;
+        if bound && fs::read_to_string(&owner)? == installation {
             return Ok(());
         }
-        if allow_rebind {
+        if matches!(policy, OwnerPolicy::AllowRebind) {
             // Clear old authority before binding a new identity. An interrupted
             // reinstall cannot assign the old grants to the new installation.
             for stale in [&grants, &pending] {
-                if exists(stale)? {
-                    fs::remove_file(stale).map_err(|e| e.to_string())?;
+                if stale.try_exists()? {
+                    fs::remove_file(stale)?;
                 }
             }
-        } else if bound || exists(&grants)? || exists(&pending)? {
+        } else if bound || grants.try_exists()? || pending.try_exists()? {
             // Only an empty authority store can be initialized on first launch.
-            return Err("application permission owner is missing or inconsistent".into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "application permission owner is missing or inconsistent",
+            ));
         }
-        crate::persistence::sync_parent(&owner).map_err(|e| e.to_string())?;
-        crate::persistence::publish(&owner, installation.as_bytes()).map_err(|e| e.to_string())
+        crate::persistence::sync_parent(&owner)?;
+        crate::persistence::publish(&owner, installation.as_bytes())
     }
 
     fn open_installation(
@@ -171,13 +199,16 @@ impl AppGateway {
         installation: &str,
         generation: &str,
         declarations: &[String],
-        allow_rebind: bool,
-    ) -> Result<Self, String> {
+        policy: OwnerPolicy,
+    ) -> io::Result<Self> {
         if generation.trim().is_empty() {
-            return Err("missing app generation".into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing app generation",
+            ));
         }
         let lock = Self::lock_authority(root, installation)?;
-        Self::bind_owner(root, installation, allow_rebind)?;
+        Self::bind_owner(root, installation, policy)?;
         let grants = root.join("grants.json");
         let credential_owner = declarations
             .iter()
@@ -195,7 +226,7 @@ impl AppGateway {
     /// A staged source generation cannot inherit durable grants from a VM
     /// running alongside it. The host supplies the private storage root.
     pub fn session(storage: std::path::PathBuf, generation: &str) -> Result<Self, String> {
-        Self::bind(storage, generation, None, None, None)
+        Self::bind(storage, generation, None, None, None).map_err(|error| error.to_string())
     }
 
     pub fn permissions(&self) -> &Arc<DynamicPermissionEngine> {
@@ -212,14 +243,18 @@ impl AppGateway {
         grants: Option<std::path::PathBuf>,
         installation: Option<FileLock>,
         credential_owner: Option<&str>,
-    ) -> Result<Self, String> {
+    ) -> io::Result<Self> {
         if generation.trim().is_empty() {
-            return Err("missing app generation".into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing app generation",
+            ));
         }
-        let permissions = Arc::new(
-            DynamicPermissionEngine::new(grants, None).map_err(|error| error.to_string())?,
-        );
-        let backend = crate::native_hosts::host_backend(storage, permissions.clone(), credential_owner)?;
+        let permissions =
+            Arc::new(DynamicPermissionEngine::new(grants, None).map_err(io::Error::other)?);
+        let backend =
+            crate::native_hosts::host_backend(storage, permissions.clone(), credential_owner)
+                .map_err(io::Error::other)?;
         Ok(Self {
             ctx: ExecutionContext {
                 runtime_process_instance_id: std::process::id().to_string(),
@@ -230,7 +265,8 @@ impl AppGateway {
                 trace_id: Uuid::new_v4().to_string(),
                 current_span_id: None,
             },
-            network: crate::NetworkGateway::new(permissions.clone(), None)?,
+            network: crate::NetworkGateway::new(permissions.clone(), None)
+                .map_err(io::Error::other)?,
             permissions,
             backend,
             state: Mutex::new(State {

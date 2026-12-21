@@ -665,7 +665,7 @@ impl Runtime {
                 if previous.is_some() {
                     Err("signed installation cannot be reloaded".to_owned())
                 } else {
-                    SourceGeneration::prepare_installed(app)
+                    SourceGeneration::prepare_installed(app).map_err(|error| error.to_string())
                 }
             }
             _ => SourceGeneration::prepare(

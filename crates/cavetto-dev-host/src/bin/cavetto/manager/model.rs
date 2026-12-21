@@ -11,6 +11,9 @@ use cavetto_core::{
 };
 use std::path::Path;
 
+/// Manifest identifier shared by the storage review and its gateway decision.
+pub(super) const APP_STORAGE: &str = "storage.app";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Entry {
     pub status: InstallStatus,
@@ -65,16 +68,21 @@ impl Entry {
         Ok(selection)
     }
 
-    pub fn can_manage_storage(&self) -> bool {
+    /// Only offer storage controls for a confirmed app that requested them.
+    pub(super) fn can_manage_storage(&self) -> bool {
         self.status.enabled
             && !self.status.needs_confirmation
             && self
                 .info
                 .as_ref()
-                .is_some_and(|app| app.capabilities.iter().any(|id| id == "storage.app"))
+                .is_some_and(|app| app.capabilities.iter().any(|id| id == APP_STORAGE))
     }
 
-    pub fn review_storage(&self, root: &Path) -> Result<Pending> {
+    /// Capture the selected installation and the proposed permission change.
+    ///
+    /// # Errors
+    /// Rejects stale selections, busy apps and unreadable permission state.
+    pub(super) fn review_storage(&self, root: &Path) -> Result<Pending> {
         let mut core = Core::open_apps(root)?;
         let reviewed = self.selection(&core)?;
         let change = self.storage_access(&mut core, None)?;
@@ -87,13 +95,13 @@ impl Entry {
         ensure!(self.can_manage_storage(), "Storage controls unavailable.");
         let app = core.begin_trusted_app(&self.status.id)?;
         let (owner, _execution) =
-            SourceGeneration::prepare_installed(&app).map_err(anyhow::Error::msg)?;
+            SourceGeneration::prepare_installed(&app).context("Cannot open app permissions.")?;
         let gateway = owner.gateway();
         let state = gateway
             .permissions()
             .list_capabilities()
             .into_iter()
-            .find(|(descriptor, _, _)| descriptor.id == "storage.app")
+            .find(|(descriptor, _, _)| descriptor.id == APP_STORAGE)
             .map(|(_, _, state)| state);
         let change = match state {
             Some(PermissionState::Granted) => Change::BlockStorage,
@@ -107,9 +115,9 @@ impl Entry {
             );
             let generation = owner.subject().generation();
             if change == Change::BlockStorage {
-                gateway.revoke(generation, "storage.app")
+                gateway.revoke(generation, APP_STORAGE)
             } else {
-                gateway.grant(generation, "storage.app", GrantScope::Persistent)
+                gateway.grant(generation, APP_STORAGE, GrantScope::Persistent)
             }
             .map_err(anyhow::Error::msg)?;
         }

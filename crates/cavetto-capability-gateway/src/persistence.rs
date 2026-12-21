@@ -50,7 +50,7 @@ pub(crate) fn kv_app_storage(root: &Path, action: &str, args: &Value) -> Result<
             .truncate(false)
             .open(root.join("kv.lock"))
             .map_err(|e| e.to_string())?;
-        Some(crate::FileLock::acquire(lock)?)
+        Some(crate::FileLock::acquire(lock).map_err(|error| error.to_string())?)
     } else {
         None
     };
