@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+import signed_notes
+
 product = runpy.run_path(str(Path(__file__).with_name("run-web-product.py")))
 
 RECORD = """async () => {
@@ -218,18 +220,14 @@ def main():
     if not __debug__:
         raise RuntimeError("Enable Python assertions")
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("site", "out", "first", "public"):
+    for key in ("site", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--update", type=Path)
     parser.add_argument("--executable", default=shutil.which("chromium"))
     parser.add_argument("--access-only", action="store_true", help="Exercise storage changes after v1 install")
+    signed_notes.arguments(parser)
     args = parser.parse_args()
-    assert sha(args.public) == "f6b4a88a08c94a3efadc4def230dfff80864baa348fd792558ce713a974dd436"
-    assert sha(args.first) == "b59c6d76ddf36c104772b831659e55d64018bb7628b9418a946191a7265d6b79"
-    if not args.access_only:
-        if not args.update:
-            parser.error("--update is required unless --access-only is used")
-        assert sha(args.update) == "547a597525478f886ad543903ee9834918177d7efeea18a9234592edf7b84deb"
+    signed_notes.verified(parser, args, upgrade=not args.access_only)
     args.out.mkdir(parents=True)
     report = dict(errors=[], workers=[], requests=[])
     try:

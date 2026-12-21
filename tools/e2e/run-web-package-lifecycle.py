@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+import signed_notes
+
 product = importlib.import_module("run-web-product")
 NOTE = "Private lifecycle note"
 APP = "org.example.notes"
@@ -255,16 +257,16 @@ def main():
     if not __debug__:
         raise RuntimeError("Enable assertions")
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("site", "first", "public", "out"):
+    for name in ("site", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--backend", choices=["opfs", "idb"], required=True)
     parser.add_argument("--executable", default=shutil.which("chromium"))
+    signed_notes.arguments(parser)
     args = parser.parse_args()
+    signed_notes.verified(parser, args)
     report = dict(backend=args.backend, steps={}, errors=[], workers=[], requests=[],
                   publisher=hashlib.sha256(args.public.read_bytes()).hexdigest(),
                   digest=hashlib.sha256(args.first.read_bytes()).hexdigest())
-    assert report["publisher"] == "f6b4a88a08c94a3efadc4def230dfff80864baa348fd792558ce713a974dd436"
-    assert report["digest"] == "b59c6d76ddf36c104772b831659e55d64018bb7628b9418a946191a7265d6b79"
     args.out.mkdir(parents=True)
     try:
         with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
