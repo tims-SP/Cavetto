@@ -48,8 +48,19 @@ function writeArgs(data,offset,length,position){
   if(typeof offset==='string')offset=undefined;
   const bytes=Buffer.from(data,typeof length==='string'?length:'utf8');checkRange(bytes,0,bytes.length);return {buffer:data,bytes,position:pos(offset)}}
  if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
- const bytes=view(data);offset=offset??0;length=length??bytes.length-offset;checkRange(bytes,offset,length);return {buffer:data,bytes:bytes.subarray(offset,offset+length),position:pos(position)};
+ if(!ArrayBuffer.isView(data))throw fail('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(data));
+ const bytes=view(data);
+ if(offset===undefined||offset===null)offset=0;
+ else if(typeof offset!=='number')throw fail('The "offset" argument must be of type number. Received '+require('./argument-errors.ts').received(offset));
+ else if(!Number.isInteger(offset))throw rangeError('offset','It must be an integer.',offset);
+ else if(offset<0)throw rangeError('offset','It must be >= 0.',offset);
+ if(typeof length!=='number')length=bytes.length-offset;
+ else if(!Number.isInteger(length))throw rangeError('length','It must be an integer.',length);
+ else if(length<0)throw rangeError('length','It must be >= 0.',length);
+ checkRange(bytes,offset,length);
+ return {buffer:data,bytes:bytes.subarray(offset,offset+length),position:pos(position)};
 }
+
 function sync(op,fd,args=[],bytes){return taskSync('fs.fd.'+op,[id(fd),...args],bytes)}
 function call(op,fd,args=[],bytes){return taskAsync('fs.fd.'+op,[id(fd),...args],bytes)}
 function install(fs,promises,Stats,name,decorate,output,gather,abort){
@@ -244,6 +255,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    },
    writeSync(fd,data,offset,length,position){return writeS(fd,writeArgs(data,offset,length,position))},
    write(fd,data,offset,length,position,cb){
+     id(fd);
      if(typeof offset==='function'){cb=offset;offset=undefined}
      else if(typeof length==='function'){cb=length;length=undefined}
      else if(typeof position==='function'){cb=position;position=undefined}
