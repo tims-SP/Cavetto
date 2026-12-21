@@ -39,7 +39,7 @@ function makeIgnore(input: unknown): (name: string) => boolean {
 }
 
 
-type Options = {ignore?:unknown, recursive?: boolean, signal?: AbortSignal, encoding?: string, persistent?: boolean};
+type Options = {ignore?:unknown, recursive?: boolean, signal?: AbortSignal, encoding?: string, persistent?: boolean, throwIfNoEntry?: boolean};
 type Entry = {size: number, mtimeMs: number, ino?: number, mode: number};
 type Snapshot = [string, Entry][];
 type Change = {eventType: "change" | "rename", filename: string | Buffer};
@@ -82,13 +82,39 @@ export class FSWatcher extends EventEmitter {
     if (options.recursive !== undefined && typeof options.recursive !== "boolean") {
       throw Object.assign(new TypeError('The "options.recursive" property must be of type boolean. Received '+received(options.recursive)),{code:"ERR_INVALID_ARG_TYPE"});
     }
+    if (options.recursive && options.throwIfNoEntry !== undefined && typeof options.throwIfNoEntry !== "boolean") {
+      throw Object.assign(new TypeError('The "options.throwIfNoEntry" property must be of type boolean. Received '+received(options.throwIfNoEntry)),{code:"ERR_INVALID_ARG_TYPE"});
+    }
+
     this.#ignore=makeIgnore(options.ignore);
     this.#prefix = resolve("/", path).replace(/\/?$/, "/");
     this.#options = {...options};
     this.#args = [path, !!options.recursive];
     this.#referenced = options.persistent !== false;
     if (listener) this.on("change", listener);
-    this.#previous = new Map(taskSync("fs.watchSnapshot", this.#args) as Snapshot);
+    let snapshot: Snapshot;
+    try {
+      snapshot = taskSync("fs.watchSnapshot", this.#args) as Snapshot;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        if (options.throwIfNoEntry === false) {
+          this.#previous = new Map();
+          this.#closed = !options.recursive;
+          return;
+        }
+        const syscall = options.recursive ? "stat" : "watch";
+        const filename = options.recursive ? resolve(path) : path;
+        throw Object.assign(new Error(`ENOENT: no such file or directory, ${syscall} '${filename}'`), {
+          code: "ENOENT",
+          errno: -2,
+          syscall,
+          path: filename,
+          filename,
+        });
+      }
+      throw error;
+    }
+    this.#previous = new Map(snapshot);
     watchers.add(this.#note);
     if (options.signal?.aborted) { this.close(); return; }
     options.signal?.addEventListener("abort", this.#abort, {once: true});
@@ -158,6 +184,7 @@ export function watch(path: string, options: Options | Listener | string = {}, l
 
 type ChangeOptions = Options & {maxQueue?:number, overflow?:"ignore"|"error"};
 export async function* changes(resolvePath: () => string, options: ChangeOptions = {}) {
+  const path=resolvePath();
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw Object.assign(new TypeError(`The "options" argument must be of type object. Received ${received(options)}`), {
       code: "ERR_INVALID_ARG_TYPE",
@@ -193,15 +220,14 @@ export async function* changes(resolvePath: () => string, options: ChangeOptions
   const {signal,overflow}=options;
   const abortError=()=>Object.assign(new Error("The operation was aborted",{cause:signal?.reason}),{name:"AbortError",code:"ABORT_ERR"});
   if (signal?.aborted) throw abortError();
-  const path=resolvePath();
   const queue: Change[] = [];
   let finished = false;
   let failed: unknown;
   let wake: (() => void) | undefined;
-  const watcher = new FSWatcher(path, options, (eventType, filename) => {
+  const watcher = new FSWatcher(path, {...options,throwIfNoEntry:true}, (eventType, filename) => {
     // User limits may lower the queue bound, never increase the host cap.
     if (queue.length >= limit && overflow !== "error") {
-      process.emitWarning("fs.watch() event queue overflow, dropping events", "Warning");
+      process.emitWarning("fs.watch maxQueue exceeded", "Warning");
       return;
     }
     if (queue.length >= maxPending || queue.length >= limit) {
