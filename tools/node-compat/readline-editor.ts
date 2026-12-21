@@ -42,22 +42,22 @@ export class TerminalEditor {
     if (c && n === "e") { this.#cursor = L; return true; }
     if (c && n === "b") { this.#cursor = this.#step(this.#cursor, -1); return true; }
     if (c && n === "f") { this.#cursor = this.#step(this.#cursor, 1); return true; }
+    if ((c && n === "left") || (m && n === "b")) { this.#cursor = this.#wordBackward(this.#cursor); return true; }
+    if ((c && n === "right") || (m && n === "f")) { this.#cursor = this.#wordForward(this.#cursor); return true; }
     if (c && n === "u") { this.#delete(0, this.#cursor); return true; }
     if (c && n === "k") { this.#delete(this.#cursor, L); return true; }
-    if (c && n === "w") { this.#delete(this.#wordBackward(this.#cursor), this.#cursor); return true; }
+    if ((c && n === "w") || ((c || m) && n === "backspace")) { this.#delete(this.#wordBackward(this.#cursor), this.#cursor); return true; }
+    if ((m && n === "d") || ((c || m) && n === "delete")) { this.#delete(this.#cursor, this.#wordForward(this.#cursor)); return true; }
     if (c && n === "d") {
       if (!L) return false;
       this.#delete(this.#cursor, this.#step(this.#cursor, 1));
       return true;
     }
-    if (m && n === "b") { this.#cursor = this.#wordBackward(this.#cursor); return true; }
-    if (m && n === "f") { this.#cursor = this.#wordForward(this.#cursor); return true; }
-    if (m && n === "d") { this.#delete(this.#cursor, this.#wordForward(this.#cursor)); return true; }
     if (n === "home") { this.#cursor = 0; return true; }
     if (n === "end") { this.#cursor = L; return true; }
     if (n === "left") { this.#cursor = this.#step(this.#cursor, -1); return true; }
     if (n === "right") { this.#cursor = this.#step(this.#cursor, 1); return true; }
-    if (n === "backspace") {
+    if (n === "backspace" || (c && n === "h")) {
       if (this.#cursor > 0) this.#delete(this.#step(this.#cursor, -1), this.#cursor);
       return true;
     }
