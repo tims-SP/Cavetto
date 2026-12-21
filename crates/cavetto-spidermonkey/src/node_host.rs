@@ -70,6 +70,15 @@ pub enum NodeEntry {
         stdout: Arc<std::fs::File>,
         stderr: Arc<std::fs::File>,
     },
+    /// A dedicated application host that may start one of several
+    /// precompiled child applications selected by exact argv. The host
+    /// picks the executable and source for each registered argv; the
+    /// application can only request an exact registered array.
+    #[cfg(target_os = "linux")]
+    Programs {
+        main: String,
+        programs: BTreeMap<Vec<String>, String>,
+    },
 }
 
 pub struct NodeConfig {
@@ -315,6 +324,8 @@ impl NodeHost {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
                 #[cfg(target_os = "linux")]
+                Some(NodeEntry::Programs { main, .. }) => json!([main]),
+                #[cfg(target_os = "linux")]
                 Some(NodeEntry::IsolatedExec { argv, .. } | NodeEntry::ClusterParent { argv, .. } | NodeEntry::ClusterSupervisor { argv, .. }) => json!([argv.first()]),
                 #[cfg(target_os = "linux")]
                 Some(NodeEntry::ClusterChild { argv, .. } | NodeEntry::ClusterPrimary { argv, .. }) => json!(argv),
@@ -371,8 +382,20 @@ impl NodeHost {
             },
             #[cfg(target_os = "linux")]
             "entry_spawn_sync" | "entry_spawn" => {
-                let Some(NodeEntry::Parent { argv, source }) = &self.config.entry else {
-                    return Err("EACCES: application re-entry not granted".into());
+                let (argv, source) = match &self.config.entry {
+                    Some(NodeEntry::Parent { argv, source }) => (argv, source),
+                    Some(NodeEntry::Programs { programs, .. }) => {
+                        let key = a[0].as_array().ok_or("EACCES: application re-entry not granted")?;
+                        let key = key
+                            .iter()
+                            .map(|v| v.as_str().map(str::to_owned))
+                            .collect::<Option<Vec<_>>>()
+                            .ok_or("EACCES: application re-entry not granted")?;
+                        programs
+                            .get_key_value(&key)
+                            .ok_or("EACCES: application re-entry not granted")?
+                    }
+                    _ => return Err("EACCES: application re-entry not granted".into()),
                 };
                 self.io.spawn_entry(&self.config.bootstrap, source, argv, a, op == "entry_spawn_sync")
                     .map_err(|_| "EACCES: cannot start child application")?

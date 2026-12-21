@@ -662,6 +662,7 @@ impl Runtime {
             if !config.commands.is_empty() || matches!(
                 &config.entry,
                 Some(super::node_host::NodeEntry::Parent { .. } | super::node_host::NodeEntry::ClusterParent { .. }
+                    | super::node_host::NodeEntry::Programs { .. }
                     | super::node_host::NodeEntry::ClusterSupervisor { .. }
                     | super::node_host::NodeEntry::ClusterPrimary { .. } | super::node_host::NodeEntry::IsolatedExec { .. })
             ) {

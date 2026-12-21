@@ -271,13 +271,15 @@ impl NodeIo {
             .evaluate(&self.ctx, PROCESS_CAPABILITY, None, None, false)
             .allowed
             || !path.is_absolute()
-            || !path.is_file()
         {
             return Err(denied());
         }
         // Only root-owned installations are eligible. Reject setid
         // programs and directories that can be replaced by ordinary users.
         let path = path.canonicalize()?;
+        if !path.is_file() {
+            return Err(denied());
+        }
         for entry in path.ancestors() {
             let meta = entry.metadata()?;
             if meta.uid() != 0 || meta.mode() & 0o6022 != 0 {

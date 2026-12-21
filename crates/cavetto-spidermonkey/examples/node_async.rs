@@ -79,6 +79,26 @@ fn main() -> Result<std::process::ExitCode, String> {
         Some(NodeEntry::IsolatedSignals)
     } else if env::var("BENCH_CREDENTIALS").as_deref() == Ok("1") {
         Some(NodeEntry::IsolatedCredentials)
+    } else if let Some(path) = env::var_os("BENCH_NODE_PROGRAMS") {
+        let json = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let (main, programs): (String, Vec<(Vec<String>, String)>) =
+            serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        if main.is_empty() || programs.is_empty() {
+            return Err("program main required".into());
+        }
+        let mut entries = BTreeMap::new();
+        for (argv, code) in programs {
+            if argv.is_empty() || argv.iter().any(|a| a.contains('\0')) {
+                return Err("program argv required".into());
+            }
+            if code.is_empty() {
+                return Err("program code required".into());
+            }
+            if entries.insert(argv, code).is_some() {
+                return Err("duplicate program key".into());
+            }
+        }
+        Some(NodeEntry::Programs { main, programs: entries })
     } else if let Ok(json) = env::var("BENCH_NODE_ENTRY_ARGV") {
         let argv = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         if env::var("BENCH_CLUSTER_PRIMARY").as_deref() == Ok("1") {
@@ -190,7 +210,15 @@ fn main() -> Result<std::process::ExitCode, String> {
             app_files: child || env::var("BENCH_APP_FILES").as_deref() == Ok("1"),
             listen: local,
             entry,
-            commands: BTreeMap::new(),
+            // The trusted benchmark operator may supply the same fixed
+            // command table as a native application. Never inherit it.
+            commands: if child {
+                BTreeMap::new()
+            } else if let Ok(table) = env::var("BENCH_FIXED_COMMANDS") {
+                serde_json::from_str(&table).map_err(|e| e.to_string())?
+            } else {
+                BTreeMap::new()
+            },
             dual_stack_loopback: env::var("BENCH_TEST_IPV6").as_deref() == Ok("1")
                 && (local.is_some() || env::var("BENCH_UDP_LOCAL").as_deref() == Ok("1")),
             unix_listen: env::var("BENCH_UNIX_LISTEN").ok(),
