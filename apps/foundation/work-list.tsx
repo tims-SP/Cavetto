@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, searchKey, theme } from "./app.tsx";
 
@@ -11,10 +11,15 @@ interface ListProps<T> {
   keywords?: (item: T) => readonly string[];
   placeholder: string;
   fullTitles?: boolean;
+  viewport?: {
+    restore: () => number;
+    remember: (item: T) => void;
+  } | undefined;
   onPick: (item: T, index: number) => void;
 }
 
 const PAGE_SIZE = 4;
+const ROW_HEIGHT = 54;
 
 export function FilterSummary(props: { id: string; count: number; onClear: () => void }) {
   return (
@@ -52,7 +57,9 @@ export function WorkList<T>(props: ListProps<T>) {
     if (manual && manual.selected === selected()) return Math.min(last(), manual.offset);
     return Math.max(0, Math.floor(matches().indexOf(selected()) / PAGE_SIZE));
   });
-  const rows = createMemo(() => matches().slice(offset() * PAGE_SIZE, (offset() + 1) * PAGE_SIZE));
+  const scrolling = () => !!props.viewport && !query().trim() && last() > 0;
+  const rows = createMemo(() => scrolling() ? matches()
+    : matches().slice(offset() * PAGE_SIZE, (offset() + 1) * PAGE_SIZE));
   function search(value: string) {
     setPage(undefined);
     setQuery(value);
@@ -74,13 +81,8 @@ export function WorkList<T>(props: ListProps<T>) {
     setPage(undefined);
     props.onPick(item, index);
   }
-  return (
-    <column id={props.id + "-list"} minWidth={0} width="full" gap={7}>
-      <Input id={props.id + "-search"} name={props.placeholder} theme={theme().name}
-        placeholder={props.placeholder} value={query()} onInput={search} />
-      <Show when={query()}>
-        <FilterSummary id={props.id} count={matches().length} onClear={() => search("")} />
-      </Show>
+  function Rows() {
+    return (
       <For each={rows()}>
         {(index: number) => (
           <Show when={index === selected()} fallback={
@@ -96,12 +98,83 @@ export function WorkList<T>(props: ListProps<T>) {
           </Show>
         )}
       </For>
-      <Show when={last() > 0}>
+    );
+  }
+  function WindowedRows() {
+    // Only the full, unfiltered list owns an anchor. A reveal targets a row
+    // once on mount, never a saved pixel offset or an article selection.
+    const target = untrack(() => props.viewport?.restore() ?? -1);
+    const [jump, setJump] = createSignal<number | undefined>(
+      target >= 0 ? target : untrack(() => Math.max(0, selected())));
+    // Do not mutate the Scene on each wheel observation. The shell can
+    // then process an entire burst against the same mounted controls.
+    let visible = { start: 0, end: PAGE_SIZE };
+    let measured = false;
+    let previous = untrack(selected);
+    createEffect(selected, index => {
+      if (index !== previous && index >= 0 && (index < visible.start || index >= visible.end)) {
+        setJump(index);
+      }
+      previous = index;
+    });
+    function step(direction: -1 | 1) {
+      const { start, end } = visible;
+      const partial = end - start > PAGE_SIZE;
+      if (direction < 0) {
+        if (start || partial) setJump(Math.max(0, start - PAGE_SIZE));
+      } else if (end < rows().length || partial) {
+        setJump(Math.min(rows().length - 1, end + PAGE_SIZE - 1));
+      }
+    }
+    function observe(event: { value?: { visibleStart: number; visibleEnd: number } }) {
+      if (!event.value || !scrolling()) return;
+      const { visibleStart: start, visibleEnd: end } = event.value;
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)
+        || start < 0 || end <= start || end > props.items.length) return;
+      const pending = jump();
+      if (pending !== undefined && (pending < start || pending >= end)) return;
+      setJump(undefined);
+      visible = { start, end };
+      if (measured) {
+        const item = props.items[end <= PAGE_SIZE ? 0 : end - 1];
+        if (item !== undefined) props.viewport?.remember(item);
+      }
+      measured = true;
+    }
+    return (
+      <>
+        <virtual_list id={props.id + "-viewport"} width="full" height={PAGE_SIZE * ROW_HEIGHT}
+          itemCount={rows().length} itemHeight={ROW_HEIGHT} scrollToIndex={jump()} onRangeChange={observe}>
+          <Rows />
+        </virtual_list>
         <row justify="between" gap={6} align="center" flexWrap={true}>
-          <Action id={props.id + "-earlier"} compact disabled={offset() === 0} onClick={() => turn(-1)}>Earlier</Action>
-          <label fontSize={13} color={theme().muted}>{offset() + 1 + " / " + (last() + 1)}</label>
-          <Action id={props.id + "-later"} compact disabled={offset() >= last()} onClick={() => turn(1)}>Later</Action>
+          <Action id={props.id + "-earlier"} compact onClick={() => step(-1)}>Earlier</Action>
+          <label fontSize={13} color={theme().muted}>{rows().length + " titles"}</label>
+          <Action id={props.id + "-later"} compact onClick={() => step(1)}>Later</Action>
         </row>
+      </>
+    );
+  }
+  return (
+    <column id={props.id + "-list"} minWidth={0} width="full" gap={7}>
+      <Input id={props.id + "-search"} name={props.placeholder} theme={theme().name}
+        placeholder={props.placeholder} value={query()} onInput={search} />
+      <Show when={query()}>
+        <FilterSummary id={props.id} count={matches().length} onClear={() => search("")} />
+      </Show>
+      <Show when={scrolling()} fallback={
+        <>
+          <Rows />
+          <Show when={last() > 0}>
+            <row justify="between" gap={6} align="center" flexWrap={true}>
+              <Action id={props.id + "-earlier"} compact disabled={offset() === 0} onClick={() => turn(-1)}>Earlier</Action>
+              <label fontSize={13} color={theme().muted}>{offset() + 1 + " / " + (last() + 1)}</label>
+              <Action id={props.id + "-later"} compact disabled={offset() >= last()} onClick={() => turn(1)}>Later</Action>
+            </row>
+          </Show>
+        </>
+      }>
+        <WindowedRows />
       </Show>
     </column>
   );

@@ -1,5 +1,6 @@
 """Platform evidence for the installed SpiderMonkey Dev Host on a test simulator."""
 from contextlib import contextmanager
+from contextvars import ContextVar
 import re
 import json
 import shlex
@@ -17,6 +18,30 @@ else:
     from dev_credentials import android_token, control_env, session_token
 
 PACKAGE = "app.cavetto.devhost"
+
+# The CLI owns the layout polling loop between TestDevice.launch and
+# MobileRun.started. Keep the active deadline local to this launch context.
+_android_startup = ContextVar("android_startup", default=None)
+
+
+class _AndroidStartup:
+    def __init__(self, args):
+        self.args = args
+        self.timeout = args.device_ready_timeout
+        self.deadline = time.monotonic() + self.timeout
+        self.observed = False
+
+    def remaining(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("Android startup deadline expired")
+        return left
+
+    def layout(self):
+        # A CLI probe already in flight can return after the polling deadline.
+        self.remaining()
+        self.observed = True
+        self.args.device_ready_timeout = self.timeout
 
 
 def tap_point(bounds, density):
@@ -185,6 +210,9 @@ class MobileRun:
             raise ValueError("Mobile target changed during restart")
         if bounds["width"] <= 0 or bounds["height"] <= 0:
             raise ValueError("Missing mobile Shell layout")
+        startup = _android_startup.get()
+        if self.platform == "android" and startup is not None:
+            startup.layout()
         self.starts.append({"target":target, "shell":bounds, "launch_to_probe_ms":elapsed_ms})
         self.save()
 
@@ -227,6 +255,7 @@ class TestDevice:
     def __init__(self, args):
         self.android = bool(args.android_serial)
         if self.android:
+            self.args = args
             self.tool = ["adb", "-s", args.android_serial]
             self.root = Path("files/cavetto-dev-data-foundation/apps/foundation")
             self.platform = "android"
@@ -234,6 +263,8 @@ class TestDevice:
             self.tool = ["xcrun", "simctl"]
             self.udid = args.ios_udid
             self.fresh_install = args.ios_system
+            self.ios_out = args.out if self.fresh_install else None
+            self.launch_number = 0
             container = self.execute("get_app_container", self.udid, PACKAGE, "data").decode().strip()
             self.root = Path(container, "Documents/cavetto-dev-host-ios-foundation/apps/foundation")
             self.platform = "ios-simulator"
@@ -245,7 +276,8 @@ class TestDevice:
                 subprocess.run([*self.tool, *args], stdout=output, check=True, timeout=180, **options)
                 output.seek(0)
                 return output.read()
-        return subprocess.check_output([*self.tool, *args], timeout=180, **options)
+        options.setdefault("timeout", 180)
+        return subprocess.check_output([*self.tool, *args], **options)
 
     def empty(self):
         if self.android:
@@ -286,14 +318,34 @@ class TestDevice:
     @contextmanager
     def launch(self):
         if self.android:
-            port = self.execute("forward", "tcp:0", "tcp:8787").decode().strip()
+            startup = _AndroidStartup(self.args)
+            port = None
+            attached = False
+            active = _android_startup.set(startup)
             try:
+                port = self.execute("forward", "tcp:0", "tcp:8787",
+                                    timeout=startup.remaining()).decode().strip()
                 self.execute("shell", "am", "start", "-S", "-n", PACKAGE + "/.CavettoDevActivity",
-                             "--es", "framework", "foundation", "--es", "tls", "0")
-                self.token = android_token(self.tool, PACKAGE, "foundation", False)
+                             "--es", "framework", "foundation", "--es", "tls", "0",
+                             timeout=startup.remaining())
+                self.token = android_token(self.tool, PACKAGE, "foundation", False,
+                                           timeout=startup.remaining())
+                # The CLI reads this option immediately after entering launch().
+                # Restore the configured budget before motion checks or a restart.
+                self.args.device_ready_timeout = startup.remaining()
+                attached = True
                 yield "http://127.0.0.1:" + port
+            except (TimeoutError, subprocess.TimeoutExpired) as error:
+                if startup.observed:
+                    raise
+                if not attached:
+                    raise TimeoutError("Android startup timed out before a verified control session attached") from error
+                raise TimeoutError("Android control attached but no first frame layout was confirmed in time") from error
             finally:
-                self.execute("forward", "--remove", "tcp:" + port)
+                _android_startup.reset(active)
+                self.args.device_ready_timeout = startup.timeout
+                if port:
+                    self.execute("forward", "--remove", "tcp:" + port)
         else:
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
@@ -303,13 +355,21 @@ class TestDevice:
                        SIMCTL_CHILD_CAVETTO_LISTEN=listen, SIMCTL_CHILD_CAVETTO_TLS="0",
                        SIMCTL_CHILD_CAVETTO_DEV_RUNTIME_TOKEN=self.token)
             previous = getattr(self, "pid", None)
-            # A newly created --ios-system simulator has no process to terminate.
-            # On restarts and pre-existing simulators insist on a cold launch.
-            flags = [] if self.fresh_install and previous is None else ["--terminate-running-process"]
+            if self.fresh_install:
+                if __package__:
+                    from .ios_simulator import launched
+                else:
+                    from ios_simulator import launched
+                self.launch_number += 1
+                directory = self.ios_out / f"ios-launch-{self.launch_number}"
+                with launched(self.udid, PACKAGE, directory, env, previous=previous) as self.pid:
+                    yield "http://" + listen
+                return
+            flags = ["--terminate-running-process"]
             try:
                 launch = self.execute("launch", *flags, self.udid, PACKAGE, env=env)
             except subprocess.TimeoutExpired:
-                print(f"simctl launch timed out for {PACKAGE} on {self.udid}; capturing diagnostics and retrying once", flush=True)
+                print(f"simctl launch timed out for {PACKAGE} on {self.udid}; retrying once", flush=True)
                 subprocess.run([*self.tool, "terminate", self.udid, PACKAGE], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 subprocess.run([*self.tool, "bootstatus", self.udid, "-b"], check=False, timeout=60)
                 time.sleep(2)

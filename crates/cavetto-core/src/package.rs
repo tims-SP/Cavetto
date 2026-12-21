@@ -1,10 +1,14 @@
 //! Trusted local distribution. An independent host pin covers the complete
 //! package, including publisher, release identity, declarations and payload.
 //! The envelope contains no filesystem paths and extraction executes no code.
-use crate::{exchange::Operation, migration::BusinessFiles, Core, Subject};
+#[cfg(not(target_os = "wasi"))]
+use crate::{migration::BusinessFiles, Core, Subject};
+use crate::exchange::Operation;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+#[cfg(not(target_os = "wasi"))]
 use std::io::Read;
+#[cfg(not(target_os = "wasi"))]
 use std::path::Path;
 
 pub use cavetto_install::Source;
@@ -13,7 +17,21 @@ const MAGIC: &[u8; 8] = b"CAVETTO\x01";
 const HEADER: usize = MAGIC.len() + 4;
 const MAX_MANIFEST: usize = 64 * 1024;
 pub(crate) const MAX_PACKAGE: usize = 32 * 1024 * 1024;
+#[cfg(not(target_os = "wasi"))]
 const MAX_PLAN: usize = 128;
+
+pub(crate) fn validate_app(app: &str) -> Result<(), String> {
+    if app.is_empty()
+        || app.len() > 128
+        || !app.as_bytes()[0].is_ascii_alphanumeric()
+        || !app
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return Err("invalid app id".into());
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,7 +113,7 @@ impl Manifest {
     }
 
     fn validate(&self) -> Result<(), String> {
-        crate::install::validate_app(&self.app)?;
+        validate_app(&self.app)?;
         if self.publisher.trim().is_empty() || self.publisher.len() > 256 || self.version == 0 {
             return Err("invalid package identity".into());
         }
@@ -112,7 +130,7 @@ impl Manifest {
             }
             let mut ids = BTreeSet::new();
             for id in dependency.candidates() {
-                crate::install::validate_app(id)?;
+                validate_app(id)?;
                 if *id == self.app || !ids.insert(id) {
                     return Err("invalid or duplicate dependency provider".into());
                 }
@@ -166,6 +184,7 @@ impl Manifest {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl Core {
     pub fn import_file(&mut self, path: &Path, trusted_sha256: &str) -> Result<Manifest, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;

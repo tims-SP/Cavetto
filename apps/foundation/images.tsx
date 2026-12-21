@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, createSignal, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
+import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
@@ -29,7 +30,72 @@ interface ImageState {
   recentImport?: string;
   selected?: string | null;
   status?: string;
+  cameraAvailable?: boolean;
   receipt?: Record<string, unknown> | null;
+}
+
+function tagError(tag: string, tags: readonly string[]) {
+  if (tags.length >= 16) return "Remove a tag before adding another.";
+  if (!tag) return "";
+  if (tags.includes(tag)) return "This tag is already on the image.";
+  if (/[\p{Cc}\p{Cs}]/u.test(tag)) return "Use text without control characters.";
+  // The standalone VM does not require a global TextEncoder.
+  let bytes = 0;
+  for (const character of tag) {
+    const code = character.codePointAt(0) ?? 0;
+    bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+    if (bytes > 32) return "Use at most 32 UTF-8 bytes.";
+  }
+  return "";
+}
+
+function ImageTags(props: { tags: readonly string[]; toggle: (tag: string) => void }) {
+  const [editing, setEditing] = createSignal(false);
+  const [draft, setDraft] = createSignal("");
+  const tag = () => draft().trim();
+  const error = createMemo(() => tagError(tag(), props.tags));
+  const picked = () => props.tags.includes("picked");
+  function close() {
+    setEditing(false);
+    setDraft("");
+  }
+  function add() {
+    if (!tag() || error()) return;
+    props.toggle(tag());
+    close();
+  }
+  return (
+    <column gap={6} minWidth={0}>
+      <row gap={6} flexWrap={true}>
+        <Action id="image-tag" compact disabled={!picked() && props.tags.length >= 16}
+          onClick={() => props.toggle("picked")}>
+          {picked() ? "Remove picked tag" : "Tag as picked"}
+        </Action>
+        <Show when={!editing()}>
+          <Action id="image-tags" compact onClick={() => setEditing(true)}>Edit tags</Action>
+        </Show>
+      </row>
+      <Show when={editing()}>
+        <Input id="image-tag-input" name="New image tag" theme={theme().name} placeholder="New tag"
+          value={draft()} invalid={!!error()} onInput={value => setDraft(value)} />
+        <Show when={error()}>
+          <label id="image-tag-error" role="status" color={theme().bad} fontSize={13}>{error()}</label>
+        </Show>
+        <row gap={6} flexWrap={true}>
+          <Action id="image-tag-add" compact primary disabled={!tag() || !!error()} onClick={add}>Add tag</Action>
+          <Action id="image-tag-cancel" compact quiet onClick={close}>Cancel</Action>
+        </row>
+        <For each={props.tags}>
+          {(name, index) => (
+            <Action id={"image-tag-remove-" + index()} compact quiet fullWidth
+              onClick={() => props.tags.includes(name) && props.toggle(name)}>
+              {"Remove · " + name}
+            </Action>
+          )}
+        </For>
+      </Show>
+    </column>
+  );
 }
 
 start<ImageState>({ items: [], available: [], selected: null }, (state, request) => {
@@ -81,6 +147,9 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Image library</Heading>
         <row align="center" gap={8} flexWrap={true}>
+          <Show when={state().cameraAvailable}>
+            <Action id="image-camera" compact onClick={() => request("images_capture")}>Take photo</Action>
+          </Show>
           <label id="image-count" color={theme().muted} fontSize={14}>{view() + " · " + images.count()}</label>
           <Show when={view() === "Favorites" || state().items.some(image => matches(image, "Favorites"))}>
             <Action id="image-favorites" compact onClick={() => switchView(view() === "Favorites" ? "Images" : "Favorites")}>
@@ -152,10 +221,13 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <row flexWrap={true} gap={6}>
               <Action id="image-favorite" compact onClick={() => edit("favorite")}>{item()?.favorite ? "Unfavorite" : "Favorite"}</Action>
               <Action id="image-hidden" compact onClick={() => edit("hidden")}>{item()?.hidden ? "Unhide" : "Hide"}</Action>
-              <Action id="image-tag" compact onClick={() => request("images_tag", { id: item()?.id, tag: "picked" })}>
-                {item()?.tags.includes("picked") ? "Remove picked tag" : "Tag as picked"}
-              </Action>
             </row>
+            <Show when={!removal.pending() && item()?.id} keyed>
+              {id => (
+                <ImageTags tags={item()?.tags ?? []}
+                  toggle={tag => item()?.id === id && request("images_tag", { id, tag })} />
+              )}
+            </Show>
             <RemoveItem id="image" removal={removal} label="Remove image"
               warning={"Remove edits and library copy of " + item()?.name + "? The original in Home stays."} />
             <Show when={images.count() > 1}>

@@ -19,6 +19,44 @@ const BOARD: &str = "board.json";
 const BOARD_BYTES: u64 = 512 * 1024;
 const MAX_ENTRIES: usize = 4096;
 
+impl super::Workspace {
+    fn title_path(&self) -> Option<std::path::PathBuf> {
+        let owner = &self.apps.get(&super::READER)?.subject;
+        let dir = self.core.data_dir(owner).ok()?;
+        Some(dir.join(if self.feed.session_only() {
+            "reader-session-titles.json"
+        } else {
+            "reader-titles.json"
+        }))
+    }
+
+    pub(super) fn title_anchor(&self) -> Option<String> {
+        let id = self.feed.pending_title.clone().or_else(|| {
+            let bytes = storage::read_index(&self.title_path()?, PROGRESS_BYTES).ok()??;
+            serde_json::from_slice(&bytes).ok()
+        })?;
+        self.articles.iter().any(|a| a.id == id).then_some(id)
+    }
+
+    // Coalesce visible-range changes in memory. Only checkpoint on orderly
+    // shutdown or reload while the original Reader subject is still live.
+    pub(super) fn save_title_anchor(&self) {
+        let Some(id) = &self.feed.pending_title else {
+            return;
+        };
+        if !self.articles.iter().any(|a| &a.id == id) {
+            return;
+        }
+        let Some(path) = self.title_path() else {
+            return;
+        };
+        if let Ok(bytes) = serde_json::to_vec(id) {
+            let _ = storage::check_index(&path, PROGRESS_BYTES)
+                .and_then(|_| storage::write_private(&path, &bytes));
+        }
+    }
+}
+
 pub(super) fn reader_article(article: &Article) -> Value {
     let chars: Vec<_> = article.body.chars().collect();
     let mut pages: Vec<String> = chars

@@ -39,5 +39,6 @@ public class CavettoDevActivity extends RuneActivity {
             writeConfigFile("tls.txt", intent.getStringExtra("tls"));
         }
         super.onCreate(savedInstanceState);
+        Camera2Session.attach(this);
     }
 }

@@ -172,10 +172,36 @@ impl ReplayTargetSession for InMemoryReplayTarget {
 struct ActiveRecordingBuffer {
     manifest: RecordingManifestRecord,
     pending_entries: Vec<RecordingEntry>,
+    last_scene_revision: Option<u64>,
     next_seq: u64,
     segment_max_entries: usize,
     max_pending_entries: usize,
     partial_reason: Option<String>,
+}
+
+/// A cursor only identifies the last journal step. It makes no claim about GPU presentation.
+#[derive(PartialEq, Eq)]
+pub(crate) struct CaptureCursor {
+    recording_id: String,
+    rec_seq: u64,
+    pub(crate) scene_revision: u64,
+}
+
+const CAPTURE_LINKS: &str = "capture_links_v1";
+const MAX_CAPTURE_LINKS: usize = 128;
+
+impl ActiveRecordingBuffer {
+    fn capture_cursor(&self, session: &str, generation: &str) -> Option<CaptureCursor> {
+        if self.manifest.session_id != session || self.manifest.generation_id != generation {
+            return None;
+        }
+        let scene_revision = self.last_scene_revision?;
+        Some(CaptureCursor {
+            recording_id: self.manifest.recording_id.clone(),
+            rec_seq: self.manifest.last_rec_seq,
+            scene_revision,
+        })
+    }
 }
 
 struct ActiveReplayState {
@@ -264,6 +290,8 @@ impl RecordingReplayEngine {
             json!({})
         };
         if let Some(obj) = full_manifest.as_object_mut() {
+            // Only a successful Host capture may populate these references.
+            obj.insert(CAPTURE_LINKS.into(), json!([]));
             obj.insert("recording_id".into(), json!(rec_id));
             obj.insert("format_version".into(), json!(cavetto_evidence_store::ENVELOPE_VERSION));
             obj.insert("app_id".into(), json!(app_id));
@@ -290,6 +318,7 @@ impl RecordingReplayEngine {
         self.inner.lock().active_recording = Some(ActiveRecordingBuffer {
             manifest: rec.clone(),
             pending_entries: Vec::new(),
+            last_scene_revision: None,
             next_seq: 1,
             segment_max_entries: segment_max_entries.max(4),
             max_pending_entries: 4096,
@@ -309,6 +338,50 @@ impl RecordingReplayEngine {
 
     pub fn is_recording(&self) -> bool {
         self.inner.lock().active_recording.is_some()
+    }
+
+    pub(crate) fn capture_cursor(&self, session: &str, generation: &str) -> Option<CaptureCursor> {
+        self.inner.lock().active_recording.as_ref()?.capture_cursor(session, generation)
+    }
+
+    /// Recheck under the recording lock after readback. Never hold this lock
+    /// while waiting for the Host or writing an artifact.
+    pub(crate) fn link_capture(
+        &self,
+        cursor: CaptureCursor,
+        artifact: &cavetto_evidence_store::ArtifactRecord,
+        source: &str,
+    ) -> Option<Value> {
+        let mut state = self.inner.lock();
+        let buffer = state.active_recording.as_mut()?;
+        let current = buffer.capture_cursor(
+            artifact.session_id.as_deref()?,
+            artifact.generation_id.as_deref()?,
+        )?;
+        let operation = artifact.operation_id.as_deref()?;
+        if current != cursor
+            || operation.is_empty()
+            || operation.len() > 128
+            || !operation.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:@+-".contains(&b))
+        {
+            return None;
+        }
+        let links = buffer.manifest.manifest.get_mut(CAPTURE_LINKS)?.as_array_mut()?;
+        if links.len() >= MAX_CAPTURE_LINKS
+            || links.iter().any(|item| item["operation_id"] == operation)
+        {
+            return None;
+        }
+        let link = json!({
+            "recording_id": cursor.recording_id,
+            "rec_seq": cursor.rec_seq,
+            "scene_revision": cursor.scene_revision,
+            "sha256": artifact.sha256,
+            "operation_id": operation,
+            "capture_source": source,
+        });
+        links.push(link.clone());
+        Some(link)
     }
 
     #[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
@@ -340,6 +413,7 @@ impl RecordingReplayEngine {
             let seq = buf.next_seq;
             buf.next_seq += 1;
             buf.manifest.last_rec_seq = seq;
+            buf.last_scene_revision = expected_scene_rev;
             buf.manifest.entry_count += 1;
             buf.pending_entries.push(RecordingEntry {
                 rec_seq: seq,

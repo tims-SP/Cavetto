@@ -32,6 +32,7 @@ FLOW = (
 LABELS = ("article-title", "article-body", "board-count", "board-title", "picker-title",
           "file-list", "skin-switch", "shell-status")
 FORMAT = "foundation-host-clicks-v1"
+READER = ["article-next", "article-prev"]
 
 
 class ReplayError(ValueError):
@@ -122,11 +123,27 @@ def observe(cli, minimum_revision=0, *, saving=False):
     return foundation.until(settled, 20)
 
 
+def click_script(journal, outcomes, states, *, initial, identity):
+    clicks = inspect_journal(journal, outcomes)
+    require(len(clicks) == len(states), "Missing observed state after click")
+    for step, state in zip(clicks, states):
+        step["after"] = state
+    return {"format": FORMAT, "build": identity, "initial": initial, "steps": clicks}
+
+
+def checkpoint_digest(state):
+    return hashlib.sha256(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def run_session(args, output, identity, expected=None):
+    reader = args.reader_only
+    actions = READER if reader else FLOW
     if expected is not None:
         validate_script(expected, identity)
+        actions = [step["target"] for step in expected["steps"]]
+    if reader:
+        require(actions == READER, "Reader replay requires exactly next and previous")
     output.mkdir(parents=True, exist_ok=True)
-    actions = FLOW if expected is None else [step["target"] for step in expected["steps"]]
     platform = "web" if args.web_bridge else {"darwin": "macos", "win32": "windows"}.get(sys.platform, sys.platform)
 
     def drive(*, host, cli, click, capture, read_file, no_files, storage, snapshots, boots):
@@ -176,30 +193,38 @@ def run_session(args, output, identity, expected=None):
                             and first["article-body"] in actual.decode(), "Export read-back mismatch")
                 if name == "board-remove":
                     require("board-title" not in state, "Reference not removed")
-                if saving or name in ("collect", "save-cancel", "nav-files"):
+                if reader or saving or name in ("collect", "save-cancel", "nav-files"):
                     capture(f"{seq:02}-{name}")
                 outcomes.append(result)
                 states.append(state)
                 frames.append({"committed": result["sceneRevision"], "rendered": rendered,
                                "route": result["route"], "frame": result.get("frameId")})
 
-            require(set(verified) == {"Documents", "Archive"}, "Missing save destination")
-            for saved in verified.values():
-                require(hashlib.sha256(read_file(storage / saved["file"])).hexdigest() == saved["sha256"],
-                        "Saved file not retained")
-            require(verified["Documents"]["sha256"] == verified["Archive"]["sha256"], "Different exports")
+            if reader:
+                require(states[0]["active"] == "reader" and states[0]["article-body"]
+                        and states[0]["article-body"] != first["article-body"], "Reader body did not advance")
+                compare(2, "article-prev", first, states[1])
+                require(no_files(), "Reader navigation wrote a file")
+            else:
+                require(set(verified) == {"Documents", "Archive"}, "Missing save destination")
+                for saved in verified.values():
+                    require(hashlib.sha256(read_file(storage / saved["file"])).hexdigest() == saved["sha256"],
+                            "Saved file not retained")
+                require(verified["Documents"]["sha256"] == verified["Archive"]["sha256"], "Different exports")
             require(cli("record", "stop")["recording"]["recording_id"] == rec_id, "Recording changed")
             journal = cli("record", "inspect", rec_id)
-            clicks = inspect_journal(journal, outcomes)
-            for step, state in zip(clicks, states):
-                step["after"] = state
-            script = {"format": FORMAT, "build": identity, "initial": first, "steps": clicks}
+            script = click_script(journal, outcomes, states, initial=first, identity=identity)
             for name in snapshots:
                 shutil.copyfile(args.out / (name + ".png"), output / (name + ".png"))
-            evidence = {"target": target, "clicks": len(clicks), "frames": frames,
+            evidence = {"target": target, "clicks": len(script["steps"]), "frames": frames,
                         "captures": snapshots, "verified_exports": verified, "physical_present_ms": None,
                         "segments": [{key: segment[key] for key in ("start_seq", "end_seq", "payload_sha256")}
                                      for segment in journal["segments"]]}
+            if reader:
+                evidence["checkpoint_sha256"] = [checkpoint_digest(state) for state in (first, *states)]
+                evidence["session_sha256"] = hashlib.sha256(journal["recording"]["session_id"].encode()).hexdigest()
+                if browser:
+                    evidence["profile_sha256"] = hashlib.sha256(os.fsencode(profile)).hexdigest()
             if boots:
                 evidence.update(browser=args.browser, version=browser.browser.version,
                                 engine=boots[0]["engine"], storage=boots[0]["storage"])
@@ -218,10 +243,22 @@ def run_session(args, output, identity, expected=None):
             options = {}
             if args.browser == "chromium":
                 options.update(executable_path=shutil.which("chromium"))
-            instance = playwright[args.browser].launch(**options)
-            stack.callback(instance.close)
-            browser = instance.new_context(viewport={"width": args.width, "height": args.height})
+            viewport = {"width": args.width, "height": args.height}
+            if reader:
+                # The profile and Host data are separate, newly created directories.
+                # Both are destroyed before a second run can start.
+                profile = root / "profile"
+                profile.mkdir(mode=0o700)
+                root = root / "host"
+                root.mkdir(mode=0o700)
+                browser = playwright[args.browser].launch_persistent_context(profile, viewport=viewport, **options)
+            else:
+                instance = playwright[args.browser].launch(**options)
+                stack.callback(instance.close)
+                browser = instance.new_context(viewport=viewport)
             stack.callback(browser.close)
+            if reader:
+                require(browser.storage_state() == {"cookies": [], "origins": []}, "Nonempty browser profile")
         elif sys.platform.startswith("linux"):
             server = stack.enter_context(foundation.running(
                 ["Xvfb", "-displayfd", "1", "-screen", "0", f"{args.width}x{args.height}x24", "-nolisten", "tcp"],
@@ -238,6 +275,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path("target/reports/foundation-replay"))
     parser.add_argument("--replay", type=Path, help="Replay an existing recording against the identical build")
+    parser.add_argument("--reader-only", action="store_true",
+                        help="verify exactly two Reader clicks and no saved files using a private click script")
     parser.add_argument("--cli", default="target/debug/cavetto-dev")
     parser.add_argument("--host", default="target/debug/cavetto-dev-host")
     parser.add_argument("--web-bridge")
@@ -248,7 +287,7 @@ def main():
     if sys.platform == "win32":
         args.cli = shutil.which(args.cli) or args.cli
         args.host = shutil.which(args.host) or args.host
-    args.out.mkdir(parents=True, exist_ok=True)
+    args.out.mkdir(mode=0o700, parents=True, exist_ok=True)
     for name in ("report.json", "failure.json"):
         (args.out / name).unlink(missing_ok=True)
     try:
@@ -264,15 +303,25 @@ def verify(args):
     if args.replay is None:
         script = run_session(args, output / "record", build_identity(args))
         write_json(path, script)
-    script = json.loads(path.read_text(encoding="utf-8"))
+    require(path.suffix.lower() != ".cavtrace", "Portable traces are view-only. Supply a private click script.")
+    script_bytes = path.read_bytes()
+    script = json.loads(script_bytes)
     replayed = run_session(args, output / "replay", build_identity(args), script)
     # Avoid passing a replay while concurrent builds replace the executable
     # or an artifact between the preflight digest and the final observation.
     validate_script(script, build_identity(args))
     require(replayed == script, "Recorded inputs or outcomes changed")
-    write_json(output / "report.json", {"format": FORMAT, "scope": "host_input", "fresh_vm_replay": False,
-                                      "recording_sha256": digest(path), "clicks_per_run": len(script["steps"]),
-                                      "matched": True})
+    report = {"format": FORMAT, "scope": "host_input", "fresh_vm_replay": False,
+              "recording_sha256": hashlib.sha256(script_bytes).hexdigest(),
+              "clicks_per_run": len(script["steps"]), "matched": True}
+    if args.reader_only:
+        report["flow"] = "reader"
+        if args.replay is None:
+            source, target = [json.loads((output / phase / "run.json").read_bytes()) for phase in ("record", "replay")]
+            require(source["session_sha256"] != target["session_sha256"], "Reader replay reused Host session")
+            if args.web_bridge:
+                require(source["profile_sha256"] != target["profile_sha256"], "Reader replay reused browser profile")
+    write_json(output / "report.json", report)
     print("CAVETTO_HOST_REPLAY_PASS", len(script["steps"]), "clicks")
 
 

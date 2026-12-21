@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { build } from "esbuild";
-import { solidPlugin } from "../app-build.mjs";
+import { buildDefines, solidPlugin } from "../app-build.mjs";
 
 const { outputFiles: [bundle] } = await build({
   stdin: {
@@ -18,7 +18,7 @@ const { outputFiles: [bundle] } = await build({
   },
   bundle: true, write: false, format: "iife", platform: "browser",
   conditions: ["browser", "module"], plugins: [solidPlugin(true)],
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: buildDefines(true),
 });
 const script = new vm.Script(bundle.text);
 

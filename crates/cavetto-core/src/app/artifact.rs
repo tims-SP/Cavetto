@@ -77,10 +77,12 @@ pub fn validate_declarations(name: &str, capabilities: &[String]) -> Result<()> 
     {
         return Err(AppError::Invalid("invalid application name"));
     }
-    if capabilities.len() > 2
+    if capabilities.len() > 4
         || capabilities.iter().enumerate().any(|(index, capability)| {
-            !matches!(capability.as_str(), "storage.app" | "file.picker")
-                || capabilities[..index].contains(capability)
+            !matches!(
+                capability.as_str(),
+                "storage.app" | "file.picker" | "notifications" | "clipboard"
+            ) || capabilities[..index].contains(capability)
         })
     {
         return Err(AppError::Invalid("unsupported or duplicate app capability"));
@@ -184,6 +186,7 @@ impl Sidecar {
     }
 }
 
+#[cfg(any(test, not(target_os = "wasi")))]
 pub(super) fn encode(sidecar: &[u8], source: &[u8], publisher: &str) -> Result<Vec<u8>> {
     let metadata = Sidecar::parse(sidecar, source, "release")?;
     let mut payload = Vec::with_capacity(HEADER.len() + 4 + sidecar.len() + source.len());
@@ -199,6 +202,7 @@ pub(super) fn encode(sidecar: &[u8], source: &[u8], publisher: &str) -> Result<V
 
 pub(super) struct Verified<'a> {
     pub info: AppInfo,
+    #[cfg(not(target_os = "wasi"))]
     pub manifest: Manifest,
     pub source: &'a str,
     pub source_digest: String,
@@ -244,9 +248,89 @@ pub(super) fn parse<'a>(bytes: &'a [u8], public_key: &[u8]) -> Result<Verified<'
             capabilities: metadata.capabilities,
             digest: sha256(bytes),
         },
+        #[cfg(not(target_os = "wasi"))]
         manifest,
         source: str::from_utf8(source)?,
         source_digest: metadata.artifact_digest,
         code_revision: metadata.code_revision,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{verify, verify_entry};
+    use cavetto_install::SigningKey;
+    use ring::{rand::SystemRandom, signature::Ed25519KeyPair};
+    use serde_json::json;
+
+    // Exercise the same in-memory release path on native and WASI without
+    // opening a directory or running any of the supplied program.
+    #[test]
+    fn signed_review_requires_an_independent_pin_and_safe_declarations() {
+        let key = || {
+            let doc = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+            SigningKey::from_pkcs8(doc.as_ref()).unwrap()
+        };
+        let signer = key();
+        let pin = signer.public_key();
+        let publisher = sha256(pin);
+        let source = b"throw Error('review must not run this');";
+        let digest = sha256(source);
+        let metadata = json!({
+            "artifact_id":"org.example.book","name":"Book","version":2,
+            "capabilities":["file.picker","notifications"],"artifact_digest":digest,
+            "code_revision":format!("rev-{}", &digest[..12]),
+            "framework":"solid","build_profile":"release","artifact_format":"source_js",
+            "sourcemap_file":null,"sourcemap_digest":null,
+            "modules":[{"module_id":"src/book.ts","digest":digest,
+                "hmr_accepted":false,"state_policy":"preserve"}]
+        });
+        let envelope = encode(&serde_json::to_vec(&metadata).unwrap(), source, &publisher).unwrap();
+        let sign = |mut bytes: Vec<u8>| {
+            bytes.extend_from_slice(&signer.sign(&bytes));
+            bytes
+        };
+        let signed = sign(envelope.clone());
+        let info = verify(&signed, pin).unwrap();
+        assert_eq!(info.id, "org.example.book");
+        assert_eq!(info.version, 2);
+        assert_eq!(info.capabilities, ["file.picker", "notifications"]);
+        assert_eq!(info.publisher, publisher);
+        assert_eq!(info.digest, sha256(&signed));
+        let entry = verify_entry(&signed, pin, &info.digest).unwrap();
+        assert_eq!(entry.info, info);
+        assert_eq!(entry.entry, "app.js");
+        assert_eq!(entry.source.as_bytes(), source);
+        assert_eq!(entry.source_digest, digest);
+        assert_eq!(entry.code_revision, format!("rev-{}", &digest[..12]));
+        assert!(verify_entry(&signed, pin, &digest).is_err());
+        assert!(verify_entry(&signed, key().public_key(), &info.digest).is_err());
+        let mut tampered = signed.clone();
+        tampered[envelope.len() - 1] ^= 1;
+        assert!(verify_entry(&tampered, pin, &sha256(&tampered)).is_err());
+        assert!(verify(&signed, key().public_key()).is_err());
+        assert!(verify(&signed, &pin[..31]).is_err());
+        assert!(verify(&signed[..signed.len() - 1], pin).is_err());
+        assert!(verify(&vec![0; MAX_PACKAGE_BYTES + 1], pin).is_err());
+
+        // Re-sign unsafe but well-formed inputs so signature checks alone
+        // cannot make these rejection tests pass.
+        for (old, new) in [
+            ("src/book.ts", "../xbook.ts"),
+            ("src/book.ts", r"src\\ook.ts"),
+            ("file.picker", "file.secret"),
+            ("org.example.book", "org.example/bad!"),
+        ] {
+            assert_eq!(old.len(), new.len());
+            let mut changed = envelope.clone();
+            let mut replacements = 0;
+            while let Some(at) = changed.windows(old.len()).position(|v| v == old.as_bytes()) {
+                changed[at..at + old.len()].copy_from_slice(new.as_bytes());
+                replacements += 1;
+            }
+            assert!(replacements > 0);
+            assert!(verify(&sign(changed), pin).is_err());
+        }
+    }
 }

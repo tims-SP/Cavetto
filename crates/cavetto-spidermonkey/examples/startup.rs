@@ -11,9 +11,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         time::{Duration, Instant},
     };
 
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct Limits {
+        turn_ms: u64,
+        gc_heap_bytes: u32,
+    }
+
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let [root, path] = &args[..] else {
-        return Err("usage: startup <benchmark-data-directory> <trusted-local-bundle.js>".into());
+    let (root, path, limits) = match &args[..] {
+        [root, path] => (root, path, None),
+        [root, path, flag, json] if flag == "--app-limits" => {
+            let limits: Limits = serde_json::from_str(json.to_str().ok_or("expected UTF-8 JSON")?)?;
+            (root, path, Some(limits))
+        }
+        _ => return Err("usage: startup <data-dir> <trusted-bundle.js> [--app-limits '{\"turn_ms\":500,\"gc_heap_bytes\":33554432}']".into()),
     };
     let mut sidecar = path.clone();
     sidecar.push(".manifest.json");
@@ -25,6 +37,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let init = Instant::now();
     let mut runtime = Runtime::new(PathBuf::from(root), Duration::from_secs(3))?;
     let init_us = init.elapsed().as_micros();
+    // Only the host command line supplies policy. Never read it from the bundle.
+    if let Some(policy) = &limits {
+        runtime.set_app_turn_budget(&bundle, Duration::from_millis(policy.turn_ms))?;
+        runtime.set_app_gc_heap_bytes(&bundle, policy.gc_heap_bytes)?;
+    }
     let activation = Instant::now();
     let app = runtime.activate(bundle, &[]);
     let activate_us = activation.elapsed().as_micros();
@@ -34,19 +51,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|&id| runtime.scene(id).ok())
         .map(|scene| scene.revision());
-    println!(
-        "{}",
-        json!({
-            "bytes": bytes,
-            "scene": revision,
-            "bundle_us": bundle_us,
-            "init_us": init_us,
-            "activate_us": activate_us,
-            "elapsed_us": elapsed_us,
-            "stats": runtime.stencil_cache_stats(),
-            "ok": app.is_ok(),
-        })
-    );
+    let mut report = json!({
+        "bytes": bytes,
+        "scene": revision,
+        "bundle_us": bundle_us,
+        "init_us": init_us,
+        "activate_us": activate_us,
+        "elapsed_us": elapsed_us,
+        "stats": runtime.stencil_cache_stats(),
+        "ok": app.is_ok(),
+    });
+    if let Some(policy) = limits {
+        report["configured_app_limits"] = json!(policy);
+        if let Ok(target) = &app {
+            let owner = runtime.subject(*target)?;
+            report["owner"] = json!({
+                "app": owner.app(),
+                "installation": owner.installation(),
+                "generation": owner.generation(),
+                "effective_turn_ms": runtime.app_turn_budget(*target)?.as_millis(),
+            });
+        }
+    }
+    println!("{report}");
     runtime.close(app?)?;
     Ok(())
 }

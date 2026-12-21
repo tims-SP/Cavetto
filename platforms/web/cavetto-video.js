@@ -9,7 +9,7 @@ export const VIDEO_EXTENSIONS = ["mp4", "webm", "mkv"];
 const formats = {mp4:"video/mp4", webm:"video/webm", mkv:"video/x-matroska"};
 const seconds = value => Number.isFinite(value) && value >= 0 && value <= 86400;
 const invalidCaption = "Choose UTF-8 SRT or WebVTT subtitles up to 512 KiB with timed text.";
-const unsupported = "UNSUPPORTED_CAPABILITY · Video playback is unavailable in Web Preview";
+const unsupported = "UNSUPPORTED_CAPABILITY · Video playback is unavailable in this browser";
 const failed = "Cannot play this video. Check the file and decoder support.";
 const US = 1000000;
 
@@ -228,10 +228,11 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
         publish(s, s.phase === "playing" ? "Playing" : "Paused", seeking || performance.now() - s.saved >= 5000);
       },
       paused(pts) {
-        if (session !== s || !s.confirmed) return;
+        if (session !== s || !s.confirmed || s.seeking) return;
         clearTimeout(s.timer);
         s.phase = "paused";
         s.position = seconds(pts / US) ? pts / US : s.position;
+        displayCaption(s, Math.round(s.position * US));
         publish(s, "Paused", true);
       },
       failed(message) { if (session === s) stop(message); },
@@ -239,6 +240,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     };
   }
   async function resume(s) {
+    s.confirmed = false;
     s.phase = "opening";
     timeout(s, 45000, "Video took too long to open.");
     publish(s, "Opening video…");
@@ -263,7 +265,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
   function start(item, offset, subtitles, gesture) {
     if (!supported()) throw Error(unsupported);
     if (!gesture?.() || document.hidden) throw Error("Select Play directly in this browser tab to allow playback.");
-    if (session && session.id === item.id && session.phase === "paused") {
+    if (session && session.id === item.id && session.phase === "paused" && !session.seeking) {
       void resume(session);
       return;
     }
@@ -290,7 +292,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     void resume(s);
   }
 
-  const background = () => stop("Playback stopped when the preview was hidden.");
+  const background = () => stop("Playback stopped when the page was hidden.");
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) background();
   }, {signal:lifetime.signal});
@@ -303,6 +305,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     get pending() { return Boolean(pending); },
     get state() {
       return {playing:session?.phase === "playing", pausing:session?.phase === "pausing",
+        seeking:Boolean(session?.seeking),
         opening:session?.phase === "opening", audio_missing:Boolean(session?.decoder.audioMissing)};
     },
     start, stop, place,
@@ -310,6 +313,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
       if (!supported()) throw Error(unsupported);
       const s = session;
       if (s?.phase !== "playing") throw Error("No video is playing.");
+      if (s.seeking) throw Error("Wait for the seek to finish.");
       s.phase = "pausing";
       timeout(s, 10000, "The decoder did not pause playback.");
       publish(s, "Pausing…");
@@ -318,7 +322,9 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     seek(seconds) {
       const s = session;
       if (!s) return false;
-      if (!s.confirmed || !["playing", "paused"].includes(s.phase)) throw Error("Wait for playback.");
+      // The decoder may expose the requested clock before it has a picture.
+      // Keep transport commands serialized until sink.frame accepts this seek.
+      if (s.seeking || !s.confirmed || !["playing", "paused"].includes(s.phase)) throw Error("Wait for playback.");
       s.seeking = true;
       timeout(s, 10000, "Could not seek to the requested position.");
       s.decoder.seek(seconds);

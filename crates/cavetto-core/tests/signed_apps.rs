@@ -649,6 +649,125 @@ fn signed_authority_corruption_keeps_denial() {
 }
 
 #[test]
+fn signed_drafts_follow_the_provider_when_surface_slots_swap() {
+    use cavetto_core::presentation::{MountId, Presentation, Skin};
+    use cavetto_scene_mutation::Scene;
+
+    fn editor() -> Scene {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["event", 2, "click", true, {"listenerId":"save","generation":1}]),
+            ])
+            .unwrap();
+        scene
+    }
+
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let open = || Core::open_apps(root.path()).unwrap();
+    {
+        let mut core = open();
+        for id in [ID, OTHER] {
+            core.import_app(&p.package(id, 1), &p.public).unwrap();
+        }
+        let notes = core.begin_app(ID, &p.public).unwrap();
+        core.confirm_app(&notes).unwrap();
+        let mail = core.begin_app(OTHER, &p.public).unwrap();
+        core.confirm_app(&mail).unwrap();
+        let (_notes_owner, notes_api) = endpoint(&notes);
+        let (_mail_owner, mail_api) = endpoint(&mail);
+
+        let chrome = tempdir().unwrap();
+        let (shell, _) =
+            SourceGeneration::prepare("shell", "test", 1, None, chrome.path().join("data"), &[])
+                .unwrap();
+        let host = core.presentation();
+        host.switch_skin(shell.subject(), Skin::columns(), |_| Ok(()))
+            .unwrap();
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "row", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "column", ""]),
+                json!(["attr", 3, "id", "left"]),
+                json!(["insert", 2, 3, null]),
+                json!(["create", 4, "element", "column", ""]),
+                json!(["attr", 4, "id", "right"]),
+                json!(["insert", 2, 4, null]),
+            ])
+            .unwrap();
+        let home = host.mount_home(shell.subject(), scene).unwrap();
+        let a = host.mount(notes_api.subject(), editor(), true).unwrap();
+        let b = host.mount(mail_api.subject(), editor(), true).unwrap();
+        let left = (1u64 << 32) | 2;
+        let right = (2u64 << 32) | 2;
+
+        // Resolve the input before choosing an endpoint. Both editors use node 2.
+        let draft = |host: &Presentation,
+                     slots: &[(&str, MountId, u16)],
+                     target: u64,
+                     input: &Scene,
+                     current: &Scene,
+                     value: Option<&str>| {
+            assert!(input.node(target).is_some());
+            let (subject, mount, local) = host.route_slot(
+                home,
+                slots,
+                target,
+                input.revision(),
+                current.revision(),
+                "click",
+            )?;
+            assert_eq!(local, 2);
+            let api = if mount == a {
+                &notes_api
+            } else {
+                assert_eq!(mount, b);
+                &mail_api
+            };
+            assert_eq!(subject, api.subject());
+            match value {
+                Some(v) => api.invoke("storage.app", "set", &json!({"key":"draft","value":v})),
+                None => api.invoke("storage.app", "get", &json!({"key":"draft"})),
+            }
+        };
+        let slots = [("left", a, 1), ("right", b, 2)];
+        let first = host.compose_active(home, &slots, 10).unwrap();
+        draft(host, &slots, left, &first, &first, Some("A")).unwrap();
+        draft(host, &slots, right, &first, &first, Some("B")).unwrap();
+
+        // Both target numbers still exist, but the same slot now holds the other app.
+        let swapped = [("left", b, 1), ("right", a, 2)];
+        let next = host.compose_active(home, &swapped, 11).unwrap();
+        for (target, expected) in [(left, "B"), (right, "A")] {
+            assert_eq!(
+                draft(host, &swapped, target, &first, &next, Some("late")),
+                Err("stale composed scene revision".into())
+            );
+            let read = draft(host, &swapped, target, &next, &next, None).unwrap();
+            assert_eq!(read["value"], expected);
+        }
+    }
+
+    let mut core = open();
+    for (id, expected) in [(ID, "A"), (OTHER, "B")] {
+        let app = core.begin_app(id, &p.public).unwrap();
+        core.confirm_app(&app).unwrap();
+        let (_owner, api) = endpoint(&app);
+        let read = api
+            .invoke("storage.app", "get", &json!({"key":"draft"}))
+            .unwrap();
+        assert_eq!(read["value"], expected, "{id}");
+    }
+}
+
+#[test]
 fn signed_storage_denial_survives_restart_until_restored() {
     let p = Publisher::new();
     let root = tempdir().unwrap();
@@ -878,6 +997,10 @@ fn debug_and_release_build_checks_bind_source_identity_and_explicit_permissions(
     assert!(app::inspect_build(&debug.to_string(), "changed", "debug").is_err());
     for permissions in [
         vec!["file.picker"],
+        vec!["clipboard"],
+        vec!["clipboard", "notifications", "file.picker", "storage.app"],
+        vec!["notifications"],
+        vec!["notifications", "file.picker", "storage.app"],
         vec!["file.picker", "storage.app"],
         vec!["storage.app", "file.picker"],
     ] {
@@ -893,6 +1016,8 @@ fn debug_and_release_build_checks_bind_source_identity_and_explicit_permissions(
         }
     }
     for permissions in [
+        vec!["clipboard", "clipboard"],
+        vec!["notifications", "notifications"],
         vec!["file.picker", "file.picker"],
         vec!["file.picker", "storage.app", "file.picker"],
         vec!["file.read"],
@@ -1302,4 +1427,196 @@ fn installation_names_allow_rtl_and_joined_emoji_without_direction_overrides_or_
         let name = format!("Notes{}publisher", char::from_u32(code).unwrap());
         assert!(inspect(&name).is_err(), "U+{code:X}");
     }
+}
+
+#[test]
+fn host_access_review_rechecks_installation_decision_and_idle_state() {
+    use app::AccessChange::{Block, Restore};
+    use cavetto_capability_gateway::PermissionState::{Denied, Granted};
+
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let open = || Core::open_apps(root.path()).unwrap();
+    let package = p.package(ID, 1);
+    let cap = "storage.app";
+    let mut core = open();
+    core.import_app(&package, &p.public).unwrap();
+    assert!(core.review_app_access(ID, cap).is_err());
+    assert!(core.install_status(ID).unwrap().unwrap().needs_confirmation);
+    {
+        let app = core.begin_trusted_app(ID).unwrap();
+        core.confirm_app(&app).unwrap();
+        let (_owner, api) = endpoint(&app);
+        api.invoke(cap, "set", &json!({"key":"draft","value":"resume"}))
+            .unwrap();
+    }
+    assert!(core.review_app_access(ID, "file.picker").is_err());
+    assert!(core.review_app_access(ID, "os.health").is_err());
+    let canceled = core.review_app_access(ID, cap).unwrap();
+    assert_eq!(canceled.state(), Granted);
+    assert_eq!(canceled.change(), Some(Block));
+    drop(canceled);
+
+    let busy = core.review_app_access(ID, cap).unwrap();
+    let app = core.begin_trusted_app(ID).unwrap();
+    assert!(core.apply_app_access(busy, Block).is_err());
+    drop(app);
+    let changed = core.review_app_access(ID, cap).unwrap();
+    let duplicate = core.review_app_access(ID, cap).unwrap();
+    assert!(core.apply_app_access(duplicate, Restore).is_err());
+    drop(core);
+
+    let denied = open().apply_app_access(changed, Block).unwrap();
+    assert_eq!(denied.state(), Denied);
+    assert_eq!(denied.change(), Some(Restore));
+    {
+        let app = open().begin_trusted_app(ID).unwrap();
+        let (_owner, api) = endpoint(&app);
+        assert!(api.invoke(cap, "get", &json!({"key":"draft"})).is_err());
+        assert!(api
+            .invoke(cap, "set", &json!({"key":"draft","value":"new"}))
+            .is_err());
+    }
+    let stale = open().review_app_access(ID, cap).unwrap();
+    let restored = open().apply_app_access(denied, Restore).unwrap();
+    assert!(open().apply_app_access(stale, Restore).is_err());
+    assert_eq!(restored.state(), Granted);
+    {
+        let app = open().begin_trusted_app(ID).unwrap();
+        let (_owner, api) = endpoint(&app);
+        assert_eq!(
+            api.invoke(cap, "get", &json!({"key":"draft"})).unwrap()["value"],
+            "resume"
+        );
+    }
+
+    let mut core = open();
+    core.uninstall_tiered(ID, UninstallLevel::RetainAppData)
+        .unwrap();
+    core.import_app(&package, &p.public).unwrap();
+    let app = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&app).unwrap();
+    drop(app);
+    assert_eq!(core.app_access_history(ID, cap).unwrap(), json!([]));
+    let fresh = core.review_app_access(ID, cap).unwrap();
+    assert_ne!(fresh.review_id(), restored.review_id());
+    assert!(core.apply_app_access(restored, Block).is_err());
+    assert_eq!(core.review_app_access(ID, cap).unwrap().state(), Granted);
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+#[test]
+fn restored_feed_selection_requires_new_consent_and_preserves_storage_block() {
+    use app::AccessChange::{Block, Restore};
+    use cavetto_capability_gateway::PermissionState::{Denied, NotRequested};
+    use cavetto_core::file_import::{feed_limit, LibraryError, LibraryRequest};
+
+    let p = Publisher::new();
+    let mut sidecar = p.sidecar(ID, 1);
+    sidecar["capabilities"] = json!(["storage.app", "file.picker"]);
+    p.build(sidecar);
+    let file = p.dir.path().join("reader.cavetto");
+    app::pack(p.dir.path(), &p.secret, &file).unwrap();
+    let root = tempdir().unwrap();
+    let open = || Core::open_apps(root.path()).unwrap();
+    let picker = "file.picker";
+    let storage = "storage.app";
+    {
+        let mut core = open();
+        core.import_app(&app::read_package(&file).unwrap(), &p.public)
+            .unwrap();
+        let app = core.begin_trusted_app(ID).unwrap();
+        core.confirm_app(&app).unwrap();
+    }
+
+    let files = open().review_app_access(ID, picker).unwrap();
+    assert_eq!(files.state(), NotRequested);
+    let denied = open().apply_app_access(files, Block).unwrap();
+    assert_eq!(denied.state(), Denied);
+    {
+        let app = open().begin_trusted_app(ID).unwrap();
+        let (owner, api) = endpoint(&app);
+        assert!(matches!(
+            LibraryRequest::begin_read_only(&owner, app.protected_profile().unwrap(), feed_limit),
+            Err(LibraryError::Denied)
+        ));
+        api.invoke(storage, "set", &json!({"key":"feed","value":"local"}))
+            .unwrap();
+    }
+    let storage_review = open().review_app_access(ID, storage).unwrap();
+    open().apply_app_access(storage_review, Block).unwrap();
+    let reset = open().apply_app_access(denied, Restore).unwrap();
+    assert_eq!(reset.state(), NotRequested);
+    let history = open().app_access_history(ID, picker).unwrap();
+    let events = history.as_array().unwrap();
+    assert_eq!(events.len(), 4);
+    for event in events {
+        let payload = &event["envelope"]["payload"];
+        assert_eq!(payload["scope_summary"], "user_file_selection_requests");
+        assert_ne!(payload["decision"], "allow");
+    }
+    assert_eq!(events[1]["envelope"]["payload"]["permission_state"], "denied");
+    let restored = &events[3]["envelope"]["payload"];
+    assert_eq!(restored["permission_state"], "not_requested");
+    assert_eq!(restored["decision"], "prompt");
+    assert_eq!(restored["reason"], "ask_each_time");
+    assert_eq!(
+        open().review_app_access(ID, picker).unwrap().state(),
+        NotRequested
+    );
+    assert_eq!(
+        open().review_app_access(ID, storage).unwrap().state(),
+        Denied
+    );
+    let app = open().begin_trusted_app(ID).unwrap();
+    let (owner, api) = endpoint(&app);
+    // Noninteractive admission cannot open a chooser or confer a path.
+    let gateway = owner.gateway();
+    gateway
+        .file_dialog_support(owner.subject().generation())
+        .unwrap();
+    assert!(
+        !gateway
+            .permissions()
+            .evaluate(gateway.execution_context(), picker, None, None, false)
+            .allowed
+    );
+    assert!(api.invoke(storage, "get", &json!({"key":"feed"})).is_err());
+}
+
+
+#[test]
+fn unavailable_evidence_never_prevents_blocking_or_silently_restores_access() {
+    use app::AccessChange::{Block, Restore};
+    use cavetto_capability_gateway::PermissionState::{Denied, Granted};
+
+    let p = Publisher::new();
+    let root = tempdir().unwrap();
+    let open = || Core::open_apps(root.path()).unwrap();
+    let cap = "storage.app";
+    let mut core = open();
+    core.import_app(&p.package(ID, 1), &p.public).unwrap();
+    let app = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&app).unwrap();
+    drop(app);
+    let evidence = core.spaces().system_root.join("evidence-v2");
+    // A non-directory makes even privileged test runners observe the same I/O failure.
+    fs::write(&evidence, b"unavailable").unwrap();
+    let block = core.review_app_access(ID, cap).unwrap();
+    assert!(core.apply_app_access(block, Block).is_err());
+    assert!(core.app_access_history(ID, cap).is_err());
+    drop(core);
+
+    let restore = open().review_app_access(ID, cap).unwrap();
+    assert_eq!(restore.state(), Denied);
+    assert!(open().apply_app_access(restore, Restore).is_err());
+    let retry = open().review_app_access(ID, cap).unwrap();
+    assert_eq!(retry.state(), Denied);
+    assert_eq!(fs::read(&evidence).unwrap(), b"unavailable");
+    fs::remove_file(evidence).unwrap();
+    assert_eq!(open().apply_app_access(retry, Restore).unwrap().state(), Granted);
+    let events = open().app_access_history(ID, cap).unwrap();
+    assert_eq!(events.as_array().unwrap().len(), 2);
+    assert_eq!(events[1]["envelope"]["origin"], json!({"actor":"user","channel":"host_ui"}));
+    assert_eq!(events[1]["envelope"]["payload"]["reason"], "restored");
 }

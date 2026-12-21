@@ -1,10 +1,13 @@
 //! Spec: docs/specs/rune-backend.md. Only host-defined controls enter
 //! this Scene. Package-supplied values are text, never actions or styles.
 use super::{
-    model::{Change, Draft, Entry, Review, APP_STORAGE},
+    model::{Change, Draft, Entry, Permission, Review},
     registry, Action, FileDialog, InstallationFile, Manager, Page, RuneUiBackend,
 };
-use cavetto_core::{app::AppInfo, storage::UninstallLevel};
+use cavetto_core::{
+    app::{AccessChange, AppInfo},
+    storage::UninstallLevel,
+};
 use cavetto_scene_mutation::Scene;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -149,7 +152,7 @@ impl Tree {
             )
         };
         self.text(parent, &requested, 14, DIM);
-        if info.capabilities.iter().any(|cap| cap == APP_STORAGE) {
+        if Permission::Storage.declared(info) {
             self.text(
                 parent,
                 "Unless denied, this app can read and write its private storage on launch, including any retained data. This does not include Home files.",
@@ -157,10 +160,26 @@ impl Tree {
                 MUTED,
             );
         }
-        if info.capabilities.iter().any(|cap| cap == "file.picker") {
+        if cfg!(target_os = "linux") && Permission::Clipboard.declared(info) {
             self.text(
                 parent,
-                "This app can read the contents of an RSS or Atom feed you select in the system dialog (up to 2 MiB). You choose each time. It does not receive a path.",
+                "This app requests access to read and replace system clipboard text. After its first launch, close the app and choose Manage to review access.",
+                13,
+                MUTED,
+            );
+        }
+        if cfg!(target_os = "linux") && Permission::Notifications.declared(info) {
+            self.text(
+                parent,
+                "This app requests desktop notifications. After its first launch, close the app and choose Manage to review access.",
+                13,
+                MUTED,
+            );
+        }
+        if Permission::Feed.declared(info) {
+            self.text(
+                parent,
+                "Unless blocked, this app can read the contents of an RSS or Atom feed you select in the system dialog (up to 2 MiB). You choose each time. It does not receive a path.",
                 13,
                 MUTED,
             );
@@ -551,10 +570,16 @@ impl Tree {
         if let Some(change) = pending {
             self.text(parent, change.label(status), 18, INK);
             let message = match change {
-                Change::BlockStorage => "Storage is allowed. Block this app from reading or \
+                Change::Access(Permission::Storage, AccessChange::Block) => "Storage is allowed. Block this app from reading or \
                     writing its private data? Existing data will be kept.".into(),
-                Change::AllowStorage => "Storage is blocked. Allow this app to read and write \
+                Change::Access(Permission::Storage, AccessChange::Restore) => "Storage is blocked. Allow this app to read and write \
                     its private data again?".into(),
+                Change::Access(Permission::Clipboard, AccessChange::Restore) => "Allow this app to read and replace system clipboard text while running, including text copied from other apps? It can do this without asking again until you block access.".into(),
+                Change::Access(Permission::Clipboard, AccessChange::Block) => "Block this app from reading and replacing clipboard text? This keeps the current clipboard contents.".into(),
+                Change::Access(Permission::Notifications, AccessChange::Restore) => "Allow this app to send desktop notifications through Cavetto until you block them? Their text may appear on the lock screen.".into(),
+                Change::Access(Permission::Notifications, AccessChange::Block) => "Block future notifications from this app? Delivered notifications stay on your desktop. You can block access even when the service is unavailable.".into(),
+                Change::Access(Permission::Feed, AccessChange::Block) => "This app can ask you to choose a feed. Block future requests to open a feed file?".into(),
+                Change::Access(Permission::Feed, AccessChange::Restore) => "Feed requests are blocked. Allow this app to ask again? You still choose a file each time.".into(),
                 Change::Availability if status.enabled => "The app will be unavailable until re-enabled. No files will be deleted.".into(),
                 Change::Availability => "The app can be opened again. No permissions will be granted.".into(),
                 Change::Rollback => format!("Restore version {} and keep the app’s private data. The current release will no longer be selected.", status.previous.unwrap_or_default()),
@@ -600,8 +625,15 @@ impl Tree {
                     Tone::Normal,
                 );
             }
-            if entry.can_manage_storage() {
-                self.button(row, "Storage access", Action::Storage, Tone::Normal);
+            for (permission, label) in [
+                (Permission::Storage, "Storage access"),
+                (Permission::Feed, "Feed requests"),
+                (Permission::Notifications, "Notifications"),
+                (Permission::Clipboard, "Clipboard"),
+            ] {
+                if entry.can_manage(permission) {
+                    self.button(row, label, Action::Access(permission), Tone::Normal);
+                }
             }
             let row = self.row(parent);
             for level in [UninstallLevel::RetainAppData, UninstallLevel::DeleteAppData] {

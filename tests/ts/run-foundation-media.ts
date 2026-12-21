@@ -70,6 +70,10 @@ function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board
       const parent = (child: unknown) => inserted.find(op => op[2] === child)?.[1];
       const row = id("video-transport");
       const details = id("video-details");
+      // The default desktop has room below the picture for three lines
+      // of captions only when the clock can share their row.
+      assert.ok(ops.some(op => op[0] === "create" && op[1] === details && op[3] === "row"));
+      assert.ok(ops.some(op => op[0] === "attr" && op[1] === details && op[2] === "flexWrap" && op[3] === true));
       const owner = parent(row);
       assert.equal(typeof owner, "number");
       const children = inserted.filter(op => op[1] === owner).map(op => op[2]);
@@ -220,6 +224,12 @@ async function verifyImages() {
     hidden: false, favorite: false, tags: [], labels: "",
   };
   const b = { ...a, id: "b", name: "b.png" };
+  // The native host still owns consent, camera access and the destination.
+  await images.load({ items: [], available: [], cameraAvailable: true });
+  images.rendered("Take photo");
+  await images.click("image-camera", { action: "images_capture" });
+  await images.load({ items: [], available: [], status: "Photo saved in Pictures" });
+  images.rendered("Photo saved in Pictures");
   await images.click("image-import");
   await images.load({ items: [], available });
   await images.click("image-file-next");
@@ -268,12 +278,29 @@ async function verifyBooks() {
   const books = open("books");
   const available = ["a.txt", "b.txt", "c.txt"];
   const a = { id: "a", name: "a.txt", title: "Book A" };
-  const b = { id: "b", name: "b.txt", title: "Book B" };
-  const c = { id: "c", name: "c.txt", title: "Book C" };
-  const current = { ...b, position: 0, passages: 2, chapter: "Start", text: "Chapter one" };
+  const b = { id: "b".repeat(16), name: "b.txt", title: "Book B", passages: 10 };
+  const c = { id: "c".repeat(16), name: "c.txt", title: "Book C", passages: 2 };
+  const current = { ...b, revision: "b".repeat(64), position: 0, passages: 2, chapter: "Start", text: "Chapter one" };
   await books.click("book-select");
   await books.load({ shelf: [a], available });
   await books.click("book-import", { action: "books_import", path: b.name });
+  // Switching an import candidate must retire the previous confirmation,
+  // including after returning to the same path. The open book stays put.
+  await books.load({ shelf: [a], available, recentImport: "b.txt" });
+  await books.click("book-remove");
+  await books.click("book-file-next");
+  await books.click("book-file-prev");
+  await books.click("book-remove-confirm");
+  await books.click("book-file-next");
+  await books.click("book-remove");
+  await books.click("book-latest");
+  await books.click("book-remove-confirm");
+  await books.click("book-remove");
+  await books.load({ shelf: [a], available: ["c.txt"] });
+  await books.click("book-remove-confirm");
+  await books.click("book-remove");
+  await books.load({ shelf: [a], available: ["c.txt"], status: "Ready" });
+  await books.click("book-remove-confirm", { action: "books_remove", id: a.id });
   await books.load({ shelf: [a, b, c], current, available });
   books.rendered("On shelf · b.txt");
   await books.click("book-import");
@@ -292,8 +319,8 @@ async function verifyBooks() {
   await books.click("book-remove");
   await books.click("book-remove-confirm", { action: "books_remove", id: a.id });
   const excerpts = [
-    { index: 0, title: "Book B", text: "First note", passage: 1, chapter: "Start", revision: "b01" },
-    { index: 1, title: "Book C", text: "Second note", passage: 1, chapter: "Start", revision: "c02" },
+    { index: 0, title: "Book B", text: "First note", passage: 1, chapter: "Start", revision: "b".repeat(64) },
+    { index: 1, title: "Book C", text: "Second note", passage: 1, chapter: "Start", revision: "c".repeat(64) },
   ];
   await books.load({ shelf: [c, b], current: { ...current, ...c }, available, excerpts });
   books.rendered("On shelf · c.txt");
@@ -304,12 +331,20 @@ async function verifyBooks() {
   await books.click("book-export", { action: "books_export", index: 0 });
   await books.click("book-excerpt-next");
   await books.load({ shelf: [c, b], current, available, excerpts });
-  await books.click("book-excerpt", { action: "books_excerpt" });
+  await books.click("book-excerpt");
   books.rendered("First note");
   await books.click("book-export", { action: "books_export", index: 0 });
   const marked = { ...current, author: "宋人", position: 3, passages: 10, bookmarks: [0, 1, 6, 8] };
   await books.load({ shelf: [c, b], current: marked, available, excerpts });
   books.rendered("宋人");
+  const add = { action: "books_bookmark", id: b.id, position: 3, bookmarks: [0, 1, 3, 6, 8] };
+  await books.click("book-bookmark", add);
+  await books.load({ shelf: [c, b], current: marked, available, excerpts, status: "Cannot update this book." });
+  await books.click("book-bookmark", add);
+  await books.load({ shelf: [c, b], current: { ...marked, bookmarks: add.bookmarks }, available, excerpts });
+  books.rendered("Remove bookmark");
+  await books.click("book-bookmark", { ...add, bookmarks: marked.bookmarks });
+  await books.load({ shelf: [c, b], current: marked, available, excerpts });
   await books.click("book-bookmark-prev", { action: "books_page", delta: -2 });
   await books.click("book-bookmark-next", { action: "books_page", delta: 3 });
   await books.click("book-excerpt-return", { action: "books_page", delta: -3 });
@@ -325,6 +360,39 @@ async function verifyBooks() {
   await books.click("book-select", { action: "books_select", id: c.id });
   await books.click("book-smaller");
   books.rendered("16 px");
+
+  // Saving a new passage must not redirect the next export if the write fails.
+  const retry = open("books");
+  const pending = { shelf: [b, c], current: marked, excerpts };
+  const append = { action: "books_excerpt", revision: current.revision, position: 3, index: 2 };
+  await retry.load(pending);
+  await retry.click("book-excerpt-prev");
+  await retry.click("book-excerpt", append);
+  await retry.load({ ...pending, status: "Cannot update this book." });
+  await retry.click("book-export", { action: "books_export", index: 0 });
+  await retry.click("book-excerpt", append);
+  await retry.load({ ...pending, excerpts: [...excerpts,
+    { index: 7, title: b.title, text: "Third note", passage: 4, chapter: "Start", revision: "b".repeat(64) },
+  ] });
+  retry.rendered("Third note");
+  await retry.click("book-export", { action: "books_export", index: 7 });
+  // Full libraries still let readers select a prior excerpt. A different
+  // revision with the same short identifier must not match.
+  const library = { shelf: [{ ...b, passages: 500 }], current: { ...marked, passages: 500 } };
+  const full = Array.from({ length: 500 }, (_, index) => ({
+    ...excerpts[0], index, passage: index + 1, text: "Excerpt " + index,
+  }));
+  const otherRevision = current.revision.slice(0, 16) + "d".repeat(48);
+  await retry.load({ ...library, excerpts: full, current: { ...library.current, revision: otherRevision } });
+  retry.rendered("Excerpt limit reached");
+  await retry.click("book-excerpt");
+  await retry.load({ ...library, excerpts: full });
+  await retry.click("book-excerpt");
+  retry.rendered("Excerpt 3");
+  await retry.click("book-export", { action: "books_export", index: 3 });
+  await retry.load({ ...library, excerpts: full.slice(0, 499), current: { ...library.current, revision: otherRevision } });
+  await retry.click("book-excerpt", { ...append, revision: otherRevision, index: 499 });
+  retry.clean();
   books.clean();
 }
 
@@ -337,6 +405,12 @@ async function verifyVideo() {
   const active = open("video");
   await active.load({ ...state, playlist: [a], current: a.id, surface: true, caption: "字幕", playing: true });
   active.checkTransportLayout();
+  const paused = { ...state, playlist: [a], current: a.id, surface: true, caption: "One\nTwo\nThree" };
+  await active.load({ ...paused, position: 6.15 });
+  active.rendered("6.2s · Paused");
+  await active.click("video-forward", { action: "video_seek", position: 16.15 });
+  await active.load({ ...paused, position: 16.15 });
+  active.rendered("16.2s · Paused");
   active.clean();
   await video.click("video-play");
   await video.load({ ...state, playlist: [b], current: b.id, opening: true });
@@ -345,6 +419,14 @@ async function verifyVideo() {
   video.rendered("Load a subtitle file for the current video.");
   await video.click("video-play");
   await video.click("video-forward");
+  for (const playing of [true, false]) {
+    await video.load({ ...state, playlist: [b], current: b.id, playback: "browser", surface: true,
+      playing, seeking: true, position: playing ? 2 : 3 });
+    video.rendered((playing ? "2.0" : "3.0") + "s · Seeking…");
+    for (const control of ["video-play", "video-pause", "video-forward", "video-back"]) {
+      await video.click(control);
+    }
+  }
   await video.load({ ...state, playlist: [b], current: b.id, playing: true, pausing: true });
   video.rendered("Pausing…");
   await video.click("video-pause");
@@ -440,6 +522,42 @@ async function verifyHomeSearch() {
   }
 }
 
+async function verifyExportRetrieval() {
+  for (const [name, prefix, collection, first, second, other] of [
+    ["books", "book", "shelf", "Documents/article-0123456789abcdef.txt",
+      "Archive/article-0123456789abcdef.txt", "Documents/books/excerpt-0123456789ab.md"],
+    ["images", "image", "items", "Documents/images/image-0123456789abcdef.png",
+      "Documents/images/image-0000000000000000.png", "Documents/images/image-1111111111111111.png"],
+  ] as const) {
+    const app = open(name);
+    const load = (available: string[]) => app.load({ [collection]: [], available });
+    const picked = (path: string) => ({ action: name + "_import", path });
+    const imported = "Imports/" + first.split("/").at(-1);
+    await load([imported, first + ".backup", first, second, other]);
+    await app.click(prefix + "-exports");
+    app.rendered("Choose a saved copy to import.");
+    await app.click(prefix + "-browse");
+    await app.click(prefix + "-import", picked(imported));
+    await app.click(prefix + "-exports");
+    await app.click(prefix + "-source-pick-1");
+    await app.click(prefix + "-import", picked(second));
+    await app.click(prefix + "-exports");
+    await app.click(prefix + "-source-pick-2");
+    await app.click(prefix + "-import", picked(other));
+    await load([first]);
+    await app.click(prefix + "-exports");
+    await app.click(prefix + "-source-pick-0");
+    await app.click(prefix + "-import", picked(first));
+    await app.click(prefix + "-exports");
+    await load([]);
+    app.rendered("No more saved copies to import.");
+    await app.click(prefix + "-source-pick-0");
+    await app.click(prefix + "-browse");
+    await app.click(prefix + "-import");
+    app.clean();
+  }
+}
+
 async function verifyShelfLookup() {
   const books = open("books");
   const available = ["a.txt", "b.txt"];
@@ -453,7 +571,6 @@ async function verifyShelfLookup() {
     position: 0,
     passages: book.passages,
     text: "Chapter one",
-    bookmarked: false,
   });
 
   // Both books share a title, so only the secondary fields can narrow the shelf.
@@ -490,6 +607,85 @@ async function verifyNotesLookup() {
   await books.click("excerpt-pick-0");
   await books.click("book-export", { action: "books_export", index: 3 });
   books.clean();
+}
+
+async function verifyExcerptSource() {
+  const books = open("books");
+  const original = { id: "a".repeat(16), title: "Journeys", name: "first.txt", passages: 8 };
+  const other = { ...original, id: "b".repeat(16), name: "second.txt" };
+  const note = { index: 0, title: original.title, passage: 2, text: "North", revision: "a".repeat(64) };
+  const current = { ...other, position: 1, text: "South" };
+  await books.load({ shelf: [original, other], current, excerpts: [note] });
+  books.rendered("Open source book");
+  await books.click("book-remove");
+  await books.click("book-excerpt-open", { action: "books_select", id: original.id });
+  await books.click("book-remove-confirm");
+  await books.click("book-excerpt-return");
+  await books.load({ shelf: [other, original], current: { ...original, position: 6 }, excerpts: [note] });
+  await books.click("book-excerpt-open");
+  await books.click("book-excerpt-return", { action: "books_page", delta: -5 });
+  await books.load({ shelf: [other], current, excerpts: [note] });
+  books.rendered("Source unavailable. You can still export this excerpt.");
+  await books.click("book-excerpt-open");
+  await books.click("book-excerpt-return");
+  await books.click("book-export", { action: "books_export", index: 0 });
+  await books.load({ shelf: [original, original, other], current, excerpts: [note] });
+  await books.click("book-excerpt-open");
+  await books.load({ shelf: [original, other], current, excerpts: [{ ...note, passage: 9 }] });
+  await books.click("book-excerpt-open");
+  await books.load({ shelf: [other, original], current, excerpts: [note] });
+  await books.click("book-excerpt-open", { action: "books_select", id: original.id });
+  books.clean();
+}
+
+async function verifyTagEditing() {
+  const images = open("images");
+  const other = { id: "b", name: "b.png", edits: {}, tags: [] };
+  const load = (tags: string[], selected = "a") =>
+    images.load({ items: [{ id: "a", name: "a.jpg", edits: {}, tags }, other], selected });
+  const toggle = (tag: string) => ({ action: "images_tag", id: "a", tag });
+  await load([]);
+  await images.click("image-tags");
+  await images.click("image-tag-add");
+  await images.search("image-tag-input", "bad\u0000value", 1);
+  images.rendered("Use text without control characters.");
+  await images.click("image-tag-add");
+  const exact = "🌱".repeat(8);
+  await images.search("image-tag-input", exact + "a", 2);
+  images.rendered("Use at most 32 UTF-8 bytes.");
+  await images.click("image-tag-add");
+  await images.search("image-tag-input", " " + exact + " ", 3);
+  await images.appearance("light");
+  await images.click("image-tag-add", toggle(exact));
+  await load([exact]);
+  await images.click("image-tags");
+  images.rendered("Remove · " + exact);
+  await images.search("image-tag-input", exact, 4);
+  images.rendered("This tag is already on the image.");
+  await images.click("image-tag-add");
+  await images.click("image-tag-remove-0", toggle(exact));
+  await load([]);
+  await images.click("image-tag-cancel");
+  await images.click("image-tags");
+  await images.click("image-tag-add");
+  await images.search("image-tag-input", "discard on selection", 5);
+  await images.click("image-next", { action: "images_select", id: "b" });
+  await load([], "b");
+  await images.click("image-tag-add");
+  await images.click("image-tags");
+  await images.click("image-tag-add");
+  await images.click("image-prev", { action: "images_select", id: "a" });
+  const full = Array.from({ length: 16 }, (_, index) => "tag " + index);
+  await load(full);
+  await images.click("image-tag");
+  await images.click("image-tags");
+  images.rendered("Remove a tag before adding another.");
+  await images.click("image-tag-remove-15", toggle("tag 15"));
+  await load(full.slice(0, 15));
+  await images.click("image-tag", toggle("picked"));
+  await load([...full.slice(0, 15), "picked"]);
+  await images.click("image-tag", toggle("picked"));
+  images.clean();
 }
 
 async function verifyTagsLookup() {
@@ -583,8 +779,11 @@ async function verifyCollectedReading() {
 }
 
 await verifyCollectedReading();
+await verifyExportRetrieval();
 await verifyShelfLookup();
 await verifyNotesLookup();
+await verifyExcerptSource();
+await verifyTagEditing();
 await verifyTagsLookup();
 await verifyCaptionsLookup();
 await verifyHomeSearch();

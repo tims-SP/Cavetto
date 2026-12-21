@@ -1,6 +1,7 @@
 import hashlib
 import io
 import os
+import shutil
 import tarfile
 import tempfile
 import unittest
@@ -236,6 +237,23 @@ class TestBuildMediaFetch(unittest.TestCase):
 class TestMediaTargets(unittest.TestCase):
     """These check the build recipe only. Target binaries need separate runs."""
 
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("make", "sh", "awk")), "needs make, sh and awk")
+    def test_msvc_dependency_filter_preserves_separators(self):
+        with tempfile.TemporaryDirectory(prefix="media deps ") as directory:
+            build = Path(directory)
+            (build / "includes").write_bytes(
+                b"Note: including file:   .\\libavutil\\version.h\r\n"
+                b"Note: including file: C:\\Program Files\\SDK\\shared.h\r\n"
+                b"unrelated compiler message\r\n")
+            (build / "scan").write_bytes(b'test "$1" = "-showIncludes" && cat "$2" >&2\n')
+            (build / "Makefile").write_bytes(
+                b"SHELL = sh\nDEPCC = sh scan\nCCDEP_FLAGS = -showIncludes\nCCDEP = false\n"
+                b"ASDEP_FLAGS = -MD\nASDEP = unchanged\n"
+                b"av1.o allformats.o: includes\n\t$(call CCDEP,CC)\n\ttest $(ASDEP) = unchanged\n")
+            m.run(["make", *m.msvc_makefiles(build), "-j2", "av1.o", "allformats.o"], cwd=build)
+            for obj in ("av1", "allformats"):
+                self.assertEqual((build / f"{obj}.d").read_text(), f"{obj}.o: ./libavutil/version.h\n")
+
     def test_desktop_toolchains_do_not_mix_archives_or_thread_apis(self):
         linux = "x86_64-unknown-linux-gnu"
         native = m.select_target(linux, linux)
@@ -244,7 +262,10 @@ class TestMediaTargets(unittest.TestCase):
         self.assertEqual(native.archive("avcodec"), "libavcodec.a")
         for abi, compiler, archive in (("msvc", "cl", "avcodec.lib"), ("gnu", "gcc", "libavcodec.a")):
             win = m.select_target(f"x86_64-pc-windows-{abi}", linux)
-            self.assertNotIn("source_path", win.key())
+            if abi == "msvc":
+                self.assertEqual(win.key()["source_path"], ".")
+            else:
+                self.assertNotIn("source_path", win.key())
             self.assertEqual(win.compiler, compiler)
             self.assertEqual(win.archive("avcodec"), archive)
             self.assertIn("--enable-w32threads", win.flags)
@@ -288,10 +309,30 @@ class TestMediaTargets(unittest.TestCase):
                                      ("x86_64-apple-ios", "iphonesimulator", "x86_64-apple-ios13.0-simulator"),
                                      ("aarch64-apple-darwin", "macosx", "arm64-apple-macos11.0")):
                 target = m.select_target(triple)
+                self.assertEqual(target.in_tree, sdk == "macosx")
                 self.assertEqual(target.compiler, f"/{sdk}/clang")
                 self.assertIn("--sysroot=/" + sdk + "/sdk", target.flags)
                 for kind in ("cflags", "ldflags"):
                     self.assertIn(f"--extra-{kind}=-target {abi}", target.flags)
+
+    def test_msvc_configure_in_a_cache_with_spaces_uses_relative_paths(self):
+        class Configured(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory(prefix="Cavetto 本机 ") as directory:
+            cache = Path(directory).resolve()
+            archive = cache / "source.tar.xz"
+            with tarfile.open(archive, "w:xz") as tar:
+                entry = tarfile.TarInfo(f"{m.FFMPEG}/configure")
+                tar.addfile(entry, io.BytesIO())
+            target = m.select_target("x86_64-pc-windows-msvc")
+            with mock.patch.object(m, "run", side_effect=Configured) as run:
+                with self.assertRaises(Configured):
+                    m.library(cache, target, archive, 2)
+            self.assertEqual(run.call_args.kwargs["cwd"].name, m.FFMPEG)
+            command = run.call_args.args[0]
+            self.assertEqual(command[:3], ["sh", "./configure", "--prefix=install"])
+            self.assertIn("--toolchain=msvc", command)
 
     def test_validate_features_reads_actual_generated_headers(self):
         linux = "x86_64-unknown-linux-gnu"

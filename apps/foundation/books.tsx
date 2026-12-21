@@ -5,6 +5,8 @@ import { ReadingSize, WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
 
+const MAX_EXCERPTS = 500;
+
 interface BookSummary {
   id: string;
   name: string;
@@ -15,13 +17,13 @@ interface BookSummary {
 
 interface BookCurrent {
   id: string;
+  revision: string;
   title: string;
   author: string;
   chapter: string;
   position: number;
   passages: number;
   text: string;
-  bookmarked: boolean;
   bookmarks?: number[];
 }
 
@@ -40,60 +42,111 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   const files = createImportCursor(() => state().available, () => state().shelf, () => state().recentImport);
   const shelf = createCursor(() => state().shelf, book => book.id, () => state().current?.id);
   const book = shelf.item;
-  const removal = createRemoval(book, id => request("books_remove", { id }));
+  // A change of import candidate ends the current shelf confirmation. Keep
+  // the prompt on an ordinary host refresh that still selects the same path.
+  const candidate = createMemo(files.item);
+  const removal = createMemo(() => {
+    const path = candidate();
+    return createRemoval(() => candidate() === path ? book() : undefined,
+      id => request("books_remove", { id }));
+  });
   const excerpts = () => state().excerpts ?? [];
-  const notes = createCursor(excerpts, note => String(note.index),
-    () => String(excerpts().at(-1)?.index));
+  // Both hosts append new excerpts. Follow the newest only after the host
+  // confirms the addition, preserving the export selection on a failed write.
+  const excerptCount = createMemo(() => excerpts().length);
+  const notes = createMemo(() => {
+    const last = excerptCount() - 1;
+    return createCursor(excerpts, note => String(note.index), () => String(excerpts()[last]?.index));
+  });
   const bookmarks = createMemo(() => {
     const current = state().current;
     const marks = current?.bookmarks ?? [];
     const here = current?.position ?? 0;
     return {
+      marked: marks.includes(here),
       previous: marks.findLast(mark => mark < here),
       next: marks.find(mark => mark > here),
     };
   });
+  function toggleBookmark() {
+    const current = state().current;
+    if (!current) return;
+    const { id, position, bookmarks: marks = [] } = current;
+    // Send the desired state. A retry before acknowledgement must not invert it.
+    const next = bookmarks().marked
+      ? marks.filter(mark => mark !== position)
+      : [...marks, position].sort((a, b) => a - b);
+    request("books_bookmark", { id, position, bookmarks: next });
+  }
+  // Both providers identify shelf entries by the first 16 hex digits of the source revision.
+  const excerptSource = createMemo(() => {
+    const note = notes().item();
+    if (!note?.revision || !/^[0-9a-f]{64}$/.test(note.revision) || !Number.isSafeInteger(note.passage)) return;
+    const id = note.revision.slice(0, 16);
+    const matches = state().shelf.filter(entry => entry.id === id);
+    const source = matches[0];
+    if (matches.length !== 1 || !source || !Number.isSafeInteger(source.passages)
+      || note.passage < 1 || note.passage > source.passages) return;
+    return source;
+  });
+  function openSource() {
+    const source = excerptSource();
+    if (!source || source.id === state().current?.id) return;
+    removal().cancel();
+    shelf.pin(source);
+    // Open the saved checkpoint first. Only the returned Host state can
+    // tell us the correct delta for a subsequent Go to passage action.
+    request("books_select", { id: source.id });
+  }
   function excerptPosition() {
     const current = state().current;
-    const note = notes.item();
-    if (!current || !note?.revision?.startsWith(current.id)) return;
+    const note = notes().item();
+    if (!current || !note || excerptSource()?.id !== current.id) return;
     const position = note.passage - 1;
     if (position >= 0 && position < current.passages && position !== current.position) return position;
   }
   function jump(position: number | undefined) {
     const current = state().current;
     if (!current || position === undefined || position < 0 || position >= current.passages) return;
-    removal.cancel();
+    removal().cancel();
     request("books_page", { delta: position - current.position });
   }
   function importBook() {
     const path = files.item();
     if (!path) return;
-    removal.cancel();
+    removal().cancel();
     shelf.follow();
     request("books_import", { path });
   }
   function move(step: -1 | 1) {
-    removal.cancel();
+    removal().cancel();
     shelf.move(step);
   }
+  const savedExcerpt = createMemo(() => {
+    const current = state().current;
+    if (!current?.revision) return;
+    return excerpts().find(note =>
+      note.revision === current.revision && note.passage === current.position + 1);
+  });
+  const excerptFull = () => excerptCount() >= MAX_EXCERPTS && !savedExcerpt();
   function saveExcerpt() {
     const current = state().current;
-    if (!current) return;
-    // The host deduplicates a quotation by source revision and passage.
-    // Saving one again selects its existing entry, even after newer notes.
-    const existing = excerpts().find(note =>
-      note.revision?.startsWith(current.id) && note.passage === current.position + 1);
-    if (existing) notes.pin(existing);
-    else notes.follow();
-    request("books_excerpt");
+    if (!current?.revision || excerptFull()) return;
+    const existing = savedExcerpt();
+    if (existing) {
+      notes().pin(existing);
+      return;
+    }
+    // Append only against the confirmed library snapshot. A replay with
+    // the same index cannot create another copy.
+    request("books_excerpt", { revision: current.revision, position: current.position, index: excerptCount() });
   }
   function exportExcerpt() {
-    const note = notes.item();
+    const note = notes().item();
     if (note) request("books_export", { index: note.index });
   }
   function choose(entry: BookSummary) {
-    removal.cancel();
+    removal().cancel();
     shelf.pin(entry);
   }
   return (
@@ -127,7 +180,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               </Show>
               <Action id="book-select" primary onClick={() => request("books_select", { id: book()?.id })}>Open book</Action>
             </Show>
-            <RemoveItem id="book" removal={removal} label="Remove from shelf"
+            <RemoveItem id="book" removal={removal()} label="Remove from shelf"
               warning={"Remove " + book()?.name + " and its bookmarks? Saved excerpts and the original in Home stay."} />
           </column>
         </Show>
@@ -137,8 +190,8 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           }>
             <row align="center" justify="between" gap={8} flexWrap={true}>
               <ReadingSize id="book" size={size()} onChange={setSize} />
-              <Action id="book-bookmark" onClick={() => request("books_bookmark")}>
-                {state().current?.bookmarked ? "Remove bookmark" : "Bookmark"}
+              <Action id="book-bookmark" onClick={toggleBookmark}>
+                {bookmarks().marked ? "Remove bookmark" : "Bookmark"}
               </Action>
             </row>
             <column gap={6} minWidth={0}>
@@ -159,7 +212,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
                 <Action id="book-page-next" onClick={() => request("books_page", { delta: 1 })}>Next page</Action>
               </Show>
-              <Action id="book-excerpt" primary onClick={saveExcerpt}>Save excerpt</Action>
+              <Action id="book-excerpt" primary disabled={excerptFull()} onClick={saveExcerpt}>
+                {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
+              </Action>
             </row>
             <Show when={bookmarks().previous !== undefined || bookmarks().next !== undefined}>
               <row flexWrap={true} gap={8}>
@@ -174,24 +229,32 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           </Show>
           <panel height={1} width="full" background={theme().line} />
           <label id="book-excerpts" fontSize={16} fontWeight="semibold" color={theme().ink}>
-            {"Excerpts · " + notes.count()}
+            {"Excerpts · " + excerptCount()}
           </label>
-          <Show when={notes.count() > 1}>
-            <WorkList id="excerpt" items={excerpts()} selected={notes.item()}
+          <Show when={excerptCount() > 1}>
+            <WorkList id="excerpt" items={excerpts()} selected={notes().item()}
               title={(note) => note.title + " · " + note.passage}
               keywords={(note) => [note.chapter, note.text]}
-              placeholder="Search excerpts" onPick={note => notes.pin(note)} />
+              placeholder="Search excerpts" onPick={note => notes().pin(note)} />
           </Show>
-          <Show when={notes.item()}>
+          <Show when={notes().item()}>
             <column minWidth={0} padding={14} gap={9} radius={10} background={theme().group}>
               <label id="book-excerpt-location" color={theme().muted} fontSize={13}>
-                {notes.item()?.title + " · " + notes.item()?.chapter + " · " + notes.item()?.passage}
+                {notes().item()?.title + " · " + notes().item()?.chapter + " · " + notes().item()?.passage}
               </label>
-              <label id="book-excerpt-text" width="full" color={theme().ink}>{notes.item()?.text}</label>
+              <Show when={notes().item()?.revision && !excerptSource()}>
+                <label id="book-excerpt-missing" fontSize={13} color={theme().muted}>
+                  Source unavailable. You can still export this excerpt.
+                </label>
+              </Show>
+              <label id="book-excerpt-text" width="full" color={theme().ink}>{notes().item()?.text}</label>
               <row flexWrap={true} gap={6}>
-                <Show when={notes.count() > 1}>
-                  <Action id="book-excerpt-prev" compact onClick={() => notes.move(-1)}>Previous excerpt</Action>
-                  <Action id="book-excerpt-next" compact onClick={() => notes.move(1)}>Next excerpt</Action>
+                <Show when={excerptCount() > 1}>
+                  <Action id="book-excerpt-prev" compact onClick={() => notes().move(-1)}>Previous excerpt</Action>
+                  <Action id="book-excerpt-next" compact onClick={() => notes().move(1)}>Next excerpt</Action>
+                </Show>
+                <Show when={excerptSource() && excerptSource()?.id !== state().current?.id}>
+                  <Action id="book-excerpt-open" compact onClick={openSource}>Open source book</Action>
                 </Show>
                 <Show when={excerptPosition() !== undefined}>
                   <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>

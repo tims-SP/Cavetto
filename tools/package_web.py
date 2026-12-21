@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Build the local-only Cavetto static Web distribution on a dedicated origin.
+
+Spec: docs/specs/runtime-and-core.md, docs/specs/rune-backend.md
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+if __package__:
+    from .rune_web_assets import HOST, copy_rune_assets, verify_binding, video_assets
+else:
+    from rune_web_assets import HOST, copy_rune_assets, verify_binding, video_assets
+
+ROOT = Path(__file__).resolve().parents[1]
+APPS = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
+        "home", "images", "books", "video")
+WEB = ROOT / "platforms/web"
+SITE = ("index.html", "site.css", "start.js", "application.js", "package-review.js", "verify-app.js", "trial-view.js", "app-storage.js", "reader.js", "_headers", "app.webmanifest")
+MODULES = ("foundation", "local-file", "spidermonkey", "spidermonkey-worker", "wasi",
+           "video", "video-static", "video-worker")
+
+
+def read_asset(path: Path) -> bytes:
+    """Reject links and special files before copying an allowlisted asset."""
+    if (path.is_symlink() or any(parent.is_symlink() for parent in path.parents)
+            or not path.is_file() or not path.stat().st_size):
+        raise ValueError(f"Missing or invalid Web resource: {path.name}")
+    return path.read_bytes()
+
+
+def unique_fields(fields: list[tuple[str, object]]) -> dict:
+    result = dict(fields)
+    if len(result) != len(fields):
+        raise ValueError("Duplicate release field")
+    return result
+
+
+def integrity(data: bytes) -> str:
+    return "sha256-" + base64.b64encode(hashlib.sha256(data).digest()).decode()
+
+
+def stage_application(dist: Path, apps: Path, name: str) -> str:
+    """Expose only the two fields consumed by the production WASI Worker."""
+    if name not in APPS:
+        raise ValueError("Unknown Web application")
+    source = read_asset(dist / f"{name}.js")
+    manifest = read_asset(dist / f"{name}.js.manifest.json").decode("utf-8")
+    info = json.loads(manifest, object_pairs_hook=unique_fields)
+    digest = hashlib.sha256(source).hexdigest()
+    fields = {"artifact_id", "artifact_digest", "code_revision", "framework", "build_profile",
+              "artifact_format", "sourcemap_file", "sourcemap_digest", "modules"}
+    if not isinstance(info, dict) or set(info) != fields or (
+        info["framework"] != name or info["code_revision"] != "rev-" + digest[:12]
+        or not isinstance(info["modules"], list) or not info["modules"]
+        or any(not isinstance(module, dict) or set(module) != {
+            "module_id", "digest", "hmr_accepted", "state_policy"
+        } for module in info["modules"]) or
+        info.get("artifact_id") != f"{name}:release" or info.get("build_profile") != "release"
+        or info.get("artifact_format") != "source_js" or info.get("sourcemap_file") is not None
+        or info.get("sourcemap_digest") is not None or info.get("artifact_digest") != digest
+    ):
+        raise ValueError(f"Expected a matching release artifact for {name}")
+    payload = {"source": source.decode("utf-8"), "manifest": manifest}
+    data = json.dumps(payload, ensure_ascii=False).encode()
+    (apps / f"{name}.js.json").write_bytes(data)
+    return integrity(data)
+
+
+def stage_applications(dist: Path, apps: Path, verifier: Path) -> None:
+    """Pin only the built-in releases. No SDK identity can become a URL."""
+    wasm = read_asset(verifier)
+    if not wasm.startswith(b"\x00asm\x01\x00\x00\x00"):
+        raise ValueError("Missing Core application verifier")
+    (apps.parent / "pkg/cavetto_web_verify_app.wasm").write_bytes(wasm)
+    apps.mkdir()
+    pins = {name + ".js": stage_application(dist, apps, name) for name in APPS}
+    # Values are SRI hashes and keys come exclusively from APPS.
+    (apps / "releases.js").write_text(
+        "export default Object.freeze(" + json.dumps(pins, sort_keys=True) + ");\n"
+        + "export const verifierIntegrity = " + json.dumps(integrity(wasm)) + ";\n", encoding="utf-8"
+    )
+
+
+def write_offline_worker(site: Path) -> None:
+    """Pin the entire served generation, including generated Rune imports."""
+    entries = {}
+    for path in sorted(site.rglob("*")):
+        if path.is_dir() or path.name == "_headers":
+            continue
+        entries["/" + path.relative_to(site).as_posix()] = integrity(read_asset(path))
+    script = read_asset(WEB / "site/offline.js")
+    assets = json.dumps(entries, sort_keys=True).encode()
+    version = hashlib.sha256(assets + script).hexdigest()
+    prefix = f'const CACHE = "cavetto-web-v1-{version}";\nconst ASSETS = '.encode()
+    (site / "offline.js").write_bytes(prefix + assets + b";\n" + script)
+
+
+def stage(pkg: Path, site: Path) -> None:
+    with (ROOT / "Cargo.toml").open("rb") as stream:
+        revision = tomllib.load(stream)["workspace"]["dependencies"]["rune"]["rev"]
+    verify_binding(pkg, revision)
+    if not video_assets(pkg):
+        raise ValueError("Missing Web video decoder and notices")
+    if b"export function parse_local_feed(" not in read_asset(pkg / f"{HOST}.js"):
+        raise ValueError("Expected a static-web Rune host")
+    copy_rune_assets(pkg, site / "pkg")
+    # Keep the existing shared Host ABI checks. The Preview UI itself is
+    # never copied into the site or executed during packaging.
+    subprocess.run(["node", "tools/verify-web-abi.mjs",
+                    f"--wasm={site / 'pkg' / (HOST + '_bg.wasm')}",
+                    f"--binding={site / 'pkg' / (HOST + '.js')}",
+                    f"--video={site / 'pkg/cavetto_video.wasm'}"], check=True, cwd=ROOT)
+    for name in SITE:
+        (site / name).write_bytes(read_asset(WEB / "site" / name))
+    for module in MODULES:
+        name = f"cavetto-{module}.js"
+        (site / name).write_bytes(read_asset(WEB / name))
+    icon = ROOT / "assets/brand/cavetto/app-icons/cavetto-app-icon-dark-1024.svg"
+    (site / "cavetto.svg").write_bytes(read_asset(icon))
+    (site / "welcome.xml").write_bytes(read_asset(ROOT / "apps/foundation/welcome.xml"))
+    stage_applications(ROOT / "dist", site / "apps", pkg.parent / "web_verify_app.wasm")
+    write_offline_worker(site)
+
+
+def build(pkg: Path) -> None:
+    """Use separate generated outputs so a Preview never inherits this Host."""
+    def run(*command: str, **settings: str) -> None:
+        subprocess.run(command, cwd=ROOT, env={**os.environ, **settings}, check=True)
+
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    worker = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "crates/cavetto-spidermonkey/target"))
+    run("node", "tools/build.mjs", "--all", "--profile=release")
+    run("cargo", "build", "--locked", "-p", "cavetto-rune-web-host", "--features", "static-web",
+        "--target", "wasm32-unknown-unknown", "--release")
+    run("wasm-bindgen", "--target", "web", "--out-dir", str(pkg),
+        str(target / f"wasm32-unknown-unknown/release/{HOST}.wasm"))
+    run("node", "tools/verify-web-abi.mjs", f"--stage-fonts-only={pkg}")
+    # Keep the signed SDK verifier outside Preview's generated Rune bindings.
+    wasi = Path(os.environ["WASI_SDK_PATH"]) / "bin"
+    run("cargo", "build", "--locked", "-p", "cavetto-core", "--example", "web_verify_app",
+        "--target", "wasm32-wasip1", "--release",
+        CC_wasm32_wasip1=str(wasi / "clang"), AR_wasm32_wasip1=str(wasi / "llvm-ar"))
+    shutil.copyfile(ROOT / target / "wasm32-wasip1/release/examples/web_verify_app.wasm",
+                    pkg.parent / "web_verify_app.wasm")
+    run("bash", "tools/build-core-web.sh", "web", "--compile-only",
+        CAVETTO_WEB_DEVTOOLS="0", CAVETTO_NODE_WEB="0", CARGO_PROFILE_DEV_OPT_LEVEL="2",
+        CARGO_PROFILE_DEV_DEBUG="0")
+    shutil.copyfile(ROOT / worker / "wasm32-wasip1/debug/examples/web.wasm",
+                    pkg / "cavetto_spidermonkey.wasm")
+    run(sys.executable, "tools/build_media.py", "wasm", "--out", str(pkg / "cavetto_video.wasm"))
+
+
+def package(out: Path) -> None:
+    if out.exists() or out.is_symlink():
+        raise ValueError("Choose a new output directory")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".cavetto-web-", dir=out.parent) as staging:
+        pkg = Path(staging) / "pkg"
+        site = Path(staging) / "site"
+        site.mkdir()
+        build(pkg)
+        stage(pkg, site)
+        site.rename(out)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        package(args.out.absolute())
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        parser.error(str(error))
+    print(f"Built a local static site in {args.out}. Serve the directory at / with the supplied _headers.")

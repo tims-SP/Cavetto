@@ -33,11 +33,37 @@ cavetto-dev --ready-file "$ready" watch --after "$cursor" --timeout-ms 30000
 
 直接读取成功时退出码为 0，即使上次保存失败。传入 `--after` 时只报告该会话中较新的最新结果，可能跳过中间保存。重载成功返回 0。新结果为 `WATCH_BUILD_FAILED` 或 `WATCH_RELOAD_FAILED` 时返回 2，仍从标准输出的 JSON 读取 `data.cursor` 和 `data.active_code_revision`。检查 SDK 终端诊断，修复后用新游标继续等待。并发编辑时须核对实际版本与控件状态。
 
+用 [Web Preview 的版本检查](../../packages/cavetto-sdk/README.md#连接本地开发工具)时，`watch --after "$cursor" --expect-revision "$revision"` 还会核对当前画面。版本不符、浏览器不可用、画面未确认分别返回 `WATCH_REVISION_MISMATCH`、`WATCH_BROWSER_UNAVAILABLE`、`WATCH_FRAME_UNCONFIRMED` 和退出码 2。可先用 `app status` 检查，无需重复保存。
+
 超时默认 30000 毫秒，允许 1 至 120000 毫秒。`WATCH_TIMEOUT` 可用原游标重试。`WATCH_STALE_CURSOR` 表示目标会话已变或序号回退，需重新确认目标并读取游标。`WATCH_UNAVAILABLE` 和 `WATCH_DISCONNECTED` 分别表示反馈不可用和监听器断开，检查 SDK 启动参数和进程状态。
+
+### 核对操作结果
+
+在 [SDK Web Preview](../../packages/cavetto-sdk/README.md#连接本地开发工具) 中给 `act <目标 ID>` 同时传入 `--expect-revision`、`--expect-id`、`--expect-text`，可核对同一会话、构建和代次里的操作结果。结果控件可以在操作后才出现。CLI 检查新场景、新帧和唯一控件的完整名称或字符串值，并向 Evidence Store 查询对应的 `host.input.dispatched`。成功时 `data.verification` 含操作前后的画面和 `verified: true`。省略这三个参数时只请求一次 `host.input`。输入文字时，`act --action type` 和 `act --action input` 会原样传递 `--value`，包括 `42`、`true` 和 `null`。
+
+- `ACT_FRAME_MISMATCH` 或 `ACT_ALREADY_MATCHED` 表示尚未派发。检查当前构建、画面或选择会改变的结果控件。
+- `ACT_DISPATCH_UNCONFIRMED`、`ACT_RESULT_UNCONFIRMED` 或 `ACT_RESULT_MISMATCH` 保留 `data.receipt`，分别表示派发证据不符、等待未获确认或最终画面与预期不符。用 `trace --op`、`query` 和 `app status` 查证。
+- `ACT_RECEIPT_MISSING` 或 `ACT_RESULT_UNKNOWN` 表示缺少回执或通信中断。若输入请求发出后连接中断，用顶层 `operationId` 执行 `trace --op "$operationId" --event host.input.dispatched`。没有查到记录时仍需检查业务状态，避免重复执行。前后检查是独立读取，不能阻止并发编辑。
 
 ## 签名与安装独立应用
 
 签名、打包与离线安装步骤见 [SDK 的签名与安装独立应用](../../packages/cavetto-sdk/README.md#签名与安装独立应用)。适用对象与授权边界见 [独立应用](../../docs/product/features/FTR-ECO-005-independent-apps.md)。随系统分组的 Shell、Reader 更新见 [Foundation 整组签名与试用](#foundation-整组签名与试用)。
+
+### 查看、停用与恢复独立应用的权限
+
+关闭要管理的应用，确认它已启用并完成首次启动。使用与桌面一致的用户数据目录。先读取指定安装的状态，核对 `data.review.app` 中的 ID、发布者、版本和声明，再看 `data.review.state` 和可选操作 `data.review.change`。取消时直接退出。
+
+```sh
+cavetto-dev package access --id org.example.notes --capability storage.app
+cavetto-dev package access --id org.example.notes --capability storage.app --block "$review_id"
+cavetto-dev package access --id org.example.notes --capability storage.app --restore "$blocked_review_id"
+```
+
+阻止前将第一次返回的 `data.review.review_id` 作为 `review_id`。恢复前核对阻止后的最新状态，用新返回的标识作为 `blocked_review_id`。应用或决定已更改时重新查看。自定义目录时每条命令都追加相同的 `--data-dir`。
+
+`storage.app` 控制该应用私有存储的读写，阻止后保留原数据。对声明了 `file.picker` 的应用可按同样步骤管理订阅文件请求。恢复为 `not_requested` 后仍须在每次操作时手动选文件。该状态不保证系统对话框可用。未接入提供方时 `change` 为空。此处的 `permission_target` 是 `installed_app`，不会修改开发会话或其他应用的权限。
+
+使用 `cavetto-dev package access --id org.example.notes --capability storage.app --history` 查询[本次安装的权限记录](../../docs/specs/evidence-replay-and-testing.md#安装级权限记录)。只有请求、没有结果时重新读取当前状态。若历史记录不可用，恢复操作会在写入授权前停止。阻止操作仍会尝试生效，并报告缺失的记录。遇到错误时先查看最新状态，避免重复提交。
 
 ## 本机受控分发服务
 

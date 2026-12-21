@@ -450,6 +450,18 @@ impl AppGateway {
         self.invalidate(self.active(generation)?, capability, false)
     }
 
+    /// Remove a block on requesting the chooser without granting file access.
+    /// A new user gesture and selection are still required for every document.
+    ///
+    /// # Errors
+    /// Rejects stale generations, OS restrictions, missing blocks and store errors.
+    pub fn restore_file_requests(&self, generation: &str) -> Result<(), String> {
+        let _state = self.admitted(generation, "file.picker")?;
+        self.permissions
+            .restore_file_requests(&self.ctx)
+            .map_err(|error| error.to_string())
+    }
+
     /// Host must supply applicable OS restrictions before admitting app work.
     /// Lifting a restriction does not reinstate a revoked dynamic grant.
     pub fn set_os_denied(

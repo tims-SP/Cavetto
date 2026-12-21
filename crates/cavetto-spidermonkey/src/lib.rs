@@ -42,8 +42,12 @@ mod picker;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_threads;
 mod spidermonkey;
+#[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+mod web_storage;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 pub use node_host::{NodeConfig, NodeEntry, NodeObserver};
+#[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+pub use web_storage::WebStorageGrant;
 
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use serde::Deserialize;
@@ -62,7 +66,7 @@ pub use native::InspectorUpdates;
 #[cfg(not(target_os = "wasi"))]
 mod native;
 #[cfg(not(target_os = "wasi"))]
-pub use native::{PickerRequest, Runtime, Target};
+pub use native::{MessagePort, PickerRequest, Runtime, Target};
 
 pub const fn devtools_supported() -> bool {
     cfg!(feature = "devtools")
@@ -70,7 +74,6 @@ pub const fn devtools_supported() -> bool {
 
 /// Project the same bounded SDK payload for both native and WASI callers.
 /// The host separately verifies the declaration, activation and app identity.
-#[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
 fn project_storage_request(
     action: &str,
     payload: Option<&str>,
@@ -118,6 +121,8 @@ fn storage_request_projects_only_the_bounded_key_and_value() {
 /// verifies the bytes, it cannot authenticate a self-supplied publisher.
 #[derive(Clone)]
 pub struct Bundle {
+    #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+    storage: Option<web_storage::Storage>,
     node_compat: bool,
     artifact_id: String,
     #[cfg(not(target_os = "wasi"))]
@@ -128,6 +133,24 @@ pub struct Bundle {
 }
 
 impl Bundle {
+    /// Only a verified static host can opt in. Neither a manifest nor a
+    /// declaration alone selects the page's private storage callback.
+    #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+    pub fn from_web_boot(
+        manifest: &str,
+        source: String,
+        storage: Option<WebStorageGrant>,
+    ) -> Result<Self, String> {
+        let mut bundle = Self::from_trusted_manifest(manifest, source)?;
+        if let Some(grant) = storage {
+            if bundle.requires_node() {
+                return Err("storage denied".into());
+            }
+            bundle.storage = Some(grant.bind(manifest)?);
+        }
+        Ok(bundle)
+    }
+
     /// A request for the host's Node profile. It never conveys grants or executable bootstrap code.
     pub fn requires_node(&self) -> bool {
         self.node_compat
@@ -174,6 +197,8 @@ impl Bundle {
             return Err("source digest mismatch".into());
         }
         Ok(Self {
+            #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+            storage: None,
             #[cfg(not(target_os = "wasi"))]
             installation: m
                 .installation
@@ -281,6 +306,8 @@ fn run_worker_inner(
     }
     #[cfg(not(feature = "node-compat-web"))]
     let state = spidermonkey::State::default();
+    #[cfg(not(feature = "devtools"))]
+    let state = state.with_storage(bundle.storage);
     #[cfg_attr(not(feature = "devtools"), allow(unused_mut))]
     let mut dev_turn = false;
     spidermonkey::run(

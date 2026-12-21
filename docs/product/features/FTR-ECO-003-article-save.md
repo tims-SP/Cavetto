@@ -12,6 +12,8 @@ In the [Foundation workspace](FTR-ECO-002-foundation-workspace.md), Shell, Reade
 
 On the Board, choose Open in Reader. This button is disabled when Reader sharing is off or the article is no longer in the current feed. Reader starts at the matching checkpoint when valid, otherwise at the first page, and it does not save automatically.
 
+On the native Foundation host, **Titles** scrolls when more than four unfiltered articles are available. Closing and reopening the list or clearing a search restores the last viewed range by article ID. On orderly exit or reload, Reader saves that ID separately from the reading page. If the article disappears, the list shows the current selection or its first entries. An explicit `--feed` uses a separate position. Hosts without this capability retain manual paging.
+
 ## Finding a passage
 
 Choose **Find text** in Reader to search the bodies of all readable articles in the current feed. **Titles** searches titles only. Typing and clearing leave the current article and page in place. **Matches** counts matching pages, including the current page. A phrase spanning two pages counts on the page where it starts. Repeated occurrences on one page count once.

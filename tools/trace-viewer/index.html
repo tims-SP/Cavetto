@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trace viewer · Cavetto</title>
+  <link rel="stylesheet" href="viewer.css">
+  <script defer src="trace.js"></script>
+  <script defer src="viewer.js"></script>
+</head>
+<body>
+  <header>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" width="42" height="35" aria-hidden="true">
+      <path d="M120 7 C126 7 132 9 138 12 L204 45 C213 50 213 58 204 63 L130 100 C124 103 116 103 110 100 L36 63 C27 58 27 50 36 45 L102 12 C108 9 114 7 120 7 Z" fill="#829D89"/>
+      <path d="M61 78 C52 78 46 84 46 93 L46 139 C46 148 51 155 60 160 L108 185 C116 189 124 189 132 185 L194 153 C202 149 207 142 207 133 L207 121 C207 112 200 108 192 112 L125 147 C120 150 115 150 110 147 L80 131 C73 127 70 122 70 114 L70 93 C70 84 64 78 55 78 Z" fill="#272926"/>
+    </svg>
+    <h1>Cavetto <span>Trace viewer</span></h1>
+    <strong>Read-only evidence</strong>
+  </header>
+  <main>
+    <div id="import">
+      <div id="intro">
+        <h2>Review a recording</h2>
+        <p>Drop a <b>.cavtrace</b> file here or choose one from your device.</p>
+        <p>Up to 32 MiB. The file stays on this device. No app code runs.</p>
+      </div>
+      <label>Import recording<input id="file" type="file" accept=".cavtrace" aria-describedby="status"></label>
+      <label id="import-marks">Import annotations<input id="marks-file" type="file" accept=".json" aria-describedby="marks-status"></label>
+      <p id="status" role="status"></p>
+    </div>
+    <p id="marks-status" role="status"></p>
+    <noscript>Enable JavaScript to use the offline viewer.</noscript>
+    <div id="viewer" hidden>
+      <section aria-label="Playback">
+        <figure>
+          <div class="stage">
+            <img id="frame" alt="Recorded frame" hidden>
+            <svg id="overlay" aria-hidden="true" preserveAspectRatio="xMidYMid meet">
+              <rect id="region" visibility="hidden" vector-effect="non-scaling-stroke"/>
+            </svg>
+            <p id="gap">No capture for this step</p>
+          </div>
+          <figcaption id="caption"></figcaption>
+        </figure>
+        <div class="controls">
+          <div class="row">
+            <b id="sequence"></b>
+            <span>1 step / second</span>
+          </div>
+          <input id="seek" type="range" step="1" aria-label="Recording step">
+          <div class="row">
+            <button id="previous">Previous</button>
+            <button id="play">Play</button>
+            <button id="next">Next</button>
+            <label><input id="loop" type="checkbox"> Loop</label>
+          </div>
+        </div>
+        <div class="annotations">
+          <div class="row">
+            <button id="draw" aria-pressed="false" aria-describedby="instructions">Draw box</button>
+            <select id="marked" aria-label="Go to annotated step"></select>
+            <button id="export-marks">Export annotations</button>
+          </div>
+          <p id="instructions"></p>
+          <div id="editor" class="row" hidden>
+            <input id="note" type="text" maxlength="256" placeholder="Add a note (optional)" aria-label="Annotation note" autocomplete="off">
+            <button id="remove">Remove box</button>
+          </div>
+          <p>Export saves boxes and notes separately. Share the original recording with the JSON file.</p>
+        </div>
+      </section>
+      <aside>
+        <h2>Step evidence</h2>
+        <dl id="evidence"></dl>
+        <h2>Recording</h2>
+        <dl id="recording"></dl>
+        <h2>Redacted fields</h2>
+        <p id="redacted"></p>
+        <p>Runtime links match a recorded step to a stable rendered scene. Manual links are selected at export. Exact capture and presentation times are unverified. Checksums verify integrity but cannot establish authorship.</p>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

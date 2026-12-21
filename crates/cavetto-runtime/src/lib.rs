@@ -1176,6 +1176,7 @@ impl CavettoRuntime {
                 ))
             }
             "ui.capture_frame" => {
+                let pending = self.begin_recording_capture(req);
                 let bytes = self
                     .host
                     .capture_frame_png()
@@ -1196,12 +1197,16 @@ impl CavettoRuntime {
                     .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
                 Ok((
                     format!("captured {} bytes frame artifact {}", bytes.len(), art.artifact_id),
-                    json!({ "artifact": art, "width": width, "height": height, "captureSource": source }),
+                    json!({
+                        "artifact": art, "width": width, "height": height, "captureSource": source,
+                        "recordingStep": self.finish_recording_capture(req, pending, &art, source),
+                    }),
                     vec![],
                 ))
             }
             "capture.render" => {
                 let geo = capture::Geometry::parse(p)?;
+                let pending = self.begin_recording_capture(req);
                 let bytes = self.host
                     .capture_render_png(geo.width, geo.height, geo.scale_factor)
                     .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
@@ -1225,6 +1230,7 @@ impl CavettoRuntime {
                     json!({
                         "artifact": art,
                         "captureSource": source,
+                        "recordingStep": self.finish_recording_capture(req, pending, &art, source),
                         "width": width,
                         "height": height,
                         "scaleFactor": if web { geo.scale_factor } else { Some(geo.scale_factor.unwrap_or(1.0)) },
@@ -1987,13 +1993,19 @@ impl CavettoRuntime {
                     } else {
                         InputFamily::NativeCapability
                     };
+                    // Keep private text and non-repeatable desktop effects out of recordings.
+                    let (policy, payload) = if matches!(cap_id, "clipboard" | "notifications") {
+                        (ReplayPolicy::NonReplayable, json!({ "capabilityId": cap_id, "action": action }))
+                    } else {
+                        (ReplayPolicy::CaptureResult, json!({ "capabilityId": cap_id, "action": action, "args": args, "result": out }))
+                    };
                     let _ = self.recording.append_entry(
                         &ctx,
                         family,
-                        ReplayPolicy::CaptureResult,
+                        policy,
                         "agent",
                         None,
-                        json!({ "capabilityId": cap_id, "action": action, "args": args, "result": out }),
+                        payload,
                         None,
                         None,
                     );
@@ -5357,6 +5369,9 @@ pub fn export_bundle_to_dir(
     store.export_diagnostic_bundle(dir)?;
     Ok(())
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod clipboard_tests;
 
 #[cfg(test)]
 mod tests {

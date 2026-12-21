@@ -4,7 +4,7 @@ A developer builds one Solid application outside the Cavetto checkout. A Linux u
 
 ## Identity and storage
 
-- Bind the lower-case reverse-domain ID, positive integer version, display name, entry point, source digest, build profile and requested capabilities to the exact signed release. Debug builds, unknown grants and mismatched identities must fail before code runs. The [release validator](../../../crates/cavetto-core/src/app/artifact.rs::validate_declarations) accepts an empty list or any subset of `storage.app` and `file.picker` with no duplicates. Review the exact requests on every update.
+- Bind the lower-case reverse-domain ID, positive integer version, display name, entry point, source digest, build profile and requested capabilities to the exact signed release. Debug builds, unknown grants and mismatched identities must fail before code runs. The [release validator](../../../crates/cavetto-core/src/app/artifact.rs::validate_declarations) accepts an empty list or any subset of `storage.app`, `file.picker`, `notifications` and `clipboard` with no duplicates. Review the exact requests on every update.
 - The name is a label. Show the ID, full public key fingerprint, capabilities and version separately before a user commits an installation. Obtain the public key independently. Downloading both files from an unverified source cannot authenticate the publisher.
 - The registry verifies against its configured pin on admission. A receiving client verifies the exact downloaded bytes against its own pin. A package, catalog response or developer workspace cannot grant itself trust. A different publisher cannot take over the same ID by uninstalling it.
 - Runtime, developer and registry roots have different owners. No application may use its manifest to name a filesystem path, borrow another application's grants or change the registry. The private application sandbox survives upgrades. A new installation does not inherit runtime permission grants.
@@ -23,6 +23,10 @@ A stable window owns a lease for its own VM. A second window for a different ID 
 An app launched by this manager can be inspected, but close that app before changing it. Its controls return after the app exits, other app IDs remain usable, and changes still need confirmation.
 
 For a verified, enabled app that has completed its first launch and declares `storage.app`, open **Manage** and choose **Storage access**. Review the current permission before blocking or restoring reads and writes. Cancelling leaves access unchanged. Blocking keeps the private data. Reopen the sample and check that it reports denied access, then restore access and verify the original note. These controls do not authorize file selection.
+
+For a confirmed Linux app declaring `clipboard`, close the app and choose **Manage → Clipboard**. Allow access, open the [note example](../../../packages/cavetto-sdk/README.md#粘贴与复制纯文本) and paste plain text copied from another app. Close it and block access. Reopen and check that paste and copy both report denial and the external clipboard remains unchanged. Restore access and paste the original text again.
+
+For a confirmed Linux app declaring `notifications`, close the app and choose **Manage → Notifications**. Review the publisher and allow desktop notifications. Open the [SDK reminder](../../../packages/cavetto-sdk/README.md#发送-linux-桌面通知) and send one reminder. Close it, block notifications and reopen it. The initial and blocked states must deny delivery. The runtime controller has separate permissions.
 
 If a confirmed archive is lost or damaged, the manager reports an incomplete list while keeping intact applications available. Choose the original signed file and a separately trusted public key. Only a matching release offers **Repair app**. A different version, changed confirmation, redirected file or damaged record must fail closed. The [local recovery command](../../../crates/cavetto-dev-cli/README.md#恢复损坏的已安装包) uses the same verification and replacement path. A repair must preserve disabled status and the highest version even after an explicit rollback.
 
@@ -64,7 +68,7 @@ python3 tools/e2e/run-linux-picker.py \
   --desktop "$(command -v cavetto)" --out "$PWD/target/signed-picker"
 ```
 
-Install version 1 with no requests and check denial. Cancel the update that adds `file.picker` and confirm that version 1 still cannot read. Install version 2 and verify that a delayed request fails. Exercise cancellation, invalid input, RSS selection and a second selection after editing the same file. Restart, choose an Atom document and check the article and character counts. Version 3 removes the permission. A click must be denied again. Uninstall and check removal of private application data.
+Install version 1 with no requests and check denial. Cancel the update that adds `file.picker` and confirm that version 1 still cannot read. Install version 2 and verify that a delayed request fails. Exercise cancellation, invalid input, RSS selection and a second selection after editing the same file. Close the reader and open **Manage → Feed requests**. Cancel the change, then confirm **Block requests**. Restart and verify that version 2 reports denial when you try to open a feed. Cancel a restore, then confirm **Allow requests**. Check the same profile with `package access --history`. Only confirmed changes should have Host UI receipts. Cancel the system chooser, then choose an Atom document and check the article and character counts. Version 3 removes the permission. A click must be denied again. Uninstall and check removal of private application data.
 
 ### One project from development to installation
 

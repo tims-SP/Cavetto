@@ -173,11 +173,11 @@ def select_target(triple: str, host: str | None = None) -> Target:
         target = f"-target {cpu}-apple-{abi}{version}" + ("-simulator" if simulator else "")
         return Target(triple, cc, ("--enable-cross-compile", "--target-os=darwin", f"--arch={ffarch}",
                                    f"--sysroot={sysroot}", f"--cc={cc}", f"--extra-cflags={target}",
-                                   f"--extra-ldflags={target}", "--enable-pthreads"))
+                                   f"--extra-ldflags={target}", "--enable-pthreads"), in_tree=abi == "macos")
     if "-windows-" in triple:
         if triple.endswith("-msvc"):
             return Target(triple, "cl", ("--toolchain=msvc", f"--arch={ffarch}", "--target-os=win32",
-                                         "--enable-w32threads"))
+                                         "--enable-w32threads"), in_tree=True)
         if triple.endswith("-gnu"):
             prefix = (f"--cross-prefix={arch}-w64-mingw32-", "--enable-cross-compile") if host != triple else ()
             return Target(triple, "gcc", (*prefix, f"--arch={ffarch}", "--target-os=mingw32",
@@ -241,6 +241,24 @@ def publish(build: Path, source: Path, target: Target, root: Path):
             raise
 
 
+def msvc_makefiles(build: Path):
+    # Native Windows make can collapse the backslash pair in FFmpeg's
+    # inline awk regex. Keep the program out of the shell command line.
+    (build / "cavetto-msvc.awk").write_text(
+        r'/including/ { sub(/^.*file: */, ""); sub(/\r$/, ""); gsub(/\\/, "/"); if (!/ /) print obj ":", $0 }' + "\n",
+        encoding="ascii", newline="\n")
+    # Only replace dependency recipes that use cl's -showIncludes. Keep
+    # configure's tool and flags, including distinct host/assembler choices.
+    (build / "cavetto-msvc.mak").write_text("".join(
+        f"ifneq (,$(findstring -showIncludes,$({tool}DEP_FLAGS)))\n"
+        f"{tool}DEP = $(DEP$(1)) $(DEP$(1)FLAGS) $($(1)DEP_FLAGS) $< 2>&1 "
+        "| awk -v obj=$@ -f cavetto-msvc.awk > $(@:.o=.d)\n"
+        "endif\n"
+        for tool in ("CC", "CXX", "HOSTCC", "AS")
+    ), encoding="ascii", newline="\n")
+    return ["-f", "Makefile", "-f", "cavetto-msvc.mak"]
+
+
 def library(cache, target, archive, jobs):
     root = destination(cache, target)
     if not root.exists():
@@ -248,15 +266,18 @@ def library(cache, target, archive, jobs):
             with tarfile.open(archive, "r:xz") as source:
                 source.extractall(tmp, filter="data")
             src = Path(tmp) / FFMPEG
-            # Linux FFmpeg embeds __FILE__ in diagnostics. Configure in the
-            # disposable extraction so both source and install paths are relative.
+            # FFmpeg rejects out-of-tree source paths with whitespace. Keep
+            # MSYS drive letters and desktop cache paths out of configure,
+            # make recipes and __FILE__ by using the disposable extraction.
             build = src if target.in_tree else Path(tmp) / "build"
             if not target.in_tree:
                 build.mkdir()
             prefix = "install" if target.in_tree else (build / "install").as_posix()
-            run(["sh", src / "configure", f"--prefix={prefix}", *COMMON, *target.flags], cwd=build)
+            configure = "./configure" if target.in_tree else src / "configure"
+            run(["sh", configure, f"--prefix={prefix}", *COMMON, *target.flags], cwd=build)
             validate_components(build, target)
-            run(["make", f"-j{jobs}", "install-libs", "install-headers"], cwd=build)
+            makefiles = msvc_makefiles(build) if target.msvc else []
+            run(["make", *makefiles, f"-j{jobs}", "install-libs", "install-headers"], cwd=build)
             publish(build, src, target, root)
     if json.loads((root / "receipt.json").read_text("utf-8")) != receipt(root, target):
         raise ValueError(f"Changed FFmpeg cache at {root}")
@@ -306,7 +327,7 @@ def notices(out: Path, archive: Path, audio: Path):
         "You may modify the libraries and reverse engineer for debugging those modifications.\n"
         f"FFmpeg source: {url}\nSHA-256: {sha}\n"
         f"miniaudio 0.11.23 source: {PINS[AUDIO][0]}\nSHA-256: {PINS[AUDIO][1]}\n"
-        "To relink, use the corresponding Cavetto source and its Linux build instructions. "
+        "To relink, use the corresponding Cavetto source and the build instructions for the target desktop. "
         "Run python3 tools/build_media.py fetch. To use modified FFmpeg, replace the "
         "archive and its expected SHA-256 in tools/build_media.py (PINS) in your local "
         f"copy, preserving the {FFMPEG}/ source layout. Place that archive at "

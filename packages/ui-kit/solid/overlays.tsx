@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { type Element, For, Show } from "solid-js";
 import { resolveTheme, scales } from "../tokens.js";
 import { Button } from "./base.jsx";
 
@@ -9,6 +9,7 @@ interface DismissProps {
 }
 
 interface OverlaySurfaceProps extends DismissProps {
+  dragToDismiss?: boolean | undefined;
   role?: string | undefined;
   name?: string | undefined;
   description?: string | undefined;
@@ -26,6 +27,20 @@ interface OverlayControlProps extends DismissProps {
   open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
   children?: unknown;
+}
+
+interface PanelProps extends OverlayControlProps {
+  /** Same-root opener for focus restoration when the panel unmounts. */
+  anchorRef?: string | number | undefined;
+  name?: string | undefined;
+  description?: string | undefined;
+}
+
+interface DrawerProps extends PanelProps {
+  /** Allow horizontal panel drags and the handle. Defaults off if Escape or outside dismissal is disabled. */
+  dismissOnDrag?: boolean | undefined;
+  /** Visible and accessible label for the two-position handle. */
+  dragLabel?: string | undefined;
 }
 
 interface DialogProps extends OverlayControlProps {
@@ -74,6 +89,7 @@ function OverlaySurface(props: OverlaySurfaceProps) {
       <overlay_scope
         id={props.id}
         overlayScope={props.scope}
+        data-drawer-drag={props.dragToDismiss}
         role={props.role}
         theme={props.theme}
         background={colors().popover}
@@ -212,11 +228,12 @@ export function HoverCard(props: PopoverProps) {
   return <Popover {...props} />;
 }
 
-/** UI Kit primitive for the `Sheet` component. */
-export function Sheet(props: OverlayControlProps) {
+/** A controlled modal sheet. Rune restores focus to the opener on dismissal. */
+export function Sheet(props: Readonly<PanelProps>): Element {
   return (
     <OverlaySurface
       id={props.id} theme={props.theme} scope="sheet" modal={true}
+      role="dialog" name={props.name} description={props.description} anchorRef={props.anchorRef}
       open={props.open} onOpenChange={props.onOpenChange}
       dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
     >
@@ -225,15 +242,39 @@ export function Sheet(props: OverlayControlProps) {
   );
 }
 
-/** UI Kit primitive for the `Drawer` component. */
-export function Drawer(props: OverlayControlProps) {
+/**
+ * A controlled side panel. Drag the panel to the left or use the handle
+ * (midpoint or Home). The owner confirms a close request by changing open.
+ */
+export function Drawer(props: Readonly<DrawerProps>): Element {
+  const draggable = () => !!props.onOpenChange && (props.dismissOnDrag
+    ?? (props.dismissOnOutside !== false && props.dismissOnEscape !== false));
+  const label = () => props.dragLabel?.trim() || "Slide left to close";
+  // The host slider owns capture, snapping and cancellation. Only a committed
+  // change to the closed stop may dismiss. Never listen at the screen edge.
+  function commit(event: { value?: unknown }): void {
+    if (event.value === 0 && props.open && draggable()) props.onOpenChange?.(false);
+  }
   return (
     <OverlaySurface
       id={props.id} theme={props.theme} scope="drawer" modal={true}
+      dragToDismiss={draggable()}
+      role="dialog" name={props.name} description={props.description} anchorRef={props.anchorRef}
       open={props.open} onOpenChange={props.onOpenChange}
       dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
     >
-      <column gap={8} width={320} maxWidth="full">{props.children}</column>
+      <column gap={8} width={320} maxWidth="full">
+        {props.children}
+        <Show when={draggable()}>
+          <column padding={24} align="center">
+            <label color={resolveTheme(props.theme).popoverForeground}>{label()}</label>
+            <row id={props.id ? `${props.id}-handle` : undefined} role="slider"
+              name={label()} theme={props.theme} color={resolveTheme(props.theme).primary}
+              min={0} max={1} step={1} value={1} width="full" height={48}
+              align="center" onChange={commit} />
+          </column>
+        </Show>
+      </column>
     </OverlaySurface>
   );
 }

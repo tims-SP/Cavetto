@@ -547,6 +547,10 @@ pub struct MotionDomain {
     pub capabilities: RendererCapabilities,
     pub clock: MotionClock,
     pub reduce_motion: ReduceMotionPolicy,
+    // Keep the platform preference even when a host override masks it.
+    platform_reduce_motion: bool,
+    // Present only while an explicit Scene policy masks the host policy.
+    masked_host_policy: Option<ReduceMotionPolicy>,
     pub environment_revision: u64,
     pub display_scale_factor: f64,
     pub identities: BTreeMap<String, MotionIdentity>,
@@ -581,6 +585,8 @@ impl MotionDomain {
             capabilities,
             clock: MotionClock::default(),
             reduce_motion: ReduceMotionPolicy::default(),
+            platform_reduce_motion: ReduceMotionPolicy::default().enabled,
+            masked_host_policy: None,
             environment_revision: 0,
             display_scale_factor: 1.0,
             identities: BTreeMap::new(),
@@ -602,8 +608,32 @@ impl MotionDomain {
         }
     }
 
+    fn host_policy_mut(&mut self) -> &mut ReduceMotionPolicy {
+        self.masked_host_policy
+            .as_mut()
+            .unwrap_or(&mut self.reduce_motion)
+    }
+
     pub fn set_reduce_motion(&mut self, policy: ReduceMotionPolicy) {
-        self.reduce_motion = policy;
+        self.platform_reduce_motion = policy.enabled;
+        *self.host_policy_mut() = policy;
+    }
+
+    /// Accept a live system preference without changing the host's fade limit
+    /// or displacing a temporary Scene policy.
+    pub fn set_system_reduced_motion(&mut self, enabled: bool) {
+        self.platform_reduce_motion = enabled;
+        self.host_policy_mut().enabled = enabled;
+    }
+
+    /// Apply a temporary root Scene policy or restore the current host policy.
+    pub fn set_scene_reduce_motion(&mut self, policy: Option<ReduceMotionPolicy>) {
+        if let Some(policy) = policy {
+            self.masked_host_policy.get_or_insert(self.reduce_motion);
+            self.reduce_motion = policy;
+        } else if let Some(host) = self.masked_host_policy.take() {
+            self.reduce_motion = host;
+        }
     }
 
     /// Consumes atomic Platform EnvironmentService revisions without interrupting active motion tracks.
@@ -613,18 +643,19 @@ impl MotionDomain {
         reduce_motion_override: Option<bool>,
     ) -> u64 {
         let host_rev = env.host_revision();
-        if host_rev <= self.environment_revision {
-            if let Some(ov) = reduce_motion_override {
-                self.reduce_motion.enabled = ov;
+        if host_rev > self.environment_revision {
+            if let Some(enabled) = env
+                .snapshot_as::<LocaleConfigSnapshot>("locale.config")
+                .and_then(|locale| locale.reduced_motion)
+            {
+                self.platform_reduce_motion = enabled;
             }
-            return self.environment_revision;
         }
-        if let Some(locale) = env.snapshot_as::<LocaleConfigSnapshot>("locale.config") {
-            if let Some(rm) = locale.reduced_motion {
-                self.reduce_motion.enabled = reduce_motion_override.unwrap_or(rm);
-            }
-        } else if let Some(ov) = reduce_motion_override {
-            self.reduce_motion.enabled = ov;
+        // Overrides can change independently of the environment revision.
+        self.host_policy_mut().enabled =
+            reduce_motion_override.unwrap_or(self.platform_reduce_motion);
+        if host_rev <= self.environment_revision {
+            return self.environment_revision;
         }
         if let Some(win) = env.snapshot_as::<WindowDisplaySnapshot>("window.display") {
             if win.scale_factor.is_finite() && win.scale_factor > 0.0 {
@@ -713,6 +744,7 @@ impl MotionDomain {
     /// the host clock, trace, environment and namespaced provider animations,
     /// including the in-flight values of providers that did not change.
     pub fn retire_root(&mut self) {
+        self.set_scene_reduce_motion(None);
         self.retain_motion(|id| id.starts_with("@surface/"));
         self.groups.clear();
         self.state_machines.clear();
@@ -1821,6 +1853,7 @@ impl MotionDomain {
     }
 
     pub fn reset_all(&mut self) {
+        self.set_scene_reduce_motion(None);
         self.identities.clear();
         self.tracks.clear();
         self.detached_tracks.clear();

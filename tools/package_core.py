@@ -1,4 +1,4 @@
-"""Package the development host or build the self-contained Linux desktop."""
+"""Package the development host or build the self-contained desktop."""
 import argparse
 import hashlib
 import json
@@ -210,18 +210,38 @@ if __name__ == "__main__":
     modes.add_argument("--dev-kit", action="store_true",
                        help="Pack the SDK, native development host and Web Preview together on Linux")
     modes.add_argument("--release", action="store_true",
-                        help="Build the Linux desktop with embedded release assets and a user installer")
+                        help="Build a self-contained desktop with embedded release assets")
+    parser.add_argument("--universal", action="store_true",
+                        help="Build and check both macOS architectures on Apple Silicon")
+    parser.add_argument("--signed-from", type=Path,
+                        help="Package an externally signed Cavetto directory or Cavetto.app")
+    parser.add_argument("--signer", help="Trusted Windows certificate SHA-256 or Apple Team ID")
     parser.add_argument("--deb", action="store_true",
                         help="Also build and verify a native Debian package (requires --release)")
     args = parser.parse_args()
+    if args.signed_from is not None or args.signer is not None:
+        if (not args.release or args.target not in ("windows", "macos")
+                or args.signed_from is None or not args.signer):
+            parser.error("--signed-from and --signer require each other and windows or macos --release")
+    if args.universal and (not args.release or args.target != "macos"):
+        parser.error("--universal requires macos --release")
     if args.dev_kit:
         if args.target != "linux" or args.deb:
             parser.error("--dev-kit requires linux without --deb")
         import linux_desktop
         linux_desktop.package_devkit(args.out, stage_web_assets)
+    elif args.release and args.target in ("windows", "macos"):
+        if args.deb:
+            parser.error("--deb requires linux --release")
+        if __package__:
+            from . import desktop_release
+        else:
+            import desktop_release
+        desktop_release.package(args.target, args.out, verified_bundle, args.universal,
+                                args.signed_from, args.signer)
     elif args.release:
         if args.target != "linux":
-            parser.error("--release currently packages the Linux desktop")
+            parser.error("--release requires a desktop target")
         import linux_desktop
         linux_desktop.package(args.out, args.deb, verified_bundle)
     elif args.deb:

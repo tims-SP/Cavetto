@@ -82,6 +82,120 @@ class AndroidSystemFlowTest(unittest.TestCase):
             adb.assert_called_once_with("shell", "getprop", "ro.kernel.qemu")
 
 
+class AndroidStartupTest(unittest.TestCase):
+    def setUp(self):
+        from tools.e2e import foundation_mobile as mobile
+        from types import SimpleNamespace
+        self.args = SimpleNamespace(android_serial="test", device_ready_timeout=180)
+        self.device = mobile.TestDevice(self.args)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.session = mobile.MobileRun(Path(directory.name), "android")
+        self.now = 100
+        self.clock = patch.object(mobile.time, "monotonic", side_effect=lambda: self.now)
+        self.clock.start()
+        self.addCleanup(self.clock.stop)
+        execute = patch.object(self.device, "execute", side_effect=self.execute)
+        discovery = patch.object(mobile, "android_token", side_effect=self.discover)
+        self.adb = execute.start()
+        self.discover_session = discovery.start()
+        self.addCleanup(execute.stop)
+        self.addCleanup(discovery.stop)
+
+    def execute(self, *args, **kwargs):
+        if args[:2] == ("forward", "--remove"):
+            return b""
+        self.now += 5
+        return b"12345\n" if args[0] == "forward" else b""
+
+    def discover(self, *args, **kwargs):
+        self.now += 70
+        return "fixture"
+
+    def test_slow_discovery_and_layout_share_one_budget_per_launch(self):
+        for attempt in range(2):
+            with self.device.launch() as endpoint:
+                self.assertEqual(endpoint, "http://127.0.0.1:12345")
+                self.assertEqual(self.adb.call_args_list[-2].kwargs["timeout"], 180)
+                self.assertEqual(self.adb.call_args.kwargs["timeout"], 175)
+                self.discover_session.assert_called_with(
+                    self.device.tool, "app.cavetto.devhost", "foundation", False, timeout=170)
+                self.assertEqual(self.args.device_ready_timeout, 100)
+                self.now += 99
+                self.session.started({}, {"width": 412, "height": 915}, 179000)
+                self.assertEqual(self.args.device_ready_timeout, 180)
+            self.adb.assert_called_with("forward", "--remove", "tcp:12345")
+            self.assertEqual(len(self.session.starts), attempt + 1)
+
+    def test_missing_private_session_does_not_enter_layout_wait(self):
+        self.discover_session.side_effect = TimeoutError("unmatched")
+        with self.assertRaisesRegex(TimeoutError, "control session"):
+            with self.device.launch():
+                self.fail("Unverified session entered layout wait")
+        self.adb.assert_called_with("forward", "--remove", "tcp:12345")
+        self.assertEqual(self.args.device_ready_timeout, 180)
+
+    def test_custom_deadline_cannot_be_renewed_by_a_late_session(self):
+        self.args.device_ready_timeout = 80
+        with self.assertRaisesRegex(TimeoutError, "control session"):
+            with self.device.launch():
+                self.fail("No remaining budget for layout")
+        self.assertEqual(self.discover_session.call_args.kwargs["timeout"], 70)
+        self.assertEqual(self.args.device_ready_timeout, 80)
+        self.adb.assert_called_with("forward", "--remove", "tcp:12345")
+
+    def test_no_first_frame_and_late_probe_both_fail_after_attach(self):
+        for late in (False, True):
+            with self.assertRaisesRegex(TimeoutError, "first frame"):
+                with self.device.launch():
+                    self.now += 101
+                    if late:
+                        self.session.started({}, {"width": 412, "height": 915}, 181000)
+                    else:
+                        raise TimeoutError("Condition not satisfied")
+            self.assertEqual(self.args.device_ready_timeout, 180)
+            self.assertFalse(self.session.starts)
+            self.adb.assert_called_with("forward", "--remove", "tcp:12345")
+
+    def test_cli_does_not_start_a_second_wait_when_layout_stays_empty(self):
+        from importlib import import_module
+        from types import SimpleNamespace
+        import sys
+        from tools.e2e import foundation_mobile as mobile
+
+        runner = import_module("tools.e2e.run-foundation-cli")
+        args = self.args
+        args.out = self.session.directory
+        args.cli, args.profile = "cli", "debug"
+        args.task = args.android_system = args.signed = False
+
+        def driver(host, **_):
+            with host():
+                self.fail("Empty layout passed startup")
+
+        def pending(command, **_):
+            self.assertEqual(command[-3:], ["query", "--id", "nav-home"])
+            self.now += 4
+            return SimpleNamespace(returncode=0, stdout='{"ok":true,"data":{"boundsConsistent":true,"matches":[]}}')
+
+        with patch.dict(sys.modules, foundation_mobile=mobile), \
+                patch.object(mobile, "TestDevice", return_value=self.device), \
+                patch("subprocess.run", side_effect=pending) as query, patch("time.sleep"), \
+                self.assertRaisesRegex(TimeoutError, "first frame"):
+            runner.verify(args, {}, args.out, driver=driver)
+        self.assertEqual(query.call_count, 25)
+        self.assertEqual(self.now, 280)
+        self.assertEqual(args.device_ready_timeout, 180)
+        self.assertFalse(json.loads((args.out / "mobile-session.json").read_text())["starts"])
+
+    def test_post_launch_timeout_retains_its_own_diagnosis(self):
+        with self.assertRaisesRegex(TimeoutError, "^later input$"):
+            with self.device.launch():
+                self.session.started({}, {"width": 412, "height": 915}, 80000)
+                self.now += 200
+                raise TimeoutError("later input")
+
+
 class MobileSessionTest(unittest.TestCase):
     def test_only_read_only_motion_probe_retries_a_busy_first_frame(self):
         from tools.e2e.foundation_mobile import MobileRun
@@ -237,10 +351,10 @@ class IosSystemFlowTest(unittest.TestCase):
         from types import SimpleNamespace
 
         with patch.object(TestDevice, "execute", return_value=b"/test"):
-            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=False))
 
         expected = iter([
-            [self.created],
+            ["--terminate-running-process", self.created],
             ["--terminate-running-process", self.created],
             ["--terminate-running-process", self.existing],
         ])
@@ -270,7 +384,7 @@ class IosSystemFlowTest(unittest.TestCase):
         from types import SimpleNamespace
 
         with patch.object(TestDevice, "execute", return_value=b"/test"):
-            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=False))
 
         calls = []
 
@@ -286,7 +400,7 @@ class IosSystemFlowTest(unittest.TestCase):
             with device.launch():
                 self.assertEqual(device.pid, 412)
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0][1], (self.created, PACKAGE))
+        self.assertEqual(calls[0][1], ("--terminate-running-process", self.created, PACKAGE))
         self.assertEqual(calls[1][1], ("--terminate-running-process", self.created, PACKAGE))
         self.assertEqual(cleanup.call_count, 2)
 
@@ -294,7 +408,7 @@ class IosSystemFlowTest(unittest.TestCase):
         from tools.e2e.foundation_mobile import TestDevice
         from types import SimpleNamespace
         with patch.object(TestDevice, "execute", return_value=b"/test"):
-            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True, out=Path(".")))
         device.pid = 381
         with patch.object(device, "screenshot"), \
              patch.object(device, "execute", side_effect=[b"com.apple.Preferences: 77", b"app.cavetto.devhost: 382"]):

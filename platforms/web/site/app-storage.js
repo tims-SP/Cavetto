@@ -1,0 +1,115 @@
+// Spec: docs/product/features/FTR-ECO-005-independent-apps.md
+// The package coordinator holds the selection lock for the lifetime of the
+// session. Only the host has access to this binding and its private snapshot.
+const encoder = new TextEncoder();
+const maxBusiness = 32 << 20; // Core migration::stage byte budget
+const bytes = value => encoder.encode(JSON.stringify(value)).byteLength;
+const validKey = key => typeof key === "string" && key.length > 0 &&
+  key.length <= 256 && encoder.encode(key).length <= 256;
+const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const denied = () => ({status:"denied"});
+
+export function validInstallation(id) {
+  return typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
+}
+
+export function validStorage(release) {
+  return ["granted", "denied", "not_requested"].includes(release?.storage);
+}
+
+function sameRelease(a, b) {
+  return a === b || Boolean(a && b && a.slot === b.slot && a.version === b.version &&
+    a.digest === b.digest && a.epoch === b.epoch && a.storage === b.storage && a.token === b.token);
+}
+
+function identity(record, release) {
+  return {id:record.id, publisher:record.publisher, installation:record.installation,
+    epoch:release.epoch, digest:release.digest};
+}
+
+async function readValues(store, record) {
+  const previous = record.active;
+  // The original read-only trial format had no business store or grants.
+  if (!previous || previous.storage === undefined) return Object.create(null);
+  if (!validStorage(previous)) throw Error("Invalid prior storage policy");
+  const saved = await store.readBusiness(record.id, record.installation, previous.slot, maxBusiness);
+  const expected = identity(record, previous);
+  if (!object(saved) || !object(saved.values) || bytes(saved) > maxBusiness ||
+      Object.keys(expected).some(k => saved[k] !== expected[k]) ||
+      Object.keys(saved.values).some(key => !validKey(key) ||
+        bytes({key, value:saved.values[key]}) > 65536)) throw Error("Invalid private app data");
+  return Object.assign(Object.create(null), saved.values);
+}
+
+// Both backends return a detached copy. Until a matching frame is accepted,
+// all trial writes are confined to this lease. The stable pointer changes
+// only after the inactive data slot and the package are both durable.
+export async function appStorage(store, record, info, signal) {
+  const {id, publisher, installation, active, candidate} = record;
+  const release = candidate ?? active;
+  if (!validInstallation(installation) || !validStorage(release) ||
+      !["a", "b"].includes(release.slot) || info.id !== id || info.publisher !== publisher ||
+      info.version !== release.version || info.digest !== release.digest ||
+      (candidate && candidate.slot === active?.slot)) throw Error("Invalid storage binding");
+  let retired = false, pending;
+  const permitted = release.storage === "granted" && info.capabilities.includes("storage.app");
+  async function current() {
+    if (retired || signal.aborted) return false;
+    const row = await store.read(id);
+    return !signal.aborted && !retired && row?.schema === 1 && row.id === id &&
+      row.publisher === publisher && row.installation === installation && row.enabled !== false &&
+      JSON.stringify(row.publicKey) === JSON.stringify(record.publicKey) &&
+      row.highest === record.highest && row.digest === record.digest &&
+      row.state === (candidate ? "activating" : "stable") &&
+      sameRelease(row.active, active) && sameRelease(row.candidate, candidate);
+  }
+  if (!await current()) throw Error("Stale installation");
+  const values = await readValues(store, record);
+  if (!await current()) throw Error("Retired installation");
+  const save = data => store.writeBusiness(id, installation, release.slot, data, maxBusiness);
+  const snapshot = identity(record, release);
+
+  /**
+   * @param {{id:string,action:string,args:{key:string,value?:unknown}}} request
+   * @param {AbortSignal} worker
+   */
+  async function invoke(request, worker) {
+    if (pending || retired || !permitted || request?.id !== "storage.app" || worker.aborted ||
+        !["get", "set"].includes(request.action)) return denied();
+    let done;
+    pending = new Promise(resolve => { done = resolve; });
+    try {
+      const {action, args} = request;
+      if (!object(args) || !validKey(args.key) || bytes(args) > 65536 ||
+          (action === "set" && !Object.hasOwn(args, "value")) ||
+          !await current() || worker.aborted) return denied();
+      const key = args.key;
+      if (action === "get") return {key, value:structuredClone(values[key] ?? null)};
+      const next = {...values, [key]:structuredClone(args.value)};
+      const data = {...snapshot, values:next};
+      if (bytes(data) > maxBusiness) return {status:"error"};
+      if (!candidate) await save(data);
+      if (!await current() || worker.aborted) return denied();
+      values[key] = next[key];
+      return {key, ok:true};
+    } catch { return {status:"error"}; }
+    finally {
+      pending = undefined;
+      done();
+    }
+  }
+
+  return {
+    invoke,
+    async close() {
+      retired = true;
+      await pending;
+    },
+    async stage() {
+      if (!candidate || !await current() || pending || retired) throw Error("Trial storage retired");
+      retired = true;
+      await save({...snapshot, values});
+      signal.throwIfAborted();
+    },
+  };
+}

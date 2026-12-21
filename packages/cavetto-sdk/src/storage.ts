@@ -1,3 +1,5 @@
+import { withinLimit } from "./utf8.ts";
+
 /** Values stored in the application's private JSON key-value store. */
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | {
   readonly [key: string]: JsonValue;
@@ -7,18 +9,6 @@ export type JsonValue = null | boolean | number | string | readonly JsonValue[] 
 export type StorageResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly code: "UNSUPPORTED_CAPABILITY" | "INVALID_ARGUMENT" | "DENIED" | "STORAGE_ERROR" };
-
-// SpiderMonkey does not require TextEncoder. Count Unicode scalars without allocating a buffer.
-function withinLimit(text: string, bytes: number): boolean {
-  if (text.length > bytes || /[\uD800-\uDFFF]/u.test(text)) return false;
-  let size = 0;
-  for (const char of text) {
-    const cp = char.codePointAt(0) ?? 0;
-    size += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-    if (size > bytes) return false;
-  }
-  return true;
-}
 
 function invoke(
   action: "get" | "set",

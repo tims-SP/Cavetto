@@ -36,8 +36,11 @@ Reader 在自己的存储空间保存所选文件的副本。原文件被移动�
 
 复制成功后打开 **Images**、**Books** 或 **Video**。如果应用能列出这个文件且尚未收录，**Latest from Files** 会标出刚复制的候选文件。已手动选择其他文件时，点 **Use latest** 切回最新文件。核对完整相对路径后，点 **Import image**、**Import book** 或 **Add video** 确认。再次选文件或重启工作台会清除上次提示。
 
-在 Books 中可按书名、作者或文件名搜索书架，有多条保存的摘录时可按文本、章节或标题搜索，选中结果不会跳页，直到点击 Go to passage。
-Images 可在当前分组内按文件名或标签筛选，Video 可在 Load subtitles 前搜索字幕文件名。
+文章保存后，选择 **Show receipt → Find in Home** 可按回执中的相对路径查找文件。已移走的文件不会出现在当前列表。打开 **Books → Saved articles & excerpts**，核对路径后选择 **Import book**，即可在书架上阅读这份副本。已导入的副本可直接按文件名在书架查找。
+
+Books 还支持按书名或作者搜索书架。多条摘录可按正文、章节或标题搜索。若所选摘录来自书架上的另一本书，选择 **Open source book** 恢复该书的阅读进度，再用 **Go to passage** 回到摘录位置。移除原书之后，仍可选择 **Export excerpt** 保存摘录。
+
+Images 可在当前分组内按文件名或标签筛选。选择 **Edit tags**，输入新标签并按 **Add tag**，也可移除已有标签。每张图片最多 16 个标签，每个标签不超过 32 个 UTF-8 字节。选择 **Export PNG** 后可在 **Exported images** 中找到副本，核对路径再按 **Import image**。Video 可在 **Load subtitles** 前搜索字幕文件名。
 Files 支持 All、Imports、Documents、Archive 筛选并与现有文本筛选组合，Clear 会重置两者。
 
 ## 实现与权限
@@ -69,12 +72,15 @@ node tools/build.mjs --all --profile=release
 cargo build --locked -p cavetto-dev-host -p cavetto-dev-cli --bins
 reports=$(mktemp -d)
 python3 tools/e2e/run-linux-reading.py --out "$reports/reading"
+python3 tools/e2e/run-linux-foundation-retrieve.py --out "$reports/retrieve"
 python3 tools/e2e/run-linux-workspace.py --width 320 --height 568 \
   --feed tests/fixtures/foundation.xml --out "$reports/narrow"
 python3 tools/e2e/run-linux-workspace.py --width 960 --height 680 --scale 1.5 \
   --feed tests/fixtures/foundation.xml --out "$reports/scaled"
 python3 tools/e2e/run-linux-connections.py --out "$reports/connections"
 ```
+
+跨应用找回测试在同一个临时配置中启动四次。先取消目录选择，再让保存任务等待写入，切换应用后取消并重试。核对文章和书摘的实际字节、回执和重启后的文件列表，再从 Markdown 副本切回原书，检查书签和摘录的位置。图片用例从临时配置的 `Imports/` 导入测试图，输入标签、旋转、转为灰度并调亮。逐像素检查导出的 PNG，重启后重新导入副本，在原图移除标签并确认两份文件都未改变。
 
 阅读测试使用默认欢迎文章，检查[分屏标题、翻页、搜索与暂存操作](../../docs/evidence/rune-linux-2026-12-19/workspace/reading/report.json)。工作台测试使用中英文夹具，检查五个主入口、设置详情、键盘搜索、最近打开、两种主题和重启恢复。进入设置底部的 **Review apps** 后，应能直接看到应用连接，与从顶部导航进入时相同。参见[窄窗操作记录](../../docs/evidence/rune-linux-2026-12-19/workspace/narrow-current/report.json)、[切页后的原图](../../docs/evidence/rune-linux-2026-12-19/workspace/narrow-current/review-apps.png)和[1.5 倍缩放记录](../../docs/evidence/rune-linux-2026-12-19/workspace/scaled-current/report.json)。窗口测试不覆盖分发安装或长期运行。
 

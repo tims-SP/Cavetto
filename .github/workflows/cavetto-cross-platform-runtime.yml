@@ -231,7 +231,7 @@ jobs:
           prefix-key: cavetto-xplat-macos-v3
           cache-on-failure: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run Solid 2.0/UIKit/bench + live iOS Simulator Standard TS Suite + iOS Device IPA
+      - name: Build JS bundles and run protocol and TypeScript tests on macOS
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -239,18 +239,30 @@ jobs:
           node tools/build.mjs --all --profile=debug
           npm run test:protocol
           npm run test:ts
+      - name: Build and test Rust on macOS and check iOS Simulator targets
+        run: |
+          set -euo pipefail
           cargo build --locked -p cavetto-dev-cli -p cavetto-dev-host --release
           cargo test --locked --workspace
           cargo test --locked -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
           cargo check --locked -p cavetto-scene-mutation --target aarch64-apple-ios-sim
           cargo check --locked -p cavetto-rune-host-renderer --target aarch64-apple-ios-sim
+      - name: Verify DevTools and capture live macOS frames
+        run: |
+          set -euo pipefail
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host --cli-bin target/release/cavetto-dev
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
+      - name: Run iOS Simulator checks and build the device IPA
+        run: |
+          set -euo pipefail
           ios_venv="$RUNNER_TEMP/cavetto-ios-venv"
           python3 -m venv "$ios_venv"
           "$ios_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
           mkdir -p deliverables
           "$ios_venv/bin/python" tools/e2e/run-ios-e2e.py --all --tls --profile release --build-device-ipa deliverables/CavettoDevHostIos-arm64-release.ipa --cli-bin target/release/cavetto-dev --suite-dir results/standard-suite
+      - name: Package macOS and iOS Simulator builds
+        run: |
+          set -euo pipefail
           python3 tools/package_interactive.py macos "$RUNNER_TEMP/macos-stage"
           tar -czf deliverables/interactive-macos-arm64.tar.gz -C "$RUNNER_TEMP/macos-stage" .
           tar -czf deliverables/interactive-ios-arm64-sim.tar.gz -C target/ios-dev-app CavettoDevHost.app
@@ -288,7 +300,7 @@ jobs:
           prefix-key: cavetto-xplat-windows-v3
           cache-on-failure: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run Windows Solid 2.0/UIKit/bench Standard TS Suite
+      - name: Build JS bundles and run protocol and TypeScript tests on Windows
         shell: bash
         run: |
           set -euo pipefail
@@ -297,11 +309,23 @@ jobs:
           node tools/build.mjs --all --profile=debug
           npm run test:protocol
           npm run test:ts
+      - name: Build and test Rust on Windows
+        shell: bash
+        run: |
+          set -euo pipefail
           cargo build --locked -p cavetto-dev-cli -p cavetto-dev-host --release
           cargo test --locked --workspace
           cargo test --locked -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness
+      - name: Verify DevTools and capture live Windows frames
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 tools/e2e/verify-devtools-convergence.py --profile release --host-bin target/release/cavetto-dev-host.exe --cli-bin target/release/cavetto-dev.exe
           python3 tools/e2e/run-cross-platform-e2e.py --all --profile release --tls --require-frame-capture --out-dir results/standard-suite
+      - name: Package the Windows build
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 tools/package_interactive.py windows deliverables/interactive-windows-amd64
       - uses: actions/upload-artifact@v4
         if: always()

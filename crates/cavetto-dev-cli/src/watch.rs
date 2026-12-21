@@ -36,9 +36,23 @@ fn failure(code: &str, message: &str) -> Value {
     json!({"ok":false, "error":{"code":code, "message":message}})
 }
 
+/// Require a painted build from the same runtime generation as app.status.
+pub(super) fn current_frame(reply: &Value, revision: &str) -> bool {
+    let telemetry = &reply["data"]["telemetry"];
+    let frame = &telemetry["project_frame"];
+    telemetry["browser_connected"] == true
+        && frame["code_revision"] == revision
+        && frame["generation"] == reply["data"]["app"]["generation_num"]
+        && frame["generation"] == telemetry["generation"]
+        && frame["frame_seq"] == telemetry["frame_seq"]
+        && ["frame_seq", "scene_revision", "generation"]
+            .iter()
+            .all(|key| frame[*key].as_u64().is_some_and(|v| v > 0))
+}
+
 // None means the caller can keep waiting. A failed build is a new result,
 // even when neither the active revision nor the painted scene changed.
-fn inspect(reply: Value, after: Option<&Cursor>) -> Option<Value> {
+fn inspect(reply: Value, after: Option<&Cursor>, expected: Option<&str>) -> Option<Value> {
     if reply["ok"] == false {
         return Some(reply);
     }
@@ -90,7 +104,25 @@ fn inspect(reply: Value, after: Option<&Cursor>) -> Option<Value> {
     if after.is_some_and(|c| c.sequence == sequence) {
         return None;
     }
-    let mut result = match (after, failed) {
+    let telemetry = &reply["data"]["telemetry"];
+    let frame = &telemetry["project_frame"];
+    let problem = failed.or_else(|| {
+        let revision = expected?;
+        if watch["active_code_revision"] != revision {
+            return Some(("WATCH_REVISION_MISMATCH",
+                "A different build is active. Compare the debug manifest and use the returned cursor for the next save."));
+        }
+        if telemetry["browser_connected"] != true {
+            return Some(("WATCH_BROWSER_UNAVAILABLE",
+                "Open the SDK Web Preview and check app status before acting."));
+        }
+        if !current_frame(&reply, revision) {
+            return Some(("WATCH_FRAME_UNCONFIRMED",
+                "The save completed without a current matching frame. Check app status and the preview before acting."));
+        }
+        None
+    });
+    let mut result = match (after, problem) {
         (Some(_), Some((code, message))) => failure(code, message),
         _ => json!({"ok":true}),
     };
@@ -99,6 +131,9 @@ fn inspect(reply: Value, after: Option<&Cursor>) -> Option<Value> {
         "cursor":format!("{session}:{sequence}"), "sequence":sequence, "outcome":outcome,
         "active_code_revision":watch["active_code_revision"],
     });
+    if frame.is_object() {
+        result["data"]["project_frame"] = frame.clone();
+    }
     Some(result)
 }
 
@@ -106,7 +141,12 @@ fn inspect(reply: Value, after: Option<&Cursor>) -> Option<Value> {
 ///
 /// # Errors
 /// Returns a CLI error for discovery, authentication setup or transport failure.
-pub(super) fn run(cli: &Cli, after: Option<&Cursor>, timeout_ms: u64) -> Result<Value, String> {
+pub(super) fn run(
+    cli: &Cli,
+    after: Option<&Cursor>,
+    expected: Option<&str>,
+    timeout_ms: u64,
+) -> Result<Value, String> {
     let endpoint = resolve_endpoint(cli)?;
     let token = control_credential(cli, &endpoint)?;
     let client = control_client(&endpoint, Duration::from_secs(15))?;
@@ -138,7 +178,7 @@ pub(super) fn run(cli: &Cli, after: Option<&Cursor>, timeout_ms: u64) -> Result<
         if Instant::now() >= deadline {
             return Ok(timeout());
         }
-        if let Some(result) = inspect(reply?, after) {
+        if let Some(result) = inspect(reply?, after, expected) {
             return Ok(result);
         }
         std::thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
@@ -149,6 +189,51 @@ pub(super) fn run(cli: &Cli, after: Option<&Cursor>, timeout_ms: u64) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn inspect(reply: Value, after: Option<&Cursor>) -> Option<Value> {
+        super::inspect(reply, after, None)
+    }
+
+    #[test]
+    fn a_save_alone_cannot_confirm_an_expected_preview() {
+        let cursor = "sess-a:0".parse::<Cursor>().unwrap();
+        let checked = |reply| super::inspect(reply, Some(&cursor), Some("rev-123")).unwrap();
+        let mut reply = status(1, "reloaded");
+        reply["data"]["app"] = json!({"generation_num": 2});
+        let t = &mut reply["data"]["telemetry"];
+        t["browser_connected"] = json!(true);
+        t["generation"] = json!(2);
+        t["frame_seq"] = json!(3);
+        t["project_frame"] = json!({
+            "code_revision":"rev-123", "generation":2, "scene_revision":1, "frame_seq":3
+        });
+        let ok = checked(reply.clone());
+        assert_eq!(ok["ok"], true);
+        assert_eq!(ok["data"]["project_frame"]["scene_revision"], 1);
+        for (key, value) in [
+            ("code_revision", json!("wrong")),
+            ("generation", json!(1)),
+            ("scene_revision", json!(0)),
+            ("frame_seq", json!(2)),
+        ] {
+            let mut stale = reply.clone();
+            stale["data"]["telemetry"]["project_frame"][key] = value;
+            let result = checked(stale);
+            assert_eq!(result["error"]["code"], "WATCH_FRAME_UNCONFIRMED");
+            assert_eq!(result["data"]["cursor"], "sess-a:1");
+        }
+        reply["data"]["telemetry"]["browser_connected"] = json!(false);
+        assert_eq!(
+            checked(reply.clone())["error"]["code"],
+            "WATCH_BROWSER_UNAVAILABLE"
+        );
+        reply["data"]["telemetry"]["project_watch"]["active_code_revision"] = json!("other");
+        assert_eq!(checked(reply)["error"]["code"], "WATCH_REVISION_MISMATCH");
+        assert_eq!(
+            checked(status(1, "reload_failed"))["error"]["code"],
+            "WATCH_RELOAD_FAILED"
+        );
+    }
 
     fn status(sequence: u64, outcome: &str) -> Value {
         json!({"ok":true,"sessionId":"sess-a","data":{"telemetry":{"project_watch":{

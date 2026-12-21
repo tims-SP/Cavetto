@@ -15,7 +15,7 @@ struct Revision {
     digest: String,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct State {
     publisher: String,
@@ -166,11 +166,16 @@ impl Registry {
             .join(format!("{}.cavetto", rev.digest)))
     }
 
-    fn verified(&self, rev: &Revision) -> Result<Package> {
+    fn checked_archive(&self, rev: &Revision) -> Result<Vec<u8>> {
         let bytes = read(&self.path(rev)?, MAX_PACKAGE)?;
         if hash(&bytes) != rev.digest {
             return Err("installed release digest mismatch".into());
         }
+        Ok(bytes)
+    }
+
+    fn verified(&self, rev: &Revision) -> Result<Package> {
+        let bytes = self.checked_archive(rev)?;
         let package = verify(&self.public, &bytes)?;
         if package.version != rev.version {
             return Err("installed release version mismatch".into());
@@ -450,6 +455,17 @@ impl Session {
             .get_or_init(|| {
                 let mut next = self.registry.state.clone();
                 if let Some(trial) = next.trial.take() {
+                    // The frame proves the in-memory snapshot worked. Publish only
+                    // if the same signed bytes and trial still exist on disk.
+                    let archive = self.registry.checked_archive(&trial).map(drop);
+                    if load(&self.registry.root)? != self.registry.state {
+                        return Err("installation changed during trial".into());
+                    }
+                    if let Err(error) = archive {
+                        next.recovery = Some(error.clone());
+                        self.registry.persist(&next)?;
+                        return Err(error);
+                    }
                     if next
                         .highest
                         .as_ref()

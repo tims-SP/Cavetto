@@ -3,6 +3,10 @@ import type { Element } from "solid-js";
 import { flush as flushSolid, render } from "../../../renderers/solid.js";
 import { flush, getRoot, resetScene } from "../../../shared/scene.js";
 
+export { clipboard } from "./clipboard.ts";
+export type { ClipboardResult } from "./clipboard.ts";
+export { notifications } from "./notifications.ts";
+export type { NotificationResult } from "./notifications.ts";
 export { picker } from "./picker.ts";
 export type { PickTextFailure, PickTextResult } from "./picker.ts";
 export { storage } from "./storage.ts";

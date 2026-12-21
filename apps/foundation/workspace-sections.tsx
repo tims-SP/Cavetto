@@ -2,7 +2,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { Action, applications, Heading, theme } from "./app.tsx";
 import { Apps, type AppsProps } from "./workspace-apps.tsx";
-import { Settings } from "./workspace-settings.tsx";
+import { AccessReview, Settings, type ReviewCapability } from "./workspace-settings.tsx";
 import {
   Box, canOpenApplication, providerVersion, runtimeIdentity, runtimeLabel, sections,
   type Mounted, type PaneProps, type Task,
@@ -27,11 +27,15 @@ function warning(phase: string) {
   return ["failed", "unknown", "conflict"].includes(phase);
 }
 
-function SaveRow(props: { task: Task; id?: string }) {
+function pending(phase: string) {
+  return ["waiting", "preparing", "committing", "verifying", "cancelling"].includes(phase);
+}
+
+function SaveRow(props: { task: Task; id?: string; follow?: (() => void) | undefined; selected?: boolean }) {
   const size = () => {
     const { prepared, phase, bytes } = props.task;
     if (bytes === undefined) return "";
-    const progress = prepared !== undefined && ["waiting", "preparing", "committing", "cancelling"].includes(phase);
+    const progress = prepared !== undefined && pending(phase);
     return (progress ? prepared + " / " : "") + bytes + " bytes";
   };
   return (
@@ -48,6 +52,13 @@ function SaveRow(props: { task: Task; id?: string }) {
       </Show>
       <Show when={size()}>
         <label color={theme().muted} fontSize={13}>{size()}</label>
+      </Show>
+      <Show when={props.follow}>
+        <Action id={"activity-follow-" + props.task.id} compact disabled={!!props.selected}
+          onClick={() => props.follow?.()}>
+          {pending(props.task.phase) ? (props.selected ? "Following" : "Follow")
+            : (props.selected ? "Selected" : "Select")}
+        </Action>
       </Show>
     </row>
   );
@@ -93,14 +104,28 @@ export function RecentSaves(props: PaneProps) {
 function Activity(props: PaneProps) {
   const tasks = () => props.state.workspace?.tasks;
   const latest = () => props.state.workspace?.latestSave;
-  const [offset, setOffset] = createSignal(0);
+  const watch = () => props.state.workspace?.activityWatch;
+  const selected = () => tasks()?.find(task => task.id === watch()?.selected);
+  // History has no delegation or destination. Only offer navigation.
+  // Board must obtain a new Save as request, and Files owns confirmation.
+  const canReview = () => {
+    const task = selected();
+    const rows = tasks();
+    return task && rows && !watch()?.error && task.id === rows[0]?.id
+      && (task.phase === "conflict" || task.phase === "failed")
+      && latest()?.status === task.phase && !rows.some(row => pending(row.phase))
+      && canOpenApplication(props.state, "board");
+  };
+  const [allPage, setAllPage] = createSignal(0);
+  const [issuesPage, setIssuesPage] = createSignal(0);
   const [issues, setIssues] = createSignal(false);
   const filtered = () => (tasks() || []).filter(task => !issues() || warning(task.phase));
   const pages = () => Math.ceil(filtered().length / pageSize);
-  const page = () => Math.min(offset(), Math.max(0, pages() - 1));
-  const toggle = () => {
-    setOffset(0);
-    setIssues(!issues());
+  const page = () => Math.min(issues() ? issuesPage() : allPage(), Math.max(0, pages() - 1));
+  const turn = (delta: number) => {
+    const next = Math.max(0, Math.min(page() + delta, pages() - 1));
+    if (issues()) setIssuesPage(next);
+    else setAllPage(next);
   };
   return (
     <column gap={14} minWidth={0} flexShrink={0}>
@@ -125,13 +150,37 @@ function Activity(props: PaneProps) {
         </row>
       </Box>
       <Box title="Save history">
+        <Show when={watch()?.error}>
+          <label id="activity-watch-error" color={theme().warn} role="status" width="full">
+            Could not follow this save. Select a task in the current list.
+          </label>
+        </Show>
+        <Show when={selected()}>
+          {task => (
+            <label id={watch()?.updated ? "activity-watch-update" : "activity-watch-selected"}
+              color={warning(task().phase) ? theme().warn : theme().ink} role="status" width="full">
+              {(watch()?.updated ? "Save updated" : pending(task().phase) ? "Following" : "Selected")
+                + " · " + task().id + " · " + (phases[task().phase] || task().phase)}
+            </label>
+          )}
+        </Show>
+        <Show when={canReview()}>
+          <row gap={10} flexWrap={true} align="center">
+            <Action id="activity-review-board" compact onClick={() => props.request("board")}>
+              Review on Board
+            </Action>
+            <label minWidth={180} flex={1} color={theme().muted} fontSize={13}>
+              To try again, choose an article, use Save as… and confirm a destination in Files.
+            </label>
+          </row>
+        </Show>
         <Show when={tasks()?.length} fallback={
           <label id="activity-empty" color={theme().muted}>
             {tasks() ? "No save tasks in this profile." : "Task history is unavailable."}
           </label>
         }>
           <row gap={8} align="center" flexWrap={true}>
-            <Action id="activity-filter" compact primary={issues()} onClick={toggle}>
+            <Action id="activity-filter" compact primary={issues()} onClick={() => setIssues(!issues())}>
               {issues() ? "Show all saves" : "Show issues"}
             </Action>
             <label id="activity-count" fontSize={13} color={theme().muted}>
@@ -142,15 +191,20 @@ function Activity(props: PaneProps) {
             <label id="activity-no-issues" color={theme().muted}>No issues in the available history.</label>
           </Show>
           <For each={filtered().slice(page() * pageSize, (page() + 1) * pageSize)}>
-            {task => <SaveRow task={task} />}
+            {task => (
+              <SaveRow task={task} selected={watch()?.selected === task.id}
+                follow={watch() && task.revision !== undefined
+                  ? () => props.request("follow_activity_task", { id: task.id, revision: task.revision })
+                  : undefined} />
+            )}
           </For>
           <Show when={pages() > 1}>
             <row gap={10} align="center" flexWrap={true}>
-              <Action id="activity-prev" disabled={page() === 0} compact onClick={() => setOffset(page() - 1)}>
+              <Action id="activity-prev" disabled={page() === 0} compact onClick={() => turn(-1)}>
                 Newer
               </Action>
               <label id="activity-page" color={theme().muted}>{page() + 1 + " / " + pages()}</label>
-              <Action id="activity-next" disabled={page() + 1 === pages()} compact onClick={() => setOffset(page() + 1)}>
+              <Action id="activity-next" disabled={page() + 1 === pages()} compact onClick={() => turn(1)}>
                 Older
               </Action>
             </row>
@@ -213,6 +267,16 @@ function Control(props: PaneProps) {
 }
 
 export function WorkspaceSection(props: AppsProps) {
+  const [review, setReview] = createSignal<ReviewCapability | null>(previous => {
+    const session = props.state.workspace;
+    return session?.section === "apps" && session.managerAvailable && !props.installedSearch ? previous ?? null : null;
+  });
+  function reviewAccess(capability: ReviewCapability) {
+    if (!props.state.workspace?.managerAvailable) return;
+    setReview(capability);
+    props.request("workspace", { section: "apps" });
+  }
+
   // Rune stores scroll by the mounted node. A page change needs its own
   // scroll container. Fresh activity, permission or theme data does not.
   return (
@@ -233,12 +297,21 @@ export function WorkspaceSection(props: AppsProps) {
             </Show>
           </row>
           <Show when={section === "apps"}>
-            <Apps state={props.state} request={props.request}
-              installedSearch={props.installedSearch} clearSearch={props.clearSearch} />
+            <Show when={review()} fallback={
+              <Apps state={props.state} request={props.request}
+                installedSearch={props.installedSearch} clearSearch={props.clearSearch} />
+            }>
+              {capability => (
+                <AccessReview state={props.state} request={props.request} capability={capability()}
+                  close={() => setReview(null)} />
+              )}
+            </Show>
           </Show>
           <Show when={section === "activity"}><Activity state={props.state} request={props.request} /></Show>
           <Show when={section === "control"}><Control state={props.state} request={props.request} /></Show>
-          <Show when={section === "settings"}><Settings state={props.state} request={props.request} /></Show>
+          <Show when={section === "settings"}>
+            <Settings state={props.state} request={props.request} review={reviewAccess} />
+          </Show>
         </column>
       )}
     </Show>

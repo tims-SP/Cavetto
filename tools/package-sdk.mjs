@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { solidPlugin } from "./app-build.mjs";
+import { buildDefines, solidPlugin } from "./app-build.mjs";
 
 process.chdir(fileURLToPath(new URL("../", import.meta.url)));
 const output = "packages/cavetto-sdk/dist";
@@ -36,7 +36,7 @@ for (const mode of ["debug", "release"]) {
     platform: "neutral",
     minifySyntax: release,
     sourcemap: release ? false : "inline",
-    define: { "process.env.NODE_ENV": JSON.stringify(release ? "production" : "development") },
+    define: buildDefines(release),
     plugins: [solidPlugin(release)],
   });
 }

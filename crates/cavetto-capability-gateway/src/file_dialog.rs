@@ -57,6 +57,13 @@ impl FileDialogReport {
         if !cfg!(all(target_os = "linux", feature = "linux-file-portal")) {
             return Self::unavailable("linux");
         }
+        Self::desktop("linux", "linux-file-portal")
+    }
+
+    pub(crate) fn desktop(target: &str, implementation: &str) -> Self {
+        if target != std::env::consts::OS {
+            return Self::unavailable(target);
+        }
         let route = FileDialog::system_support();
         let availability = |configured| {
             if configured {
@@ -69,8 +76,8 @@ impl FileDialogReport {
         };
         Self {
             support: SupportState::Supported {
-                provider_id: "linux.storage.file_picker".into(),
-                implementation: "linux-file-portal".into(),
+                provider_id: format!("{target}.storage.file_picker"),
+                implementation: implementation.into(),
             },
             select_file: availability(route.select_file),
             open_folder: availability(route.open_folder),
@@ -332,7 +339,11 @@ impl AppGateway {
     }
 }
 
-#[cfg(not(all(target_os = "linux", feature = "linux-file-portal")))]
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    all(target_os = "linux", feature = "linux-file-portal")
+)))]
 mod platform {
     use super::*;
 
@@ -352,6 +363,70 @@ mod platform {
 #[cfg(all(target_os = "linux", feature = "linux-file-portal"))]
 #[path = "file_dialog_linux.rs"]
 mod platform;
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[path = "file_dialog_desktop.rs"]
+mod desktop;
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod platform {
+    use super::*;
+
+    pub(super) fn support() -> FileDialogSupport {
+        FileDialogSupport {
+            select_file: desktop::configured(false),
+            open_folder: desktop::configured(true),
+        }
+    }
+
+    pub(super) fn open_selected(path: &Path) -> Result<std::fs::File, String> {
+        desktop::open_selected(path).map_err(|_| "choose a regular local file without links".into())
+    }
+
+    pub(super) fn start(owner: DialogOwner, dir: Option<PathBuf>) -> Result<FileDialog, String> {
+        let title = match &owner {
+            DialogOwner::Document(_, app) => format!("Open one document for {app}"),
+            DialogOwner::Application(_) => "Import a file into Cavetto Home".to_owned(),
+            DialogOwner::Installer(InstallationFile::Package) => {
+                "Select a Cavetto application package".to_owned()
+            }
+            DialogOwner::Installer(InstallationFile::PublisherKey) => {
+                "Select the publisher’s public key".to_owned()
+            }
+            DialogOwner::Installer(InstallationFile::RegistryAccess) => {
+                "Select access to a local Cavetto registry".to_owned()
+            }
+        };
+        let (send, response) = mpsc::sync_channel(1);
+        let (cancel, mut cancelled) = oneshot::channel();
+        let worker = std::thread::Builder::new()
+            .name("cavetto-file-dialog".into())
+            .spawn(move || {
+                let result = desktop::run(&title, dir.as_deref(), || {
+                    !matches!(
+                        cancelled.try_recv(),
+                        Err(oneshot::error::TryRecvError::Empty)
+                    )
+                });
+                let response = match result {
+                    Ok(None) => Ok(FileDialogResult::Cancelled),
+                    Ok(Some(_)) if dir.is_some() => Ok(FileDialogResult::Opened),
+                    Ok(Some(path)) => Ok(FileDialogResult::Selected(path)),
+                    Err(_) => Err("desktop operation failed".into()),
+                };
+                // The owner may already have retired the request.
+                drop(send.send(response));
+            })
+            .map_err(|_| "could not start file dialog")?;
+        Ok(FileDialog {
+            owner,
+            selected: false,
+            response,
+            cancel: Some(cancel),
+            worker: Some(worker),
+        })
+    }
+}
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {

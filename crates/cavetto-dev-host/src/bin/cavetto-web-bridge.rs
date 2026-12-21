@@ -225,7 +225,10 @@ struct WebProxyHostDriver {
 
 impl WebProxyHostDriver {
     fn reload(&self, supplied: Option<&str>) -> Result<u64, String> {
-        let next_generation = self.shared.0.lock().generation + 1;
+        let (next_generation, previous_epoch) = {
+            let state = self.shared.0.lock();
+            (state.generation + 1, state.scene_epoch())
+        };
         let mut payload = json!({ "generation": next_generation });
         if let Some(project) = &self.project {
             payload["candidate"] = project.stage(supplied, true)?;
@@ -243,7 +246,10 @@ impl WebProxyHostDriver {
         let data = result?;
         let state = self.shared.0.lock();
         let revision = data["sceneRevision"].as_u64().ok_or("missing reload revision")?;
-        if state.generation != next_generation || revision == 0 || state.painted_scene_rev < revision {
+        if state.generation != next_generation || data["generation"] != next_generation
+            || state.scene_epoch() != previous_epoch + 1
+            || revision == 0 || state.painted_scene_rev < revision
+        {
             return Err("Web Preview did not confirm the reloaded frame".into());
         }
         Ok(revision)
@@ -742,7 +748,9 @@ impl HostDriver for WebProxyHostDriver {
             .browser_reports
             .get("uaMemoryBytes")
             .and_then(Value::as_u64);
+        let connected = g.last_browser_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(5));
         json!({
+            "project_frame": if connected { g.project_frame() } else { None },
             "project_watch": project_watch,
             "project_file_picker": project_file_picker,
             "backend": self.ui_backend_name(),
@@ -751,7 +759,7 @@ impl HostDriver for WebProxyHostDriver {
             "gpu_fallback": g.browser_reports["gpuFallback"],
             "frame_seq": g.frame_seq,
             "generation": g.generation,
-            "browser_connected": g.last_browser_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
+            "browser_connected": connected,
             "first_frame_ms": first_frame_ms,
             "browser_frames_painted": frames_painted,
             "browser_ua_memory_bytes": ua_memory_bytes,
@@ -1558,7 +1566,7 @@ async fn handle_web_conn(
             if route == inspect_source::ROUTE {
                 return inspect_source::resolve(&rt_core, project, &shared.0, &body);
             }
-            project.request(&rt_core, &route, &body)
+            project.request(&rt_core, &shared.0, &route, &body)
         }).await;
         match result {
             Ok(Ok(data)) => send_response(&mut stream, "200 OK", "application/json", data.to_string().as_bytes(), coop_coep, "Cache-Control: no-store\r\n").await,

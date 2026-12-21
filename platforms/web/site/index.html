@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#151714">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Cavetto</title>
+  <link rel="icon" href="/cavetto.svg" type="image/svg+xml">
+  <link rel="manifest" href="/app.webmanifest">
+  <link rel="stylesheet" href="/site.css">
+  <script type="module" src="/start.js"></script>
+</head>
+<body>
+  <main id="startup">
+    <section>
+      <img alt="" src="/cavetto.svg" width="64" height="64">
+      <h1>Cavetto</h1>
+      <p role="status" id="status">Opening your workspace…</p>
+      <noscript>Turn on JavaScript to open your workspace.</noscript>
+      <button id="retry" hidden>Try again</button>
+    </section>
+  </main>
+  <dialog id="package-review" aria-labelledby="package-title">
+    <h2 id="package-title">Install a signed app</h2>
+    <p>Choose a Cavetto package and the publisher’s public key from a separate, trusted source.</p>
+    <button id="package-file">Choose package</button>
+    <button id="package-key" hidden>Choose public key</button>
+    <dl hidden></dl>
+    <p role="status"></p>
+    <footer>
+      <button id="package-close" autofocus>Close</button>
+      <button id="package-deny-storage" hidden>Install without storage</button>
+      <button id="package-approve" hidden>Trust publisher and install</button>
+    </footer>
+  </dialog>
+  <dialog id="installed-app" aria-labelledby="installed-title">
+    <header>
+      <h2 id="installed-title"></h2>
+      <button id="installed-close" autofocus>Close</button>
+    </header>
+    <p role="status"></p>
+    <footer>
+      <button id="installed-permission" hidden></button>
+      <button id="installed-cancel" hidden>Cancel</button>
+    </footer>
+  </dialog>
+  <aside id="notice" hidden>
+    <span role="status"></span>
+    <button aria-label="Dismiss">OK</button>
+  </aside>
+</body>
+</html>

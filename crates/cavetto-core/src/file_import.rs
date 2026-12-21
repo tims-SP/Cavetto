@@ -357,7 +357,16 @@ fn validate_document(
 fn checked_directory(path: &Path) -> Result<PathBuf, Error> {
     let absolute = std::path::absolute(path).map_err(|_| Error::Storage)?;
     let actual = absolute.canonicalize().map_err(|_| Error::Storage)?;
-    if actual != absolute || !actual.is_dir() {
+    // Windows canonicalization adds the verbatim disk prefix even to a
+    // regular absolute path. Keep it for matching against the OS selection.
+    let direct = actual == absolute;
+    #[cfg(windows)]
+    let direct = direct
+        || actual
+            .to_str()
+            .and_then(|path| path.strip_prefix(r"\\?\"))
+            .is_some_and(|path| Path::new(path) == absolute);
+    if !direct || !actual.is_dir() {
         return Err(Error::Storage);
     }
     Ok(actual)
@@ -503,6 +512,20 @@ mod tests {
     use crate::package::Manifest;
     use sha2::{Digest, Sha256};
     use std::fs;
+
+    #[cfg(windows)]
+    #[test]
+    fn normal_drive_and_verbatim_profile_paths_protect_the_same_tree() {
+        let temp = tempfile::tempdir().unwrap();
+        let actual = temp.path().canonicalize().unwrap();
+        let plain = Path::new(actual.to_str().unwrap().strip_prefix(r"\\?\").unwrap());
+        assert_eq!(checked_directory(plain).unwrap(), actual);
+        let profile = Scope::Source(plain.to_path_buf());
+        assert_eq!(
+            destination(&profile, &actual.join("private.txt"), text),
+            Err(Error::Denied)
+        );
+    }
 
     #[test]
     fn private_checks_can_only_narrow_the_selection_before_publication() {

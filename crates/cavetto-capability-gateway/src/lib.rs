@@ -1,8 +1,11 @@
 //! Spec: docs/specs/capability-and-platform.md (CON-APP-GATEWAY, CON-NETWORK-GATEWAY, CON-PLATFORM-CORE, CTR-PLATFORM-NATIVE-API, CTR-NETWORK-GATEWAY)
+mod clipboard;
 mod credential_vault;
 pub use credential_vault::CredentialVault;
 mod persistence;
 mod app_gateway;
+mod installed_access;
+pub use installed_access::{AccessChange, AccessOrigin, InstalledAccess};
 pub use app_gateway::{AppGateway, FileLock};
 
 mod file_dialog;
@@ -278,12 +281,9 @@ mod tests {
         assert!(engine.is_handle_active(&h));
 
         let engine2 = Arc::new(DynamicPermissionEngine::new(Some(grants_path), Some(store.clone())).unwrap());
-        let backend2 = LinuxHostBackend::new(dir.path().join("app"), engine2.clone()).unwrap();
-        assert_eq!(
-            backend2.invoke(&c, "clipboard", "read", &json!({}))
-                .unwrap()["text"],
-            ""
-        );
+        let _backend2 = LinuxHostBackend::new(dir.path().join("app"), engine2.clone()).unwrap();
+        // Verify the restored grant without reading a developer's system clipboard.
+        assert!(engine2.evaluate(&c, "clipboard", None, None, false).allowed);
 
         // OS revocation sync terminates active handle immediately
         engine.deny_or_revoke(&c, "clipboard", true, "os permission revoked").unwrap();

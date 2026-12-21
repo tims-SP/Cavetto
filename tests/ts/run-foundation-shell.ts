@@ -183,6 +183,38 @@ function verifyReader() {
   updated.act("article-open-first", null);
   updated.act("collect", null);
   assert.deepEqual(updated.warnings, []);
+  // An unchanged local file can receive a fresh revision from the picker.
+  // Reproduce the six-entry Atom flow after returning from Board on page two.
+  const retry = provider("feed-reader");
+  const articles = Array.from({ length: 6 }, (_, i) => ({
+    id: String(i + 1), title: "Field notes", pages: ["Entry " + (i + 1), "End " + (i + 1)],
+  }));
+  const reading = { articles, feed: initial, trackProgress: true, progress: { id: "5", page: 1 } };
+  retry.update({ ...reading, openArticle: "5" });
+  assert.ok(retry.contains("End 5"));
+  retry.act("reader-source-menu", null);
+  retry.act("reader-open-feed", { action: "open_feed" });
+  retry.update({ ...reading, feed: { ...initial, pending: true } });
+  retry.update({ ...reading, feed: { ...initial, status: "Choose a valid feed." } });
+  retry.act("collect", { action: "collect", id: "5" });
+  retry.act("reader-open-feed", { action: "open_feed" });
+  retry.update({ ...reading, feed: { ...initial, pending: true } });
+  const reopened = { ...reading, articles: structuredClone(articles), feed: { ...initial, revision: 2 } };
+  retry.update(reopened);
+  retry.act("collect", { action: "collect", id: "5" });
+  retry.act("article-page-prev", { action: "read_progress", id: "5", page: 0 });
+  // An explicit request from Board takes priority. A reused ID with edited
+  // pages cannot carry the old cursor into a new document.
+  retry.update({ ...reading, openArticle: "3", feed: { ...initial, revision: 3 } });
+  retry.act("collect", { action: "collect", id: "3" });
+  const edited = articles.map(entry => entry.id === "3" ? { ...entry, pages: ["Edited"] } : entry);
+  retry.update({ ...reading, articles: edited, feed: { ...initial, revision: 4 } });
+  retry.act("collect", { action: "collect", id: "1" });
+  // A new order still starts a fresh reading list. Do not infer identity by title.
+  retry.update({ ...reading, articles: edited.slice().reverse(), feed: { ...initial, revision: 5 } });
+  retry.act("collect", { action: "collect", id: "6" });
+  assert.deepEqual(retry.warnings, []);
+
   const local = provider("feed-reader");
   const data = { source: "welcome", pending: false, canOpen: true, notice: "Stored locally." };
   local.update({ articles: [a, b], feed: data });
@@ -230,6 +262,64 @@ function verifyBoard() {
   act("board-remove", { action: "remove", id: "a" });
   update({ items: [second] });
   act("save-as", { action: "save_as", id: "b" });
+
+  const readable = { ...first, canRead: true };
+  const missing = { id: "b", title: "Article unavailable", canRead: false };
+  const third = { ...missing, id: "c" };
+  update({ items: [readable, missing, third] });
+  act("board-next", null);
+  assert.ok(created("board-next-readable"));
+  act("board-next-readable", null);
+  act("board-read", { action: "read_collected", id: "a" });
+  act("board-next", null);
+  update({ items: [{ ...missing, id: "a" }, missing, third], saveBlocked: true });
+  act("board-next-readable", null);
+  update({ items: [readable, { ...second, canRead: true }, third] });
+  act("board-read", { action: "read_collected", id: "b" });
+  update({ items: [], storageDenied: true, unavailable: true });
+  update({ items: [readable, { ...second, canRead: true }, third] });
+  act("board-read", { action: "read_collected", id: "b" });
+  act("save-as", { action: "save_as", id: "b" });
+  const sameTitle = { id: "c", title: "Second", canRead: true };
+  const reordered = [sameTitle, readable, { ...second, canRead: true }];
+  update({ items: reordered });
+  assert.ok(created("board-last-request"), "return to the original digest even after collecting a namesake");
+  update({ items: reordered, saveBlocked: true });
+  act("board-last-request", null);
+  act("board-read", { action: "read_collected", id: "c" });
+  update({ items: reordered });
+  act("board-last-request", null);
+  act("board-read", { action: "read_collected", id: "b" });
+  act("board-next", null);
+  assert.ok(created("board-last-request"));
+  update({ items: [sameTitle, readable] });
+  update({ items: reordered });
+  assert.ok(!created("board-last-request"), "removing a reference retires its request");
+  act("board-last-request", null);
+  act("board-read", { action: "read_collected", id: "c" });
+
+  // Recovery can reorder references. Preserve the chosen digest, even if
+  // the restored first entry has the same title and the first retry fails.
+  const copy = { ...second, canRead: true };
+  update({ items: [readable, sameTitle, copy] });
+  act("board-prev", null);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    update({ items: [], unavailable: true });
+    act("board-retry", { action: "retry_board" });
+  }
+  update({ items: [sameTitle, copy] });
+  act("board-retry", null);
+  act("board-read", { action: "read_collected", id: "b" });
+  update({ items: [readable, sameTitle, copy] });
+  act("board-read", { action: "read_collected", id: "a" });
+
+  // Never resurrect a choice that was absent in a recovered collection.
+  act("board-prev", null);
+  update({ items: [], unavailable: true });
+  act("board-retry", { action: "retry_board" });
+  update({ items: [readable, sameTitle] });
+  update({ items: [readable, sameTitle, copy] });
+  act("board-read", { action: "read_collected", id: "a" });
   assert.deepEqual(warnings, []);
 }
 
@@ -427,6 +517,41 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("apps-launch-0", { action: "launch_installed", id: a.id });
   enter("apps", { catalogIncomplete: false, installed: [] });
   assert.ok(created("apps-empty") && contains("No additional apps installed."));
+  // A selected app can move as the manager rescans, even between same-name packages.
+  const twin = { ...b, label: a.label, publisher: "e".repeat(64), digest: "a".repeat(64) };
+  enter("apps", { installed: [a, twin] });
+  input("apps-search", "org.example.calendar", 1);
+  act("apps-info-1", null);
+  act("apps-focus-1", null);
+  assert.ok(created("apps-focus") && contains("Selected · org.example.calendar · v1"));
+  act("apps-manage", { action: "manage_apps" });
+  enter("apps", { managerOpen: true, installed: [{ ...twin, enabled: false }, a] });
+  assert.ok(created("apps-details-0") && contains("Disabled"));
+  act("apps-launch-0", null);
+  act("apps-launch-1", null);
+  enter("apps", { installed: [twin, a] });
+  act("apps-launch-0", { action: "launch_installed", id: twin.id });
+  const replacement = { ...twin, digest: "b".repeat(64), capabilities: ["file.picker"] };
+  enter("apps", { installed: [replacement, a] });
+  assert.ok(contains("Package changed") && contains("Review changes"));
+  act("apps-launch-0", null);
+  act("apps-info-0", null);
+  assert.ok(created("apps-picker-access-0") && !created("apps-storage-access-0"));
+  act("apps-launch-0", { action: "launch_installed", id: twin.id });
+  enter("apps", { installed: [{ ...replacement, publisher: a.publisher }, a] });
+  assert.ok(contains("Package changed"));
+  act("apps-launch-0", null);
+  enter("apps", { catalogIncomplete: true, installed: [a] });
+  assert.ok(created("apps-missing") && !created("apps-launch-0"));
+  act("apps-launch-0", null);
+  enter("apps", { installed: [a, { ...replacement, version: 2 }] });
+  assert.ok(contains("Package changed"));
+  act("apps-launch-1", null);
+  act("apps-back", null);
+  assert.ok(created("apps-search"));
+  act("apps-launch-0", null);
+  act("apps-launch-1", { action: "launch_installed", id: twin.id });
+  input("apps-search", "", 2);
   const links = [
     { capability: "collect", caller: "feed-reader", provider: "staging-board", version: 1, allowed: true },
     { capability: "save", caller: "staging-board", provider: "file-manager", version: 1, allowed: false },
@@ -438,6 +563,36 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.ok(contains("Not allowed") && contains("Allowed") && created("provider-access-readonly"));
   act("provider-collect-revoke", null);
   act("provider-save-allow", null);
+  act("builtin-info-reader", null);
+  act("builtin-connections-reader", null);
+  assert.ok(contains("Reader connections") && created("provider-access-readonly"));
+  act("provider-save-allow", null);
+  act("provider-collect-revoke", null);
+  grants(true);
+  assert.ok(created("provider-collect-revoke") && !created("provider-save-allow"));
+  act("provider-save-allow", null);
+  act("provider-collect-revoke", { action: "provider_access", change: "revoke", capability: "collect" });
+  act("nav-reader", { action: "reader" });
+  enter("home");
+  grants(true);
+  act("builtin-info-files", null);
+  act("builtin-connections-files", null);
+  assert.ok(contains("Files connections") && created("provider-save-allow") && !created("provider-collect-revoke"));
+  act("provider-collect-revoke", null);
+  act("provider-save-allow", { action: "provider_access", change: "allow", capability: "save" });
+  act("provider-save-confirm", null);
+  grants(true, true);
+  assert.ok(created("provider-save-confirm"));
+  act("connections-back", { action: "dismiss_provider_access" });
+  grants(true);
+  act("provider-save-confirm", null);
+  act("builtin-info-board", null);
+  act("builtin-connections-board", null);
+  assert.ok(contains("Board connections") && created("provider-save-allow") && created("provider-collect-revoke"));
+  enter("apps", { access: { available: false, unreadable: true, links: [] } });
+  assert.ok(created("provider-access-error") && created("builtin-info-board"));
+  act("provider-save-allow", null);
+  act("connections-back", null);
   grants(true);
   act("builtin-info-reader", null);
   assert.ok(created("builtin-details-reader") && contains("Running"));
@@ -470,10 +625,58 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.ok(contains("2 / 2") && contains("Save · save-8") && contains("Name already in use"));
   act("activity-filter", null);
   assert.ok(contains("1 task") && !contains("Save · save-0"));
+  act("activity-filter", null);
+  assert.ok(contains("2 / 2") && !contains("Save · save-0"), "Return to the previous save page");
+  const history = Array.from({ length: 18 }, (_, n) => ({
+    id: "item-" + n, phase: n % 2 ? "failed" : "saved",
+  }));
+  enter("activity", { tasks: history });
+  assert.ok(contains("2 / 3") && contains("Save · item-8"));
+  act("activity-next", null);
+  assert.ok(contains("3 / 3") && contains("Save · item-16"));
+  act("activity-filter", null);
+  assert.ok(contains("1 / 2") && contains("Save · item-1"));
+  act("activity-next", null);
+  assert.ok(contains("2 / 2") && contains("Save · item-17"));
+  act("activity-filter", null);
+  assert.ok(contains("3 / 3") && contains("Save · item-16"));
+  act("activity-filter", null);
+  assert.ok(contains("2 / 2") && !contains("Save · item-1"), "Issues keep their own page");
+  enter("activity", { tasks });
+  assert.ok(contains("1 task") && contains("Save · save-8"), "Shrink to the last available page");
   enter("activity", { latestSave: { status: "saved", bytes: 1234 } });
   assert.ok(contains("Saved · 1234 bytes") && created("activity-no-issues"));
   act("activity-filter", null);
   assert.ok(contains("Saved") && contains("1234 bytes"));
+  const watched = { id: "a1b2c3d4", phase: "waiting", revision: 2, bytes: 85, prepared: 0 };
+  const activityWatch = { selected: null, updated: false, error: false };
+  enter("activity", { tasks: [watched] });
+  assert.ok(!created("activity-follow-a1b2c3d4"));
+  enter("activity", { tasks: [watched], activityWatch });
+  act("activity-follow-a1b2c3d4", { action: "follow_activity_task", id: watched.id, revision: 2 });
+  enter("activity", { tasks: [watched], activityWatch: { ...activityWatch, selected: watched.id } });
+  assert.ok(contains("Following · a1b2c3d4 · Waiting for the library"));
+  enter("activity", { tasks: [{ ...watched, phase: "unknown", revision: 132 }],
+    activityWatch: { ...activityWatch, selected: watched.id, updated: true } });
+  assert.ok(contains("Save updated · a1b2c3d4 · Check Files"));
+  act("activity-review-board", null);
+  const failed = { ...watched, phase: "failed", revision: 132 };
+  const review = { tasks: [failed], latestSave: { status: "failed" },
+    activityWatch: { ...activityWatch, selected: failed.id } };
+  enter("activity", review);
+  act("activity-review-board", { action: "board" });
+  for (const change of [
+    { tasks: [failed, { ...watched, id: "cafebabe" }] },
+    { tasks: [{ ...failed, id: "cafebabe" }, failed] },
+    { latestSave: { status: "unknown" } },
+    { tasks: [{ ...failed, phase: "unknown" }], latestSave: { status: "unknown" } },
+    { apps: [] },
+  ]) {
+    enter("activity", { ...review, ...change });
+    act("activity-review-board", null);
+  }
+  enter("activity", { ...review, tasks: [{ ...failed, phase: "conflict" }], latestSave: { status: "conflict" } });
+  act("activity-review-board", { action: "board" });
   act("apps-launch-0", null); // Removed surface must not keep a live listener.
   act("activity-open-files", { action: "files" });
   navigate("control");
@@ -650,6 +853,28 @@ function verifyFiles() {
   update({ ...base, task: { id: "test", phase: "waiting", totalBytes: 42 }, storage: {} });
   act("storage-cleanup-caches", null);
   act("save-stop", { action: "stop", id: "test" });
+  const task = { id: "retry", totalBytes: 42, preparedBytes: 17, phase: "preparing" };
+  update({ ...base, task });
+  assert.ok(contains("Preparing file  ·  17 / 42 bytes prepared"));
+  act("save-stop", { action: "stop", id: "retry" });
+  update({ ...base, task: { ...task, phase: "verifying", preparedBytes: 42 } });
+  assert.ok(contains("Checking saved file  ·  42 / 42 bytes prepared") && !contains("Export complete"));
+  act("save-stop", null);
+  update({ ...base, task: { ...task, phase: "finished" }, receipt: { status: "cancelled" } });
+  assert.ok(contains("No file was created."));
+  assert.ok(created("file-recovery"));
+  act("save-stop", null);
+  update({ ...base, receipt: { status: "failed", reason: "Destination unavailable" } });
+  assert.ok(contains("The folder is unavailable. On Board, choose Save as… and pick a different folder."));
+  update({ ...base, receipt: { status: "failed", reason: "I/O failure" } });
+  assert.ok(contains("Check storage space and file access. On Board, choose Save as… to try again."));
+  update({ ...base, receipt: { status: "failed", reason: "raw host diagnostic" } });
+  assert.ok(!contains("raw host diagnostic"));
+  update({ ...base, receipt: { status: "unknown" } });
+  assert.ok(contains("Save unconfirmed. Check the destination before retrying."));
+  assert.ok(!created("file-recovery") && !contains("Export complete"));
+  act("save-documents", null);
+  act("save-archive", null);
   update({ ...base, receipt: { status: "saved", bytes: 1 }, storage: {
     system: { total_bytes: 0 }, app_sandboxes: [{ total_bytes: 1024 }],
     cavetto_home: { total_bytes: 193, file_count: 1 },
@@ -666,6 +891,37 @@ function verifyFiles() {
   assert.ok(!created("file-digest"));
   act("file-receipt-toggle", null);
   assert.ok(created("file-digest"));
+  const hash = "4".repeat(64);
+  const filename = "article-" + hash.slice(0, 16) + ".txt";
+  const saved = { status: "saved", bytes: 193, sha256: hash, file: "Documents/" + filename };
+  const recovered = { ...saved, status: "recovered", file: "Archive/" + filename };
+  const files = [...base.files, saved.file, recovered.file, saved.file + ".bak", saved.file.toUpperCase()];
+  update({ files, receipt: saved });
+  act("file-scope-imports", null);
+  input("file-search", "no match", 6);
+  act("file-receipt-toggle", null);
+  assert.ok(created("file-receipt-locate"));
+  act("file-receipt-locate", null);
+  assert.ok(contains(saved.file) && contains("Matches · 1"));
+  input("file-search", saved.file.slice(0, -1), 7);
+  assert.ok(contains("Matches · 3"), "editing the located path restores normal substring matching");
+  update({ files, receipt: recovered });
+  act("file-receipt-toggle", null);
+  assert.ok(created("file-receipt-locate"), "same digest in another folder needs its own receipt");
+  act("file-receipt-locate", null);
+  assert.ok(contains(recovered.file));
+  update({ files: [saved.file], receipt: recovered });
+  assert.ok(contains("This path is no longer listed in Home."));
+  act("file-receipt-locate", null);
+  update({ files, receipt: { status: "conflict", file: saved.file } });
+  act("file-receipt-toggle", null);
+  assert.ok(created("file-receipt-locate") && !created("file-digest"));
+  assert.ok(contains("The existing file was not verified. Check its contents before using it."));
+  act("file-receipt-locate", null);
+  assert.ok(contains(saved.file));
+  update({ files, receipt: { status: "unknown" } });
+  act("file-receipt-toggle", null);
+  assert.ok(!created("file-receipt-locate"));
   assert.deepEqual(warnings, []);
 }
 

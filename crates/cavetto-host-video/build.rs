@@ -27,7 +27,16 @@ fn main() {
     }
     let python = env::var_os("PYTHON")
         .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
-    let result = Command::new(python)
+    let mut media = Command::new(python);
+    if target.ends_with("-windows-msvc") {
+        // FFmpeg invokes cl, lib and dumpbin itself, before cc compiles the
+        // adapter. Supply the Visual Studio environment to this child only.
+        if let Some(tool) = cc::windows_registry::find_tool(&target, "cl.exe") {
+            media.envs(tool.get_envs());
+        }
+        media.env("PYTHONUTF8", "1");
+    }
+    let result = media
         .args([
             script,
             "native",

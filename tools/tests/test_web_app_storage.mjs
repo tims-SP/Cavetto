@@ -1,0 +1,171 @@
+// Host lease tests. Real browser I/O is covered separately.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { appStorage } from "../../platforms/web/site/app-storage.js";
+
+const id = "org.example.notes";
+const publisher = "1".repeat(64);
+const installation = "fcc9f0d4-0cae-4d80-aeda-e43ff01db8be";
+const approved = {id, publisher, capabilities:["storage.app"]};
+const release = (version, slot, epoch, storage = "granted") =>
+  ({version, slot, epoch, storage, digest:String(version).repeat(64)});
+const abandoned = release(3, "b", 22);
+const first = release(1, "a", 11);
+const updated = release(3, "b", 33);
+
+function workspace() {
+  const business = new Map();
+  let record;
+  const store = {
+    async read() { return structuredClone(record); },
+    async writeBusiness(app, key, slot, data) {
+      assert.equal(app, id);
+      assert.equal(key, installation);
+      business.set(slot, structuredClone(data));
+    },
+    async readBusiness(app, key, slot) {
+      assert.equal(app, id);
+      assert.equal(key, installation);
+      return structuredClone(business.get(slot));
+    },
+  };
+  function select(active, candidate = null, highest = candidate ?? active) {
+    record = {schema:1, publisher, id, installation, highest:highest.version, digest:highest.digest,
+      state:candidate ? "activating" : "stable", active, candidate};
+  }
+  function start(controller = new AbortController(), caps = approved.capabilities) {
+    const {version, digest} = record.candidate ?? record.active;
+    return appStorage(store, structuredClone(record), {...approved, capabilities:caps, version, digest}, controller.signal);
+  }
+  return {select, start, store, business, get record() { return record; }};
+}
+
+const worker = new AbortController();
+const call = (lease, action, args, signal = worker.signal) =>
+  lease.invoke({id:"storage.app", action, args}, signal);
+const get = (lease, key = "note") => call(lease, "get", {key});
+const set = (lease, value, key = "note") => call(lease, "set", {key, value});
+const denied = {status:"denied"};
+
+async function seed(host) {
+  host.select(null, {...first, token:"one"});
+  const trial = await host.start();
+  assert.deepEqual(await get(trial), {key:"note", value:null});
+  assert.deepEqual(await set(trial, "A"), {key:"note", ok:true});
+  assert.equal(host.business.size, 0);
+  await trial.stage();
+  host.select(first);
+  assert.deepEqual(await set(trial, "obsolete"), denied);
+}
+
+test("interrupted trial cannot publish B over A, committed data survives reopening", async () => {
+  const host = workspace();
+  await seed(host);
+  host.select(first, {...abandoned, token:"two"});
+  const candidate = await host.start();
+  assert.equal((await get(candidate)).value, "A");
+  assert.equal((await set(candidate, "B")).ok, true);
+  assert.equal((await get(candidate)).value, "B");
+  candidate.close();
+  await assert.rejects(candidate.stage());
+  assert.equal(host.business.has("b"), false);
+  host.select(first, null, abandoned);
+  const stable = await host.start();
+  assert.equal((await get(stable)).value, "A");
+  assert.equal((await set(stable, "C")).ok, true);
+  stable.close();
+  assert.equal((await get(await host.start())).value, "C");
+  host.select(first, {...updated, token:"three"});
+  const retry = await host.start();
+  assert.equal((await get(retry)).value, "C");
+  await set(retry, "D");
+  await retry.stage();
+  assert.equal(host.business.get("a").values.note, "C");
+  host.select(updated);
+  assert.equal((await get(await host.start())).value, "D");
+});
+
+test("denial and absent declaration preserve but never reveal retained storage", async () => {
+  const host = workspace();
+  await seed(host);
+  const undeclared = await host.start(new AbortController(), []);
+  assert.deepEqual(await get(undeclared), denied);
+  const no = {...updated, storage:"denied"};
+  host.select(first, {...no, token:"two"});
+  const trial = await host.start();
+  assert.deepEqual(await get(trial), denied);
+  assert.deepEqual(await set(trial, "B"), denied);
+  await trial.stage();
+  host.select(no);
+  assert.deepEqual(await get(await host.start()), denied);
+  assert.equal(host.business.get("b").values.note, "A");
+});
+
+test("replaced identity, revoked permission, retired worker or stale token cannot act", async () => {
+  for (const change of [r => { r.publisher = "2".repeat(64); }, r => { r.enabled = false; },
+    r => { r.installation = crypto.randomUUID(); }, r => { r.candidate.token = "changed"; },
+    r => { r.candidate.storage = "denied"; }, r => { r.candidate.epoch++; },
+    r => { r.candidate.slot = "a"; }, r => { r.active.digest = "9".repeat(64); }]) {
+    const host = workspace();
+    await seed(host);
+    host.select(first, {...updated, token:"two"});
+    const trial = await host.start();
+    assert.deepEqual(await call(trial, "get", {key:"note"}, AbortSignal.abort()), denied);
+    change(host.record);
+    assert.deepEqual(await get(trial), denied);
+    assert.deepEqual(await set(trial, "B"), denied);
+    await assert.rejects(trial.stage());
+    assert.equal(host.business.size, 1);
+  }
+});
+
+test("invalid operations, byte limits, special keys and corrupt snapshots", async () => {
+  const host = workspace();
+  await seed(host);
+  const stable = await host.start();
+  assert.deepEqual(await stable.invoke({id:"clipboard", action:"get", args:{key:"note"}}, worker.signal), denied);
+  assert.deepEqual(await call(stable, "set", {key:"note"}), denied);
+  assert.deepEqual(await get(stable, "界".repeat(86)), denied);
+  assert.deepEqual(await set(stable, "a".repeat(65536)), denied);
+  assert.deepEqual(await set(stable, {safe:true}, "__proto__"), {ok:true, key:"__proto__"});
+  assert.deepEqual(await get(await host.start(), "__proto__"), {key:"__proto__", value:{safe:true}});
+  assert.equal({}.safe, undefined);
+  host.business.get("a").epoch++;
+  await assert.rejects(host.start());
+  host.business.clear();
+  await assert.rejects(host.start());
+});
+
+test("a failed publication never acknowledges a stable write or replaces A", async () => {
+  const host = workspace();
+  await seed(host);
+  host.store.writeBusiness = async () => { throw Error("quota"); };
+  const stable = await host.start();
+  assert.deepEqual(await set(stable, "B"), {status:"error"});
+  assert.equal((await get(stable)).value, "A");
+  host.select(first, {...abandoned, token:"two"});
+  const trial = await host.start();
+  await set(trial, "B");
+  await assert.rejects(trial.stage());
+  assert.equal(host.business.get("a").values.note, "A");
+});
+
+test("late read, overlapping write and retired reply cannot commit over the next lease", async () => {
+  const host = workspace();
+  await seed(host);
+  host.select(first, {...updated, token:"two"});
+  const trial = await host.start();
+  const normalRead = host.store.read;
+  let resume;
+  host.store.read = () => new Promise(resolve => { resume = () => resolve(normalRead()); });
+  const pending = set(trial, "B");
+  assert.deepEqual(await set(trial, "second"), denied);
+  const draining = trial.close();
+  resume();
+  assert.deepEqual(await pending, denied);
+  await draining;
+  host.store.read = normalRead;
+  await assert.rejects(trial.stage());
+  assert.equal(host.business.size, 1);
+  assert.equal(host.business.get("a").values.note, "A");
+});

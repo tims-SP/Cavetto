@@ -3,6 +3,7 @@
 
 mod package;
 mod png_output;
+mod preview_action;
 mod registry;
 mod release;
 mod watch;
@@ -79,6 +80,9 @@ enum Cmd {
         /// Opaque data.cursor from a previous watch response.
         #[arg(long)]
         after: Option<watch::Cursor>,
+        /// Require a current Web Preview frame from this SDK code_revision.
+        #[arg(long, requires = "after", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        expect_revision: Option<String>,
         /// Maximum wait in milliseconds (default 30000).
         #[arg(long, requires = "after", value_parser = clap::value_parser!(u64).range(1..=120_000))]
         timeout_ms: Option<u64>,
@@ -158,6 +162,7 @@ enum Cmd {
         #[arg(long)]
         limit: Option<usize>,
     },
+    /// Dispatch host input once. Optionally verify a changed Web Preview result.
     Act {
         target_id: Option<String>,
         #[arg(long, default_value = "click")]
@@ -170,6 +175,15 @@ enum Cmd {
         anchor: Option<String>,
         #[arg(long)]
         offset: Option<String>,
+        /// Require this painted SDK debug build before and after input.
+        #[arg(long, requires_all = ["target_id", "expect_id", "expect_text"], value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        expect_revision: Option<String>,
+        /// Unique public ID whose name or value must change to the expected text.
+        #[arg(long, requires = "expect_revision", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        expect_id: Option<String>,
+        /// Exact new name or string value of the result control.
+        #[arg(long, requires = "expect_revision", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        expect_text: Option<String>,
     },
     Invoke {
         target_id: String,
@@ -791,7 +805,11 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
         params,
     };
     let request = client.post(rpc_url(endpoint)).bearer_auth(&token);
-    let val = send_rpc(request, endpoint, &body)?;
+    let val = if method == "host.input" {
+        preview_action::send_input(request, endpoint, &body)
+    } else {
+        send_rpc(request, endpoint, &body)?
+    };
     if method == "session.lease.acquire" && val.get("ok").and_then(Value::as_bool) == Some(true) {
         if let Some(ep) = val["data"]["lease_epoch"].as_u64() {
             save_cached_lease_in(
@@ -974,7 +992,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
         }
         Cmd::Engine { expect } => checked_target(cli, &resolve_endpoint(cli)?, expect.as_deref()),
         Cmd::Status => rpc(cli, "session.status", json!({})),
-        Cmd::Watch { after, timeout_ms } => watch::run(cli, after.as_ref(), timeout_ms.unwrap_or(30_000)),
+        Cmd::Watch { after, expect_revision, timeout_ms } => {
+            watch::run(cli, after.as_ref(), expect_revision.as_deref(), timeout_ms.unwrap_or(30_000))
+        }
         Cmd::Acquire { role, ttl_secs } => rpc(cli, "session.lease.acquire", acquire_params(role, *ttl_secs)),
         Cmd::Capabilities => rpc(cli, "session.capabilities", json!({})),
         Cmd::App { sub, source_file: Some(path), revision, .. } => {
@@ -1101,10 +1121,11 @@ fn run(cli: &Cli) -> Result<Value, String> {
             point,
             anchor,
             offset,
+            expect_revision,
+            expect_id,
+            expect_text,
         } => {
-            let val = value
-                .as_deref()
-                .map(|v| serde_json::from_str::<Value>(v).unwrap_or_else(|_| json!(v)));
+            let val = value.as_deref().map(|v| preview_action::input_value(action, v));
             let parse_pair = |raw: &str, flag: &str| -> Result<[f32; 2], String> {
                 let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
                 if parts.len() != 2 {
@@ -1120,18 +1141,20 @@ fn run(cli: &Cli) -> Result<Value, String> {
             };
             let pt = point.as_deref().map(|p| parse_pair(p, "point")).transpose()?;
             let off = offset.as_deref().map(|o| parse_pair(o, "offset")).transpose()?;
-            rpc(
-                cli,
-                "host.input",
-                json!({
-                    "targetId": target_id,
-                    "point": pt,
-                    "anchor": anchor.as_deref().unwrap_or("center"),
-                    "offset": off,
-                    "action": action,
-                    "value": val
-                }),
-            )
+            let input = json!({
+                "targetId": target_id,
+                "point": pt,
+                "anchor": anchor.as_deref().unwrap_or("center"),
+                "offset": off,
+                "action": action,
+                "value": val
+            });
+            match (expect_revision, expect_id, expect_text) {
+                (Some(revision), Some(id), Some(text)) =>
+                    preview_action::run(cli, input, revision, id, text),
+                (None, None, None) => rpc(cli, "host.input", input),
+                _ => Err("use --expect-revision, --expect-id and --expect-text together".into()),
+            }
         }
         Cmd::Invoke {
             target_id,

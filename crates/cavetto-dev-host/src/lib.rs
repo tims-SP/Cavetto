@@ -73,7 +73,9 @@ mod node_selection;
 pub mod project;
 #[cfg(feature = "devtools")]
 pub mod replay_target;
+mod launch_limits;
 mod sm_host;
+pub use launch_limits::LaunchLimits;
 
 #[derive(Default)]
 struct BuildMetadata {
@@ -1283,6 +1285,41 @@ pub fn start_host_with_node_selection(
     ui_backend: Arc<dyn UiBackendHost>,
     selection: Option<&str>,
 ) -> Result<HostRuntimeInit, String> {
+    start_configured(
+        bundle_source, framework, profile, data_dir, ui_backend, selection, None,
+    )
+}
+
+/// Launch a Core-verified desktop installation with optional process-local limits.
+///
+/// # Errors
+/// Returns the policy validation or host startup error.
+pub fn start_signed_host(
+    app: Arc<cavetto_core::app::InstalledApp>,
+    limits: Option<LaunchLimits>,
+    data_dir: &std::path::Path,
+    ui_backend: Arc<dyn UiBackendHost>,
+) -> Result<HostRuntimeInit, String> {
+    start_configured(
+        BundleSource::SignedApp(app),
+        "solid".into(),
+        "release".into(),
+        data_dir,
+        ui_backend,
+        None,
+        limits,
+    )
+}
+
+fn start_configured(
+    bundle_source: BundleSource,
+    framework: String,
+    profile: String,
+    data_dir: &std::path::Path,
+    ui_backend: Arc<dyn UiBackendHost>,
+    selection: Option<&str>,
+    limits: Option<LaunchLimits>,
+) -> Result<HostRuntimeInit, String> {
     #[cfg(not(feature = "node-compat"))]
     if selection.is_some() {
         return Err("Node selection requires the node-compat host feature".into());
@@ -1336,6 +1373,7 @@ pub fn start_host_with_node_selection(
         shared.clone(),
         wake_tx,
         sm_host::HostServices {
+            limits,
             #[cfg(feature = "node-compat")]
             node_artifacts,
             #[cfg(feature = "devtools")]

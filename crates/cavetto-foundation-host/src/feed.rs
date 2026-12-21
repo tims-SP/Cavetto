@@ -46,18 +46,31 @@ pub struct FeedRequest {
     revision: u64,
 }
 
+enum Status {
+    Message(String),
+    SelectionError(LibraryError),
+}
+
+impl From<&str> for Status {
+    fn from(message: &str) -> Self {
+        Self::Message(message.into())
+    }
+}
+
 pub(super) struct Feed {
+    pub(super) pending_title: Option<String>,
     source: Source,
     revision: u32,
     digest: Option<String>,
     request: Option<LibraryRequest>,
     review: Option<InstallReview>,
-    status: Option<String>,
+    status: Option<Status>,
 }
 
 impl Feed {
     pub(super) fn new(default_feed: bool) -> Self {
         Self {
+            pending_title: None,
             source: if default_feed {
                 Source::Welcome
             } else {
@@ -131,12 +144,17 @@ impl Feed {
     fn commit(&mut self, dir: &Path, bytes: &[u8]) -> Result<(), &'static str> {
         // Session-local marker only. Never expose source paths, content
         // fingerprints or the filename to a provider.
-        let revision = self.revision.checked_add(1).ok_or(STORAGE)?;
         let path = dir.join(FILE);
         let last = storage::read_index(&path, storage::LIMIT).map_err(|_| STORAGE)?;
         if last.as_deref().map(sha256_hex) != self.digest {
             return Err(CHANGED);
         }
+        // A retry of the verified local copy must not replace the file or
+        // reset the Reader cursor. Always check for external edits first.
+        if self.source == Source::Local && last.as_deref() == Some(bytes) {
+            return Ok(());
+        }
+        let revision = self.revision.checked_add(1).ok_or(STORAGE)?;
         if self.source == Source::Welcome {
             if let Some(previous) = last {
                 let backup = dir.join(format!("reader-recovery-{}.xml", sha256_hex(&previous)));
@@ -206,8 +224,14 @@ impl Workspace {
         } else {
             "File selection is unavailable. Check desktop permissions and your system file chooser."
         };
+        let (status, selection_error) = match &self.feed.status {
+            Some(Status::Message(text)) => (Some(text), None),
+            Some(Status::SelectionError(error)) => (None, Some(selection_code(*error))),
+            None => (None, None),
+        };
         json!({"source":source, "revision":self.feed.revision, "canOpen":can_open, "notice":notice,
-            "pending":self.feed.selecting(), "status":self.feed.status, "upgrade":upgrade})
+            "titleAnchor":self.title_anchor(),
+            "pending":self.feed.selecting(), "status":status, "selectionError":selection_error, "upgrade":upgrade})
     }
 
     fn accepts_feed_intent(&self, intent: Intent) -> bool {
@@ -291,7 +315,7 @@ impl Workspace {
                             self.feed.request = Some(dialog);
                             "Select one file in the system dialog.".into()
                         }
-                        Err(error) => failure(error).into(),
+                        Err(error) => Status::SelectionError(error),
                     },
                 );
             }
@@ -316,14 +340,16 @@ impl Workspace {
             Ok(Some(LibraryResult::Selected(document)))
                 if self.reader_active() && self.can_select_feed() =>
             {
-                self.replace_feed(document.as_bytes())
-                    .unwrap_or_else(|message| message)
+                Status::Message(
+                    self.replace_feed(document.as_bytes())
+                        .unwrap_or_else(|message| message),
+                )
             }
             Ok(Some(LibraryResult::Cancelled)) => {
                 "Selection cancelled. Reading list unchanged.".into()
             }
-            Err(error) => failure(error).into(),
-            _ => failure(LibraryError::Denied).into(),
+            Err(error) => Status::SelectionError(error),
+            _ => Status::SelectionError(LibraryError::Denied),
         };
         self.feed.status = Some(status);
         self.refresh_connections(runtime)?;
@@ -382,19 +408,17 @@ impl Workspace {
     }
 }
 
-fn failure(error: LibraryError) -> &'static str {
+fn selection_code(error: LibraryError) -> &'static str {
     match error {
-        LibraryError::NoPicker => "No file chooser is available on this system.",
-        LibraryError::InvalidEncoding => "Choose a file encoded as UTF-8.",
-        LibraryError::InvalidContent => "Choose a valid RSS or Atom feed.",
-        LibraryError::Denied => "File access denied. Choose a file outside Cavetto’s private data.",
-        LibraryError::Unavailable => "No file selected. The dialog closed or could not finish.",
-        LibraryError::InvalidFile => {
-            "Choose a nonempty, regular local file without links or hidden names."
-        }
-        LibraryError::SizeLimit => "Choose a feed no larger than 2 MiB.",
-        LibraryError::Unsupported => "Choose an RSS or Atom file ending in .rss, .atom or .xml.",
-        _ => "Could not read this file. Your reading list is unchanged.",
+        LibraryError::NoPicker => "noPicker",
+        LibraryError::InvalidEncoding => "invalidEncoding",
+        LibraryError::InvalidContent => "invalidContent",
+        LibraryError::Denied => "denied",
+        LibraryError::Unavailable => "unavailable",
+        LibraryError::InvalidFile => "invalidFile",
+        LibraryError::SizeLimit => "sizeLimit",
+        LibraryError::Unsupported => "unsupported",
+        _ => "readFailed",
     }
 }
 

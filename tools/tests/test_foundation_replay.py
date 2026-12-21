@@ -28,6 +28,39 @@ class ReplayGuardTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replay.validate_script(dict(self.script, steps=steps), self.build)
 
+    def test_reader_requires_exact_sequence_before_opening_target(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(replay.foundation, "verify") as verify:
+            for targets in (["article-prev", "article-next"], ["collect"], ["article-next"],
+                            ["article-next", "article-prev", "collect"]):
+                steps = [dict(self.script["steps"][0], seq=i, target=t) for i, t in enumerate(targets, 1)]
+                with self.subTest(targets=targets), self.assertRaisesRegex(replay.ReplayError, "exactly next"):
+                    replay.run_session(Mock(reader_only=True), Path(tmp), self.build, dict(self.script, steps=steps))
+            verify.assert_not_called()
+
+    def test_portable_trace_is_never_an_execution_input(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(replay, "run_session") as run:
+            out = Path(tmp)
+            path = out / "view.CAVTRACE"
+            replay.write_json(path, self.script)
+            with self.assertRaisesRegex(replay.ReplayError, "view-only"):
+                replay.verify(Mock(out=out, replay=path, reader_only=True))
+            run.assert_not_called()
+            self.assertFalse((out / "report.json").exists())
+
+    def test_reject_reused_host_or_profile_even_when_checkpoints_match(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(replay, "run_session", return_value=self.script), \
+             patch.object(replay, "build_identity", return_value=self.build):
+            out = Path(tmp)
+            for phase in ("record", "replay"):
+                (out / phase).mkdir()
+            source = {"session_sha256": "session1", "profile_sha256": "profile1"}
+            replay.write_json(out / "record/run.json", source)
+            for changed, reason in (("session_sha256", "browser profile"), ("profile_sha256", "Host session")):
+                replay.write_json(out / "replay/run.json", {**source, changed: "new"})
+                with self.subTest(reason=reason), self.assertRaisesRegex(replay.ReplayError, reason):
+                    replay.verify(Mock(out=out, replay=None, reader_only=True, web_bridge=True))
+                self.assertFalse((out / "report.json").exists())
+
     def test_requires_actual_host_input_in_order_and_no_reassigned_targets(self):
         payload = {"action": "click", "route": "host_input", "targetId": "collect",
                    "routed_public_id": "collect", "listener_invoked": True, "value": None}

@@ -4,11 +4,12 @@ plugins {
 }
 
 apply(from = rootProject.file("../rune-sources.gradle.kts"))
+val runeJavaSource: File by extra
 
 android {
     namespace = "app.cavetto.bench"
     compileSdk = 35
-    sourceSets.getByName("main").java.srcDir(project.extra["runeJavaSource"])
+    sourceSets.getByName("main").java.srcDir(runeJavaSource)
     kotlinOptions { jvmTarget = "17" }
 
     defaultConfig {

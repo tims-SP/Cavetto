@@ -5,11 +5,12 @@ use cavetto_scene_mutation::contract::{
     AlignProp, BlendModeProp, DirectionProp, FontWeightProp, JustifyProp, LayoutProps, LengthValue,
     NodeCategory, OverflowProp, PositionProp, RgbaColor, StyleRecipe, Transform2DSpec, VisualProps,
 };
-use cavetto_scene_mutation::SceneNode;
+use cavetto_scene_mutation::{ui_backend::TransformMatrix2d, SceneNode};
 use rune::{col, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use serde_json::Value;
 
 mod custom_paint;
+mod rounded_clip;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Type {
@@ -76,7 +77,25 @@ pub(super) fn render(view: &RuneView) -> El {
             }
         }
     }
-    input::overlay_root(root)
+    // Observe Rune's own hit without consuming it. A secondary press need
+    // not focus the target and a primary press can leave and re-enter it.
+    input::overlay_root(root).on_any_press(|_: &mut RuneView, _, p, tx| {
+        tx.live_only();
+        tx.element_at_with(
+            p.window_x,
+            p.window_y,
+            rune::Pick::new().interactive(true),
+            |v: &mut RuneView, hit, tx| {
+                tx.live_only();
+                let prefix = format!("cvt-{}-", v.generation);
+                v.inputs.last_press = hit.and_then(|el| {
+                    el.path()
+                        .rsplit('/')
+                        .find_map(|key| key.strip_prefix(&prefix)?.parse().ok())
+                });
+            },
+        );
+    })
 }
 
 pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usize) -> Option<El> {
@@ -268,7 +287,8 @@ fn element(
                 s.emit(id, "scroll", |e| e.scroll_offset = Some(pos.offset));
             });
         }
-    } else if layout.overflow == Some(OverflowProp::Hidden) || layout.clip == Some(true) {
+    }
+    if layout.overflow == Some(OverflowProp::Hidden) || layout.clip == Some(true) {
         el = if let Some(corners) = visual.corner_radii {
             el.clip_corners(corners)
         } else {
@@ -408,11 +428,7 @@ fn decorate(view: &RuneView, mut el: El, v: &VisualProps, recipe: &StyleRecipe) 
         el = el.layer_opacity(opacity);
     }
     if let Some(t) = v.transform_2d {
-        el = if view.painter.get().is_gpu() {
-            transform(el, t)
-        } else {
-            cpu_transform(view, el, t)
-        };
+        el = subtree_transform(view, el, t);
     }
     if let Some(sigma) = v.backdrop_blur {
         el = el.backdrop_blur(sigma);
@@ -438,6 +454,31 @@ fn decorate(view: &RuneView, mut el: El, v: &VisualProps, recipe: &StyleRecipe) 
     el
 }
 
+fn subtree_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
+    // Test skew * scale before the CPU fallback drops either component.
+    // Neither rotation nor the pivot or translation affects invertibility.
+    let sx = t.skew_x_deg.to_radians().tan();
+    let sy = t.skew_y_deg.to_radians().tan();
+    let linear = TransformMatrix2d {
+        rotation_scale: [[t.scale_x, sx * t.scale_y], [sy * t.scale_x, t.scale_y]],
+        translation: [0., 0.],
+    };
+    let gpu = view.painter.get().is_gpu();
+    if linear.inverse_apply([0., 0.]).is_none() {
+        if !gpu {
+            view.adapted_transforms
+                .set(view.adapted_transforms.get() + 1);
+        }
+        // Empty paint prevents pointer hits but Rune can still tab to descendants.
+        return el.scale(0.).inert();
+    }
+    if gpu {
+        transform(el, t, sx, sy)
+    } else {
+        cpu_transform(view, el, t)
+    }
+}
+
 // CpuPainter drops general affine layers during rasterization, while Rune
 // can still use the full affine for hit testing. Project the transform once
 // for both: translation, positive uniform scales and exact quarter turns
@@ -448,9 +489,7 @@ fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
     } else {
         0.
     };
-    let scale = if t.scale_x == 0. || t.scale_y == 0. {
-        0.
-    } else if t.scale_x == t.scale_y && t.scale_x > 0. {
+    let scale = if t.scale_x == t.scale_y && t.scale_x > 0. {
         t.scale_x
     } else {
         1.
@@ -481,12 +520,8 @@ fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
 // CSS order T * R * skew * scale. Rune applies this exact transform to
 // descendants and pointer hit testing. Fold a pixel pivot into translation
 // so it never depends on the preceding frame's layout or device scale.
-fn transform(el: El, t: Transform2DSpec) -> El {
+fn transform(el: El, t: Transform2DSpec, sx: f32, sy: f32) -> El {
     let (sin, cos) = t.rotate_deg.to_radians().sin_cos();
-    let (sx, sy) = (
-        t.skew_x_deg.to_radians().tan(),
-        t.skew_y_deg.to_radians().tan(),
-    );
     let (a, b) = ((cos - sin * sy) * t.scale_x, (sin + cos * sy) * t.scale_x);
     let (c, d) = ((cos * sx - sin) * t.scale_y, (sin * sx + cos) * t.scale_y);
     let (ox, oy) = (t.origin_x, t.origin_y);
@@ -518,12 +553,31 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
         "click"
     };
     if view.scene.has_listener(id, action) {
+        if kind == NodeCategory::Button {
+            el = el.on_pressing_change(move |s: &mut RuneView, held, tx| {
+                if gen == s.generation && (held || s.inputs.pressed_button == Some(id)) {
+                    s.inputs.pressed_button = held.then_some(id);
+                }
+                tx.live_only();
+            });
+        }
         el = el.on_press(move |s: &mut RuneView, tx: &mut Tx| {
             if gen != s.generation {
                 return;
             }
-            let point = tx.press_point().map(|p| [p.window_x, p.window_y]);
-            activate(s, id, point);
+            // A touch can keep its original owner while rotation or reflow
+            // moves that owner away. Rune provides the current local point.
+            let point = tx.press_point();
+            if tx.touch_tap()
+                && point.is_some_and(|p| !(0.0..p.w).contains(&p.x) || !(0.0..p.h).contains(&p.y))
+            {
+                return;
+            }
+            if let Some(p) = point {
+                rounded_clip::press(s, id, [p.window_x, p.window_y], tx);
+            } else {
+                activate(s, id, None);
+            }
         });
     }
     if view.scene.has_listener(id, "mouseenter") || view.scene.has_listener(id, "mouseleave") {

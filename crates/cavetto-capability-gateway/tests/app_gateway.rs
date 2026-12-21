@@ -422,3 +422,25 @@ fn signed_launch_preserves_pending_revocation_until_exclusive_reinstall() {
     );
     assert!(open("next").is_ok());
 }
+
+#[test]
+fn picker_restore_respects_os_denial_and_retires_old_selections() {
+    let dir = tempdir().unwrap();
+    let app = AppGateway::open(dir.path(), "now").unwrap();
+    let selection = app.begin_web_selection("now").unwrap();
+    app.set_os_denied("now", "file.picker", true).unwrap();
+    assert!(app.restore_file_requests("now").is_err());
+    app.set_os_denied("now", "file.picker", false).unwrap();
+    assert!(app.restore_file_requests("old").is_err());
+    assert!(app.begin_web_selection("now").is_err());
+    app.restore_file_requests("now").unwrap();
+    assert!(app.confirm_web_selection("now", selection).is_err());
+    assert!(app.restore_file_requests("now").is_err());
+    let fresh = app.begin_web_selection("now").unwrap();
+    app.confirm_web_selection("now", fresh).unwrap();
+    assert!(
+        !app.permissions()
+            .evaluate(app.execution_context(), "file.picker", None, None, false,)
+            .allowed
+    );
+}

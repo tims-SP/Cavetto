@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -113,11 +113,21 @@ test("external projects own their config, source and storage namespace", t => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   assert.throws(() => previewPlan(["--project", dir]), /cavetto.json/);
   writeFileSync(path.join(dir, "cavetto.json"), "{}");
-  assert.equal(previewPlan(["--project=" + dir, "--no-watch"]).project, dir);
+  assert.equal(previewPlan(["--project=" + dir, "--no-watch"]).project, realpathSync(dir));
   assert.throws(() => previewPlan(["--project", dir, "--project", dir]), /Duplicate/);
   for (const option of ["--feed=x", "--target=solid", "--port=0", "--installation=x"]) {
     assert.throws(() => previewPlan(["--project", dir, option]), /--project/);
   }
+});
+
+test("Web Preview resolves project aliases to the same canonical root", t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "Cavetto Web "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = mkdtempSync(path.join(root, "项目 "));
+  writeFileSync(path.join(dir, "cavetto.json"), "{}");
+  const alias = path.join(root, "alias");
+  symlinkSync(dir, alias, "junction");
+  assert.equal(previewPlan(["--project", alias]).project, realpathSync(dir));
 });
 
 test("cleanup is scoped to a verified session and process and preserves native ready data", t => {

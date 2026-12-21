@@ -6,7 +6,8 @@ Chromium's pointer and keyboard. CLI queries supply bounds and check the result.
 No SDK module, helper or artifact is read from the source checkout.
 """
 import argparse
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 import json
 from pathlib import Path
 import shutil
@@ -131,10 +132,20 @@ class Project(NotesProject):
                 # after it has acquired the controller lock.
                 self.page.route("**/cavetto-local-file.js", lambda route: route.abort())
                 self.page.route("**/bridge/state", lambda route: route.abort())
+                self.page.route("**/cavetto_spidermonkey.wasm", lambda route: route.abort())
+                before_ack = []
+
+                def reject_report(route):
+                    # Inspect while the failure report is still in flight.
+                    before_ack.append(self.page.locator("#cavetto-startup").inner_text())
+                    route.fulfill(status=503, body="Telemetry unavailable")
+
+                self.page.route("**/bridge/telemetry", reject_report, times=1)
             self.page.goto(self.url, wait_until="domcontentloaded", timeout=90000)
             if watch:
                 for pattern, hint in (("**/cavetto-local-file.js", "JavaScript modules"),
-                                      ("**/bridge/state", "local preview host")):
+                                      ("**/bridge/state", "local preview host"),
+                                      ("**/cavetto_spidermonkey.wasm", "SpiderMonkey WebAssembly")):
                     self.page.get_by_text("Preview could not start", exact=True).wait_for()
                     require(hint in self.page.locator("#cavetto-startup-status").inner_text(),
                             f"missing startup guidance for {pattern}")
@@ -143,8 +154,13 @@ class Project(NotesProject):
                     require(self.page.locator("#cavetto-preview-hud").evaluate("e => e.inert"),
                             "failed startup enabled the preview controls")
                     self.page.unroute(pattern)
-                    with self.page.expect_navigation(wait_until="domcontentloaded", timeout=90000):
+                    # Only the attempt after reconnecting can report a failed boot.
+                    report = (self.page.expect_response("**/bridge/telemetry")
+                              if pattern == "**/bridge/state" else nullcontext())
+                    with report, self.page.expect_navigation(wait_until="domcontentloaded", timeout=90000):
                         self.page.get_by_role("link", name="Try again").click()
+                require(before_ack and "SpiderMonkey WebAssembly" in before_ack[0] and "Try again" in before_ack[0],
+                        "retry guidance waited for telemetry")
             state = self.wait_page(control=control)
             require(self.page.locator("#cavetto-startup").is_hidden(), "startup status obscures the first frame")
             require(not self.page.locator("#cavetto-preview-hud").evaluate("el => el.inert"), "HUD inactive")
@@ -160,7 +176,8 @@ class Project(NotesProject):
                 finally:
                     second.close()
                     self.page.bring_to_front()
-                self.record("startup-retried", missing_module=True, disconnected=True, extra_tab_blocked=True)
+                self.record("startup-retried", missing_module=True, disconnected=True,
+                            wasm_retry_before_ack=True, extra_tab_blocked=True)
             self.record("started", watch=watch, **self.engine_observation(state),
                         fallback=state["browserReports"].get("gpuFallback"))
             yield
@@ -265,6 +282,94 @@ class Project(NotesProject):
         }"""), "another overlay covered the failed save explanation")
         self.page.screenshot(path=self.output / f"web-{stage}-failed.png")
         pill.click()
+
+    def mcp(self, *calls):
+        """Use the shipped MCP transport with the same ready descriptor as the CLI."""
+        requests = [("initialize", {})] + [
+            ("tools/call", {"name": name, "arguments": args}) for name, args in calls
+        ]
+        lines = "".join(json.dumps(dict(jsonrpc="2.0", id=i, method=name, params=params)) + "\n"
+                        for i, (name, params) in enumerate(requests, 1))
+        process = subprocess.run([self.cli, "--ready-file", self.ready, "mcp-stdio"],
+                                 cwd=self.root, env=self.env, text=True, input=lines,
+                                 capture_output=True, check=True, timeout=45)
+        replies = [json.loads(line) for line in process.stdout.splitlines()]
+        require([r["id"] for r in replies] == list(range(1, len(requests) + 1)), "missing MCP reply")
+        return [r["result"]["structuredContent"] for r in replies[1:]]
+
+    def inspect_saved_build(self, revision):
+        status, node = self.mcp(("app.status", {}), ("ui.inspect_node", {"publicId": "save-note"}))
+        require(status["ok"] and node["ok"] and status["sessionId"] == node["sessionId"],
+                "MCP lost the selected Preview session")
+        source = node["data"]["source"]
+        location = source["matches"][0]["projectSource"]
+        require(source["activeCodeRevision"] == source["sourcemapRevision"] == revision
+                and location["path"] == "src/main.tsx"
+                and 'id="save-note"' in self.source.read_text().splitlines()[location["line"] - 1],
+                "MCP inspected the wrong save handler")
+        frame = status["data"]["telemetry"]["project_frame"]
+        require(frame["code_revision"] == revision, "MCP inspected a different painted build")
+        return frame
+
+    def verify_save(self, cursor, old_revision, before):
+        revision = project_artifact(self, "debug")["revision"]
+        require(revision != old_revision, "updated application did not produce a distinct bundle")
+        args = ["watch", "--after", cursor, "--expect-revision"]
+        wrong = self.control_reply(*args, old_revision, rejected=True)
+        require(wrong["error"]["code"] == "WATCH_REVISION_MISMATCH", "accepted a stale build")
+        result = self.control(*args, revision)
+        frame = result["project_frame"]
+        require(frame["code_revision"] == revision and frame["frame_seq"] > before["frameSeq"]
+                and frame["generation"] == before["generation"] + 1, "missing new generation paint")
+        observed = self.inspect_saved_build(revision)
+        require(observed["generation"] == frame["generation"]
+                and observed["frame_seq"] >= frame["frame_seq"], "MCP regressed after watch")
+
+        matrix = self.control("matrix")["activeTarget"]
+        require((matrix["os"], matrix["arch"], matrix["executionMode"], matrix["buildProfile"]) ==
+                ("web", "wasm32", "web-wasi-worker", "debug"), "reported the bridge as the application")
+
+        def capture(name):
+            # Keep the CLI companion JSON with the local save path out of the report.
+            path = self.temp / name
+            data = self.control("capture", "--out", path)
+            require(data["captureSource"] == "canvas_readback", "wrong Web Preview capture provenance")
+            require(data["artifact"]["sha256"] == sha256(path), "canvas differs from the Evidence Store")
+            shutil.copyfile(path, self.output / name)
+            return data["artifact"]["sha256"]
+
+        restored = capture("restored-v2.png")
+        lease = self.control("acquire", "--ttl-secs", "30")
+        save = ["--lease-epoch", str(lease["lease_epoch"]), "act", "save-note",
+                "--expect-id", "note-status", "--expect-text", "Saved v2", "--expect-revision"]
+        refused = self.control(*save, old_revision, rejected=True)
+        require(refused["code"] == "ACT_FRAME_MISMATCH", "stale input was admitted")
+        self.status("Restored v2")
+        response = self.control_reply(*save, revision)
+        action = response["data"]
+        require(action["receipt"]["operation_id"] == response["operationId"], "lost input operation ID")
+        checked = action["verification"]
+        require(checked["verified"] and checked["after"]["frame_seq"] > checked["before"]["frame_seq"]
+                and checked["after"]["code_revision"] == revision, "missing checked action")
+        duplicate = self.control(*save, revision, rejected=True)
+        require(duplicate["code"] == "ACT_ALREADY_MATCHED", "accepted unchanged result")
+        receipt = action["receipt"]
+        require(action["outcome"]["route"] == "host_input" and action["outcome"]["listenerInvoked"]
+                and receipt["overall_ok"],
+                "save did not use host input")
+        self.status("Saved v2")
+        rows = self.control("trace", "--op", receipt["operation_id"], "--event", "host.input.dispatched")
+        require(len(rows["events"]) == 1, "expected exactly one save dispatch")
+        event = rows["events"][0]["envelope"]
+        trace = event["context"]["trace"]
+        require(event["payload"]["target_element_id"] == "save-note"
+                and trace["trace_id"] == receipt["trace_id"] and trace["span_id"] == receipt["span_id"],
+                "save receipt disagrees with the Evidence Store")
+        saved = capture("saved-v2.png")
+        require(saved != restored, "no visible canvas change after save")
+        self.record("verified-save", frame=frame, mcp_source=True, rejected_stale=True,
+                    operation=receipt["operation_id"], trace=trace["trace_id"], verification=checked,
+                    restored_sha256=restored, saved_sha256=saved, duplicate_refused=True)
 
     def reload_button(self, *, busy=False):
         before = self.state()["generation"]
@@ -444,6 +549,101 @@ class Project(NotesProject):
                     blank_relink=True, decoder_abi=True, caption_abi=True, runtime_abi=True, js_host=True,
                     js_captions=True, js_init=True, host_url=True, unknown_import=True)
 
+    def control_race(self):
+        """Overlap an MCP write with CLI reload, then deliver stale requests after a fresh write."""
+        old = self.check_map("note-input")
+        prior = self.inspect_saved_build(old)
+        epoch = self.control("acquire", "--ttl-secs", "90")["lease_epoch"]
+        late = {"action": "type", "targetId": "note-input", "leaseEpoch": epoch, "value": "late"}
+        delayed_save = ["act", "save-note", "--expect-revision", old,
+                        "--expect-id", "note-status", "--expect-text", "Saved"]
+        original = self.source.read_text()
+        changed = original.replace('id="note-input"', 'id="new-editor"')
+        require(changed != original, "missing editor to retire")
+        self.source.write_text(changed)
+        self.run(["npm", "run", "build", "--", "--profile=debug"])
+
+        # Pause only the real activation request. Let the Worker, bridge and both
+        # authenticated clients complete their normal protocols without a sleep.
+        pending = []
+
+        def during_activation(route):
+            try:
+                pending.extend(self.mcp(("app.status", {}), ("host.input", late)))
+            finally:
+                route.continue_()
+
+        activation = self.url + "bridge/project/activate"
+        self.page.route(activation, during_activation, times=1)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with self.page.expect_response(activation, timeout=40000):
+                reload_task = pool.submit(self.control_reply, "--lease-epoch", str(epoch),
+                                          "app", "update-reload", "--source-file", self.bundle)
+            reloaded = reload_task.result()
+        status, switching = pending
+        require(status["ok"] and status["data"]["telemetry"]["project_frame"] is None
+                and not switching["ok"] and switching["error"]["code"] == "HOST_ACTION_FAILED"
+                and "not ready for input" in switching["error"]["message"],
+                "MCP could dispatch during replacement or saw a current frame")
+        self.next_generation(prior["generation"])
+        revision = self.check_map("new-editor", reverse=True)
+        require(revision != old and self.control("query", "--id", "note-input")["totalMatches"] == 0,
+                "retired editor still mounted")
+        require(self.node("new-editor")["value"] == "", "replacement inherited an unsaved edit")
+
+        lease, = self.mcp(("session.lease.acquire", {"role": "controller", "ttlSecs": 60}))
+        require(lease["ok"] and lease["data"]["lease_epoch"] > epoch, "MCP did not fence the prior lease")
+        current = lease["data"]["lease_epoch"]
+        fresh = self.control_reply("--lease-epoch", str(current), "act", "new-editor",
+                                   "--action", "type", "--value", "fresh", "--expect-revision", revision,
+                                   "--expect-id", "new-editor", "--expect-text", "fresh")
+        after = fresh["data"]["verification"]["after"]
+        # Exercise each fence independently. The save button is present in both
+        # builds, the old editor is gone and the replacement now has focus.
+        self.expect_state("new-editor", "focused", True)
+        stale = self.control_reply("--lease-epoch", str(current), *delayed_save, rejected=True)
+        retired, fenced, live = self.mcp(("host.input", {**late, "leaseEpoch": current}),
+                                        ("host.input", {**late, "targetId": "new-editor"}),
+                                        ("app.status", {}))
+        require(stale["error"]["code"] == "ACT_FRAME_MISMATCH" and "receipt" not in stale["data"]
+                and not retired["ok"] and "NODE_NOT_FOUND" in retired["error"]["message"]
+                and not fenced["ok"] and fenced["error"]["code"] == "PERMISSION_DENIED"
+                and "fenced" in fenced["error"]["message"], "stale operation reached the replacement")
+        require(all(r["sessionId"] == status["sessionId"] for r in
+                    (switching, reloaded, lease, fresh, stale, retired, fenced, live)), "changed target session")
+        frame = live["data"]["telemetry"]["project_frame"]
+        require(frame["code_revision"] == revision and frame["generation"] == prior["generation"] + 1
+                and frame["scene_revision"] == after["scene_revision"] and frame["frame_seq"] >= after["frame_seq"]
+                and self.node("new-editor")["value"] == "fresh" and self.node("note-status")["name"] == "Unsaved changes",
+                "late request changed the new scene")
+        refusals = {}
+        for phase, request in (("activating", switching), ("retired_locator", retired), ("old_lease", fenced)):
+            rows = self.control("trace", "--op", request["operationId"], "--event", "host.input.dispatched")
+            require(not rows["events"], f"rejected {phase} operation left a dispatch")
+            refusals[phase] = {"operation": request["operationId"], "error": request["error"]["code"],
+                               "dispatches": len(rows["events"])}
+        evidence, = self.mcp(("trace.query", {"operationId": fresh["operationId"],
+                                              "eventName": "host.input.dispatched"}))
+        events = evidence["data"]["events"]
+        require(len(events) == 1, "expected one dispatch for fresh CLI input")
+        event = events[0]["envelope"]
+        ctx = event["context"]
+        require(ctx["session_id"] == status["sessionId"] and ctx["operation_id"] == fresh["operationId"]
+                and ctx["generation_id"] == lease["data"]["generation_id"]
+                and ctx["trace"]["trace_id"] == fresh["data"]["receipt"]["trace_id"]
+                and event["payload"]["target_element_id"] == "new-editor",
+                "fresh CLI input disagrees with MCP evidence")
+        self.page.screenshot(path=self.output / "control-race.png")
+        # A rejected save must not silently persist the fresh editor contents.
+        self.control("--lease-epoch", str(current), "app", "reload")
+        self.next_generation(frame["generation"])
+        self.status("No saved note")
+        require(self.node("new-editor")["value"] == "", "delayed save persisted the new editor")
+        self.record("control-race", before=prior, after=frame, accepted=fresh["operationId"],
+                    trace=ctx["trace"]["trace_id"], rejected=refusals,
+                    stale_build=stale["error"]["code"], saved_after_reload=False,
+                    screenshot_sha256=sha256(self.output / "control-race.png"))
+
     def scenario(self):
         release = project_artifact(self, "release")
         self.media_preflight()
@@ -485,6 +685,9 @@ class Project(NotesProject):
             require(self.node("note-input")["value"] == text, "refresh lost persisted text")
             self.record("saved-and-restored", length=len(text))
             generation = refreshed["generation"]
+            current = self.inspect_saved_build(debug["revision"])
+            require(current["generation"] == generation and current["frame_seq"] >= refreshed["frameSeq"],
+                    "MCP observed a pre-refresh frame before editing")
             previous = self.source.read_text()
             cursor = self.watch_result("idle")
             self.source.write_text(previous + "\nconst broken: = ;\n")
@@ -504,13 +707,16 @@ class Project(NotesProject):
             self.expect_value(text)
             self.record("reload-rejected", generation=generation,
                         screenshot_sha256=sha256(self.output / "web-reload-failed.png"))
-            updated = previous.replace('"Restored"', '"Restored v2"')
-            require(updated != previous, "unknown notes template")
+            updated = previous.replace('"Restored"', '"Restored v2"').replace('"Saved"', '"Saved v2"')
+            updated = updated.replace('storage.set("note", text())', 'storage.set("note", text() + " · v2")')
+            require('text() + " · v2"' in updated, "unknown notes template")
             self.source.write_text(updated)
             self.next_generation(generation)
             self.check_watch_feedback()
             self.status("Restored v2")
             self.watch_result("reloaded", after=rejected)
+            self.verify_save(rejected, debug["revision"], refreshed)
+            text += " · v2"
             config.write_text(json.dumps({**json.loads(original), "permissions":[]}))
             self.next_generation(generation + 1)
             self.status("Storage unavailable")
@@ -566,9 +772,20 @@ class Project(NotesProject):
             self.record("unbound-label-rejected")
             # Synthetic host input goes through Rune's focused editor. A
             # dispatched DOM key alone cannot establish that a field changed.
-            typed = "CLI 笔记 42"
+            revision = self.control("app", "update-status")["active_code_revision"]
+            wrong = self.control_reply("--lease-epoch", str(lease["lease_epoch"]), "act", "note-input",
+                                       "--action", "type", "--value", "42", "--expect-id", "note-input",
+                                       "--expect-text", "2", "--expect-revision", revision, rejected=True)
+            require(wrong["error"]["code"] == "ACT_RESULT_MISMATCH" and not wrong["error"]["retryable"]
+                    and wrong["data"]["receipt"]["overall_ok"] and not wrong["data"]["verification"]["verified"],
+                    "substring counted as an exact result or lost input receipt")
+            self.expect_value("42")
+            require(wrong["operationId"] == wrong["data"]["receipt"]["operation_id"], "lost failure lookup key")
+            self.record("result-mismatch", operation=wrong["operationId"], replayed=False)
+            suffix = " CLI 笔记 42"
+            typed = "42" + suffix
             reply = self.control("--lease-epoch", str(lease["lease_epoch"]), "act", "note-input",
-                                 "--action", "type", "--value", typed)
+                                 "--action", "type", "--value", suffix)
             outcome = reply["outcome"]
             require(outcome["route"] == "host_input" and outcome["listenerInvoked"] and
                     outcome["routedPublicId"] == "note-input" and outcome["sceneCommitted"],
@@ -580,6 +797,15 @@ class Project(NotesProject):
                          "--action", "type", "--value", "must not appear", rejected=True)
             self.expect_value(typed)
             self.record("host-input-typed", unicode_insert=True)
+            params = {"targetId": "note-input", "action": "type", "value": "true"}
+            denied, admitted = self.mcp(("host.input", {**params, "leaseEpoch": 0}),
+                                        ("host.input", {**params, "leaseEpoch": lease["lease_epoch"]}))
+            require(not denied["ok"] and admitted["ok"], "MCP lease enforcement failed")
+            self.expect_value(typed + "true")
+            op = admitted["data"]["receipt"]["operation_id"]
+            rows = self.control("trace", "--op", op, "--event", "host.input.dispatched")
+            require(len(rows["events"]) == 1, "MCP input did not reach the shared evidence store once")
+            self.record("mcp-input", operation=op, rejected_stale_lease=True)
             # Each direct framework edit must advance this field's input epoch.
             for value in ("First direct edit", "Second direct edit"):
                 reply = self.control("--lease-epoch", str(lease["lease_epoch"]), "invoke", "note-input",
@@ -587,6 +813,7 @@ class Project(NotesProject):
                 require(reply["outcome"]["route"] == "framework_invoke", "unexpected framework route")
                 self.expect_value(value)
             self.record("framework-invoked", successive_edits=2)
+            self.control_race()
         self.record("passed")
 
 

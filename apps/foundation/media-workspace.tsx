@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createSignal, Show } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import { Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
 import { receiptText, type createImportCursor, type createRemoval } from "./media-selection.ts";
@@ -14,15 +14,26 @@ interface ImportProps {
 }
 
 export function MediaImport(props: ImportProps) {
-  const [browsing, setBrowsing] = createSignal(false);
+  const [browse, setBrowse] = createSignal<"all" | "exports">();
+  // Only offer paths returned by this provider's own Home scan.
+  const exports = createMemo(() => props.candidates.items().filter(path => {
+    if (props.id === "image") return /^Documents\/images\/image-[0-9a-f]{16}\.png$/.test(path);
+    if (props.id === "book") {
+      return /^(?:Documents|Archive)\/article-[0-9a-f]{16}\.txt$/.test(path)
+        || /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path);
+    }
+    return false;
+  }));
+  const choices = () => browse() === "exports" ? exports() : props.candidates.items();
   const latest = () => props.candidates.recent() === props.candidates.item();
   const title = () => props.id === "video" ? "Add video" : "Import " + props.id;
   const hint = () => props.available
     ? "All available " + props.id + "s " + (props.id === "video" ? "added." : "imported.")
     : "Open Files to add " + props.id + "s to your library.";
   function choose(path: string) {
+    if (!choices().includes(path)) return;
     props.candidates.pin(path);
-    setBrowsing(false);
+    setBrowse(undefined);
   }
   return (
     <column minWidth={0} gap={8}>
@@ -37,24 +48,34 @@ export function MediaImport(props: ImportProps) {
             {props.candidates.item() ?? hint()}
           </label>
         </column>
-        <Show when={!browsing() && props.candidates.recent() && !latest()}>
+        <Show when={!browse() && props.candidates.recent() && !latest()}>
           <Action id={props.id + "-latest"} compact quiet onClick={() => props.candidates.follow()}>Use latest</Action>
         </Show>
-        <Show when={browsing() || props.candidates.count() > 1}>
-          <Action id={props.id + "-browse"} compact quiet onClick={() => setBrowsing(!browsing())}>
-            {browsing() ? "Cancel" : "Browse files"}
+        <Show when={!browse() && exports().length}>
+          <Action id={props.id + "-exports"} compact quiet onClick={() => setBrowse("exports")}>
+            {props.id === "book" ? "Saved articles & excerpts" : "Exported images"}
           </Action>
         </Show>
-        <Show when={!browsing() && props.candidates.count() > 1}>
+        <Show when={browse() || props.candidates.count() > 1}>
+          <Action id={props.id + "-browse"} compact quiet onClick={() => setBrowse(browse() ? undefined : "all")}>
+            {browse() ? "Cancel" : "Browse files"}
+          </Action>
+        </Show>
+        <Show when={!browse() && props.candidates.count() > 1}>
           <Action id={props.id + "-file-prev"} compact quiet onClick={() => props.candidates.move(-1)}>Previous file</Action>
           <Action id={props.id + "-file-next"} compact quiet onClick={() => props.candidates.move(1)}>Next file</Action>
         </Show>
-        <Show when={!browsing() && props.candidates.item()}>
+        <Show when={!browse() && props.candidates.item()}>
           <Action id={props.id + "-import"} primary onClick={props.onImport}>{title()}</Action>
         </Show>
       </row>
-      <Show when={browsing()}>
-        <WorkList id={props.id + "-source"} items={props.candidates.items()}
+      <Show when={browse()}>
+        <Show when={browse() === "exports"}>
+          <label id={props.id + "-exports-heading"} color={theme().muted} fontSize={13}>
+            {exports().length ? "Choose a saved copy to import." : "No more saved copies to import."}
+          </label>
+        </Show>
+        <WorkList id={props.id + "-source"} items={choices()}
           selected={undefined} fullTitles title={path => path} placeholder={"Find " + props.id + " files in Home"}
           onPick={choose} />
       </Show>

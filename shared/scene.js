@@ -615,11 +615,17 @@ export function assertReorder(){
     throw Error("Incorrect keyed reorder endpoints");
 }
 
-const _hmrBoundaries = new Map();
-const _debugProviders = new Map();
-const _debugStores = new Map();
+// The browser motion benchmark imports this module without a Node process.
+// Application and SDK builds substitute NODE_ENV before the script reaches the host.
+const dev = globalThis.process?.env?.NODE_ENV !== "production" ? {
+  boundaries: new Map(),
+  providers: new Map(),
+  stores: new Map(),
+  overrides: new Map(),
+} : undefined;
 
 export function registerHmrBoundary(moduleId, opts = {}) {
+  if (!dev) return;
   const entry = {
     moduleId: String(moduleId),
     accept: typeof opts.accept === "function" ? opts.accept : null,
@@ -627,17 +633,12 @@ export function registerHmrBoundary(moduleId, opts = {}) {
     statePolicy: String(opts.statePolicy ?? "preserve"),
     revision: Number(opts.revision ?? 1),
   };
-  _hmrBoundaries.set(entry.moduleId, entry);
+  dev.boundaries.set(entry.moduleId, entry);
   return entry;
 }
 
-globalThis.__cavettoHmr = {
-  boundaries: _hmrBoundaries,
-  register: registerHmrBoundary,
-};
-
-globalThis.__cavettoHmrApply = function (moduleId, codeRevision) {
-  const b = _hmrBoundaries.get(String(moduleId));
+function applyHmr(moduleId, codeRevision) {
+  const b = dev.boundaries.get(String(moduleId));
   if (!b || !b.accept) {
     return {
       ok: false,
@@ -662,15 +663,15 @@ globalThis.__cavettoHmrApply = function (moduleId, codeRevision) {
     preserved: b.statePolicy === "preserve",
     detail: res ?? null,
   };
-};
-
-export function registerDebugProvider(providerId, handlers) {
-  _debugProviders.set(String(providerId), handlers);
 }
 
-globalThis.__cavettoReadProviders = function (providerId = null) {
+export function registerDebugProvider(providerId, handlers) {
+  dev?.providers.set(String(providerId), handlers);
+}
+
+function readProviders(providerId = null) {
   if (providerId !== null && providerId !== undefined && providerId !== "") {
-    const p = _debugProviders.get(String(providerId));
+    const p = dev.providers.get(String(providerId));
     if (!p) throw Error("unknown debug provider: " + providerId);
     return JSON.stringify({
       provider_id: String(providerId),
@@ -679,7 +680,7 @@ globalThis.__cavettoReadProviders = function (providerId = null) {
     });
   }
   const out = [];
-  for (const [pid, p] of _debugProviders.entries()) {
+  for (const [pid, p] of dev.providers.entries()) {
     out.push({
       provider_id: pid,
       fields: typeof p.fields === "function" ? p.fields() : (p.fields ?? []),
@@ -687,9 +688,9 @@ globalThis.__cavettoReadProviders = function (providerId = null) {
     });
   }
   return JSON.stringify(out);
-};
+}
 
-globalThis.__cavettoEditProvider = function (providerIdOrJson, field, valueJson) {
+function editProvider(providerIdOrJson, field, valueJson) {
   let pid = providerIdOrJson;
   let fld = field;
   let val = valueJson;
@@ -703,20 +704,20 @@ globalThis.__cavettoEditProvider = function (providerIdOrJson, field, valueJson)
     fld = parsed.field;
     val = parsed.value;
   }
-  const p = _debugProviders.get(String(pid));
+  const p = dev.providers.get(String(pid));
   if (!p || !p.write) throw Error("provider not writable: " + pid);
   const decoded = typeof val === "string" ? (() => { try { return JSON.parse(val); } catch { return val; } })() : val;
   const readback = p.write(String(fld), decoded);
   if (typeof globalThis.__cavettoTick === "function") globalThis.__cavettoTick();
   else flush();
   return JSON.stringify({ provider_id: String(pid), field: String(fld), readback });
-};
-
-export function registerDebugStore(storeId, handlers) {
-  _debugStores.set(String(storeId), handlers);
 }
 
-globalThis.__cavettoDispatchStoreAction = function (storeIdOrJson, actionJson) {
+export function registerDebugStore(storeId, handlers) {
+  dev?.stores.set(String(storeId), handlers);
+}
+
+function dispatchStoreAction(storeIdOrJson, actionJson) {
   let sid = storeIdOrJson;
   let act = actionJson;
   if (actionJson === undefined && storeIdOrJson && typeof storeIdOrJson === "object") {
@@ -727,7 +728,7 @@ globalThis.__cavettoDispatchStoreAction = function (storeIdOrJson, actionJson) {
     sid = parsed.storeId ?? "default";
     act = parsed.action;
   }
-  const st = _debugStores.get(String(sid));
+  const st = dev.stores.get(String(sid));
   if (!st || !st.dispatch) throw Error("unknown debug store: " + sid);
   const action = typeof act === "string" ? JSON.parse(act) : act;
   const dispatched = st.dispatch(action);
@@ -735,12 +736,9 @@ globalThis.__cavettoDispatchStoreAction = function (storeIdOrJson, actionJson) {
   else flush();
   const state = st.getState ? st.getState() : null;
   return JSON.stringify({ store_id: String(sid), dispatched, state });
-};
+}
 
-const _hostOverrides = new Map();
-globalThis.__cavettoHostOverrides = _hostOverrides;
-
-globalThis.__cavettoInstallHostOverride = function (argJson) {
+function installHostOverride(argJson) {
   const parsed = typeof argJson === "string" ? JSON.parse(argJson) : (argJson || {});
   const id = String(
     parsed.override_id ||
@@ -748,13 +746,13 @@ globalThis.__cavettoInstallHostOverride = function (argJson) {
       parsed.fixtureId ||
       parsed.port_id ||
       parsed.portId ||
-      `ov-${_hostOverrides.size + 1}`
+      `ov-${dev.overrides.size + 1}`
   );
-  _hostOverrides.set(id, parsed);
-  return JSON.stringify({ installed: true, id, count: _hostOverrides.size });
-};
+  dev.overrides.set(id, parsed);
+  return JSON.stringify({ installed: true, id, count: dev.overrides.size });
+}
 
-globalThis.__cavettoRemoveHostOverride = function (idOrJson) {
+function removeHostOverride(idOrJson) {
   let id = "";
   if (idOrJson && typeof idOrJson === "object") {
     id = String(idOrJson.id || idOrJson.override_id || idOrJson.overrideId || idOrJson.fixtureId || "");
@@ -765,14 +763,15 @@ globalThis.__cavettoRemoveHostOverride = function (idOrJson) {
       id = String(p.id || p.override_id || p.overrideId || p.fixtureId || "");
     }
   }
-  const removed = _hostOverrides.delete(id);
-  return JSON.stringify({ removed, id, count: _hostOverrides.size });
-};
+  const removed = dev.overrides.delete(id);
+  return JSON.stringify({ removed, id, count: dev.overrides.size });
+}
 
 export function getActiveHostOverride(portOrFixtureId) {
+  if (!dev) return null;
   const key = String(portOrFixtureId || "");
-  if (_hostOverrides.has(key)) return _hostOverrides.get(key);
-  for (const ov of _hostOverrides.values()) {
+  if (dev.overrides.has(key)) return dev.overrides.get(key);
+  for (const ov of dev.overrides.values()) {
     if (ov && (ov.port_id === key || ov.portId === key || ov.fixtureId === key)) {
       return ov;
     }
@@ -780,3 +779,14 @@ export function getActiveHostOverride(portOrFixtureId) {
   return null;
 }
 
+// Keep the guard inline so esbuild drops the handlers even in unminified SDK chunks.
+if (globalThis.process?.env?.NODE_ENV !== "production") {
+  globalThis.__cavettoHmr = { boundaries: dev.boundaries, register: registerHmrBoundary };
+  globalThis.__cavettoHmrApply = applyHmr;
+  globalThis.__cavettoReadProviders = readProviders;
+  globalThis.__cavettoEditProvider = editProvider;
+  globalThis.__cavettoDispatchStoreAction = dispatchStoreAction;
+  globalThis.__cavettoHostOverrides = dev.overrides;
+  globalThis.__cavettoInstallHostOverride = installHostOverride;
+  globalThis.__cavettoRemoveHostOverride = removeHostOverride;
+}

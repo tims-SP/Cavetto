@@ -1,4 +1,4 @@
-"""Cavetto's own Info.plist for unshipped iOS host and benchmark builds."""
+"""Shared UIKit launch metadata for Cavetto's standalone Rune windows."""
 from pathlib import Path
 import plistlib
 
@@ -21,6 +21,18 @@ def write_plist(app: Path, executable: str, identifier: str, name: str, display:
         "MinimumOSVersion": "16.0",
         "UIDeviceFamily": [1, 2],
         "UILaunchScreen": {},
+        # Rune's standalone iOS entry registers this delegate before UIApplicationMain.
+        # Hand one pending host to the scene that owns its window and lifecycle.
+        "UIApplicationSceneManifest": {
+            "UIApplicationSupportsMultipleScenes": False,
+            "UISceneConfigurations": {
+                "UIWindowSceneSessionRoleApplication": [{
+                    "UISceneConfigurationName": "Default Configuration",
+                    "UISceneDelegateClassName": "RuneIosSceneDelegate",
+                }],
+            },
+        },
+        "UIApplicationSupportsIndirectInputEvents": True,
         "UISupportedInterfaceOrientations": [
             "UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeLeft",
             "UIInterfaceOrientationLandscapeRight", "UIInterfaceOrientationPortraitUpsideDown",

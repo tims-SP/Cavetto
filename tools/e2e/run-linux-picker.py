@@ -205,6 +205,40 @@ class Reader(manager.Manager):
                 self.request(app, stage + f"-read-{count}", expected, dialog=True, path=path)
                 previous = expected
 
+    def access(self, stage, expected, reasons):
+        data = self.fetch("access", "--id", APP, "--data-dir", self.profile,
+                          "--capability", "file.picker", "--history")
+        review = data["review"]
+        require(data["changed"] is False and review["app"] == self.versions[2]
+                and review["capability"] == "file.picker" and review["state"] == expected,
+                "Wrong reader installation or permission state")
+        events = [event["envelope"] for event in data["history"]]
+        require([event["payload"]["reason"] for event in events] == reasons
+                and all(event["origin"] == {"actor": "user", "channel": "host_ui"}
+                        and event["payload"]["capability_id"] == "file.picker" for event in events),
+                "Unexpected permission history or actor")
+        self.record("permission", stage=stage, state=expected, reasons=reasons)
+
+    def feed_settings(self, stage, *, restore=False):
+        action = "Allow requests" if restore else "Block requests"
+        warning = "Feed requests are blocked" if restore else "can ask you to choose a feed"
+        blocked = ["block_requested", "blocked"]
+        self.click("Manage")
+        self.read(stage + "-settings", "Feed requests", missing=("Storage access",))
+        self.click("Feed requests")
+        self.read(stage + "-review", action, "Cancel", conditions=(warning,))
+        self.click("Cancel")
+        self.read(stage + "-cancelled", "Feed requests", conditions=("No permission changes",))
+        self.access(stage + "-unchanged", "denied" if restore else "not_requested",
+                    blocked if restore else [])
+        self.click("Feed requests")
+        self.read(stage + "-retry", action, "Cancel", conditions=(warning,))
+        self.click(action)
+        result = "Feed requests allowed" if restore else "Feed requests blocked"
+        self.read(stage + "-complete", "Open", "Manage", conditions=(result,))
+        self.access(stage, "not_requested" if restore else "denied",
+                    blocked + ["restore_requested", "ask_each_time"] if restore else blocked)
+
     def exercise(self, documents):
         with self.session("first-"):
             self.read("empty", "Install or update", conditions=("No installed apps",))
@@ -215,8 +249,11 @@ class Reader(manager.Manager):
             self.denied("unchanged", 1)
             self.install("declared", 2)
             self.inspect("selected", documents)
+            self.feed_settings("block")
         with self.session("restart-"):
             self.read("library", "Open", "Install or update", conditions=("Enabled",))
+            self.denied("blocked-after-restart", 2)
+            self.feed_settings("restore", restore=True)
             self.inspect("again", documents, restart=True)
             self.install("removed", 3)
             self.denied("no-longer-declared", 3)

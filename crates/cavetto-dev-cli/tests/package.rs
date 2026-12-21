@@ -343,3 +343,142 @@ fn retained_storage_can_be_purged_without_reinstall_or_original_publisher_files(
         b"saved by user"
     );
 }
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+#[test]
+fn package_access_scopes_each_review_to_one_installed_capability() {
+    use cavetto_core::execution::SourceGeneration;
+
+    let work = tempdir().unwrap();
+    let root = work.path();
+    let user = root.join("user");
+    build(root, 1);
+    let manifest = root.join("dist/app.js.manifest.json");
+    let mut metadata: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    metadata["capabilities"] = json!(["storage.app", "file.picker"]);
+    fs::write(manifest, metadata.to_string()).unwrap();
+    let run = |args: &[&str]| data(command(root).args(args).output().unwrap());
+    run(&["keygen", "--public", "local.pub", "--secret", "test.pk8"]);
+    run(&["pack", "--secret", "test.pk8", "--out", "reader.cavetto"]);
+    let info = run(&[
+        "install",
+        "--package",
+        "reader.cavetto",
+        "--public",
+        "local.pub",
+        "--data-dir",
+        "user",
+    ]);
+    let access = |capability: &str, args: &[&str]| {
+        command(root)
+            .args([
+                "access",
+                "--data-dir",
+                "user",
+                "--id",
+                ID,
+                "--capability",
+                capability,
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let storage = "storage.app";
+    let picker = "file.picker";
+    assert!(!access(storage, &[]).status.success());
+    {
+        let mut core = Core::open_apps(&user).unwrap();
+        let app = core.begin_trusted_app(ID).unwrap();
+        core.confirm_app(&app).unwrap();
+        drop(core);
+        assert!(!access(storage, &[]).status.success());
+        let (_owner, endpoint) = SourceGeneration::prepare_installed(&app).unwrap();
+        endpoint
+            .invoke(storage, "set", &json!({"key":"draft","value":"kept"}))
+            .unwrap();
+    }
+    let read = data(access(storage, &[]));
+    assert_eq!(read["changed"], false);
+    assert_eq!(read["permission_target"], "installed_app");
+    assert_eq!(read["review"]["app"], info);
+    assert_eq!(read["review"]["state"], "granted");
+    let review_id = read["review"]["review_id"].as_str().unwrap();
+    assert!(!access(picker, &["--block", review_id]).status.success());
+    assert!(!access(storage, &["--restore", review_id]).status.success());
+    let denied = data(access(storage, &["--block", review_id]));
+    assert_eq!(denied["changed"], true);
+    assert_eq!(denied["review"]["state"], "denied");
+    assert!(!access(storage, &["--block", review_id]).status.success());
+    {
+        let app = Core::open_apps(&user)
+            .unwrap()
+            .begin_trusted_app(ID)
+            .unwrap();
+        let (_owner, endpoint) = SourceGeneration::prepare_installed(&app).unwrap();
+        assert!(endpoint
+            .invoke(storage, "get", &json!({"key":"draft"}))
+            .is_err());
+    }
+    let restore = denied["review"]["review_id"].as_str().unwrap();
+    assert_eq!(
+        data(access(storage, &["--restore", restore]))["review"]["state"],
+        "granted"
+    );
+    let review = data(access(picker, &[]));
+    let id = review["review"]["review_id"].as_str().unwrap();
+    let denied = data(access(picker, &["--block", id]));
+    assert_eq!(denied["review"]["state"], "denied");
+    let restore = denied["review"]["review_id"].as_str().unwrap();
+    assert_eq!(
+        data(access(picker, &["--restore", restore]))["review"]["state"],
+        "not_requested"
+    );
+    let history = data(access(picker, &["--history"]));
+    assert_eq!(history["changed"], false);
+    let events = history["history"].as_array().unwrap();
+    assert_eq!(events.len(), 4);
+    for (event, expected) in events.iter().zip([
+        "block_requested",
+        "blocked",
+        "restore_requested",
+        "ask_each_time",
+    ]) {
+        let record = &event["envelope"];
+        assert_eq!(record["origin"], json!({"actor":"agent","channel":"cli"}));
+        assert_eq!(record["payload"]["capability_id"], picker);
+        assert_eq!(record["payload"]["reason"], expected);
+        assert_eq!(record["persistence_class"], "critical");
+        assert!(record["context"]["generation_id"].is_string());
+        assert!(record["context"]["operation_id"].is_string());
+    }
+    let context = |i: usize| &events[i]["envelope"]["context"];
+    assert_eq!(context(0), context(1));
+    assert_ne!(context(0)["operation_id"], context(2)["operation_id"]);
+    assert_eq!(context(0)["session_id"], context(2)["session_id"]);
+    let storage_history = data(access(storage, &["--history"]));
+    let persisted = storage_history["history"].to_string();
+    for private in ["draft", "kept", root.to_str().unwrap(), review_id] {
+        assert!(!persisted.contains(private));
+    }
+    assert_ne!(
+        storage_history["history"][0]["envelope"]["context"]["session_id"],
+        context(0)["session_id"]
+    );
+    assert!(!access(storage, &["--history", "--block", review_id]).status.success());
+    let app = Core::open_apps(&user)
+        .unwrap()
+        .begin_trusted_app(ID)
+        .unwrap();
+    let (owner, endpoint) = SourceGeneration::prepare_installed(&app).unwrap();
+    owner
+        .gateway()
+        .file_dialog_support(owner.subject().generation())
+        .unwrap();
+    assert_eq!(
+        endpoint
+            .invoke(storage, "get", &json!({"key":"draft"}))
+            .unwrap()["value"],
+        "kept"
+    );
+}

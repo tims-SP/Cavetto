@@ -615,6 +615,41 @@ mod tests {
     }
 
     #[test]
+    fn failed_atom_refresh_and_retried_add_keep_the_previous_library() {
+        let atom = b"<feed><entry><id>1</id><content>Still reading</content></entry></feed>";
+        let first = "first.atom";
+        let next = "next.atom";
+        let mut cache = Cache::default();
+        let channel = parse(first, atom).unwrap();
+        let selected = channel.stories[0].clone();
+        cache.apply(first.into(), channel.clone()).unwrap();
+        cache.last_read = Some(selected.id.clone());
+        cache.read.insert(selected.id.clone());
+        cache.saved.insert(selected.id.clone(), selected.clone());
+
+        for key in [first, next] {
+            assert!(cache.refresh_result(key, Err("offline".into())).is_err());
+            assert!(cache.refresh_result(key, parse(key, b"<feed><entry>")).is_err());
+        }
+        assert_eq!(cache.sources.len(), 1);
+        assert_eq!(cache.sources[first], channel);
+        assert!(!cache.errors.contains_key(next));
+        let (business, cached) = cache.parts();
+        assert_eq!(business.subscriptions.len(), 1);
+        let mut restored = Cache::from_parts(business, cached);
+        for key in [first, next, next] {
+            restored.refresh_result(key, parse(key, atom)).unwrap();
+        }
+        assert!(restored.errors.is_empty());
+        assert_eq!(restored.subscriptions.len(), 2);
+        assert_eq!(restored.sources.len(), 2);
+        assert_eq!(restored.sources[next].stories.len(), 1);
+        assert_eq!(restored.last_read.as_ref(), Some(&selected.id));
+        assert!(restored.read.contains(&selected.id));
+        assert_eq!(restored.saved[&selected.id], selected);
+    }
+
+    #[test]
     fn refresh_prune_and_foundation_identity_are_stable() {
         let xml = br#"<rss version="2.0"><channel><title>Notes</title><item><guid isPermaLink="false">station</guid><title>A</title><description><![CDATA[<p>Body &amp; text</p>]]></description></item></channel></rss>"#;
         let mut cache = Cache::default();

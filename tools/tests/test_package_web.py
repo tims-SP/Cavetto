@@ -1,0 +1,106 @@
+"""Production Web packaging rejects partial, linked and development inputs."""
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools import package_web
+
+
+class StaticWebTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.apps = self.root / "apps"
+        self.apps.mkdir()
+        self.source = self.root / "shell.js"
+        self.source.write_bytes(b"release")
+        self.manifest = self.root / "shell.js.manifest.json"
+        self.info = {"artifact_id":"shell:release", "artifact_format":"source_js",
+                     "build_profile":"release", "artifact_digest":hashlib.sha256(b"release").hexdigest()}
+        self.info.update(framework="shell", code_revision="rev-" + self.info["artifact_digest"][:12],
+                         sourcemap_file=None, sourcemap_digest=None, modules=[{
+                             "module_id":"src/main.tsx", "digest":self.info["artifact_digest"],
+                             "hmr_accepted":False, "state_policy":"preserve",
+                         }])
+        self.manifest.write_text(json.dumps(self.info))
+
+    def test_exact_release_and_no_dev_entries(self):
+        package_web.stage_application(self.root, self.apps, "shell")
+        payload = json.loads((self.apps / "shell.js.json").read_bytes())
+        self.assertEqual(payload, {"source":"release", "manifest":self.manifest.read_text()})
+        self.assertNotIn("web-runtime", package_web.MODULES)
+        self.assertNotIn("uikit-showcase", package_web.APPS)
+        for update in [{"artifact_id":"books:release"}, {"build_profile":"debug"},
+                       {"sourcemap_file":"shell.js.map"}, {"artifact_digest":"0" * 64}]:
+            self.manifest.write_text(json.dumps({**self.info, **update}))
+            with self.assertRaises(ValueError):
+                package_web.stage_application(self.root, self.apps, "shell")
+
+    def test_only_pinned_builtins_and_no_project_metadata(self):
+        for name in ("notes", "org.example.notes", "shell/../shell", "../shell", "shell.js"):
+            with self.assertRaises(ValueError):
+                package_web.stage_application(self.root, self.apps, name)
+        for extension in ({"projectTicket":"forbidden"}, {"rpc_url":"/rpc"}, {"code_revision":"rev-old"},
+                          {"modules":[{**self.info["modules"][0],"projectTicket":"forbidden"}]}):
+            self.manifest.write_text(json.dumps({**self.info, **extension}))
+            with self.assertRaises(ValueError):
+                package_web.stage_application(self.root, self.apps, "shell")
+        self.manifest.write_text('{"build_profile":"debug",' + json.dumps(self.info)[1:])
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            package_web.stage_application(self.root, self.apps, "shell")
+        self.manifest.write_text(json.dumps(self.info))
+        (self.apps / "pkg").mkdir()
+        verifier = self.root / "web_verify_app.wasm"
+        verifier.write_bytes(b"not wasm")
+        with self.assertRaisesRegex(ValueError, "Core application verifier"):
+            package_web.stage_applications(self.root, self.apps / "approved", verifier)
+        verifier.write_bytes(b"\x00asm\x01\x00\x00\x00")
+        with patch.object(package_web, "APPS", ("shell",)):
+            package_web.stage_applications(self.root, self.apps / "approved", verifier)
+        approved = self.apps / "approved"
+        expected = package_web.integrity((approved / "shell.js.json").read_bytes())
+        pins = (approved / "releases.js").read_text()
+        self.assertIn('export default Object.freeze({"shell.js": "' + expected + '"});', pins)
+        self.assertIn(package_web.integrity(verifier.read_bytes()), pins)
+        self.assertEqual((self.apps / "pkg/cavetto_web_verify_app.wasm").read_bytes(), verifier.read_bytes())
+
+    def test_stale_sources_and_links(self):
+        self.source.write_text("stale")
+        with self.assertRaises(ValueError):
+            package_web.stage_application(self.root, self.apps, "shell")
+        actual = self.root / "other.js"
+        self.source.rename(actual)
+        try:
+            self.source.symlink_to(actual)
+        except OSError:
+            self.skipTest("links unavailable")
+        with self.assertRaisesRegex(ValueError, "invalid Web resource"):
+            package_web.stage_application(self.root, self.apps, "shell")
+
+    def test_failed_build_and_existing_output_preserve_work(self):
+        with patch.object(package_web, "build", side_effect=ValueError("Build stopped")) as build:
+            with self.assertRaisesRegex(ValueError, "new output"):
+                package_web.package(self.apps)
+            build.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "Build stopped"):
+                package_web.package(self.root / "new-site")
+        self.assertFalse((self.root / "new-site").exists())
+        self.assertFalse(list(self.root.glob(".cavetto-web-*")))
+        self.assertEqual(self.source.read_bytes(), b"release")
+
+    def test_cache_is_versioned_and_never_contains_site_configuration(self):
+        (self.apps / "index.html").write_text("old")
+        (self.apps / "_headers").write_text("headers")
+        package_web.write_offline_worker(self.apps)
+        worker = self.apps / "offline.js"
+        previous = worker.read_text().splitlines()
+        self.assertIn("sha256-", previous[1])
+        self.assertNotIn("_headers", previous[1])
+        worker.unlink()
+        (self.apps / "index.html").write_text("new")
+        package_web.write_offline_worker(self.apps)
+        self.assertNotEqual(worker.read_text().splitlines()[0], previous[0])

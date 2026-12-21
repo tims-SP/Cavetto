@@ -23,6 +23,14 @@
 
 [RuntimeServices::open](../../crates/cavetto-runtime/src/lib.rs::RuntimeServices::open) 在宿主数据目录下使用 `system/evidence-v2/evidence.sqlite` 和 `system/evidence-v2/artifacts/`。SQLite 的 `user_version` 与 `store_meta.schema_version` 均为 3。记录遵循 [0.2 Schema](../../schemas/evidence/0.2/record.schema.json)，`envelope_version` 为 2。诊断包的 `bundle_version` 为 `0.2`，录制的 `format_version` 为 2。物理数据库、记录信封和事件载荷分别版本化。旧文件原位保留，使用原版本的宿主与代码读取。新宿主拒绝把旧库重新初始化或把旧录制当作当前格式回放。
 
+### 安装级权限记录
+
+[独立签名应用](../product/features/FTR-ECO-005-independent-apps.md)的管理操作由 [Core](../../crates/cavetto-core/src/app/access.rs::Core::apply_app_access_from) 持有安装配置租约，复用 `installed-apps/system/evidence-v2` 下的 SQLite Evidence Store。运行中应用和开发会话各自的证据目录保持独立。仅受信宿主可读取当前已验证、已确认、空闲应用所声明能力的最近 50 条记录。[本地查询](../../crates/cavetto-dev-cli/README.md#查看停用与恢复独立应用的权限)按存储序号升序返回。
+
+[安装级权限事件](../../crates/cavetto-capability-gateway/src/installed_access.rs)使用 `capability.permission.evaluated`。生产者为 `host.installed_access`。会话标识绑定应用、安装身份与能力的摘要。代次属于本次管理操作，不代表应用 JS 已启动。来源区分 `agent/cli` 和 `user/host_ui`，同一操作的请求与结果共享 `operation_id`。载荷只含能力、决定、权限状态、固定范围和原因，禁止记录文件路径、业务内容或凭据。
+
+`block_requested` 和 `restore_requested` 表示用户或本地操作方已选择操作，写入尚未确认。结果为 `blocked`、`restored` 或 `ask_each_time`。收到 `change_unconfirmed` 或缺少结果时重新读取有效状态。记录和权限文件各自提交。无法记录请求时禁止恢复访问，撤权仍要尝试，并向调用方报告记录失败。
+
 ### 1.2 输入证据与回执
 
 [HostInputObserver](../../crates/cavetto-runtime/src/host_input.rs::HostInputObserver) 在原生 JS 队列接收当前代次的输入后记录分发。队列已合并的输入按实际送达的事件计。用户事件的 `origin.actor` 为 `user`，`origin.channel` 为 `host_ui`。原生用户事件按 `best_effort` 写入，验收时应一起核查 `session.status` 中的 `storeHealth` 和丢失计数。单独的用户事件允许没有跟踪跨度。Web Bridge 在收到并核对浏览器事件后记录对应来源。
@@ -53,6 +61,34 @@
 
 - **录制即日志，回放即独立目标**：录制记录输入事件序列、干预来源、边界非确定性响应（随机/时钟/网络 Fixture）与校验检查点；回放必须在**全新隔离的 Replay Target** 中执行，禁止复用带脏状态的原实例。
 - **分支与游标**：时间旅行游标按检查点定位并支持从指定步骤发起分支（Branch Replay），任何改变代次的重建必须显式标出新分支，不可把旧代次局部变量句柄混入新状态。
+
+### 2.1 导出只读运行记录
+
+在已取得控制租约的开发会话里，用同一目标执行 `cavetto-dev record start <应用 ID>`，记下 `data.recording.recording_id`。完成第一步操作、确认画面更新后执行 `cavetto-dev capture --mode window --out "$private/first.png"`，保留同名 JSON 回执。继续操作并执行 `cavetto-dev record stop`。在只有自己可读的目录保存原始回执，它可能含输入内容。以下示例从仓库根运行，`$private` 是该目录，`$id` 是录制 ID。
+
+```sh
+cavetto-dev record inspect "$id" > "$private/inspect.json"
+python3 tools/export_trace.py "$private/inspect.json" --capture "$private/first.png" --dry-run
+python3 tools/export_trace.py "$private/inspect.json" --capture "$private/first.png" --out "$private/run.cavtrace"
+```
+
+[导出工具](../../tools/export_trace.py) 使用 Python 3.11+。可重复传 `--capture 图片.png`，也可省略所有图片。可用 `--start` 和 `--end` 选取连续区间，保留原序号。未采集的步骤留空。
+
+[运行时采集](../../crates/cavetto-runtime/src/capture.rs) 在 `ui.capture_frame` 和 `capture.render` 的读回前后核对控制租约、代次、代码版本、已绘制和逻辑场景的同一快照及最新步骤的预期修订号。成功后将包含录制 ID、原序号、场景修订、操作 ID、来源和 PNG 摘要的关联写入 `data.recordingStep` 和录制清单的 `capture_links_v1`，每次录制最多 128 条。截图不占用步骤，不改变执行回放。观察者、没有修订号的步骤、期间录制游标变化、场景仍在提交、操作 ID 重复或超过限额时，截图仍可单独使用，关联为空。关联仅表示采集期间场景稳定，不能推断精确呈现时间、动画进度或输入当帧。
+
+导出时将采集回执与已结束的录制清单、对应步骤、会话、代次、来源、PNG 摘要和尺寸核对。任何选中的截图缺少关联、存在冲突或不在区间内均拒绝导出。仅对缺少两侧新字段的旧回执保留 `--frame 序号=图片.png`，由导出者自行确认时序。两种模式不能混用。
+
+只分享目标文件。应用 ID、版本标识、时间及所选截图中的像素原样保留，分享前检查隐私。去除原始载荷、干预详情、自定义元数据、会话 ID、状态哈希与应用代码，仅保留已知输入动作和来源类别。工具拒绝覆盖已有文件。
+
+将 [静态查看器](../../tools/trace-viewer/index.html) 所在目录中的四个文件一起部署在 HTTPS 或本机静态站点。也可在本机执行 `python3 -m http.server 8765 --bind 127.0.0.1 --directory tools/trace-viewer`，在浏览器打开 `http://127.0.0.1:8765/`。页面加载完成后可以停服、断网。选择 **Import recording** 或拖入一个文件，逐步查看、拖动或循环播放。按每秒一步浏览，原始时间显示在证据栏。此入口没有应用执行、授权、远程补取或上传功能。各平台开发目标共用现有录制与采集回执，查看器独立于正式 Web 宿主。
+
+**容器 v1** 使用固定头 `CAVTRACE1` 加 LF、4 字节小端无符号索引字节数、32 字节原始 SHA-256 索引摘要、UTF-8 JSON 索引，随后按 `assets` 顺序紧接去重 PNG。索引包含 `format = cavetto.trace`、索引版本 `version`、录制 v2 身份和覆盖状态、`redacted`、`entries`、`assets`。帧按内容摘要引用。索引 v1 供旧版手动关联或无图时间轴使用。索引 v2 至少有一张运行时关联截图，每个非空帧引用的 `scene_revision` 必须等于该步骤的 `expected_scene_rev`。没有路径、可执行区或归档解压。校验和只用于检查完整性，无法认证作者。未关联的 Scene、日志、网络正文及标注均不包含。损坏、缺失引用、未知版本或超限时拒绝整个文件。
+
+文件上限 32 MiB，索引 2 MiB，原录制 4096 步，最多关联 128 帧。单张静态 8 位 RGB/RGBA PNG 上限 8 MiB、单边 16384、16777216 像素，去重后共 67108864 像素。重复引用的图片按实际读取量合计上限 128 MiB。原始 inspect 回执上限 8 MiB，采集回执 1 MiB。
+
+在仓库根准备 release JS、开发宿主和 Dev CLI 后，执行 [Reader 录制验收](../../tools/e2e/run-foundation-trace.py) `python3 tools/e2e/run-foundation-trace.py --out "$private/reader"`，Linux 需要 X11 显示。Web Preview 另传 `--web-bridge target/debug/cavetto-web-bridge` 并准备预览资源。验收检查 Reader 翻页后捕获窗口、返回后采集渲染图，关闭宿主并按逆序传入两张图导出。离线导入时比对两步像素，另测只选择第一张时的空帧提示。保留同版宿主、CLI、应用包和证据的哈希。输出目录含原始回执，保持私有。
+
+用至少两步的录制和第一步的不透明截图执行 [浏览器验收](../../tools/e2e/run-trace-viewer.py)，例如 `python3 tools/e2e/run-trace-viewer.py "$private/inspect.json" "$private/first.png" --linked --out "$private/check"`。需要 Pillow、Playwright 与 Chromium，输出目录须为新目录，可用 `--chromium` 指定浏览器可执行文件。
 
 ---
 

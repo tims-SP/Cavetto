@@ -4,7 +4,8 @@
 use super::{node_key, RuneView};
 use cavetto_scene_mutation::contract::{parse_focus_props, OverlayIntent, OverlaySpec};
 use cavetto_scene_mutation::SceneNode;
-use rune::{col, Align, Color, El, Pick, PointerButton, ScrollSpec, Side};
+use rune::{col, Align, Color, El, Live, Phase, Pick, PointerButton, ScrollSpec, Side};
+use rune_headless::DrawerConfig;
 
 const TARGET: &str = "cavetto-overlays";
 
@@ -17,6 +18,20 @@ pub(crate) fn overlay(view: &RuneView, node: &SceneNode, el: El, spec: &OverlayS
         view.scene
             .resolve_surface_target(node.id, spec.anchor_node_id, spec.anchor_ref.as_deref());
     let panel = behavior(view, node, el, spec, anchor);
+    let panel = if spec.scope == OverlayIntent::Drawer
+        && spec.open
+        && spec.modal
+        && node
+            .attrs
+            .get("data-drawer-drag")
+            .is_some_and(|v| v == true)
+        && view.scene.has_listener(node.id, "dismiss")
+        && view.scene.input_path(node.id, node.id)
+    {
+        draggable_panel(view, node.id, panel, spec.dismiss_on_escape)
+    } else {
+        panel
+    };
     let layer = position(
         panel,
         node,
@@ -31,6 +46,139 @@ pub(crate) fn overlay(view: &RuneView, node: &SceneNode, el: El, spec: &OverlayS
         .size(0., 0.)
         .key(format!("overlay-{}", node_key(view.generation, node.id)))
         .portal(TARGET, layer)
+}
+
+pub(super) enum DrawerPreview {
+    Pointer(Live<[f32; 2]>),
+    Back(Live<[f32; 2]>),
+}
+
+// Only the system supplies back progress. Do not install a window-wide hook:
+// an ordinary root page must stay eligible for Android's own back transition.
+fn predictive_back(view: &RuneView, id: u64, panel: El, offset: Live<[f32; 2]>) -> El {
+    use rune::BackGestureEvent as Back;
+
+    let generation = view.generation;
+    let origin = view.scene.clone();
+    let bounds = Live::new([0.; 4]);
+    panel
+        .drawn_rect_into(&bounds)
+        .on_back_gesture(move |view: &mut RuneView, event, tx| {
+            if generation != view.generation || !view.scene.same_snapshot(&origin) {
+                return false;
+            }
+            let previews = &mut view.inputs.drawer_preview;
+            if matches!(event, Back::Started { .. }) {
+                if tx.text_focused() || previews.contains_key(&id) {
+                    return false;
+                }
+                previews.insert(id, DrawerPreview::Back(offset.clone()));
+            } else if !matches!(previews.get(&id), Some(DrawerPreview::Back(_))) {
+                // A standalone commit on older Android keeps Rune's Escape / page / OS fallback.
+                return false;
+            }
+            tx.live_only();
+            match event {
+                Back::Started { .. } => {}
+                Back::Progressed { progress, .. } => {
+                    let width = bounds.get()[2];
+                    let dx = if view.motion.lock().reduce_motion.enabled {
+                        0.
+                    } else {
+                        -progress * width
+                    };
+                    offset.snap([dx, 0.]);
+                }
+                Back::Cancelled | Back::Committed => {
+                    previews.remove(&id);
+                    offset.snap([0., 0.]);
+                    if event.is_commit() {
+                        // Keep Rune's focused input and topmost overlay priority. Returning
+                        // true prevents Android from sending a second Escape for this commit.
+                        tx.send_key(rune::KeyEvent {
+                            key: rune::Key::Escape,
+                            mods: rune::Mods::NONE,
+                        });
+                    }
+                }
+            }
+            true
+        })
+}
+
+// Rune arbitrates the horizontal gesture with descendant controls and vertical
+// scrolling. No edge detector, JS pointer stream or second animation clock.
+fn draggable_panel(view: &RuneView, id: u64, panel: El, allow_back: bool) -> El {
+    let generation = view.generation;
+    let origin = view.scene.clone();
+    // Rebuilds (including the press focus change) must keep the live binding.
+    // A replacement Scene drops the press, so a late release cannot dismiss it.
+    let offset = view
+        .inputs
+        .drawer_preview
+        .get(&id)
+        .map(|preview| match preview {
+            DrawerPreview::Pointer(live) | DrawerPreview::Back(live) => live.clone(),
+        })
+        .unwrap_or_else(|| Live::new([0., 0.]));
+    let panel = if allow_back {
+        predictive_back(view, id, panel, offset.clone())
+    } else {
+        panel
+    };
+    panel
+        .live_offset(offset.smooth(rune::Spring::SMOOTH))
+        // A press on the panel background must not move focus to the modal
+        // default before a drag is cancelled. Child controls still take focus.
+        .preserve_focus_on_press(true)
+        .touch_drag_axis(true)
+        .claims_drag_axis(true)
+        .on_drag(move |view: &mut RuneView, drag, tx| {
+            tx.live_only();
+            if generation != view.generation || !view.scene.same_snapshot(&origin) {
+                return;
+            }
+            let previews = &mut view.inputs.drawer_preview;
+            if matches!(previews.get(&id), Some(DrawerPreview::Back(_))) {
+                return;
+            }
+            if drag.cancelled() || !drag.dx.is_finite() || !drag.w.is_finite() || drag.w <= 0. {
+                previews.remove(&id);
+                offset.snap([0., 0.]);
+                return;
+            }
+            match drag.phase {
+                Phase::Down => {
+                    previews.insert(id, DrawerPreview::Pointer(offset.clone()));
+                }
+                Phase::Move => {
+                    if let Some(DrawerPreview::Pointer(live)) = previews.get(&id) {
+                        live.snap([drag.dx.clamp(-drag.w, 0.), 0.]);
+                    }
+                }
+                Phase::Up => {
+                    let Some(DrawerPreview::Pointer(live)) = previews.remove(&id) else {
+                        return;
+                    };
+                    let vx = drag.velocity()[0];
+                    let rule = DrawerConfig::default().fling;
+                    let commit = rune::fling_commits(-drag.dx, -vx, drag.w, rule);
+                    // Let the release continue while the owner responds. If it
+                    // declines, the spring returns the still-open panel to rest.
+                    if commit && !view.motion.lock().reduce_motion.enabled {
+                        live.set_with_velocity(
+                            [0., 0.],
+                            [vx.clamp(-rule.velocity_threshold, 0.), 0.],
+                        );
+                    } else {
+                        live.snap([0., 0.]);
+                    }
+                    if commit {
+                        dismiss_overlay(view, id);
+                    }
+                }
+            }
+        })
 }
 
 fn position(mut panel: El, node: &SceneNode, spec: &OverlaySpec, anchor: Option<String>) -> El {
@@ -110,7 +258,12 @@ fn behavior(
             } else {
                 "menu"
             };
-            el.role(role).focus_group().no_focus_follows()
+            let group = el.role(role).focus_group().no_focus_follows();
+            if role == "menu" {
+                super::menu::word_navigation(view, node, group)
+            } else {
+                group
+            }
         }
         OverlayIntent::Tooltip => el.role("tooltip"),
         OverlayIntent::Toast => el.role("status"),

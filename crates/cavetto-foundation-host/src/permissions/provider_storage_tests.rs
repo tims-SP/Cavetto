@@ -236,6 +236,63 @@ fn revoking_private_indices_hides_content_and_preserves_home_navigation() -> Res
 }
 
 #[test]
+fn images_regrant_restores_the_selection_without_another_import() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("library");
+    let spaces = Workspace::native_spaces(home.clone(), dir.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces.clone())?;
+    send(&mut app, &mut runtime, SHELL, json!({"action":"images"}))?;
+    for (file, red) in [("first.png", 0), ("second.png", 255)] {
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([red, 0, 0, 255]))
+            .save(home.join(file))
+            .map_err(|e| e.to_string())?;
+        send(
+            &mut app,
+            &mut runtime,
+            IMAGES,
+            json!({"action":"images_import","path":file}),
+        )?;
+    }
+    let before = app.provider_payload(IMAGES)?.unwrap();
+    assert_eq!(before["selected"], before["items"][1]["id"]);
+    assert!(before["items"][1]["preview"].is_string());
+    let path = app
+        .core
+        .data_dir(&app.apps[&IMAGES].subject)?
+        .join("images.json");
+    let index = fs::read(&path).unwrap();
+    revoke(&app, IMAGES)?;
+    assert!(app.poll(&mut runtime)?);
+    assert!(app.media.images_deferred);
+    assert_eq!(app.provider_payload(IMAGES)?.unwrap()["items"], json!([]));
+    app.close(&mut runtime);
+
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces)?;
+    assert!(app.media.images_deferred);
+    send(&mut app, &mut runtime, SHELL, json!({"action":"images"}))?;
+    let denied = app.provider_payload(IMAGES)?.unwrap();
+    assert_eq!(denied["selected"], Value::Null);
+    assert_eq!(denied["available"], json!([]));
+    assert!(!app.needs_poll());
+    let owner = &app.apps[&IMAGES].subject;
+    app.core.gateway(owner)?.grant(
+        owner.generation(),
+        "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap(),
+    )?;
+    assert!(app.needs_poll());
+    assert!(app.poll(&mut runtime)?);
+    assert_eq!(app.active, IMAGES);
+    assert!(!app.media.images_deferred);
+    assert_eq!(app.provider_payload(IMAGES)?.unwrap(), before);
+    assert_eq!(fs::read(path).unwrap(), index);
+    assert!(!app.needs_poll());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
 fn storage_regrant_refreshes_the_current_board_and_reader_without_navigation() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
@@ -347,6 +404,82 @@ fn release_board_storage_recovers_on_the_mounted_scene() -> Result<(), String> {
         }
         assert!(app.picker.is_none() && app.core.tasks().history(&board)?.is_empty());
     }
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires node tools/build.mjs --foundation --profile=release"]
+fn restored_split_view_keeps_independent_article_and_board_selections() -> Result<(), String> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sources = Sources::load(
+        &root.join("dist"),
+        "release",
+        &root.join("apps/foundation/welcome.xml"),
+    )?;
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, sources, dir.path().join("library"))?;
+    for id in [
+        "nav-reader",
+        "collect",
+        "nav-reader",
+        "article-next",
+        "collect",
+        "board-next",
+        "board-titles",
+        "nav-reader",
+        "skin-deck",
+    ] {
+        let mut event = gesture(&app, id, Value::Null);
+        event.public_id = Some(id.into());
+        event.value = None;
+        app.dispatch(&mut runtime, &[event])?;
+    }
+    let text = |app: &Workspace, id| {
+        app.scene()
+            .find_by_public_id(id)
+            .map(|node| app.scene().text_content(node))
+    };
+    let first = text(&app, "board-title").expect("selected reference");
+    let second = text(&app, "article-title").expect("current article");
+    assert_ne!(first, second);
+    assert_eq!(text(&app, "board-position").as_deref(), Some("2 / 2"));
+    let board = app.apps[&BOARD].subject.clone();
+    let path = app.core.data_dir(&board)?.join("board.json");
+    let references = fs::read(&path).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.set_storage_waker(move || {
+        let _ = tx.send(());
+    });
+
+    revoke(&app, BOARD)?;
+    rx.recv_timeout(Duration::from_secs(1)).expect("revoke");
+    assert!(app.poll(&mut runtime)?);
+    assert!(text(&app, "board-unavailable").is_some());
+    assert!(text(&app, "collect-blocked").is_some());
+    for id in ["board-title", "board-selected", "board-search", "save-as"] {
+        assert!(text(&app, id).is_none(), "{id}");
+    }
+    assert_eq!(text(&app, "article-title").as_ref(), Some(&second));
+    assert!(!app.needs_poll());
+
+    app.core.gateway(&board)?.grant(
+        board.generation(),
+        "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap(),
+    )?;
+    rx.recv_timeout(Duration::from_secs(1)).expect("restore");
+    assert!(app.poll(&mut runtime)?);
+    assert!(!app.needs_poll());
+    assert!(text(&app, "board-unavailable").is_none());
+    assert!(text(&app, "collect-blocked").is_none());
+    assert_eq!(text(&app, "board-position").as_deref(), Some("2 / 2"));
+    assert_eq!(text(&app, "board-selected").as_ref(), Some(&first));
+    assert_eq!(text(&app, "board-title").as_ref(), Some(&first));
+    assert_eq!(text(&app, "article-title").as_ref(), Some(&second));
+    assert_eq!(fs::read(path).unwrap(), references);
+    assert!(app.picker.is_none() && app.core.tasks().history(&board)?.is_empty());
     app.close(&mut runtime);
     Ok(())
 }

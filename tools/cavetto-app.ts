@@ -42,10 +42,12 @@ function validateConfig(value: unknown): AppConfig {
     || value.version < 1) {
     throw new Error("Expected version to be a positive safe integer");
   }
-  if (!("permissions" in value) || !Array.isArray(value.permissions) || value.permissions.length > 2
+  if (!("permissions" in value) || !Array.isArray(value.permissions) || value.permissions.length > 4
     || new Set(value.permissions).size !== value.permissions.length
-    || value.permissions.some(permission => permission !== "storage.app" && permission !== "file.picker")) {
-    throw new Error('Expected unique permissions from "storage.app" and "file.picker"');
+    || value.permissions.some(permission =>
+      permission !== "storage.app" && permission !== "file.picker" && permission !== "notifications"
+        && permission !== "clipboard")) {
+    throw new Error('Expected unique permissions from "storage.app", "file.picker", "notifications" and "clipboard"');
   }
   return { id: value.id, name: value.name, version: value.version, permissions: value.permissions };
 }

@@ -1,0 +1,324 @@
+//! Exercise real Core and Files journals at publication boundaries. Only the
+//! child exits abruptly. No production failpoints or timing races are needed.
+use super::*;
+use crate::{
+    permissions::{dashboard_sources, gesture},
+    Runtime, StorageSpaces, Workspace, BOARD, FILES,
+};
+use cavetto_core::tasks::Snapshot;
+use serde_json::{json, Value};
+use std::{process, sync::mpsc};
+
+const CHILD: &str = "CAVETTO_TEST_FILES_RESTART";
+const STAGE: &str = "CAVETTO_TEST_FILES_STAGE";
+const EXIT: i32 = 71;
+const WAIT: Duration = Duration::from_secs(10);
+
+struct Interrupt {
+    writer: LibraryWriter,
+    stage: String,
+    observed: mpsc::Receiver<()>,
+}
+
+impl SaveJournal for Interrupt {
+    fn is_authorized(&self) -> bool {
+        self.writer.is_authorized()
+    }
+
+    fn begin(&mut self, cancelled: &dyn Fn() -> bool) -> Result<bool, SaveError> {
+        self.observed.recv_timeout(WAIT).unwrap();
+        assert!(self.writer.begin(cancelled)?);
+        if self.stage == "intent" {
+            process::exit(EXIT);
+        }
+        Ok(true)
+    }
+
+    fn finish(&mut self, status: &Status) -> Result<(), SaveError> {
+        assert!(matches!(status, Status::Succeeded(_)));
+        match self.stage.as_str() {
+            "published" => (),
+            // Inject an indeterminate storage outcome at the journal boundary.
+            "uncertain" => self
+                .writer
+                .finish(&Status::Failed(SaveError::UnknownOutcome))?,
+            "receipt" => self.writer.finish(status)?,
+            _ => panic!("unexpected checkpoint"),
+        }
+        process::exit(EXIT);
+    }
+}
+
+fn open_activity(app: &mut Workspace, runtime: &mut Runtime) -> Result<Value, String> {
+    let input = gesture(
+        app,
+        "shell",
+        json!({"action":"workspace","section":"activity"}),
+    );
+    app.dispatch(runtime, &[input])?;
+    let state = app.workspace_state(runtime);
+    assert_eq!(state["section"], "activity");
+    assert_eq!(state["tasks"].as_array().unwrap().len(), 1);
+    Ok(state["tasks"][0].clone())
+}
+
+#[test]
+fn closing_board_keeps_only_the_admitted_task_and_never_reuses_its_lease() -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(profile.path());
+    let mut runtime = Runtime::new(profile.path().join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces.clone())?;
+    let provider = app.apps[&FILES].subject.clone();
+    let caller = app.apps[&BOARD].subject.clone();
+    let home = app.core.home_root().to_owned();
+    let lock = fs::File::create(home.join(".save.lock")).unwrap();
+    lock.lock().unwrap();
+    let lease = app.core.hold_app_storage(&caller, ())?;
+    let stale = app.core.hold_app_storage(&caller, ())?;
+    let (id, _) = queue_save(
+        &mut app.core,
+        &caller,
+        &provider,
+        lease,
+        &home,
+        Folder::Documents,
+        ARTICLE.to_vec(),
+    )?;
+    let row = open_activity(&mut app, &mut runtime)?;
+    assert_eq!(row["phase"], "waiting");
+    app.follow_activity_task(
+        row["id"].as_str().unwrap(),
+        row["revision"].as_u64().unwrap(),
+    )?;
+    assert!(app.core.close(caller.app()));
+    assert!(app.core.tasks().history(&caller).is_err());
+    assert!(queue_save(
+        &mut app.core,
+        &caller,
+        &provider,
+        stale,
+        &home,
+        Folder::Archive,
+        ARTICLE.to_vec()
+    )
+    .is_err());
+    let snapshot = app.core.tasks().snapshot(&provider, &id)?;
+    assert_eq!(snapshot.status, Status::Cancelled);
+    assert_eq!(app.core.tasks().history(&provider)?, vec![snapshot]);
+    drop(lock);
+    app.close(&mut runtime);
+    let mut reopened = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces)?;
+    let result = open_activity(&mut reopened, &mut runtime)?;
+    assert_eq!(result["id"], row["id"]);
+    assert_eq!(result["phase"], "cancelled");
+    assert_eq!(
+        reopened.workspace_state(&runtime)["activityWatch"]["updated"],
+        true
+    );
+    assert_eq!(reopened.take_activity_completion()?, None);
+    assert!(storage::files(&home).unwrap().is_empty());
+    reopened.close(&mut runtime);
+    Ok(())
+}
+
+fn publish(root: &Path, stage: String) -> Result<(), String> {
+    let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(
+        &mut runtime,
+        dashboard_sources(),
+        StorageSpaces::unified(root),
+    )?;
+    let provider = app.apps[&FILES].subject.clone();
+    let caller = app.apps[&BOARD].subject.clone();
+    let core = &mut app.core;
+    let storage = core.hold_app_storage(&caller, ())?;
+    let mut writer = writer(core.home_root(), &core.data_dir(&provider)?);
+    let owner = caller.clone();
+    writer.authorized = Box::new(move || storage.permits(&owner));
+    let name = writer
+        .record
+        .file
+        .strip_prefix("Archive/")
+        .unwrap()
+        .to_owned();
+    let directory = Folder::Archive.directory(core.home_root()).unwrap();
+    let approved = core.authorize_save(&caller, &provider, &directory, &name)?;
+    let (release, observed) = mpsc::channel();
+    let id = core.tasks().save_with_journal(
+        &caller,
+        &provider,
+        &approved,
+        &name,
+        ARTICLE.to_vec(),
+        Some(Box::new(Interrupt {
+            writer,
+            stage,
+            observed,
+        })),
+    )?;
+    let mut watch = core.tasks().watch(&provider, &id)?;
+    let initial = watch.recv_timeout(WAIT)?;
+    assert!(!initial.is_terminal());
+    assert!(app.take_activity_completion().is_err());
+    let row = open_activity(&mut app, &mut runtime)?;
+    let label = row["id"].as_str().unwrap();
+    assert_eq!(label, &id.as_str()[..8]);
+    assert_eq!(row["phase"], "waiting");
+    assert!(app
+        .follow_activity_task(id.as_str(), initial.revision)
+        .is_err());
+    assert!(app
+        .follow_activity_task(label, initial.revision + 1)
+        .is_err());
+    assert_eq!(app.take_activity_completion()?, None);
+    app.follow_activity_task(label, row["revision"].as_u64().unwrap())?;
+    assert_eq!(app.take_activity_completion()?, None);
+    fs::write(
+        root.join("observer.json"),
+        serde_json::to_vec(&initial).unwrap(),
+    )
+    .unwrap();
+    // Disconnect the UI before the abrupt provider exit. The Core worker
+    // retains its own save authorization and runs without any VM targets.
+    crate::close_targets(&mut runtime, app.apps.values().map(|app| app.target))?;
+    drop(runtime);
+    release.send(()).unwrap();
+    Err(format!("worker missed checkpoint: {:?}", watch.wait(WAIT)))
+}
+
+fn recover(root: &Path, expected: &str) -> Result<Value, String> {
+    let observed: Snapshot =
+        serde_json::from_slice(&fs::read(root.join("observer.json")).unwrap()).unwrap();
+    let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(
+        &mut runtime,
+        dashboard_sources(),
+        StorageSpaces::unified(root),
+    )?;
+    app.open_app(FILES)?;
+    let files = app.provider_payload(FILES)?.unwrap();
+    assert_eq!(files["receipt"]["status"], expected);
+    assert!(files["task"].is_null() && !app.saving());
+    assert!(app.take_activity_completion().is_err());
+    let row = open_activity(&mut app, &mut runtime)?;
+    assert_eq!(row["phase"], "unknown");
+    let label = row["id"].as_str().unwrap();
+    assert_eq!(label, &observed.id.as_str()[..8]);
+    assert!(!row.to_string().contains(observed.id.as_str()));
+    let first_open = !root.join("first.json").exists();
+    let watch = app.workspace_state(&runtime)["activityWatch"].clone();
+    assert_eq!(watch["selected"], label);
+    assert_eq!(watch["updated"], first_open);
+    assert_eq!(watch["error"], false);
+    assert_eq!(app.take_activity_completion()?, None);
+    let provider = &app.apps[&FILES].subject;
+    let tasks = app.core.tasks();
+    assert!(tasks.recovery_issues().is_empty());
+    let snapshot = tasks.snapshot(provider, &observed.id)?;
+    assert_eq!(snapshot.status, Status::Failed(SaveError::UnknownOutcome));
+    assert!(snapshot.revision > observed.revision);
+    assert_eq!(
+        tasks.history(provider)?.as_slice(),
+        std::slice::from_ref(&snapshot)
+    );
+    let state = app.core.data_dir(provider)?.join(LAST_SAVE);
+    let journal = fs::read(state).unwrap();
+    let record: LastSave = serde_json::from_slice(&journal).unwrap();
+    let destination = app.core.home_root().join(&record.file);
+    let entries = fs::read_dir(destination.parent().unwrap()).unwrap().count();
+    let modified = destination.metadata().and_then(|meta| meta.modified()).ok();
+    if expected == "unknown" {
+        assert_eq!(entries, 0);
+        assert!(!destination.try_exists().unwrap());
+    } else {
+        assert_eq!(entries, 1);
+        assert_eq!(fs::read(destination).unwrap(), ARTICLE);
+        assert_eq!(files["receipt"]["sha256"], sha256_hex(ARTICLE));
+        assert_eq!(files["receipt"]["bytes"], ARTICLE.len());
+    }
+    app.close(&mut runtime);
+    Ok(
+        json!({"snapshot":snapshot, "receipt":files["receipt"], "journal":journal, "modified":modified}),
+    )
+}
+
+fn child(root: &Path, stage: &str, expected_exit: i32) -> u32 {
+    let mut child = process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "save::tests::restart::process_exit_reopens_one_terminal_task_without_replaying_the_save"])
+        .env(CHILD, root)
+        .env(STAGE, stage)
+        .spawn().unwrap();
+    let deadline = Instant::now() + 3 * WAIT;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(expected_exit), "checkpoint {stage}");
+            return child.id();
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("Files process timed out at {stage}");
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[test]
+fn process_exit_reopens_one_terminal_task_without_replaying_the_save() -> Result<(), String> {
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = Path::new(&root);
+        let stage = std::env::var(STAGE).unwrap();
+        if let Some(expected) = stage.strip_prefix("recover-") {
+            let first = recover(root, expected)?;
+            fs::write(root.join("first.json"), serde_json::to_vec(&first).unwrap()).unwrap();
+            return Ok(());
+        }
+        return publish(root, stage);
+    }
+    for (stage, expected) in [
+        ("intent", "unknown"),
+        ("published", "recovered"),
+        ("uncertain", "recovered"),
+        ("receipt", "saved"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let writer = child(root.path(), stage, EXIT);
+        let reader = child(root.path(), &format!("recover-{expected}"), 0);
+        let first: Value =
+            serde_json::from_slice(&fs::read(root.path().join("first.json")).unwrap()).unwrap();
+        assert_eq!(recover(root.path(), expected)?, first);
+        println!("Files {stage}, writer {writer} exit {EXIT}, recovery {reader}, reopen {}, receipt {expected}, resumed once without duplicate, terminal task revision {}", process::id(), first["snapshot"]["revision"]);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires node tools/build.mjs --foundation"]
+fn release_files_shows_verified_content_without_claiming_a_successful_save() -> Result<(), String> {
+    use crate::{permissions::gesture, Sources};
+    let root = tempfile::tempdir().unwrap();
+    child(root.path(), "uncertain", EXIT);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sources = Sources::load(
+        &repo.join("dist"),
+        "release",
+        &repo.join("apps/foundation/welcome.xml"),
+    )?;
+    let mut runtime = Runtime::new(root.path().join("vm"), WAIT)?;
+    let mut app =
+        Workspace::start_with_spaces(&mut runtime, sources, StorageSpaces::unified(root.path()))?;
+    let mut open = gesture(&app, "nav-files", Value::Null);
+    open.public_id = Some("nav-files".into());
+    open.value = None;
+    app.dispatch(&mut runtime, &[open])?;
+    let receipt = app
+        .scene()
+        .find_by_public_id("file-receipt")
+        .expect("Files receipt");
+    let text = app.scene().text_content(receipt);
+    assert!(text.contains("Content verified after interruption"));
+    assert!(text.contains("Original save unconfirmed"));
+    println!("Files receipt in mounted release scene: {text}");
+    app.close(&mut runtime);
+    Ok(())
+}

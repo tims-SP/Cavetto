@@ -1,9 +1,9 @@
 //! Trusted application lifecycle. Bytes stay in the host and are verified
 //! again under the same installation lease that commits the selection.
 use anyhow::{bail, ensure, Context, Result};
-use cavetto_capability_gateway::{FileDialog, GrantScope, InstallationFile, PermissionState};
+use cavetto_capability_gateway::{FileDialog, InstallationFile};
 use cavetto_core::{
-    app::{self, AppError, AppInfo},
+    app::{self, AccessChange, AppAccessReview, AppError, AppInfo},
     execution::SourceGeneration,
     install::{AppRepair, InstallReview, InstallStatus},
     storage::{CleanupScope, UninstallLevel},
@@ -11,8 +11,29 @@ use cavetto_core::{
 };
 use std::path::Path;
 
-/// Manifest identifier shared by the storage review and its gateway decision.
-pub(super) const APP_STORAGE: &str = "storage.app";
+/// Only these signed SDK requests have trusted settings controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Permission {
+    Storage,
+    Feed,
+    Notifications,
+    Clipboard,
+}
+
+impl Permission {
+    pub(super) fn id(self) -> &'static str {
+        match self {
+            Self::Storage => "storage.app",
+            Self::Feed => "file.picker",
+            Self::Notifications => "notifications",
+            Self::Clipboard => "clipboard",
+        }
+    }
+
+    pub(super) fn declared(self, app: &AppInfo) -> bool {
+        app.capabilities.iter().any(|id| id == self.id())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Entry {
@@ -68,89 +89,90 @@ impl Entry {
         Ok(selection)
     }
 
-    /// Only offer storage controls for a confirmed app that requested them.
-    pub(super) fn can_manage_storage(&self) -> bool {
-        self.status.enabled
+    /// Only offer controls for a confirmed app that requested them.
+    pub(super) fn can_manage(&self, permission: Permission) -> bool {
+        (!matches!(
+            permission,
+            Permission::Notifications | Permission::Clipboard
+        ) || cfg!(target_os = "linux"))
+            && self.status.enabled
             && !self.status.needs_confirmation
             && self
                 .info
                 .as_ref()
-                .is_some_and(|app| app.capabilities.iter().any(|id| id == APP_STORAGE))
+                .is_some_and(|app| permission.declared(app))
     }
 
     /// Capture the selected installation and the proposed permission change.
     ///
     /// # Errors
     /// Rejects stale selections, busy apps and unreadable permission state.
-    pub(super) fn review_storage(&self, root: &Path) -> Result<Pending> {
+    pub(super) fn review_access(&self, root: &Path, permission: Permission) -> Result<Pending> {
         let mut core = Core::open_apps(root)?;
-        let reviewed = self.selection(&core)?;
-        let change = self.storage_access(&mut core, None)?;
-        Ok(Pending { change, reviewed })
-    }
-
-    // Verify the signed selection and acquire its app and gateway leases.
-    // Never run JS or start a first-frame trial from the permission screen.
-    fn storage_access(&self, core: &mut Core, confirm: Option<Change>) -> Result<Change> {
-        ensure!(self.can_manage_storage(), "Storage controls unavailable.");
-        let app = core.begin_trusted_app(&self.status.id)?;
-        let (owner, _execution) =
-            SourceGeneration::prepare_installed(&app).context("Cannot open app permissions.")?;
-        let gateway = owner.gateway();
-        let state = gateway
-            .permissions()
-            .list_capabilities()
-            .into_iter()
-            .find(|(descriptor, _, _)| descriptor.id == APP_STORAGE)
-            .map(|(_, _, state)| state);
-        let change = match state {
-            Some(PermissionState::Granted) => Change::BlockStorage,
-            Some(PermissionState::Denied | PermissionState::Revoked) => Change::AllowStorage,
-            _ => bail!("Storage controls unavailable."),
-        };
-        if let Some(expected) = confirm {
-            ensure!(
-                expected == change,
-                "Storage access changed. Review it again."
-            );
-            let generation = owner.subject().generation();
-            if change == Change::BlockStorage {
-                gateway.revoke(generation, APP_STORAGE)
-            } else {
-                gateway.grant(generation, APP_STORAGE, GrantScope::Persistent)
-            }
-            .map_err(anyhow::Error::msg)?;
-        }
-        Ok(change)
+        ensure!(
+            self.can_manage(permission),
+            "Permission controls unavailable."
+        );
+        self.selection(&core)?;
+        let reviewed = core.review_app_access(&self.status.id, permission.id())?;
+        let change = reviewed
+            .change()
+            .context("Permission controls unavailable.")?;
+        Ok(Pending {
+            change: Change::Access(permission, change),
+            reviewed: PendingReview::Access(Box::new(reviewed)),
+        })
     }
 
     pub fn request(&self, root: &Path, change: Change) -> Result<Pending> {
+        ensure!(
+            !matches!(change, Change::Access(..)),
+            "Review the current permission first."
+        );
         let core = Core::open_apps(root)?;
         Ok(Pending {
             change,
-            reviewed: self.selection(&core)?,
+            reviewed: PendingReview::Installation(self.selection(&core)?),
         })
     }
 
     pub fn apply(&self, root: &Path, pending: Pending) -> Result<&'static str> {
         let mut core = Core::open_apps(root)?;
-        // A same-version reinstall can produce the very same public metadata,
-        // even for two successive tombstones with different private data.
-        ensure!(
-            self.selection(&core)? == pending.reviewed,
-            "The installation changed. Refresh the list and try again."
-        );
-        let id = &self.status.id;
         let change = pending.change;
-        match change {
-            Change::BlockStorage | Change::AllowStorage => {
-                self.storage_access(&mut core, Some(change))?;
-                Ok(if change == Change::BlockStorage {
-                    "Storage blocked. Private data was kept."
-                } else {
-                    "Storage access restored."
-                })
+        match pending.reviewed {
+            PendingReview::Access(reviewed) => {
+                let Change::Access(permission, decision) = change else {
+                    bail!("Review the permission again.");
+                };
+                ensure!(
+                    self.info.as_ref() == Some(reviewed.app())
+                        && permission.id() == reviewed.capability(),
+                    "The application changed. Refresh the list."
+                );
+                core.apply_app_access(*reviewed, decision)?;
+                return Ok(match (permission, decision) {
+                    (Permission::Storage, AccessChange::Block) => {
+                        "Storage blocked. Private data was kept."
+                    }
+                    (Permission::Storage, AccessChange::Restore) => "Storage access restored.",
+                    (Permission::Clipboard, AccessChange::Block) => "Clipboard access blocked.",
+                    (Permission::Clipboard, AccessChange::Restore) => "Clipboard access allowed.",
+                    (Permission::Notifications, AccessChange::Block) => "Notifications blocked.",
+                    (Permission::Notifications, AccessChange::Restore) => "Notifications allowed.",
+                    (Permission::Feed, AccessChange::Block) => "Feed requests blocked.",
+                    (Permission::Feed, AccessChange::Restore) => {
+                        "Feed requests allowed. You choose a file each time."
+                    }
+                });
             }
+            // Reinstalling the same version can leave all public metadata unchanged.
+            PendingReview::Installation(reviewed) => ensure!(
+                self.selection(&core)? == reviewed,
+                "The installation changed. Refresh the list and try again."
+            ),
+        }
+        let id = &self.status.id;
+        match change {
             Change::Availability if self.status.installed => {
                 let next = core.set_app_enabled(id, !self.status.enabled)?;
                 Ok(if next.enabled {
@@ -187,8 +209,7 @@ impl Entry {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Change {
-    BlockStorage,
-    AllowStorage,
+    Access(Permission, AccessChange),
     Availability,
     Rollback,
     Remove(UninstallLevel),
@@ -198,8 +219,14 @@ pub(super) enum Change {
 impl Change {
     pub fn label(self, status: &InstallStatus) -> &'static str {
         match self {
-            Self::BlockStorage => "Block storage",
-            Self::AllowStorage => "Allow storage",
+            Self::Access(Permission::Storage, AccessChange::Block) => "Block storage",
+            Self::Access(Permission::Storage, AccessChange::Restore) => "Allow storage",
+            Self::Access(Permission::Feed, AccessChange::Block) => "Block requests",
+            Self::Access(Permission::Feed, AccessChange::Restore) => "Allow requests",
+            Self::Access(Permission::Clipboard, AccessChange::Block) => "Block clipboard",
+            Self::Access(Permission::Clipboard, AccessChange::Restore) => "Allow clipboard",
+            Self::Access(Permission::Notifications, AccessChange::Block) => "Block notifications",
+            Self::Access(Permission::Notifications, AccessChange::Restore) => "Allow notifications",
             Self::Availability if status.enabled => "Disable",
             Self::Availability => "Enable",
             Self::Rollback => "Restore previous version",
@@ -219,7 +246,12 @@ impl Change {
 
 pub(super) struct Pending {
     pub change: Change,
-    reviewed: InstallReview,
+    reviewed: PendingReview,
+}
+
+enum PendingReview {
+    Installation(InstallReview),
+    Access(Box<AppAccessReview>),
 }
 
 pub(super) enum Review {
@@ -433,17 +465,29 @@ impl Draft {
             .context("Verify the package before installing.")?;
         let (file, key) = self.inputs()?;
         let mut core = Core::open_apps(root)?;
-        let (app, previous) = match review {
+        let (app, previous, previous_requests) = match review {
             Review::Repair(repair) => {
                 core.repair_app(repair, file, key)?;
                 return Ok("App repaired. Version, settings and private data were kept.");
             }
-            Review::Select { app, previous, .. } => (app, previous),
+            Review::Select {
+                app,
+                previous,
+                previous_requests,
+            } => (app, previous, previous_requests),
         };
         ensure!(
             core.review_installation(&app.id)? == previous,
             "The installation changed. Verify the package again."
         );
+        if let Some(entry) = &previous {
+            reset_reintroduced_grants(
+                &mut core,
+                entry.status(),
+                previous_requests.as_deref(),
+                &app.capabilities,
+            )?;
+        }
         let installed = core.import_app(file, key)?;
         ensure!(
             installed == app,
@@ -455,4 +499,53 @@ impl Draft {
             "Installed. Open the app to confirm its first launch."
         })
     }
+}
+
+// A rollback or a dropped declaration keeps the installation identity. Never
+// revive a saved grant for a request the manager now presents as new.
+fn reset_reintroduced_grants(
+    core: &mut Core,
+    status: &InstallStatus,
+    previous: Option<&[String]>,
+    requests: &[String],
+) -> Result<()> {
+    // Reinstalls get a fresh owner in Core. Without a previous release or
+    // a higher version pin, this installation has never changed versions.
+    if !status.installed || (status.previous.is_none() && status.version == Some(status.highest)) {
+        return Ok(());
+    }
+    // Private storage follows the installation. Picker consent covers only
+    // one document. Neither is a durable opt-in for an external service.
+    let mut added = requests
+        .iter()
+        .filter(|id| {
+            !matches!(id.as_str(), "storage.app" | "file.picker")
+                && !previous.is_some_and(|old| old.contains(id))
+        })
+        .peekable();
+    if added.peek().is_none() {
+        return Ok(());
+    }
+    ensure!(
+        previous.is_some(),
+        "Could not verify the previous requests."
+    );
+    // Use the verified owner's authority without consuming a launch trial or
+    // evaluating JS. Release its VM lease before importing the new package.
+    ensure!(
+        status.enabled && !status.needs_confirmation,
+        "Enable the current app and finish its first launch before adding new permissions."
+    );
+    let current = core.begin_trusted_app(&status.id)?;
+    let (owner, _) = SourceGeneration::prepare_installed(&current)?;
+    let gateway = owner.gateway();
+    for id in added {
+        // A service outage can hide an earlier grant from a support probe.
+        if gateway.permissions().decision_time(id).is_some() {
+            gateway
+                .revoke(owner.subject().generation(), id)
+                .map_err(anyhow::Error::msg)?;
+        }
+    }
+    Ok(())
 }
