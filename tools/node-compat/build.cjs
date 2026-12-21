@@ -225,6 +225,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     build.onResolve({filter: /^(node:)?crypto$/}, () => ({path: path.join(here, "crypto.cjs")}));
     build.onResolve({filter: /^(node:)?child_process$/}, () => ({path: path.join(here, "command-sync.ts")}));
     build.onResolve({filter: /^\.\/command-provider\.ts$/}, () => ({path: path.join(here, "worker-command-provider.ts")}));
+    build.onResolve({filter: /^(node:)?fs$/}, () => ({path: path.join(here, "worker-fs.ts")}));
     build.onResolve({filter: /^(node:)?net$/}, () => ({path: path.join(here, "worker-net.ts")}));
     build.onResolve({filter: /^(node:)?worker_threads$/}, () => ({path: path.join(here, "child-port.ts")}));
   }};
@@ -249,6 +250,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
       if(typeof id!=="string")throw Object.assign(new TypeError('Expected a string module id'),{code:"ERR_INVALID_ARG_TYPE"});
       if(id==="node:sqlite")return require('node:sqlite');
       switch(id.replace(/^node:/,"")){
+        case "fs":return require("fs");
         case "worker_threads":return require("worker_threads");
         case "util":case "sys":return util;
         case "process":return process;
@@ -299,6 +301,11 @@ module.exports = {base, app, webApp, buildBootstrap, entryFactory, mainBanner, w
 if (require.main === module) (async () => {
   await buildBootstrap(process.argv.includes("--web"));
   if (process.argv.includes("--bootstrap-only")) return;
+  const fixture=path.join(here,"worker-file-revoke.cjs");
+  const define={__filename:JSON.stringify("/worker-file-revoke.cjs")};
+  const workers={"/worker-file-revoke.cjs":await workerSource(fixture,{define})};
+  const banner={js:"// cavetto-workers "+JSON.stringify(workers).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
+  await esbuild.build({...base,entryPoints:[fixture],outfile:"dist/worker-file-revoke.js",define,banner,plugins:[app]});
   await esbuild.build({...base, entryPoints: ['driver.cjs','pool.cjs','p0-smoke.cjs','fs-handles-smoke.cjs','api-inventory.cjs','r5-express.cjs','r5-koa.cjs','r5-fastify.cjs','r5-ws.cjs','r6-crypto.cjs','r6-context.cjs','r6-api-inventory.cjs','r7-asym.cjs','r81-cipher.cjs','r82-rsa.cjs','r83-ecdh.cjs','r84-scrypt-hkdf.cjs','r85-encrypted-keys.cjs', "portable-smoke.ts"],
     outdir: "dist", plugins: [app], minify: false});
   await buildBootstrap(true);
