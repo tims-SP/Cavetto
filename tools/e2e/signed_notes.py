@@ -26,6 +26,7 @@ def verified(parser, args, *, upgrade=False):
         events = json.loads((root / "summary.json").read_text())["events"]
         files = root / "downloads"
         suite.verify_handoff(events)
+        suite.verify_reinstall_frames(root, events)
         suite.verify_downloads(files, events, args.cli.resolve(strict=True))
         args.public = files / "publisher.pub"
         args.first = files / "Journal 1.cavetto"

@@ -327,6 +327,43 @@ class ReceiptChecks(unittest.TestCase):
         with patch.dict(rollback, {"highest": 1}), self.assertRaises(AssertionError):
             suite.verify_handoff(events)
 
+    def test_reinstall_proof_binds_both_outcomes_to_distinct_captures_and_the_signed_update(self):
+        run = self.root.parents[1] / "rune-linux-2026-12-20/ecosystem/summary.json"
+        events = json.loads(run.read_text())["events"]
+        with self.assertRaises(AssertionError):
+            suite.verify_handoff(events, require_reinstall=True)
+        review = next(e for e in events if e["event"] == "trusted-fingerprint" and e["version"] == 3)
+        opened = next(e for e in events if e["event"] == "opened-selection" and e["version"] == 3)
+        end = next(e for e in events if e["event"] == "downloaded-app-complete")
+        end["restarts"] = 4
+        events[-1]["desktop_reinstalled"] = True
+        checks = []
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for n in (4, 5):
+                capture = root / f"recipient-{n}-reinstalled-opened.png"
+                Image.new("RGB", (8, 8), (n, 20, 20)).save(capture)
+                frame = dict(target="registry-manager", event="frame", image=capture.name, sha256=sha256(capture))
+                check = dict(frame, event="reinstall-checked", retained=n == 4, version=3, digest=opened["digest"])
+                closed = dict(target="registry-manager", event="desktop-closed", session=f"recipient-{n}", exit=0)
+                idx = events.index(end)
+                events[idx:idx] = [review.copy(), opened.copy(), frame, check, closed]
+                checks.append(check)
+            suite.verify_handoff(events, require_reinstall=True)
+            suite.verify_reinstall_frames(root, events)
+            for field, value in (("retained", True), ("digest", "0" * 64), ("image", checks[0]["image"]),
+                                 ("sha256", checks[0]["sha256"])):
+                with self.subTest(field=field), patch.dict(checks[1], {field: value}), self.assertRaises(AssertionError):
+                    suite.verify_handoff(events)
+            with self.assertRaises(AssertionError):
+                suite.verify_handoff([e for e in events if e is not checks[1]])
+            capture.write_bytes(b"modified")
+            with self.assertRaises(AssertionError):
+                suite.verify_reinstall_frames(root, events)
+            capture.unlink()
+            with self.assertRaises(AssertionError):
+                suite.verify_reinstall_frames(root, events)
+
     def test_broken_trial_requires_the_actual_staged_write_rejection(self):
         events = self.events
         suite.verify_handoff(events)
