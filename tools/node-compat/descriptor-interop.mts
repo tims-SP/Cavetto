@@ -101,8 +101,20 @@ const script=String.raw`{
         first.bytesRead,first.buffer.toString(),large,rest.bytesRead,rest.buffers===target,Buffer.concat(target).toString()];
     } finally { fs.closeSync(fd); }
   }
+  async function checkPending(fs) {
+    fs.writeFileSync('pending.txt','abcdefgh');
+    const handle=await fs.promises.open('pending.txt','r');
+    const events=[];
+    handle.on('close',()=>events.push('close'));
+    const reads=[0,2,4].map(position=>handle.read(Buffer.alloc(2),0,2,position));
+    const closed=handle.close();
+    events.push(handle.fd>=0);
+    const data=(await Promise.all(reads)).map(r=>r.buffer.toString());
+    await closed;
+    return {events,data,fd:handle.fd};
+  }
   async function compare(){
-    return {life:await checkLifetime(fs),reads:await checkReads(fs),position:await checkPosition(fs)};
+    return {pending:await checkPending(fs),life:await checkLifetime(fs),reads:await checkReads(fs),position:await checkPosition(fs)};
   }
   compare().then(report,e=>report({failure:String(e),stack:e.stack}));
 }`;
@@ -117,6 +129,7 @@ try {
   writeFileSync(probe,script);
   const ref=run(process.execPath,[probe]);
   assert.equal(ref.failure,undefined,JSON.stringify(ref));
+  assert.deepEqual(ref.pending,{events:["close",true],data:["ab","cd","ef"],fd:-1});
   assert.equal(ref.life.length,15);
   assert.ok(ref.life.slice(0,13).every((row:{error:{code:string}})=>row.error.code==="EBADF"));
   assert.deepEqual(ref.life[13],{closeEvents:1,fd:-1});

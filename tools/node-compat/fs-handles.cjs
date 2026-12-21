@@ -72,15 +72,15 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function writevS(fd,buffers,position){return sync('write',fd,[pos(position)],writevBytes(buffers))}
  async function writevA(fd,buffers,position){return {bytesWritten:await call('write',fd,[pos(position)],writevBytes(buffers)),buffers}}
  class FileHandle extends require('events').EventEmitter{
-   #fd;#closePromise;#pending=new Set();
+   #fd;#closePromise;#pending=0;#finishClose;
    constructor(fd){super();this.#fd=id(fd)}
    get fd(){return this.#fd}
    #run(syscall,f){
      if(this.#fd<0)return Promise.reject(Object.assign(Error('file closed'),{code:'EBADF',syscall}));
      let p;
-     try{p=Promise.resolve(f(this.#fd))}catch(e){return Promise.reject(e)}
-     this.#pending.add(p);
-     const settled=()=>this.#pending.delete(p);
+     this.#pending++;
+     try{p=Promise.resolve(f(this.#fd))}catch(e){p=Promise.reject(e)}
+     const settled=()=>{if(--this.#pending===0)this.#finishClose?.()};
      p.then(settled,settled);
      return p;
    }
@@ -101,9 +101,17 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    [Symbol.asyncDispose]() {return this.close()}
    close(){
      if(this.#closePromise)return this.#closePromise;
-     const fd=this.#fd;this.#fd=-1;
-     this.#closePromise=(async()=>{await Promise.allSettled([...this.#pending]);await call('close',fd);this.emit('close')})();
+     const fd=this.#fd;
+     this.#closePromise=new Promise((resolve,reject)=>{
+       this.#finishClose=()=>{
+         this.#finishClose=undefined;
+         this.#fd=-1;
+         call('close',fd).then(()=>resolve(),reject);
+       };
+       if(this.#pending===0)this.#finishClose();
+     });
      this.emit(closing);
+     this.emit('close');
      return this.#closePromise;
    }
    createReadStream(o){return new ReadStream(null,{...o,fd:this})}
