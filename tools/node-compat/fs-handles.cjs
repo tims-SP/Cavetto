@@ -79,6 +79,29 @@ function sync(op,fd,args=[],bytes){
  try{return taskSync('fs.fd.'+op,[id(fd),...args],bytes)}
  catch(e){throw badFd(e,op)}
 }
+// Rust allocates monotonically increasing, generation-owned descriptor
+// identities. Holding the number here never keeps the FileHandle alive.
+const collectedFiles=new FinalizationRegistry(fd=>{
+ try{sync('close',fd)}catch(error){
+  if(error.code!=='EBADF')process.emitWarning('Failed to close file descriptor '+fd+': '+error.message);
+  return;
+ }
+ emitCloseOnGcWarning(fd);
+});
+let dep0137Warned=false;
+function emitCloseOnGcWarning(id){
+ process.emitWarning(
+  'Closing file descriptor '+id+' on garbage collection',
+  'Warning');
+ if(dep0137Warned)return;
+ dep0137Warned=true;
+ process.emitWarning(
+  'Closing a FileHandle object on garbage collection is deprecated. ' +
+  'Please close FileHandle objects explicitly using ' +
+  'FileHandle.prototype.close(). In the future, an error will be ' +
+  'thrown if a file descriptor is closed during garbage collection.',
+  'DeprecationWarning','DEP0137');
+}
 function install(fs,promises,Stats,name,decorate,output,gather,abort){
  // Numeric fstat records keep readFile size discovery on the same descriptor
  // when an internal test intercepts the stat completion (size is slot 8).
@@ -204,7 +227,11 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  }
  class FileHandle extends require('events').EventEmitter{
    #fd;#closePromise;#pending=0;#finishClose;
-   constructor(fd){super();this.#fd=id(fd)}
+   constructor(fd){
+     super();
+     this.#fd=id(fd);
+     collectedFiles.register(this,this.#fd,this);
+   }
    get fd(){return this.#fd}
    #run(syscall,f){
      if(this.#fd<0)return Promise.reject(Object.assign(Error('file closed'),{code:'EBADF',syscall}));
@@ -239,6 +266,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    [Symbol.asyncDispose]() {return this.close()}
    close(){
      if(this.#closePromise)return this.#closePromise;
+     collectedFiles.unregister(this);
      const fd=this.#fd;
      this.#closePromise=new Promise((resolve,reject)=>{
        this.#finishClose=()=>{
