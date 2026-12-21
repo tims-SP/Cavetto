@@ -57,7 +57,129 @@ function staticExpression(p, seen = new Set()) {
   return false;
 }
 
-function capturedValue(file, ref, binding) {
+// Type annotations are only an editor aid; they cannot mint provenance.
+function claimsBrand(node) {
+  let found = false;
+  if (node) t.traverseFast(node, n => {
+    if (t.isTSTypeReference(n)) {
+      const name = t.isTSQualifiedName(n.typeName) ? n.typeName.right.name : n.typeName.name;
+      if (name === "CompileTime") found = true;
+    }
+    if (t.isTSImportType(n) && (n.qualifier?.name === "CompileTime" || n.qualifier?.right?.name === "CompileTime")) found = true;
+  });
+  return found;
+}
+
+function rejectBrandCast(file, p) {
+  let forged = false;
+  t.traverseFast(p.node, n => {
+    if ((t.isTSAsExpression(n) || t.isTSTypeAssertion(n)) && claimsBrand(n.typeAnnotation)) forged = true;
+  });
+  if (forged) throw error(file, p, "A CompileTime type assertion cannot create a constant; use a real macro or comptime()");
+}
+
+const transparent = (p, child) => (p.isTSAsExpression() || p.isTSSatisfiesExpression() ||
+  p.isTSTypeAssertion() || p.isTSNonNullExpression() || p.isParenthesizedExpression()) &&
+  p.node.expression === child.node;
+
+function immutableSnapshot(value) {
+  if (value === null || typeof value !== "object") return value;
+  const freeze = v => {
+    if (v && typeof v === "object") {
+      for (const child of Object.values(v)) freeze(child);
+      Object.freeze(v);
+    }
+    return v;
+  };
+  return freeze(structuredClone(value));
+}
+
+// Classify the original references before any macro calls are replaced.
+// Unknown runtime uses are conservatively treated as possible mutation/escape.
+function classifyUse(ref, buildCalls) {
+  if (ref.findParent(p => buildCalls.has(p) || p.isTSType())) return { kind: "build", ref };
+  let p = ref;
+  const keys = [];
+  for (;;) {
+    const parent = p.parentPath;
+    if (!parent) break;
+    if (transparent(parent, p)) { p = parent; continue; }
+    if (!(parent.isMemberExpression() || parent.isOptionalMemberExpression()) || parent.node.object !== p.node) break;
+    const property = parent.get("property");
+    if (!parent.node.computed && property.isIdentifier()) keys.push(property.node.name);
+    else if (property.isStringLiteral() || property.isNumericLiteral()) keys.push(String(property.node.value));
+    else return { kind: "escape", ref };
+    p = parent;
+  }
+  const parent = p.parentPath;
+  if (!keys.length && parent?.isVariableDeclarator() && parent.node.init === p.node &&
+      parent.get("id").isIdentifier()) {
+    const alias = parent.scope.getBinding(parent.node.id.name);
+    if (alias?.kind === "const" && alias.constant) return { kind: "alias", alias, ref };
+  }
+  if (keys.length && !p.findParent(q =>
+    (q.isAssignmentExpression() && inside(p, q.get("left"))) ||
+    (q.isUpdateExpression() && inside(p, q.get("argument"))) ||
+    (q.isUnaryExpression({ operator: "delete" }) && inside(p, q.get("argument"))) ||
+    ((q.isForInStatement() || q.isForOfStatement()) && inside(p, q.get("left"))) ||
+    ((q.isCallExpression() || q.isOptionalCallExpression() || q.isNewExpression()) && inside(p, q.get("callee"))) ||
+    (q.isTaggedTemplateExpression() && inside(p, q.get("tag")))
+  )) return { kind: "read", keys, ref };
+  return { kind: "escape", ref };
+}
+
+function verifyStructured(file, binding, value, uses, seen = new Set()) {
+  if (seen.has(binding)) return;
+  seen.add(binding);
+  if (binding.path.parentPath?.parentPath?.isExportNamedDeclaration()) {
+    throw error(file, binding.path, "Compile-time object escapes through an export; only unescaped data can feed another macro");
+  }
+  for (const use of uses.get(binding) ?? []) {
+    if (use.kind === "build") continue;
+    if (use.kind === "alias") {
+      verifyStructured(file, use.alias, value, uses, seen);
+      continue;
+    }
+    if (use.kind === "read") {
+      let part = value;
+      let known = true;
+      for (const key of use.keys) {
+        const d = part !== null && typeof part === "object" ? Object.getOwnPropertyDescriptor(part, key) : undefined;
+        if (!d || !("value" in d)) { known = false; break; }
+        part = d.value;
+      }
+      if (known && (part === null || typeof part !== "object")) continue;
+    }
+    throw error(file, use.ref, "Compile-time object has a runtime mutation or escape; only unescaped data can feed another macro");
+  }
+}
+
+// Provenance is attached to genuine replacement nodes, never to a TS brand.
+function findOrigin(file, ref, binding, origins, seen = new Set()) {
+  if (!binding || binding.kind !== "const" || !binding.constant || seen.has(binding) ||
+      !binding.path.isVariableDeclarator() || !binding.path.get("id").isIdentifier() ||
+      !binding.path.node.init || binding.path.node.start >= ref.node.start) return null;
+  seen.add(binding);
+  const raw = binding.path.get("init");
+  rejectBrandCast(file, raw);
+  const init = unwrapType(raw);
+  if (origins.has(init.node)) return { binding, value: origins.get(init.node) };
+  if (init.isIdentifier()) return findOrigin(file, init, init.scope.getBinding(init.node.name), origins, seen);
+  return null;
+}
+
+function capturedValue(file, ref, binding, origins, uses) {
+  const origin = findOrigin(file, ref, binding, origins);
+  if (origin) {
+    if (origin.value !== null && typeof origin.value === "object") {
+      verifyStructured(file, origin.binding, origin.value, uses);
+    }
+    return origin.value;
+  }
+  if (binding?.path.isVariableDeclarator() && claimsBrand(binding.path.node.id.typeAnnotation)) {
+    throw error(file, ref, "A CompileTime type annotation cannot create a constant; use a real macro or comptime()");
+  }
+
   if (!binding || binding.kind !== "const" || !binding.constant ||
       !binding.path.isVariableDeclarator() || !binding.path.get("id").isIdentifier() ||
       !binding.path.node.init || binding.path.node.start >= ref.node.start ||
@@ -119,7 +241,7 @@ export function createComptime() {
   async function evaluate(expression, bindings, file, allowAsync) {
     const compiled = await transform(`(${expression})`, { loader: "ts", target: "node22", sourcefile: file, logLevel: "silent" });
     // Runs explicitly trusted build code, not a security sandbox.
-    const value = vm.runInNewContext(compiled.code, bindings, { timeout: 3000, filename: file });
+    const value = vm.runInNewContext('"use strict";\n' + compiled.code, bindings, { timeout: 3000, filename: file });
     if (value && typeof value.then === "function") {
       if (!allowAsync) {
         Promise.resolve(value).catch(() => {});
@@ -206,6 +328,16 @@ export function createComptime() {
     });
 
     if (!imports.length && !calls.length) return null;
+    const origins = new WeakMap();
+    const uses = new Map();
+    const buildCalls = new Set(calls.map(({ p }) => p));
+    babel.traverse(ast, {
+      VariableDeclarator(p) {
+        if (!p.get("id").isIdentifier()) return;
+        const binding = p.scope.getBinding(p.node.id.name);
+        if (binding?.kind === "const") uses.set(binding, binding.referencePaths.map(ref => classifyUse(ref, buildCalls)));
+      },
+    });
     const watchFiles = new Set();
     const macroValue = async ({ module, name }) => {
       const exports = await loadModule(module);
@@ -227,6 +359,7 @@ export function createComptime() {
       };
       const roots = macro ? p.get("arguments") : [p.get("arguments.0")];
       for (const root of roots) {
+        rejectBrandCast(file, root);
         if (root.isThisExpression() || root.isSuper() || root.isMetaProperty()) {
           throw error(file, root, "Cannot capture application this/super/meta properties");
         }
@@ -253,7 +386,7 @@ export function createComptime() {
       }
       for (const [name, { ref, binding }] of captures) {
         const imported = macroBindings.get(binding);
-        bindings[name] = imported ? await macroValue(imported) : capturedValue(file, ref, binding);
+        bindings[name] = imported ? await macroValue(imported) : capturedValue(file, ref, binding, origins, uses);
       }
       try {
         let expression;
@@ -268,7 +401,9 @@ export function createComptime() {
         }
         const awaited = macro && p.parentPath.isAwaitExpression() && p.parentPath.node.argument === p.node;
         const result = await evaluate(expression, bindings, file, !macro || awaited);
-        (awaited ? p.parentPath : p).replaceWith(resultNode(result));
+        const replacement = awaited ? p.parentPath : p;
+        replacement.replaceWith(resultNode(result));
+        origins.set(replacement.node, immutableSnapshot(result));
       } catch (cause) {
         throw error(file, p, cause instanceof Error ? cause.message : String(cause));
       }

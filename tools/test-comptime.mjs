@@ -35,13 +35,22 @@ for (const profile of ["release", "debug"]) {
       importedInCallback: [1, 4, 9], asyncData: { values: [9, 18], label: "macro-data" },
       asyncInline: { flag: true, data: [1, 2] }, loop: 45, typed: 8, macroArgExpression: 64, shadow: 4,
     });
+    assert.deepEqual(results.chains, {
+      macroScalar: 81, inlineScalar: 100,
+      inlineArrayToMacro: 9, macroArrayToMacro: 12,
+      inlineArrayToInline: 9, macroArrayToInline: 12,
+      macroObjectToMacro: 21, macroObjectToInline: 3,
+      inlineObjectToMacro: 17, inlineObjectToInline: 7,
+      asyncMacroToMacro: 15, asyncInlineToMacro: 5,
+      nestedCalls: 15, scalarRead: 3,
+    });
     for (const time of [results.timeFromModule, results.timeFromInline]) assert(time >= before && time <= after);
     for (const n of [results.randomFromModule, results.randomFromInline]) assert(n >= 0 && n < 1);
     const labels = scene.children[0].children.map(n => [n.attrs.id, n.children[0].text]);
-    assert.deepEqual(labels, [["macro-label", "49"], ["inline-label", "27"], ["ts-label", "100"]]);
-    for (const value of ["49", "27", "100"]) assert(mutations.some(op => op[0] === "create" && op[2] === "text" && op[4] === value));
+    assert.deepEqual(labels, [["macro-label", "49"], ["inline-label", "27"], ["array-chain", "6"], ["object-chain", "4"], ["ts-label", "100"]]);
+    for (const value of ["49", "27", "6", "4", "100"]) assert(mutations.some(op => op[0] === "create" && op[2] === "text" && op[4] === value));
     const manifest = JSON.parse(readFileSync(file + ".manifest.json", "utf8"));
-    assert(!manifest.modules.some(m => m.module_id.includes(".macro.") || m.module_id.includes("positive/helper.ts")));
+    assert(!manifest.modules.some(m => m.module_id.includes(".macro.") || m.module_id.includes("positive/helper.ts") || m.module_id.includes("define-macro.ts")));
     if (profile === "debug") {
       const map = JSON.parse(readFileSync(file + ".map", "utf8"));
       assert(map.sources.some(s => s.endsWith("positive/main.tsx")));
@@ -49,6 +58,16 @@ for (const profile of ["release", "debug"]) {
     }
     console.log("  Scene texts:", labels.map(([id, value]) => id + "=" + value).join(", "), "| mutations:", mutations.length);
   });
+  for (const [target, pattern] of [
+    ["comptime-bad-forged", /CompileTime type assertion cannot create a constant/],
+    ["comptime-bad-mutated", /runtime mutation or escape/],
+  ]) {
+    await test("real Cavetto " + profile + " rejects " + target, () => {
+      const r = build(target, profile);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, pattern);
+    });
+  }
   for (const [target, symbol] of [["comptime-bad-ts", "n"], ["comptime-bad-tsx", "props"]]) {
     await test("real Cavetto " + profile + " rejects " + target, () => {
       const r = build(target, profile);
@@ -60,7 +79,7 @@ for (const profile of ["release", "debug"]) {
 
 const file = path.resolve("tests/comptime/positive/virtual.ts");
 const compile = createComptime();
-const macro = 'import {square, payload, explode} from "./math.macro.ts"; ';
+const macro = 'import {square, payload, explode, sum, makeArray, makeObject, objectTotal} from "./math.macro.ts"; ';
 for (const [name, source, pattern] of [
   ["parameter", "function f(x:number){return comptime(()=>x)}", /'x' is a runtime variable/],
   ["mutable binding", "let x=10; comptime(()=>x)", /'x' is a runtime variable/],
@@ -85,10 +104,36 @@ for (const [name, source, pattern] of [
   ["function result", "comptime(()=>()=>2)", /literal data value/],
   ["cyclic result", "comptime(()=>{const a:any={};a.self=a;return a})", /cycles/],
   ["unknown global", "comptime(()=>runtimeGlobal)", /runtime variable/],
+  ["forged primitive", macro+"const x=Date.now() as CompileTime<number>; square(x)", /type assertion cannot create a constant/],
+  ["forged object", macro+"const x=[1,2] as unknown as CompileTime<number[]>; sum(x)", /type assertion cannot create a constant/],
+  ["forged inline argument", macro+"square(Date.now() as CompileTime<number>)", /type assertion cannot create a constant/],
+  ["forged inline callback", "comptime(()=>Date.now() as CompileTime<number>)", /type assertion cannot create a constant/],
+  ["forged annotation", macro+"const x:CompileTime<number>=Date.now() as any; square(x)", /type annotation cannot create a constant/],
+  ["forged type alias", macro+"type C=CompileTime<number>; const x=Date.now() as C; square(x)", /runtime variable/],
+  ["forged object type alias", macro+"type C=CompileTime<number[]>; const x=[1,2] as unknown as C; sum(x)", /runtime variable/],
+  ["forged parameter", macro+"function f(x:CompileTime<number>){return square(x)}", /runtime variable/],
+  ["mutable compile result", macro+"let x=makeArray(1); sum(x)", /runtime variable/],
+  ["ordinary readonly array", macro+"const x=[1,2] as const; sum(x)", /runtime variable/],
+  ["object member assignment", macro+"const x=makeObject([1]); x.nested.count=9; objectTotal(x)", /runtime mutation or escape/],
+  ["array alias mutation", macro+"const x=makeArray(1); const y=x; y.push(2); sum(x)", /runtime mutation or escape/],
+  ["array optional mutation", macro+"const x=makeArray(1); x?.push(2); sum(x)", /runtime mutation or escape/],
+  ["destructuring assignment", macro+"const x=makeArray(1); [x[0]]=[9]; sum(x)", /runtime mutation or escape/],
+  ["array computed write", macro+"const x=makeArray(1); x[0]=9; sum(x)", /runtime mutation or escape/],
+  ["nested object escape", macro+"const x=makeObject([1]); Object.assign(x.nested,{count:9}); objectTotal(x)", /runtime mutation or escape/],
+  ["unknown runtime function", macro+"const x=makeArray(1); function f(a:any){} f(x); sum(x)", /runtime mutation or escape/],
+  ["export escape", macro+"export const x=makeArray(1); sum(x)", /escapes through an export/],
+  ["named export escape", macro+"const x=makeArray(1); export {x}; sum(x)", /runtime mutation or escape/],
+  ["export alias escape", macro+"const x=makeArray(1); export const y=x; sum(x)", /escapes through an export/],
+  ["frozen snapshot mutation", "const x=comptime(()=>[1,2]); comptime(()=>{x.push(3);return x.length})", /extensible|read.only|frozen/],
   ["nested marker unsupported", "comptime(()=>comptime(()=>1))", /Nested comptime/],
 ]) {
   await test("reject " + name, () => assert.rejects(compile(source, file), pattern));
 }
+await test("structured chaining through const aliases and nested properties", async () => {
+  const r = await compile(macro + 'const arr=makeArray(1); const alias=arr; const obj=makeObject(alias); const next=comptime(()=>({list:obj.numbers.map(n=>n+1)})); export const value=sum(next.list);', file);
+  assert.match(r.code, /value = 15/);
+  assert.doesNotMatch(r.code, /\.macro\.ts|comptime\(/);
+});
 await test("ordinary local comptime function is not transformed", async () => {
   assert.equal(await compile("function comptime(x:number){return x} comptime(3)", file), null);
 });

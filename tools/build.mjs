@@ -75,6 +75,8 @@ const testTargets = [
   ["comptime-smoke", "tests/comptime/positive/main.tsx", [solidPlugin]],
   ["comptime-bad-ts", "tests/comptime/negative/dynamic.ts", [solidPlugin]],
   ["comptime-bad-tsx", "tests/comptime/negative/dynamic.tsx", [solidPlugin]],
+  ["comptime-bad-forged", "tests/comptime/negative/forged.ts", [solidPlugin]],
+  ["comptime-bad-mutated", "tests/comptime/negative/mutated.tsx", [solidPlugin]],
 ];
 let selected = baselineTargets;
 if (targetArg) {

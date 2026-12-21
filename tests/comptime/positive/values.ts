@@ -1,7 +1,32 @@
-import double, { sine, square as sq, now, random, payload } from "./math.macro.ts";
+import double, { sine, square as sq, now, random, payload, makeArray, sum, makeObject, objectTotal } from "./math.macro.ts";
 const BASE = 5 * 2;
 const ASSERTED = 3 as const;
+const fromInline = comptime(() => [2, 3, 4]);
+const fromMacro = makeArray(3);
+const macroObject = makeObject(fromInline);
+const alias = macroObject;
+const inlineObject = comptime(() => ({ numbers: [7, 8], nested: { count: 2 } }));
+const asyncValue = await payload(5);
+const asyncInline = comptime(async () => ({ numbers: [1, 2], nested: { count: 2 } }));
+const scalarFromMacro = sq(3);
+const scalarFromInline = comptime(() => scalarFromMacro + 1);
 export const results = {
+  chains: {
+    macroScalar: sq(scalarFromMacro),
+    inlineScalar: sq(scalarFromInline),
+    inlineArrayToMacro: sum(fromInline),
+    macroArrayToMacro: sum(fromMacro),
+    inlineArrayToInline: comptime(() => fromInline.reduce((a,b) => a+b,0)),
+    macroArrayToInline: comptime(() => fromMacro.reduce((a,b) => a+b,0)),
+    macroObjectToMacro: objectTotal(alias),
+    macroObjectToInline: comptime(() => alias.nested.count),
+    inlineObjectToMacro: objectTotal(inlineObject),
+    inlineObjectToInline: comptime(() => inlineObject.numbers[0]),
+    asyncMacroToMacro: sum(asyncValue.values),
+    asyncInlineToMacro: objectTotal(asyncInline),
+    nestedCalls: objectTotal(makeObject(makeArray(1))),
+    scalarRead: fromInline.length,
+  },
   sin: sine(1),
   pow: comptime(() => Math.pow(2, 3)),
   timeFromModule: now(),
