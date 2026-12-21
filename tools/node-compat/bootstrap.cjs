@@ -116,9 +116,8 @@ if (!__CAVETTO_WEB__) {
 }
 Object.assign(util,{aborted:abort.aborted, ...require("./util-diff.ts"),inspect:formatting.inspectValue,format:formatting.format,formatWithOptions:formatting.formatWithOptions});
 Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-functions.ts"), ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("@pkgjs/parseargs")});
-const viewTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag).get;
+require("./util-types.ts").installTypes(util.types);
 Object.assign(util.types,{
-  isFloat16Array:value=>viewTag.call(value)==="Float16Array",
   isKeyObject:value=>value instanceof crypto.KeyObject,
   isCryptoKey:value=>value instanceof crypto.CryptoKey,
 });
