@@ -8,6 +8,7 @@ const onClientRequestErrorChannel=dc.channel('http.client.request.error');
 const onClientResponseFinishChannel=dc.channel('http.client.response.finish');
 const context=require('./async-context.cjs');
 const {route,validateEnv,proxyConfig}=require('./http-proxy.ts');
+const {rpc}=require('./bridge.cjs');
 const {HTTPParser}=require('http-parser-js');
 const {IncomingMessage:UpstreamIncomingMessage}=require('./vendor/gjsify-http/incoming-message.ts');
 const {STATUS_CODES,METHODS:UPSTREAM_METHODS}=require('./vendor/gjsify-http/constants.ts');
@@ -338,6 +339,13 @@ class ClientRequest extends OutgoingMessage {
    if(ip==='localhost'&&!this.options.lookup)ip=this.options.family===6?'::1':'127.0.0.1';
    const config=this.agent?.[route];
    const proxy=config&&!this.options.socketPath&&!config.bypass(ip,this.port)?config:null;
+   // Check before DNS or Agent acquisition, then check the exact wire target
+   // again after socket assignment. Only the native host chooses the policy.
+   const {method,protocol,host,port,path}=this;
+   const unsupported=!!(proxy||this.options.socketPath||this.options.lookup||this.options.createConnection);
+   const header=this.getHeader('host')??(Array.isArray(this.options.headers)?host+':'+port:'');
+   const managed=rpc('http.authorize',method,protocol,host,port,path,header,unsupported);
+   const snapshot=managed?{host,protocol,port}:null;
    if(!this.options.socketPath&&(proxy||!this.options.lookup)&&!net.isIP(ip)){const r=await dns.promises.lookup(ip,{family:this.options.family||0});ip=r.address}
    if(this.destroyed)return;
    const target={host:ip,port:this.port,path:this.options.socketPath,lookup:this.options.lookup,
@@ -389,7 +397,7 @@ class ClientRequest extends OutgoingMessage {
    socket.once('close',earlyClose);
    socket.once('end',earlyClose);
    if(!pooled)await Promise.resolve();
-   this.#connectedState={socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose};
+   this.#connectedState={socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose,snapshot};
    if(!this.destroyed)this.emit('socket',socket);
    return this.#connectedState;
  }
@@ -397,7 +405,7 @@ class ClientRequest extends OutgoingMessage {
    const state=this.#connectedState??await this.#connection;
    this.#connectedState=undefined;
    if(!state||this.destroyed)return;
-   const {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose}=state;
+   const {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose,snapshot}=state;
    socket.removeListener('error',earlyError);
    socket.removeListener('close',earlyClose);
    socket.removeListener('end',earlyClose);
@@ -416,8 +424,14 @@ class ClientRequest extends OutgoingMessage {
      path='http://'+(net.isIP(ip)===6?'['+ip+']':ip)+(this.port===80?'':':'+this.port)+path;
      if(proxy.auth&&!this.hasHeader('proxy-authorization'))this.setHeader('Proxy-Authorization','Basic '+proxy.auth);
    }
-   let raw=this.method+' '+path+' HTTP/1.1\r\n';
-   for(const {name,value} of this.headers.values())for(const x of Array.isArray(value)?value:[value])raw+=name+': '+String(x)+'\r\n';
+   const method=String(this.method),target=String(path);
+   let raw=method+' '+target+' HTTP/1.1\r\n';
+   const hosts=[];
+   for(const {name,value} of this.headers.values())for(const x of Array.isArray(value)?value:[value]){
+     const text=String(x);
+     if(snapshot&&name.toLowerCase()==='host')hosts.push(text);
+     raw+=name+': '+text+'\r\n';
+   }
    raw+='\r\n';if(raw.length>16384)throw error('HPE_HEADER_OVERFLOW','outgoing header budget');
    let parser=acquireParser();let res,done=false,bodyBytes=0,interim=false;
    const fail=e=>{if(done)return;done=true;if(res&&!res.complete)res.destroy(e);else this.destroy(e);socket.destroy()};
@@ -522,6 +536,12 @@ class ClientRequest extends OutgoingMessage {
     socket.once('error',failed);socket.once('close',closed);
     const send=()=>{
      socket.removeListener('error',failed);socket.removeListener('close',closed);
+     if(snapshot){
+       const {protocol,host,port}=snapshot;
+       const changed=this.host!==host||this.port!==port||this.protocol!==protocol||hosts.length!==1;
+       try{rpc('http.authorize',method,protocol,host,port,target,hosts[0],changed,socket._id)}
+       catch(e){fail(e);reject(e);return}
+     }
      this.headersSent=true;
      if(this.#framed){
        const head=Buffer.from(raw+this.#framed.length.toString(16)+'\r\n','latin1');
