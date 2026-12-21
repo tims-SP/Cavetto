@@ -78,6 +78,14 @@ class Server(BaseHTTPRequestHandler):
             return self.reply(307)
         if self.path not in self.server.files:
             return self.reply(404)
+        if self.server.pause_read:
+            self.server.read_started.set()
+            self.server.release.wait(10)
+            try:
+                self.reply(200, self.server.files[self.path])
+            except ConnectionError:
+                pass  # Revocation closed the connection.
+            return
         data = self.server.files[self.path]
         body = {"short": data[:-1], "long": data + b"x", "changed": b"X" + data[1:]}.get(case, data)
         self.reply(206 if case == "partial" else 200, body)
@@ -88,6 +96,7 @@ def serve():
     with ThreadingHTTPServer(("127.0.0.1", 0), Server) as server:
         server.calls, server.preflight, server.files, server.leaks = [], [], {}, []
         server.committed, server.release = Event(), Event()
+        server.pause_read, server.read_started = False, Event()
         server.url = f"http://127.0.0.1:{server.server_port}"
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -129,6 +138,102 @@ SETUP = """async ({directory, name, sha256, data, allow}) => {
 
 
 class ArticleWebDAV(unittest.TestCase):
+    def test_metadata_after_restart(self):
+        with serve() as site, serve() as other, sync_playwright() as pw:
+            executable = shutil.which("chromium")
+            browser = pw.chromium.launch(executable_path=executable)
+            page = browser.new_page()
+            page.goto(site.url + "/policy")
+            directory = site.url + "/lost/"
+            path = "/lost/" + NAME
+            page.evaluate(SETUP, dict(directory=directory, name=NAME, sha256=DIGEST,
+                                      data=list(DATA), allow=["create"]))
+            page.click("#create")
+            self.assertEqual(page.evaluate("window.result"), {"status": "unknown"})
+            browser.close()
+            self.assertEqual(site.files[path], DATA)
+            self.assertEqual(site.calls, [("PUT", path, "*")])
+            site.calls.clear()
+
+            # No original text, handle or grant crosses the process boundary.
+            browser = pw.chromium.launch(executable_path=executable)
+            page = browser.new_page()
+            page.goto(site.url + "/policy")
+            page.evaluate("""async meta => {
+              const {verifyArticleWebDAV: verify} = await import("/article-webdav.js");
+              document.cookie = "fixture=private; Path=/";
+              const lease = new AbortController();
+              let grant;
+              const host = {signal:lease.signal, developmentLoopback:true, authorize(scope) {
+                const fresh = grant;
+                grant = null;
+                return fresh && Object.isFrozen(scope) && scope.directory === meta.directory &&
+                  scope.target === meta.directory + meta.name && scope.name === meta.name &&
+                  scope.bytes === fresh.bytes && scope.sha256 === fresh.sha256 &&
+                  scope.method === "GET" && scope.purpose === "verify";
+              }};
+              window.revoke = () => lease.abort();
+              window.probe = (change, options) => verify({...meta, ...change}, {...host, ...options});
+              document.getElementById("verify").onclick = event => {
+                grant = event.isTrusted ? {...meta, ...window.change} : null;
+                window.result = probe(window.change);
+                grant = null;
+              };
+            }""", dict(directory=directory, name=NAME, sha256=DIGEST, bytes=len(DATA)))
+            denied = {"status": "denied"}
+            unknown = {"status": "unknown"}
+            self.assertEqual(page.evaluate("probe()"), denied)
+            invalid = [{"directory": other.url + "/lost/"}, {"directory": directory + "../"},
+                       {"name": "../" + NAME}, {"sha256": DIGEST[:16]}, {"sha256": "0" * 64},
+                       *[{"bytes": n} for n in (0, -1, 1.5, str(len(DATA)), 262145)]]
+            for change in invalid:
+                self.assertEqual(page.evaluate("c => probe(c, {authorize:() => true})", change), denied)
+            self.assertEqual(page.evaluate("probe({}, {authorize:async () => true})"), denied)
+            self.assertEqual(page.evaluate("""() => {
+              const c = new AbortController();
+              return probe({}, {signal:c.signal, authorize() { c.abort(); return true; }});
+            }"""), denied)
+            page.evaluate("window.change = {directory:location.origin + '/other/'}")
+            page.click("#verify")
+            self.assertEqual(page.evaluate("window.result"), denied)
+            page.evaluate("delete window.change")
+            self.assertFalse(site.calls or other.calls)
+
+            page.click("#verify")
+            self.assertEqual(page.evaluate("window.result"),
+                             dict(status="recovered", file=NAME, bytes=len(DATA), sha256=DIGEST))
+            self.assertEqual(page.evaluate("probe()"), denied)
+            # Same filename prefix, incorrect full digest.
+            page.evaluate("sha256 => { window.change = {sha256}; }", DIGEST[:16] + "0" * 48)
+            page.click("#verify")
+            self.assertEqual(page.evaluate("window.result"), unknown)
+            page.evaluate("delete window.change")
+            for body in (b"X" + DATA[1:], DATA[:-1], DATA + b"x", None):
+                if body is None:
+                    del site.files[path]
+                else:
+                    site.files[path] = body
+                page.click("#verify")
+                self.assertEqual(page.evaluate("window.result"), unknown)
+
+            site.files[path] = DATA
+            site.pause_read = True
+            page.click("#verify")
+            self.assertTrue(site.read_started.wait(5))
+            page.evaluate("revoke()")
+            self.assertEqual(page.evaluate("window.result"), unknown)
+            site.release.set()
+            page.click("#verify")
+            self.assertEqual(page.evaluate("window.result"), denied)
+            self.assertEqual(site.calls, [("GET", path, None)] * 7)
+            self.assertFalse(site.preflight or other.preflight or other.calls or site.leaks)
+            self.assertEqual(site.files[path], DATA)
+            methods = [method for method, _, _ in site.calls]
+            print(json.dumps(dict(browser=browser.version, before_restart="unknown", after_restart="recovered",
+                                  get=methods.count("GET"), put=methods.count("PUT"), other_origin=len(other.calls),
+                                  leaked_headers=len(site.leaks))))
+            browser.close()
+
     def test_browser(self):
         with serve() as site, serve() as dav, sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
@@ -234,8 +339,8 @@ class ArticleWebDAV(unittest.TestCase):
             self.assertTrue(dav.preflight)
             for path, method in dav.preflight:
                 self.assertIn((method, path, "*"), dav.calls)
-            print(json.dumps(dict(browser=browser.version, results=results, calls=dav.calls, same_origin=site.calls,
-                                  preflight=dav.preflight, leaked_headers=dav.leaks)))
+            print(json.dumps(dict(browser=browser.version, results=results, calls=len(dav.calls),
+                                  same_origin=len(site.calls), preflight=len(dav.preflight), leaked_headers=dav.leaks)))
             browser.close()
 
 

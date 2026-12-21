@@ -31,7 +31,109 @@ function collection(input, developmentLoopback) {
  * @typedef {Readonly<{directory:string, target:string, name:string, sha256:string,
  *   bytes:number, method:"PUT"|"GET", purpose:"create"|"readback"|"verify"}>} Scope
  * @typedef {{authorize:(scope:Scope) => boolean, signal:AbortSignal, developmentLoopback?:boolean}} Host
+ * @typedef {{directory:string, name:string, sha256:string, bytes:number}} Metadata
  */
+
+const denied = Object.freeze({status:"denied"});
+const unknown = Object.freeze({status:"unknown"});
+const maxBytes = 256 * 1024;
+
+/** @param {ArrayBuffer} buffer */
+async function digest(buffer) {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
+  return Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * After restart the host must match the fixed admin-approved collection and
+ * consume fresh user consent for this exact GET in authorize(). A match
+ * recovers the content only. It cannot confirm the original upload.
+ * @param {Metadata} metadata
+ * @param {Host} host
+ */
+export async function verifyArticleWebDAV(metadata, host) {
+  try {
+    return await articleAccess(metadata, host).check("verify");
+  } catch {
+    return denied;
+  }
+}
+
+/** @param {Metadata} metadata @param {Host} host @param {Uint8Array<ArrayBuffer>} [data] */
+function articleAccess({directory, name, sha256, bytes}, host, data) {
+  const {authorize, signal, developmentLoopback = false} = host;
+  if (typeof authorize !== "function" || !(signal instanceof AbortSignal)) {
+    throw new TypeError("Missing WebDAV authority");
+  }
+  if (!AbortSignal.any || !AbortSignal.timeout) throw new TypeError("WebDAV cancellation unavailable");
+  const base = collection(directory, developmentLoopback);
+  if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) ||
+      name !== "article-" + sha256.slice(0, 16) + ".txt" ||
+      !Number.isSafeInteger(bytes) || bytes < 1 || bytes > maxBytes) {
+    throw new TypeError("Invalid article version");
+  }
+  const url = new URL(name, base);
+  const target = url.href;
+  const receipt = {file:name, bytes, sha256};
+
+  /** @param {Scope["purpose"]} purpose */
+  function request(purpose) {
+    if (!data && (purpose !== "verify" || url.origin !== location.origin)) return null;
+    const write = purpose === "create";
+    const method = write ? "PUT" : "GET";
+    const scope = Object.freeze({directory:base, target, method, purpose, name, sha256, bytes});
+    try {
+      if (signal.aborted || authorize(scope) !== true || signal.aborted) return null;
+    } catch {
+      return null;
+    }
+    return fetch(target, {
+      method, credentials:"omit", redirect:"error", mode:data ? "cors" : "same-origin", cache:"no-store",
+      referrerPolicy:"no-referrer", signal:AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      ...(write ? {headers:{"If-None-Match":"*", "Content-Type":"text/plain;charset=UTF-8"}, body:data} : {}),
+    });
+  }
+
+  // Compare against the snapshot if available, otherwise hash the bounded body.
+  // Do not trust a length header, ETag, or a successful PUT alone.
+  /** @param {"readback"|"verify"} purpose */
+  async function check(purpose) {
+    let downloaded;
+    try {
+      const pending = request(purpose);
+      if (!pending) return purpose === "verify" ? denied : unknown;
+      const response = await pending;
+      if (response.status !== 200 || !response.body) {
+        response.body?.cancel().catch(() => {});
+        return unknown;
+      }
+      if (!data) downloaded = new Uint8Array(bytes);
+      const reader = response.body.getReader();
+      let offset = 0;
+      try {
+        for (;;) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          if (value.length > bytes - offset) return unknown;
+          if (data && value.some((b, i) => b !== data[offset + i])) return unknown;
+          downloaded?.set(value, offset);
+          offset += value.length;
+        }
+      } finally {
+        reader.cancel().catch(() => {});
+      }
+      if (offset !== bytes || (downloaded && await digest(downloaded.buffer) !== sha256)) return unknown;
+      if (signal.aborted) return unknown;
+      return {status:purpose === "readback" ? "saved" : "recovered", ...receipt};
+    } catch {
+      return unknown;
+    } finally {
+      downloaded?.fill(0);
+    }
+  }
+
+  return {request, check};
+}
 
 /**
  * Snapshot the version before confirmation. Preparation performs no I/O.
@@ -43,77 +145,14 @@ function collection(input, developmentLoopback) {
  * @param {Host} host
  */
 export async function prepareArticleWebDAV({directory, name, sha256, bytes}, host) {
-  const {authorize, signal, developmentLoopback = false} = host;
-  if (typeof authorize !== "function" || !(signal instanceof AbortSignal)) {
-    throw new TypeError("Missing WebDAV authority");
-  }
-  if (!AbortSignal.any || !AbortSignal.timeout) throw new TypeError("WebDAV cancellation unavailable");
-  const base = collection(directory, developmentLoopback);
-  if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) ||
-      name !== "article-" + sha256.slice(0, 16) + ".txt" ||
-      !(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 256 * 1024) {
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > maxBytes) {
     throw new TypeError("Invalid article version");
   }
   const data = new Uint8Array(bytes);
+  const {request, check} = articleAccess({directory, name, sha256, bytes:data.length}, host, data);
   new TextDecoder("utf-8", {fatal:true}).decode(data);
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
-  if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") !== sha256) {
-    throw new TypeError("Article version changed");
-  }
-  const target = new URL(name, base).href;
-  const receipt = {file:name, bytes:data.length, sha256};
-  const denied = Object.freeze({status:"denied"});
-  const unknown = Object.freeze({status:"unknown"});
+  if (await digest(data.buffer) !== sha256) throw new TypeError("Article version changed");
   let attempted = false;
-
-  /** @param {Scope["purpose"]} purpose */
-  function request(purpose) {
-    const write = purpose === "create";
-    const method = write ? "PUT" : "GET";
-    const scope = Object.freeze({directory:base, target, method, purpose, name, sha256, bytes:data.length});
-    try {
-      if (signal.aborted || authorize(scope) !== true || signal.aborted) return null;
-    } catch {
-      return null;
-    }
-    return fetch(target, {
-      method, credentials:"omit", redirect:"error", mode:"cors", cache:"no-store",
-      referrerPolicy:"no-referrer", signal:AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-      ...(write ? {headers:{"If-None-Match":"*", "Content-Type":"text/plain;charset=UTF-8"}, body:data} : {}),
-    });
-  }
-
-  // Compare decoded response bytes directly against the pinned snapshot.
-  // Do not trust a length header, ETag, or a successful PUT alone.
-  /** @param {"readback"|"verify"} purpose */
-  async function check(purpose) {
-    try {
-      const pending = request(purpose);
-      if (!pending) return purpose === "verify" ? denied : unknown;
-      const response = await pending;
-      if (response.status !== 200 || !response.body) {
-        response.body?.cancel().catch(() => {});
-        return unknown;
-      }
-      const reader = response.body.getReader();
-      let offset = 0;
-      try {
-        for (;;) {
-          const {done, value} = await reader.read();
-          if (done) break;
-          if (value.length > data.length - offset || value.some((b, i) => b !== data[offset + i])) return unknown;
-          offset += value.length;
-        }
-      } finally {
-        reader.cancel().catch(() => {});
-      }
-      if (offset !== data.length || signal.aborted) return unknown;
-      return {status:purpose === "readback" ? "saved" : "recovered", ...receipt};
-    } catch {
-      return unknown;
-    }
-  }
-
   return Object.freeze({
     async create() {
       if (attempted) return denied;
