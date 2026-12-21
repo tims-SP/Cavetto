@@ -1,5 +1,6 @@
 //! Spec: docs/product/features/FTR-ECO-003-article-save.md (CTR-APP-ECOSYSTEM-ARCH)
 use super::super::{Connection, Link, Runtime, APPS, BOARD, FILES, READER};
+use super::SaveBinding;
 use crate::{bundled_manifest, sha256_hex, Core, Sources, Staged};
 use std::{path::Path, time::Duration};
 
@@ -10,6 +11,8 @@ fn check_mounts(sources: Sources) -> Result<(), String> {
     let mut staged = Staged::prepare(&mut core, &mut runtime, sources)?;
     let (mut apps, _) = staged.mount(&mut core, &mut runtime)?;
     let offer = Connection::mounted_save_offer(&core, &apps, &runtime)?;
+    let binding = SaveBinding::capture(&core, &apps, &runtime)?;
+    assert_eq!(binding.resolve(&core, &apps)?, offer);
     assert_eq!(offer.link, Link::Save);
     assert_eq!(offer.caller, apps[&BOARD].subject);
     assert_eq!(offer.provider, apps[&FILES].subject);
@@ -37,11 +40,16 @@ fn check_mounts(sources: Sources) -> Result<(), String> {
     // A mounted worker may be off screen. Unmount and worker exit each
     // invalidate the offer independently of the live Core registration.
     assert!(core.presentation().unmount(mount));
+    assert!(binding.resolve(&core, &apps).is_err());
     assert!(Connection::mounted_save_offer(&core, &apps, &runtime).is_err());
     let scene = runtime.scene(target)?.clone();
     apps.get_mut(&FILES).unwrap().mount = core.presentation().mount(&offer.provider, scene, true)?;
     assert_eq!(Connection::mounted_save_offer(&core, &apps, &runtime)?, offer);
+    assert!(binding.resolve(&core, &apps).is_err());
+    let remounted = SaveBinding::capture(&core, &apps, &runtime)?;
+    assert_eq!(remounted.resolve(&core, &apps)?, offer);
     runtime.close(target)?;
+    assert!(remounted.resolve(&core, &apps).is_err());
     assert!(offer.provider.is_live());
     assert!(Connection::mounted_save_offer(&core, &apps, &runtime).is_err());
     Ok(())

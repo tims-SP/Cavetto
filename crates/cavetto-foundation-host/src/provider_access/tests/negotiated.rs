@@ -118,6 +118,8 @@ fn retiring_the_selected_receiver_never_routes_to_the_alternative() -> Result<()
     assert!(app.core.tasks().history(&a)?.is_empty());
     assert!(app.core.close(b.app()));
     assert_eq!(app.core.resolve_dependency(&board, Operation::Save, 1)?, a);
+    assert!(app.mounted_save_recipient(&board).is_err());
+    assert!(!app.provider_allowed(Link::Save));
     assert!(
         app.save_provider().is_err(),
         "save route silently changed to A"
@@ -131,37 +133,46 @@ fn retiring_the_selected_receiver_never_routes_to_the_alternative() -> Result<()
 fn newly_negotiated_recipient_needs_a_current_explicit_choice() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("library");
-    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
     let mut prior = None;
-    for _ in 0..2 {
+    for launch in 0..3 {
+        let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
         let mut app = start(&mut runtime, root.clone(), true)?;
+        let a = app.core.subject(OTHER)?;
+        let b = app.apps[&FILES].subject.clone();
+        let board = app.apps[&BOARD].subject.clone();
+        assert_eq!(app.core.resolve_dependency(&board, Operation::Save, 1)?, a);
         click(&mut app, &mut runtime, "nav-apps")?;
-        // A has a valid declaration but no mounted file picker.
-        assert!(app
-            .scene()
-            .find_by_public_id("provider-save-unavailable")
-            .is_some());
-        assert!(app
-            .scene()
-            .find_by_public_id("provider-save-allow")
-            .is_none());
-        assert!(app.core.close(OTHER));
-        app.publish(&mut runtime)?;
+        assert_eq!(app.provider_allowed(Link::Save), launch == 1);
+        if launch == 1 {
+            // The same installations retain only B's explicitly confirmed grant.
+            assert_eq!(app.mounted_save_recipient(&board)?, b);
+            click(&mut app, &mut runtime, "provider-save-revoke")?;
+        }
         assert!(!app.provider_allowed(Link::Save));
+        assert!(app.scene().find_by_public_id("provider-save-allow").is_some());
+        assert!(app.provider_request(Link::Save, Change::Allow).is_err());
         if let Some(choice) = prior {
             assert!(app
                 .provider_request(Link::Save, Change::Select(choice))
                 .is_err());
         }
-        prior = Some(Link::Save.resolve(&app.core, &app.apps)?.choice());
-        for id in [
-            "provider-save-allow",
-            "provider-save-confirm",
-            "provider-save-revoke",
-        ] {
-            click(&mut app, &mut runtime, id)?;
+        let offer = app.connection(Link::Save)?;
+        assert_eq!(offer.provider, b);
+        prior = Some(offer.choice());
+        if launch == 0 {
+            click(&mut app, &mut runtime, "provider-save-allow")?;
+            assert!(!app.provider_allowed(Link::Save));
+            click(&mut app, &mut runtime, "provider-save-confirm")?;
+            assert!(app.provider_allowed(Link::Save));
+            assert_eq!(app.mounted_save_recipient(&board)?, b);
         }
-        assert!(!app.provider_allowed(Link::Save));
+        assert!(!app.core.exchange().has_grant(&board, &a, Operation::Save, 1));
+        assert_eq!(app.core.resolve_dependency(&board, Operation::Save, 1)?, a);
+        if launch == 2 {
+            assert!(app.core.close(b.app()));
+            assert!(app.mounted_save_recipient(&board).is_err());
+            assert!(app.connection(Link::Save).is_err());
+        }
         app.close(&mut runtime);
     }
     Ok(())

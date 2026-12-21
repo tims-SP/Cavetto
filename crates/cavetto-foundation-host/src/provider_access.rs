@@ -6,6 +6,7 @@ use super::{
     generation::Applications, storage, workspace::Section, Core, Operation, Runtime, Subject,
     Workspace, APPS, BOARD, FILES, READER,
 };
+use selection::SaveBinding;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -46,7 +47,15 @@ impl Link {
         }
     }
 
-    fn resolve(self, core: &Core, apps: &Applications) -> Result<Connection, String> {
+    fn resolve(
+        self,
+        core: &Core,
+        apps: &Applications,
+        save: Option<&SaveBinding>,
+    ) -> Result<Connection, String> {
+        if self == Self::Save {
+            return save.ok_or(DENIED)?.resolve(core, apps);
+        }
         // Do not turn a registry change, fallback or a JS-provided application
         // name into an implicit change of recipient.
         let (from, to) = self.roles();
@@ -103,6 +112,15 @@ impl Connection {
             .chain_update(self.provider.generation())
             .finalize()
             .into()
+    }
+
+    fn exact_save(&self, core: &Core) -> Result<bool, String> {
+        let manifest = core.manifest(self.caller.app())?;
+        Ok(manifest.dependencies.iter().any(|dep| {
+            dep.feature == super::Feature::new(Operation::Save, VERSION)
+                && dep.provider == self.provider.app()
+                && dep.alternatives.is_empty()
+        }))
     }
 
     fn allowed(&self, core: &mut Core) -> bool {
@@ -253,6 +271,7 @@ impl Policy {
 pub(super) struct ProviderAccess {
     policy: Option<Policy>,
     confirmation: Option<Connection>,
+    save: Option<SaveBinding>,
 }
 
 impl ProviderAccess {
@@ -274,9 +293,10 @@ impl ProviderAccess {
             collect: Rule::Revoked,
             save: Rule::Revoked,
         });
+        let save = SaveBinding::capture(core, apps, runtime).ok();
         let mut grants = Vec::new();
         for link in Link::ALL {
-            let connection = match link.resolve(core, apps) {
+            let connection = match link.resolve(core, apps, save.as_ref()) {
                 Ok(connection) => connection,
                 // An optional dependency can resolve to a provider without
                 // a mounted receiver. Leave Reader and Board usable.
@@ -288,7 +308,8 @@ impl ProviderAccess {
             };
             let expected = Rule::current(runtime, apps, link)?;
             let rule = policy.rule(link);
-            if initial || *rule == expected {
+            let default_grant = initial && (link != Link::Save || connection.exact_save(core)?);
+            if default_grant || *rule == expected {
                 *rule = expected;
                 grants.push(connection);
             } else {
@@ -304,6 +325,7 @@ impl ProviderAccess {
         Ok(Self {
             policy: Some(policy),
             confirmation: None,
+            save,
         })
     }
 
@@ -317,8 +339,12 @@ impl ProviderAccess {
 }
 
 impl Workspace {
+    fn connection(&self, link: Link) -> Result<Connection, String> {
+        link.resolve(&self.core, &self.apps, self.access.save.as_ref())
+    }
+
     pub(super) fn mounted_save_recipient(&self, board: &Subject) -> Result<Subject, String> {
-        let connection = Link::Save.resolve(&self.core, &self.apps)?;
+        let connection = self.connection(Link::Save)?;
         if *board != connection.caller {
             return Err(DENIED.into());
         }
@@ -326,7 +352,7 @@ impl Workspace {
     }
 
     pub(super) fn provider_allowed(&mut self, link: Link) -> bool {
-        link.resolve(&self.core, &self.apps)
+        self.connection(link)
             .is_ok_and(|connection| connection.allowed(&mut self.core))
     }
 
@@ -342,7 +368,8 @@ impl Workspace {
         let board = self.active == BOARD || self.companion() == Some(BOARD);
         Link::ALL.into_iter().find(|&link| {
             (board || (link == Link::Collect && self.active == READER))
-                && link.resolve(&self.core, &self.apps)
+                && self
+                    .connection(link)
                     .is_ok_and(|connection| !connection.allowed(&mut self.core))
         })
     }
@@ -351,7 +378,7 @@ impl Workspace {
         let mut rows = Vec::new();
         let mut review_visible = false;
         for link in Link::ALL {
-            let Ok(connection) = link.resolve(&self.core, &self.apps) else {
+            let Ok(connection) = self.connection(link) else {
                 continue;
             };
             let allowed = connection.allowed(&mut self.core);
@@ -393,7 +420,7 @@ impl Workspace {
         }
         // Expire an observed withdrawal even if a new frame has not yet
         // replaced the old confirmation control.
-        let current = link.resolve(&self.core, &self.apps);
+        let current = self.connection(link);
         if let Some(review) = &self.access.confirmation {
             if review.link == link && current.as_ref().ok() != Some(review) {
                 self.access.dismiss();
@@ -405,15 +432,8 @@ impl Workspace {
                 return Err(DENIED.into());
             }
             // Legacy Shells can open a review only for an exact dependency.
-            Change::Allow if link == Link::Save => {
-                let manifest = self.core.manifest(connection.caller.app())?;
-                if !manifest.dependencies.iter().any(|dep| {
-                    dep.feature == super::Feature::new(Operation::Save, VERSION)
-                        && dep.provider == connection.provider.app()
-                        && dep.alternatives.is_empty()
-                }) {
-                    return Err(DENIED.into());
-                }
+            Change::Allow if link == Link::Save && !connection.exact_save(&self.core)? => {
+                return Err(DENIED.into());
             }
             _ => {}
         }
@@ -518,9 +538,10 @@ impl Workspace {
     }
 
     fn suspend_access(&mut self) {
-        self.access = ProviderAccess::default();
+        self.access.dismiss();
+        self.access.policy = None;
         for link in Link::ALL {
-            if let Ok(connection) = link.resolve(&self.core, &self.apps) {
+            if let Ok(connection) = self.connection(link) {
                 connection.revoke(&mut self.core);
             }
         }
