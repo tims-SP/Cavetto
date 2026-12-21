@@ -180,7 +180,7 @@ jobs:
           for probe in util-keys diff-input util-types util-functions util-deprecate style-text path-arguments path-format tty-output \
               readline-pause readline-terminal readline-display readline-cursor \
               readline-construct readline-options readline-edit readline-navigation readline-history readline-words \
-              readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state stream-consumers stream-web-bytes stream-duplex-pair stream-views stream-eof stream-helpers custom-promisifiers readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix querystring-options buffer-search \
+              readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state stream-consumers stream-web-bytes stream-duplex-pair stream-views stream-eof stream-helpers custom-promisifiers fs-descriptors readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix querystring-options buffer-search \
               readfile-directory readfile-buffer readfile-path readfile-flags readv descriptor directory buffer-concat buffer-fill buffer-copy buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
               child-programs child-diagnostics module-import-trace; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
@@ -262,6 +262,19 @@ jobs:
             stream-writable-needdrain-state stream-writable-null stream-writable-properties stream-writable-samecb-singletick stream-writable-writable \
             stream-writable-write-cb-error stream-writable-write-cb-twice stream-writable-write-error stream-writable-write-writev-finish stream-writableState-ending \
             stream-writableState-uncorked-bufferedRequestCount stream-write-drain stream-write-final stream-writev util-promisify-custom-names > results/node-compat/stream-views-and-writes.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" \
+            fs-append-file fs-append-file-flush fs-append-file-sync fs-assert-encoding-error fs-buffer \
+            fs-buffertype-writesync fs-constants fs-exists fs-existssync-false fs-make-callback \
+            fs-mkdtemp fs-mkdtemp-prefix-check fs-mkdtempDisposableSync fs-non-number-arguments-throw fs-null-bytes \
+            fs-operations-with-surrogate-pairs fs-options-immutable fs-promises-appendfile fs-promises-file-handle-append-file fs-promises-file-handle-stream \
+            fs-promises-file-handle-sync fs-promises-file-handle-writeFile fs-promises-readfile-buffer-option fs-promises-write-optional-params fs-promisified \
+            fs-read fs-readdir-types fs-readfile-unlink fs-ready-event-stream fs-realpath-buffer-encoding \
+            fs-rmdir-type-check fs-stat-bigint fs-stream-construct-compat-error-write fs-stream-construct-compat-graceful-fs fs-stream-construct-compat-old-node \
+            fs-stream-destroy-emit-error fs-stream-double-close fs-stream-fs-options fs-stream-options fs-timestamp-parsing-error \
+            fs-truncate fs-truncate-clear-file-zero fs-truncate-sync fs-unlink-type-check fs-write-buffer \
+            fs-write-file fs-write-file-buffer fs-write-file-flush fs-write-file-typedarrays fs-write-negativeoffset \
+            fs-write-no-fd fs-write-optional-params fs-write-sync fs-write-sync-optional-params fs-writefile-with-fd \
+            fs-writestream-open-write fs-writesync-crash fs-writev-sync > results/node-compat/fs-descriptors-operations.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" stream-decoder-objectmode stream-destroy stream-destroy-event-order stream-drop-take stream-duplex stream-duplex-destroy stream-duplex-end stream-duplex-from stream-duplex-props stream-duplex-readable-end stream-duplex-readable-writable stream-duplex-writable-finished stream-filter stream-flatMap stream-forEach stream-map stream-objectmode-undefined stream-pipeline-queued-end-in-destroy stream-readable-aborted stream-readable-destroy stream-readable-dispose stream-readable-end-destroyed stream-readable-from-web-termination stream-readable-invalid-chunk stream-readable-strategy-option stream-readable-to-web-byob stream-readable-to-web-termination stream-readable-to-web-termination-byob stream-transform-destroy stream-writable-destroy stream-writable-final-destroy stream-writable-finish-destroyed stream-write-destroy > results/node-compat/stream-lifecycle.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" stream-consumers stream-auto-destroy stream-backpressure stream-catch-rejections stream-compose stream-construct readline-interface-no-trailing-newline readline-interface-recursive-writes readline-keys readline-position readline-reopen readline-set-raw-mode readline-undefined-columns > results/node-compat/stream-consumers.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" stream-event-names stream-err-multiple-callback-construction stream-pipe-objectmode-to-non-objectmode stream-readable-default-encoding > results/node-compat/stream-state.jsonl

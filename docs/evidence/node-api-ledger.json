@@ -1053,7 +1053,8 @@
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/official-cohorts.json",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/custom-promisifiers-interop.mts"
+        "tools/node-compat/custom-promisifiers-interop.mts",
+        "tools/node-compat/fs-descriptors-interop.mts"
       ],
       "tested_surfaces": [
         "open/close/read/write/readv/writev/fstat/truncate/sync",
@@ -1074,7 +1075,8 @@
         "Utf8Stream 同步和异步写入、UTF-8 部分写、定时刷新、重试、fsync、重开和关闭",
         "目录句柄并发读取、关闭与异步迭代，目录只读描述符、延迟生成的文件时间、取消 stat、流的范围校验、文件句柄、回调替换、向量写入、自动关闭与刷盘",
         "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。",
-        "promisify(fs.exists) 对已存在和不存在路径返回布尔值"
+        "promisify(fs.exists) 对已存在和不存在路径返回布尔值",
+        "同步与回调写入参数、文件流描述符、无效路径、刷新与关闭顺序、BigInt 文件元数据和时间戳"
       ],
       "note": ""
     },
@@ -1123,7 +1125,8 @@
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/official-cohorts.json",
         "tools/node-compat/fs-handles-smoke.cjs",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/fs-descriptors-interop.mts"
       ],
       "tested_surfaces": [
         "目录快照、递归枚举、复制、截断、临时目录、realpath 与删除",
@@ -1135,7 +1138,8 @@
         "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
         "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
         "目录异步读取、迭代中止和关闭，FileHandle 关闭通知、读流取消与写入结束",
-        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。"
+        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。",
+        "FileHandle 写入与统计、追加刷新、取消写入与 lstat 缺失路径错误"
       ],
       "note": ""
     },
