@@ -162,7 +162,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    fsyncSync(fd){sync('sync',fd)},fsync(fd,cb){wrapVoid(()=>call('sync',fd),cb)},
    fdatasyncSync(fd){sync('datasync',fd)},fdatasync(fd,cb){wrapVoid(()=>call('datasync',fd),cb)},
  });
- for(const [method,count,data] of [['read','bytesRead','buffer'],['write','bytesWritten','buffer'],['readv','bytesRead','buffers'],['writev','bytesWritten','buffers']]) {
+ for(const [method,count,data] of [['read','bytesRead','buffer'],['write','bytesWritten','buffer'],['readv','bytesRead','buffers'],['writev','bytesWritten','buffer']]) {
    const op=fs[method];
    Object.defineProperty(op,require('util').promisify.custom,{configurable:true,value:(...args)=>new Promise((resolve,reject)=>{
      op(...args,(error,n,b)=>error?reject(error):resolve({[count]:n,[data]:b}));
