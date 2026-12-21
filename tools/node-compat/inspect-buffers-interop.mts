@@ -43,6 +43,19 @@ function run(){
     try {util.inspect(b,{maxArrayLength:-1});}
     catch(e){pairs.push([K.name,"range",e.code,e.name,e.message]);}
   }
+  let getterCalls=0;const getterAb=new ArrayBuffer(4);Object.defineProperty(getterAb,"g",{enumerable:true,get(){getterCalls++;return 9;}});
+  rec("ab.accessor.inspect",()=>util.inspect(getterAb));
+  rec("ab.accessor.showHidden",()=>util.inspect(getterAb,{showHidden:true}));
+  rec("ab.accessor.getterCalls",()=>getterCalls);
+  const nestedGetter=new ArrayBuffer(4);const holder={inner:nestedGetter};Object.defineProperty(nestedGetter,"ng",{enumerable:true,get(){getterCalls++;return 3;}});
+  rec("ab.nested",()=>util.inspect(holder));
+  rec("ab.nested.getterCalls",()=>getterCalls);
+  let speciesCalls=0;const speciesAb=new ArrayBuffer(4);Object.defineProperty(speciesAb,Symbol.species,{configurable:true,get(){speciesCalls++;return null;}});
+  rec("ab.species.inspect",()=>util.inspect(speciesAb));
+  rec("ab.species.calls",()=>speciesCalls);
+  rec("species.calls.final",()=>speciesCalls);
+  rec("accessor.getters.true",()=>util.inspect(getterAb,{getters:true}));
+  rec("accessor.calls.final",()=>getterCalls);
   return pairs;
 }
 const answer=JSON.stringify({status:"PASS",payload:JSON.stringify(run())});
@@ -64,7 +77,7 @@ try{
   writeFileSync(probe,script);
   const ref=run(process.execPath,[probe],dir);
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,join(dir,"app")],dir);
-  assert.equal(ref.length,66);
+  assert.equal(ref.length,76);
   assert.deepStrictEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 }finally{rmSync(dir,{recursive:true,force:true})}

@@ -21,6 +21,10 @@ const sharedArrayBufferByteLength = typeof SharedArrayBuffer === "undefined" ? u
   Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!;
 const arrayBufferDetached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached")?.get;
 
+function isBinaryBuffer(value: unknown) {
+  return value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer);
+}
+
 function displayBuffer(value: unknown, options: InspectOptions): string | undefined {
   if (!value || typeof value !== "object") return undefined;
   const isArrayBuffer = value instanceof ArrayBuffer;
@@ -59,12 +63,19 @@ function displayBuffer(value: unknown, options: InspectOptions): string | undefi
   const byteValue = colors ? "\x1b[33m" + length + "\x1b[39m" : String(length);
   const contentsLabel = colors ? "\x1b[36m[Uint8Contents]\x1b[39m" : "[Uint8Contents]";
   const extras: string[] = [];
+
   for (const key of Reflect.ownKeys(value)) {
     const d = Object.getOwnPropertyDescriptor(value, key);
     if (!d || (!d.enumerable && !options.showHidden)) continue;
     const label = typeof key === "symbol" ? "[" + display(key,options) + "]" :
       !d.enumerable ? "[" + key + "]" : /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key,options);
-    if (!("value" in d) || (d.value && typeof d.value === "object")) return undefined;
+    if (!("value" in d)) {
+      const text = accessorText(value,d,options,result=>
+        result === value ? "[Circular]" : display(result,{...options,getters:false}));
+      extras.push(label + ": " + text);
+      continue;
+    }
+    if (d.value && typeof d.value === "object") return undefined;
     extras.push(label + ": " + display(d.value, options));
   }
   if (options.sorted) extras.sort(typeof options.sorted === "function" ? options.sorted : undefined);
@@ -89,9 +100,25 @@ function displayBuffer(value: unknown, options: InspectOptions): string | undefi
   return name + " {\n  " + entries.join(",\n  ") + "\n}";
 }
 
+function accessorText(obj: object, d: PropertyDescriptor, options: InspectOptions, format: (item:unknown)=>string) {
+  const {getters,colors} = options;
+  const style = (text:string) => colors ? "\x1b[36m"+text+"\x1b[39m" : text;
+  if (!d.get) return style("[Setter]");
+  const label = d.set ? "Getter/Setter" : "Getter";
+  if (getters!==true && getters!==(d.set ? "set" : "get")) return style("["+label+"]");
+  let result: unknown;
+  try { result=Reflect.apply(d.get,obj,[]); }
+  catch(error) { return "["+label+": <Inspection threw ("+(typeof error==="string"?display(error,options):String(error))+")>]"; }
+  const text = format(result);
+  return result && typeof result==="object" ? style("["+label+"]")+" "+text : "["+label+": "+text+"]";
+}
+
 function displayGetters(value: unknown, options: InspectOptions): string | undefined {
   const getters = options.getters;
-  if ((!getters && !options.showHidden) || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const hasBuffers = Object.getPrototypeOf(value)===Object.prototype &&
+    objectKeys(value).some(key=>isBinaryBuffer(Object.getOwnPropertyDescriptor(value,key)?.value));
+  if (!getters && !options.showHidden && !hasBuffers) return undefined;
   const hidden = options.showHidden === true;
   // Preserve dedicated formatting of intrinsic objects with native accessors.
   const prototype = Object.getPrototypeOf(value);
@@ -123,7 +150,7 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
     return fields;
   }
   const fields = descriptors(value);
-  if (!hiddenAccessor) return undefined;
+  if (!hiddenAccessor && !hasBuffers) return undefined;
 
   function format(item:unknown, depth:number):string {
     if (!item || typeof item!=="object") return display(item,options);
@@ -132,19 +159,8 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
       return "[Circular *"+referenced.get(item)+"]";
     }
     if (depth<0) return Array.isArray(item) ? "[Array]" : "[Object]";
-    if (Array.isArray(item) || custom in item) return display(item,{...options,depth});
+    if (Array.isArray(item) || isBinaryBuffer(item) || custom in item) return display(item,{...options,depth});
     return render(item,depth,descriptors(item));
-  }
-
-  function accessor(obj:object,d:PropertyDescriptor,depth:number) {
-    if (!d.get) return "[Setter]";
-    const label=d.set ? "Getter/Setter" : "Getter";
-    if (getters!==true && getters!==(d.set ? "set" : "get")) return "["+label+"]";
-    let result:unknown;
-    try { result=Reflect.apply(d.get,obj,[]); }
-    catch(error) { return "["+label+": <Inspection threw ("+(typeof error==="string"?display(error,options):String(error))+")>]"; }
-    const text=format(result,depth-1);
-    return result && typeof result==="object" ? "["+label+"] "+text : "["+label+": "+text+"]";
   }
 
   function render(obj:object,depth:number,descs:Map<string|symbol,PropertyDescriptor>):string {
@@ -157,7 +173,7 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
     for (const [key,d] of descs) {
       const label = typeof key==="symbol" || !d.enumerable ? "["+String(key)+"]" :
         /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key,{...options,colors:false});
-      parts.push(label+": "+("value" in d ? format(d.value,depth-1) : accessor(obj,d,depth)));
+      parts.push(label+": "+("value" in d ? format(d.value,depth-1) : accessorText(obj,d,options,result=>format(result,depth-1))));
     }
     active.delete(obj);
     const start=(referenced.has(obj) ? "<ref *"+referenced.get(obj)+"> " : "")+prefix;
