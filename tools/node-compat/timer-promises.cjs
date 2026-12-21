@@ -1,5 +1,6 @@
 const timers = require("./timers.cjs");
 const { received } = require("./argument-errors.ts");
+const { resistAbort } = require("./abort.ts");
 
 const kScheduler = Symbol("kScheduler");
 const kInvalidThis = "ERR_INVALID_THIS";
@@ -55,8 +56,9 @@ function wait(delay, value, options, immediate) {
   return new Promise((resolve, reject) => {
     if (!immediate) validateDelay(delay);
     const signal = validateOptions(options);
+    let removeAbort;
     const finish = () => {
-      signal?.removeEventListener("abort", abort);
+      removeAbort?.();
       resolve(value);
     };
     const handle = immediate ? timers.setImmediate(finish) : timers.setTimeout(finish, delay);
@@ -65,7 +67,7 @@ function wait(delay, value, options, immediate) {
       handle.close();
       reject(abortError(signal));
     };
-    signal?.addEventListener("abort", abort, {once: true});
+    if (signal) removeAbort = resistAbort(signal, abort);
   });
 }
 function setTimeout(delay, value, options = {}) { return wait(delay, value, options, false); }
@@ -85,7 +87,7 @@ async function* setInterval(delay, value, options = {}) {
     interval.close();
     resume?.();
   };
-  signal?.addEventListener("abort", abort, {once:true});
+  const removeAbort = signal ? resistAbort(signal, abort) : undefined;
   try {
     while (!signal?.aborted || pending) {
       if (!pending) {
@@ -100,7 +102,7 @@ async function* setInterval(delay, value, options = {}) {
     throw abortError(signal);
   } finally {
     interval.close();
-    signal?.removeEventListener("abort", abort);
+    removeAbort?.();
   }
 }
 function invalidThisError() {
