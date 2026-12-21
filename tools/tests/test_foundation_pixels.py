@@ -28,15 +28,43 @@ class ReaderPixelTest(unittest.TestCase):
             # Position a scaled test surface inside unrelated desktop chrome.
             shot = Image.new("RGB", (320, 205), "white")
             draw = ImageDraw.Draw(shot)
-            draw.rectangle((27, 49, 94, 54), fill="#278476")
-            draw.text((5, 0), "Unrelated menu text", fill="#173C35")
+            draw.rectangle((27, 49, 94, 54), fill="#b7b7ba")
+            draw.text((5, 0), "Unrelated menu text", fill="#18181b")
             for missing in ["article-title", "article-body"]:
                 shot.save(path)
                 with self.assertRaisesRegex(ValueError, missing):
                     reader_pixels(path, bounds)
-                draw.text((35, 29 + 2 * bounds[missing]["y"]), "Read article", fill="#173C35")
+                draw.text((35, 29 + 2 * bounds[missing]["y"]), "Read article", fill="#18181b")
             shot.save(path)
             proof = reader_pixels(path, bounds)
             self.assertEqual(proof["scale"], 2)
             self.assertEqual(proof["offset"], [7, 29])
             self.assertGreater(proof["article-title"]["ink"], 4)
+
+    def test_monochrome_dark_and_light_themes_require_contrast(self):
+        bounds = {
+            "indicator-reader": {"x":10, "y":10, "width":34, "height":3},
+            "article-title": {"x":10, "y":25, "width":130, "height":18},
+            "article-body": {"x":10, "y":50, "width":130, "height":18},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reader.png"
+            for surface, ink in [("#111113", "#fafafa"), ("#ffffff", "#18181b")]:
+                shot = Image.new("RGB", (200, 125), surface)
+                draw = ImageDraw.Draw(shot)
+                draw.rectangle((10, 10, 43, 12), fill="#b7b7ba")
+                for name in ("article-title", "article-body"):
+                    shot.save(path)
+                    with self.assertRaisesRegex(ValueError, name):
+                        reader_pixels(path, bounds)
+                    draw.text((15, bounds[name]["y"]), "Read article", fill=ink)
+                shot.save(path)
+                proof = reader_pixels(path, bounds)
+                self.assertEqual(proof["scale"], 1)
+                self.assertEqual(proof["offset"], [0, 0])
+                self.assertGreater(proof["article-title"]["ink"], 4)
+                self.assertGreater(proof["article-body"]["ink"], 4)
+                draw.rectangle((10, 10, 43, 12), fill=surface)
+                shot.save(path)
+                with self.assertRaisesRegex(ValueError, "indicator"):
+                    reader_pixels(path, bounds)

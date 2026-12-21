@@ -1,0 +1,1243 @@
+{
+  "desktop_sha256": "de09da997f05a5e17a344a27c86f376cf0762f7bdb8d7ce20a6781a7b51eeb6a",
+  "display": "Linux Xvfb",
+  "chooser": "XDG GTK",
+  "target": "linux-picker",
+  "events": [
+    {
+      "event": "created",
+      "target": "linux-picker",
+      "release_sha256": "febd383d2fd3cfcc90833c3602b99f0024fdafb29dd8c0ed5ead90e27f8b9556"
+    },
+    {
+      "event": "signed",
+      "target": "linux-picker",
+      "version": 1,
+      "capabilities": [],
+      "sha256": "9710285fa14896335d06ef08c34a71b57ed209b605ae2e0947b2b52f79c4189a",
+      "source_sha256": "d38394005e730260fef3ac1594c3162b2a32f2beb1558e8fa9328e0dde211ce8"
+    },
+    {
+      "event": "signed",
+      "target": "linux-picker",
+      "version": 2,
+      "capabilities": [
+        "file.picker"
+      ],
+      "sha256": "0473e9124f47750a3c228aa2702d066042933fb07df92764bce1b9f575eb8014",
+      "source_sha256": "c2139b0c4a29695372585ce2b38ccb8b974cd7b79d6bcbdc7662f503a936fe2c"
+    },
+    {
+      "event": "signed",
+      "target": "linux-picker",
+      "version": 3,
+      "capabilities": [],
+      "sha256": "5c1968538aec7d9868aece2b449324b8ade68dc81e7cc4b2e01a0539cdf406e4",
+      "source_sha256": "ef29f1f494a381812d89d6bedc880461833673037a6f2638eaaf35ceb3d6992b"
+    },
+    {
+      "event": "verified",
+      "target": "linux-picker",
+      "publisher_sha256": "420beb5984687e9d97baf4e8a7646948f093b6a0256c3e01e888d324e5181bf2",
+      "versions": [
+        1,
+        2,
+        3
+      ],
+      "desktop_environment": "isolated-x11",
+      "rendering": "default"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-apps.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Apps",
+      "point": [
+        374,
+        28
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-manage-packages.png",
+      "sha256": "c0a6fad14551766d10e1d34bbad66be72da4a6e92e398035aa8b06024ee569c1"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Manage packages",
+      "point": [
+        875,
+        86
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-empty.png",
+      "sha256": "91e1fcb4bdc48540edc0c37c7e0ec3c412861df811491b16579b9098c867baea"
+    },
+    {
+      "event": "empty",
+      "target": "linux-picker"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Install or update",
+      "point": [
+        91,
+        92
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-denied-select.png",
+      "sha256": "5dd8bb68f3bd278a489f55cf8a0918eb15c7ec007d84be8d0adec477840b098a"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-picker",
+      "selection": "Feed 1.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-denied-chosen.png",
+      "sha256": "b181890b432e43b16306f977ba943897d1232531854a94db8304ae766d181f64"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose public key",
+      "point": [
+        115,
+        314
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-picker",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-denied-files.png",
+      "sha256": "7cc40e669fc20c8435c58906b6eee44e9cce19b35e1439b26c2af0f904022364"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-denied-review.png",
+      "sha256": "76cd87f6f3a99d69c3c3fd3aa21a4ee86caabd1c91df4382893c11f52c964c65"
+    },
+    {
+      "event": "review",
+      "target": "linux-picker",
+      "version": 1,
+      "publisher": "420beb5984687e9d97baf4e8a7646948f093b6a0256c3e01e888d324e5181bf2",
+      "capabilities": []
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Trust and install",
+      "point": [
+        174,
+        382
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-denied-installed.png",
+      "sha256": "9d9c1baaf42fcc724b97004d6691ae152b0da794ce3859a0ea1aca9f17f14ebb"
+    },
+    {
+      "event": "selected",
+      "target": "linux-picker",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-picker",
+      "id": "org.example.feedcheck",
+      "version": 1,
+      "digest": "9710285fa14896335d06ef08c34a71b57ed209b605ae2e0947b2b52f79c4189a"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-not-declared-ready.png",
+      "sha256": "4b3dda44b3c87d38393065d941e93e9b3bb5dca55d2e76493077cf5554a79b5a"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-not-declared-button.png",
+      "sha256": "4b3dda44b3c87d38393065d941e93e9b3bb5dca55d2e76493077cf5554a79b5a"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-not-declared-result.png",
+      "sha256": "120929e558c43677b5af722122dbfa00161bf5d6b7cf8f9486332c90dbca986d"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "not-declared",
+      "observed": "Permission denied",
+      "chooser": false
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-not-declared-closed.png",
+      "sha256": "09027207503def473cf25de0520ba8f884279ac0ab9be5fc319d1480debc8aab"
+    },
+    {
+      "event": "selected",
+      "target": "linux-picker",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Install or update",
+      "point": [
+        91,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-candidate-select.png",
+      "sha256": "5dd8bb68f3bd278a489f55cf8a0918eb15c7ec007d84be8d0adec477840b098a"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-picker",
+      "selection": "Feed 2.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-candidate-chosen.png",
+      "sha256": "e8b17860df9bcae7c7b3966fe63dbd5dff92f1310a8d9c504675088330213b23"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose public key",
+      "point": [
+        115,
+        314
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-picker",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-candidate-files.png",
+      "sha256": "ebb09ee0882f043c2f40ac2deb03cc494b58ae241c564ccf15c4fadf2e2678e5"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-candidate-review.png",
+      "sha256": "64e7bdc6d5ce547a9a5bcdd98d052f8ec6115a90ccc81b7f12fabdf402cbc46c"
+    },
+    {
+      "event": "review",
+      "target": "linux-picker",
+      "version": 2,
+      "publisher": "420beb5984687e9d97baf4e8a7646948f093b6a0256c3e01e888d324e5181bf2",
+      "capabilities": [
+        "file.picker"
+      ]
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Cancel",
+      "point": [
+        62,
+        452
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-candidate-cancelled.png",
+      "sha256": "527c2b4cf1928bf21516bb82e35740ccb71365d0fad567276b26a66ad6cd1c47"
+    },
+    {
+      "event": "selected",
+      "target": "linux-picker",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Open",
+      "point": [
+        78,
+        222
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-picker",
+      "id": "org.example.feedcheck",
+      "version": 1,
+      "digest": "9710285fa14896335d06ef08c34a71b57ed209b605ae2e0947b2b52f79c4189a"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-unchanged-ready.png",
+      "sha256": "4b3dda44b3c87d38393065d941e93e9b3bb5dca55d2e76493077cf5554a79b5a"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-unchanged-button.png",
+      "sha256": "4b3dda44b3c87d38393065d941e93e9b3bb5dca55d2e76493077cf5554a79b5a"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-unchanged-result.png",
+      "sha256": "120929e558c43677b5af722122dbfa00161bf5d6b7cf8f9486332c90dbca986d"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "unchanged",
+      "observed": "Permission denied",
+      "chooser": false
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-unchanged-closed.png",
+      "sha256": "09027207503def473cf25de0520ba8f884279ac0ab9be5fc319d1480debc8aab"
+    },
+    {
+      "event": "selected",
+      "target": "linux-picker",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Install or update",
+      "point": [
+        91,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-declared-select.png",
+      "sha256": "5dd8bb68f3bd278a489f55cf8a0918eb15c7ec007d84be8d0adec477840b098a"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-picker",
+      "selection": "Feed 2.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-declared-chosen.png",
+      "sha256": "e8b17860df9bcae7c7b3966fe63dbd5dff92f1310a8d9c504675088330213b23"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose public key",
+      "point": [
+        115,
+        314
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-picker",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-declared-files.png",
+      "sha256": "ebb09ee0882f043c2f40ac2deb03cc494b58ae241c564ccf15c4fadf2e2678e5"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-declared-review.png",
+      "sha256": "64e7bdc6d5ce547a9a5bcdd98d052f8ec6115a90ccc81b7f12fabdf402cbc46c"
+    },
+    {
+      "event": "review",
+      "target": "linux-picker",
+      "version": 2,
+      "publisher": "420beb5984687e9d97baf4e8a7646948f093b6a0256c3e01e888d324e5181bf2",
+      "capabilities": [
+        "file.picker"
+      ]
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Trust and update",
+      "point": [
+        178,
+        452
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-declared-installed.png",
+      "sha256": "e4b09803bc4f3e07736854c2d7004a2ee51748824a1dd86ae9bc6f4267871d98"
+    },
+    {
+      "event": "selected",
+      "target": "linux-picker",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": 1
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-picker",
+      "id": "org.example.feedcheck",
+      "version": 2,
+      "digest": "0473e9124f47750a3c228aa2702d066042933fb07df92764bce1b9f575eb8014"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-ready.png",
+      "sha256": "2bf698f3d9bfcce566d90ba180d01609684f4d85fabee9efc0cc4df5c06247f6"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-deferred-button.png",
+      "sha256": "2bf698f3d9bfcce566d90ba180d01609684f4d85fabee9efc0cc4df5c06247f6"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Deferred request",
+      "point": [
+        480,
+        244
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-deferred-result.png",
+      "sha256": "ea38a48f19b0f61077edaadf02c8ed8116e3158bd40d6be4869d2de2a5e80f50"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "selected-deferred",
+      "observed": "Permission denied",
+      "chooser": false
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-cancel-button.png",
+      "sha256": "ea38a48f19b0f61077edaadf02c8ed8116e3158bd40d6be4869d2de2a5e80f50"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-cancel-result.png",
+      "sha256": "6b33aab365699d464fc7d76d6ec5a17f9c8000568a2d9ed32c768031ecd529a9"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "selected-cancel",
+      "observed": "Selection cancelled",
+      "chooser": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-closed-button.png",
+      "sha256": "6b33aab365699d464fc7d76d6ec5a17f9c8000568a2d9ed32c768031ecd529a9"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-closed-result.png",
+      "sha256": "0692190a60254bf0cb3a4c2d0d1ea31ac8522027a1bbc509e3db4e1dae4caf28"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "selected-closed",
+      "observed": "Read failed",
+      "chooser": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-wrong-button.png",
+      "sha256": "0692190a60254bf0cb3a4c2d0d1ea31ac8522027a1bbc509e3db4e1dae4caf28"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-wrong-result.png",
+      "sha256": "3b40b99025b9659dc807d4989d28e33ceee4f2f977482b275cae42a2779e7b5a"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "selected-wrong",
+      "observed": "File type refused",
+      "chooser": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-encoding-button.png",
+      "sha256": "3b40b99025b9659dc807d4989d28e33ceee4f2f977482b275cae42a2779e7b5a"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-encoding-result.png",
+      "sha256": "b75891dafd7000ebe7c26597abbcb3931acc5f56c383ed2567f0920887d394ac"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "selected-encoding",
+      "observed": "Invalid encoding",
+      "chooser": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-content-button.png",
+      "sha256": "b75891dafd7000ebe7c26597abbcb3931acc5f56c383ed2567f0920887d394ac"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-content-result.png",
+      "sha256": "d6ecab1e7e3728ee6f3428ee3e8abe91f141c66af9176cb606fc56a83259977c"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "selected-content",
+      "observed": "Invalid feed",
+      "chooser": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-large-button.png",
+      "sha256": "d6ecab1e7e3728ee6f3428ee3e8abe91f141c66af9176cb606fc56a83259977c"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-large-result.png",
+      "sha256": "3afe5ea795592b8f5c268f554fc6595302e2e102282398bf3b3a909c9ee4c4b0"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "selected-large",
+      "observed": "File too large",
+      "chooser": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-read-2-button.png",
+      "sha256": "3afe5ea795592b8f5c268f554fc6595302e2e102282398bf3b3a909c9ee4c4b0"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-read-2-result.png",
+      "sha256": "534b4b483db37219602758a3d511c7e9c9cefc095bce5f4cf83647f7adf8cb5b"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "selected-read-2",
+      "observed": "Articles 2 Characters 375",
+      "chooser": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-before-reselect.png",
+      "sha256": "534b4b483db37219602758a3d511c7e9c9cefc095bce5f4cf83647f7adf8cb5b"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-read-3-button.png",
+      "sha256": "534b4b483db37219602758a3d511c7e9c9cefc095bce5f4cf83647f7adf8cb5b"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-read-3-result.png",
+      "sha256": "d149f6ccee633bec4514f22b6b2a04fee2089ec12f2c383dd51c061bab6fc6aa"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "selected-read-3",
+      "observed": "Articles 3 Characters 479",
+      "chooser": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "first-selected-closed.png",
+      "sha256": "6ef8d912d9913e6878a3becccf5a00105abbfb854f3a21248e99527a930de32a"
+    },
+    {
+      "event": "selected",
+      "target": "linux-picker",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": 1
+    },
+    {
+      "event": "desktop-closed",
+      "target": "linux-picker",
+      "session": "first",
+      "exit": 0
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-apps.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Apps",
+      "point": [
+        374,
+        28
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-manage-packages.png",
+      "sha256": "0a86d8f0c43169882629958b12854c78f77b9e642e509154c77bfdfec51f7658"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Manage packages",
+      "point": [
+        875,
+        86
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-library.png",
+      "sha256": "52d2047f17024e2034366669de1a403ea08cf2cff88148a59e023f020fb68a80"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Open",
+      "point": [
+        78,
+        222
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-picker",
+      "id": "org.example.feedcheck",
+      "version": 2,
+      "digest": "0473e9124f47750a3c228aa2702d066042933fb07df92764bce1b9f575eb8014"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-again-ready.png",
+      "sha256": "2bf698f3d9bfcce566d90ba180d01609684f4d85fabee9efc0cc4df5c06247f6"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-again-deferred-button.png",
+      "sha256": "2bf698f3d9bfcce566d90ba180d01609684f4d85fabee9efc0cc4df5c06247f6"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Deferred request",
+      "point": [
+        480,
+        244
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-again-deferred-result.png",
+      "sha256": "ea38a48f19b0f61077edaadf02c8ed8116e3158bd40d6be4869d2de2a5e80f50"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "again-deferred",
+      "observed": "Permission denied",
+      "chooser": false
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-again-cancel-button.png",
+      "sha256": "ea38a48f19b0f61077edaadf02c8ed8116e3158bd40d6be4869d2de2a5e80f50"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-again-cancel-result.png",
+      "sha256": "6b33aab365699d464fc7d76d6ec5a17f9c8000568a2d9ed32c768031ecd529a9"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "again-cancel",
+      "observed": "Selection cancelled",
+      "chooser": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-again-read-5-button.png",
+      "sha256": "6b33aab365699d464fc7d76d6ec5a17f9c8000568a2d9ed32c768031ecd529a9"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-again-read-5-result.png",
+      "sha256": "1e087d807153c0b7280916d572fd6d13b8b1c3d9436babf45d48f1b7f2ea5d3f"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "again-read-5",
+      "observed": "Articles 5 Characters 508",
+      "chooser": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-again-closed.png",
+      "sha256": "6ef8d912d9913e6878a3becccf5a00105abbfb854f3a21248e99527a930de32a"
+    },
+    {
+      "event": "selected",
+      "target": "linux-picker",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": 1
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Install or update",
+      "point": [
+        91,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-removed-select.png",
+      "sha256": "5dd8bb68f3bd278a489f55cf8a0918eb15c7ec007d84be8d0adec477840b098a"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-picker",
+      "selection": "Feed 3.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-removed-chosen.png",
+      "sha256": "3d9fbd266e4a96f934aa6e7bb510caf81551814b1fef62f31e528f1374c3c45c"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose public key",
+      "point": [
+        115,
+        314
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-picker",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-removed-files.png",
+      "sha256": "fbe357105014786c9659e46b2d695e52e800d165d1d28da7f93c9642e05dc032"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-removed-review.png",
+      "sha256": "234c7f112d385eb6c81b3bb9fa6a9cdbed8caff283426dc5924161062ecc8109"
+    },
+    {
+      "event": "review",
+      "target": "linux-picker",
+      "version": 3,
+      "publisher": "420beb5984687e9d97baf4e8a7646948f093b6a0256c3e01e888d324e5181bf2",
+      "capabilities": []
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Trust and update",
+      "point": [
+        178,
+        409
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-removed-installed.png",
+      "sha256": "46223e04ab96c268fdf420af5ce01a9b0e496bdc4d98deaeeb7ec7af4acefc18"
+    },
+    {
+      "event": "selected",
+      "target": "linux-picker",
+      "highest": 3,
+      "version": 3,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": 2
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-picker",
+      "id": "org.example.feedcheck",
+      "version": 3,
+      "digest": "5c1968538aec7d9868aece2b449324b8ade68dc81e7cc4b2e01a0539cdf406e4"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-no-longer-declared-ready.png",
+      "sha256": "66a926853b260f8315d0c4a9542709f8a6cd6d0df060135244efe1e7cca39cac"
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-no-longer-declared-button.png",
+      "sha256": "66a926853b260f8315d0c4a9542709f8a6cd6d0df060135244efe1e7cca39cac"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Choose feed",
+      "point": [
+        480,
+        188
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-no-longer-declared-result.png",
+      "sha256": "46e1bf7a9d81037fdb4581dafca964e523f7e8324d0558e9467ed44622b69da3"
+    },
+    {
+      "event": "outcome",
+      "target": "linux-picker",
+      "stage": "no-longer-declared",
+      "observed": "Permission denied",
+      "chooser": false
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-no-longer-declared-closed.png",
+      "sha256": "5c5a88a6613b987822bb049ea98e46da540e78f6d5de1408c39f4fd729b4c0e4"
+    },
+    {
+      "event": "selected",
+      "target": "linux-picker",
+      "highest": 3,
+      "version": 3,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": 2
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Manage",
+      "point": [
+        164,
+        256
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-delete-settings.png",
+      "sha256": "16e996511f01cd85abcccc7818a9ef8d2f39a3780712d99915a7e437e77d9ea5"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Uninstall and delete data",
+      "point": [
+        310,
+        355
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-delete-confirm.png",
+      "sha256": "86c5ff2a25322bdf51ea59d3227910c734390cdb48ca767790d6bc91b606b24c"
+    },
+    {
+      "event": "click",
+      "target": "linux-picker",
+      "button": "Uninstall and delete data",
+      "point": [
+        203,
+        374
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-picker",
+      "image": "restart-delete-result.png",
+      "sha256": "7e6e89a371a84ac1aab0e24d1be9941c1c9448588f0d3cc79777b66c32465101"
+    },
+    {
+      "event": "selected",
+      "target": "linux-picker",
+      "highest": 3,
+      "version": null,
+      "installed": false,
+      "enabled": false,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "desktop-closed",
+      "target": "linux-picker",
+      "session": "restart",
+      "exit": 0
+    },
+    {
+      "event": "complete",
+      "target": "linux-picker",
+      "app_removed": true,
+      "private_data_removed": true,
+      "desktop_exit": 0
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev": "1db48de60229f700133a7cc01f6b31fca64f6f1f66252be8086be07c396fc090",
+    "cavetto-sdk-0.1.0.tgz": "756c668da1fc071aa655dcd0753a471b22d403661cd3f89bdd58e419847e1d2e"
+  }
+}

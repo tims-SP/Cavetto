@@ -20,8 +20,11 @@ function run(command:string,args:string[]) {
   assert.equal(run.status,0,run.error?.message??(run.stderr+run.stdout).slice(-750));
   return run.stdout;
 }
-function native() {
+function native(expectRevocation = false) {
   const out=run(resolve(exe!),[join(here,"dist/bootstrap.js"),outfile,join(dir,"app")]);
+  if (expectRevocation) {
+    assert.match(out, /^before_revoke=\{.*\}\nprocess_revoked=true$/m);
+  }
   const line=out.match(/^result=(\{.*\})$/m)?.[1];
   assert.ok(line,out.slice(-400));
   const value=JSON.parse(line);
@@ -101,5 +104,28 @@ try {
   const actual=JSON.parse(native());
   assert.deepEqual(actual,ref);
   assert.deepEqual(actual.lifecycle.slice(-2),[[true,"beforeExit"],[true,"exit"]]);
+  if (process.platform === "linux") {
+    // Keep output pending until the host revokes this specific re-entry grant.
+    writeFileSync(outfile, String.raw`
+      const emit = value => cavettoEmit(JSON.stringify([["text", 2, JSON.stringify(value)]]));
+      cavettoEmit(JSON.stringify([["create", 1, "fragment", "", ""],
+        ["create", 2, "text", "", "pending"], ["insert", 1, 2, null]]));
+      if (process.argv[2] === "child") {
+        process.getBuiltinModule("fs").writeSync(1, Buffer.from("private"));
+        setTimeout(() => emit({status: "PASS"}), 2400);
+      } else {
+        const {execFile} = process.getBuiltinModule("child_process");
+        let spawned = false;
+        const child = execFile(process.execPath, ["/app/entry.cjs", "child"], (error, out) => {
+          emit({status: "PASS", payload: {spawned, code: error?.code, bytes: out?.length ?? 0}});
+        });
+        child.once("spawn", () => {
+          spawned = Number.isSafeInteger(child.pid) && child.pid > 0;
+          emit({status: "PROCESS_REVOKE"});
+        });
+      }
+    `);
+    assert.deepEqual(native(true), {spawned: true, code: "EACCES", bytes: 0});
+  }
   console.log(JSON.stringify({status:"PASS",fixtures,flags:ref.flags[1].length,lookups:ref.flags[3].length,main:actual.main,config:actual.config}));
 } finally {rmSync(dir,{recursive:true,force:true});}

@@ -1,0 +1,897 @@
+{
+  "profile": "release",
+  "browser": "156.0.8078.79",
+  "boots": [
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 153,
+      "revision": 1,
+      "storage": "OPFS",
+      "startup": {
+        "connectMs": 41.35999999940395,
+        "hostAndAppsMs": 5932.714999999851,
+        "modulesMs": 2264.759999997914,
+        "storageCheckMs": 310.80000000074506,
+        "waitForPaintMs": 832.285000000149,
+        "workerBootMs": 5822.534999996424
+      },
+      "toHostFrameMs": 10891
+    },
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 165,
+      "revision": 1,
+      "storage": "OPFS",
+      "startup": {
+        "connectMs": 53.23999999836087,
+        "hostAndAppsMs": 12136.01000000164,
+        "modulesMs": 3150.539999999106,
+        "storageCheckMs": 150.70500000193715,
+        "waitForPaintMs": 1805.304999999702,
+        "workerBootMs": 11943.625
+      },
+      "toHostFrameMs": 19001
+    },
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 155,
+      "revision": 1,
+      "storage": "OPFS",
+      "startup": {
+        "connectMs": 45.05499999970198,
+        "hostAndAppsMs": 13783.544999998065,
+        "modulesMs": 5891.890000000596,
+        "storageCheckMs": 206.10000000149012,
+        "waitForPaintMs": 1546.7700000032785,
+        "workerBootMs": 13479
+      },
+      "toHostFrameMs": 23153
+    }
+  ],
+  "clicks": [
+    {
+      "id": "workspace-find",
+      "point": [
+        148.84375,
+        545.875
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "find-input"
+    },
+    {
+      "id": "workspace-find",
+      "point": [
+        148.84375,
+        545.875
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "find-reader"
+    },
+    {
+      "id": "find-close",
+      "point": [
+        260.5546875,
+        152.5
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "home"
+    },
+    {
+      "id": "workspace-find",
+      "point": [
+        148.84375,
+        545.875
+      ],
+      "before": 8,
+      "committed": 9,
+      "observed": "find-input"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        364.0,
+        68.0
+      ],
+      "before": 14,
+      "committed": 15,
+      "observed": "home"
+    },
+    {
+      "id": "nav-apps",
+      "point": [
+        470.0,
+        68.0
+      ],
+      "before": 15,
+      "committed": 16,
+      "observed": "workspace-apps"
+    },
+    {
+      "id": "nav-activity",
+      "point": [
+        576.0,
+        68.0
+      ],
+      "before": 16,
+      "committed": 17,
+      "observed": "workspace-activity"
+    },
+    {
+      "id": "nav-control",
+      "point": [
+        682.0,
+        68.0
+      ],
+      "before": 17,
+      "committed": 18,
+      "observed": "workspace-control"
+    },
+    {
+      "id": "control-refresh",
+      "point": [
+        191.125,
+        280.375
+      ],
+      "before": 18,
+      "committed": 19,
+      "observed": "control-revision"
+    },
+    {
+      "id": "nav-settings",
+      "point": [
+        788.0,
+        68.0
+      ],
+      "before": 19,
+      "committed": 20,
+      "observed": "workspace-settings"
+    },
+    {
+      "id": "settings-open-services",
+      "point": [
+        856.5,
+        460.25
+      ],
+      "before": 20,
+      "committed": 21,
+      "observed": "settings-view-services"
+    },
+    {
+      "id": "settings-back",
+      "point": [
+        652.109375,
+        361.625
+      ],
+      "before": 21,
+      "committed": 22,
+      "observed": "settings-open-runtime"
+    },
+    {
+      "id": "settings-open-runtime",
+      "point": [
+        856.5,
+        412.75
+      ],
+      "before": 22,
+      "committed": 23,
+      "observed": "settings-view-runtime"
+    },
+    {
+      "id": "settings-runtime-control",
+      "point": [
+        657.4453125,
+        464.5
+      ],
+      "before": 23,
+      "committed": 24,
+      "observed": "control-runtime"
+    },
+    {
+      "id": "nav-settings",
+      "point": [
+        788.0,
+        68.0
+      ],
+      "before": 24,
+      "committed": 25,
+      "observed": "settings-open-privacy"
+    },
+    {
+      "id": "settings-open-privacy",
+      "point": [
+        856.5,
+        365.25
+      ],
+      "before": 25,
+      "committed": 26,
+      "observed": "settings-view-privacy"
+    },
+    {
+      "id": "settings-privacy-apps",
+      "point": [
+        647.828125,
+        499.5
+      ],
+      "before": 26,
+      "committed": 27,
+      "observed": "apps-manager-unavailable"
+    },
+    {
+      "id": "nav-settings",
+      "point": [
+        788.0,
+        68.0
+      ],
+      "before": 27,
+      "committed": 28,
+      "observed": "settings-open-about"
+    },
+    {
+      "id": "settings-open-about",
+      "point": [
+        856.5,
+        507.75
+      ],
+      "before": 28,
+      "committed": 29,
+      "observed": "settings-platform"
+    },
+    {
+      "id": "settings-recovery-activity",
+      "point": [
+        650.7265625,
+        511.5
+      ],
+      "before": 29,
+      "committed": 30,
+      "observed": "workspace-activity"
+    },
+    {
+      "id": "nav-settings",
+      "point": [
+        788.0,
+        68.0
+      ],
+      "before": 30,
+      "committed": 31,
+      "observed": "appearance-summary"
+    },
+    {
+      "id": "theme-light",
+      "point": [
+        116.515625,
+        254.5
+      ],
+      "before": 31,
+      "committed": 32,
+      "observed": "appearance-summary"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        364.0,
+        68.0
+      ],
+      "before": 32,
+      "committed": 33,
+      "observed": "home"
+    },
+    {
+      "id": "nav-reader",
+      "point": [
+        139.5546875,
+        199.75
+      ],
+      "before": 33,
+      "committed": 34,
+      "observed": "article-title"
+    },
+    {
+      "id": "article-next",
+      "point": [
+        172.0,
+        224.375
+      ],
+      "before": 34,
+      "committed": 35,
+      "observed": "article-title"
+    },
+    {
+      "id": "collect",
+      "point": [
+        1084.0234375,
+        258.375
+      ],
+      "before": 35,
+      "committed": 36,
+      "observed": "board-title"
+    },
+    {
+      "id": "nav-files",
+      "point": [
+        164.4453125,
+        115.75
+      ],
+      "before": 36,
+      "committed": 37,
+      "observed": "files-import"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 37,
+      "committed": 39,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 39,
+      "committed": 41,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 41,
+      "committed": 43,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 43,
+      "committed": 45,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 45,
+      "committed": 47,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294.296875,
+        115.75
+      ],
+      "before": 47,
+      "committed": 48,
+      "observed": "book-candidate"
+    },
+    {
+      "id": "book-import",
+      "point": [
+        1080.9765625,
+        223.0
+      ],
+      "before": 48,
+      "committed": 49,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-page-next",
+      "point": [
+        323.875,
+        439.5
+      ],
+      "before": 49,
+      "committed": 50,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-bookmark",
+      "point": [
+        1081.53125,
+        277.5
+      ],
+      "before": 50,
+      "committed": 51,
+      "observed": "book-bookmark"
+    },
+    {
+      "id": "nav-reader",
+      "point": [
+        40.484375,
+        115.75
+      ],
+      "before": 51,
+      "committed": 52,
+      "observed": "article-title"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        364.0,
+        68.0
+      ],
+      "before": 52,
+      "committed": 53,
+      "observed": "home-recent"
+    },
+    {
+      "id": "home-recent-reader",
+      "point": [
+        161.234375,
+        366.875
+      ],
+      "before": 53,
+      "committed": 54,
+      "observed": "article-title"
+    },
+    {
+      "id": "skin-deck",
+      "point": [
+        1107.6953125,
+        1017.875
+      ],
+      "before": 54,
+      "committed": 55,
+      "observed": "skin-badge"
+    },
+    {
+      "id": "skin-switch",
+      "point": [
+        1093.4453125,
+        1015.375
+      ],
+      "before": 55,
+      "committed": 56,
+      "observed": "skin-deck"
+    },
+    {
+      "id": "skin-deck",
+      "point": [
+        1107.6953125,
+        1017.875
+      ],
+      "before": 56,
+      "committed": 57,
+      "observed": "skin-badge"
+    },
+    {
+      "id": "nav-settings",
+      "point": [
+        788.0,
+        68.0
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "appearance-summary"
+    },
+    {
+      "id": "theme-dark",
+      "point": [
+        60.5703125,
+        254.5
+      ],
+      "before": 2,
+      "committed": 3,
+      "observed": "appearance-error"
+    },
+    {
+      "id": "theme-dark",
+      "point": [
+        60.5703125,
+        254.5
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "appearance-summary"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        364.0,
+        68.0
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "home"
+    },
+    {
+      "id": "nav-reader",
+      "point": [
+        139.5546875,
+        199.75
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "article-title"
+    },
+    {
+      "id": "article-resume",
+      "point": [
+        677.5625,
+        129.75
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "article-title"
+    },
+    {
+      "id": "skin-switch",
+      "point": [
+        1093.4453125,
+        1015.375
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "skin-deck"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294.296875,
+        115.75
+      ],
+      "before": 8,
+      "committed": 9,
+      "observed": "book-passage"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        382.6640625,
+        297.625
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "workspace-apps"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        84.9375,
+        415.0
+      ],
+      "before": 2,
+      "committed": 3,
+      "observed": "shell-status"
+    },
+    {
+      "id": "nav-board",
+      "point": [
+        64.5859375,
+        272.5
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "board-unavailable"
+    },
+    {
+      "id": "board-retry",
+      "point": [
+        64.453125,
+        263.5
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "shell-status"
+    },
+    {
+      "id": "nav-reader",
+      "point": [
+        40.484375,
+        115.75
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "article-title"
+    },
+    {
+      "id": "collect",
+      "point": [
+        1084.0234375,
+        265.125
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "board-unavailable"
+    },
+    {
+      "id": "board-retry",
+      "point": [
+        64.453125,
+        263.5
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "board-title"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        313.71875,
+        115.75
+      ],
+      "before": 8,
+      "committed": 9,
+      "observed": "book-passage"
+    }
+  ],
+  "captures": {
+    "frame-1-canvas": "8eb15ed77a08c910789b6b1930bdd304f6ba22b1cd474f60d392cce393f65028",
+    "frame-1": "d29244aa04f803fb86cfb5cbf0839824e89eec4ddef7c32a5c184a64a92f8232",
+    "inspector": "ff414720ff6d20e84b461e376316434c8766c374310839e24279d2a42bb31ff8",
+    "home": "bc296b1109a3ecb67c35bb9ee39f3bc4a8a2e0467b6442f2ea7e732ee4646337",
+    "narrow": "ea9ceed5e40cb93f63878e8a3b487ffa62daba7666915e45072c5637c4453ef7",
+    "find-empty": "4c0eb81aec5f416ac3a10db0c3f48be2a062771ecf6d8937b9a7afbceb7e7325",
+    "find-filtered": "703501b594710bb883dd2f7aaee7018a9169eb8a0e1980fc8664d97dd0422526",
+    "find-opened": "90b57287b7c883eb151fc698cdf7ac5c9d21f9918aa90d67dd550e0bee7ca8e1",
+    "workspace-apps": "06bf06443b8faa66b817a47232d09cb4c51e07156bba828b6df9b918daa6bfd2",
+    "workspace-activity": "374881f3e671b5afb83fbd6c20f052e9928150a475a3e948d9816cc6f61fc3be",
+    "workspace-control": "258282bdb5c61ef043db3198000871b5f0bcfefaf0ae06e47eb28e2e64a0eb16",
+    "workspace-settings": "32cd17d740b1c3411169168535d3ad0d4a206949fa626f3c8ca2787873ec38dd",
+    "settings-services": "71ff46424f92444baadc35e5a2b6190699751d342046e4de5bf38fc147a0c9d0",
+    "light": "5bc67a971f9f99c6903d20aca6a9c3781081fe65bf7895422dbab74d4334d1a9",
+    "files": "0d140528ae0a8496f9acb18e3969714cfd0c6e642d34e3ab335da96d920fcf97",
+    "recent": "a40a72c5a62192ec96494c80c37cce817ea7a7ac84f8414b7f5b63b691c38a3b",
+    "split": "74adc9227b8464dd83ed9ea3370ecf4082bda50a68d3d173343e25733a3219a1",
+    "frame-2-canvas": "5cba6486ddb97e9fa737624abf03d9ce38e208b8e133fb2b1064c2f84b3520c2",
+    "frame-2": "4b07c0612642f0247a32e2f710cbff5a5f03c5b3c4294ff9374cc05677851a31",
+    "restored": "f1c7ca93a32728c833c74dd79ff225fe3b1cd562e9384e669781d99979d73899",
+    "frame-3-canvas": "42ebba712fbf6a5dcb4e8a9a52007c4d92fe5af6f835ed4495c6eb4488ccd71d",
+    "frame-3": "b1d7a987702ae38ec790fc119df5f60d4f680628c1ccf52cecb4425bcf7b4de3",
+    "isolated": "646be9a38794a419cd5149ae49566a4263951f61f00694170c1a0fe5cb101cc2",
+    "repaired": "8a7e3896c048149f061ec652065816246064309da57780aba427abb1ae12dd83"
+  },
+  "inputs": {
+    "cavetto-web-bridge": "aed6f2a64fceead90b1bf540e5cba708f8833d210eddefccf474ea3f4ba34b68",
+    "cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+    "foundation.xml": "94ebababceea39762d6eba9b44ee7ad04172d5d95f3a71573f257755e1b5251c",
+    "cavetto-foundation.js": "00af06f20669d2692e5ba63b859fecd23c67098337f6f2962eb3ef393d112e14",
+    "cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495",
+    "cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+    "cavetto-wasi.js": "9e3aa7175d32e1dc1bc581bbb3e84fd26c55234373a4c55c375b6bb3d7db029c",
+    "cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+    "cavetto-web-runtime.js": "4f7f20bed9739643046d13c591d845f8a8c4f2b2fce9596bbb11c96a92b53454",
+    "Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+    "cavetto_rune_web_host.js": "9d3c35c130b8bee2ace17e5fc6a2a59a868c2eae4cebd088adf8f35dd008ab1a",
+    "cavetto_rune_web_host_bg.wasm": "5f3907855a09344397393ab9bd401c8b103004ca5df018170984a6d1178d0453",
+    "shell.js": "23f91eb7f1f0eeebdb6ee540e6730307796c231daa15baed58473097e1a7979b",
+    "feed-reader.js": "9d7eab94a0d45a7fa2a81415b2cdaa3fd10346cb4e714db35789bef6fd381300",
+    "staging-board.js": "12a8b80016501f0b148df6d48bce81478f34032d437417e39c8de39ac9f4ad05",
+    "file-manager.js": "a4c075f54f9aab1433d83e479c1be09560054f8225b12afc46d36b1bc906f30a",
+    "home.js": "4b45140f25a02172e1523dda3b00da851397c39a4f9086904d41128d79c421a6",
+    "images.js": "abdf616df2b24a843057368d95cf0a0dd330fa284de0434db82d3ace3dcd8df3",
+    "books.js": "10c082776527c7ceca8fb73c392fdfc6a59b69f197c9a96b372ebc56fdb1ba27",
+    "video.js": "b63dc27df54d5ebbda3214fe51ebc89ad3e8a9b8c462a6db27058b4ce6e1eedb",
+    "shell-deck.js": "78a4ebe7d93ce13bd13aa8023a897cb96679bf01f9c560643a30e34c9cba78bc"
+  },
+  "draws": [
+    {
+      "first": {
+        "frameSeq": 3,
+        "renderer": "cpu",
+        "revision": 1
+      },
+      "firstFrameMs": 9788.07,
+      "interactiveMs": 9818.315,
+      "renderer": "cpu",
+      "fallback": {
+        "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+        "stage": "init"
+      },
+      "fonts": [
+        [
+          "/pkg/Inter-Regular.ttf",
+          3180.160000000149,
+          292856
+        ],
+        [
+          "/pkg/Inter-Medium.ttf",
+          3180.820000000298,
+          297888
+        ],
+        [
+          "/pkg/Inter-SemiBold.ttf",
+          3180.995000001043,
+          297952
+        ]
+      ],
+      "snapshots": {
+        "fullBytes": 77863,
+        "geometryBytes": 12646,
+        "renderPath": {
+          "adapted_transforms": 0,
+          "cpu_content_blurs": 0,
+          "drawn_live_proxies": 0,
+          "omitted_content_blurs": 0,
+          "renderer": "cpu",
+          "tier": "SoftwareCpu"
+        },
+        "hasTree": true,
+        "matches": true
+      },
+      "opaqueFraction": 1.0,
+      "stddev": [
+        22.561439246736686,
+        22.561439246736686
+      ],
+      "maxChannelMeanError": 0.0
+    },
+    {
+      "first": {
+        "frameSeq": 3,
+        "renderer": "cpu",
+        "revision": 1
+      },
+      "firstFrameMs": 17950.61,
+      "interactiveMs": 18033.18,
+      "renderer": "cpu",
+      "fallback": {
+        "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+        "stage": "init"
+      },
+      "fonts": [
+        [
+          "/pkg/Inter-Regular.ttf",
+          4243.754999998957,
+          292856
+        ],
+        [
+          "/pkg/Inter-Medium.ttf",
+          4260.720000002533,
+          297888
+        ],
+        [
+          "/pkg/Inter-SemiBold.ttf",
+          4260.464999999851,
+          297952
+        ]
+      ],
+      "snapshots": {
+        "fullBytes": 83161,
+        "geometryBytes": 13513,
+        "renderPath": {
+          "adapted_transforms": 0,
+          "cpu_content_blurs": 0,
+          "drawn_live_proxies": 0,
+          "omitted_content_blurs": 0,
+          "renderer": "cpu",
+          "tier": "SoftwareCpu"
+        },
+        "hasTree": true,
+        "matches": true
+      },
+      "opaqueFraction": 1.0,
+      "stddev": [
+        24.3387422986825,
+        24.3387422986825
+      ],
+      "maxChannelMeanError": 0.0
+    },
+    {
+      "first": {
+        "frameSeq": 3,
+        "renderer": "cpu",
+        "revision": 1
+      },
+      "firstFrameMs": 22128.3,
+      "interactiveMs": 22154.435,
+      "renderer": "cpu",
+      "fallback": {
+        "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+        "stage": "init"
+      },
+      "fonts": [
+        [
+          "/pkg/Inter-Regular.ttf",
+          7095.740000002086,
+          292856
+        ],
+        [
+          "/pkg/Inter-Medium.ttf",
+          7117.510000001639,
+          297888
+        ],
+        [
+          "/pkg/Inter-SemiBold.ttf",
+          7116.990000002086,
+          297952
+        ]
+      ],
+      "snapshots": {
+        "fullBytes": 79002,
+        "geometryBytes": 12887,
+        "renderPath": {
+          "adapted_transforms": 0,
+          "cpu_content_blurs": 0,
+          "drawn_live_proxies": 0,
+          "omitted_content_blurs": 0,
+          "renderer": "cpu",
+          "tier": "SoftwareCpu"
+        },
+        "hasTree": true,
+        "matches": true
+      },
+      "opaqueFraction": 1.0,
+      "stddev": [
+        22.545859092978034,
+        22.545859092978034
+      ],
+      "maxChannelMeanError": 0.0
+    }
+  ],
+  "find": {
+    "viewport": [
+      320,
+      568
+    ],
+    "empty": true,
+    "escape": true,
+    "close": true,
+    "keyboard": [
+      "Tab",
+      "Enter"
+    ],
+    "opened": "settings"
+  },
+  "import": {
+    "files": [
+      "Imports/笔记.txt"
+    ],
+    "candidates": [
+      "Imports/笔记.txt"
+    ],
+    "sha256": "79d5da1334cc2385d62a98d1b6304a8f145f3f658acf2097c11a4aae3a66469f"
+  },
+  "recent": [
+    "reader",
+    "books",
+    "files"
+  ],
+  "firstSwitchAfterMs": 87344,
+  "recovery": {
+    "preservedMalformed": true,
+    "restored": [
+      "board",
+      "books"
+    ]
+  }
+}

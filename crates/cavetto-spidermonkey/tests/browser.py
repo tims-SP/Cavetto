@@ -1,4 +1,4 @@
-"""Run the WASI settings example in two real, independent browser Workers."""
+"""Check live settings updates and source integrity in independent WASI Workers."""
 import json
 import shutil
 import sys
@@ -52,6 +52,8 @@ def check(playwright, name, url):
              "source": (DIST / f"{app}.js").read_text()}
             for app in ("settings-solid", "settings-redux")
         ]
+        # A harmless edit must invalidate the original manifest before any scene is emitted.
+        inputs.append({**inputs[0], "source": inputs[0]["source"] + " "})
         result = page.evaluate("""async inputs => {
           const module = await WebAssembly.compileStreaming(fetch("settings.wasm"));
           const results = await Promise.all(inputs.map(input => new Promise((resolve, reject) => {
@@ -66,7 +68,12 @@ def check(playwright, name, url):
         print(name, browser.version, json.dumps(result), flush=True)
         if not result["isolated"] or any(i["module"] != "wasi_snapshot_preview1" for i in result["imports"]):
             raise RuntimeError("unexpected WASM imports or missing cross-origin isolation")
-        for response in result["results"]:
+        solid, redux, modified = result["results"]
+        if (modified.get("error") != "WASI exit 1"
+                or modified.get("diagnostic", "").strip() != 'Error: "source digest mismatch"'
+                or modified.get("wroteOutput") is not False or "turns" in modified):
+            raise RuntimeError(f"{name} Worker did not reject the changed bundle before output")
+        for response in (solid, redux):
             if "error" in response:
                 raise RuntimeError(f"{name} Worker failed: {response}")
             first, second = response["turns"]

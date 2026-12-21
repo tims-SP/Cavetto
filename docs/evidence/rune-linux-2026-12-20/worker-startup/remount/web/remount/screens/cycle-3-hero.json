@@ -1,0 +1,27 @@
+{
+  "artifacts": [],
+  "data": {
+    "artifact": {
+      "artifact_id": "art-ba02244c062c139b",
+      "byte_size": 126750,
+      "generation_id": "gen-1",
+      "kind": "frame_png",
+      "mime_type": "image/png",
+      "operation_id": "cli-cd03a197-2cd5-4ec3-885f-f1a539c5c463",
+      "relative_key": "objects/ba/ba02244c062c139b377de51cc6cb6dafb30720e04a63eec69b486b8afa24f2df",
+      "session_id": "sess-6189a0e2-09f5-4a75-9608-f7010958d1d8",
+      "sha256": "ba02244c062c139b377de51cc6cb6dafb30720e04a63eec69b486b8afa24f2df"
+    },
+    "captureSource": "canvas_readback",
+    "height": 1600,
+    "savedPath": "remount/screens/cycle-3-hero.png",
+    "width": 1280
+  },
+  "diagnostics": [],
+  "ok": true,
+  "operationId": "cli-cd03a197-2cd5-4ec3-885f-f1a539c5c463",
+  "schemaVersion": "0.2",
+  "sessionId": "sess-6189a0e2-09f5-4a75-9608-f7010958d1d8",
+  "status": "completed",
+  "summary": "captured 126750 bytes frame artifact art-ba02244c062c139b"
+}

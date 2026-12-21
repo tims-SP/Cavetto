@@ -2,12 +2,13 @@
 //! directory and a fresh generation before handing an app its invocation path.
 //! Only the Host may grant, revoke, or supply OS policy and native resources.
 
-use crate::{default_host_backend, CapabilityBackend, DynamicPermissionEngine, GrantScope};
+use crate::{CapabilityBackend, DynamicPermissionEngine, GrantScope};
 use cavetto_evidence_store::ExecutionContext;
 use parking_lot::{Mutex, MutexGuard};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -25,8 +26,12 @@ pub struct AppGateway {
 pub struct FileLock(File);
 
 impl FileLock {
-    pub fn acquire(file: File) -> Result<Self, String> {
-        file.try_lock().map_err(|e| e.to_string())?;
+    /// Take an exclusive lease without waiting for the current owner.
+    ///
+    /// # Errors
+    /// Returns `WouldBlock` on contention, or the underlying file error.
+    pub fn acquire(file: File) -> io::Result<Self> {
+        file.try_lock()?;
         Ok(Self(file))
     }
 }
@@ -38,9 +43,18 @@ impl Drop for FileLock {
     }
 }
 
+/// Only the host may rotate a retained sandbox to a different installation.
+#[derive(Clone, Copy)]
+enum OwnerPolicy {
+    RequireMatch,
+    AllowRebind,
+}
+
 struct State {
     resources: BTreeMap<String, BTreeMap<String, Box<dyn Send>>>,
     os_denied: BTreeSet<String>,
+    // Rotated on withdrawal. A later re-grant cannot revive a stale OS prompt.
+    picker_lease: Arc<()>,
     // Release the installation lock only after dropping its resources.
     installation: Option<FileLock>,
     closed: bool,
@@ -54,45 +68,165 @@ impl AppGateway {
     /// Retain the application's data on reinstall while replacing its authority.
     /// The installation identifier is Host metadata and never part of a path.
     pub fn open_scoped(root: &Path, installation: &str, generation: &str) -> Result<Self, String> {
+        Self::open_declared(root, installation, generation, &[])
+    }
+
+    /// Bind the verified installation's declared capabilities. A declaration
+    /// selects the host backend and never grants access by itself.
+    ///
+    /// # Errors
+    /// Returns an error when the installation cannot be exclusively opened,
+    /// its grant state cannot be recovered, or the host cannot be initialized.
+    pub fn open_declared(
+        root: &Path,
+        installation: &str,
+        generation: &str,
+        declarations: &[String],
+    ) -> Result<Self, String> {
+        // This host-owned path also supports a retained Rust app changing identity.
+        Self::open_installation(
+            root,
+            root.join("storage"),
+            installation,
+            generation,
+            declarations,
+            OwnerPolicy::AllowRebind,
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    /// Rotate the owner of a retained sandbox under the installer's exclusive lease.
+    /// Never use a launch request or an update as evidence of a new installation.
+    ///
+    /// # Errors
+    /// Rejects unavailable or unsafe authority files and an already running owner.
+    pub fn rebind_retained(root: &Path, installation: &str) -> io::Result<()> {
+        let _lock = Self::lock_authority(root, installation)?;
+        Self::bind_owner(root, installation, OwnerPolicy::AllowRebind)
+    }
+
+    /// Bind the verified installation's declared capabilities. Authorization
+    /// files and their lock stay under the stable `root`, while only the
+    /// application's private data lives under `storage`. A declaration selects
+    /// the host backend and never grants access by itself.
+    ///
+    /// # Errors
+    /// Returns an error when the installation identity is missing, the
+    /// installation cannot be exclusively opened, its grant state cannot be
+    /// recovered, or the host cannot be initialized.
+    pub fn open_declared_with_storage(
+        root: &Path,
+        storage: std::path::PathBuf,
+        installation: &str,
+        generation: &str,
+        declarations: &[String],
+    ) -> io::Result<Self> {
+        Self::open_installation(
+            root,
+            storage,
+            installation,
+            generation,
+            declarations,
+            OwnerPolicy::RequireMatch,
+        )
+    }
+
+    fn lock_authority(root: &Path, installation: &str) -> io::Result<FileLock> {
         if installation.trim().is_empty() {
-            return Err("missing installation identity".into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing installation identity",
+            ));
         }
-        if generation.trim().is_empty() {
-            return Err("missing app generation".into());
+        fs::create_dir_all(root)?;
+        for guarded in [
+            root.join("gateway.lock"),
+            root.join("grant-owner"),
+            root.join("grants.json"),
+            DynamicPermissionEngine::revocation_path(&root.join("grants.json")),
+        ] {
+            match fs::symlink_metadata(&guarded) {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unsafe application installation state",
+                    ))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
-        fs::create_dir_all(root).map_err(|e| e.to_string())?;
         let lock = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(root.join("gateway.lock"))
-            .map_err(|e| e.to_string())?;
-        let lock = FileLock::acquire(lock)
-            .map_err(|e| format!("cannot acquire application installation: {e}"))?;
+            .open(root.join("gateway.lock"))?;
+        FileLock::acquire(lock)
+    }
+
+    fn bind_owner(root: &Path, installation: &str, policy: OwnerPolicy) -> io::Result<()> {
         let owner = root.join("grant-owner");
         let grants = root.join("grants.json");
-        if !owner.try_exists().map_err(|e| e.to_string())?
-            || fs::read_to_string(&owner).map_err(|e| e.to_string())? != installation
-        {
-            // Remove stale authority before binding the new identity. A failed
-            // write can lose grants but cannot assign them to another install.
-            for stale in [&grants, &DynamicPermissionEngine::revocation_path(&grants)] {
-                if stale.try_exists().map_err(|e| e.to_string())? {
-                    fs::remove_file(stale).map_err(|e| e.to_string())?;
+        let pending = DynamicPermissionEngine::revocation_path(&grants);
+        let bound = owner.try_exists()?;
+        if bound && fs::read_to_string(&owner)? == installation {
+            return Ok(());
+        }
+        if matches!(policy, OwnerPolicy::AllowRebind) {
+            // Clear old authority before binding a new identity. An interrupted
+            // reinstall cannot assign the old grants to the new installation.
+            for stale in [&grants, &pending] {
+                if stale.try_exists()? {
+                    fs::remove_file(stale)?;
                 }
             }
-            crate::persistence::sync_parent(&owner).map_err(|e| e.to_string())?;
-            crate::persistence::publish(&owner, installation.as_bytes())
-                .map_err(|e| e.to_string())?;
+        } else if bound || grants.try_exists()? || pending.try_exists()? {
+            // Only an empty authority store can be initialized on first launch.
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "application permission owner is missing or inconsistent",
+            ));
         }
-        Self::bind(root.join("storage"), generation, Some(grants), Some(lock))
+        crate::persistence::sync_parent(&owner)?;
+        crate::persistence::publish(&owner, installation.as_bytes())
+    }
+
+    fn open_installation(
+        root: &Path,
+        storage: std::path::PathBuf,
+        installation: &str,
+        generation: &str,
+        declarations: &[String],
+        policy: OwnerPolicy,
+    ) -> io::Result<Self> {
+        if generation.trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing app generation",
+            ));
+        }
+        let lock = Self::lock_authority(root, installation)?;
+        Self::bind_owner(root, installation, policy)?;
+        let grants = root.join("grants.json");
+        let credential_owner = declarations
+            .iter()
+            .any(|id| id == crate::providers::CREDENTIALS)
+            .then_some(installation);
+        Self::bind(
+            storage,
+            generation,
+            Some(grants),
+            Some(lock),
+            credential_owner,
+        )
     }
 
     /// A staged source generation cannot inherit durable grants from a VM
     /// running alongside it. The host supplies the private storage root.
     pub fn session(storage: std::path::PathBuf, generation: &str) -> Result<Self, String> {
-        Self::bind(storage, generation, None, None)
+        Self::bind(storage, generation, None, None, None).map_err(|error| error.to_string())
     }
 
     pub fn permissions(&self) -> &Arc<DynamicPermissionEngine> {
@@ -108,14 +242,19 @@ impl AppGateway {
         generation: &str,
         grants: Option<std::path::PathBuf>,
         installation: Option<FileLock>,
-    ) -> Result<Self, String> {
+        credential_owner: Option<&str>,
+    ) -> io::Result<Self> {
         if generation.trim().is_empty() {
-            return Err("missing app generation".into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing app generation",
+            ));
         }
-        let permissions = Arc::new(
-            DynamicPermissionEngine::new(grants, None).map_err(|error| error.to_string())?,
-        );
-        let backend = default_host_backend(storage, permissions.clone())?;
+        let permissions =
+            Arc::new(DynamicPermissionEngine::new(grants, None).map_err(io::Error::other)?);
+        let backend =
+            crate::native_hosts::host_backend(storage, permissions.clone(), credential_owner)
+                .map_err(io::Error::other)?;
         Ok(Self {
             ctx: ExecutionContext {
                 runtime_process_instance_id: std::process::id().to_string(),
@@ -126,12 +265,14 @@ impl AppGateway {
                 trace_id: Uuid::new_v4().to_string(),
                 current_span_id: None,
             },
-            network: crate::NetworkGateway::new(permissions.clone(), None)?,
+            network: crate::NetworkGateway::new(permissions.clone(), None)
+                .map_err(io::Error::other)?,
             permissions,
             backend,
             state: Mutex::new(State {
                 resources: BTreeMap::new(),
                 os_denied: BTreeSet::new(),
+                picker_lease: Arc::new(()),
                 installation,
                 closed: false,
             }),
@@ -227,6 +368,33 @@ impl AppGateway {
         self.network.authorize_http_origin(&self.ctx, origin)
     }
 
+    // The system chooser may itself obtain one-shot consent. A recorded
+    // denial, revocation or unavailable capability must block even that UI.
+    pub(crate) fn file_dialog_lease(&self, generation: &str) -> Result<Arc<()>, String> {
+        let state = self.admitted(generation, "file.picker")?;
+        let decision = self
+            .permissions
+            .evaluate(&self.ctx, "file.picker", None, None, false);
+        if decision.allowed || decision.state == crate::PermissionState::PromptRequired {
+            Ok(state.picker_lease.clone())
+        } else {
+            Err("file selection denied".into())
+        }
+    }
+
+    pub(crate) fn under_dialog_lease<T>(
+        &self,
+        generation: &str,
+        lease: &Arc<()>,
+        action: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let state = self.admitted(generation, "file.picker")?;
+        if !Arc::ptr_eq(lease, &state.picker_lease) {
+            return Err("foreign or retired file selection".into());
+        }
+        action()
+    }
+
     /// Confirm a single Host-supplied selection. This does not open a file
     /// or grant future access to arbitrary paths supplied by the app.
     pub fn picked_file(&self, generation: &str, path: &Path) -> Result<(), String> {
@@ -310,6 +478,9 @@ impl AppGateway {
             .permissions
             .deny_or_revoke(&self.ctx, capability, os, "app gateway revocation")
             .map_err(|error| error.to_string());
+        if capability == "file.picker" {
+            state.picker_lease = Arc::new(());
+        }
         let retired = state.resources.remove(capability);
         if let Some(released) = &retired {
             for id in released.keys() {

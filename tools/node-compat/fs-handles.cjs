@@ -275,7 +275,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      const target=readBuffer(o);
      if(target!==undefined)return bufferedAsync(fd,o,target);
      abort(o?.signal);const b=await readBytes(fd);abort(o?.signal);return output(b,o)})}
-   writeFile(d,o){return this.#run('writeFile',async fd=>{const b=await gather(d,o);abort(o?.signal);await call('writeFile',fd,[],b);abort(o?.signal)})}
+   writeFile(d,o){return this.#run('writeFile',fd=>writeDescriptor(fd,d,o))}
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
    [Symbol.asyncDispose]() {return this.close()}
    close(){
@@ -443,19 +443,39 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(flush)fs.fsyncSync(fd);
    }finally{if(own)fs.closeSync(fd)}
  }
+ // Reserve the descriptor before awaiting input. A later flush or close
+ // must wait for this write even when an async iterable is still producing data.
+ async function writeDescriptor(fd, data, options) {
+   const signal = options?.signal;
+   abort(signal);
+   const immediate = !signal && (typeof data === "string" || ArrayBuffer.isView(data));
+   const input = immediate ? dataBytes(data, options) : async () => {
+     const bytes = await gather(data, options);
+     checkSize(bytes);
+     return bytes;
+   };
+   if (immediate) checkSize(input);
+   await taskAsync("fs.fd.writeFile", [id(fd)], input, () => abort(signal))
+     .catch(error => { throw badFd(error, "writeFile"); });
+   abort(signal);
+ }
  async function writeAsyncFile(p,d,o,append,callback){
    const flush=callback?o?.flush===true:validateWrite(d,o,true);
-   const own=!callback||typeof p!=='number';
-   if(!flush&&own&&directPath(o))return (append?appendFile:writeFile)(p,d,o);
+   if(callback && typeof p==='number'){
+     await writeDescriptor(p,d,o);
+     if(flush)await invoke(fs,'fsync',p);
+     return;
+   }
+   if(!flush&&directPath(o))return (append?appendFile:writeFile)(p,d,o);
    const bytes=await gather(d,o);
    checkSize(bytes);
    abort(o?.signal);
-   const fd=own?await openA(p,o?.flag??(append?'a':'w'),o?.mode):p;
+   const fd=await openA(p,o?.flag??(append?'a':'w'),o?.mode);
    try{
      await call('writeFile',fd,[],bytes);
      if(flush)await invoke(fs,'fsync',fd);
      abort(o?.signal);
-   }finally{if(own)await call('close',fd)}
+   }finally{await call('close',fd)}
  }
  function writeCallback(p,d,o,cb,append){
    if(typeof o==='function'){cb=o;o=undefined}

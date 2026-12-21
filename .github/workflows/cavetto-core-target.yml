@@ -9,9 +9,6 @@ on:
       runner:
         required: true
         type: string
-      profile:
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -79,9 +76,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           xcodebuild -version > target/reports/xcode.txt
-          if [ "$TARGET_NAME" = macos ]; then
-            echo 'GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK=1' >> "$GITHUB_ENV"
-          else
+          if [ "$TARGET_NAME" = ios-simulator ]; then
             xcrun --sdk iphonesimulator --show-sdk-version >> target/reports/xcode.txt
           fi
       - name: Linux build and window dependencies
@@ -98,26 +93,25 @@ jobs:
             build-essential pkg-config clang cmake ninja-build libx11-dev \
             libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev libpulse0 \
-            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool imagemagick
+            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth xdotool imagemagick x11-utils xfwm4 dbus-daemon libglib2.0-bin
       - name: Build trusted sources and Dev CLI
         run: |
           npm ci --no-audit --no-fund
           node tools/build.mjs --all
           node tools/build.mjs --all --profile=debug
-          python tools/prepare_gpui_source.py --fetch --profile "${{ inputs.profile }}"
           cargo build --locked -p cavetto-dev-cli
       - name: Desktop engine and installation tests
         if: inputs.target == 'linux' || inputs.target == 'windows' || inputs.target == 'macos'
         run: |
           cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host
-          cargo test --locked -p cavetto-runtime -p cavetto-control -p cavetto-capability-gateway -p cavetto-gpui-host-renderer --lib
+          cargo test --locked -p cavetto-runtime -p cavetto-control -p cavetto-capability-gateway -p cavetto-rune-host-renderer --lib
           cargo test --locked -p cavetto-install -p cavetto-foundation-host -p cavetto-foundation -p cavetto-core -p cavetto-scene-mutation
           cargo run --locked -p cavetto-foundation-host --example library
           cargo test --locked -p cavetto-dev-host --lib --test responsiveness --test renderer_responsiveness --bin cavetto-web-bridge
           cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --features devtools
           cargo build --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example debugger
           python crates/cavetto-spidermonkey/tests/debugger.py
-      - name: Desktop GPUI interaction and signed upgrade recovery
+      - name: Desktop Rune interaction and signed upgrade recovery
         if: inputs.target == 'linux' || inputs.target == 'windows' || inputs.target == 'macos'
         run: |
           python tools/e2e/run-foundation-cli.py --task --motion --signed --out target/reports/signed-native
@@ -133,9 +127,25 @@ jobs:
       - name: Desktop motion and OS keyboard
         if: inputs.target == 'linux' || inputs.target == 'windows' || inputs.target == 'macos'
         run: python tools/e2e/run-uikit-cli-suite.py --native-host target/debug/cavetto-dev-host --native-height 700 --expect-engine spidermonkey
+      - name: Repeat the native panel and modal handoff in one Rune session
+        if: inputs.target == 'linux'
+        env:
+          RUNE_CPU_FIRST: only
+          VK_DRIVER_FILES: /dev/null
+        run: |
+          python tools/e2e/run-uikit-cli-suite.py --cli-bin target/debug/cavetto-dev --remount-cycles 3 \
+            --native-host target/debug/cavetto-dev-host --native-height 800 --expect-engine spidermonkey
+      - name: CPU compositor without Vulkan, real X11 input and 20 SDK actions
+        if: inputs.target == 'linux'
+        run: |
+          python tools/e2e/run-xvfb-e2e.py --framework uikit --uikit-renderer cpu \
+            --bundle dist/uikit-showcase.debug.js --steps 20 --out-dir target/reports/effects-cpu
       - name: Web engines and debugger Workers
         if: inputs.target == 'web'
         run: |
+          # ffmpeg here only creates the local audiovisual test fixture.
+          # The packaged decoder is built from the pinned source for WASI.
+          sudo apt-get install -y --no-install-recommends ffmpeg
           # Match the three browser revisions exercised locally.
           python -m pip install playwright==1.62.0
           python -m playwright install --with-deps chromium firefox webkit
@@ -145,18 +155,21 @@ jobs:
           tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi.tar.gz"
           export WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk-35.0-x86_64-linux"
           cargo build --locked -p cavetto-dev-host --bin cavetto-web-bridge
-          cargo build --locked -p cavetto-gpui-web-host --target wasm32-unknown-unknown --release
-          wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_gpui_web_host.wasm
-          node tools/verify-web-abi.mjs
+          cargo build --locked -p cavetto-rune-web-host --target wasm32-unknown-unknown --release
+          wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cavetto_rune_web_host.wasm
+          node tools/verify-web-abi.mjs --stage-fonts
           bash tools/build-core-web.sh
+          python tools/build_media.py wasm --out pkg/cavetto_video.wasm
+          node tools/verify-web-abi.mjs --wasm=pkg/cavetto_rune_web_host_bg.wasm --video=pkg/cavetto_video.wasm --binding=pkg/cavetto_rune_web_host.js
           bash tools/test-core-debugger.sh chromium firefox webkit
-      - name: Browser GPUI, storage and signed upgrade recovery
+          python crates/cavetto-spidermonkey/tests/browser.py chromium firefox webkit
+      - name: Browser Rune, storage and signed upgrade recovery
         if: inputs.target == 'web'
         run: |
           failed=0
           export LIBGL_ALWAYS_SOFTWARE=1
           export XDG_RUNTIME_DIR="$(mktemp -d)"
-          # Headless Firefox still needs an X display for Mesa's WebGL backend.
+          # Use the same X display setup for physical browser input across engines.
           for browser in chromium firefox webkit; do
             echo "Checking $browser"
             xvfb-run -a python tools/e2e/run-foundation-cli.py --task --motion --signed --web-bridge target/debug/cavetto-web-bridge \
@@ -167,6 +180,14 @@ jobs:
           xvfb-run -a python tools/e2e/run-foundation-replay.py --web-bridge target/debug/cavetto-web-bridge \
             --browser chromium --out target/reports/host-replay || failed=1
           python tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-bridge --expect-engine spidermonkey || failed=1
+          python tools/e2e/run-uikit-cli-suite.py --cli-bin target/debug/cavetto-dev --remount-cycles 3 \
+            --bridge-bin target/debug/cavetto-web-bridge --expect-engine spidermonkey || failed=1
+          chromium="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          echo "CHROMIUM_FOR_MEDIA=$chromium" >> "$GITHUB_ENV"
+          python tools/e2e/run-web-media.py --executable "$chromium" --without-frame-callback \
+            --require-static --out target/reports/video-opfs || failed=1
+          python tools/e2e/run-web-media.py --executable "$chromium" --seek-limits \
+            --out target/reports/video-seek || failed=1
           exit "$failed"
       - name: iOS Simulator product flow
         if: inputs.target == 'ios-simulator'
@@ -232,6 +253,16 @@ jobs:
           test "$(wc -l < target/reports/overlap.txt)" -eq 2
       - name: Package the accepted development build
         run: python tools/package_core.py "$TARGET_NAME"
+      - name: Play from the extracted Web Preview launcher
+        if: inputs.target == 'web'
+        run: |
+          (cd target/core-distribution && sha256sum -c SHA256SUMS)
+          check="$(mktemp -d "$RUNNER_TEMP/web-preview.XXXXXXXX")"
+          tar -xzf target/core-distribution/Cavetto-web-dev.tar.gz -C "$check"
+          cd "$check/Cavetto-web-dev"
+          python "$GITHUB_WORKSPACE/tools/e2e/run-web-media.py" --packaged-start \
+            --executable "$CHROMIUM_FOR_MEDIA" --storage IndexedDB --require-static \
+            --video-only --replace-captions --out "$GITHUB_WORKSPACE/target/reports/video-idb"
       - uses: actions/upload-artifact@v4
         with:
           name: development-${{ inputs.target }}-${{ github.sha }}

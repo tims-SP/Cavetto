@@ -100,7 +100,23 @@ const script = String.raw`{
       setImmediate(()=>u.close(()=>resolve({order,sizes,options,samePort})));
     });
   }
-  Promise.all([udp(),tcp()]).then(([udp,tcp])=>report({status:"PASS",terminal,descriptors,tcp,udp}),
+  // Adapter unit check. Inject terminal events independently of the loopback traffic.
+  async function checkHostErrors() {
+    if (typeof cavettoEmit !== "function") return;
+    for (const expected of ["ETIMEDOUT", "EIO", "EACCES", "ECONNRESET"]) {
+      const socket = new net.Socket();
+      const codes = [];
+      const closed = new Promise(resolve => socket.once("close", resolve));
+      socket.once("error", error => codes.push(error.code));
+      socket._writes.set(1, error => codes.push(error.code));
+      socket.hostClosed(expected + ": socket shutdown");
+      await closed;
+      if (codes.length !== 2 || codes.some(code => code !== expected)) {
+        throw Error("Wrong socket shutdown classification for " + expected + ": " + codes);
+      }
+    }
+  }
+  Promise.all([udp(),tcp(),checkHostErrors()]).then(([udp,tcp])=>report({status:"PASS",terminal,descriptors,tcp,udp}),
     error=>report({status:"FAIL",message:String(error),stack:error.stack}));
 }`;
 type Packet = {status:string,tcp:{phases:Record<string,unknown[]>},udp:{order:string[]}};

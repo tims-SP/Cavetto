@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
-# Keep the headless migration target buildable without a GPUI checkout or Hermes.
+# Keep the headless runtime independent of the graphics stack.
 
 [package.metadata.cavetto]
 layer = "L4-adapter"
@@ -23,6 +23,11 @@ node-compat-aws-lc = ["node-compat","rustls/aws_lc_rs"]
 
 [workspace]
 resolver = "2"
+
+# This workspace builds the WASI Worker separately. Match the root dev
+# profile for integrity checks on SDK bundles with inline source maps.
+[profile.dev.package.sha2]
+opt-level = 3
 
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
 anyhow = { version = "1", optional = true }

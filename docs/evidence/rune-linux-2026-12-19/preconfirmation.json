@@ -1,0 +1,15 @@
+{
+  "data": {
+    "enabled": false,
+    "highest": 2,
+    "id": "org.example.logbook",
+    "installed": false,
+    "needs_confirmation": false,
+    "previous": null,
+    "publisher": "18e34c1fd5f0dbe3a8c98e3761e164636166595d9729e115430c86bb3d31709a",
+    "revoked_through": null,
+    "sandbox_retained": true,
+    "version": null
+  },
+  "ok": true
+}

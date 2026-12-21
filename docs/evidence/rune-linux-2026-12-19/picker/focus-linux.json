@@ -1,0 +1,124 @@
+{
+  "scenario": "Seventh SDK guide in a fresh org.example.notes app. Linux developer build on Xvfb, Rune CPU and GTK XDG portal. No browser or installed application tested by this run.",
+  "date_utc": "2026-12-20",
+  "reproduce": "CAVETTO_RUNE_RENDERER=cpu python3 tools/e2e/run-native-picker.py --dev-home \"$CAVETTO_DEV_HOME\" --sdk \"$PWD/cavetto-sdk-0.1.0.tgz\" --portal-prefix \"$PORTAL_PREFIX\" --out \"$(mktemp -d)/native\" --offline",
+  "prerequisites": "PORTAL_PREFIX locates the GTK and XDG portal binaries. Offline mode requires cached npm dependencies.",
+  "sha256": {
+    "bin/cavetto-dev-host": "b98037f591a578aa326c96df27c5251d3a9f04b8fe6d1994f14e11997cc39d38",
+    "bin/cavetto-dev": "ac6ef34df99c596c05fac47753617153cd48d5c03db30826b94f61a8d2fac2a7",
+    "cavetto-sdk-0.1.0.tgz": "4d8d50b92a29beb7f93ed2254a8aa7d5bed5df23a395355a337a3f00d7317ef7",
+    "tools/e2e/run-native-picker.py": "4796d8abf626fad388bf5dc03984a0a3b521f52705be701b34817c37ed90083c",
+    "summary.json": "682dfd98f751de8a536f2b538635d7a7d3d14c0cfec1e064d9b277ff9815470b",
+    "src/main.tsx": "48c48b8145b161efe62cab136d4855f3d16238d262f25e5354eec691c6125558",
+    "cavetto.json": "98779a7c35b650ee258cbacaed0142bec075c174e2346a6c920e525caa20b74f",
+    "cavetto.json without permission": "72a518507fbb77964ce58ec33807d43ef8d540f6adc389ae0d2fea9e42fa845f",
+    "dist/app.debug.js": "191d78c6a088644008c371b37846c33aa1e13d2f535ed7f94bba0afba59df3cf",
+    "dist/app.js (build only)": "dd9447c8da8df4d775912a60a01a8311b76c861fb57e4b29eb14c60686dd9f44"
+  },
+  "execution": {
+    "backend": "rune",
+    "execution_mode": "native-window",
+    "engine": "JavaScript-C153.9.0",
+    "scale": 1
+  },
+  "input": "X11 XTEST",
+  "focus_check": "Tab once at startup. Enter selects and Space immediately reopens the chooser without an intervening Tab. Both keyboard and pointer actions require enabled=false and busy=true while pending. Each result requires the chooser to close, the app window to reactivate, enabled=true, busy=false and the focused state on pick-feed. No synthetic refocus.",
+  "results": [
+    {
+      "event": "keyboard",
+      "trigger": "Return",
+      "result": "Selected",
+      "focus_returned": true
+    },
+    {
+      "event": "space",
+      "trigger": "space",
+      "result": "CANCELLED",
+      "focus_returned": true
+    },
+    {
+      "event": "cancel",
+      "trigger": "pointer",
+      "result": "CANCELLED",
+      "focus_returned": true
+    },
+    {
+      "event": "escape",
+      "trigger": "pointer",
+      "result": "IO_ERROR",
+      "focus_returned": true
+    },
+    {
+      "event": "encoding",
+      "trigger": "pointer",
+      "result": "INVALID_ENCODING",
+      "focus_returned": true
+    },
+    {
+      "event": "content",
+      "trigger": "pointer",
+      "result": "INVALID_CONTENT",
+      "focus_returned": true
+    },
+    {
+      "event": "large",
+      "trigger": "pointer",
+      "result": "TOO_LARGE",
+      "focus_returned": true
+    },
+    {
+      "event": "extension",
+      "trigger": "pointer",
+      "result": "INVALID_FILE",
+      "focus_returned": true
+    },
+    {
+      "event": "sibling",
+      "trigger": "pointer",
+      "result": "DENIED",
+      "focus_returned": true
+    },
+    {
+      "event": "symlink",
+      "trigger": "pointer",
+      "result": "INVALID_FILE",
+      "focus_returned": true
+    },
+    {
+      "event": "hard-link",
+      "trigger": "pointer",
+      "result": "INVALID_FILE",
+      "focus_returned": true
+    },
+    {
+      "event": "linked-original",
+      "trigger": "pointer",
+      "result": "INVALID_FILE",
+      "focus_returned": true
+    },
+    {
+      "event": "pipe",
+      "trigger": "pointer",
+      "result": "INVALID_FILE",
+      "focus_returned": true
+    },
+    {
+      "event": "fresh",
+      "trigger": "pointer",
+      "result": "Selected",
+      "focus_returned": true
+    }
+  ],
+  "commands_rejected_after_delivery": [
+    "framework_invoke",
+    "host_input"
+  ],
+  "lifecycle": [
+    "Reload with pending chooser discarded the selection and closed its window. A fresh pick in gen-2 succeeded.",
+    "Same project, source and debug bundle. Permission removed while pending, gen-3 opened no chooser and reported DENIED.",
+    "Permission restored for gen-4. Exiting the application with an open chooser left no visible chooser.",
+    "A fresh start without a declaration also reported DENIED."
+  ],
+  "privacy": "The feed marker and selected file path did not appear in the application log.",
+  "limits": "Only the tested GTK portal. Escape produced IO_ERROR, explicit Cancel produced CANCELLED. Focus is the Rune state plus X11 window activation. No screen reader, physical keyboard or other platform verified here."
+}

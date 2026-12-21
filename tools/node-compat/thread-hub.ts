@@ -8,6 +8,7 @@ import {encodeMessage} from "./thread-message.ts";
 
 import {FileHub} from "./thread-file-host.ts";
 import type {FileRequest,FileReply} from "./thread-file-protocol.ts";
+import type {StdioFrame} from "./worker-stdio.ts";
 import {SocketHub} from "./thread-net-host.ts";
 import type {NetRequest,NetReply} from "./thread-net-protocol.ts";
 
@@ -36,8 +37,8 @@ function flush(to:number,queue:Backlog) {
   }
   backlog.delete(to);
 }
-function reply(to:number,frame:Reply|NetReply|FileReply):boolean {
-  if (to===0) { if(frame.kind==="net" || frame.kind==="file")return false; deliver(frame);return true; }
+export function reply(to:number,frame:Reply|NetReply|FileReply|StdioFrame):boolean {
+  if (to===0) { if(frame.kind==="net" || frame.kind==="stdio" || frame.kind==="file")return false; deliver(frame);return true; }
   if (!workerEvents.has(to)) return false;
   let text:string;
   try { text=encodeMessage(frame); }

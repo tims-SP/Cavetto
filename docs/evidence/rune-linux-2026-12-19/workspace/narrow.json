@@ -1,0 +1,80 @@
+{
+  "inputs": {
+    "cavetto-dev-host": "92867ac76450fd09b9a7cc4354e3e0de3053cf0663ae33f81f9070730eb019cd",
+    "cavetto-dev": "ca0fcba4647a4e9cd5522caf7c11902c02218d1086a7068cbb1060500fd3b1ef",
+    "foundation.xml": "94ebababceea39762d6eba9b44ee7ad04172d5d95f3a71573f257755e1b5251c",
+    "shell.js": "7674627c7d8cf1d8201b0701afe5804a967ac4452b0fe58aa0d5ca8c98ddb543",
+    "shell-deck.js": "2444ccbaca5517cbb3128cae04c86c42b1dd82079c0513c60c9f1ce29d5cf013",
+    "feed-reader.js": "f2421fe71a49cb2ae380019c95bf664ab130f594672b29ef6a715f9835b1c6db",
+    "staging-board.js": "f123b9a26a4e4e378fedf0a62a056fd651fb98dc4235f465b0d02b7d959430a2",
+    "file-manager.js": "ad1a8233002195d116a66aafa8e06efd6ef39156f1c6279aa1efd9a353d897f4",
+    "home.js": "6a67607e77d51dc63b583b1fdd94738c906d1a7c42795299f7c409754facce18",
+    "images.js": "0b1637ab27887cad18541f4cab9ee10a293bdb63fffb4f7643c4b42ae27495b7",
+    "books.js": "b0720c758c03b0c10778638ffd5f4de1aef2fdf331acf68485cccb38df85aa26",
+    "video.js": "8938734cd53d753ba8ef3137b0fcdfc23830f82e979488cd0437a44010dc8480"
+  },
+  "scroll": {
+    "point": [
+      106,
+      284
+    ],
+    "direction": "down"
+  },
+  "clientSizes": [
+    [
+      320,
+      568
+    ]
+  ],
+  "navigation": {
+    "home": [
+      8,
+      8,
+      59,
+      40
+    ],
+    "apps": [
+      69,
+      8,
+      59,
+      40
+    ],
+    "activity": [
+      130,
+      8,
+      59,
+      40
+    ],
+    "control": [
+      192,
+      8,
+      59,
+      40
+    ],
+    "settings": [
+      253,
+      8,
+      59,
+      40
+    ]
+  },
+  "clicks": [
+    {
+      "id": "home-control",
+      "point": [
+        160,
+        496
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "workspace-control"
+    }
+  ],
+  "captures": {
+    "home": "120afe636365d4f7419b2086b54bad6c8ab767d75d2c52df1a8bcebcf14d5978",
+    "session": "0496e60e7260d93ac295bdc9ee37277c448946f546001857857fddcec774b9a7",
+    "control": "a3eaf1ce74e2b25d93da85d2730a480c00c0697529c52ea642a04f8eb70fe144"
+  },
+  "result": "partial",
+  "laterFailure": "Sampled the Reader indicator before motion settled"
+}

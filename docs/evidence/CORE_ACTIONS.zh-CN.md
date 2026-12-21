@@ -1,5 +1,7 @@
 # #48 本体跨平台验收与运行包
 
+> 复核历史证据时，以下两个四应用运行使用 `--historical four-apps`。八应用迁移后、桌面 Deck 验证加入前的归档（如 [运行 50422323009](https://github.com/tims-SP/Cavetto/actions/runs/50422323009)）使用 `--historical eight-apps`。两种复核都在输出中标注历史格式。当前验收省略该参数，逐次核对 Web 八个实例、Reader 动效和桌面 Deck 的输入与截图。下载后应先对照 GitHub 公布的 SHA-256，离线复核只检查包内记录。
+
 > **Status:** 验证证据快照（修订范围限定）；现行功能与验收状态以 [产品目录](../product/catalog.json) 和架构总览为准。
 
 本次以 [#48 的 C0–C6 计划](../specs/runtime-and-core.md) 为主线，在 [独立分支](https://github.com/tims-SP/Cavetto/tree/codex/core-spidermonkey-48) 开发。先前的[PR 关系](CORE_VERIFICATION.zh-CN.md#pr-关系与实现范围)、[本地验证方法](CORE_VERIFICATION.zh-CN.md)和[移动系统测试方法](CORE_MOBILE_VERIFICATION.zh-CN.md)保留原始测试上下文。历史 PR 评审索引来自 #49。
@@ -68,7 +70,7 @@ Linux 的本地编译版和 Chromium 156 各执行了 34 次签名流程输入�
 
 ```sh
 REPO=/path/to/Cavetto
-python3 "$REPO/tools/verify_core_targets.py" --require-identity --all --revision 25a4d04feafe5861e495abb25c4507be88dfc505 \
+python3 "$REPO/tools/verify_core_targets.py" --historical four-apps --require-identity --all --revision 25a4d04feafe5861e495abb25c4507be88dfc505 \
   actions/49040846158/core-linux-25a4d04feafe5861e495abb25c4507be88dfc505.zip \
   actions/49040846158/core-windows-25a4d04feafe5861e495abb25c4507be88dfc505.zip \
   actions/49040846158/core-macos-25a4d04feafe5861e495abb25c4507be88dfc505.zip \
@@ -172,6 +174,6 @@ python3 tools/e2e/run-foundation-cli.py --width 320 --height 568 --profile debug
 
 
 ```sh
-python3 tools/verify_core_targets.py --all --revision ebc970199894ac73ac6b83320485661923244258 \
+python3 tools/verify_core_targets.py --historical four-apps --all --revision ebc970199894ac73ac6b83320485661923244258 \
   /path/to/actions/49032319243/core-*.zip
 ```

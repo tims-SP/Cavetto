@@ -17,6 +17,10 @@ Decompose macOS, Windows, iOS, Android, Web, and Linux capability hosts into typ
    - Capabilities requiring user consent deny access by default and transition immediately on grant, revocation, or lifecycle phase change.
    - Absent hardware or platform-excluded capabilities (e.g. `device.nfc` or `media.camera` on Web/headless CI VMs) report `[CapabilitySupport](../../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)::Unsupported` honestly rather than fabricating placeholder values.
 
+3. **File selection**
+   - Read `file_dialog` on `platform.providers` or `capability.list` to check whether the selected host has an interactive adapter. The [platform contract](../../specs/capability-and-platform.md) distinguishes its two current routes, select file and open folder, from the ability to accept an existing host selection. Neither host support nor application permission proves that a user chose a file.
+   - Use an active controller lease for `capability.invoke`. A caller cannot supply picker consent through RPC. The browser negotiates user activation and the selected file independently of the machine serving Web Preview.
+
 ## 3. Automated Runner vs Physical Device Boundary
 
 - Cross-platform domain provider contracts, default-deny permissions, `ProviderRegistry`, `EnvironmentService`, HTTP/SSRF [Network Gateway](../../specs/capability-and-platform.md) rules, and live capability RPCs (`cap list`, `cap grant`, `cap revoke`, `cap invoke`) execute across all six automated CI platforms (`Linux`, `Web Chrome`, `macOS`, `iOS Simulator`, `Windows`, `Android AVD`).

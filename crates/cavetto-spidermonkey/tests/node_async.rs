@@ -1,5 +1,5 @@
 #![cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-use cavetto_spidermonkey::{Bundle, Runtime, NodeConfig, Target};
+use cavetto_spidermonkey::{Bundle, NodeConfig, Runtime, Target};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -146,4 +146,75 @@ fn scoped_event_driven_transport_isolation() -> Result<(), String> {
     stop.store(true, Ordering::Relaxed);
     server.join().unwrap();
     result
+}
+
+#[test]
+fn async_scopes_survive_collection_and_do_not_cross_reload(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let source = r#"
+        const { AsyncLocalStorage } = __cavettoNodeModules.async_hooks;
+        const storage = new AsyncLocalStorage();
+        const report = value => cavettoEmit(JSON.stringify([['text', 2, value]]));
+        cavettoEmit(JSON.stringify([
+            ['create', 1, 'fragment', '', ''], ['create', 2, 'text', '', 'starting'],
+            ['insert', 1, 2, null]
+        ]));
+        if (storage.getStore() !== undefined) throw Error('inherited scope');
+        const check = id => {
+            if (storage.getStore()?.id !== id) throw Error('wrong async scope ' + id);
+            return id;
+        };
+        let finish;
+        const pending = new Promise(resolve => { finish = resolve; });
+        const early = [], late = [];
+        for (let id = 0; id < 96; id++) {
+            storage.run({ id }, () => {
+                early.push(Promise.resolve().then(() => check(id)));
+                late.push(pending.then(async () => {
+                    check(id);
+                    await Promise.resolve();
+                    return check(id);
+                }));
+            });
+        }
+        const completed = phase => ids => {
+            check(undefined);
+            if (ids.length !== 96 || ids.some((value, index) => value !== index)) {
+                throw Error('lost jobs ' + phase);
+            }
+            report(phase);
+        };
+        Promise.all(early).then(completed('ready'));
+        Promise.all(late).then(completed('drained'));
+        globalThis.__cavettoReceive = () => {
+            check(undefined);
+            // The resolver runs outside each registration scope.
+            storage.run({ id: 'resolver' }, () => finish());
+            check(undefined);
+            return JSON.stringify({ accepted: true });
+        };
+    "#;
+    let bundle = || {
+        let manifest = serde_json::json!({
+            "artifact_id": "scopes",
+            "artifact_digest": format!("{:x}", Sha256::digest(source.as_bytes())),
+        });
+        Bundle::from_trusted_manifest(&manifest.to_string(), source.into())
+    };
+    let temp = tempfile::tempdir()?;
+    let mut core = Runtime::new(temp.path().into(), Duration::from_secs(10))?;
+    let retired = core.activate_node_compat(bundle()?, config(None))?;
+    expect(&mut core, retired, "ready")?;
+    core.collect_node_garbage(retired)?;
+
+    // Retire a queue with pending reactions, then collect the second queue's
+    // scopes before resolving the same promises from another host turn.
+    let active = core.reload_node_compat(retired, bundle()?, config(None))?;
+    assert!(core.message(retired, &serde_json::json!({})).is_err());
+    expect(&mut core, active, "ready")?;
+    core.collect_node_garbage(active)?;
+    core.message(active, &serde_json::json!({}))?;
+    expect(&mut core, active, "drained")?;
+    core.close(active)?;
+    Ok(())
 }

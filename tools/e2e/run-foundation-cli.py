@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Drive real GPUI + SpiderMonkey from Dev CLI, then verify actual files."""
+"""Drive real Rune + SpiderMonkey from Dev CLI, then verify actual files."""
 import argparse
 from contextlib import contextmanager
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import subprocess
@@ -13,6 +14,13 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
+
+if __package__:
+    from .dev_credentials import control_env, control_failure
+    from .core_matrix import read_matrix
+else:
+    from dev_credentials import control_env, control_failure
+    from core_matrix import read_matrix
 
 
 @contextmanager
@@ -40,6 +48,7 @@ def until(check, timeout=10):
 
 
 def verify(args, env, root, browser=None, *, driver=None):
+    env = control_env(base=env)
     web_listen = "127.0.0.1:0"
     page = None
     device = None
@@ -57,8 +66,18 @@ def verify(args, env, root, browser=None, *, driver=None):
     if device:
         session = MobileRun(out, device.platform)
     ready = root / "ready.json"
+    launcher = getattr(args, "packaged_start", None)
+    if launcher:
+        if not browser or args.signed or device or args.profile != "release":
+            raise ValueError("The Web Preview launcher requires a browser and release bundles")
+        env["XDG_DATA_HOME"] = str(root.resolve())
+        ready = root / "cavetto-core-dev" / "web" / "ready.json"
     storage = root / "apps" / "foundation"
     host_options = ["--data-dir", root]
+    # The manifest requests Node support. It cannot authorize itself.
+    selected = getattr(args, "node_compat", None)
+    if selected:
+        host_options.append("--node-compat=" + selected[0])
     library = "cavetto-foundation"
     install = None
     if args.signed:
@@ -82,14 +101,15 @@ def verify(args, env, root, browser=None, *, driver=None):
     blank_frames = {}
 
     def cli(*command):
-        options = (["--endpoint", endpoint, "--token", "local-dev-token"] if device
+        options = (["--endpoint", endpoint] if device
                    else ["--ready-file", ready])
         if epoch:
             options.extend(["--lease-epoch", str(epoch)])
         proc = subprocess.run([args.cli, *options, *command], text=True,
-                              capture_output=True, timeout=45 if command == ("app", "reload") else 30, env=env)
+                              capture_output=True, timeout=45 if command == ("app", "reload") else 30,
+                              env=control_env(device.token, base=env) if device else env)
         if proc.returncode:
-            raise RuntimeError(f"{command}: {proc.stdout} {proc.stderr}")
+            raise control_failure(command[0], proc)
         response = json.loads(proc.stdout)
         assert response["ok"], response
         return response.get("data", {})
@@ -101,11 +121,12 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert cli("debug", "targets")["targets"] == [target], target
         assert target["engine"] == "spidermonkey" and target["framework"] == "foundation", target
         assert target["engine_version"].startswith("JavaScript-C"), target
-        assert target["execution_mode"] == ("web-wasi-worker" if browser else "native-gpui"), target
+        assert target["execution_mode"] == ("web-wasi-worker" if browser else "native-window"), target
+        assert target["backend"] == "rune", target
         assert "hermes_engine_digest" not in target and "bytecode_version" not in target
         if browser:
             assert target["engine_version"] == boots[-1]["engine"]
-        engine_checks.append({key: target[key] for key in ("engine", "engine_version", "execution_mode")})
+        engine_checks.append({key: target[key] for key in ("engine", "engine_version", "execution_mode", "backend")})
 
     def query(name):
         data = cli("query", "--id", name)
@@ -113,7 +134,14 @@ def verify(args, env, root, browser=None, *, driver=None):
         return matches[0] if data["boundsConsistent"] and len(matches) == 1 else None
 
     def node(name, timeout=10):
-        match = until(lambda: query(name), timeout)
+        def painted():
+            hit = query(name)
+            if hit and hit.get("bounds"):
+                return hit
+        try:
+            match = until(painted, timeout)
+        except TimeoutError as error:
+            raise TimeoutError(f"No painted bounds for {name}") from error
         bounds = match["bounds"]
         assert bounds["width"] > 0 and bounds["height"] > 0, (name, bounds)
         assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= args.width + 1, (name, bounds)
@@ -197,25 +225,34 @@ def verify(args, env, root, browser=None, *, driver=None):
             assert ready.exists(), log_path.read_bytes()[offset:][-1000:].decode(errors="replace")
             epoch = cli("acquire", "--role", "controller")["lease_epoch"]
             check_engine()
-            node("reader", timeout=45)
-            yield
+            node("nav-home", timeout=45)
+            yield process
 
     @contextmanager
     def web_host():
         nonlocal epoch, page, web_listen
         epoch = None
-        ready.unlink(missing_ok=True)
+        if launcher:
+            assert not ready.exists(), "The packaged launcher left an obsolete connection file"
+        else:
+            ready.unlink(missing_ok=True)
         log_path = out / "host.log"
         offset = log_path.stat().st_size if log_path.exists() else 0
-        with log_path.open("a") as log, running([
-            args.web_bridge, "--feed", args.feed, "--framework", "foundation",
+        source = [] if getattr(args, "default_feed", False) else ["--feed", args.feed]
+        command = [launcher] if launcher else [
+            args.web_bridge, *source, "--framework", "foundation",
             "--bundle", bundle, "--web-listen", web_listen,
             "--ready-file", ready, *host_options,
-        ], env=env, stdout=log, stderr=subprocess.STDOUT) as process:
+        ]
+        with log_path.open("a") as log, running(
+            command, cwd=root if launcher else None, env=env, stdout=log, stderr=subprocess.STDOUT
+        ) as process:
             until(lambda: ready.exists() or process.poll() is not None, 30)
             assert ready.exists(), log_path.read_bytes()[offset:][-1000:].decode(errors="replace")
             url = json.loads(ready.read_text())["preview_url"]
             web_listen = urlsplit(url).netloc
+            if launcher:
+                assert web_listen == "127.0.0.1:8788", "Unexpected Web Preview launch origin"
             page = browser.new_page()
             page.on("pageerror", lambda e: print("page error", e))
             page.on("console", lambda m: print(m.text[:300]) if m.type == "error" else None)
@@ -243,20 +280,21 @@ def verify(args, env, root, browser=None, *, driver=None):
                 boots.append(proof)
                 epoch = cli("acquire", "--role", "controller")["lease_epoch"]
                 check_engine()
-                node("reader")
+                node("nav-home")
                 yield
             finally:
                 page.close()
+        if launcher:
+            assert not ready.exists(), "Shutdown did not retire the Web Preview connection file"
 
     @contextmanager
     def mobile_host():
         nonlocal epoch, endpoint, active_target
-        from core_matrix import read_matrix
         epoch = None
 
         def ready_to_drive():
             try:
-                return query("reader")
+                return query("nav-home")
             except (RuntimeError, subprocess.TimeoutExpired):
                 # Avoid saturating a forwarded device while the VM is starting.
                 time.sleep(1)
@@ -403,7 +441,6 @@ def verify(args, env, root, browser=None, *, driver=None):
         return driver(host=host, cli=cli, click=click, capture=capture, read_file=read_file,
                       no_files=no_files, storage=storage, snapshots=snapshots, boots=boots)
     if args.references:
-        from core_matrix import check_matrix
         from foundation_references import invalid_selection, verify_references
         args.feed = root / "reference-test.xml"
         targets = []
@@ -412,7 +449,7 @@ def verify(args, env, root, browser=None, *, driver=None):
         @contextmanager
         def checked_host():
             with host():
-                targets.append(check_matrix(args.cli, ready, platform,
+                targets.append(read_matrix(cli, platform,
                                destination=out / f"matrix-{len(targets) + 1}.json")["activeTarget"])
                 yield
 
@@ -437,13 +474,35 @@ def verify(args, env, root, browser=None, *, driver=None):
               if item.tag.split("}")[-1] in ("entry", "item")]
     with host():
         if not device:
-            from core_matrix import check_matrix
             platform = "web" if browser else {"darwin":"macos", "win32":"windows"}.get(sys.platform, sys.platform)
-            active_target = check_matrix(args.cli, ready, platform, destination=out / "matrix.json")["activeTarget"]
+            active_target = read_matrix(cli, platform, destination=out / "matrix.json")["activeTarget"]
             assert active_target["framework"] == "foundation", active_target
         if install:
             install.confirmed(1)
             install.command("uninstall", rejected="installation busy")
+        # Start at the real Home surface on every platform. Each section
+        # unmounts providers so stale click targets cannot remain routable.
+        node("home")
+        for key in ("nav-reader", "nav-files", "nav-board"):
+            bounds = node(key)["bounds"]
+            assert 0 <= bounds["y"] <= args.height - bounds["height"] + 1, (key, bounds)
+        capture("00-home")
+        for section in ("apps", "activity", "control", "settings"):
+            click("nav-" + section)
+            node("workspace-" + section)
+            assert not query("home") and not query("board")
+            if section == "settings":
+                click("theme-light")
+                assert node("appearance-summary")["name"] == "Light theme"
+                capture("00-settings-light")
+                click("theme-dark")
+                assert node("appearance-summary")["name"] == "Dark theme"
+            else:
+                capture("00-" + section)
+        click("nav-home")
+        node("home")
+        click("nav-reader")
+        node("reader")
         title = node("article-title")["name"]
         first_page = node("article-body")["name"]
         assert title == titles[0] and first_page
@@ -485,6 +544,32 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert node("board-title")["name"] == title
         indicator("board")
         capture("02-board")
+        if not browser and not device:
+            # Desktop release bundles contain a separate shell-deck VM. The
+            # signed fixture also exercises the single-shell fallback when it
+            # has no optional skin. Check real input after each replacement.
+            click("skin-deck")
+            node("aux-surface")
+            node("files")
+            assert node("board-title")["name"] == title
+            click("nav-reader")
+            node("article-title")
+            assert node("board-title")["name"] == title
+            click("article-next")
+            assert node("article-title")["name"] == titles[1]
+            assert node("board-title")["name"] == title
+            capture("02-deck")
+            click("article-prev")
+            if install and not query("shell-deck"):
+                click("skin-deck")
+            else:
+                assert node("skin-switch")["name"] == "Standard Shell"
+                click("skin-switch")
+            assert not query("aux-surface")
+            assert node("article-title")["name"] == title
+            click("nav-board")
+            assert node("board-title")["name"] == title
+            indicator("board")
         click("skin-switch")
         assert node("board-title")["name"] == title
         click("nav-reader")
@@ -505,6 +590,13 @@ def verify(args, env, root, browser=None, *, driver=None):
         click("save-cancel")
         assert no_files()
         assert node("shell-status")["name"] == "Save cancelled"
+        if browser:
+            # Cancelling the destination picker created no Files task.
+            click("nav-activity")
+            node("activity-empty")
+            click("nav-home")
+            click("nav-reader")
+            click("nav-board")
         click("save-as")
         if args.task:
             from foundation_task import cancel_and_retry
@@ -514,6 +606,7 @@ def verify(args, env, root, browser=None, *, driver=None):
             click("save-documents")
         saved = until(receipt)
         assert saved["status"] == "saved", saved
+        assert node("shell-status")["name"] == "Saved. Open Files for the receipt."
         file = storage / saved["file"]
         assert file.parent == storage / "Documents"
         contents = read_file(file)
@@ -532,20 +625,39 @@ def verify(args, env, root, browser=None, *, driver=None):
         preserved = contents if device else b"existing user content"
         if not device:
             edit_existing(file, preserved)
-            if install:
-                assert cli("app", "reload")["new_generation"] == "gen-3"
-                click("nav-files")
-                assert until(receipt)["status"] == "unknown"
-                assert read_file(file) == preserved
+            # In unsigned runs leave the confirmed result intact. A stale
+            # success receipt must not be trusted after an external edit.
+            assert cli("app", "reload")["new_generation"] == ("gen-3" if install else "gen-2")
+            click("nav-files")
+            assert until(receipt)["status"] == "unknown"
+            assert read_file(file) == preserved
+            if not install:
+                capture("05-changed")
         click("nav-board")
         click("save-as")
         click("save-documents")
         assert until(receipt)["status"] == "conflict"
         assert read_file(file) == preserved
-        assert cli("app", "reload")["new_generation"] == ("gen-4" if install else "gen-2")
+        expected = "gen-4" if install else ("gen-2" if device else "gen-3")
+        assert cli("app", "reload")["new_generation"] == expected
         assert node("skin-switch")["name"] == ("Top tabs v1" if install else "Top tabs")
         click("nav-board")
         assert node("board-title")["name"] == title
+    def save_archive():
+        click("save-as")
+        click("save-archive")
+        copy = until(receipt)
+        assert copy["status"] == "saved", copy
+        assert read_file(storage / copy["file"]) == contents
+        return copy
+
+    # A release or installation change retires both links. Check their actual
+    # state after each transition, including rollback to an older trusted build.
+    access = None
+    can_press = bool(install and not browser and args.xvfb and sys.platform.startswith("linux"))
+    if install and not browser:
+        from foundation_access import denied_connections, grant_in_window, refuse_remote_allow
+        access = {"native_presses": [], "restored": None}
     if install:
         install.reject_change()
         install.stage(install.pack(2, fault=True))
@@ -562,14 +674,25 @@ def verify(args, env, root, browser=None, *, driver=None):
             assert until(receipt)["status"] == "conflict"
             assert node("skin-switch")["name"] == "Top tabs v1"
             assert read_file(file) == preserved
+            if access and not can_press:
+                # Retain an independently verified archive when this test has
+                # no private input source for re-granting after installation.
+                click("nav-board")
+                assert node("board-title")["name"] == title
+                archive = save_archive()
         v2 = install.pack(2)
         install.stage(v2)
         with host():
             install.confirmed(2)
             assert node("skin-switch")["name"] == "Top tabs v2"
             click("nav-board")
-            assert node("board-title")["name"] == title
+            assert node("board-title")["name"] == ("Article unavailable" if access else title)
+            if access:
+                node("save-blocked")
             capture("06-updated")
+            if access:
+                click("nav-apps")
+                access["updated"] = denied_connections(node)
         install.command("rollback")
         with host():
             status = install.confirmed(1)
@@ -577,6 +700,9 @@ def verify(args, env, root, browser=None, *, driver=None):
             assert node("skin-switch")["name"] == "Top tabs v1"
             assert read_file(file) == preserved
             capture("07-rolled-back")
+            if access:
+                click("nav-apps")
+                access["rolled_back"] = denied_connections(node)
         removed = install.command("uninstall")
         assert removed["packages_removed"] == 3 and removed["data_policy"] == "retain"
         retired = install.status()
@@ -584,18 +710,31 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert retired["grant_epoch"] == status["grant_epoch"] + 1
         assert not list((install.registry / "releases").glob("*.cavetto"))
         install.stage(v2)
-    with host():
+    with host() as process:
         if install:
             restored = install.confirmed(2)
             assert restored["grant_epoch"] == retired["grant_epoch"]
         assert node("skin-switch")["name"] == ("Top tabs v2" if install else "Top tabs")
+        if access:
+            click("nav-apps")
+            access["reinstalled"] = denied_connections(node)
+            access["rpc_denied"] = refuse_remote_allow(cli, node, query)
+            capture("09-access-denied")
+            if can_press:
+                access["native_presses"] = grant_in_window(env, process, args, cli, node, until)
+                access["restored"] = [node(f"provider-{link}-status")["name"]
+                                      for link in ("collect", "save")]
+                assert access["restored"] == ["Allowed", "Allowed"]
+                capture("10-access-restored")
         click("nav-board")
-        assert node("board-title")["name"] == title
-        click("save-as")
-        click("save-archive")
-        archive = until(receipt)
-        assert archive["status"] == "saved"
-        assert read_file(storage / archive["file"]) == contents
+        if access and not can_press:
+            assert node("board-title")["name"] == "Article unavailable"
+            node("save-blocked")
+            click("nav-files")
+            assert read_file(storage / archive["file"]) == contents
+        else:
+            assert node("board-title")["name"] == title
+            archive = save_archive()
         if not device:
             storage_summary_node = until(lambda: query("storage-spaces-summary"))
             storage_payload = json.loads(storage_summary_node["value"])
@@ -605,12 +744,16 @@ def verify(args, env, root, browser=None, *, driver=None):
                 rpc_usage = cli("storage", "usage")
                 assert rpc_usage["host_directory_sync_supported"] is False, rpc_usage
                 assert rpc_usage["cavetto_home"]["file_count"] >= 2, rpc_usage
-                cleanup_btn = query("storage-cleanup-caches")
-                if cleanup_btn and cleanup_btn["bounds"]["y"] + cleanup_btn["bounds"]["height"] <= args.height:
+                cleanup_btn = node("storage-cleanup-caches")
+                if cleanup_btn["bounds"]["y"] + cleanup_btn["bounds"]["height"] <= args.height:
                     click("storage-cleanup-caches")
+                    status = node("shell-status")["name"]
+                    assert status.startswith("Cleaned ") and "Home preserved" in status, status
+                    cache_cleanup = "ui"
                 else:
                     cleaned = cli("storage", "cleanup", "--scope", "all_caches")
                     assert cleaned["cavetto_home_untouched"] is True, cleaned
+                    cache_cleanup = "cli"
                 sync_proc = subprocess.run(
                     [args.cli, "--ready-file", ready, "storage", "sync-status"],
                     text=True, capture_output=True, timeout=15, env=env,
@@ -634,6 +777,12 @@ def verify(args, env, root, browser=None, *, driver=None):
               "restarted": True, "reload": True, "cancelled": True, "conflict_preserved": True}
     report.update(captures=snapshots, cli_act_round_trip_ms=input_times, physical_present_ms=None,
                   reader_pixels=ink)
+    if selected:
+        report["node_selection"] = selected[0].split(",")
+    if not device and not browser:
+        report["cache_cleanup"] = cache_cleanup
+    if access:
+        report["provider_access"] = access
     if task_watch:
         report["task_watch"] = task_watch
     if navigation:
@@ -666,6 +815,8 @@ if __name__ == "__main__":
     parser.add_argument("--references", action="store_true",
                         help="Use controlled test feeds to check changed articles and recovery across three starts")
     parser.add_argument("--signed", action="store_true", help="Use a signed install, verify activation, failure, rollback and reinstall")
+    parser.add_argument("--node-compat", action="append", metavar="APPS",
+                        help="Explicit comma-separated Node targets for debug desktop or Web Preview")
     parser.add_argument("--profile", choices=["release", "debug", "dev"], default="release")
     parser.add_argument("--out", type=Path, default=Path("target/reports/foundation"))
     parser.add_argument("--task", action="store_true", help="Hold a real library lock, watch, cancel and retry a confirmed save")
@@ -687,6 +838,13 @@ if __name__ == "__main__":
     if sys.platform == "win32":
         args.host = shutil.which(args.host) or args.host
         args.cli = shutil.which(args.cli) or args.cli
+    if args.node_compat:
+        names = args.node_compat[0].split(",")
+        if len(args.node_compat) != 1 or len(set(names)) != len(names) or any(
+                not re.fullmatch(r"[a-zA-Z0-9_-]+", name) for name in names):
+            parser.error("--node-compat requires one explicit list of distinct application names")
+        if args.signed or args.android_serial or args.ios_udid or args.profile != "debug":
+            parser.error("--node-compat requires debug desktop or Web Preview without --signed")
     if args.references and (args.task or args.signed or args.motion or args.motion_only
                             or args.android_serial or args.ios_udid):
         parser.error("--references is a separate desktop or browser test")
@@ -710,10 +868,7 @@ if __name__ == "__main__":
             with sync_playwright() as playwright:
                 options = {}
                 if args.browser == "chromium":
-                    options.update(executable_path=shutil.which("chromium"),
-                                   args=["--enable-unsafe-swiftshader"])
-                elif args.browser == "firefox":
-                    options.update(firefox_user_prefs={"webgl.force-enabled": True})
+                    options.update(executable_path=shutil.which("chromium"))
                 browser = playwright[args.browser].launch(**options)
                 try:
                     verify(args, dict(os.environ), Path(tmp), browser.new_context(viewport={"width": args.width, "height": args.height}))
@@ -722,7 +877,11 @@ if __name__ == "__main__":
         elif args.xvfb:
             with running(["Xvfb", "-displayfd", "1", "-screen", "0", f"{args.width}x{args.height}x24",
                           "-nolisten", "tcp"], stdout=subprocess.PIPE, text=True) as server:
-                display = ":" + server.stdout.readline().strip()
-                verify(args, dict(os.environ, DISPLAY=display, XDG_RUNTIME_DIR=tmp), Path(tmp))
+                number = server.stdout.readline().strip()
+                if not number.isdigit() or server.poll() is not None:
+                    raise RuntimeError("Could not start a private Xvfb display")
+                env = dict(os.environ, DISPLAY=":" + number, XDG_RUNTIME_DIR=tmp, XDG_SESSION_TYPE="x11")
+                env.pop("WAYLAND_DISPLAY", None)
+                verify(args, env, Path(tmp))
         else:
             verify(args, dict(os.environ), Path(tmp))

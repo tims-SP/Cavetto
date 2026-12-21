@@ -2,6 +2,7 @@ const {EventEmitter}=require('events'),{Readable,Writable,Transform}=require('st
 const zlib=require('node:zlib');
 const crypto=require('node:crypto');
 const {AsyncLocalStorage}=require('node:async_hooks'),jose=require('jose'),{AsyncLocalStorageContextManager}=require('@opentelemetry/context-async-hooks'),otel=require('@opentelemetry/api');
+require('./encoding-smoke.cjs');
 const check=(v,m)=>{if(!v)throw Error(m)};
 {
   const {addAbortListener} = require("node:events");

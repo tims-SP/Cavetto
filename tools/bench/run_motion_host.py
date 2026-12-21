@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Replay real Chromium rAF batches through a native GPUI window.
+"""Replay real Chromium rAF batches through a native Rune window.
 
 The browser and Host run separately. This isolates mutation, tree construction
-and GPUI paint cadence without measuring IPC, end-to-end input or presentation.
+and Rune paint cadence without measuring IPC, end-to-end input or presentation.
 """
 import argparse
 import csv
@@ -16,7 +16,6 @@ import subprocess
 import tempfile
 import time
 
-from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ["shared/scene.js", "benchmarks/browser/b4_animation.js", "benchmarks/browser/t5_stress.js"]
@@ -95,33 +94,58 @@ def replay(binary, source, output, tracks, clicks):
                                check=True, timeout=10)
             code = host.wait(timeout=90)
             if code:
-                raise RuntimeError(f"GPUI benchmark exited with {code}")
+                raise RuntimeError(f"Rune benchmark exited with {code}")
         finally:
             if host.poll() is None:
                 host.kill()
-    samples = json.loads(output.read_text())
-    if not tracks and clicks and samples[-1]["clicks"] != clicks:
-        raise RuntimeError(f"GPUI delivered {samples[-1]['clicks']} of {clicks} requested clicks")
-    return samples
+    data = json.loads(output.read_text())
+    if data.get("backend") != "rune":
+        raise RuntimeError("Expected native Rune draws")
+    return data["samples"]
+
+
+def validate_samples(samples, tracks, frames, clicks):
+    if len(samples) != frames or not samples:
+        raise RuntimeError(f"Missing native draws: {len(samples)}/{frames}")
+    previous = 0
+    for index, sample in enumerate(samples):
+        if (sample["frame_seq"] <= previous or sample["command_gaps"] != 0
+                or sample["channels"] <= 0 or sample["mutation_us"] < 0 or sample["tree_us"] < 0
+                or sample["through_paint_us"] < sample["mutation_us"] + sample["tree_us"]
+                or (sample["paint_interval_us"] is not None if index == 0 else
+                    not sample["paint_interval_us"] or sample["paint_interval_us"] <= 0)):
+            raise RuntimeError(f"Invalid native draw {index}: {sample}")
+        if tracks and (sample["channels"] != tracks or sample["seq"] != tracks * (index + 1)):
+            raise RuntimeError(f"Lost T5.6 channel or sequence at {index}")
+        previous = sample["frame_seq"]
+    if not tracks and (samples[-1]["clicks"] != clicks or not samples[-1]["cancelled"]
+            or not any(sample["shared_proxy"] for sample in samples)
+            or not any(sample["interruptions"] > 0 for sample in samples)):
+        raise RuntimeError("Incomplete B4 input, cancellation, shared proxy or retarget")
 
 
 def main():
+    from playwright.sync_api import sync_playwright
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/bench-release/examples/motion_host")
-    parser.add_argument("--out", type=Path, default=ROOT / "benchmarks/results/motion-host")
+    parser.add_argument("--out", type=Path, default=ROOT / "benchmarks/results/rune-motion-host")
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--warmups", type=int, default=10)
-    parser.add_argument("--chromium", default=shutil.which("chromium"))
+    parser.add_argument("--chromium", default=shutil.which("chromium") or shutil.which("google-chrome"))
     parser.add_argument("--display", help="Display / GPU environment for reproducing the run", required=True)
     parser.add_argument("--clicks", type=int, default=0, help="Native X11 clicks per B4 run on an isolated Xvfb display")
     args = parser.parse_args()
-    if args.rounds < 1 or args.warmups < 0:
+    if args.out.exists() and any(args.out.iterdir()):
+        parser.error("Use a new empty evidence directory")
+    if args.rounds < 1 or min(args.warmups, args.clicks) < 0:
         parser.error("need at least one measured round and nonnegative warmups")
     args.out.mkdir(exist_ok=True, parents=True)
     report = {
+        "schema": "cavetto-motion-host/v2",
         "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "base": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-        "profile": args.binary.parent.parent.name, "binary_sha256": digest(args.binary),
+        "backend": "rune", "profile": args.binary.parent.parent.name, "binary_sha256": digest(args.binary),
         "system": platform.platform(), "display": args.display,
         "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
         "cpu_quota": Path("/sys/fs/cgroup/cpu.max").read_text().strip()
@@ -131,9 +155,11 @@ def main():
         "sources": {s: digest(ROOT / s) for s in SCRIPTS + [
             "tools/bench/run_motion_host.py",
             "crates/cavetto-motion/src/domain.rs", "crates/cavetto-scene-mutation/src/lib.rs",
-            "crates/cavetto-gpui-host-renderer/src/host_state.rs",
-            "crates/cavetto-gpui-host-renderer/src/renderer.rs",
-            "crates/cavetto-gpui-host-renderer/examples/motion_host.rs",
+            "crates/cavetto-rune-host-renderer/src/lib.rs",
+            "crates/cavetto-rune-host-renderer/src/renderer.rs",
+            "crates/cavetto-rune-host-renderer/src/shared_proxy.rs",
+            "crates/cavetto-rune-host-renderer/src/harness/benchmark.rs",
+            "crates/cavetto-rune-host-renderer/examples/motion_host.rs",
         ]},
         "cases": {},
     }
@@ -155,8 +181,7 @@ def main():
                 output = tmp / "result.json"
                 tracks, frames = CASES[case]
                 samples = replay(args.binary, tmp / case, output, tracks, args.clicks)
-                if len(samples) != frames:
-                    raise RuntimeError(f"Missing paint markers: {case} {len(samples)}/{frames}")
+                validate_samples(samples, tracks, frames, args.clicks)
                 if iteration >= 0:
                     for frame, sample in enumerate(samples):
                         rows.append({"case": case, "round": iteration, "frame": frame, **sample})

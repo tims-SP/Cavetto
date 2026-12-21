@@ -1,0 +1,11 @@
+{
+  "date_utc": "2026-12-20",
+  "environment": "Local Linux Debian 13 x86_64. Xvfb, GTK portal, Chromium CPU Web Preview. Offline npm cache. Debug SDK kit, Web WASM and desktop. No production installation or public registry.",
+  "live": "Scripts captured in live-scripts.sha256. During the run, validation of trial failures, status predicates and receipt order was tightened. Offline recheck at 1891d9b2. No clean CI claim.",
+  "signature": "Generated SDK notes test app. The temporary service stopped before the offline check. All three downloads verified with the test publisher key. A separate unrelated key was rejected for all three. No signing key, service credentials or user profiles retained. An archive cannot establish publisher identity on its own.",
+  "warning": "Version 2 deliberately aborts its first launch. Use the verification command only.",
+  "check": "python3 tools/e2e/run-ecosystem.py --verify-only --dev-home \"$CAVETTO_DEV_HOME\" --out docs/evidence/rune-linux-2026-12-20/ecosystem-signed",
+  "screens": 63,
+  "events": 170,
+  "limits": "CLI tested retention, reinstallation, deletion and restoration. Desktop imported downloaded packages 1 and 3, saved, restarted twice and removed the app. No desktop reinstall or hosted delivery claim."
+}

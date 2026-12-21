@@ -4,7 +4,7 @@ Verified CI Runs:
 - Desktop (`macos-arm64`): Run [`46964392186`](https://github.com/tims-SP/Cavetto/actions/runs/46964392186) (`55ebc5d`), Run [`46970934870`](https://github.com/tims-SP/Cavetto/actions/runs/46970934870) (`e025d90`), & Run [`46992482234`](https://github.com/tims-SP/Cavetto/actions/runs/46992482234) (`bdd7826`)
 - Mobile (`ios-arm64-sim`): Run [`46970934870`](https://github.com/tims-SP/Cavetto/actions/runs/46970934870) (`e025d90`) & Run [`46992482234`](https://github.com/tims-SP/Cavetto/actions/runs/46992482234) (`bdd7826`)
 - Live SSH Session (`iPhone 16 Pro` / iOS 18.5 Simulator): Run [`46987028728`](https://github.com/tims-SP/Cavetto/actions/runs/46987028728)
-- Instrumentation & Extractor: [`tools/patch_zed_apple_present.py`](../../tools/patch_zed_apple_present.py), [`tools/extract_apple_present.py`](../../tools/extract_apple_present.py), retired `.github/workflows/t4-gpu-present-probe.yml`
+- Instrumentation & Extractor: [`tools/patch_zed_apple_present.py`](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/tools/patch_zed_apple_present.py), [`tools/extract_apple_present.py`](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/tools/extract_apple_present.py), retired `.github/workflows/t4-gpu-present-probe.yml`
 
 ---
 
@@ -39,7 +39,7 @@ In the 18-cell matrix ([`benchmarks/results/live-hermes.json`](../../benchmarks/
 
 ### 2.3 Extended Automated Probe Verification (Run `46992482234`, Commit `bdd7826`)
 
-After folding the live SSH findings into [`tools/patch_zed_apple_present.py`](../../tools/patch_zed_apple_present.py) and [`tools/extract_apple_present.py`](../../tools/extract_apple_present.py), Run `46992482234` verified all extended probe metrics cleanly across both targets (`3/3` jobs `success`):
+After folding the live SSH findings into [`tools/patch_zed_apple_present.py`](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/tools/patch_zed_apple_present.py) and [`tools/extract_apple_present.py`](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/tools/extract_apple_present.py), Run `46992482234` verified all extended probe metrics cleanly across both targets (`3/3` jobs `success`):
 
 | Target (`platform :: triple`) | Framework | Frames (`submitted / gpu / sched / pres`) | `gpu_exec_us` P50 / P95 / P99 (µs) | `draw → sched` P50 / P95 (µs) | `acquired → targetPres` P50 / P95 (µs) | `target_nz` | `hardware_presented_time_status` |
 |---|---|---:|---:|---:|---:|---:|---|
@@ -68,4 +68,4 @@ After folding the live SSH findings into [`tools/patch_zed_apple_present.py`](..
      - **`CAMetalDrawable::targetPresentationTimestamp` & `timeAcquired`**: Populated inside an active `UIWindow` on `449/449` frames after frame 0 (`targetTimestamp` on exact `16.67 ms` VSync ticks, `targetPresentationTimestamp = targetTimestamp + 16.67 ms`, giving **`~29.7–30.9 ms` scheduled compositor lead over `timeAcquired`** — cleanly distinguished from hardware post-scanout `presentedTime()`).
 4. **Decision on Extending to All 6 Platforms**:
    - **Keep `t4_gpu_present_latency_ms = null`** in the CI acceptance matrix (historically `tools/collect_matrix.py`; active [`tools/collect_perf_baseline.py`](../../tools/collect_perf_baseline.py)) because virtualized CI runners (macOS headless VM `presentedTime=0.0`, iOS Simulator lacking `addPresentedHandler:` / only exposing scheduled `targetPresentationTimestamp`, Linux Xvfb+SwiftShader, Android KVM SwiftShader GLES) cannot supply true physical display scanout timestamps.
-   - **Next Step When Validating Real Devices**: Use [`tools/patch_zed_apple_present.py`](../../tools/patch_zed_apple_present.py) on physical macOS + physical iOS hardware (where `presentedTime() > 0.0`), and pair with `EGL_ANDROID_get_frame_timestamps` on physical Android hardware + DXGI `IDXGISwapChain::GetFrameStatistics` on Windows + Vulkan `VK_GOOGLE_display_timing` / Wayland presentation feedback on physical Linux.
+   - **Next Step When Validating Real Devices**: Use [`tools/patch_zed_apple_present.py`](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/tools/patch_zed_apple_present.py) on physical macOS + physical iOS hardware (where `presentedTime() > 0.0`), and pair with `EGL_ANDROID_get_frame_timestamps` on physical Android hardware + DXGI `IDXGISwapChain::GetFrameStatistics` on Windows + Vulkan `VK_GOOGLE_display_timing` / Wayland presentation feedback on physical Linux.

@@ -1,10 +1,15 @@
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.android")
 }
+
+apply(from = rootProject.file("../rune-sources.gradle.kts"))
 
 android {
     namespace = "app.cavetto.bench"
     compileSdk = 35
+    sourceSets.getByName("main").java.srcDir(project.extra["runeJavaSource"])
+    kotlinOptions { jvmTarget = "17" }
 
     defaultConfig {
         applicationId = "app.cavetto.bench"

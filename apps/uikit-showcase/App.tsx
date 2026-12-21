@@ -94,19 +94,23 @@ export function UIKitShowcaseApp() {
   const [sliderVal, setSliderVal] = createSignal(65);
   const [checked, setChecked] = createSignal(true);
   const [switched, setSwitched] = createSignal(true);
-  const [radio, setRadio] = createSignal("gpui");
+  const [radio, setRadio] = createSignal("compact");
   const [pressed, setPressed] = createSignal(true);
   const [toggleMode, setToggleMode] = createSignal("grid");
   const [nativeSel, setNativeSel] = createSignal("native");
-  const [inputTxt, setInputTxt] = createSignal("Cavetto 81");
-  const [textareaTxt, setTextareaTxt] = createSignal("Cross-platform GPUI scene tree");
+  const [inputTxt, setInputTxt] = createSignal("Cavetto");
+  const [textareaTxt, setTextareaTxt] = createSignal("Cross-platform scene tree");
   const [otpVal, setOtpVal] = createSignal("842910");
   const [colTab, setColTab] = createSignal("a");
   const [selVal, setSelVal] = createSignal("s1");
+  const [comboVal, setComboVal] = createSignal("c1");
   const [carouselIdx, setCarouselIdx] = createSignal(0);
   const [page, setPage] = createSignal(1);
-  const [day, setDay] = createSignal(7);
-  const [dateVal, setDateVal] = createSignal(12);
+  const today = new Date();
+  const [date, setDate] = createSignal({
+    year: today.getFullYear(), month: today.getMonth() + 1, day: today.getDate(),
+  });
+  const [month, setMonth] = createSignal({ year: today.getFullYear(), month: today.getMonth() + 1 });
   const [attachedFile, setAttachedFile] = createSignal("theme-tokens.json");
 
   // Overlays state (all 10 interactive)
@@ -123,13 +127,11 @@ export function UIKitShowcaseApp() {
   const [lastOverlayEvent, setLastOverlayEvent] = createSignal("none");
 
   // Desktop & Mobile companions state
-  const [windowAction, setWindowAction] = createSignal("normal");
   const [activeTool, setActiveTool] = createSignal("inspect");
   const [splitRatio, setSplitRatio] = createSignal(0.45);
   const [treeExpanded, setTreeExpanded] = createSignal(["src"]);
   const [treeSelected, setTreeSelected] = createSignal("renderer");
   const [mobileTab, setMobileTab] = createSignal("home");
-  const [mobileBackCount, setMobileBackCount] = createSignal(0);
   const [actionSheetOpen, setActionSheetOpen] = createSignal(false);
   const [bottomSheetOpen, setBottomSheetOpen] = createSignal(false);
 
@@ -173,17 +175,14 @@ export function UIKitShowcaseApp() {
   };
 
   return (
-    <column id="uikit-showcase-root" padding={14} gap={10} width="100%" height="100%">
+    <column id="uikit-showcase-root" padding={14} gap={10} width="100%" height="100%"
+      background={themes.dark.background} color={themes.dark.foreground}>
       <TitleBar
         id="showcase-shell-titlebar"
-        title="Cavetto UI Kit Showcase (81 Components)"
-        subtitle="GPUI Host Renderer · Design System P3 · Motion M1–M7"
-        showControls={true}
-        onMinimize={() => setWindowAction("minimized")}
-        onMaximize={() => setWindowAction("maximized")}
-        onClose={() => setWindowAction("closed-ignored")}
+        title="Cavetto UI Kit"
+        subtitle="Interactive components · Rune"
       >
-        <Badge id="showcase-count-badge" variant="secondary">81/81</Badge>
+        <Badge id="showcase-count-badge" variant="secondary">{section()}</Badge>
       </TitleBar>
 
       <column id="showcase-nav-row" gap={6}>
@@ -216,17 +215,17 @@ export function UIKitShowcaseApp() {
                 </row>
                 <row gap={8} align="center">
                   <ButtonGroup id="showcase-btn-group">
-                    <Button id="showcase-btn-primary">Primary</Button>
-                    <Button id="showcase-btn-secondary" variant="secondary">Secondary</Button>
-                    <Button id="showcase-btn-outline" variant="outline">Outline</Button>
-                    <Button id="showcase-btn-destructive" variant="destructive">Delete</Button>
+                    <Button id="showcase-btn-primary" onClick={() => setSliderVal((v) => Math.min(100, v + 5))}>Add 5%</Button>
+                    <Button id="showcase-btn-secondary" variant="secondary" onClick={() => setSliderVal((v) => Math.max(0, v - 5))}>Subtract 5%</Button>
+                    <Button id="showcase-btn-outline" variant="outline" onClick={() => setSliderVal(65)}>Reset to 65%</Button>
+                    <Button id="showcase-btn-destructive" variant="destructive" onClick={() => setSliderVal(0)}>Clear</Button>
                   </ButtonGroup>
                   <AspectRatio id="showcase-aspect" width={120} ratio={2}>
                     <panel background={themes.dark.secondary} padding={6}><label fontSize={11}>2:1 Ratio</label></panel>
                   </AspectRatio>
                 </row>
-                <Breadcrumb id="showcase-breadcrumb" items={[{ label: "Cavetto" }, { label: "UI Kit" }, { label: "79" }]} />
-                <Alert id="showcase-alert" title="Architectural Graphite">Theme parity locked to Design System P1 tokens.</Alert>
+                <Breadcrumb id="showcase-breadcrumb" items={[{ label: "Cavetto" }, { label: "UI Kit" }, { label: "Components" }]} />
+                <Alert id="showcase-alert" title="Progress controls">Use the buttons above or drag the slider below.</Alert>
                 <row gap={8} align="center">
                   <Typography id="showcase-typography" variant="h3">Progress: {sliderVal()}%</Typography>
                   <Progress id="showcase-progress" value={sliderVal()} width={180} />
@@ -248,7 +247,7 @@ export function UIKitShowcaseApp() {
                   <Label id="showcase-label">Notes & Multiline Textarea</Label>
                   <Textarea id="showcase-textarea" value={textareaTxt()} height={64} onInput={setTextareaTxt} />
                   <row gap={12} align="center">
-                    <Checkbox id="showcase-checkbox" label="Enable GPUI" checked={checked()} onCheckedChange={setChecked} />
+                    <Checkbox id="showcase-checkbox" label="Include notes" checked={checked()} onCheckedChange={setChecked} />
                     <Switch id="showcase-switch" label="Strict Mode" checked={switched()} onCheckedChange={setSwitched} />
                     <Toggle id="showcase-toggle" pressed={pressed()} onPressedChange={setPressed}>Pinned</Toggle>
                     <ToggleGroup id="showcase-toggle-group" items={[{ value: "grid", label: "Grid" }, { value: "list", label: "List" }]} value={toggleMode()} onValueChange={setToggleMode} />
@@ -258,9 +257,12 @@ export function UIKitShowcaseApp() {
                     <InputOTP id="showcase-otp" value={otpVal()} onChange={setOtpVal} />
                   </row>
                   <row gap={14} align="center">
-                    <RadioGroup id="showcase-radio" options={[{ value: "gpui", label: "GPUI Host" }, { value: "wasm", label: "WebGL2 WASM" }]} value={radio()} onValueChange={setRadio} />
+                    <RadioGroup id="showcase-radio" options={[{ value: "compact", label: "Compact" }, { value: "expanded", label: "Expanded" }]} value={radio()} onValueChange={setRadio} />
                     <NativeSelect id="showcase-native-select" options={[{ value: "native", label: "Native" }, { value: "web", label: "Web Preview" }]} value={nativeSel()} onValueChange={setNativeSel} />
                   </row>
+                  <label id="showcase-form-preview" fontSize={12}>
+                    {`Preview · ${nativeSel()} · ${radio()}${checked() ? " · " + textareaTxt() : ""}`}
+                  </label>
                 </Questionnaire>
               </Card>
             </column>
@@ -270,24 +272,37 @@ export function UIKitShowcaseApp() {
             <column id="showcase-collections-panel" gap={10}>
               <Card id="showcase-collections-card" title="Collections & Navigation (10)" description="Menubar, NavigationMenu, Tabs, Accordion, Collapsible, Select, Combobox, Command, Sidebar, ScrollArea">
                 <row gap={8} align="center">
-                  <Menubar id="showcase-menubar" menus={[{ label: "File" }, { label: "Edit" }, { label: "View" }]} />
-                  <NavigationMenu id="showcase-navmenu" items={[{ label: "Docs" }, { label: "Bench" }]} />
+                  <Menubar id="showcase-menubar" menus={[
+                    { label: "First page", onSelect: () => setPage(1) },
+                    { label: "Last page", onSelect: () => setPage(5) },
+                  ]} />
+                  <NavigationMenu id="showcase-navmenu" items={[
+                    { label: "Inputs", href: "base" }, { label: "Motion", href: "motion" },
+                  ]} onNavigate={(href) => setSection(href === "motion" ? "motion" : "base")} />
                 </row>
                 <row gap={10}>
                   <Sidebar id="showcase-sidebar" width={160}>
                     <label fontWeight="semibold">Sidebar Nav</label>
                     <Collapsible id="showcase-collapsible" title="Advanced">{<label fontSize={11}>Collapsible Body</label>}</Collapsible>
-                    <Accordion id="showcase-accordion" defaultValue="a1" items={[{ value: "a1", title: "Spec Section", content: "Token verified" }]} />
+                    <Accordion id="showcase-accordion" defaultValue="a1" items={[{ value: "a1", title: "Spec Section", content: "Typography and color" }]} />
                   </Sidebar>
                   <column flex={1} gap={8}>
                     <Tabs id="showcase-tabs" value={colTab()} onValueChange={setColTab} items={[{ value: "a", label: "Tab Alpha", content: <label>Alpha Panel</label> }, { value: "b", label: "Tab Beta", content: <label>Beta Panel</label> }]} />
                     <row gap={8}>
                       <Select id="showcase-select" options={[{ value: "s1", label: "Option S1" }, { value: "s2", label: "Option S2" }]} value={selVal()} onValueChange={setSelVal} />
-                      <Combobox id="showcase-combobox" options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} value={selVal()} onValueChange={setSelVal} />
+                      <Combobox id="showcase-combobox" options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} value={comboVal()} onValueChange={setComboVal} />
                     </row>
-                    <Command id="showcase-command" items={[{ label: "Run Diagnostics" }, { label: "Capture PNG" }]} />
+                    <Command id="showcase-command" items={[
+                      { label: "Show Alpha", onSelect: () => setColTab("a") },
+                      { label: "Show Beta", onSelect: () => setColTab("b") },
+                    ]} />
                     <ScrollArea id="showcase-scrollarea" height={56}>
-                      <label>Scrollable region row 1 · row 2 · row 3</label>
+                      <column gap={6}>
+                        <label>First row</label>
+                        <label>Second row</label>
+                        <label>Third row</label>
+                        <label>Last row</label>
+                      </column>
                     </ScrollArea>
                   </column>
                 </row>
@@ -298,21 +313,30 @@ export function UIKitShowcaseApp() {
                   <Carousel id="showcase-carousel" index={carouselIdx()} onIndexChange={setCarouselIdx} items={[<label>Slide 1</label>, <label>Slide 2</label>]} />
                   <Resizable id="showcase-resizable" left={<label>Left Pane</label>} right={<label>Right Pane</label>} />
                 </row>
-                <Table id="showcase-table" columns={[{ key: "k", header: "Key" }, { key: "v", header: "Status" }]} rows={[{ k: "WGPU", v: "OK" }, { k: "OPFS", v: "OK" }]} />
+                <Table id="showcase-table" columns={[{ key: "k", header: "Key" }, { key: "v", header: "Selection" }]} rows={[
+                  { k: "List", v: selVal() }, { k: "Combo", v: comboVal() },
+                ]} />
                 <DataTable id="showcase-datatable" columns={[{ key: "id", header: "ID" }, { key: "comp", header: "Component" }]} rows={[{ id: "1", comp: "VirtualList" }, { id: "2", comp: "CustomPaint" }]} />
                 <row gap={8} align="center">
-                  <Calendar id="showcase-calendar" selectedDay={day()} onSelectDay={setDay} />
-                  <DatePicker id="showcase-datepicker" value={dateVal()} onChange={setDateVal} />
+                  <Calendar id="showcase-calendar" year={month().year} month={month().month}
+                    onMonthChange={(year, month) => setMonth({ year, month })}
+                    date={date()} onDateChange={setDate} />
+                  <DatePicker id="showcase-datepicker" date={date()} onDateChange={(next) => {
+                    setMonth({ year: next.year, month: next.month });
+                    setDate(next);
+                  }} />
                   <Pagination id="showcase-pagination" page={page()} totalPages={5} onPageChange={setPage} />
                 </row>
                 <Chart id="showcase-chart" values={[28, 64, 48, 88, 72]} />
                 <row gap={8}>
-                  <Message id="showcase-message" author="Agent" text="79 components verified." />
-                  <Bubble id="showcase-bubble" text="Pipeline steady." />
+                  <Message id="showcase-message" author="Calendar" text={`Selected ${date().year}/${date().month}/${date().day}`} />
+                  <Bubble id="showcase-bubble" text={`Page ${page()} of 5`} />
                   <CodeBlock id="showcase-codeblock" code="cavetto-dev capture --out proof.png" />
-                  <Trace id="showcase-trace" spans={[{ name: "scene.commit", status: "ok" }]} />
+                  <Trace id="showcase-trace" spans={[{ name: "Tab", status: colTab() }]} />
                   <MessageScroller id="showcase-msgscroller" height={48}><label>Transcript ready</label></MessageScroller>
-                  <Attachment id="showcase-attachment" fileName={attachedFile()} onPick={() => setAttachedFile("updated.json")} />
+                  <Attachment id="showcase-attachment" label="Switch example" fileName={attachedFile()} onPick={() => setAttachedFile((name) =>
+                    name === "theme-tokens.json" ? "layout.json" : "theme-tokens.json"
+                  )} />
                 </row>
               </Card>
             </column>
@@ -320,7 +344,8 @@ export function UIKitShowcaseApp() {
 
           <Show when={section() === "overlays"}>
             <column id="showcase-overlays-panel" gap={10}>
-              <Card title="Interactive Overlay Surface Suite (10/10 Live Controls)" description={`Last overlay event: ${lastOverlayEvent()}`}>
+              <Card title="Overlays">
+                <label id="showcase-overlay-result">{lastOverlayEvent()}</label>
                 <row gap={8} align="center">
                   <Button id="showcase-open-dialog-btn" onClick={() => setDialogOpen(true)}>Dialog</Button>
                   <Button id="showcase-open-alert-btn" variant="destructive" onClick={() => setAlertOpen(true)}>AlertDialog</Button>
@@ -330,7 +355,10 @@ export function UIKitShowcaseApp() {
                 </row>
                 <row gap={8} align="center">
                   <Button id="showcase-open-dropdown-btn" variant="secondary" onClick={() => setDropdownOpen((v) => !v)}>DropdownMenu</Button>
-                  <Button id="showcase-open-contextmenu-btn" variant="outline" onClick={() => setContextOpen((v) => !v)}>ContextMenu</Button>
+                  <Button id="showcase-open-contextmenu-btn" variant="outline" expanded={contextOpen()}
+                    description="Click, right-click or press Shift+F10 to choose an input preview."
+                    onClick={() => setContextOpen((v) => !v)}
+                    onContextMenu={() => setContextOpen(true)}>ContextMenu</Button>
                   <Button id="showcase-open-sheet-btn" onClick={() => setSheetOpen(true)}>Sheet</Button>
                   <Button id="showcase-open-drawer-btn" variant="secondary" onClick={() => setDrawerOpen(true)}>Drawer</Button>
                   <Button id="showcase-open-toast-btn" variant="outline" onClick={() => setToastOpen((v) => !v)}>Toast</Button>
@@ -340,9 +368,9 @@ export function UIKitShowcaseApp() {
               <Dialog id="showcase-dialog" open={dialogOpen()} title="UI Kit Modal Dialog" description="Focus trapped, Esc or Close dismisses" onOpenChange={(o: boolean) => { setDialogOpen(o); setLastOverlayEvent(`dialog:${o}`); }}>
                 <Button id="showcase-close-dialog-btn" onClick={() => { setDialogOpen(false); setLastOverlayEvent("dialog:closed"); }}>Close Dialog</Button>
               </Dialog>
-              <AlertDialog id="showcase-alert-dialog" open={alertOpen()} title="Confirm Action" description="Destructive alert modal verification" onOpenChange={(o: boolean) => { setAlertOpen(o); setLastOverlayEvent(`alert:${o}`); }}>
+              <AlertDialog id="showcase-alert-dialog" open={alertOpen()} title="Clear the text field?" description="This clears the single-line input on the Base page." onOpenChange={(o: boolean) => { setAlertOpen(o); setLastOverlayEvent(`alert:${o}`); }}>
                 <row gap={8}>
-                  <Button id="showcase-alert-confirm-btn" variant="destructive" onClick={() => { setAlertOpen(false); setLastOverlayEvent("alert:confirmed"); }}>Confirm</Button>
+                  <Button id="showcase-alert-confirm-btn" variant="destructive" onClick={() => { setInputTxt(""); setAlertOpen(false); setLastOverlayEvent("Text field cleared"); }}>Clear field</Button>
                   <Button id="showcase-alert-cancel-btn" variant="outline" onClick={() => { setAlertOpen(false); setLastOverlayEvent("alert:cancelled"); }}>Cancel</Button>
                 </row>
               </AlertDialog>
@@ -352,15 +380,21 @@ export function UIKitShowcaseApp() {
                   <Button id="showcase-close-popover-btn" size="sm" onClick={() => setPopoverOpen(false)}>Done</Button>
                 </column>
               </Popover>
-              <Tooltip id="showcase-tooltip" open={tooltipOpen()} anchorRef="showcase-open-tooltip-btn" content="GPUI Anchored Tooltip" onOpenChange={setTooltipOpen} />
+              <Tooltip id="showcase-tooltip" open={tooltipOpen()} anchorRef="showcase-open-tooltip-btn" content="Anchored tooltip" onOpenChange={setTooltipOpen} />
               <HoverCard id="showcase-hovercard" open={hoverOpen()} anchorRef="showcase-open-hovercard-btn" onOpenChange={setHoverOpen}>
                 <column gap={4}>
                   <label fontWeight="semibold">Cavetto Runtime Card</label>
                   <Button id="showcase-close-hovercard-btn" size="sm" onClick={() => setHoverOpen(false)}>Close Card</Button>
                 </column>
               </HoverCard>
-              <DropdownMenu id="showcase-dropdown" open={dropdownOpen()} anchorRef="showcase-open-dropdown-btn" onOpenChange={setDropdownOpen} items={[{ label: "Inspect Tree", onSelect: () => setLastOverlayEvent("dropdown:inspect") }, { label: "Reload App", onSelect: () => setLastOverlayEvent("dropdown:reload") }]} />
-              <ContextMenu id="showcase-contextmenu" open={contextOpen()} anchorRef="showcase-open-contextmenu-btn" onOpenChange={setContextOpen} items={[{ label: "Copy Node ID", onSelect: () => setLastOverlayEvent("context:copy") }, { label: "Close Menu", onSelect: () => setContextOpen(false) }]} />
+              <DropdownMenu id="showcase-dropdown" open={dropdownOpen()} anchorRef="showcase-open-dropdown-btn" onOpenChange={setDropdownOpen} items={[
+                { id: "showcase-dropdown-inspect", label: "Select Inspect", onSelect: () => { setActiveTool("inspect"); setLastOverlayEvent("Inspect selected"); } },
+                { id: "showcase-dropdown-measure", label: "Select Measure", onSelect: () => { setActiveTool("measure"); setLastOverlayEvent("Measure selected"); } },
+              ]} />
+              <ContextMenu id="showcase-contextmenu" open={contextOpen()} anchorRef="showcase-open-contextmenu-btn" onOpenChange={setContextOpen} items={[
+                { id: "showcase-context-expand", label: "Expand input preview", onSelect: () => { setRadio("expanded"); setLastOverlayEvent("Preview expanded"); } },
+                { id: "showcase-context-compact", label: "Compact input preview", onSelect: () => { setRadio("compact"); setLastOverlayEvent("Preview compact"); } },
+              ]} />
               <Sheet id="showcase-sheet" open={sheetOpen()} onOpenChange={setSheetOpen}>
                 <column gap={8} padding={8}>
                   <label fontWeight="semibold">Inspector Sheet Surface</label>
@@ -373,13 +407,13 @@ export function UIKitShowcaseApp() {
                   <Button id="showcase-close-drawer-btn" onClick={() => setDrawerOpen(false)}>Close Drawer</Button>
                 </column>
               </Drawer>
-              <Toast id="showcase-toast" open={toastOpen()} title="Saved Snapshot" description="Non-modal Toast overlay rendered cleanly" action={<Button id="showcase-close-toast-btn" size="sm" onClick={() => setToastOpen(false)}>Dismiss</Button>} />
+              <Toast id="showcase-toast" open={toastOpen()} title="Notification" description="You can keep using the page." action={<Button id="showcase-close-toast-btn" size="sm" onClick={() => setToastOpen(false)}>Dismiss</Button>} />
             </column>
           </Show>
 
           <Show when={section() === "desktop"}>
             <column id="showcase-desktop-mobile-panel" gap={10}>
-              <Card id="showcase-desktop-card" title="Desktop Companion Components (5)" description={`Window: ${windowAction()} | Tool: ${activeTool()} | Split: ${splitRatio()} | Node: ${treeSelected()}`}>
+              <Card id="showcase-desktop-card" title="Desktop Companion Components (5)" description={`Tool: ${activeTool()} | Split: ${splitRatio()} | Node: ${treeSelected()}`}>
                 <Toolbar
                   id="showcase-toolbar"
                   items={[
@@ -408,16 +442,18 @@ export function UIKitShowcaseApp() {
                   }
                   right={
                     <column gap={6}>
-                      <label fontWeight="semibold">Detail Pane ({treeSelected()})</label>
-                      <label fontSize={12} color={themes.dark.mutedForeground}>Ratio: {splitRatio()}</label>
+                      <label fontWeight="semibold">{`Details for ${treeSelected()}`}</label>
+                      <label fontSize={12} color={themes.dark.mutedForeground}>{`Left pane ${Math.round(splitRatio() * 100)}%`}</label>
                     </column>
                   }
                 />
               </Card>
 
-              <Card id="showcase-mobile-card" title="Mobile Companion Components (5)" description={`Tab: ${mobileTab()} | Back presses: ${mobileBackCount()}`}>
+              <Card id="showcase-mobile-card" title="Mobile Companion Components (5)" description="Open a tab, then use Back to return home.">
                 <SafeArea id="showcase-safearea" top={10} bottom={10} left={10} right={10}>
-                  <TopBar id="showcase-topbar" title="Mobile Workspace" subtitle={`Tab: ${mobileTab()}`} canGoBack={true} onBack={() => setMobileBackCount((n) => n + 1)} />
+                  <TopBar id="showcase-topbar" title="Mobile Workspace" canGoBack={mobileTab() !== "home"} onBack={() => setMobileTab("home")}>
+                    <label id="showcase-mobile-page">{mobileTab()}</label>
+                  </TopBar>
                   <row gap={8} padding={[6, 0, 6, 0]}>
                     <Button id="showcase-open-actionsheet-btn" variant="secondary" onClick={() => setActionSheetOpen(true)}>Open ActionSheet</Button>
                     <Button id="showcase-open-bottomsheet-btn" onClick={() => setBottomSheetOpen(true)}>Open BottomSheet</Button>
@@ -438,16 +474,16 @@ export function UIKitShowcaseApp() {
               <ActionSheet
                 id="showcase-actionsheet"
                 open={actionSheetOpen()}
-                title="Share Artifact"
-                description="Choose export target"
+                title="Go to a tab"
+                description="Choose a destination in the mobile preview."
                 onOpenChange={setActionSheetOpen}
                 actions={[
-                  { id: "showcase-actionsheet-export", label: "Export PNG", onSelect: () => setLastOverlayEvent("actionsheet:export") },
-                  { id: "showcase-actionsheet-delete", label: "Reset", variant: "destructive", onSelect: () => setLastOverlayEvent("actionsheet:reset") },
+                  { id: "showcase-actionsheet-profile", label: "Profile", onSelect: () => setMobileTab("profile") },
+                  { id: "showcase-actionsheet-feed", label: "Feed", onSelect: () => setMobileTab("feed") },
                 ]}
               />
-              <BottomSheet id="showcase-bottomsheet" open={bottomSheetOpen()} title="Device Inspector Sheet" description="Mobile bottom sheet with drag handle" onOpenChange={setBottomSheetOpen}>
-                <label>Sheet metrics synchronized with Host Bounds.</label>
+              <BottomSheet id="showcase-bottomsheet" open={bottomSheetOpen()} title="Preview details" description="Current mobile and desktop selections" onOpenChange={setBottomSheetOpen}>
+                <label id="showcase-preview-details">{`${mobileTab()} · ${activeTool()} · ${treeSelected()}`}</label>
               </BottomSheet>
             </column>
           </Show>
@@ -465,7 +501,7 @@ export function UIKitShowcaseApp() {
                 gap={8}
               >
                 <label fontSize={14} fontWeight="bold" textRenderingMode="subpixel">
-                  Design System P3 & Motion Architecture (M1–M7)
+                  Motion and drawing
                 </label>
 
                 <row gap={8} align="center">
@@ -562,7 +598,7 @@ export function UIKitShowcaseApp() {
                     { kind: "rect", x: 6, y: 6, w: 348, h: 78, color: { r: 0.106, g: 0.110, b: 0.102, a: 1.0 }, radius: 6 },
                     { kind: "line", x1: 18, y1: 68, x2: 340, y2: 68, width: 2, color: { r: 0.267, g: 0.278, b: 0.255, a: 1.0 } },
                     { kind: "path", fill: false, stroke_width: 2.5, color: { r: 0.510, g: 0.616, b: 0.537, a: 1.0 }, ops: [{ op: "move_to", x: 18, y: 60 }, { op: "curve_to", x: 140, y: 14, cx: 80, cy: 14 }, { op: "curve_to", x: 260, y: 52, cx: 200, cy: 52 }, { op: "line_to", x: 336, y: 22 }] },
-                    { kind: "text", text: "P0 Vector Curve + Line + Text", x: 22, y: 12, size: 12, color: { r: 0.957, g: 0.945, b: 0.918, a: 1.0 } },
+                    { kind: "text", text: "Quadratic path", x: 66, y: 44, size: 12, color: { r: 0.957, g: 0.945, b: 0.918, a: 1.0 } },
                   ]}
                 />
               </panel>
@@ -571,10 +607,46 @@ export function UIKitShowcaseApp() {
 
           <Show when={section() === "compositor"}>
             <column id="showcase-compositor-panel" gap={6}>
+              <Card id="compositor-g4-g5-card" title="Blur and opacity">
+                <row gap={16}>
+                  <column gap={4}>
+                    <label fontSize={12}>Original</label>
+                    <panel id="compositor-crisp-sibling" position="relative" width={112} height={48}>
+                      <panel position="absolute" left={0} top={0} width={56} height={48} background="#101010" />
+                      <panel position="absolute" left={56} top={0} width={56} height={48} background="#F0F0F0" />
+                    </panel>
+                  </column>
+                  <column gap={4}>
+                    <label fontSize={12}>Content blur</label>
+                    <panel id="compositor-content-blur-auto" position="relative" width={112} height={48} contentBlur={6}>
+                      <panel position="absolute" left={0} top={0} width={56} height={48} background="#101010" />
+                      <panel position="absolute" left={56} top={0} width={56} height={48} background="#F0F0F0" />
+                    </panel>
+                  </column>
+                </row>
+                <row gap={16}>
+                  <column gap={4}>
+                    <label fontSize={12}>Backdrop blur</label>
+                    <panel id="compositor-backdrop-stage" position="relative" width={112} height={48}>
+                      <panel position="absolute" left={0} top={0} width={56} height={48} background="#101010" />
+                      <panel position="absolute" left={56} top={0} width={56} height={48} background="#F0F0F0" />
+                      <panel id="compositor-backdrop-sheet" position="absolute" left={6} top={6} width={100} height={36}
+                        radius={6} backdropBlur={6} borderColor="#829D89" borderWidth={1} />
+                    </panel>
+                  </column>
+                  <column gap={4}>
+                    <label fontSize={12}>Group opacity 50%</label>
+                    <panel id="compositor-opacity-group" width={112} height={48} position="relative" groupOpacity={0.5}>
+                      <panel position="absolute" left={0} top={0} width={72} height={48} background="#FF0000" />
+                      <panel position="absolute" left={40} top={0} width={72} height={48} background="#0000FF" />
+                    </panel>
+                  </column>
+                </row>
+              </Card>
               <Card
                 id="compositor-g3-card"
-                title="G3: 2D Subtree Transform & Inverse Hit-Test"
-                description="Rotated/scaled button receives real pointer clicks only at transformed rect"
+                title="Rotated controls"
+                description="Click the rotated button or its surrounding area."
               >
                 <row gap={12} align="center">
                   <panel
@@ -614,68 +686,17 @@ export function UIKitShowcaseApp() {
                 </row>
               </Card>
 
-              <Card
-                id="compositor-g4-g5-card"
-                title="G4/G5: Blur Kernels (Auto / Gaussian / Dual-Kawase) & Backdrop"
-                description="Unified blur semantic with DevTools kernel override and non-feedback backdrop"
-              >
-                <row gap={8} align="center">
-                  <panel id="compositor-content-blur-auto" width={88} height={46} radius={6} background="#829D89" contentBlur={8} padding={6}>
-                    <label fontSize={11} color="#1B1C1A">Auto (8px)</label>
+              <Card id="compositor-g2-card" title="Blend modes">
+                <panel id="compositor-blend-stage" width={220} height={62} position="relative" radius={6}>
+                  <panel position="absolute" left={0} top={0} width={110} height={62} background="#80FF00" />
+                  <panel position="absolute" left={110} top={0} width={110} height={62} background="#800080" />
+                  <panel id="compositor-blend-multiply" position="absolute" left={14} top={8} width={82} height={46} blendMode="multiply" background="#808080" padding={4}>
+                    <label fontSize={11} color="#FFFFFF">Multiply</label>
                   </panel>
-                  <panel id="compositor-content-blur-gaussian" width={92} height={46} radius={6} background="#D6A477" contentBlur={6} blurAlgorithm="gaussian" padding={6}>
-                    <label fontSize={11} color="#1B1C1A">Gaussian</label>
-                  </panel>
-                  <panel id="compositor-content-blur-kawase" width={92} height={46} radius={6} background="#6E9EEB" contentBlur={12} blurAlgorithm="dualKawase" padding={6}>
-                    <label fontSize={11} color="#1B1C1A">Kawase</label>
-                  </panel>
-                  <panel id="compositor-crisp-sibling" width={92} height={46} radius={6} background="#272926" borderColor="#829D89" borderWidth={1} padding={6}>
-                    <label fontSize={11}>Crisp Sibling</label>
-                  </panel>
-                </row>
-                <panel id="compositor-backdrop-stage" position="relative" width={260} height={74} radius={6}>
-                  <panel position="absolute" left={0} top={0} width={130} height={74} background="#D93838" />
-                  <panel position="absolute" left={130} top={0} width={130} height={74} background="#2E6BE6" />
-                  <panel
-                    id="compositor-backdrop-sheet"
-                    position="absolute"
-                    left={56}
-                    top={8}
-                    width={148}
-                    height={58}
-                    radius={10}
-                    backdropBlur={12}
-                    backdropTint="#829D8944"
-                    borderColor="#F4F1EA66"
-                    borderWidth={1}
-                    padding={8}
-                  >
-                    <label fontSize={11} fontWeight="bold" color="#F4F1EA">Frosted Backdrop</label>
+                  <panel id="compositor-blend-screen" position="absolute" left={124} top={8} width={82} height={46} blendMode="screen" background="#808000" padding={4}>
+                    <label fontSize={11} color="#FFFFFF">Screen</label>
                   </panel>
                 </panel>
-              </Card>
-
-              <Card
-                id="compositor-g2-card"
-                title="G2: Group Opacity & Dual-Source Blending"
-                description="Porter-Duff isolated groupOpacity and backdrop Multiply / Screen"
-              >
-                <row gap={12} align="center">
-                  <panel id="compositor-opacity-group" width={132} height={62} position="relative" groupOpacity={0.5} radius={6} background="#1B1C1A">
-                    <panel position="absolute" left={10} top={6} width={48} height={48} background="#FF0000" />
-                    <panel position="absolute" left={38} top={10} width={48} height={48} background="#0000FF" />
-                  </panel>
-                  <panel id="compositor-blend-stage" width={220} height={62} position="relative" radius={6}>
-                    <panel position="absolute" left={0} top={0} width={110} height={62} background="#80FF00" />
-                    <panel position="absolute" left={110} top={0} width={110} height={62} background="#800080" />
-                    <panel id="compositor-blend-multiply" position="absolute" left={14} top={8} width={82} height={46} blendMode="multiply" background="#808080" padding={4}>
-                      <label fontSize={11} color="#FFFFFF">Multiply</label>
-                    </panel>
-                    <panel id="compositor-blend-screen" position="absolute" left={124} top={8} width={82} height={46} blendMode="screen" background="#808000" padding={4}>
-                      <label fontSize={11} color="#FFFFFF">Screen</label>
-                    </panel>
-                  </panel>
-                </row>
               </Card>
             </column>
           </Show>
@@ -685,7 +706,7 @@ export function UIKitShowcaseApp() {
       <StatusBar
         id="showcase-statusbar"
         leftText={`Section: ${section()} | Overlay: ${lastOverlayEvent()}`}
-        items={[{ label: "UIKit", value: "81" }, { label: "Slider", value: `${sliderVal()}%` }]}
+        items={[{ label: "Page", value: String(page()) }, { label: "Slider", value: `${sliderVal()}%` }]}
         rightText={`Tool: ${activeTool()}`}
       />
     </column>

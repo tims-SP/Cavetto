@@ -3,26 +3,76 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { build } from "esbuild";
+import "./test_uikit_calendar.mjs";
+import "./test_uikit_interaction.mjs";
 
 const registry = JSON.parse(fs.readFileSync("packages/ui-kit/registry.json", "utf8"));
 assert.equal(registry.components.length, 81, "registry must track all 81 components");
 
-// 1. Verify Solid UI Kit exports all 81 components.
-const exportChecks = [
-  ["solid", "packages/ui-kit/solid/base.jsx", "packages/ui-kit/solid/inputs.jsx", "packages/ui-kit/solid/overlays.jsx", "packages/ui-kit/solid/collections.jsx", "packages/ui-kit/solid/data_content.jsx", "packages/ui-kit/solid/companions.jsx", "packages/ui-kit/solid/motion.jsx"],
-];
-
-for (const [fw, ...files] of exportChecks) {
-  const combined = files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
-  for (const comp of registry.components) {
-    const re = new RegExp(`export\\s+(?:function|const|\\{[^}]*default\\s+as\\s+${comp.name}\\b)`);
-    const namedRe = new RegExp(`export\\s+(?:function|const)\\s+${comp.name}\\b|as\\s+${comp.name}\\s*\\}`);
-    assert.ok(re.test(combined) || namedRe.test(combined), `${fw} UI Kit missing export '${comp.name}'`);
-  }
+// Resolve re-exports and missing bindings through the same linker as the app.
+// JSX stays untransformed here. Rendering is checked by the bundled test below.
+const names = registry.components.map(({name}) => name).sort();
+assert.equal(new Set(names).size, names.length, "duplicate component in registry");
+for (const entry of ["packages/ui-kit/solid/index.js", "packages/ui-kit/solid/index.jsx"]) {
+  const result = await build({
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    jsx: "preserve",
+    format: "esm",
+    platform: "neutral",
+    conditions: ["browser", "module"],
+    metafile: true,
+  });
+  const [output] = Object.values(result.metafile.outputs);
+  assert.deepEqual(output.exports.sort(), names, entry + " disagrees with the UI Kit registry");
 }
 console.log("UI_KIT_EXPORTS_81_SOLID_OK");
 
-// 2. Run built settings-solid & settings-redux bundles inside fresh VM sandboxes using Host Event dispatch!
+// WCAG relative luminance for the opaque semantic foreground/background
+// pairs. Alpha blending and the actual rendered frame have separate tests.
+function luminance(hex) {
+  assert.match(hex, /^#[0-9a-f]{6}$/i);
+  const linear = offset => {
+    const v = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5);
+}
+
+function checkContrast(label, foreground, background) {
+  const a = luminance(foreground);
+  const b = luminance(background);
+  const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  assert.ok(ratio >= 4.5, label + " contrast " + ratio.toFixed(2) + " for " + foreground + " on " + background);
+}
+
+const tokens = await build({
+  entryPoints: ["packages/ui-kit/tokens.js"], bundle: true, write: false, format: "cjs",
+});
+const bundle = { exports: {} };
+vm.runInNewContext(tokens.outputFiles[0].text, { module: bundle });
+const { themes, resolveButtonRecipe } = bundle.exports;
+for (const [name, theme] of Object.entries(themes)) {
+  const check = (text, fill) => checkContrast(name + " " + text + "/" + fill, theme[text], theme[fill]);
+  check("foreground", "background");
+  check("foreground", "input");
+  for (const surface of ["card", "popover", "muted", "warning", "accent"]) check(surface + "Foreground", surface);
+  for (const surface of ["background", "card", "popover", "muted"]) {
+    check("errorText", surface);
+    check("mutedForeground", surface);
+  }
+  for (const variant of ["default", "secondary", "destructive", "ghost", "outline"]) {
+    const button = resolveButtonRecipe({ theme: name, variant });
+    const plain = button.background === "transparent" ? theme.popover : button.background;
+    checkContrast(name + " " + variant, button.color, plain);
+    checkContrast(name + " " + variant + " hover", button.color, button.stateRecipes.hover.background);
+  }
+}
+console.log("UI_KIT_THEME_CONTRAST_OK");
+
+// Run the bundled settings application inside an isolated VM with Host Event dispatch.
 async function runDemoConformance(bundlePath, label) {
   const code = fs.readFileSync(bundlePath, "utf8");
   let opsLog = [];
@@ -55,8 +105,8 @@ async function runDemoConformance(bundlePath, label) {
   vm.runInContext(code, ctx, { filename: bundlePath });
 
   const settle = async () => {
-    await new Promise((r) => setTimeout(r, 10));
-    await ctx.__cavettoTick?.();
+    await Promise.resolve();
+    await ctx.__cavettoTick();
   };
   await settle();
 

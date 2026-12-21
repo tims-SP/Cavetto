@@ -197,10 +197,25 @@ fn tiered_uninstall_retain_delete_and_retained_purge_preserve_cavetto_home() {
             app: app.to_string(),
         })
         .is_err());
+    // A rejected cleanup must not retire the live generation or its authority.
+    assert!(sub2.is_live());
+    assert_eq!(core.subject(app).unwrap(), sub2);
+    let after_rejection = core
+        .gateway(&sub2)
+        .unwrap()
+        .invoke(
+            sub2.generation(),
+            "storage.app",
+            "get",
+            &json!({"key": "draft"}),
+        )
+        .unwrap();
+    assert_eq!(after_rejection, draft_get);
 
     // Uninstall again with Retain, then run Level 3 explicit purge of retained sandbox.
     core.uninstall_tiered(app, UninstallLevel::RetainAppData)
         .unwrap();
+    assert!(!sub2.is_live());
     let purge_receipt = core
         .cleanup_storage(CleanupScope::RetainedAppSandbox {
             app: app.to_string(),

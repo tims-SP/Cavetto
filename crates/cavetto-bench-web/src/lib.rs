@@ -1,18 +1,20 @@
-//! Spec: docs/specs/devtools-and-ci-runbook.md (CON-BENCHMARK-MATRIX, CTR-MATRIX-SPEC-V1, CTR-BROWSER-BENCH-V1)
-//! `cavetto-bench-web`: Pure standalone `gpui_web` WASM benchmark host (zero dev bridge/RPC).
+//! Spec: docs/specs/devtools-and-ci-runbook.md (CON-BENCHMARK-MATRIX, CTR-MATRIX-SPEC-V2, CTR-BROWSER-BENCH-V2)
+//! Browser-native JS workload and production Rune renderer, without the development bridge.
 
-#[cfg(target_family = "wasm")]
-mod wasm_bench {
-    use gpui::{
-        canvas, div, prelude::*, px, size, App, ApplicationHandle, Bounds, Context, Window,
-        WindowBounds, WindowOptions,
+#[cfg(target_arch = "wasm32")]
+mod browser {
+    use cavetto_rune_host_renderer::{frame_drawn, view, RuneView};
+    use cavetto_scene_mutation::{
+        contract::HostEvent,
+        ui_backend::{publish_ui_host_state, UiEventSink, UiHostState},
+        Scene,
     };
-    use cavetto_gpui_host_renderer::{render_scene_tree, EventDispatcherFn, HostStateTable};
-    use cavetto_scene_mutation::Scene;
+    use parking_lot::{Condvar, Mutex};
+    use rune::{AppHandle, AppSpec, Cx, El};
     use serde_json::{json, Value};
-    use std::borrow::Cow;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
+    use std::sync::{mpsc::Sender, Arc};
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen]
@@ -20,189 +22,149 @@ mod wasm_bench {
         #[wasm_bindgen(js_name = "__cavettoWebBenchOnEvents")]
         fn js_on_host_events(events_json: &str);
         #[wasm_bindgen(js_name = "__cavettoWebBenchOnFrame")]
-        fn js_on_frame_painted(frame_seq: u64, revision: u64, render_body_ms: f64);
+        fn js_on_frame_painted(seq: u64, revision: u64, render_body_ms: f64, visible: usize);
         #[wasm_bindgen(js_namespace = performance)]
         fn now() -> f64;
     }
 
-    struct WebBenchState {
-        scene: Rc<RefCell<Scene>>,
-        wake_tx: async_channel::Sender<()>,
-        _app_handle: Option<ApplicationHandle>,
+    struct Benchmark {
+        app: AppHandle<RuneView>,
+        shared: Arc<(Mutex<UiHostState>, Condvar)>,
     }
 
     thread_local! {
-        static WEB_BENCH: RefCell<Option<WebBenchState>> = const { RefCell::new(None) };
+        static PAGE: RefCell<Option<Rc<Benchmark>>> = const { RefCell::new(None) };
+        static START: Cell<Option<f64>> = const { Cell::new(None) };
     }
 
-    struct WebBenchView {
-        scene: Rc<RefCell<Scene>>,
-        host_state: Rc<RefCell<HostStateTable>>,
-        frame_seq: Rc<RefCell<u64>>,
+    fn page() -> Result<Rc<Benchmark>, JsValue> {
+        PAGE.with_borrow(Clone::clone)
+            .ok_or_else(|| JsValue::from_str("Start the benchmark window first"))
     }
 
-    impl WebBenchView {
-        fn new(
-            scene: Rc<RefCell<Scene>>,
-            host_state: Rc<RefCell<HostStateTable>>,
-            frame_seq: Rc<RefCell<u64>>,
-            wake_rx: async_channel::Receiver<()>,
-            cx: &mut Context<Self>,
-        ) -> Self {
-            cx.spawn(async move |this, cx| {
-                while let Ok(()) = wake_rx.recv().await {
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
-            Self {
-                scene,
-                host_state,
-                frame_seq,
+    struct Events;
+    impl UiEventSink for Events {
+        fn dispatch_events(
+            &self,
+            generation: u64,
+            events: Vec<HostEvent>,
+            reply: Option<Sender<Result<(), String>>>,
+        ) -> Result<(), String> {
+            let page = page().map_err(|_| "benchmark stopped")?;
+            if generation != page.shared.0.lock().generation {
+                return Err("stale browser benchmark input".into());
             }
+            let json = serde_json::to_string(&events).map_err(|e| e.to_string())?;
+            js_on_host_events(&json);
+            if let Some(reply) = reply {
+                let _ = reply.send(Ok(()));
+            }
+            Ok(())
         }
     }
 
-    impl Render for WebBenchView {
-        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let t2 = now();
-            let scene_snapshot = self.scene.borrow().clone();
-            let revision = scene_snapshot.revision();
-            let dispatcher: EventDispatcherFn = Rc::new(move |chain| {
-                if let Ok(json_str) = serde_json::to_string(&chain) {
-                    js_on_host_events(&json_str);
-                }
-            });
-
-            let tree = render_scene_tree(
-                &scene_snapshot,
-                self.host_state.clone(),
-                "web-main".to_string(),
-                dispatcher,
-                window,
-                cx,
-            );
-            let render_body_ms = (now() - t2).max(0.0);
-
-            let hs_paint = self.host_state.clone();
-            let seq_cell = self.frame_seq.clone();
-            let frame_sync = canvas(
-                |_, _, _| {},
-                move |_bounds: Bounds<_>, _, _window, _cx| {
-                    let next_seq = {
-                        let mut hs = hs_paint.borrow_mut();
-                        hs.frame_seq += 1;
-                        hs.frame_seq
-                    };
-                    *seq_cell.borrow_mut() = next_seq;
-                    js_on_frame_painted(next_seq, revision, render_body_ms);
-                },
-            )
-            .absolute()
-            .inset_0()
-            .size_full();
-
-            div().size_full().relative().child(tree).child(frame_sync)
-        }
+    fn workload(state: &RuneView, cx: &mut Cx<RuneView>) -> El {
+        START.set(Some(now()));
+        view(state, cx)
     }
 
     #[wasm_bindgen]
-    pub fn cavetto_bench_web_start(width: f32, height: f32) {
-        gpui_platform::web_init();
-        let scene = Rc::new(RefCell::new(Scene::default()));
-        let host_state = Rc::new(RefCell::new(HostStateTable::new()));
-        let frame_seq = Rc::new(RefCell::new(0u64));
-        let (wake_tx, wake_rx) = async_channel::unbounded::<()>();
-
-        let scene_w = scene.clone();
-        let hs_w = host_state.clone();
-        let seq_w = frame_seq.clone();
-        let w = if width > 100.0 { width } else { 1280.0 };
-        let h = if height > 100.0 { height } else { 800.0 };
-
-        let platform = Rc::new(gpui_web::WebPlatform::new_with_backend(
-            false,
-            gpui_web::WebBackendPreference::WebGl,
+    pub fn cavetto_bench_web_start(width: f32, height: f32) -> Result<String, JsValue> {
+        if PAGE.with_borrow(Option::is_some)
+            || ![width, height].iter().all(|n| n.is_finite() && *n > 0.)
+        {
+            return Err(JsValue::from_str(
+                "Invalid benchmark window or duplicate start",
+            ));
+        }
+        let shared = Arc::new((
+            Mutex::new(UiHostState {
+                generation: 1,
+                ..Default::default()
+            }),
+            Condvar::new(),
         ));
-        let handle = gpui::Application::with_platform(platform).run_embedded(move |cx: &mut App| {
-            let _ = cx.text_system().add_fonts(vec![Cow::Borrowed(include_bytes!(
-                "../../../.zed-source/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
-            ))]);
-            let bounds = Bounds {
-                origin: gpui::point(px(0.0), px(0.0)),
-                size: size(px(w), px(h)),
-            };
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                move |_, cx| cx.new(|cx| WebBenchView::new(scene_w, hs_w, seq_w, wake_rx, cx)),
-            )
-            .expect("open gpui_web bench window");
-            cx.activate(true);
-        });
-
-        WEB_BENCH.with(|cell| {
-            *cell.borrow_mut() = Some(WebBenchState {
-                scene,
-                wake_tx,
-                _app_handle: Some(handle),
+        let state = RuneView::new(shared.clone(), Arc::new(Events));
+        let frames = shared.clone();
+        let mut spec = AppSpec::without_init("Cavetto Benchmark", (width, height), workload);
+        spec.setup = Some(RuneView::setup);
+        spec.poll = Some(|state, _, tx| state.poll(tx));
+        let app = state
+            .application(spec)
+            .font_url("/Inter-Regular.ttf")
+            .font_url("/Inter-Medium.ttf")
+            .font_url("/Inter-SemiBold.ttf")
+            .on_frame_drawn(move |runtime| {
+                let end = now();
+                let before = frames.0.lock().frame_seq;
+                frame_drawn(runtime);
+                let Some(start) = START.take() else { return };
+                let (seq, revision, visible) = {
+                    let host = frames.0.lock();
+                    (
+                        host.frame_seq,
+                        host.painted_scene_rev,
+                        host.painted_bounds.len(),
+                    )
+                };
+                if seq > before && visible > 0 && revision > 0 {
+                    js_on_frame_painted(seq, revision, end - start, visible);
+                }
             });
-        });
+        PAGE.replace(Some(Rc::new(Benchmark {
+            app: app.handle(),
+            shared,
+        })));
+        if let Err(message) = app.try_run() {
+            PAGE.replace(None);
+            return Err(JsValue::from_str(&message));
+        }
+        Ok(json!({
+            "backend": "rune",
+            "execution_mode": "web-native-js",
+            "build_profile": if cfg!(debug_assertions) { "debug" } else { "release" }
+        })
+        .to_string())
+    }
+
+    impl Benchmark {
+        fn publish(&self, scene: &Scene, generation: u64) {
+            publish_ui_host_state(&self.shared, scene, generation, |_| {});
+            self.app.update_if(|state, tx| {
+                tx.instant();
+                state.refresh_with_focus(false, tx)
+            });
+        }
     }
 
     #[wasm_bindgen]
     pub fn cavetto_bench_web_commit_batch(batch_json: &str) -> Result<String, JsValue> {
         let batch: Vec<Value> = serde_json::from_str(batch_json)
             .map_err(|e| JsValue::from_str(&format!("invalid batch JSON: {e}")))?;
-        WEB_BENCH.with(|cell| {
-            let guard = cell.borrow();
-            let rt = guard
-                .as_ref()
-                .ok_or_else(|| JsValue::from_str("cavetto_bench_web_start not called"))?;
-            let t_apply0 = now();
-            let ops_before;
-            let ops_after;
-            let rev;
-            let nodes;
-            {
-                let mut sc = rt.scene.borrow_mut();
-                ops_before = sc.operations();
-                sc.apply_batch(&batch)
-                    .map_err(|e| JsValue::from_str(&format!("Scene::apply_batch: {e}")))?;
-                ops_after = sc.operations();
-                rev = sc.revision();
-                nodes = sc.nodes().len();
-            }
-            let scene_apply_us = ((now() - t_apply0).max(0.0) * 1000.0).round();
-            let _ = rt.wake_tx.try_send(());
-            Ok(json!({
-                "ops": ops_after.saturating_sub(ops_before),
-                "rev": rev,
-                "nodes": nodes,
-                "scene_apply_us": scene_apply_us,
-            })
-            .to_string())
-        })
+        let page = page()?;
+        let (mut scene, generation) = {
+            let host = page.shared.0.lock();
+            (host.scene.clone(), host.generation)
+        };
+        let before = scene.operations();
+        scene
+            .apply_batch(&batch)
+            .map_err(|e| JsValue::from_str(&format!("Scene::apply_batch: {e}")))?;
+        let receipt = json!({
+            "ops": scene.operations().saturating_sub(before),
+            "rev": scene.revision(),
+            "nodes": scene.node_count(),
+        });
+        page.publish(&scene, generation);
+        Ok(receipt.to_string())
     }
 
     #[wasm_bindgen]
     pub fn cavetto_bench_web_reset() -> Result<(), JsValue> {
-        WEB_BENCH.with(|cell| {
-            let guard = cell.borrow();
-            let rt = guard
-                .as_ref()
-                .ok_or_else(|| JsValue::from_str("cavetto_bench_web_start not called"))?;
-            {
-                let mut sc = rt.scene.borrow_mut();
-                *sc = Scene::default();
-            }
-            let _ = rt.wake_tx.try_send(());
-            Ok(())
-        })
+        let page = page()?;
+        let generation = page.shared.0.lock().generation + 1;
+        page.publish(&Scene::default(), generation);
+        Ok(())
     }
 
     #[wasm_bindgen]

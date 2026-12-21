@@ -83,9 +83,12 @@ const MotionGroupContext = createContext<(() => string) | null>(null);
 
 /** UI Kit primitive for the `MotionGroup` component. */
 export function MotionGroup(props: MotionGroupProps) {
+  let nodeRef: SceneNode | null = null;
   const groupId = () => props.groupId || props.id || "motion-group";
   onSettled(() => {
+    if (!nodeRef) return;
     registerMotionGroup({
+      node: nodeRef,
       groupId: groupId(),
       kind: props.mode === "sequence"
         ? { kind: "sequence" }
@@ -101,6 +104,7 @@ export function MotionGroup(props: MotionGroupProps) {
       <panel
         id={props.id}
         motionGroup={groupId()}
+        ref={(el: SceneNode) => { nodeRef = el; }}
         width={props.width}
         height={props.height}
         padding={props.padding}
@@ -120,9 +124,10 @@ export function SharedElement(props: SharedElementProps) {
   const elId = () => props.id || `shared-${props.sharedId || "item"}`;
 
   onSettled(() => {
-    if (!nodeRef) return;
+    const node = nodeRef;
+    if (!node) return;
     const id = elId();
-    registerSharedElement(nodeRef, {
+    registerSharedElement(node, {
       sharedId: props.sharedId,
       autoTransition: props.autoTransition,
       elementId: id,
@@ -130,9 +135,7 @@ export function SharedElement(props: SharedElementProps) {
       spring: props.spring || motion.spring.smooth,
     });
     return () => {
-      if (nodeRef) {
-        evictMotionElement(nodeRef, id, "SharedElement unmounted");
-      }
+      evictMotionElement(node, id, "SharedElement unmounted");
     };
   });
 
@@ -169,15 +172,16 @@ export function Animated(props: AnimatedProps) {
   let lastVal: number | undefined;
   const groupId = useContext(MotionGroupContext);
 
-  const emitForNode = (el: SceneNode, fromVal: unknown) => {
+  // Capture the complete command inside Solid's tracking scope. The effect
+  // only submits its snapshot and never reads a reactive prop at commit time.
+  const trackedAnimated = createMemo(() => {
     const channel = props.channel || props.prop || "opacity";
-    const target = props.value ?? props.to ?? 1;
-    emitMotion(el, {
+    return {
       trackId: props.trackId || `${props.id || "animated"}-${channel}`,
       elementId: props.id,
       channel,
-      from: fromVal,
-      to: target,
+      from: props.from,
+      to: props.value ?? props.to ?? 1,
       durationMs: props.duration ?? motion.duration.compact,
       easing: props.easing,
       spring: props.spring ?? (props.easing ? null : motion.spring.snappy),
@@ -191,30 +195,21 @@ export function Animated(props: AnimatedProps) {
       declaredFallback: props.declaredFallback,
       groupId: props.groupId ?? groupId?.() ?? null,
       actionOp: props.action,
-    });
-    lastVal = target;
-  };
-
-  onSettled(() => {
-    if (nodeRef) {
-      emitForNode(nodeRef, props.from ?? 0);
-    }
+    };
+  }, {
+    // Changing unrelated state must not restart an animation in progress.
+    equals: (a, b) => a.trackId === b.trackId && a.elementId === b.elementId
+      && a.channel === b.channel && a.to === b.to && a.actionOp === b.actionOp,
   });
 
-  const trackedAnimated = createMemo(
-    () => [props.channel || props.prop || "opacity", props.value ?? props.to ?? 1, props.action] as const,
-    { equals: (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] }
-  );
+  const submit = (command: ReturnType<typeof trackedAnimated>) => {
+    if (!nodeRef) return;
+    emitMotion(nodeRef, { ...command, from: command.from ?? lastVal ?? 0 });
+    lastVal = command.to;
+  };
 
-  createEffect(
-    trackedAnimated,
-    () => {
-      if (nodeRef) {
-        emitForNode(nodeRef, props.from ?? lastVal ?? 0);
-      }
-    },
-    { defer: true }
-  );
+  onSettled(() => submit(trackedAnimated()));
+  createEffect(trackedAnimated, submit, { defer: true });
 
   return (
     <panel

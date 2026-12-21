@@ -95,6 +95,19 @@ function compare(chain:boolean) {
       result.before=observe(s);
       s.once("close",()=>{
         result.after=observe(s);
+        if (native) {
+          // Only a fresh TLSSocket may dial. The closed connection must never
+          // retain its old peer identity or fall back to a plain TCP reconnect.
+          let code;
+          try {
+            s.connect({host: "127.0.0.1", port: server.address().port});
+          } catch (error) {
+            code = error.code;
+          }
+          if (code !== "ENOTSUP" || s.connecting || s.getPeerX509Certificate()) {
+            throw Error("Unexpected TLS reconnect or stale peer identity");
+          }
+        }
         server.close(()=>{
           const line=JSON.stringify({status:"PASS",payload:JSON.stringify(result)});
           if(native)cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","",line],["insert",1,2,null]]));

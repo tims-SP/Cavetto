@@ -5,14 +5,13 @@ import {EventEmitter} from "node:events";
 import type {CpuReply,Request} from "./thread-services.ts";
 import type {Returned} from "./thread-net-protocol.ts";
 import {postBindings,prepareBindings,restore} from "./thread-net-host.ts";
-import {service,disconnect} from "./thread-hub.ts";
+import {service,disconnect,reply} from "./thread-hub.ts";
 import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
 export {BroadcastChannel};
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
 import {notifyPort,type MessageEvent} from "./message-events.ts";
-import {Readable,Writable} from "node:stream";
-import {workerStdio} from "./worker-stdio.ts";
+import {StdioReader, StdioWriter, type StdioFrame} from "./worker-stdio.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
 const workerThreadsChannel = channel("worker_threads");
 export const isMainThread = true;
@@ -167,43 +166,6 @@ function validateResourceLimits(value: unknown): ResourceLimits {
   return {stackSizeMb: stack};
 }
 
-/** Node stream wrappers over the worker stdio transport. */
-class WorkerStdin extends Writable {
-  readonly #id: number;
-  constructor(id: number) {
-    super({decodeStrings: false});
-    this.#id = id;
-  }
-  override _write(chunk: unknown, encoding: BufferEncoding, callback: (error?: Error | null) => void) {
-    try {
-      const data = typeof chunk === "string" ? Buffer.from(chunk, encoding) : Buffer.from(chunk as Uint8Array);
-      if (workerStdio.send(this.#id, "stdin", data)) { callback(); return; }
-      workerStdio.onDrain(this.#id, "stdin", () => {
-        try {
-          if (workerStdio.send(this.#id, "stdin", data)) callback();
-          else callback(Object.assign(new Error("Worker stdin queue full"), {code: "ENOBUFS"}));
-        } catch (error) { callback(error as Error); }
-      });
-    } catch (error) { callback(error as Error); }
-  }
-  override _final(callback: (error?: Error | null) => void) {
-    try { workerStdio.end(this.#id, "stdin"); callback(); }
-    catch (error) { callback(error as Error); }
-  }
-}
-class WorkerOutput extends Readable {
-  readonly #id: number;
-  readonly #channel: "stdout" | "stderr";
-  constructor(id: number, channel: "stdout" | "stderr") {
-    super({highWaterMark: 65536});
-    this.#id = id;
-    this.#channel = channel;
-  }
-  override _read() { workerStdio.resume(this.#id, this.#channel); }
-  pushChunk(data: Uint8Array) { return this.push(Buffer.from(data)); }
-  endStream() { this.push(null); }
-}
-
 type CpuSample = {user: number; system: number};
 type CpuPending = {resolve: (sample: CpuSample) => void; reject: (error: Error) => void};
 let cpuRequest = 0;
@@ -232,9 +194,9 @@ export class Worker extends EventEmitter {
   #id = nextThreadId++;
   #stopping = false;
   readonly #name: string;
-  readonly #stdin: WorkerStdin | null;
-  readonly #stdout: WorkerOutput;
-  readonly #stderr: WorkerOutput;
+  readonly #stdin: StdioWriter | null;
+  readonly #stdout: StdioReader;
+  readonly #stderr: StdioReader;
   readonly #cpuPending = new Map<number, CpuPending>();
   readonly #resourceLimits: ResourceLimits;
   constructor(filename: string, options: Options = {}) {
@@ -249,16 +211,14 @@ export class Worker extends EventEmitter {
       throw Object.assign(new TypeError("Expected a worker name"),{code:"ERR_INVALID_ARG_TYPE"});
     this.#name=options.name?.trim() || "WorkerThread";
     const stdinEnabled = options.stdin === true;
-    this.#stdin = stdinEnabled ? new WorkerStdin(this.#id) : null;
+    const send = (frame: StdioFrame) => !this.#stopping && this.#id !== -1 && reply(this.#id, frame);
+    this.#stdin = stdinEnabled ? new StdioWriter("stdin", send) : null;
     // Node always exposes stdout/stderr Readables; without explicit opt-in the
     // bytes are forwarded to the application's own process streams.
-    this.#stdout = new WorkerOutput(this.#id, "stdout");
-    this.#stderr = new WorkerOutput(this.#id, "stderr");
+    this.#stdout = new StdioReader("stdout", send);
+    this.#stderr = new StdioReader("stderr", send);
     if (options.stdout !== true) this.#forward(this.#stdout, process.stdout);
     if (options.stderr !== true) this.#forward(this.#stderr, process.stderr);
-    workerStdio.setSender((id, frame) => {
-      rpc("worker_service", id, encodeMessage(frame));
-    });
     const value=options.workerData ?? null;
     const list=options.transferList;
     const startup=list?.length ? prepareBindings(value,list) : undefined;
@@ -274,12 +234,9 @@ export class Worker extends EventEmitter {
     startup?.validate();
     startWorker(this.#id, filename, input, ids, buffers, variables===null);
     startup?.commit(this.#id);
-    // Register stdio sinks only after the worker actually started.
-    workerStdio.attach(this.#id, "stdout", this.#stdout);
-    workerStdio.attach(this.#id, "stderr", this.#stderr);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
       if (kind === "service") {
-        const frame=value as Request|Returned|CpuReply;
+        const frame=value as Request|Returned|CpuReply|StdioFrame;
         if (frame.kind === "cpu") {
           const pending = this.#cpuPending.get(frame.request);
           if (pending) {
@@ -293,11 +250,18 @@ export class Worker extends EventEmitter {
           return;
         }
         if(frame.kind==="returnBindings") return this.emit("message",restore(this.#id,frame));
-        if(workerStdio.intercept(this.#id, frame)) return;
+        if (frame.kind === "stdio") {
+          if (frame.channel === "stdin") {
+            if ("ack" in frame) this.#stdin?.acknowledge();
+          } else {
+            const stream = frame.channel === "stdout" ? this.#stdout : this.#stderr;
+            stream.receive(frame);
+          }
+          return;
+        }
         return service(this.#id,frame);
       }
       if (kind === "exit") {
-        workerStdio.close(this.#id);
         disconnect(this.#id);
         workerEvents.delete(this.#id);
         for (const pending of this.#cpuPending.values()) {
@@ -305,6 +269,10 @@ export class Worker extends EventEmitter {
         }
         this.#cpuPending.clear();
         this.#id = -1;
+        this.#stdin?.disconnect();
+        // Host exit follows the final service frame, including exit listeners.
+        this.#stdout.finish();
+        this.#stderr.finish();
       }
       this.emit(kind, kind === "error" ? new Error(String(value)) : value);
     },{referenced:true}));
@@ -314,7 +282,7 @@ export class Worker extends EventEmitter {
     }
   }
   /** Forward a worker output stream to an application stream without ending it. */
-  #forward(source: WorkerOutput, target: NodeJS.WritableStream) {
+  #forward(source: StdioReader, target: NodeJS.WritableStream) {
     const onData = (chunk: Buffer) => { target.write(chunk); };
     source.on("data", onData);
     source.once("end", () => { source.off("data", onData); });
@@ -396,7 +364,6 @@ export class Worker extends EventEmitter {
   async terminate(): Promise<number> {
     if (this.#id === -1) return 0;
     if (!this.#stopping) {
-      workerStdio.end(this.#id, "stdin");
       rpc("worker_stop", this.#id);
       this.#stopping = true;
     }

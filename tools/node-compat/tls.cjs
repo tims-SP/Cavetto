@@ -15,6 +15,8 @@ class TLSSocket extends Socket{
  #session=null;
  #ticket;
  #hasCA;#rejectUnauthorized;#servername;
+ #dialed = false;
+ #ca;
  constructor(socket,settings){
   const wrap=socket instanceof Socket && settings?.isServer===true;
   const options=wrap ? settings : socket??settings??{};
@@ -23,7 +25,8 @@ class TLSSocket extends Socket{
   this._trace=options.enableTrace===true;
   this.authorized=false;
   this.authorizationError=null;
-  this.#hasCA=options.ca!==undefined||hasDefaultOverride();
+  this.#ca = options.ca;
+  this.#hasCA = options.ca !== undefined || hasDefaultOverride();
   this.#rejectUnauthorized=options.rejectUnauthorized!==false;
   this.#servername=options.servername;
   this.servername=null;
@@ -71,13 +74,20 @@ class TLSSocket extends Socket{
   if(this.destroyed)throw new TypeError('Cannot set servername on a destroyed socket');
   this.#servername=name;
  }
- connect(...args){
-  const cb=typeof args.at(-1)==='function'?args.pop():undefined;
-  const port=args.shift();
-  const host=typeof args[0]==='string'?args.shift():undefined;
-  const o=tlsContext.clientOptions(typeof port==='object'?port:{port,host,...args[0]});
-  if(cb)this.once('secureConnect',cb);
-  return dial(this,o,this.#servername);
+ connect(...args) {
+  // net.Socket permits reconnecting. A TLS socket belongs to one handshake.
+  if (this.#dialed || this.destroyed || this.connecting || this._id !== null || this._tlsInfo) {
+    throw Object.assign(new Error("Use a fresh TLS socket"), {code: "ENOTSUP"});
+  }
+  const {options, callback} = connectOptions(args);
+  const ca = options.ca ?? this.#ca;
+  const rejectUnauthorized = options.rejectUnauthorized ?? this.#rejectUnauthorized;
+  this.#dialed = true;
+  this.#ca = undefined;
+  this.#hasCA = ca !== undefined || hasDefaultOverride();
+  this.#rejectUnauthorized = rejectUnauthorized !== false;
+  if (callback) this.once("secureConnect", callback);
+  return dial(this, {...options, ca, rejectUnauthorized}, this.#servername);
  }
  _read(){
   // Socket.hostConnected replays demand after the secureConnect listeners.
@@ -293,14 +303,18 @@ function dial(s,o,override){
  }catch(e){queueMicrotask(()=>s.destroy(e))}
  return s;
 }
-function connect(...args){
- const cb=typeof args.at(-1)==='function'?args.pop():undefined;
- const port=args.shift();
- const host=typeof args[0]==='string'?args.shift():undefined;
- const o=tlsContext.clientOptions(typeof port==='object'?port:{port,host,...args[0]});
- const s=new TLSSocket(o);
- if(cb)s.once('secureConnect',cb);
- return dial(s,o);
+function connectOptions(args) {
+ const callback = typeof args.at(-1) === "function" ? args.pop() : undefined;
+ const port = args.shift();
+ const host = typeof args[0] === "string" ? args.shift() : undefined;
+ const options = tlsContext.clientOptions(typeof port === "object" ? port : {port, host, ...args[0]});
+ return {options, callback};
+}
+function connect(...args) {
+ const {options, callback} = connectOptions(args);
+ const socket = new TLSSocket(options);
+ if (callback) socket.once("secureConnect", callback);
+ return dial(socket, options);
 }
 function tlsVersion(options){
  const method=options?.secureProtocol;

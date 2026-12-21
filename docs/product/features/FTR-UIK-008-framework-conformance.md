@@ -28,4 +28,4 @@ Do not create a synthetic multi-framework runtime abstraction and do not add fra
 ## 3. Acceptance Criteria
 
 - All 81 components export from `packages/ui-kit/solid/index.js` and pass TS contract validation.
-- Interactive Settings/Retry/Capability and [Redux](../../specs/evidence-replay-and-testing.md) apps pass real [GPUI](../../specs/gpui-backend.md) Host input E2E tests, not JS-only callback dispatch.
+- Verify Settings, Retry, Capability and [Redux](../../specs/evidence-replay-and-testing.md) using real [Rune](../../specs/rune-backend.md) input, a visible state change and a corresponding draw. Keep JS-only dispatch results separate.

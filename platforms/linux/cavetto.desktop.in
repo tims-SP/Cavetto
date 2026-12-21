@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Cavetto
+GenericName=Application workspace
+GenericName[zh_CN]=应用工作区
+Comment=Read articles, collect notes and manage your files
+Comment[zh_CN]=阅读文章、整理笔记和管理文件
+Exec=@EXEC@
+Icon=io.github.tims_sp.Cavetto
+Categories=Office;
+Keywords=RSS;Reader;Board;Files;Books;
+Keywords[zh_CN]=阅读器;看板;文件;书籍;
+Terminal=false
+StartupNotify=false
+StartupWMClass=io.github.tims_sp.Cavetto

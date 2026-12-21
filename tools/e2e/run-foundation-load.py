@@ -160,7 +160,7 @@ def verify(args, env, root, report):
             # Record only known diagnostic text. Never retain the ready descriptor, endpoint,
             # credentials, session dump, stderr or arbitrary Host errors.
             for reason in ("timed out waiting for current layout", "JS dispatch timeout",
-                           "GPUI window dispatch timeout", "stale input generation",
+                           "Rune window dispatch timeout", "stale input generation",
                            "fenced controller lease epoch", "hot reload timed out before commit"):
                 if reason in error["message"]:
                     sample["reason"] = reason
@@ -188,6 +188,14 @@ def verify(args, env, root, report):
                         (revision is None or revision == data["sceneRevision"]), "incoherent scene")
                 return data["matches"][0]
         return foundation.until(painted, 45)
+
+    def open_reader():
+        node("home")
+        node("nav-reader")
+        result = cli("act", "nav-reader", "--action", "click")["outcome"]
+        require(result["routedPublicId"] == "nav-reader" and result["route"] == "host_input"
+                and result["listenerInvoked"] and result["sceneCommitted"], "Reader launcher failed")
+        check_reader(0, result["sceneRevision"])
 
     def check_reader(index, revision=None):
         require(node("article-title", revision)["name"] == titles[index], "unexpected Reader title")
@@ -236,7 +244,7 @@ def verify(args, env, root, report):
     def advanced(data):
         require(data["old_generation"] == f"gen-{generation}" and
                 data["new_generation"] == f"gen-{generation + 1}", "reload skipped a generation")
-        check_reader(0)
+        open_reader()
         checkpoint("committed", generation + 1)
         return generation + 1
 
@@ -251,7 +259,7 @@ def verify(args, env, root, report):
                 "unexpected Foundation target")
         report["target"] = {k: target[k] for k in ("os", "arch", "engine", "framework", "buildProfile")}
         generation = 1
-        check_reader(0)
+        open_reader()
         position = f"1 / {report['input']['rss_items']}"
         page = cli("query", "--text", position, "--allow-ambiguous")
         require(page["boundsConsistent"] and any(m["name"] == position for m in page["matches"]),
@@ -270,7 +278,7 @@ def verify(args, env, root, report):
             cli(*NEXT, lease=previous, reject=("PERMISSION_DENIED", "fenced controller lease epoch"))
             check_reader(0)
 
-        # Queue a real GPUI click in the old workspace as its replacement stages.
+        # Queue a real Rune click in the old workspace as its replacement stages.
         phase = "overlap"
         bounds = node("article-next")["bounds"]
         with delayed_preferences(skin, lambda: cli(*RELOAD)) as reload_request:

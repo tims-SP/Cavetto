@@ -113,7 +113,7 @@ Track each component separately as:
 - `reference_pending`: upstream source and behavior not yet pinned.
 - `contract_ready`: API, state, behavior, primitive dependencies and tests specified.
 - `implemented`: framework implementation exists.
-- `host_verified`: real GPUI rendering and interaction evidence exists.
+- `host_verified` requires input and drawing evidence from the actual target with the current Rune backend.
 - `cross_framework_verified`: all currently supported framework adapters pass conformance.
 
 A component is not complete merely because its source compiles.

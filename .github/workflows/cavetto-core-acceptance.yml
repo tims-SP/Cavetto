@@ -1,7 +1,7 @@
 name: Cavetto Core SpiderMonkey target checks
 on:
   push:
-    branches: [main, codex/core-spidermonkey-48]
+    branches: [main, refactor/rune-desktop]
     paths:
       - 'apps/**'
       - 'crates/**'
@@ -15,6 +15,8 @@ on:
       - 'package*.json'
       - '.github/workflows/cavetto-core-acceptance.yml'
       - '.github/workflows/cavetto-core-target.yml'
+      - '.github/workflows/cavetto-linux-desktop.yml'
+      - 'assets/brand/cavetto/app-icons/**'
       - '!crates/cavetto-bench-*/**'
       - '!crates/cavetto-dev-cli/**'
       - '!crates/cavetto-dev-mcp/**'
@@ -49,6 +51,8 @@ on:
       - 'package*.json'
       - '.github/workflows/cavetto-core-acceptance.yml'
       - '.github/workflows/cavetto-core-target.yml'
+      - '.github/workflows/cavetto-linux-desktop.yml'
+      - 'assets/brand/cavetto/app-icons/**'
       - '!crates/cavetto-bench-*/**'
       - '!crates/cavetto-dev-cli/**'
       - '!crates/cavetto-dev-mcp/**'
@@ -88,63 +92,90 @@ jobs:
     name: linux
     if: >-
       (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'linux')) &&
-      (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'linux'))
+      (github.event_name != 'push' || github.ref_name != 'refactor/rune-desktop' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'linux'))
     uses: ./.github/workflows/cavetto-core-target.yml
     with:
       target: linux
       runner: ubuntu-24.04
-      profile: android
+  linux-desktop:
+    name: Linux installed desktop
+    if: >-
+      (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'linux')) &&
+      (github.event_name != 'push' || github.ref_name != 'refactor/rune-desktop' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'linux'))
+    uses: ./.github/workflows/cavetto-linux-desktop.yml
   web:
     name: web
     if: >-
       (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'web')) &&
-      (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'web'))
+      (github.event_name != 'push' || github.ref_name != 'refactor/rune-desktop' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'web'))
     uses: ./.github/workflows/cavetto-core-target.yml
     with:
       target: web
       runner: ubuntu-24.04
-      profile: android
+  rune-pair:
+    name: Linux Desktop and Web Preview acceptance
+    needs: [linux, linux-desktop, web]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify both Rune hosts from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -m pip install -r tools/tests/requirements.txt
+          api="repos/$GITHUB_REPOSITORY/actions"
+          for target in linux web; do
+            name="core-$target-$GITHUB_SHA"
+            id=$(gh api "$api/runs/$GITHUB_RUN_ID/artifacts?name=$name" --jq '.artifacts[] | select(.expired == false) | .id')
+            [[ "$id" =~ ^[0-9]+$ ]] || { echo "Missing or ambiguous $name"; exit 1; }
+            gh api "$api/artifacts/$id/zip" > "$RUNNER_TEMP/$target.zip"
+          done
+          python tools/verify_core_targets.py --pair --revision "$GITHUB_SHA" \
+            "$RUNNER_TEMP/linux.zip" "$RUNNER_TEMP/web.zip"
   windows:
     name: windows
     if: >-
       (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')) &&
       (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'windows')) &&
-      (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'windows'))
+      (github.event_name != 'push' || github.ref_name != 'refactor/rune-desktop' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'windows'))
     uses: ./.github/workflows/cavetto-core-target.yml
     with:
       target: windows
       runner: windows-latest
-      profile: android
   macos:
     name: macos
     if: >-
       (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')) &&
       (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'macos')) &&
-      (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'macos'))
+      (github.event_name != 'push' || github.ref_name != 'refactor/rune-desktop' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'macos'))
     uses: ./.github/workflows/cavetto-core-target.yml
     with:
       target: macos
       runner: macos-15
-      profile: all-runtime
   ios-simulator:
     name: ios-simulator
     if: >-
       (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')) &&
       (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'ios-simulator')) &&
-      (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'ios-simulator'))
+      (github.event_name != 'push' || github.ref_name != 'refactor/rune-desktop' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'ios-simulator'))
     uses: ./.github/workflows/cavetto-core-target.yml
     with:
       target: ios-simulator
       runner: macos-15
-      profile: all-runtime
   android-emulator:
     name: android-emulator
     if: >-
       (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')) &&
       (github.event_name != 'workflow_dispatch' || inputs.targets == '' || contains(inputs.targets, 'android-emulator')) &&
-      (github.event_name != 'push' || github.ref_name != 'codex/core-spidermonkey-48' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'android-emulator'))
+      (github.event_name != 'push' || github.ref_name != 'refactor/rune-desktop' || !contains(github.event.head_commit.message, 'Core-Targets:') || contains(github.event.head_commit.message, 'android-emulator'))
     uses: ./.github/workflows/cavetto-core-target.yml
     with:
       target: android-emulator
       runner: ubuntu-24.04
-      profile: android

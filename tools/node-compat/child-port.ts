@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 // Bundled only into a predeclared worker entry. No app or OS bindings are installed.
-import {exit,exitCode,hasExited,runEntry} from "./worker-exit.ts";
+import {exit, exitCode, notifyExit} from "./worker-exit.ts";
 import {installFinalization} from "./process-finalization.ts";
 import {control} from "./worker-control.ts";
 import {environment} from "./process-env.ts";
@@ -15,8 +15,7 @@ import {filesBusy,receiveFile,setupFiles} from "./worker-files.ts";
 import type {FileReply} from "./thread-file-protocol.ts";
 import type {NetReply,Transfer} from "./thread-net-protocol.ts";
 import {encodeMessage} from "./thread-message.ts";
-import {Readable,Writable} from "node:stream";
-import {childStdio} from "./worker-stdio.ts";
+import {StdioReader, StdioWriter, type StdioFrame} from "./worker-stdio.ts";
 type CpuRequest = {kind: "cpu"; request: number};
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
@@ -25,7 +24,7 @@ type WorkerInput = {filename: string; variables: [string,string][]|null; id: num
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadReceive: (message: unknown) => void;
-  __cavettoThreadService: (frame:Reply|NetReply|FileReply|Transfer|CpuRequest)=>void;
+  __cavettoThreadService: (frame:Reply|NetReply|FileReply|Transfer|StdioFrame|CpuRequest)=>void;
   __cavettoThreadTake: () => string;
 };
 const input = host.__cavettoThreadInput;
@@ -64,14 +63,21 @@ process.exit=exit;
 connect(threadId,frame=>transmit("service",encodeMessage(frame)));
 setupNet(frame=>transmit("service",encodeMessage(frame)));
 setupFiles(frame=>transmit("service",encodeMessage(frame)));
-host.__cavettoThreadService=frame=>runEntry(()=>{
+host.__cavettoThreadService = frame => {
   if(frame.kind==="file") return receiveFile(frame);
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="cpu") return deliverCpu(frame);
   if(frame.kind==="bindings") { parentPort.emit("message",unpackTransfer(frame));return; }
-  if(childStdio.interceptChild(frame)) return;
+  if (frame.kind === "stdio") {
+    if (frame.channel === "stdin") stdinStream.receive(frame);
+    else if ("ack" in frame) {
+      const stream = frame.channel === "stdout" ? stdoutStream : stderrStream;
+      stream.acknowledge();
+    }
+    return;
+  }
   deliver(frame);
-});
+};
 function deliverCpu(frame: CpuRequest) {
   let reply: CpuReply;
   try {
@@ -93,57 +99,43 @@ class ParentPort extends EventEmitter {
 }
 export const parentPort = new ParentPort();
 
-/** Worker-side stdio streams. */
-class WorkerStdin extends Readable {
-  constructor() { super({highWaterMark: 65536}); }
-  override _read() { childStdio.resumeChild("stdin"); }
-  pushChunk(data: Uint8Array) { return this.push(Buffer.from(data)); }
-  endStream() { this.push(null); }
+function sendStdio(frame: StdioFrame) {
+  transmit("service", encodeMessage(frame));
+  return true;
 }
-class WorkerOutput extends Writable {
-  readonly #channel: "stdout" | "stderr";
-  constructor(channel: "stdout" | "stderr") {
-    super({decodeStrings: false});
-    this.#channel = channel;
-  }
-  override _write(chunk: unknown, encoding: BufferEncoding, callback: (error?: Error | null) => void) {
-    try {
-      const data = typeof chunk === "string" ? Buffer.from(chunk, encoding) : Buffer.from(chunk as Uint8Array);
-      if (childStdio.sendChild(this.#channel, data)) { callback(); return; }
-      childStdio.onDrainChild(this.#channel, () => {
-        try {
-          if (childStdio.sendChild(this.#channel, data)) callback();
-          else callback(Object.assign(new Error("Worker output queue full"), {code: "ENOBUFS"}));
-        } catch (error) { callback(error as Error); }
-      });
-    } catch (error) { callback(error as Error); }
-  }
-}
-const stdinEnabled = input.stdin === true;
-// Node always exposes process.stdin as a Readable in a worker; when the parent
-// did not enable stdin it is already at end-of-input.
-const stdinStream = new WorkerStdin();
-const stdoutStream = new WorkerOutput("stdout");
-const stderrStream = new WorkerOutput("stderr");
-childStdio.attachChild("stdin", stdinStream);
-if (!stdinEnabled) stdinStream.endStream();
-childStdio.setSender(frame => transmit("service", encodeMessage(frame)));
-childStdio.setStdinEnabled(stdinEnabled);
+const stdinStream = new StdioReader("stdin", sendStdio);
+const stdoutStream = new StdioWriter("stdout", sendStdio);
+const stderrStream = new StdioWriter("stderr", sendStdio);
+if (!input.stdin) stdinStream.finish();
 // Node exposes worker stdio through the process object, not worker_threads.
 Object.defineProperty(process, "stdin", {value: stdinStream, configurable: true, enumerable: true});
 Object.defineProperty(process, "stdout", {value: stdoutStream, configurable: true, enumerable: true});
 Object.defineProperty(process, "stderr", {value: stderrStream, configurable: true, enumerable: true});
-host.__cavettoThreadReceive = message => runEntry(()=>{ parentPort.emit("message", message); });
+host.__cavettoThreadReceive = message => { parentPort.emit("message", message); };
+let checkingExit = false;
+let exiting = false;
+function outputPending() {
+  return stdoutStream.writableLength > 0 || stderrStream.writableLength > 0;
+}
 host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
-  const idle=()=>(closed || !parentPort.listenerCount("message")) && !busy() && !netBusy() && !filesBusy() &&
-    !childStdio.stdinWaiting() && childStdio.pendingOutput() === 0;
-  if (idle()) runEntry(()=>{process.emit("beforeExit",exitCode())});
-  const done=hasExited()||idle();
-  if(done&&!hasExited()){
-    childStdio.flushChild();
-    process.emit("exit",exitCode());
+  const idle = !exiting && (closed || !parentPort.listenerCount("message"))
+    && !busy() && !netBusy() && !filesBusy()
+    && !stdinStream.waiting && !outputPending();
+  if (idle && !checkingExit) {
+    checkingExit = true;
+    process.emit("beforeExit", exitCode());
+    // Return to SpiderMonkey so promise jobs can install listeners or start services.
+    return JSON.stringify({done: false, checkpoint: "beforeExit", messages: []});
   }
-  return JSON.stringify({done,exitCode:exitCode(),messages:[]});
+  checkingExit = false;
+  if (idle) {
+    exiting = true;
+    notifyExit();
+    // Listener jobs run after this return value has been serialized. Read the
+    // writable lengths on the next turn, after those jobs can enqueue bytes.
+    return JSON.stringify({done: false, checkpoint: "exit", messages: []});
+  }
+  return JSON.stringify({done: exiting && !outputPending(), exitCode: exitCode(), messages: []});
 };

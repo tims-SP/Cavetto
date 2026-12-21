@@ -78,6 +78,10 @@ function setupScene(nodeCount = 64) {
   }
   heroA = animNodes[0];
   heroB = animNodes[Math.max(1, nodeCount - 2)];
+  if (heroA && heroB) {
+    setAttr(heroA, "sharedId", "b4-shared");
+    setAttr(heroB, "sharedId", "b4-shared");
+  }
   flush();
 }
 
@@ -223,7 +227,7 @@ globalThis.__cavettoB4Run = function (opts = {}) {
         const resJson = JSON.stringify({
           proof: typeof globalThis.cavettoVmProof === "function"
             ? globalThis.cavettoVmProof()
-            : { engine: "native-js", inHermesRuntime: false },
+            : { engine: "native-js" },
           frames_executed: frameIdx,
           total_mutation_ops: totalBatches,
           cancelled_midflight: cancelledCount,

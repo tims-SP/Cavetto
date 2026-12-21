@@ -1,6 +1,6 @@
 # Cavetto Design Tokens (P1)
 
-- **Status:** Accepted P1 specification (authoritative token source implemented in [`packages/ui-kit/tokens.ts`](../../packages/ui-kit/tokens.ts), re-exported via [`tokens.js`](../../packages/ui-kit/tokens.js), replacing old Slate/Blue defaults and [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) hardcoded colors)
+- **Status:** Accepted P1 specification. [UI Kit](../ui-kit/README.md) tokens are defined in [`tokens.ts`](../../packages/ui-kit/tokens.ts) and re-exported through [`tokens.js`](../../packages/ui-kit/tokens.js).
 - **Visual authority:** [Visual Language (VISUAL_LANGUAGE.md)](./VISUAL_LANGUAGE.md)
 
 ## 1. Semantic Theme Tokens
@@ -27,8 +27,9 @@
 | `accentForeground` | `#1B1C1A` | High-contrast ink on Grey Blue |
 | `warning` | `#D6A477` | Warning / attention badge & border (Brand Warm Gold) |
 | `warningForeground` | `#1B1C1A` | High-contrast ink on Warm Gold |
-| `destructive` | `#C85A54` | Destructive action fill |
-| `destructiveHover` | `#B54B45` | Destructive hover fill |
+| `errorText` | `#F3918A` | Validation error text on a dark surface |
+| `destructive` | `#B5443E` | Destructive action fill |
+| `destructiveHover` | `#9E3934` | Destructive hover fill |
 | `destructiveForeground` | `#F4F1EA` | Text on destructive |
 | `border` | `#444741` | Default `1px` structural hairline |
 | `input` | `#1F201D` | Input control background |
@@ -56,7 +57,8 @@
 | `accent` | `#546D8E` | Accessible Grey Blue accent |
 | `accentForeground` | `#F4F1EA` | Warm White ink on accent |
 | `warning` | `#B87D4B` | Accessible Warm Gold warning fill |
-| `warningForeground` | `#F4F1EA` | Warm White ink on warning |
+| `warningForeground` | `#1B1C1A` | Dark ink on warning |
+| `errorText` | `#9E3934` | Validation error text on a light surface |
 | `destructive` | `#B5443E` | Destructive action fill |
 | `destructiveHover` | `#9E3934` | Destructive hover fill |
 | `destructiveForeground` | `#F4F1EA` | Warm White ink on destructive |
@@ -64,6 +66,8 @@
 | `input` | `#FFFFFF` | Input control background |
 | `ring` | `#4E6B56` | Keyboard / pointer focus ring |
 | `backdrop` | `#27292699` | Modal backdrop scrim |
+
+The [UI Kit tests](../../tools/tests/test_uikit_parity.mjs) check a minimum contrast ratio of 4.5 to 1 for normal text in these foreground and background pairs, including button hover fills. Use the errorText token for a text warning on a surface and destructiveForeground for the text on a destructive button. Test opacity, gradients and overlapping layers separately in the target window.
 
 ## 2. Scale Tokens
 
@@ -79,4 +83,5 @@
 ## 3. Clean-Break Implementation Mapping
 
 1. [`packages/ui-kit/tokens.ts`](../../packages/ui-kit/tokens.ts) (re-exported by [`packages/ui-kit/tokens.js`](../../packages/ui-kit/tokens.js)) is the single JS/TS realization of these tokens and must not retain old Slate/Blue hex constants.
-2. [`crates/cavetto-gpui-host-renderer/src/renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) fallback defaults (viewport background, button, input, divider, overlay border/bg, modal backdrop) align directly to the Dark Theme Architectural Graphite tokens above.
+2. The [Foundation workspace](../../apps/foundation/app.tsx) has its own dark and light palettes for [#167](https://github.com/tims-SP/Cavetto/pull/167). Its paper colors are `#0B0B0D` and `#FFFFFF`. Component states use the selected palette.
+3. Explicit [Scene](../specs/scene-and-host.md) colors determine the rendered theme. The [Rune](../specs/rune-backend.md) [renderer](../../crates/cavetto-rune-host-renderer/src/renderer.rs) provides fallback colors for unspecified values. Set the surface and foreground together when defining dark controls.

@@ -1,7 +1,14 @@
 //! Spec: docs/specs/capability-and-platform.md (CON-APP-GATEWAY, CON-NETWORK-GATEWAY, CON-PLATFORM-CORE, CTR-PLATFORM-NATIVE-API, CTR-NETWORK-GATEWAY)
+mod credential_vault;
+pub use credential_vault::CredentialVault;
 mod persistence;
 mod app_gateway;
 pub use app_gateway::{AppGateway, FileLock};
+
+mod file_dialog;
+pub use file_dialog::{
+    FileDialog, FileDialogReport, FileDialogResult, FileDialogSupport, InstallationFile, WebSelection,
+};
 
 pub mod linux_host;
 pub mod native_hosts;
@@ -138,6 +145,109 @@ mod tests {
     }
 
     #[test]
+    fn foreign_generation_cannot_resolve_or_consume_pending_prompt() {
+        let dir = TempDir::new().unwrap();
+        let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let backend = LinuxHostBackend::new(dir.path().join("app"), engine.clone()).unwrap();
+        let c = ctx();
+        assert!(backend
+            .invoke(&c, "clipboard", "write", &json!({"text": "hi"}))
+            .is_err());
+        let pending = engine.pending_prompts();
+        assert_eq!(pending.len(), 1);
+        let pid = pending[0].prompt_id.clone();
+        let cap = pending[0].capability_id.clone();
+        let other = ExecutionContext {
+            generation_id: "gen-2".into(),
+            ..ctx()
+        };
+        assert!(matches!(
+            engine.resolve_prompt(&other, &pid, true, GrantScope::AllowOnce),
+            Err(PermissionError::PromptNotFound { .. })
+        ));
+        assert!(engine.pending_prompts().iter().any(|p| p.prompt_id == pid));
+        assert!(matches!(
+            engine.resolve_prompt(&other, &pid, false, GrantScope::AllowOnce),
+            Err(PermissionError::PromptNotFound { .. })
+        ));
+        assert!(engine.pending_prompts().iter().any(|p| p.prompt_id == pid));
+        let same_generation = ExecutionContext {
+            operation_id: Some("op-cap-2".into()),
+            trace_id: "trace-cap-2".into(),
+            ..ctx()
+        };
+        engine
+            .resolve_prompt(&same_generation, &pid, true, GrantScope::AllowOnce)
+            .unwrap();
+        assert!(matches!(
+            engine.resolve_prompt(&same_generation, &pid, true, GrantScope::AllowOnce),
+            Err(PermissionError::PromptNotFound { .. })
+        ));
+        let first = engine.evaluate(&same_generation, &cap, None, None, false);
+        let second = engine.evaluate(&same_generation, &cap, None, None, false);
+        assert!(first.allowed);
+        assert!(!second.allowed);
+    }
+
+    #[test]
+    fn stale_prompt_is_rejected_after_revocation_or_generation_exit() {
+        for revoke in [true, false] {
+            let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+            let dir = TempDir::new().unwrap();
+            let _backend = LinuxHostBackend::new(dir.path().join("app"), engine.clone()).unwrap();
+            let c = ctx();
+            let d = engine.evaluate(&c, "clipboard", None, None, true);
+            assert!(!d.allowed);
+            let pid = d.prompt_id.expect("pending clipboard decision");
+            if revoke {
+                engine
+                    .deny_or_revoke(&c, "clipboard", false, "manual revoke")
+                    .unwrap();
+            } else {
+                assert_eq!(engine.teardown_generation(&c.generation_id), 0);
+            }
+            assert!(matches!(
+                engine.resolve_prompt(&c, &pid, true, GrantScope::AllowOnce),
+                Err(PermissionError::PromptNotFound { .. })
+            ));
+            assert!(engine.pending_prompts().is_empty());
+            if revoke {
+                let d = engine.evaluate(&c, "clipboard", None, None, false);
+                assert!(!d.allowed);
+                assert_eq!(d.state, PermissionState::Denied);
+            }
+        }
+    }
+
+    #[test]
+    fn denying_one_of_two_queued_requests_invalidates_both() {
+        let dir = TempDir::new().unwrap();
+        let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let backend = LinuxHostBackend::new(dir.path().join("app"), engine.clone()).unwrap();
+        let c = ctx();
+        assert!(backend
+            .invoke(&c, "clipboard", "write", &json!({"text":"a"}))
+            .is_err());
+        assert!(backend
+            .invoke(&c, "clipboard", "write", &json!({"text":"b"}))
+            .is_err());
+        let pending = engine.pending_prompts();
+        assert_eq!(pending.len(), 2);
+        let (denied_id, other_id) = (pending[0].prompt_id.clone(), pending[1].prompt_id.clone());
+        engine
+            .resolve_prompt(&c, &denied_id, false, GrantScope::AllowOnce)
+            .unwrap();
+        assert!(matches!(
+            engine.resolve_prompt(&c, &other_id, true, GrantScope::AllowOnce),
+            Err(PermissionError::PromptNotFound { .. })
+        ));
+        assert!(engine.pending_prompts().is_empty());
+        let d = engine.evaluate(&c, "clipboard", None, None, false);
+        assert!(!d.allowed);
+        assert_eq!(d.state, PermissionState::Denied);
+    }
+
+    #[test]
     fn default_deny_prompt_persistence_revoke_and_lifecycle_cleanup() {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(
@@ -180,8 +290,8 @@ mod tests {
         assert!(!engine.is_handle_active(&h));
 
         // AppLifecyclePhase transition deactivates handles cleanly
-        engine.grant(&c, "credentials.secure", GrantScope::Session).unwrap();
-        let h2 = engine.register_handle("credentials.secure", "gen-1", "session").unwrap();
+        engine.grant(&c, "file.picker", GrantScope::Session).unwrap();
+        let h2 = engine.register_handle("file.picker", "gen-1", "session").unwrap();
         assert_eq!(engine.set_lifecycle_phase(AppLifecyclePhase::Background), 1);
         assert!(!engine.is_handle_active(&h2));
 
@@ -338,17 +448,29 @@ mod tests {
             mac.registry().resolve_feature("os.health", "os.health"),
             DomainResolution::Selected {
                 provider_id: "macos.os.health".into(),
-                implementation: "macos-darwin-sysctl".into(),
+                implementation: "macos-host-sw-vers".into(),
             }
         );
-        mac.invoke(&c, "os.health", "probe", &json!({})).unwrap();
-        assert_eq!(mac.environment().snapshot("os.health").unwrap().domain_revision, 1);
+        let mac_health = mac.invoke(&c, "os.health", "probe", &json!({})).unwrap();
+        let mac_sample = mac.environment().snapshot("os.health").unwrap();
+        assert_eq!(mac_sample.domain_revision, 1);
+        assert_eq!(mac_sample.provenance.source_api, "macos-host-sw-vers");
+        assert_eq!(mac_sample.payload, mac_health);
+        if !cfg!(target_os = "macos") {
+            assert!(mac_health["product_version"].is_null() && mac_health["arch"].is_null());
+        }
 
         let win_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
         let win = WindowsHostBackend::new(dir.path().join("win2"), win_perms).unwrap();
         assert_eq!(win.runtime_reports().len(), 13);
-        win.invoke(&c, "os.health", "probe", &json!({})).unwrap();
-        assert_eq!(win.environment().snapshot("os.health").unwrap().domain_revision, 1);
+        let win_health = win.invoke(&c, "os.health", "probe", &json!({})).unwrap();
+        let win_sample = win.environment().snapshot("os.health").unwrap();
+        assert_eq!(win_sample.domain_revision, 1);
+        assert_eq!(win_sample.provenance.source_api, "windows-host-session");
+        assert_eq!(win_sample.payload, win_health);
+        if !cfg!(target_os = "windows") {
+            assert!(win_health["session_name"].is_null() && win_health["arch"].is_null());
+        }
 
         let ios_perms = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
         let ios = TargetProfileHostBackend::for_target("ios", dir.path().join("ios2"), ios_perms).unwrap();

@@ -1,0 +1,94 @@
+name: Cavetto Linux installed desktop
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Install and use the Linux desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      CARGO_BUILD_JOBS: 3
+      CARGO_INCREMENTAL: 0
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/tests/requirements.txt
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: '1.100.1'
+          cache: false
+      - name: Install build, packaging, X11 and Wayland test prerequisites
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils pkg-config clang cmake ninja-build dpkg-dev desktop-file-utils \
+            libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig1-dev fonts-dejavu-core fonts-noto-cjk libfreetype6-dev libasound2t64 \
+            libgl1-mesa-dri xvfb xauth xdotool imagemagick x11-utils xfwm4 dbus-daemon sway grim \
+            libglib2.0-bin tesseract-ocr tesseract-ocr-eng xdg-desktop-portal xdg-desktop-portal-gtk
+          python -m pip install -r tools/tests/requirements.txt
+          npm ci --no-audit --no-fund
+      - name: Record build identity and check the locked upstream graph
+        run: |
+          mkdir -p target/reports
+          git rev-parse HEAD > target/reports/revision.txt
+          rustc -vV > target/reports/toolchain.txt
+          python tools/verify_rune_dependencies.py
+          python -m unittest discover -s tools/tests -p 'test_linux_desktop*.py' -v
+          python -m unittest tools.tests.test_linux_manager tools.tests.test_linux_picker -v
+          python -m unittest tools.tests.test_build_media tools.tests.test_linux_audio -v
+      - name: Build and verify the two release packages
+        run: |
+          python tools/package_core.py linux --release --deb --out target/linux-desktop
+          (cd target/linux-desktop && sha256sum --check SHA256SUMS)
+      - name: Verify native stereo playback from this desktop build
+        shell: bash
+        run: |
+          mapfile -d '' -t archives < <(find target/desktop-v1/release/build -type f -name libcavetto_media.a -print0)
+          test "${#archives[@]}" -eq 1
+          python tools/e2e/run-linux-audio.py --archive "${archives[0]}" --out target/reports/pcm
+      - name: Prepare the release CLI and public SDK for signing isolated test apps
+        run: |
+          kit="$RUNNER_TEMP/cavetto-kit"
+          mkdir -p "$kit/bin"
+          cargo build --locked --release -p cavetto-dev-cli --bin cavetto-dev
+          install -m 755 target/release/cavetto-dev "$kit/bin/cavetto-dev"
+          npm pack ./packages/cavetto-sdk --pack-destination "$kit"
+      - name: Exercise the installed desktop and signed applications as a non-root user
+        run: |
+          kit="$RUNNER_TEMP/cavetto-kit"
+          sdk=("$kit"/cavetto-sdk-*.tgz)
+          test "${#sdk[@]}" -eq 1
+          test -f "${sdk[0]}"
+          python -u tools/e2e/run-linux-desktop.py --packages target/linux-desktop \
+            --out target/reports/installed --wayland --dev-home "$kit" --sdk "${sdk[0]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-desktop-evidence
+          path: target/reports
+          retention-days: 14
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-desktop
+          path: target/linux-desktop
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error

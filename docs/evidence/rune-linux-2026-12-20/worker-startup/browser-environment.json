@@ -1,0 +1,27 @@
+{
+  "platform": "Debian 13 x86_64",
+  "playwright": "1.62.0",
+  "webkit": [
+    {
+      "attempt": 1,
+      "status": "blocked",
+      "phase": "host validation",
+      "missing": [
+        "libhidapi-hidraw.so.0",
+        "libGLESv2.so.2"
+      ]
+    },
+    {
+      "attempt": 2,
+      "status": "blocked",
+      "phase": "MiniBrowser launch",
+      "exit": 127,
+      "error": "libharfbuzz-icu.so.0: cannot open shared object file"
+    },
+    {
+      "attempt": 3,
+      "status": "passed",
+      "setup": "Debian 用户态动态库已逐个加载核验，MiniBrowser 使用独立运行库目录。向该隔离目录链接所需 .so 并用 ldd 检查。Playwright 缺库预检仅查询系统缓存，设置 PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1。未跳过浏览器执行和断言。"
+    }
+  ]
+}

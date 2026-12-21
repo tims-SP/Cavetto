@@ -1,0 +1,117 @@
+{
+  "recorded_utc": "2026-12-20T00:57:34+00:00",
+  "scenario": "Package the public SDK, initialize a project outside the repository and run the installed Chinese excerpt example on both development hosts.",
+  "reproduce": "python3 tools/e2e/run-project-excerpts.py --dev-home \"$CAVETTO_DEV_HOME\" --sdk \"$PWD/cavetto-sdk-0.1.0.tgz\" --executable \"$(command -v chromium)\" --out \"$(mktemp -d)/excerpts\"",
+  "scope": "Xvfb and XTEST in a Linux Rune window, then a private Chromium page with Playwright, WASI SpiderMonkey and the Rune CPU fallback. No physical keyboard, touch, hardware GPU or release GUI claim.",
+  "browser": "156.0.8078.79",
+  "source_sha256": "4a0b5df6cfa7b44f55be5014db9f60a2a832ce56d1040d74afff3f7b8e9c6d8f",
+  "bundle_sha256": "3099f6820a8065deaa11d435fe17ea4f920a9552d2cd2a5a6102c5082108f769",
+  "sha256": {
+    "bin/cavetto-dev-host": "987de4ce1e3d5f08eeeb03378cd6abc354b55d4a21243f55e0fcc70b1d677121",
+    "bin/cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+    "cavetto-sdk-0.1.0.tgz": "7deac5f2b46aa7c1aef6968294d2e584b3234cb938a918702ef3111bfa6a1452",
+    "bin/cavetto-web-bridge": "b9116301cb2ac61a9d3c41558454b775a435c8b0b818429cb9c37ad21bd3c14d",
+    "pkg/cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+    "pkg/cavetto_rune_web_host_bg.wasm": "3bfe254d2f028729ab03b4c6d27d8471fa6bc03ef0918de1852b7b0d05c1c9d3",
+    "pkg/cavetto_rune_web_host.js": "51c915b2a76aff7d9ad18a8b000d66b1ccee9d753e0d9db0ddf6a89eac6b636b",
+    "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "platforms/web/cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+    "platforms/web/cavetto-web-runtime.js": "4f7f20bed9739643046d13c591d845f8a8c4f2b2fce9596bbb11c96a92b53454",
+    "platforms/web/cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+    "platforms/web/cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495"
+  },
+  "method": [
+    "Drag across a numeric prefix and Chinese text, press Ctrl+C, compare the isolated clipboard with the full expected string, paste with Ctrl+V and query the controlled editor. Only the temporary Chromium origin receives clipboard permission.",
+    "Check disabled page boundaries, reset to the first page on switching articles, retain the excerpt on both transitions, then clear it.",
+    "Open a dialog from a link, dismiss with Escape, require focus restoration. Space reveals the last guide line while hiding the first. Shift+Space restores the initial position within one point. Enter opens the dialog and Back closes it.",
+    "Query each mounted ID through source, match the exact installed JSX line, then resolve that line back to the same numeric node. Each title lookup excludes the unmounted sibling even though it shares the source line."
+  ],
+  "results": {
+    "native": {
+      "copied_and_pasted": "2. 水滴落进茶杯。",
+      "line_height": 17.5,
+      "capture": "native-pasted.png",
+      "capture_sha256": "2aeaad6321e25504bca12d9dbd8f100d87e25797e28aaea443e6711ecf215060",
+      "link": {
+        "first_y": 310.5,
+        "last_y": 354.75,
+        "reverse": true,
+        "focus_restored": true
+      },
+      "bidirectional_main_tsx_lines": {
+        "excerpt": 25,
+        "books": 23,
+        "pages": 26,
+        "clip": 28,
+        "read-more": 35,
+        "reading-guide": 32,
+        "guide-copy": 41,
+        "title-0": 17,
+        "title-1": 17
+      },
+      "title_lookup_sequence": [
+        {
+          "mounted": "title-0",
+          "excluded": "title-1"
+        },
+        {
+          "mounted": "title-1",
+          "excluded": "title-0"
+        },
+        {
+          "mounted": "title-0",
+          "excluded": "title-1"
+        }
+      ],
+      "excerpts": {
+        "page_boundaries": true,
+        "remounted": true,
+        "cleared": true
+      }
+    },
+    "web": {
+      "copied_and_pasted": "2. 水滴落进茶杯。",
+      "line_height": 17.5,
+      "capture": "web-pasted.png",
+      "capture_sha256": "ac9d85577af8d727997dcdc37a55558ddc7bce15d9cfa479ef09a7fa911424d4",
+      "link": {
+        "first_y": 350.5,
+        "last_y": 394.75,
+        "reverse": true,
+        "focus_restored": true
+      },
+      "bidirectional_main_tsx_lines": {
+        "excerpt": 25,
+        "books": 23,
+        "pages": 26,
+        "clip": 28,
+        "read-more": 35,
+        "reading-guide": 32,
+        "guide-copy": 41,
+        "title-0": 17,
+        "title-1": 17
+      },
+      "title_lookup_sequence": [
+        {
+          "mounted": "title-0",
+          "excluded": "title-1"
+        },
+        {
+          "mounted": "title-1",
+          "excluded": "title-0"
+        },
+        {
+          "mounted": "title-0",
+          "excluded": "title-1"
+        }
+      ],
+      "excerpts": {
+        "page_boundaries": true,
+        "remounted": true,
+        "cleared": true
+      }
+    }
+  }
+}

@@ -23,9 +23,14 @@
 - **源码与编译缓存**：规范分发物为 JS Bundle + Manifest + SourceMap（不要求可移植字节码）；支持不执行应用代码的 [Stencil](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::compile_stencil_only) 编译与本地缓存（按源码摘要、引擎 ABI、目标配置隔离，损坏时安全重建）。JSAPI 安全回调禁止普通应用调用动态字符串编译（含间接 `eval` / `Function` 构造器）；受信任的 DevTools 调试输入走独立授权路径。
 - **隔离与调度**：每个独立 App Instance 默认拥有独立 JS Runtime（Realm/Compartment/Zone 仅作逻辑隔离，不单独宣称安全沙箱）；引擎句柄严格留在所属线程/Worker 内；Host 拥有事件循环、Promise jobs drain、`__cavettoCheckpoint`、预算与中断恢复。
 
+原生 [Worker](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start) 启动时，创建 VM、执行宿主引导和处理未执行的 Stencil 共用 30 秒总时限。工作线程在即将执行应用脚本时开始计算首轮预算，并取首轮截止时刻与启动总截止时刻中较早者。首轮包括顶层脚本、Promise 任务及首次 Scene 提交。开发宿主采用 3 秒执行预算。原生预打包 Node Worker 的入口以仅驻内存的 Stencil 编译并实例化，沿用启动总时限，执行前启动一秒的首轮预算，不共享应用编译缓存。隔离求值仍从求值 API 调用前计时。超时触发引擎中断并回收 worker，失败的重载不能替换旧代。
+
+缓存校验或实例化失败时，可以从已验证源码重建一次。进入脚本执行后，应用抛出的错误不得触发二次执行。[原生启动测量方法](../../crates/cavetto-spidermonkey/README.md) 区分编译、缓存读写、解码与求值，首帧和首次交互另在真实窗口测量。
+
 ### 1.1 WASI Worker 调试边界（`CTR-SPIDERMONKEY-RUNTIME`）
 
 - 当前 Web/[WASI Worker](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start) **不提供** paused VM 栈帧与作用域变量调试。对 `debug.snapshot`、`debug.set_variable`、`debug.eval_frame`、`debug.breakpoints.set` 必须 **fail-closed** 返回 [`UNSUPPORTED_CAPABILITY`](dev-runtime-control-plane.md)，不得伪造快照或静默成功。
+- 开发构建的 Inspector 在收到暂停或断点请求时才附着到目标，未请求调试时应用中的 `debugger` 语句不会自行挂起窗口。首次执行仍受原生启动时限约束。
 - 原生 `cavetto-dev-host` 提供完整暂停调试（断点、单步、帧求值、变量读写）；两条路径差异必须在协议层显式可见。
 
 ### 1.2 迁移与验收门禁（SM0–SM7）
@@ -34,7 +39,7 @@
 |---|---|---|
 | SM0–SM2 | 版本钉死、最高风险平台（iOS JITless/WASI Worker）、基准对照 | 同版本构建证据；分离真实引擎执行与合成微基准 |
 | SM3–SM4 | Runtime/Realm 隔离、Promise/中断、无执行 Stencil 编译与缓存命中 | 跨应用拒绝、OOM/超时恢复、缓存损坏重建 |
-| SM5–SM6 | 原生 Debugger API 断点/帧/变量、接入 Solid/Scene/Capability/Motion/Redux | 真实 Host 输入 → JS → 事务型 Scene → [GPUI](gpui-backend.md) 渲染 |
+| SM5–SM6 | 原生 Debugger API 断点/帧/变量、接入 Solid/Scene/Capability/Motion/Redux | 真实 Host 输入 → JS → 事务型 Scene → [Rune](rune-backend.md) 渲染 |
 | SM7 | 六端同 SHA 打包与运行验收、清理旧 Hermes 现役路径 | 六端构建/运行与真实物理设备限制诚实记录 |
 
 ---
@@ -52,4 +57,12 @@ Core 只提供协调机制，**不持有应用业务状态**，不维护全局�
   - `System`（安装与系统元数据）、[`App Sandbox`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（按应用摘要隔离的私有目录）、[`Cavetto Home`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（用户个人文件区）。
   - 分级卸载（[`UninstallLevel`](../../crates/cavetto-core/src/storage.rs::UninstallLevel)）**永不删除 `Cavetto Home`**；[`storage.sync`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified) 当前明确延后并在全平台返回 `UNSUPPORTED_CAPABILITY`。
 - **安装信任（[`InstallStore`](../../crates/cavetto-core/src/install.rs::InstallStore)）**：激活 Release 前校验发布者签名、完整性与兼容基线，原子发布并在崩溃时保留旧有效版本。
+  - 桌面应用页通过 [`AppCatalog::scan`](../../crates/cavetto-core/src/install/catalog.rs::AppCatalog::scan) 读取已安装应用。扫描不创建目录、不申请写锁，也不执行恢复。它逐项核对选择和签名，跳过无法核验的条目并提示目录不完整。扫描期间的并发修改可能在下一轮才显示。
+  - 只为列表复用相同根目录、发布者、版本、摘要和文件标记的元数据，最多 60 秒。时间戳精度不足时界面可能暂时显示旧信息。点击启动时传递选中版本的摘要，子进程仍须在 Core 租约下验证当前选择和实际签名包。列表不能授予执行权限。
+  - [管理器清单](../../crates/cavetto-core/src/install/status.rs::Core::installation_inventory) 区分根目录读失败和单条记录无效。前者禁止对旧列表操作，后者明确计数并保留其他应用的管理入口。要求完整视图的调用继续使用严格的 `installations()`。
+  - [原包修复](../../crates/cavetto-core/src/install/repair.rs::Core::repair_app) 只覆盖已确认的签名版本。宿主重新提供独立公钥和原包，必须匹配当前选择的签名、身份、版本、摘要、清单和存储模式。不能用另一个版本或已撤销版本修复。确认前后核对记录与故障文件的身份、长度和修改时间。对大小在正常包上限之内的故障文件还要比对内容摘要。超长故障文件不能执行，恢复时只核对其文件标记，避免无界读取。安装记录读写限 512 KiB，可容纳三个 64 KiB 的版本清单及其他元数据。超限的记录保持隔离。持有安装租约并检查应用空闲后，原子替换缺失或损坏的程序文件，再次核验。不会根据输入包重建安装记录。版本上限、停用状态、运行身份和私有数据均不改变。
+  - **交互式变更**。宿主在显示确认页时调用 [`Core::review_installation`](../../crates/cavetto-core/src/install/status.rs::Core::review_installation)，只为当前请求持有 [`InstallReview`](../../crates/cavetto-core/src/install/status.rs::InstallReview)。用户确认时在执行变更的同一个 Core 租约中再次读取并比较。由于每次提交用新文件替换安装记录，重装相同签名版本或再次卸载保留数据也会使原确认失效。记录的文件身份与路径均不交给 JS，不在等待用户时持有存储写锁。
+  - **受控分发**。桌面宿主与 CLI 共用 L3 的 [应用仓库客户端](../../crates/cavetto-registry-client/src/lib.rs)。两者依赖同一份版本、目录和包校验代码。Core 继续负责安装信任和用户数据，桌面不引入 CLI、发布服务或后台更新任务。
+  - 只有用户选择当前服务会话的私有只读文件并确认目标后，管理器才能连接数字回环地址。客户端禁用代理及重定向，限定响应类型、体积和时间。服务关闭后应重新签发访问文件。应用无权读取访问凭据。
+  - 每次下载固定应用 ID 和精确版本。目录条目只供发现，不能指定公钥和其他下载地址。用用户另选的发布者公钥验证包，并核对名称、发布者、能力、版本、ID 与摘要。进入原安装审核后还需要用户确认。取消、过期选择和校验失败均不提交安装。
 - **上层 UI 与状态约定**：Solid 2 为唯一现行 UI 框架；第一方应用默认按“每应用实例独立 [Redux](evidence-replay-and-testing.md) Store”（不建全局共享 Store），瞬时 UI/动画状态留在 Solid 信号或 [Motion](motion.md) 域，网络请求走 [Network Gateway](capability-and-platform.md)。

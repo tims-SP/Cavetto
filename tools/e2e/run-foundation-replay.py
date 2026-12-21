@@ -55,7 +55,7 @@ def build_identity(args):
     if args.web_bridge:
         for name in ("foundation", "web-runtime", "spidermonkey", "spidermonkey-worker", "wasi"):
             files[name] = f"platforms/web/cavetto-{name}.js"
-        for name in ("cavetto_spidermonkey.wasm", "cavetto_gpui_web_host_bg.wasm", "cavetto_gpui_web_host.js"):
+        for name in ("cavetto_spidermonkey.wasm", "cavetto_rune_web_host_bg.wasm", "cavetto_rune_web_host.js"):
             files[name] = Path("pkg", name)
     return {key: digest(path) for key, path in files.items()}
 
@@ -135,6 +135,9 @@ def run_session(args, output, identity, expected=None):
             target = read_matrix(cli, platform)["activeTarget"]
             require(target["framework"] == "foundation", "Wrong application")
             require(no_files(), "Expected an empty library")
+            # Navigate before recording so a recording starts with a settled
+            # Reader checkpoint and remains independent of Home placement data.
+            click("nav-reader")
             first, _ = observe(cli)
             require(first["active"] == "reader" and first["article-body"], "No readable article")
             if expected is not None:
@@ -214,9 +217,7 @@ def run_session(args, output, identity, expected=None):
             playwright = stack.enter_context(sync_playwright())
             options = {}
             if args.browser == "chromium":
-                options.update(executable_path=shutil.which("chromium"), args=["--enable-unsafe-swiftshader"])
-            elif args.browser == "firefox":
-                options.update(firefox_user_prefs={"webgl.force-enabled": True})
+                options.update(executable_path=shutil.which("chromium"))
             instance = playwright[args.browser].launch(**options)
             stack.callback(instance.close)
             browser = instance.new_context(viewport={"width": args.width, "height": args.height})

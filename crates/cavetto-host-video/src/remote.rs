@@ -1,6 +1,6 @@
-//! Remote input is explicit. Never pass pasted URLs to a shell, mpv's
+//! Remote input is explicit. Never pass pasted URLs to a shell, the decoder's
 //! automatic playlist/network handlers, or a redirect-selected origin.
-use crate::err;
+use crate::{captions, err, CAPTION_LIMIT};
 use serde_json::json;
 use std::io::{Read, Seek, Write};
 use std::process::Stdio;
@@ -10,7 +10,6 @@ use tempfile::NamedTempFile;
 use url::Url;
 
 const VIDEO_LIMIT: u64 = 512 * 1024 * 1024;
-pub const CAPTION_LIMIT: u64 = 512 * 1024;
 
 pub enum Reply {
     Video(NamedTempFile, String),
@@ -72,17 +71,6 @@ pub fn fetch(input: String, caption: bool, cancel: &AtomicBool) -> Result<Reply,
         return Err("Use a direct MP4, WebM or Matroska file".into());
     }
     Ok(Reply::Video(file, host))
-}
-
-pub fn captions(data: Vec<u8>) -> Result<String, String> {
-    if data.len() > CAPTION_LIMIT as usize || data.contains(&0) {
-        return Err("Use text subtitles up to 512 KiB".into());
-    }
-    let text = String::from_utf8(data).map_err(|_| "Use UTF-8 subtitles")?;
-    if !text.contains("-->") {
-        return Err("Expected SRT or WebVTT cues".into());
-    }
-    Ok(text)
 }
 
 /// Optional user-invoked mDNS discovery and receiver control. Never serve a
@@ -171,8 +159,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[ignore = "requires HTTPS access to MDN and mpv"]
-    fn public_video_loads_in_mpv_and_download_is_removed() {
+    #[ignore = "requires HTTPS access to MDN and a decodable MP4"]
+    fn public_video_loads_in_decoder_and_download_is_removed() {
         let reply = fetch(
             "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4".into(),
             false,
@@ -183,11 +171,16 @@ mod tests {
             panic!("expected a video")
         };
         let path = file.path().to_owned();
-        let player = super::super::Player::launch(&path, 0.).unwrap();
+        let player = super::super::Player::launch_file(
+            std::fs::File::open(&path).unwrap(),
+            0.,
+            |_, _, _| true,
+        )
+        .unwrap();
         let until = Instant::now() + Duration::from_secs(8);
         loop {
             let status = player.status();
-            if status.loaded && status.prop("video-format").is_string() {
+            if status.checkpoint_position().is_some() {
                 break;
             }
             assert!(Instant::now() < until, "{status:?}");

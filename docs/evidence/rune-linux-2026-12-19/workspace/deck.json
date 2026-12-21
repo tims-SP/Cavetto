@@ -1,0 +1,35 @@
+{
+  "host": "92867ac76450fd09b9a7cc4354e3e0de3053cf0663ae33f81f9070730eb019cd",
+  "cli": "ca0fcba4647a4e9cd5522caf7c11902c02218d1086a7068cbb1060500fd3b1ef",
+  "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+  "before": {
+    "captureSha256": "bf18ae2f83b199f0dca9a9e1684d8873af31785e2825cb0aa44fe93c29e388a5",
+    "profile": "release",
+    "applications": {
+      "books.js": "b0720c758c03b0c10778638ffd5f4de1aef2fdf331acf68485cccb38df85aa26",
+      "feed-reader.js": "f2421fe71a49cb2ae380019c95bf664ab130f594672b29ef6a715f9835b1c6db",
+      "file-manager.js": "ad1a8233002195d116a66aafa8e06efd6ef39156f1c6279aa1efd9a353d897f4",
+      "home.js": "6a67607e77d51dc63b583b1fdd94738c906d1a7c42795299f7c409754facce18",
+      "images.js": "0b1637ab27887cad18541f4cab9ee10a293bdb63fffb4f7643c4b42ae27495b7",
+      "shell-deck.js": "2444ccbaca5517cbb3128cae04c86c42b1dd82079c0513c60c9f1ce29d5cf013",
+      "shell.js": "7674627c7d8cf1d8201b0701afe5804a967ac4452b0fe58aa0d5ca8c98ddb543",
+      "staging-board.js": "f123b9a26a4e4e378fedf0a62a056fd651fb98dc4235f465b0d02b7d959430a2",
+      "video.js": "8938734cd53d753ba8ef3137b0fcdfc23830f82e979488cd0437a44010dc8480"
+    }
+  },
+  "after": {
+    "captureSha256": "f0fe22092132c6a686da69d2c3a922eaad2671ee5fd2915e08e6e3acc92b40df",
+    "profile": "debug",
+    "applications": {
+      "books.debug.js": "0b80b4fc90ba25144a16efdb43c56762548e0e183718dc64688c993600706824",
+      "feed-reader.debug.js": "a7a4f2471ab89abc30d7c7ef2b1aebc9f671882914324e9bfcd8ad101d5d4225",
+      "file-manager.debug.js": "ea07155f0107f9ff4910782ad78e685c112a573144fb4b8ac89775c8099c8f34",
+      "home.debug.js": "9d79bc765343d00df95ebbffdc568bf79defceb1a7dd6557106ab4c5dbd52a3a",
+      "images.debug.js": "2dc8d5a13cb9a4679c6da7e8d916e30ea8c5971f1562b6be55d0a450c5a95f5f",
+      "shell-deck.debug.js": "06adb180bf76472502e4e78f72b22d90ef3cfd481fd08a2a00bcfc7b4911e23a",
+      "shell.debug.js": "3d22d976dda2ebf29dcbfd0a134131ddc8b94ee021e7b6f82000f46dd0d6f0f7",
+      "staging-board.debug.js": "834d5391617fd664797a4dda57a76d118a907736453869d7314c836ad806bc9e",
+      "video.debug.js": "9b941e447d52b0e1a29115679175f64680fa3574db25c4f00b71ad650254aa5b"
+    }
+  }
+}

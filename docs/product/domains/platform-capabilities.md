@@ -16,7 +16,7 @@ Owns the application-facing **Rust Capability Registry**, **Dynamic Permission F
 ## 3. Capabilities
 
 ### Capability Registry & Dynamic Permissions
-- [`FTR-CAP-001`](../feature-catalog.md#ftr-cap-001): Unified Rust Capability Registry, permission state machine (`not_requested` / `prompt_required` / `granted` / `denied` / `revoked` / `unsupported`), persistent grant store, dynamic [GPUI](../../specs/gpui-backend.md) prompt/policy handling, and `capability.permission.evaluated` audit logging.
+- [`FTR-CAP-001`](../feature-catalog.md#ftr-cap-001): Unified Rust Capability Registry, permission state machine (`not_requested` / `prompt_required` / `granted` / `denied` / `revoked` / `unsupported`), persistent grant store, host-mediated prompts through [Rune](../../specs/rune-backend.md) with Rust policy checks, and `capability.permission.evaluated` audit logging.
 
 ### Controlled Network Egress
 - [`FTR-CAP-002`](../feature-catalog.md#ftr-cap-002): Cavetto Network Gateway (`reqwest` native + browser `Fetch`, default-deny URL scopes, per-redirect re-authorization, loopback/private-network isolation, bounded body streaming/cancellation, and `network.gateway.request` audit events).

@@ -1,0 +1,4025 @@
+{
+  "bundleProfile": "release",
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "width": 1152,
+  "height": 1050,
+  "scale": 1.0,
+  "inputs": {
+    "cavetto-dev-host": "aa09a9eba4071c43e34443b842d99a3c1e8412dc388166fab35f60d2bc5a463d",
+    "cavetto-dev": "eb88d065c21d44c559bf3a24ef4fc30e9d60707d831a494b800d6e70d29e2d00",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "shell.js": "d92920556f01fb2ebaefc84dedf49da20f6e015bb75024a26fe8508473c85ab1",
+    "shell-deck.js": "76f9a27303422969aafc2453ac624148d8b55a0a0a6eb7254e2ba54653fe0b1d",
+    "feed-reader.js": "7810729be0f13c56a55629af95fd34f56f12268c57f6e5a21d98593459936b3b",
+    "staging-board.js": "83515abd88d498b8a3b28334380608bc51e0349d252d7ea8beb481d926a71dfa",
+    "file-manager.js": "1a9429b325dec1e6af3923d1a8564e0b99d8bd33935211dd821ad108e241f6b1",
+    "home.js": "bbee4066c9b8ea9945afde566800c42a2e400ff8da4ee63a114d29e834522f2f",
+    "images.js": "e9bceee00eebbdc0184e8f123dee7818f2aa18c2933267a7c9aa981d3b47fe93",
+    "books.js": "2ec23232b15062eb095013377cdbe953d27fbc5c109dff6c6c1666fb338a9390",
+    "video.js": "6a5b1671af98bce0112315193d5c9a82a99ca25949bab424025519b6dbda587b"
+  },
+  "captures": {},
+  "clicks": [
+    {
+      "id": "nav-video",
+      "point": [
+        625,
+        254
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-file-next",
+      "point": [
+        1005,
+        183
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087,
+        183
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087,
+        183
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        77,
+        493
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "video-subtitle-state"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        349
+      ],
+      "before": 8,
+      "committed": 10,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "before": 11,
+      "committed": 14,
+      "point": [
+        65,
+        537
+      ],
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        537
+      ],
+      "before": 14,
+      "committed": 17,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "before": 19,
+      "committed": 22,
+      "point": [
+        65,
+        537
+      ],
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        537
+      ],
+      "before": 22,
+      "committed": 24,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "before": 25,
+      "committed": 27,
+      "point": [
+        65,
+        537
+      ],
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        537
+      ],
+      "before": 27,
+      "committed": 29,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "before": 30,
+      "committed": 32,
+      "point": [
+        65,
+        537
+      ],
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        537
+      ],
+      "before": 32,
+      "committed": 34,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "before": 35,
+      "committed": 37,
+      "point": [
+        65,
+        537
+      ],
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        537
+      ],
+      "before": 37,
+      "committed": 39,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "before": 41,
+      "committed": 44,
+      "point": [
+        65,
+        537
+      ],
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        537
+      ],
+      "before": 44,
+      "committed": 46,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "before": 47,
+      "committed": 49,
+      "point": [
+        65,
+        537
+      ],
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        537
+      ],
+      "before": 49,
+      "committed": 51,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "before": 53,
+      "committed": 56,
+      "point": [
+        65,
+        537
+      ],
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        537
+      ],
+      "before": 56,
+      "committed": 58,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "before": 61,
+      "committed": 63,
+      "point": [
+        65,
+        537
+      ],
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        537
+      ],
+      "before": 63,
+      "committed": 65,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "before": 67,
+      "committed": 70,
+      "point": [
+        65,
+        537
+      ],
+      "observed": "video-position"
+    }
+  ],
+  "exits": [
+    0
+  ],
+  "player": "inline",
+  "audioTarget": "ALSA null + FIFO",
+  "audio": {
+    "started": {
+      "samples": 22220160,
+      "nonzero_samples": 177254,
+      "invalid_samples": 0
+    },
+    "unpaused-1": {
+      "samples": 82817280,
+      "nonzero_samples": 430740,
+      "invalid_samples": 0
+    },
+    "unpaused-2": {
+      "samples": 52416960,
+      "nonzero_samples": 164434,
+      "invalid_samples": 0
+    },
+    "unpaused-3": {
+      "samples": 12210240,
+      "nonzero_samples": 156038,
+      "invalid_samples": 0
+    },
+    "unpaused-4": {
+      "samples": 54186240,
+      "nonzero_samples": 131518,
+      "invalid_samples": 0
+    },
+    "unpaused-5": {
+      "samples": 22422720,
+      "nonzero_samples": 249660,
+      "invalid_samples": 0
+    },
+    "unpaused-6": {
+      "samples": 36134400,
+      "nonzero_samples": 131762,
+      "invalid_samples": 0
+    },
+    "unpaused-7": {
+      "samples": 48644160,
+      "nonzero_samples": 273140,
+      "invalid_samples": 0
+    },
+    "unpaused-8": {
+      "samples": 133013760,
+      "nonzero_samples": 407928,
+      "invalid_samples": 0
+    },
+    "unpaused-9": {
+      "samples": 48308160,
+      "nonzero_samples": 252930,
+      "invalid_samples": 0
+    }
+  },
+  "frames": [],
+  "videoSamples": {},
+  "dispatch": [
+    {
+      "failed_dispatches": 0,
+      "stale_dispatches": 0,
+      "failed_publishes": 0,
+      "events": [
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next",
+          "storeSequence": 3
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import",
+          "storeSequence": 4
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import",
+          "storeSequence": 5
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle",
+          "storeSequence": 6
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play",
+          "storeSequence": 7
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause",
+          "storeSequence": 8
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-play",
+          "storeSequence": 9
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 20,
+          "target_element_id": "video-pause",
+          "storeSequence": 10
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "10",
+          "input_kind": "click",
+          "scene_revision": 22,
+          "target_element_id": "video-play",
+          "storeSequence": 11
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "11",
+          "input_kind": "click",
+          "scene_revision": 25,
+          "target_element_id": "video-pause",
+          "storeSequence": 12
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "12",
+          "input_kind": "click",
+          "scene_revision": 27,
+          "target_element_id": "video-play",
+          "storeSequence": 13
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "13",
+          "input_kind": "click",
+          "scene_revision": 30,
+          "target_element_id": "video-pause",
+          "storeSequence": 14
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "14",
+          "input_kind": "click",
+          "scene_revision": 32,
+          "target_element_id": "video-play",
+          "storeSequence": 15
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "15",
+          "input_kind": "click",
+          "scene_revision": 35,
+          "target_element_id": "video-pause",
+          "storeSequence": 16
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "16",
+          "input_kind": "click",
+          "scene_revision": 37,
+          "target_element_id": "video-play",
+          "storeSequence": 17
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "17",
+          "input_kind": "click",
+          "scene_revision": 41,
+          "target_element_id": "video-pause",
+          "storeSequence": 18
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "18",
+          "input_kind": "click",
+          "scene_revision": 44,
+          "target_element_id": "video-play",
+          "storeSequence": 19
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "19",
+          "input_kind": "click",
+          "scene_revision": 47,
+          "target_element_id": "video-pause",
+          "storeSequence": 20
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "20",
+          "input_kind": "click",
+          "scene_revision": 49,
+          "target_element_id": "video-play",
+          "storeSequence": 21
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "21",
+          "input_kind": "click",
+          "scene_revision": 54,
+          "target_element_id": "video-pause",
+          "storeSequence": 22
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "22",
+          "input_kind": "click",
+          "scene_revision": 56,
+          "target_element_id": "video-play",
+          "storeSequence": 23
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "23",
+          "input_kind": "click",
+          "scene_revision": 61,
+          "target_element_id": "video-pause",
+          "storeSequence": 24
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "24",
+          "input_kind": "click",
+          "scene_revision": 63,
+          "target_element_id": "video-play",
+          "storeSequence": 25
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "25",
+          "input_kind": "click",
+          "scene_revision": 68,
+          "target_element_id": "video-pause",
+          "storeSequence": 26
+        }
+      ]
+    }
+  ],
+  "timeline": [
+    {
+      "time": 0.0909,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 12,
+        "js_dispatch_seq": 5,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 233207,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 750,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 2.7685,
+      "kind": "play",
+      "data": {
+        "started": {
+          "samples": 22220160,
+          "nonzero_samples": 177254,
+          "invalid_samples": 0
+        },
+        "unpaused-1": {
+          "samples": 82817280,
+          "nonzero_samples": 430740,
+          "invalid_samples": 0
+        },
+        "unpaused-2": {
+          "samples": 52416960,
+          "nonzero_samples": 164434,
+          "invalid_samples": 0
+        },
+        "unpaused-3": {
+          "samples": 12210240,
+          "nonzero_samples": 156038,
+          "invalid_samples": 0
+        },
+        "unpaused-4": {
+          "samples": 54186240,
+          "nonzero_samples": 131518,
+          "invalid_samples": 0
+        },
+        "unpaused-5": {
+          "samples": 22422720,
+          "nonzero_samples": 249660,
+          "invalid_samples": 0
+        },
+        "unpaused-6": {
+          "samples": 36134400,
+          "nonzero_samples": 131762,
+          "invalid_samples": 0
+        },
+        "unpaused-7": {
+          "samples": 48644160,
+          "nonzero_samples": 273140,
+          "invalid_samples": 0
+        },
+        "unpaused-8": {
+          "samples": 133013760,
+          "nonzero_samples": 407928,
+          "invalid_samples": 0
+        },
+        "unpaused-9": {
+          "samples": 48308160,
+          "nonzero_samples": 252930,
+          "invalid_samples": 0
+        }
+      }
+    },
+    {
+      "time": 2.7685,
+      "kind": "cycle",
+      "data": 0
+    },
+    {
+      "time": 2.8927,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 16,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 371352,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 1426,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 2.9919,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "0.8s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 10
+      }
+    },
+    {
+      "time": 3.9035,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 11,
+        "id": null
+      }
+    },
+    {
+      "time": 4.4469,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 4.6623,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 20,
+        "js_dispatch_seq": 6,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 382975,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 835,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 4.9342,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "2.9s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 13
+      }
+    },
+    {
+      "time": 5.0909,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 13
+      }
+    },
+    {
+      "time": 5.2907,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 21,
+        "js_dispatch_seq": 7,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 840221,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 835,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 5.4439,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "2.9s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 13
+      }
+    },
+    {
+      "time": 5.5553,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 13
+      }
+    },
+    {
+      "time": 5.8167,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 22,
+        "js_dispatch_seq": 7,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 376964,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 835,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 6.0238,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "3.6s \u00b7 Paused",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 14
+      }
+    },
+    {
+      "time": 6.2061,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 22,
+        "js_dispatch_seq": 7,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 376964,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 835,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 6.4181,
+      "kind": "trace",
+      "data": [
+        {
+          "backend": "rune",
+          "host_event_id": "1",
+          "input_kind": "click",
+          "scene_revision": 3,
+          "target_element_id": "nav-video"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause"
+        }
+      ]
+    },
+    {
+      "time": 6.6612,
+      "kind": "cycle",
+      "data": 1
+    },
+    {
+      "time": 12.7402,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 34,
+        "js_dispatch_seq": 8,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 315977,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 72,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 13.023,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "8.6s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 19
+      }
+    },
+    {
+      "time": 13.7329,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 19,
+        "id": null
+      }
+    },
+    {
+      "time": 14.5043,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 14.7536,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 40,
+        "js_dispatch_seq": 9,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 561571,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 73,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 14.9206,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "9.7s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 21
+      }
+    },
+    {
+      "time": 15.0161,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 21
+      }
+    },
+    {
+      "time": 15.208,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 41,
+        "js_dispatch_seq": 9,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 445396,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 73,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 15.4454,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "10.3s \u00b7 Paused",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 22
+      }
+    },
+    {
+      "time": 15.6203,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 43,
+        "js_dispatch_seq": 9,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 121088,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 73,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 15.817,
+      "kind": "trace",
+      "data": [
+        {
+          "backend": "rune",
+          "host_event_id": "1",
+          "input_kind": "click",
+          "scene_revision": 3,
+          "target_element_id": "nav-video"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 20,
+          "target_element_id": "video-pause"
+        }
+      ]
+    },
+    {
+      "time": 15.9102,
+      "kind": "cycle",
+      "data": 2
+    },
+    {
+      "time": 18.5252,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 52,
+        "js_dispatch_seq": 10,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 136961,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 1158,
+          "max_wait_us": 4698,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 18.7307,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "12.3s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 25
+      }
+    },
+    {
+      "time": 19.4238,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 25,
+        "id": null
+      }
+    },
+    {
+      "time": 19.7168,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 19.8455,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 58,
+        "js_dispatch_seq": 11,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 211832,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 8257,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 20.0735,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "12.3s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 26
+      }
+    },
+    {
+      "time": 20.2979,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 26
+      }
+    },
+    {
+      "time": 20.4225,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 59,
+        "js_dispatch_seq": 11,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 152240,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 8257,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 20.5306,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "13.4s \u00b7 Paused",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 27
+      }
+    },
+    {
+      "time": 20.7022,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 61,
+        "js_dispatch_seq": 11,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 115860,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 8257,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 20.8571,
+      "kind": "trace",
+      "data": [
+        {
+          "backend": "rune",
+          "host_event_id": "1",
+          "input_kind": "click",
+          "scene_revision": 3,
+          "target_element_id": "nav-video"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 20,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "10",
+          "input_kind": "click",
+          "scene_revision": 22,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "11",
+          "input_kind": "click",
+          "scene_revision": 25,
+          "target_element_id": "video-pause"
+        }
+      ]
+    },
+    {
+      "time": 21.033,
+      "kind": "cycle",
+      "data": 3
+    },
+    {
+      "time": 23.4263,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 69,
+        "js_dispatch_seq": 12,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 175393,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 99,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 23.6261,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "14.1s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 29
+      }
+    },
+    {
+      "time": 24.1216,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 30,
+        "id": null
+      }
+    },
+    {
+      "time": 24.4038,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 24.6105,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 73,
+        "js_dispatch_seq": 13,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 343957,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 411,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 24.721,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "15.1s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 31
+      }
+    },
+    {
+      "time": 24.8549,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 31
+      }
+    },
+    {
+      "time": 25.0122,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 74,
+        "js_dispatch_seq": 13,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 377535,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 411,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 25.1184,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "16.0s \u00b7 Paused",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 32
+      }
+    },
+    {
+      "time": 25.2513,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 75,
+        "js_dispatch_seq": 13,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 517559,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 411,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 25.41,
+      "kind": "trace",
+      "data": [
+        {
+          "backend": "rune",
+          "host_event_id": "1",
+          "input_kind": "click",
+          "scene_revision": 3,
+          "target_element_id": "nav-video"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 20,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "10",
+          "input_kind": "click",
+          "scene_revision": 22,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "11",
+          "input_kind": "click",
+          "scene_revision": 25,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "12",
+          "input_kind": "click",
+          "scene_revision": 27,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "13",
+          "input_kind": "click",
+          "scene_revision": 30,
+          "target_element_id": "video-pause"
+        }
+      ]
+    },
+    {
+      "time": 25.5336,
+      "kind": "cycle",
+      "data": 4
+    },
+    {
+      "time": 27.9135,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 86,
+        "js_dispatch_seq": 14,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 147048,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 2119,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 28.052,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "17.7s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 35
+      }
+    },
+    {
+      "time": 28.2509,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 35,
+        "id": null
+      }
+    },
+    {
+      "time": 28.764,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 28.869,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 90,
+        "js_dispatch_seq": 14,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 136966,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 3504,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 28.9929,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "17.7s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 36
+      }
+    },
+    {
+      "time": 29.122,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 36
+      }
+    },
+    {
+      "time": 29.3004,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 92,
+        "js_dispatch_seq": 15,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 197269,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 3504,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 29.4298,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "17.7s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 36
+      }
+    },
+    {
+      "time": 29.5238,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 36
+      }
+    },
+    {
+      "time": 29.6917,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 92,
+        "js_dispatch_seq": 15,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 197269,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 3504,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 29.8136,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "18.7s \u00b7 Paused",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 37
+      }
+    },
+    {
+      "time": 29.93,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 94,
+        "js_dispatch_seq": 15,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 95359,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 3504,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 30.0587,
+      "kind": "trace",
+      "data": [
+        {
+          "backend": "rune",
+          "host_event_id": "1",
+          "input_kind": "click",
+          "scene_revision": 3,
+          "target_element_id": "nav-video"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 20,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "10",
+          "input_kind": "click",
+          "scene_revision": 22,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "11",
+          "input_kind": "click",
+          "scene_revision": 25,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "12",
+          "input_kind": "click",
+          "scene_revision": 27,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "13",
+          "input_kind": "click",
+          "scene_revision": 30,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "14",
+          "input_kind": "click",
+          "scene_revision": 32,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "15",
+          "input_kind": "click",
+          "scene_revision": 35,
+          "target_element_id": "video-pause"
+        }
+      ]
+    },
+    {
+      "time": 30.192,
+      "kind": "cycle",
+      "data": 5
+    },
+    {
+      "time": 33.5092,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 107,
+        "js_dispatch_seq": 16,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 176537,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 6206,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 33.6968,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "20.9s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 41
+      }
+    },
+    {
+      "time": 33.8372,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 41,
+        "id": null
+      }
+    },
+    {
+      "time": 34.1554,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 34.32,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 111,
+        "js_dispatch_seq": 17,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 123747,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 4600,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 34.4645,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "22.0s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 43
+      }
+    },
+    {
+      "time": 34.6181,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 43
+      }
+    },
+    {
+      "time": 34.7271,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 113,
+        "js_dispatch_seq": 17,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 158508,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 4600,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 34.8412,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "22.0s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 43
+      }
+    },
+    {
+      "time": 35.0038,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 44
+      }
+    },
+    {
+      "time": 35.1959,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 115,
+        "js_dispatch_seq": 17,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 113854,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 4600,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 35.31,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "22.1s \u00b7 Paused",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 44
+      }
+    },
+    {
+      "time": 35.43,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 115,
+        "js_dispatch_seq": 17,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 113854,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 4600,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 35.5352,
+      "kind": "trace",
+      "data": [
+        {
+          "backend": "rune",
+          "host_event_id": "1",
+          "input_kind": "click",
+          "scene_revision": 3,
+          "target_element_id": "nav-video"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 20,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "10",
+          "input_kind": "click",
+          "scene_revision": 22,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "11",
+          "input_kind": "click",
+          "scene_revision": 25,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "12",
+          "input_kind": "click",
+          "scene_revision": 27,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "13",
+          "input_kind": "click",
+          "scene_revision": 30,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "14",
+          "input_kind": "click",
+          "scene_revision": 32,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "15",
+          "input_kind": "click",
+          "scene_revision": 35,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "16",
+          "input_kind": "click",
+          "scene_revision": 37,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "17",
+          "input_kind": "click",
+          "scene_revision": 41,
+          "target_element_id": "video-pause"
+        }
+      ]
+    },
+    {
+      "time": 35.649,
+      "kind": "cycle",
+      "data": 6
+    },
+    {
+      "time": 37.5925,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 123,
+        "js_dispatch_seq": 18,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 156592,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 3970,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 37.7314,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "23.7s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 47
+      }
+    },
+    {
+      "time": 38.2425,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 47,
+        "id": null
+      }
+    },
+    {
+      "time": 38.4534,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 38.6941,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 129,
+        "js_dispatch_seq": 19,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 327589,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 782,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 38.8043,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "23.7s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 48
+      }
+    },
+    {
+      "time": 39.0284,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 48
+      }
+    },
+    {
+      "time": 39.2929,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 130,
+        "js_dispatch_seq": 19,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 171325,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 782,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 39.473,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "24.5s \u00b7 Paused",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 49
+      }
+    },
+    {
+      "time": 39.826,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 131,
+        "js_dispatch_seq": 19,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 554779,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 782,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 40.0593,
+      "kind": "trace",
+      "data": [
+        {
+          "backend": "rune",
+          "host_event_id": "1",
+          "input_kind": "click",
+          "scene_revision": 3,
+          "target_element_id": "nav-video"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 20,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "10",
+          "input_kind": "click",
+          "scene_revision": 22,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "11",
+          "input_kind": "click",
+          "scene_revision": 25,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "12",
+          "input_kind": "click",
+          "scene_revision": 27,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "13",
+          "input_kind": "click",
+          "scene_revision": 30,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "14",
+          "input_kind": "click",
+          "scene_revision": 32,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "15",
+          "input_kind": "click",
+          "scene_revision": 35,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "16",
+          "input_kind": "click",
+          "scene_revision": 37,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "17",
+          "input_kind": "click",
+          "scene_revision": 41,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "18",
+          "input_kind": "click",
+          "scene_revision": 44,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "19",
+          "input_kind": "click",
+          "scene_revision": 47,
+          "target_element_id": "video-pause"
+        }
+      ]
+    },
+    {
+      "time": 40.269,
+      "kind": "cycle",
+      "data": 7
+    },
+    {
+      "time": 44.064,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 146,
+        "js_dispatch_seq": 20,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 209622,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 141,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 44.4076,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "27.5s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 53
+      }
+    },
+    {
+      "time": 44.9314,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 53,
+        "id": null
+      }
+    },
+    {
+      "time": 45.1965,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 45.397,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 150,
+        "js_dispatch_seq": 21,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 304183,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 759,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 45.4973,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "28.7s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 55
+      }
+    },
+    {
+      "time": 45.6341,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 55
+      }
+    },
+    {
+      "time": 45.7588,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 151,
+        "js_dispatch_seq": 21,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 240452,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 759,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 46.0285,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "28.8s \u00b7 Paused",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 56
+      }
+    },
+    {
+      "time": 46.2242,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 152,
+        "js_dispatch_seq": 21,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 499929,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 759,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 46.428,
+      "kind": "trace",
+      "data": [
+        {
+          "backend": "rune",
+          "host_event_id": "1",
+          "input_kind": "click",
+          "scene_revision": 3,
+          "target_element_id": "nav-video"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 20,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "10",
+          "input_kind": "click",
+          "scene_revision": 22,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "11",
+          "input_kind": "click",
+          "scene_revision": 25,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "12",
+          "input_kind": "click",
+          "scene_revision": 27,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "13",
+          "input_kind": "click",
+          "scene_revision": 30,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "14",
+          "input_kind": "click",
+          "scene_revision": 32,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "15",
+          "input_kind": "click",
+          "scene_revision": 35,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "16",
+          "input_kind": "click",
+          "scene_revision": 37,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "17",
+          "input_kind": "click",
+          "scene_revision": 41,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "18",
+          "input_kind": "click",
+          "scene_revision": 44,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "19",
+          "input_kind": "click",
+          "scene_revision": 47,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "20",
+          "input_kind": "click",
+          "scene_revision": 49,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "21",
+          "input_kind": "click",
+          "scene_revision": 54,
+          "target_element_id": "video-pause"
+        }
+      ]
+    },
+    {
+      "time": 46.6166,
+      "kind": "cycle",
+      "data": 8
+    },
+    {
+      "time": 51.7019,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 164,
+        "js_dispatch_seq": 22,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 126402,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 929,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 52.0095,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "33.3s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 61
+      }
+    },
+    {
+      "time": 52.2443,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 61,
+        "id": null
+      }
+    },
+    {
+      "time": 52.499,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 52.7161,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 169,
+        "js_dispatch_seq": 23,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 237813,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 81,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 52.9237,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "33.3s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 62
+      }
+    },
+    {
+      "time": 53.1512,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 62
+      }
+    },
+    {
+      "time": 53.3121,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 170,
+        "js_dispatch_seq": 23,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 403974,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 81,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 53.5256,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "33.9s \u00b7 Paused",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 63
+      }
+    },
+    {
+      "time": 53.691,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 171,
+        "js_dispatch_seq": 23,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 596971,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 81,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 53.9106,
+      "kind": "trace",
+      "data": [
+        {
+          "backend": "rune",
+          "host_event_id": "1",
+          "input_kind": "click",
+          "scene_revision": 3,
+          "target_element_id": "nav-video"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 20,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "10",
+          "input_kind": "click",
+          "scene_revision": 22,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "11",
+          "input_kind": "click",
+          "scene_revision": 25,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "12",
+          "input_kind": "click",
+          "scene_revision": 27,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "13",
+          "input_kind": "click",
+          "scene_revision": 30,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "14",
+          "input_kind": "click",
+          "scene_revision": 32,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "15",
+          "input_kind": "click",
+          "scene_revision": 35,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "16",
+          "input_kind": "click",
+          "scene_revision": 37,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "17",
+          "input_kind": "click",
+          "scene_revision": 41,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "18",
+          "input_kind": "click",
+          "scene_revision": 44,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "19",
+          "input_kind": "click",
+          "scene_revision": 47,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "20",
+          "input_kind": "click",
+          "scene_revision": 49,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "21",
+          "input_kind": "click",
+          "scene_revision": 54,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "22",
+          "input_kind": "click",
+          "scene_revision": 56,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "23",
+          "input_kind": "click",
+          "scene_revision": 61,
+          "target_element_id": "video-pause"
+        }
+      ]
+    },
+    {
+      "time": 54.0184,
+      "kind": "cycle",
+      "data": 9
+    },
+    {
+      "time": 57.8407,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 184,
+        "js_dispatch_seq": 24,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 185014,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 503,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 58.1083,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "36.2s \u00b7 Playing",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": true,
+        "rev": 66
+      }
+    },
+    {
+      "time": 58.9994,
+      "kind": "before-click",
+      "data": {
+        "bounds": [
+          36,
+          519,
+          59,
+          36
+        ],
+        "rev": 67,
+        "id": null
+      }
+    },
+    {
+      "time": 59.3682,
+      "kind": "after-click",
+      "data": [
+        "X=70",
+        "Y=566"
+      ]
+    },
+    {
+      "time": 59.5985,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 191,
+        "js_dispatch_seq": 25,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 291825,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 532,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 59.7574,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "38.3s \u00b7 Pausing\u2026",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 69
+      }
+    },
+    {
+      "time": 59.9539,
+      "kind": "video-pause",
+      "data": {
+        "nodeId": null,
+        "name": null,
+        "bounds": null,
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 69
+      }
+    },
+    {
+      "time": 60.2562,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 193,
+        "js_dispatch_seq": 25,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 237710,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 532,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 60.6202,
+      "kind": "video-position",
+      "data": {
+        "nodeId": null,
+        "name": "38.7s \u00b7 Paused",
+        "bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 22.5,
+          "scaleFactor": 1.0,
+          "width": 821.59375,
+          "x": 36.0,
+          "y": 484.25
+        },
+        "visible": null,
+        "enabled": null,
+        "consistent": false,
+        "rev": 70
+      }
+    },
+    {
+      "time": 60.7668,
+      "kind": "stats",
+      "data": {
+        "frame_seq": 193,
+        "js_dispatch_seq": 25,
+        "failed_dispatches": 0,
+        "stale_dispatches": 0,
+        "failed_publishes": 0,
+        "last_paint_gap_us": 237710,
+        "js_queue": {
+          "cancelled": 0,
+          "closed": false,
+          "coalesced_observations": 0,
+          "last_wait_us": 532,
+          "max_wait_us": 8257,
+          "native_pending": 0,
+          "oldest_us": null,
+          "peak": 1,
+          "pending": 0,
+          "rejected": 0,
+          "request_limit": 256
+        },
+        "failed_timer_polls": 0
+      }
+    },
+    {
+      "time": 61.0414,
+      "kind": "trace",
+      "data": [
+        {
+          "backend": "rune",
+          "host_event_id": "1",
+          "input_kind": "click",
+          "scene_revision": 3,
+          "target_element_id": "nav-video"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "2",
+          "input_kind": "click",
+          "scene_revision": 4,
+          "target_element_id": "video-file-next"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "3",
+          "input_kind": "click",
+          "scene_revision": 5,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-import"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 7,
+          "target_element_id": "video-subtitle"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 8,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "7",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "8",
+          "input_kind": "click",
+          "scene_revision": 14,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "9",
+          "input_kind": "click",
+          "scene_revision": 20,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "10",
+          "input_kind": "click",
+          "scene_revision": 22,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "11",
+          "input_kind": "click",
+          "scene_revision": 25,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "12",
+          "input_kind": "click",
+          "scene_revision": 27,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "13",
+          "input_kind": "click",
+          "scene_revision": 30,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "14",
+          "input_kind": "click",
+          "scene_revision": 32,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "15",
+          "input_kind": "click",
+          "scene_revision": 35,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "16",
+          "input_kind": "click",
+          "scene_revision": 37,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "17",
+          "input_kind": "click",
+          "scene_revision": 41,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "18",
+          "input_kind": "click",
+          "scene_revision": 44,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "19",
+          "input_kind": "click",
+          "scene_revision": 47,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "20",
+          "input_kind": "click",
+          "scene_revision": 49,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "21",
+          "input_kind": "click",
+          "scene_revision": 54,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "22",
+          "input_kind": "click",
+          "scene_revision": 56,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "23",
+          "input_kind": "click",
+          "scene_revision": 61,
+          "target_element_id": "video-pause"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "24",
+          "input_kind": "click",
+          "scene_revision": 63,
+          "target_element_id": "video-play"
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "25",
+          "input_kind": "click",
+          "scene_revision": 68,
+          "target_element_id": "video-pause"
+        }
+      ]
+    }
+  ],
+  "clientSizes": [
+    [
+      1152,
+      1050
+    ]
+  ],
+  "engine": "spidermonkey",
+  "engineVersion": "JavaScript-C153.9.0",
+  "host": "native-window"
+}

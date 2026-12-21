@@ -1,0 +1,515 @@
+{
+  "revision": "cd8f512dba1cfa8b3101776a0c8fcce6aa83baaa",
+  "html": "b5ad96bbbf4fd63018d2085a870d5c98b7221bd6c7e90715091a1c035e9ee54e",
+  "base": "fd001aa1",
+  "files": 103,
+  "previous": "15579176a368062ee570fa437ae222156614431b306779d781921f18e40cb7f7",
+  "runtime": "fefd5b5b39f4f247a85d25a4d03d1e505faa5b3a5df273077e6cd29d8262977b",
+  "bundle": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a",
+  "runner": "a986bb2fb5e5af50b6ef74d3f50541979389a1da6b1f4c5fb1f6ab13745e8798",
+  "runs": {
+    "red": {
+      "engine": "webkit",
+      "version": "26.5",
+      "result": "verification_failed",
+      "report": "246e8675f84f593878857d034b9ee6e925ca4714a0edeac00422d81606fd1ca4",
+      "renderer": "cpu"
+    },
+    "check-webkit": {
+      "engine": "webkit",
+      "version": "26.5",
+      "result": "verification_failed",
+      "report": "dea89e50fe756302d5f69552e2491578db8ec40540020a96f1169b5f7c8fb3ee",
+      "renderer": "cpu"
+    },
+    "slider-original": {
+      "engine": "webkit",
+      "version": "26.5",
+      "result": "verification_failed",
+      "report": "4b9e2b015e64c2c1ad8fbe4b7c2d4926a24143e085c85f28aad93632164e475e",
+      "renderer": "cpu",
+      "uploader": {
+        "platform": "Linux x86_64",
+        "vendor": "Apple Computer, Inc.",
+        "flag": null,
+        "cpu": true,
+        "canvas2d": false
+      },
+      "slider": {
+        "box": [
+          62,
+          812,
+          215,
+          844
+        ],
+        "labelStart": 182,
+        "65": {
+          "visible": false
+        }
+      }
+    },
+    "slider-default": {
+      "engine": "webkit",
+      "version": "26.5",
+      "result": "slider_verified",
+      "report": "7e82504501a51cc1336553060c8013a1f22e6afad10de0e222d113a3fec96a34",
+      "renderer": "cpu",
+      "uploader": {
+        "platform": "Linux x86_64",
+        "vendor": "Apple Computer, Inc.",
+        "flag": false,
+        "cpu": true,
+        "canvas2d": true
+      },
+      "slider": {
+        "box": [
+          62,
+          812,
+          215,
+          844
+        ],
+        "labelStart": 182,
+        "65": {
+          "visible": true
+        },
+        "action": {
+          "routedPublicId": "showcase-slider-inc",
+          "frameId": "web-frame-18",
+          "sceneRevision": 2,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 2,
+            "frame_id": "web-frame-18"
+          }
+        },
+        "70": {
+          "visible": true
+        },
+        "track": {
+          "65": "e086f088c5424a3efae07c456c082c792911f8950cbc4ae8cc8f2d4c28d6676f",
+          "70": "24ab3a523474819af60d4a9803c3b27fd688ef2bb630ebf3b1d05a98c3bff804"
+        },
+        "label": {
+          "65": "d40eb6cb868179399c197844dfd26091929f3e20689283c92cca146dd76dbd71",
+          "70": "8507f50a6e1e38fd86bb320e9fa29759d99c6eadd0e39e5ce101831857ac199e"
+        }
+      }
+    },
+    "slider-forced": {
+      "engine": "webkit",
+      "version": "26.5",
+      "result": "verification_failed",
+      "report": "b7ddaaa8d2c7e48dba40c1386c91acc4f780a5f9cc8698e0c2ec78fd34f57e70",
+      "renderer": "cpu",
+      "uploader": {
+        "platform": "Linux x86_64",
+        "vendor": "Apple Computer, Inc.",
+        "flag": true,
+        "cpu": true,
+        "canvas2d": false
+      },
+      "slider": {
+        "box": [
+          62,
+          812,
+          215,
+          844
+        ],
+        "labelStart": 182,
+        "65": {
+          "visible": false
+        }
+      }
+    },
+    "final-chromium": {
+      "engine": "chromium",
+      "version": "156.0.8078.79",
+      "result": "effects_verified",
+      "report": "92c28d340db0636640a779471e52d67a59a6e9e090767d35afc85273237e13a6",
+      "renderer": "cpu",
+      "slider": {
+        "box": [
+          62,
+          812,
+          215,
+          844
+        ],
+        "labelStart": 182,
+        "65": {
+          "visible": true
+        },
+        "action": {
+          "routedPublicId": "showcase-slider-inc",
+          "frameId": "web-frame-52",
+          "sceneRevision": 4,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 4,
+            "frame_id": "web-frame-52"
+          }
+        },
+        "70": {
+          "visible": true
+        },
+        "track": {
+          "65": "e086f088c5424a3efae07c456c082c792911f8950cbc4ae8cc8f2d4c28d6676f",
+          "70": "24ab3a523474819af60d4a9803c3b27fd688ef2bb630ebf3b1d05a98c3bff804"
+        },
+        "label": {
+          "65": "d40eb6cb868179399c197844dfd26091929f3e20689283c92cca146dd76dbd71",
+          "70": "8507f50a6e1e38fd86bb320e9fa29759d99c6eadd0e39e5ce101831857ac199e"
+        }
+      },
+      "referenceEdge": 224.0
+    },
+    "final-firefox": {
+      "engine": "firefox",
+      "version": "153.0",
+      "result": "effects_verified",
+      "report": "af5f6b09d0b288ed1e0f54e5237da21fb82f0cb3ac4ad9d9d702908db93860e1",
+      "renderer": "cpu",
+      "slider": {
+        "box": [
+          62,
+          812,
+          215,
+          844
+        ],
+        "labelStart": 182,
+        "65": {
+          "visible": true
+        },
+        "action": {
+          "routedPublicId": "showcase-slider-inc",
+          "frameId": "web-frame-42",
+          "sceneRevision": 4,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 4,
+            "frame_id": "web-frame-42"
+          }
+        },
+        "70": {
+          "visible": true
+        },
+        "track": {
+          "65": "e086f088c5424a3efae07c456c082c792911f8950cbc4ae8cc8f2d4c28d6676f",
+          "70": "24ab3a523474819af60d4a9803c3b27fd688ef2bb630ebf3b1d05a98c3bff804"
+        },
+        "label": {
+          "65": "d40eb6cb868179399c197844dfd26091929f3e20689283c92cca146dd76dbd71",
+          "70": "8507f50a6e1e38fd86bb320e9fa29759d99c6eadd0e39e5ce101831857ac199e"
+        }
+      },
+      "referenceEdge": 224.0
+    },
+    "final-webkit": {
+      "engine": "webkit",
+      "version": "26.5",
+      "result": "verification_failed",
+      "report": "dc98053a804bd9b373edca3b52292460db8bf6b4409fb2be13a7efbec56e595c",
+      "renderer": "cpu"
+    },
+    "hud1": {
+      "engine": "webkit",
+      "version": "26.5",
+      "result": "verification_failed",
+      "report": "6742a341c5ed3d923855dd4ab02f510004905cd4d45ff9dbce1a36f6ae80ce58",
+      "renderer": "cpu"
+    },
+    "trace1": {
+      "engine": "webkit",
+      "version": "26.5",
+      "result": "verification_failed",
+      "report": "5b7145fd8df81f4ee19473c65280acd2560168dc0e3ea9ff6df026f938209d86",
+      "renderer": "cpu"
+    },
+    "hud2": {
+      "engine": "webkit",
+      "version": "26.5",
+      "result": "hud_verified",
+      "report": "a06016b1b6517c991e9530dc5f33e07c224c72eba406a5c0b39de7d9bdb90297",
+      "renderer": "cpu"
+    },
+    "v2-chromium": {
+      "engine": "chromium",
+      "version": "156.0.8078.79",
+      "result": "effects_verified",
+      "report": "b5e41a2bb2adee6179d25ee9b1d735a2dd5692f5adec10ad14ddbeea69775c02",
+      "renderer": "cpu",
+      "slider": {
+        "box": [
+          62,
+          812,
+          215,
+          844
+        ],
+        "labelStart": 182,
+        "65": {
+          "visible": true
+        },
+        "action": {
+          "routedPublicId": "showcase-slider-inc",
+          "frameId": "web-frame-44",
+          "sceneRevision": 4,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 4,
+            "frame_id": "web-frame-44"
+          }
+        },
+        "70": {
+          "visible": true
+        },
+        "track": {
+          "65": "e086f088c5424a3efae07c456c082c792911f8950cbc4ae8cc8f2d4c28d6676f",
+          "70": "24ab3a523474819af60d4a9803c3b27fd688ef2bb630ebf3b1d05a98c3bff804"
+        },
+        "label": {
+          "65": "d40eb6cb868179399c197844dfd26091929f3e20689283c92cca146dd76dbd71",
+          "70": "8507f50a6e1e38fd86bb320e9fa29759d99c6eadd0e39e5ce101831857ac199e"
+        }
+      },
+      "referenceEdge": 224.0
+    },
+    "v2-firefox": {
+      "engine": "firefox",
+      "version": "153.0",
+      "result": "effects_verified",
+      "report": "08f178c7a981c4dd1a937ead63465b447b5284a6cc87c23bbb3cd79e7ad2d54c",
+      "renderer": "cpu",
+      "slider": {
+        "box": [
+          62,
+          812,
+          215,
+          844
+        ],
+        "labelStart": 182,
+        "65": {
+          "visible": true
+        },
+        "action": {
+          "routedPublicId": "showcase-slider-inc",
+          "frameId": "web-frame-41",
+          "sceneRevision": 4,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 4,
+            "frame_id": "web-frame-41"
+          }
+        },
+        "70": {
+          "visible": true
+        },
+        "track": {
+          "65": "e086f088c5424a3efae07c456c082c792911f8950cbc4ae8cc8f2d4c28d6676f",
+          "70": "24ab3a523474819af60d4a9803c3b27fd688ef2bb630ebf3b1d05a98c3bff804"
+        },
+        "label": {
+          "65": "d40eb6cb868179399c197844dfd26091929f3e20689283c92cca146dd76dbd71",
+          "70": "8507f50a6e1e38fd86bb320e9fa29759d99c6eadd0e39e5ce101831857ac199e"
+        }
+      },
+      "referenceEdge": 224.0
+    },
+    "v2-webkit": {
+      "engine": "webkit",
+      "version": "26.5",
+      "result": "effects_verified",
+      "report": "b805134170cbec7951a127d1fd0c02c55e601d2ca74e339479055fac6c3cfc0a",
+      "renderer": "cpu",
+      "slider": {
+        "box": [
+          62,
+          812,
+          215,
+          844
+        ],
+        "labelStart": 182,
+        "65": {
+          "visible": true
+        },
+        "action": {
+          "routedPublicId": "showcase-slider-inc",
+          "frameId": "web-frame-31",
+          "sceneRevision": 4,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 4,
+            "frame_id": "web-frame-31"
+          }
+        },
+        "70": {
+          "visible": true
+        },
+        "track": {
+          "65": "e086f088c5424a3efae07c456c082c792911f8950cbc4ae8cc8f2d4c28d6676f",
+          "70": "24ab3a523474819af60d4a9803c3b27fd688ef2bb630ebf3b1d05a98c3bff804"
+        },
+        "label": {
+          "65": "d40eb6cb868179399c197844dfd26091929f3e20689283c92cca146dd76dbd71",
+          "70": "8507f50a6e1e38fd86bb320e9fa29759d99c6eadd0e39e5ce101831857ac199e"
+        }
+      },
+      "referenceEdge": 224.0
+    }
+  },
+  "hud": {
+    "firstLostClick": [
+      [
+        "pointerdown",
+        "cavetto-hud-details",
+        207,
+        19,
+        52140.44,
+        true,
+        1
+      ],
+      [
+        "mousedown",
+        "cavetto-hud-details",
+        207,
+        19,
+        52140.44,
+        true,
+        1
+      ],
+      [
+        "details",
+        " · spidermonkey-worker · gen-1 · rev 2 · f11",
+        52577.96
+      ],
+      [
+        "pointerup",
+        "cavetto-hud-details",
+        207,
+        19,
+        52140.44,
+        true,
+        1
+      ],
+      [
+        "mouseup",
+        "cavetto-hud-details",
+        207,
+        19,
+        52140.44,
+        true,
+        1
+      ]
+    ],
+    "mouseClicks": 15,
+    "escape": 5,
+    "scope": "Repeated HUD checks on the compositor page. State labels identify loop branches, not a return to the Controls tab."
+  },
+  "window": {
+    "version": "26.5",
+    "faults": 6,
+    "bounds": [
+      53,
+      632,
+      210,
+      656
+    ],
+    "desktop": [
+      58,
+      699,
+      215,
+      723
+    ],
+    "reference": {
+      "rect": [
+        53,
+        632,
+        210,
+        656
+      ],
+      "encoding": "RGB, row major without padding",
+      "before": "3699d4812ef5e2b4cef82e8df74f11e6860c0a7982a2f9924e3732028831cdba",
+      "action": "bd3b972e9fb5179daca6d357e46eac7d46f835063a53c2b955b867ec1174fa37"
+    },
+    "originalAfter": 65,
+    "manual2dAfter": 70,
+    "automaticAfter": 70,
+    "action": {
+      "routedPublicId": "showcase-slider-inc",
+      "sceneRevision": 2,
+      "frameId": "web-frame-15",
+      "frameChanged": true,
+      "frameReceipt": {
+        "status": "complete",
+        "scene_revision": 2,
+        "frame_id": "web-frame-15"
+      }
+    },
+    "snapshot": "09ca802be979212fc31d54ae059862ee1f66b4e987983ef2b50202f5003edfad"
+  },
+  "paired": {
+    "linux": {
+      "inputs": 62,
+      "scrolls": 12,
+      "overlays": 10,
+      "xtest_anchor_actions": 12,
+      "screens": 18,
+      "tween": {
+        "w0": 110.0,
+        "paused": [
+          150.0,
+          150.0
+        ],
+        "resumed": 180.0,
+        "finished": 260.0,
+        "late_cancel": 260.0,
+        "restarted": 155.0,
+        "cancelled": 110.0,
+        "terminal_events": [
+          "track_completed",
+          "track_cancelled"
+        ]
+      },
+      "bundle_sha256": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a",
+      "controls": 71,
+      "generation": "gen-2"
+    },
+    "web": {
+      "inputs": 62,
+      "scrolls": 4,
+      "overlays": 10,
+      "xtest_anchor_actions": 12,
+      "screens": 18,
+      "tween": {
+        "w0": 110.0,
+        "paused": [
+          150.0,
+          150.0
+        ],
+        "resumed": 180.0,
+        "finished": 260.0,
+        "late_cancel": 260.0,
+        "restarted": 155.0,
+        "cancelled": 110.0,
+        "terminal_events": [
+          "track_completed",
+          "track_cancelled"
+        ]
+      },
+      "bundle_sha256": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a",
+      "controls": 71,
+      "generation": "gen-2"
+    }
+  },
+  "limits": "Linux x86_64 software rendering. X11 inside Xvfb, GTK desktop and WPE WebKit, Firefox and Chromium. No physical display timing, WebGPU, Apple Safari or production Web claim. Existing dev host binaries. Native run shares the bundle and binaries, without a dependency on the changed Web Preview page. UI Kit capture paths are relative to the archived report. No installer certification.",
+  "diagnostics": [
+    "Original engine showed stale pixels even after readback. In the earlier run-web-rendering test the original stopped at the compositor edge check, before the slider. The independent slider-only test failed after scrolling on the original page and with a forced WebGL2 upload.",
+    "The 2D uploader alone restored the reference edge, but two complete WebKit runs timed out opening the HUD. The instrumented trace logged a frame counter update between down and up and no click. Both original and interim failures are retained.",
+    "WPE used the installed Playwright executable with dependencies. The GTK browser used its X11 launch wrapper. Manual 2D and forced GL are isolation trials. The final v2 renders and GTK run used no uploader override.",
+    "The initial Chromium and Firefox readback tests preceded the final sampling order. The v2 runs, with the final test code, capture the page first and check the label and track separately."
+  ],
+  "scripts": {
+    "physical.py": "49747cae6c93bcc42cbcd8e31cbb351a5c56605ecb7b508cfb74df8c9f907519",
+    "tracehud.py": "08503dbc98ae20adf1c5aa016540f09a9f7385cea64c3c164f81fea93b2acf1a",
+    "probe.py": "1dabdbaf6fca32a1bb3ad0d4d2cb963855507c6369db0c763b5f2450aac0f541",
+    "hud.py": "4cec7c1f01b906d6f45bef80b2fdddc8933a724d9f07d7e34daaf58de346a95b"
+  }
+}

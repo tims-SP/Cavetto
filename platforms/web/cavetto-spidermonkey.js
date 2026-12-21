@@ -1,9 +1,31 @@
 // One session per generation. Compile the engine once and prepare a new VM
 // before replacing the old generation on a successful full reload.
+import * as localFiles from "./cavetto-local-file.js";
 const script = new URL("./cavetto-spidermonkey-worker.js", import.meta.url);
 let engine;
 
-// Start compilation alongside GPUI. All application Workers receive the same
+// This credential belongs to the local page. It is never placed in a URL,
+// the application boot record, the public ready file or a Worker message.
+export async function previewRequest(path, options = {}) {
+  const token = document.querySelector('meta[name="cavetto-page"]')?.content;
+  if (!token || !path.startsWith("/bridge/")) throw Error("Missing Web Preview session");
+  const headers = new Headers(options.headers);
+  headers.set("X-Cavetto-Page", token);
+  const url = new URL(path, location.href);
+  if (url.origin !== location.origin || !url.pathname.startsWith("/bridge/")) {
+    throw Error("Invalid Web Preview request");
+  }
+  const response = await fetch(url, {...options, headers, redirect:"error"});
+  if (!response.ok) {
+    const message = (await response.text()).slice(0, 300);
+    const error = Error("Web Preview request rejected (" + response.status + ") " + message);
+    error.status = response.status;
+    throw error;
+  }
+  return response;
+}
+
+// Start compilation alongside Rune. All application Workers receive the same
 // compiled module and instantiate their own independent runtime and memory.
 export function prepareEngine() {
   engine ??= WebAssembly.compileStreaming(fetch("/pkg/cavetto_spidermonkey.wasm"))
@@ -14,59 +36,164 @@ export function prepareEngine() {
   return engine;
 }
 
-async function prepare(url, deadline, wake) {
-  const open = boot => openVM(boot, deadline);
-  const response = await fetch(url, {cache: "no-store"});
-  if (!response.ok) throw Error("Source bundle unavailable");
-  const boot = await response.json();
+async function prepare(url, deadline, wake, validate, candidate, media) {
+  const remaining = Math.ceil(deadline - performance.now());
+  if (remaining <= 0) throw Error("Preview preparation expired in the Worker queue");
+  const boot = candidate ?? await (await previewRequest(url, {
+    cache:"no-store", signal:AbortSignal.timeout(remaining),
+  })).json();
   if (boot.feed) {
     const {foundation} = await import("./cavetto-foundation.js");
-    return foundation(boot, open, wake);
+    // Initial providers share the generation deadline. Opening a new Shell
+    // after startup is a separate operation with its own bounded turn.
+    let starting = true;
+    const open = bundle => openVM(bundle, starting ? deadline : performance.now() + 8000, true);
+    const workspace = await foundation(boot, open, wake, validate, previewRequest, localFiles, media);
+    starting = false;
+    return workspace;
   }
-  return open(boot);
+  return openVM(boot, deadline, false, wake);
 }
 
-async function openVM(boot, deadline) {
+// Only the trusted coordinator holds the project ticket. The VM sends
+// projected key/value arguments and cannot select a project or installation.
+async function projectRequest(path, ticket, body, signal) {
+  const response = await previewRequest("/bridge/project/" + path, {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({ticket, ...body}),
+    signal,
+  });
+  return response.json();
+}
+
+async function openVM(boot, deadline, provider = false, wake) {
   const module = await prepareEngine();
   const remaining = deadline - performance.now();
   if (remaining <= 0) throw Error("SpiderMonkey initialization deadline exceeded");
-  const reader = JSON.parse(boot.manifest).artifact_id.startsWith("feed-reader:");
-  const mailbox = new SharedArrayBuffer(4 + (reader ? 8 << 20 : 1 << 20));
+  // The verified, fixed Foundation providers have different state bounds.
+  // An independently loaded project may not select a larger mailbox by name.
+  const name = provider ? JSON.parse(boot.manifest).artifact_id.split(":")[0] : "";
+  const {projectTicket, projectPicker, ...application} = boot;
+  const maySelect = projectTicket && !provider && projectPicker?.protocol === 1 &&
+    typeof projectPicker.appId === "string" && projectPicker.appId &&
+    ["127.0.0.1","localhost","[::1]"].includes(location.hostname);
+  const megabytes = maySelect || name === "feed-reader" || name === "books" ? 8 : name === "images" ? 4 : 1;
+  const mailbox = new SharedArrayBuffer(4 + (megabytes << 20));
   const worker = new Worker(script, {type: "module"});
   const size = new Int32Array(mailbox, 0, 1);
+  const lifetime = new AbortController();
+  const close = () => {
+    lifetime.abort();
+    worker.terminate();
+  };
+  function post(payload) {
+    const bytes = new TextEncoder().encode(JSON.stringify(payload) + "\n");
+    if (bytes.byteLength > mailbox.byteLength - 4) throw Error("Input batch too large");
+    new Uint8Array(mailbox, 4).set(bytes);
+    Atomics.store(size, 0, bytes.byteLength);
+    Atomics.notify(size, 0);
+  }
+  async function capability(request) {
+    if (!projectTicket || request.id !== "storage.app" || !["get", "set"].includes(request.action)) {
+      return {status:"denied", error:"Capability unavailable in this application"};
+    }
+    try {
+      const reply = await projectRequest("storage", projectTicket,
+        {action:request.action, args:request.args},
+        AbortSignal.any([lifetime.signal, AbortSignal.timeout(3000)]));
+      return reply;
+    } catch (error) {
+      return {status:"error", error:String(error)};
+    }
+  }
   function turn(send, timeout) {
+    if (lifetime.signal.aborted) return Promise.reject(Error("Application Worker stopped. Reload the preview."));
     return new Promise((resolve, reject) => {
       const fail = message => {
         clearTimeout(timer);
-        worker.terminate();
+        close();
         reject(Error(message));
       };
       const timer = setTimeout(() => fail("SpiderMonkey execution deadline exceeded"), timeout);
       worker.onerror = e => fail(e.message);
-      worker.onmessage = ({data}) => {
+      worker.onmessage = async ({data}) => {
+        if (data.capability) {
+          // The same Worker thread is blocked in WASI stdin. Only a complete
+          // reply wakes it. Leave the original turn deadline in force.
+          const capabilityReply = await capability(data.capability);
+          if (!lifetime.signal.aborted) {
+            try {
+              post({capabilityReply});
+            } catch (error) {
+              fail(String(error));
+            }
+          }
+          return;
+        }
         clearTimeout(timer);
         if (data.error) fail(data.error);
         else if (data.dev_error) reject(Error(data.dev_error));
+        else if (!Array.isArray(data.batches) || !data.batches.every(Array.isArray)) {
+          fail("Application Workers may only submit local mutation batches");
+        }
         else resolve(data);
       };
-      send();
+      try {
+        send();
+      } catch (error) {
+        fail(String(error));
+      }
     });
   }
-  const initial = await turn(() => worker.postMessage({module, boot, mailbox}), remaining);
+  const initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), remaining);
+  if (maySelect && initial.pickerProtocol !== 1) {
+    close();
+    throw Error("Update the Web Preview kit. This application requires a file picker Worker.");
+  }
+  let active = false;
+  const picker = maySelect && localFiles.projectPicker(projectPicker.appId,
+    (body, signal) => projectRequest("picker", projectTicket, body, signal), wake, lifetime.signal);
   return {
     initial,
-    close: () => worker.terminate(),
+    close,
+    activate:projectTicket ? async () => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const result = await projectRequest("activate", projectTicket,
+            picker ? {pickerProtocol: 1} : {},
+            AbortSignal.any([lifetime.signal, AbortSignal.timeout(1200)]));
+          if (!result.ok) throw Error("Preview project activation rejected");
+          active = true;
+          return;
+        } catch (error) {
+          // A dropped response may follow a successful activation. Retry the
+          // same ticket once, never ask for a different project or ticket.
+          if (attempt || lifetime.signal.aborted || !["TypeError", "TimeoutError"].includes(error.name)) {
+            throw error;
+          }
+        }
+      }
+    } : undefined,
     send(payload, timeout = 5000) {
-      const bytes = new TextEncoder().encode(JSON.stringify(payload) + "\n");
-      if (bytes.byteLength > mailbox.byteLength - 4) throw Error("Input batch too large");
-      return turn(() => {
-        new Uint8Array(mailbox, 4).set(bytes);
-        Atomics.store(size, 0, bytes.byteLength);
-        Atomics.notify(size, 0);
-      }, timeout);
+      return turn(() => post(payload), timeout);
     },
-    dispatch(events) {
-      return this.send(events, 5000);
+    async dispatch(events, gesture) {
+      if (!picker || !active || !gesture?.()) return this.send(events, 5000);
+      const result = await this.send({picker_events:events}, 5000);
+      picker.accept(result.reply);
+      return result;
+    },
+    async poll() {
+      const message = picker && picker.next();
+      if (!message) return null;
+      try {
+        const turn = await this.send({message});
+        if (turn.reply === "true") return turn;
+      } catch {
+        // A receiver exception may quote the document. Never relay it to the HUD.
+      }
+      throw Error("The app could not receive the document selection.");
     },
   };
 }
@@ -77,6 +204,23 @@ export class SpiderMonkeyWorker {
   #queue = Promise.resolve();
   #queued = 0;
   #pending;
+  #validate;
+  #media;
+
+  constructor(validate, media) {
+    this.#validate = validate;
+    this.#media = media;
+  }
+
+  mediaFrame() {
+    this.#vm?.mediaFrame?.();
+  }
+
+  revokeMedia() {
+    if (!this.#media?.supported) return;
+    this.#media.supported = false;
+    this.#vm?.revokeMedia?.();
+  }
 
   // Reuse the command queue so a progress update never races a VM turn.
   // At most one pending notification per generation. Each reads the newest
@@ -111,25 +255,37 @@ export class SpiderMonkeyWorker {
     }
     // Include time spent queued. Never swap in a prepared VM after the
     // command deadline and leave the bridge on an older generation.
-    const expires = performance.now() + 30000;
+    const budget = command.type === "hot_reload" && Number.isFinite(command.prepareUntilMs)
+      ? Math.min(30000, command.prepareUntilMs - Date.now()) : 30000;
+    const expires = performance.now() + budget;
     this.#queued++;
     this.#queue = this.#queue.then(() => this.#handle(command, expires)).catch(error => {
       if (command.type === "init") this.onerror(error);
-      else this.onmessage({data: {type:"cmd_result", id:command.id, ok:false, error:error.message}});
+      else this.onmessage({data: {type:"cmd_result", id:command.id, ok:false, error:error.message ?? String(error)}});
     }).finally(() => { this.#queued--; });
   }
 
   async #handle(command, expires) {
-    const {type, id, sourceUrl, events} = command;
+    const {type, id, sourceUrl} = command;
+    if (Number.isFinite(command.expiresAt) && performance.now() >= command.expiresAt) {
+      throw Error("Worker command expired in the queue");
+    }
     const send = data => this.onmessage({data});
     let turn;
     let payloadData;
     if (type === "init" || type === "hot_reload") {
       if (this.#vm?.saving?.()) throw Error("Save in progress");
-      const next = await prepare(sourceUrl, expires, () => this.#wake(next));
-      if (type === "hot_reload" && performance.now() > expires) {
+      await this.#vm?.checkpoint?.();
+      const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate, command.candidate, this.#media);
+      try {
+        this.#validate(next.initial.batches, true);
+        if (type === "hot_reload" && performance.now() > expires) {
+          throw Error("Application reload preparation timed out");
+        }
+        await next.activate?.();
+      } catch (error) {
         next.close();
-        throw Error("Application reload preparation timed out");
+        throw error;
       }
       if (this.#vm) {
         this.#vm.close();
@@ -138,10 +294,11 @@ export class SpiderMonkeyWorker {
       this.#vm = next;
       turn = next.initial;
     } else if (type === "dispatch_events") {
+      const events = command.resolveInput ? command.resolveInput() : command.events;
       if (events.some(event => event.scene_revision !== this.#revision)) {
         throw Error("Stale input revision");
       }
-      turn = await this.#vm.dispatch(events);
+      turn = await this.#vm.dispatch(events, command.gesture);
     } else if (
       type === "read_providers" ||
       type === "edit_provider" ||
@@ -178,31 +335,15 @@ export class SpiderMonkeyWorker {
         send({ type: "cmd_result", id, ok: true, data: payloadData });
         return;
       }
-      payloadData = {
-        spaces: ["system:web:system", "app_sandbox:web:sandbox", "cavetto_home:web:home"],
-        system: { root: "web:system", metadata_bytes: 0, cache_bytes: 0, total_bytes: 0 },
-        app_sandboxes: [],
-        cavetto_home: { root: "web:home", total_bytes: 0, file_count: 0, entries: [] },
-        host_directory_sync_supported: false,
-        host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms",
-      };
-      send({ type: "cmd_result", id, ok: true, data: payloadData });
-      return;
+      throw Error("UNSUPPORTED_CAPABILITY: storage.usage requires an active Foundation workspace");
     } else if (type === "storage_cleanup") {
       if (this.#vm?.storageCleanup) {
-        const res = await this.#vm.storageCleanup(command.scope || "all_caches");
+        const res = await this.#vm.storageCleanup(command.scope, command.app);
         turn = res.turn;
         payloadData = res.receipt;
       } else {
-        throw Error("storage.cleanup requires an active foundation workspace");
+        throw Error("UNSUPPORTED_CAPABILITY: storage.cleanup requires an active Foundation workspace");
       }
-    } else if (type === "storage_uninstall") {
-      if (this.#vm?.storageUninstall) {
-        payloadData = await this.#vm.storageUninstall(command.app || "foundation", command.level || "retain");
-        send({ type: "cmd_result", id, ok: true, data: payloadData });
-        return;
-      }
-      throw Error("storage.uninstall requires an active foundation workspace");
     } else {
       throw Error(`Unsupported SpiderMonkey Worker command: ${type}`);
     }

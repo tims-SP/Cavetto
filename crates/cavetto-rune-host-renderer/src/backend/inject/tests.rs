@@ -1,0 +1,495 @@
+//! Control-pipeline unit tests on a Rune Runtime. The painted Scene fields
+//! below are fixtures for admission checks, never native presentation evidence.
+use super::*;
+use cavetto_scene_mutation::contract::HostEvent;
+use cavetto_scene_mutation::ui_backend::{UiEventSink, UiHostState, UiInputRequest};
+use parking_lot::{Condvar, Mutex};
+use rune::{Env, Runtime};
+use serde_json::json;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
+#[derive(Default)]
+struct Sink {
+    native: AtomicUsize,
+    events: Mutex<Vec<HostEvent>>,
+}
+
+impl UiEventSink for Sink {
+    fn dispatch_native_events(&self, _: u64, _: &Scene, _: Vec<HostEvent>) -> Result<(), String> {
+        self.native.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn dispatch_events(
+        &self,
+        _: u64,
+        events: Vec<HostEvent>,
+        reply: Option<mpsc::Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        self.events.lock().extend(events);
+        reply.unwrap().send(Ok(())).unwrap();
+        Ok(())
+    }
+}
+
+fn fixture(listen: bool) -> (Runtime<RuneView>, Arc<Sink>) {
+    let mut scene = Scene::default();
+    scene
+        .apply_batch(
+            json!([
+                ["create", 1, "fragment", "", ""],
+                ["create", 2, "element", "button", ""],
+                ["attr", 2, "label", "Focus"],
+                ["attr", 2, "id", "focus"],
+                ["attr", 2, "width", 120],
+                ["attr", 2, "height", 40],
+                ["event", 2, "click", true],
+                ["event", 2, "blur", true],
+                ["insert", 1, 2, null],
+                ["create", 3, "element", "scroll", ""],
+                ["attr", 3, "id", "list"],
+                ["attr", 3, "width", 140],
+                ["attr", 3, "height", 100],
+                ["event", 3, "scroll", listen],
+                ["insert", 1, 3, null],
+                ["create", 4, "element", "panel", ""],
+                ["attr", 4, "width", 120],
+                ["attr", 4, "height", 500],
+                ["attr", 4, "id", "child"],
+                ["insert", 3, 4, null],
+                ["create", 5, "element", "textarea", ""],
+                ["attr", 5, "id", "draft"],
+                ["attr", 5, "width", 120],
+                ["attr", 5, "height", 60],
+                ["event", 5, "input", true],
+                ["event", 5, "scroll", listen],
+                ["insert", 1, 5, null]
+            ])
+            .as_array()
+            .unwrap(),
+        )
+        .unwrap();
+    let state = UiHostState {
+        scene: scene.clone(),
+        generation: 1,
+        painted_scene: Some(scene),
+        painted_generation: 1,
+        ..Default::default()
+    };
+    let shared = Arc::new((Mutex::new(state), Condvar::new()));
+    let sink = Arc::new(Sink::default());
+    let view = RuneView::new(shared.clone(), sink.clone());
+    let mut rt = Runtime::new(view, crate::view, (240., 220.), Env::new(false, 1.));
+    rt.frame(0.);
+    index_bounds(&rt);
+    sink.native.store(0, Ordering::SeqCst);
+    (rt, sink)
+}
+
+fn index_bounds(rt: &Runtime<RuneView>) {
+    let shared = &rt.state.shared;
+    shared.0.lock().painted_bounds.clear();
+    for el in rt.elements() {
+        if let Some(id) = el
+            .key
+            .as_deref()
+            .and_then(|k| k.strip_prefix("cvt-1-"))
+            .and_then(|k| k.parse().ok())
+        {
+            let [x, y, width, height] = el.rect;
+            shared.0.lock().painted_bounds.insert(
+                id,
+                BoundsRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    scale_factor: Some(1.),
+                    coordinate_space: "window-logical".into(),
+                },
+            );
+        }
+    }
+}
+
+fn drive(rt: &mut Runtime<RuneView>, params: Value) -> Result<UiDispatchResult, String> {
+    let (reply, rx) = mpsc::channel();
+    let req: UiInputRequest = serde_json::from_value(params).unwrap();
+    rt.update(move |view, tx| {
+        request(
+            view,
+            tx,
+            UiInputJob {
+                permit: UiInputPermit::until(
+                    std::time::Instant::now() + std::time::Duration::from_secs(30),
+                ),
+                req,
+                generation: 1,
+                reply,
+            },
+        )
+    });
+    for _ in 0..10 {
+        rt.frame(0.);
+        crate::frame_drawn(rt);
+        rt.update(|view, tx| {
+            flush(view, tx);
+        });
+    }
+    rt.frame(0.);
+    rx.try_recv().expect("input must resolve")
+}
+
+#[test]
+fn blank_click_blurs_without_faking_a_listener_or_bypassing_misses() {
+    let (mut rt, sink) = fixture(false);
+    let blank = json!({"point":[180,160],"action":"click"});
+    let dispatch = drive(&mut rt, blank.clone()).unwrap();
+    assert!(dispatch.routed_node_id.is_none());
+    assert!(!dispatch.listener_invoked);
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    for bad in [
+        json!({"point":[240,40],"action":"click"}),
+        json!({"point":[-1,0],"action":"click"}),
+        json!({"targetId":"absent","action":"click"}),
+        json!({"targetId":"focus","action":"click","offset":[110,120]}),
+    ] {
+        assert!(drive(&mut rt, bad).is_err());
+        assert_eq!(rt.state.inputs.focused, Some(2));
+    }
+    let result = drive(&mut rt, blank).unwrap();
+    assert!(result.listener_invoked);
+    assert_eq!(result.focus_node_id, None);
+    assert_eq!(sink.events.lock().last().unwrap().event_type, "blur");
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn scroll_uses_the_live_viewport_and_its_actual_listener() {
+    for listen in [true, false] {
+        let (mut rt, sink) = fixture(listen);
+        drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+        let content = |rt: &Runtime<RuneView>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("cvt-1-4"))
+                .unwrap()
+        };
+        let before = content(&rt).rect;
+        let step = drive(
+            &mut rt,
+            json!({"targetId":"list","action":"scroll","scrollDelta":[0,-60]}),
+        )
+        .unwrap();
+        assert_eq!(step.routed_node_id, Some(3));
+        assert_eq!(step.listener_invoked, listen);
+        assert_eq!(step.js_replies.len(), usize::from(listen));
+        assert_eq!(step.focus_node_id, Some(2), "wheel must preserve focus");
+        // The child is displaced by the scroll offset. The outer viewport
+        // itself remains stationary in window coordinates.
+        let child = content(&rt);
+        assert_eq!(child.scrolled, [0., 60.]);
+        assert_eq!(child.rect[1], before[1] - 60.);
+        if listen {
+            assert_eq!(
+                sink.events.lock().last().unwrap().scroll_offset,
+                Some([0., 60.])
+            );
+        }
+        drive(
+            &mut rt,
+            json!({"point":[20,70],"action":"scroll","value":60}),
+        )
+        .unwrap();
+        assert_eq!(content(&rt).rect, before);
+        for bad in [
+            json!({"targetId":"list","action":"scroll","value":60}),
+            json!({"targetId":"list","action":"scroll","scrollDelta":[0,0]}),
+            json!({"targetId":"focus","action":"scroll"}),
+            json!({"targetId":"child","action":"scroll"}),
+            json!({"point":[180,160],"action":"scroll"}),
+        ] {
+            assert!(drive(&mut rt, bad).is_err());
+        }
+        assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn textarea_hit_testing_addresses_the_control_through_its_scrollable_editor() {
+    let (mut rt, sink) = fixture(true);
+    let text = "line\n".repeat(10);
+    let request = json!({"targetId":"draft", "action":"type", "value":text});
+    let result = drive(&mut rt, request).unwrap();
+    assert_eq!(result.routed_public_id.as_deref(), Some("draft"));
+    assert_eq!(result.focus_node_id, Some(5));
+    assert!(result.listener_invoked);
+    assert!(sink.events.lock().iter().any(|e| {
+        e.target_node_id == 5 && e.event_type == "input" && e.text.as_ref() == Some(&text)
+    }));
+    let key = node_key(1, 5);
+    let before = rt.scroll_offset_f64(&key).unwrap().1;
+    let scroll = if before > 40. { 40 } else { -40 };
+    let result = drive(
+        &mut rt,
+        json!({"targetId":"draft","action":"scroll","value":scroll}),
+    )
+    .unwrap();
+    assert_eq!(result.routed_node_id, Some(5));
+    assert!(result.listener_invoked);
+    assert_eq!(
+        rt.scroll_offset_f64(&key).unwrap().1,
+        before - f64::from(scroll)
+    );
+    let result = drive(&mut rt, json!({"point":[180,160],"action":"click"})).unwrap();
+    assert_eq!(result.focus_node_id, None);
+    let result = drive(&mut rt, json!({"targetId":"draft","action":"click"})).unwrap();
+    assert_eq!(result.focus_node_id, Some(5));
+}
+
+#[test]
+fn expired_inputs_cannot_move_or_focus_a_future_frame() {
+    use std::time::{Duration, Instant};
+
+    let (mut rt, sink) = fixture(true);
+    for value in [
+        json!({"targetId":"focus","action":"click"}),
+        json!({"targetId":"list","action":"scroll","value":-40}),
+        json!({"targetId":"draft","action":"type","value":"late"}),
+    ] {
+        let permit = UiInputPermit::until(Instant::now() + Duration::from_secs(15));
+        let (reply, result) = mpsc::channel();
+        let job = UiInputJob {
+            req: serde_json::from_value(value).unwrap(),
+            permit: permit.clone(),
+            reply,
+            generation: 1,
+        };
+        assert!(permit.cancel());
+        rt.update(move |view, tx| request(view, tx, job));
+        rt.frame(0.);
+        assert!(matches!(result.try_recv(), Ok(Err(e)) if e == UiInputPermit::EXPIRED));
+        assert!(rt.state.pending.borrow().is_none());
+        assert!(rt.state.injected.borrow().is_none());
+        assert_eq!(rt.state.inputs.focused, None);
+        assert_eq!(rt.scroll_offset_f64(&node_key(1, 3)).unwrap().1, 0.);
+        assert!(sink.events.lock().is_empty());
+    }
+}
+
+#[test]
+fn failed_validation_never_changes_focus() {
+    let (mut rt, sink) = fixture(false);
+    for req in [
+        json!({"targetId":"focus","action":"click","clickCount":0}),
+        json!({"targetId":"draft","action":"type","value":""}),
+        json!({"targetId":"draft","action":"type","value":"a".repeat(65537)}),
+    ] {
+        assert!(drive(&mut rt, req).is_err());
+        assert_eq!(rt.state.inputs.focused, None);
+        assert!(sink.events.lock().is_empty());
+    }
+}
+
+#[test]
+fn polls_before_layout_cannot_consume_the_focus_confirmation() {
+    use std::time::{Duration, Instant};
+
+    let (mut rt, sink) = fixture(false);
+    // The old field's blur must stay in the injected batch, and must
+    // never replace the requested target in the control reply.
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    sink.events.lock().clear();
+    let (reply, result) = mpsc::channel();
+    let job = UiInputJob {
+        req: serde_json::from_value(json!({"targetId":"draft","action":"type","value":"first"}))
+            .unwrap(),
+        permit: UiInputPermit::until(Instant::now() + Duration::from_secs(15)),
+        reply,
+        generation: 1,
+    };
+    rt.update(move |view, tx| {
+        let pending = Pending {
+            point: locate(view, &job).unwrap(),
+            job,
+            scene: view.scene.clone(),
+            id: Some(5),
+            wait_focus: None,
+            scroll: None,
+        };
+        route(view, tx, pending);
+        // A window can invoke poll repeatedly before the frame commits.
+        for _ in 0..6 {
+            flush(view, tx);
+        }
+        assert_eq!(view.inputs.focused, Some(2));
+    });
+    assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    rt.frame(0.);
+    rt.update(|view, tx| assert!(flush(view, tx)));
+    let confirmed = result.try_recv().unwrap().unwrap();
+    assert_eq!(confirmed.focus_node_id, Some(5));
+    assert_eq!(confirmed.routed_node_id, Some(5));
+    assert_eq!(confirmed.routed_public_id.as_deref(), Some("draft"));
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+    let events = sink.events.lock();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].event_type, "blur");
+    assert_eq!(events[1].event_type, "input");
+    assert_eq!(events[1].text.as_deref(), Some("first"));
+}
+
+#[test]
+fn modal_background_keeps_focus_and_applies_the_declared_outside_press_policy() {
+    for dismiss in [true, false] {
+        let (mut rt, sink) = fixture(true);
+        rt.update(move |view, _| {
+            let mut scene = view.scene.clone();
+            scene
+                .apply_batch(&[
+                    json!(["create", 6, "element", "overlay_scope", ""]),
+                    json!(["attr", 6, "modal", true]),
+                    json!(["attr", 6, "overlayScope", "modal"]),
+                    json!(["attr", 6, "id", "confirm"]),
+                    json!(["attr", 6, "width", 100]),
+                    json!(["attr", 6, "height", 80]),
+                    json!(["attr", 6, "dismissOnOutside", dismiss]),
+                    json!(["event", 6, "dismiss", true]),
+                    json!(["insert", 1, 6, null]),
+                    json!(["create", 7, "element", "button", ""]),
+                    json!(["attr", 7, "id", "cancel"]),
+                    json!(["attr", 7, "autoFocus", true]),
+                    json!(["attr", 7, "label", "Cancel"]),
+                    json!(["event", 7, "click", true]),
+                    json!(["insert", 6, 7, null]),
+                ])
+                .unwrap();
+            {
+                let mut host = view.shared.0.lock();
+                host.scene = scene.clone();
+                host.painted_scene = Some(scene);
+            }
+            assert!(view.refresh(false));
+        });
+        rt.frame(0.);
+        index_bounds(&rt);
+        assert_eq!(rt.state.inputs.focused, Some(7));
+        sink.events.lock().clear();
+        sink.native.store(0, Ordering::SeqCst);
+        let click = drive(&mut rt, json!({"point":[20,20],"action":"click"})).unwrap();
+        assert_eq!(click.routed_public_id.as_deref(), Some("confirm"));
+        assert_eq!(click.focus_node_id, Some(7));
+        assert_eq!(click.listener_invoked, dismiss);
+        assert_eq!(sink.events.lock().len(), usize::from(dismiss));
+        if dismiss {
+            assert_eq!(sink.events.lock()[0].event_type, "dismiss");
+        }
+        let blocked = json!({"targetId":"focus","action":"click"});
+        assert!(drive(&mut rt, blocked).is_err());
+        assert!(drive(
+            &mut rt,
+            json!({"point":[20,70],"action":"scroll","value":-40})
+        )
+        .is_err());
+        assert_eq!(rt.scroll_offset_f64(&node_key(1, 3)).unwrap().1, 0.);
+        let inside = drive(&mut rt, json!({"targetId":"cancel","action":"click"})).unwrap();
+        assert_eq!(inside.routed_public_id.as_deref(), Some("cancel"));
+        assert_eq!(sink.events.lock().last().unwrap().event_type, "click");
+        assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn scroll_confirmation_requires_one_draw_and_no_extra_poll_or_activation() {
+    for listen in [false, true] {
+        for params in [
+            json!({"targetId":"list","action":"scroll","scrollDelta":[0,-60]}),
+            json!({"point":[20,70],"action":"scroll","value":-60}),
+        ] {
+            let (mut rt, sink) = fixture(listen);
+            let (reply, result) = mpsc::channel();
+            let req = serde_json::from_value(params).unwrap();
+            rt.update_if(move |view, tx| {
+                request(
+                    view,
+                    tx,
+                    UiInputJob {
+                        permit: UiInputPermit::until(
+                            std::time::Instant::now() + std::time::Duration::from_secs(5),
+                        ),
+                        req,
+                        generation: 1,
+                        reply,
+                    },
+                );
+                false
+            });
+            rt.update_if(flush);
+            rt.frame(0.);
+            assert_eq!(rt.scroll_offset_f64(&node_key(1, 3)), Some((0., 60.)));
+            assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            crate::frame_drawn(&rt);
+            let outcome = result.try_recv().unwrap().unwrap();
+            assert_eq!(outcome.routed_node_id, Some(3));
+            assert_eq!(outcome.listener_invoked, listen);
+            assert!(rt.state.pending.borrow().is_none());
+            assert!(rt.state.injected.borrow().is_none());
+
+            // A second draw and a later poll may not repeat either the
+            // viewport mutation or a listener dispatched in the first frame.
+            assert!(!rt.update_if(flush));
+            rt.frame(0.);
+            crate::frame_drawn(&rt);
+            assert_eq!(rt.scroll_offset_f64(&node_key(1, 3)), Some((0., 60.)));
+            assert_eq!(sink.events.lock().len(), usize::from(listen));
+            assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+        }
+    }
+}
+
+#[test]
+fn named_click_waits_for_the_target_to_enter_the_viewport() {
+    let (mut rt, sink) = fixture(false);
+    let action = json!({"targetId":"focus","action":"click"});
+    let mut scene = rt.state.scene.clone();
+    scene
+        .apply_batch(&[
+            json!(["attr", 2, "position", "absolute"]),
+            json!(["attr", 2, "left", 250]),
+            json!(["attr", 2, "top", 0]),
+        ])
+        .unwrap();
+    rt.state.shared.0.lock().scene = scene;
+    rt.update(|view, tx| {
+        view.refresh(true);
+        tx.instant();
+    });
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    {
+        let state = rt.state.shared.0.lock();
+        assert_eq!(state.local_bounds_by_node[&2].width, 120.);
+        assert!(!state.painted_bounds.contains_key(&2));
+    }
+    assert!(matches!(
+        drive(&mut rt, action.clone()),
+        Err(error) if error.contains("ELEMENT_NOT_LAID_OUT")
+    ));
+    assert!(sink.events.lock().is_empty());
+
+    // Only the leading 30 px become visible. The old uncut center at x=310
+    // is still outside. The visible center at x=265 must pass actual hit testing.
+    rt.set_viewport((280., 220.), 1.);
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    assert_eq!(rt.state.shared.0.lock().painted_bounds[&2].width, 30.);
+    let result = drive(&mut rt, action).unwrap();
+    assert_eq!(result.routed_node_id, Some(2));
+    assert!(result.listener_invoked);
+    assert_eq!(sink.events.lock().last().unwrap().event_type, "click");
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+}

@@ -1,9 +1,9 @@
 # FTR-FRM-009 — Hermes Six-Platform Runtime Convergence & Conformance (P2–P5)
 
-> **Runtime transition:** [SpiderMonkey target architecture](../../specs/runtime-and-core.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](../../specs/runtime-and-core.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
+> **Historical specification.** These requirements belonged to the retired engine. Apply [FTR-FRM-010](../feature-catalog.md#ftr-frm-010) and the [SpiderMonkey runtime contract](../../specs/runtime-and-core.md) to current builds. Historical evidence applies to its original release only.
 
 - **Catalog Record (SSOT):** [`catalog.json`](../catalog.json) (`FTR-FRM-009`)
-- **Domain:** [`Framework & Hermes Runtime`](../domains/framework-runtime.md)
+- [Framework Runtime](../domains/framework-runtime.md)
 
 > Do not duplicate status, dependency lists, component paths, or CI evidence tables in this file; [`catalog.json`](../catalog.json) is the sole source of truth for metadata.
 

@@ -9,7 +9,7 @@
 - First establish upstream provenance and component contracts; do not mass-copy components.
 - Build inside this repository, but keep [UI Kit](README.md) demo/build/tests isolated from benchmark workloads.
 - Implement and verify the supported application framework identified by DOM-FRM.
-- Build shared native primitives only when multiple components require them or a component's core behavior cannot be represented faithfully by existing [GPUI](../specs/gpui-backend.md) APIs.
+- Build shared native primitives only when multiple components require them or a component's core behavior cannot be represented faithfully by existing [Rune](../specs/rune-backend.md) APIs.
 - Do not create a general CSS/Tailwind runtime.
 - Every stage has a real observable acceptance gate. Documentation alone is not implementation evidence.
 
@@ -52,24 +52,24 @@ Deliver:
 - backend capability diagnostics.
 
 Gate:
-- every required primitive has an exact pinned-GPUI API assessment: reuse, minimal extension, or unsupported with reason.
+- each primitive names the public Rune capability it uses, the Cavetto adapter behavior required or the reason the target is unsupported.
 - no duplicate [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) tree or duplicate component state is introduced.
 
 ### U3 — Host Runtime Vertical Slice
 
 Depends on existing planned Host features:
-- [FTR-SCN-002](../product/features/FTR-SCN-002-cavetto-gpui-host-renderer.md): real GPUI Host Renderer;
-- [FTR-INP-001](../product/feature-catalog.md#ftr-inp-001): real GPUI-to-[SpiderMonkey](../specs/runtime-and-core.md) event bridge;
+- [FTR-SCN-002](../product/features/FTR-SCN-002-cavetto-rune-host-renderer.md): real Rune Host Renderer;
+- [FTR-INP-001](../product/feature-catalog.md#ftr-inp-001): real Rune-to-[SpiderMonkey](../specs/runtime-and-core.md) event bridge;
 - [FTR-SCN-003](../product/feature-catalog.md#ftr-scn-003) where actual bounds/anchor geometry is required.
 
 Deliver:
 - isolated UI Kit Solid demo;
-- actual GPUI rendering of Button and Input;
+- actual Rune rendering of Button and Input;
 - actual pointer, keyboard, focus, text input and IME path;
 - Dialog overlay/focus/dismissal/lifecycle path.
 
 Gate:
-- tests use real GPUI input and actual rendering, not JS-only dispatch or benchmark summary rendering.
+- tests use real Rune input and actual rendering, not JS-only dispatch or benchmark summary rendering.
 - existing benchmark results and workloads remain unchanged.
 
 ### U4 — First Components
@@ -137,7 +137,7 @@ The UI Kit can complete U0 and much of U1 as design/documentation work. Runtime 
 ## 4. Performance Verification
 
 For representative components, compare:
-- direct Native GPUI implementation;
+- direct Native Cavetto components;
 - framework Scene rendered with no UI Kit wrapper;
 - framework Scene rendered with the adapted UI Kit.
 

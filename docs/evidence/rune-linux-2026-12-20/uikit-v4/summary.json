@@ -1,0 +1,281 @@
+{
+  "linux": {
+    "uikit": {
+      "inputs": 62,
+      "scrolls": 12,
+      "overlays": 10,
+      "xtest_anchor_actions": 12,
+      "screens": 18,
+      "tween": {
+        "w0": 110.0,
+        "paused": [
+          150.0,
+          150.0
+        ],
+        "resumed": 180.0,
+        "finished": 260.0,
+        "late_cancel": 260.0,
+        "restarted": 155.0,
+        "cancelled": 110.0,
+        "terminal_events": [
+          "track_completed",
+          "track_cancelled"
+        ]
+      },
+      "bundle_sha256": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a",
+      "controls": 71
+    },
+    "remount": {
+      "cycles": 3,
+      "screens": 9,
+      "bundle_sha256": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a"
+    },
+    "pickers": {
+      "showcase-select": {
+        "before": {
+          "name": "Option S1",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 91.875,
+            "x": 200.0,
+            "y": 292.0
+          },
+          "revision": 6
+        },
+        "menu": {
+          "name": "Option S2",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 93.21875,
+            "x": 206.0,
+            "y": 378.5
+          },
+          "revision": 7
+        },
+        "closed": 8,
+        "after": {
+          "name": "Option S2",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 94.515625,
+            "x": 200.0,
+            "y": 292.0
+          },
+          "revision": 8
+        }
+      },
+      "showcase-combobox-select": {
+        "before": {
+          "name": "Combo One",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 107.109375,
+            "x": 302.515625,
+            "y": 332.0
+          },
+          "revision": 8
+        },
+        "menu": {
+          "name": "Combo Two",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 108.453125,
+            "x": 308.515625,
+            "y": 418.5
+          },
+          "revision": 9
+        },
+        "closed": 10,
+        "after": {
+          "name": "Combo Two",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 107.6875,
+            "x": 302.515625,
+            "y": 332.0
+          },
+          "revision": 10
+        }
+      }
+    },
+    "viewport": {
+      "coordinateSpace": "window-logical",
+      "height": 516.5,
+      "scaleFactor": 1.0,
+      "width": 1252.0,
+      "x": 14.0,
+      "y": 131.5
+    },
+    "pending_frames": 6
+  },
+  "web": {
+    "uikit": {
+      "inputs": 62,
+      "scrolls": 4,
+      "overlays": 10,
+      "xtest_anchor_actions": 12,
+      "screens": 18,
+      "tween": {
+        "w0": 110.0,
+        "paused": [
+          150.0,
+          150.0
+        ],
+        "resumed": 180.0,
+        "finished": 260.0,
+        "late_cancel": 260.0,
+        "restarted": 155.0,
+        "cancelled": 110.0,
+        "terminal_events": [
+          "track_completed",
+          "track_cancelled"
+        ]
+      },
+      "bundle_sha256": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a",
+      "controls": 71
+    },
+    "remount": {
+      "cycles": 3,
+      "screens": 9,
+      "bundle_sha256": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a"
+    },
+    "pickers": {
+      "showcase-select": {
+        "before": {
+          "name": "Option S1",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 91.875,
+            "x": 200.0,
+            "y": 332.0
+          },
+          "revision": 6
+        },
+        "menu": {
+          "name": "Option S2",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 93.21875,
+            "x": 206.0,
+            "y": 418.5
+          },
+          "revision": 7
+        },
+        "closed": 8,
+        "after": {
+          "name": "Option S2",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 94.515625,
+            "x": 200.0,
+            "y": 332.0
+          },
+          "revision": 8
+        }
+      },
+      "showcase-combobox-select": {
+        "before": {
+          "name": "Combo One",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 107.109375,
+            "x": 302.515625,
+            "y": 372.0
+          },
+          "revision": 8
+        },
+        "menu": {
+          "name": "Combo Two",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 108.453125,
+            "x": 308.515625,
+            "y": 458.5
+          },
+          "revision": 9
+        },
+        "closed": 10,
+        "after": {
+          "name": "Combo Two",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 107.6875,
+            "x": 302.515625,
+            "y": 372.0
+          },
+          "revision": 10
+        }
+      }
+    },
+    "viewport": {
+      "coordinateSpace": "window-logical",
+      "height": 1376.5,
+      "scaleFactor": 1.0,
+      "width": 1252.0,
+      "x": 14.0,
+      "y": 171.5
+    },
+    "pending_frames": 0,
+    "boot": {
+      "elapsed_ms": 27584,
+      "node_count": 184,
+      "frame_seq": 3,
+      "revision": 1,
+      "content_revision": 1,
+      "backend": "rune",
+      "renderer": "cpu",
+      "worker_booted": true
+    }
+  },
+  "revision": "d382c7c5d8612697ee593f1fb40c8ac41a42cb80",
+  "inputs": {
+    "target/debug/cavetto-web-bridge": "107aca94b4c45067cdbf6a9d2e3a4ce62abd316ff545beaffe8aa8da18aba5bd",
+    "pkg/cavetto_rune_web_host_bg.wasm": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "pkg/cavetto_rune_web_host.js": "2b53ff48c10afce5f439f03af68468ad88040ab606859f1ca4f833c1c22493f0",
+    "dist/uikit-showcase.debug.js": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a",
+    "pkg/cavetto_video.wasm": "56bcb297268d6de839608001e9b0511dfe3a1e2afc9cc9326dbeba883b0ab972",
+    "target/debug/cavetto-dev-host": "5cdeeaff79f363a03a60dd65c593ac2f82833afa1bc7d9e272b8bc05125cf2d2",
+    "pkg/cavetto_spidermonkey.wasm": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+    "target/debug/cavetto-dev": "a889a3613129e36800afa6d41a556113c1b3ecf45985898a39b6eeac47efbf6a",
+    "tools/e2e/run-uikit-cli-suite.py": "9a59f8034c6a19461762844fa4ce52e96e1f619ff6f8ef3384d3377174e2d5f4",
+    "tools/e2e/uikit_viewport.py": "90e9257341b694d8e2340aa17b3d566515f1d93d251aef68c00303d31b18e78c",
+    "tools/verify_core_targets.py": "b69447eb18456d5405f009a078fb1a07dcecd6e35872bd98b1216092f6880f5d",
+    "tools/verify_remount.py": "d8b3dcd30cc213385da9fb14f1acd0cc16a57a1185681d04b68e2864b9c4d36b"
+  },
+  "limits": "Xvfb, software rendering, debug UI Kit only. Existing verified host binaries. Chromium Web Preview is not standalone Web. Local verification excludes unrelated Core flows and remote CI.",
+  "first_attempt": "Earlier harness symlinked pkg and dist outside its own web root. Missing boot data at 119903ms. Both hosts ran successfully once Web used local assets. Final rerun includes the input log digest and stricter pixel checks.",
+  "first_web_boot": {
+    "elapsed_ms": 119903,
+    "node_count": 0,
+    "frame_seq": 0,
+    "revision": 0,
+    "content_revision": null,
+    "backend": null,
+    "renderer": null,
+    "worker_booted": null
+  }
+}

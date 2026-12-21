@@ -61,6 +61,8 @@ def verify_references(host, feed, storage, click, node, query, capture, read_fil
                         f"<description>{bodies[index]}</description></item></channel></rss>")
 
     def check_reader(index):
+        node("home")
+        click("nav-reader")
         assert node("article-title")["name"] == title
         assert node("article-body")["name"] == bodies[index]
 

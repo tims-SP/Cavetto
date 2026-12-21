@@ -1,0 +1,190 @@
+{
+  "scenario": "Seventh SDK guide, FeedCheck, in two fresh org.example.notes projects. Real native window and Chromium with WASI. Both used the same SDK, source, manifest and compiled bytes.",
+  "date_utc": "2026-12-20",
+  "reproduce": [
+    "python3 tools/e2e/run-native-picker.py --dev-home \"$CAVETTO_DEV_HOME\" --sdk \"$PWD/cavetto-sdk-0.1.0.tgz\" --out \"$(mktemp -d)/native\"",
+    "python3 tools/e2e/run-web-picker.py --dev-home \"$CAVETTO_DEV_HOME\" --sdk \"$PWD/cavetto-sdk-0.1.0.tgz\" --out \"$(mktemp -d)/web\""
+  ],
+  "inputs": {
+    "sha256": {
+      "bin/cavetto-dev-host": "bf6f227369c80054504a032f13ec52435f29791ce77c4afe53a8e6319b939832",
+      "bin/cavetto-dev": "1db48de60229f700133a7cc01f6b31fca64f6f1f66252be8086be07c396fc090",
+      "cavetto-sdk-0.1.0.tgz": "756c668da1fc071aa655dcd0753a471b22d403661cd3f89bdd58e419847e1d2e",
+      "bin/cavetto-web-bridge": "9acc05593141fd327a6e8a4f2e2729163d181ab359e254d58426143cdc563a80",
+      "pkg/cavetto_spidermonkey.wasm": "398753e8b17e20c07d74873b631ed9536eef2147f2d38b40d6723256cf48bdc7",
+      "pkg/cavetto_rune_web_host_bg.wasm": "e0b47ed9cc3f11b00f1af82c6d112dc14ad24264ca01076f9871f69a94b5ef09",
+      "pkg/cavetto_rune_web_host.js": "d43a98b0c7b090753f9d046c33275ced1076ed4401047220428b51535aae5864",
+      "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+      "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+      "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+      "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+      "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+      "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+      "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+      "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+      "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+      "platforms/web/cavetto-web-runtime.html": "b4af82abc0de5ab349468316b4cb56f71f2a8e02d8e28ea7f54bfa455684efdc",
+      "platforms/web/cavetto-web-runtime.js": "689c64f97db87b6049f03df4156658d738a21439bbd7c427f079b3b547db35c1",
+      "platforms/web/cavetto-local-file.js": "f25184be4d0a859a4febd7deeafb7f5ef7e6e49bbfdff8f1819ace2ad38c8774",
+      "platforms/web/cavetto-wasi.js": "9e3aa7175d32e1dc1bc581bbb3e84fd26c55234373a4c55c375b6bb3d7db029c",
+      "platforms/web/cavetto-spidermonkey.js": "7f21e9710530a1e16a4061cecec535db141d8360769d5f0ce62788a2299b9fc6",
+      "platforms/web/cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495"
+    },
+    "drivers_sha256": {
+      "run-native-picker.py": "86debca0d6393bb43b5054244248308c6c349e5cef969fae3706e0133c6389b7",
+      "run-web-picker.py": "1e4517ce42210a0446925544297730171efcafeb58c14ae5e9918e6f0170fee6"
+    }
+  },
+  "scope": [
+    "The release bundle was built and its source metadata verified. Interactive checks ran the debug bundle in development hosts.",
+    "The initial notes scaffold is separate. Its bytes do not establish this result. The identical JS without a declaration was refused after restart on both hosts.",
+    "Linux used a private D-Bus session, Xvfb, XTEST, xfwm4 and the GTK portal. The user-facing app ID was asserted before choosing any file. A real Cancel clicked in this portal returned CANCELLED. Escape returned a generic incomplete response reported as IO_ERROR.",
+    "Web used a private Playwright Chromium profile. A real browser file chooser was intercepted with synthetic local fixtures, not driven by a desktop file manager. WebGPU was unavailable and Rune used its CPU renderer.",
+    "These checks did not cover physical devices, a screen reader, remote filesystems, or packaged desktop installation. The subsequent queue-shutdown change (1ee07c1) was not present in these binaries."
+  ],
+  "builds": {
+    "picker-release": {
+      "source_sha256": "92d899025319f9bbacfefbf286ccd95e6d93f981474d49a6f121d74b15638bc4",
+      "config_sha256": "98779a7c35b650ee258cbacaed0142bec075c174e2346a6c920e525caa20b74f",
+      "bundle_sha256": "aa787dd0529db01d72eba1f3eb00004d81ad87bc1e97d67b9b5af3c535a2bc8e",
+      "revision": "rev-aa787dd0529d"
+    },
+    "picker-build": {
+      "source_sha256": "92d899025319f9bbacfefbf286ccd95e6d93f981474d49a6f121d74b15638bc4",
+      "config_sha256": "98779a7c35b650ee258cbacaed0142bec075c174e2346a6c920e525caa20b74f",
+      "bundle_sha256": "4ab821cce951184167642d79cf57c5d7ca441820b3bec76484e739f599cf28e6",
+      "revision": "rev-4ab821cce951"
+    },
+    "undeclared-denied": {
+      "source_sha256": "92d899025319f9bbacfefbf286ccd95e6d93f981474d49a6f121d74b15638bc4",
+      "config_sha256": "72a518507fbb77964ce58ec33807d43ef8d540f6adc389ae0d2fea9e42fa845f",
+      "bundle_sha256": "4ab821cce951184167642d79cf57c5d7ca441820b3bec76484e739f599cf28e6",
+      "revision": "rev-4ab821cce951"
+    }
+  },
+  "native": {
+    "display": "Xvfb",
+    "input": "X11 XTEST",
+    "engine": "JavaScript-C153.9.0",
+    "source": {
+      "event": "source",
+      "target": "native",
+      "id": "pick-feed",
+      "revision": "rev-4ab821cce951",
+      "file": "../src/main.tsx",
+      "line": 45,
+      "reverse": true
+    },
+    "chooser_cases": [
+      "keyboard",
+      "cancel",
+      "escape",
+      "encoding",
+      "content",
+      "large",
+      "extension",
+      "sibling",
+      "fresh"
+    ],
+    "results": {
+      "keyboard": "Selected",
+      "cancel": "CANCELLED",
+      "escape": "IO_ERROR",
+      "encoding": "INVALID_ENCODING",
+      "content": "INVALID_CONTENT",
+      "large": "TOO_LARGE",
+      "extension": "INVALID_FILE",
+      "sibling": "DENIED",
+      "fresh": "Selected"
+    },
+    "control_refused": [
+      "invoke",
+      "act"
+    ],
+    "after_reload": {
+      "generation": "gen-2"
+    },
+    "closed": [
+      "enabled",
+      "disabled"
+    ]
+  },
+  "web": {
+    "browser": "156.0.8078.79",
+    "initial": {
+      "event": "started",
+      "target": "web",
+      "watch": false,
+      "proof": {
+        "engine": "JavaScript-C153.9.0",
+        "instances": 1,
+        "nodes": 10,
+        "revision": 1
+      },
+      "renderer": "cpu",
+      "fallback": {
+        "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+        "stage": "init"
+      },
+      "generation": 1,
+      "frame": 3
+    },
+    "source": {
+      "event": "source",
+      "target": "web",
+      "id": "pick-feed",
+      "revision": "rev-4ab821cce951",
+      "file": "../src/main.tsx",
+      "line": 45,
+      "reverse": true
+    },
+    "bridge_unauthorized_http": 403,
+    "keyboard": [
+      "Enter",
+      "Space"
+    ],
+    "status_sequence": [
+      "Ready",
+      "DENIED",
+      "Choosing",
+      "CANCELLED",
+      "Choosing",
+      "CANCELLED",
+      "Choosing",
+      "CANCELLED",
+      "Choosing",
+      "CANCELLED",
+      "Choosing",
+      "INVALID_ENCODING",
+      "Choosing",
+      "INVALID_FILE",
+      "Choosing",
+      "INVALID_CONTENT",
+      "Choosing",
+      "TOO_LARGE",
+      "Choosing",
+      "Selected",
+      "Choosing",
+      "Ready",
+      "Choosing",
+      "Selected",
+      "DENIED"
+    ],
+    "after_reload": {
+      "reload": true,
+      "dialogs": 7
+    }
+  }
+}

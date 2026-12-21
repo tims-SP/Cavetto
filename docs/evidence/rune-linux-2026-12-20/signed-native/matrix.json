@@ -1,0 +1,78 @@
+{
+  "activeTarget": {
+    "arch": "x86_64",
+    "backend": "rune",
+    "buildProfile": "release",
+    "engine": "spidermonkey",
+    "executionMode": "native-window",
+    "framework": "foundation",
+    "freshVmReplay": true,
+    "gpuRenderer": "unknown",
+    "l0_l4_tiers": {
+      "L0_observation_trace": true,
+      "L1_typed_intervention": true,
+      "L2_eval_hooks_fakes": true,
+      "L3_breakpoint_pause": true,
+      "L4_paused_frame_eval": true
+    },
+    "os": "linux",
+    "sourceReload": false,
+    "t4_gpu_present_latency_ms": null
+  },
+  "platforms": [
+    {
+      "active": true,
+      "hostInput": true,
+      "l4Eval": true,
+      "multitouch": false,
+      "offscreenRender": true,
+      "platform": "linux",
+      "windowCapture": true
+    },
+    {
+      "active": false,
+      "hostInput": null,
+      "l4Eval": null,
+      "multitouch": null,
+      "offscreenRender": null,
+      "platform": "macos",
+      "windowCapture": null
+    },
+    {
+      "active": false,
+      "hostInput": null,
+      "l4Eval": null,
+      "multitouch": null,
+      "offscreenRender": null,
+      "platform": "windows",
+      "windowCapture": null
+    },
+    {
+      "active": false,
+      "hostInput": null,
+      "l4Eval": null,
+      "multitouch": null,
+      "offscreenRender": null,
+      "platform": "web",
+      "windowCapture": null
+    },
+    {
+      "active": false,
+      "hostInput": null,
+      "l4Eval": null,
+      "multitouch": null,
+      "offscreenRender": null,
+      "platform": "ios",
+      "windowCapture": null
+    },
+    {
+      "active": false,
+      "hostInput": null,
+      "l4Eval": null,
+      "multitouch": null,
+      "offscreenRender": null,
+      "platform": "android",
+      "windowCapture": null
+    }
+  ]
+}

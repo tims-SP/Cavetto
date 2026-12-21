@@ -1,10 +1,10 @@
-//! `cavetto-dev-host-ios`: Official Zed `gpui_ios` (v1.30.2) + `cavetto-gpui-host-renderer`
+//! Cavetto iOS host. Uses the shared Rune Scene adapter.
 //! + `CavettoRuntime` + `SqliteEvidenceStore` (`MobileSandboxSqlite`) live iOS Simulator runtime.
 
 #[cfg(target_os = "ios")]
 fn ios_main() {
     use cavetto_dev_host::{start_host, BundleSource};
-    use cavetto_gpui_host_renderer::GpuiUiBackend;
+    use cavetto_rune_host_renderer::RuneUiBackend;
     use cavetto_scene_mutation::ui_backend::UiWindowSpec;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -26,7 +26,7 @@ fn ios_main() {
         framework.clone(),
         "debug".into(),
         &data_dir,
-        Arc::new(GpuiUiBackend::new()),
+        Arc::new(RuneUiBackend::new()),
     )
     .expect("start_host on iOS");
 
@@ -48,7 +48,7 @@ fn ios_main() {
             Arc::new(init.js_tx),
             init.wake_rx,
         )
-        .expect("run official gpui_ios dev host window");
+        .expect("run Rune iOS dev host window");
 }
 
 fn main() {

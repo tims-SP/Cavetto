@@ -7,8 +7,10 @@
 
 use crate::linux_host::{CapabilityBackend, LinuxHostBackend};
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
-use crate::persistence::{kv_app_storage, scoped_secrets};
-use crate::providers::{ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider};
+use crate::persistence::kv_app_storage;
+use crate::providers::{
+    ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider, UnavailableCredentials,
+};
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_platform_core::{
     AuthorizationState, AvailabilityState, ClockDomain, DeploymentReadiness, EnvironmentService,
@@ -114,65 +116,11 @@ impl DomainCapabilityProvider for StorageAppProvider {
     }
 }
 
-struct CredentialsProvider {
-    provider_id: &'static str,
-    implementation: &'static str,
-    description: &'static str,
-    secrets_file: PathBuf,
-    probe_backend: fn() -> &'static str,
-}
-
-impl DomainCapabilityProvider for CredentialsProvider {
-    fn descriptor(&self) -> ProviderDescriptor {
-        ProviderDescriptor {
-            provider_id: self.provider_id.into(),
-            domain_id: "credentials.secure".into(),
-            implementation: self.implementation.into(),
-            supported_features: BTreeSet::from(["credentials.secure".into()]),
-            priority: 100,
-        }
-    }
-
-    fn capability_id(&self) -> &str {
-        "credentials.secure"
-    }
-
-    fn probe(&self) -> (CapabilityDescriptor, CapabilitySupport, AvailabilityState, DeploymentReadiness) {
-        let backend = (self.probe_backend)();
-        (
-            CapabilityDescriptor {
-                id: "credentials.secure".into(),
-                category: "security".into(),
-                requires_permission: true,
-                description: self.description.into(),
-            },
-            CapabilitySupport::Supported {
-                backend: backend.into(),
-            },
-            AvailabilityState::Available,
-            DeploymentReadiness::Ready,
-        )
-    }
-
-    fn invoke(
-        &self,
-        _ctx: &ExecutionContext,
-        action: &str,
-        args: &Value,
-        _picked_path: Option<&str>,
-    ) -> Result<Value, String> {
-        scoped_secrets(&self.secrets_file, action, args)
-    }
-}
-
 struct FilePickerProvider {
     provider_id: &'static str,
     implementation: &'static str,
-    description: &'static str,
     is_supported: bool,
-    backend_label: &'static str,
     unsupported_reason: &'static str,
-    missing_path_err: &'static str,
 }
 
 impl DomainCapabilityProvider for FilePickerProvider {
@@ -194,7 +142,7 @@ impl DomainCapabilityProvider for FilePickerProvider {
         let (sup, avail) = if self.is_supported {
             (
                 CapabilitySupport::Supported {
-                    backend: self.backend_label.into(),
+                    backend: self.implementation.into(),
                 },
                 AvailabilityState::Available,
             )
@@ -213,7 +161,7 @@ impl DomainCapabilityProvider for FilePickerProvider {
                 id: "file.picker".into(),
                 category: "storage".into(),
                 requires_permission: true,
-                description: self.description.into(),
+                description: crate::file_dialog::CONFIRMATION_DESCRIPTION.into(),
             },
             sup,
             avail,
@@ -228,7 +176,7 @@ impl DomainCapabilityProvider for FilePickerProvider {
         _args: &Value,
         picked_path: Option<&str>,
     ) -> Result<Value, String> {
-        let path = picked_path.ok_or(self.missing_path_err)?;
+        let path = picked_path.ok_or("file.picker requires a trusted host selection")?;
         Ok(json!({ "selected": path }))
     }
 }
@@ -325,7 +273,6 @@ struct OsHealthProvider {
     platform: &'static str,
     provider_id: &'static str,
     implementation: &'static str,
-    backend_label: &'static str,
     description: &'static str,
     environment: Arc<EnvironmentService>,
 }
@@ -354,7 +301,7 @@ impl DomainCapabilityProvider for OsHealthProvider {
                 description: self.description.into(),
             },
             CapabilitySupport::Supported {
-                backend: self.backend_label.into(),
+                backend: self.implementation.into(),
             },
             AvailabilityState::Available,
             DeploymentReadiness::Ready,
@@ -368,9 +315,15 @@ impl DomainCapabilityProvider for OsHealthProvider {
         _args: &Value,
         _picked_path: Option<&str>,
     ) -> Result<Value, String> {
+        // In Web Preview the Rust provider lives in the bridge process. A
+        // target profile can also be exercised from CI on another platform.
+        // Neither can attest to a remote browser or a device's architecture.
+        let native = self.platform == std::env::consts::OS;
         let mut payload = json!({
             "platform": self.platform,
-            "arch": std::env::consts::ARCH,
+            "arch": native.then_some(std::env::consts::ARCH),
+            "host_platform": std::env::consts::OS,
+            "host_arch": std::env::consts::ARCH,
         });
         if self.platform == "macos" {
             let ver = if cfg!(target_os = "macos") {
@@ -384,7 +337,7 @@ impl DomainCapabilityProvider for OsHealthProvider {
                 None
             };
             payload["product_version"] = json!(ver);
-        } else if self.platform == "windows" {
+        } else if self.platform == "windows" && native {
             payload["session_name"] = json!(std::env::var("SESSIONNAME").ok());
         }
         let prov = ObservationProvenance {
@@ -395,7 +348,7 @@ impl DomainCapabilityProvider for OsHealthProvider {
             clock_domain: ClockDomain::MonotonicHost,
             revision: 0,
             freshness: ObservationFreshness::Current,
-            api_version: Some(self.backend_label.into()),
+            api_version: None,
             detail: None,
         };
         self.environment
@@ -604,7 +557,6 @@ impl MacosHostBackend {
     ) -> Result<Self, String> {
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create macOS app storage root: {e}"))?;
-        let secrets_file = app_storage_root.join(".keychain_scoped.json");
         let os_permissions: Arc<dyn OsPermissionProvider> = Arc::new(PlatformOsPermissionProvider {
             provider_id: "macos.permission.tcc",
             source_api: "macOS TCC / LocalAuthentication",
@@ -625,26 +577,11 @@ impl MacosHostBackend {
             }),
             Arc::new(FilePickerProvider {
                 provider_id: "macos.file.picker",
-                implementation: "macos-nsopenpanel",
-                description: "macOS NSOpenPanel / Powerbox security-scoped selection",
+                implementation: "macos-host-confirmed-selection",
                 is_supported: cfg!(target_os = "macos"),
-                backend_label: "macos-nsopenpanel-or-explicit-path",
-                unsupported_reason: "macOS NSOpenPanel requires macOS host runner",
-                missing_path_err: "file.picker requires picked_path from NSOpenPanel/user selection",
+                unsupported_reason: "File selection confirmation requires a macOS host.",
             }),
-            Arc::new(CredentialsProvider {
-                provider_id: "macos.credentials.keychain",
-                implementation: "macos-security-framework",
-                description: "macOS Keychain Services (SecItem / security CLI)",
-                secrets_file,
-                probe_backend: || {
-                    if cfg!(target_os = "macos") && std::path::Path::new("/usr/bin/security").is_file() {
-                        "macos-keychain-services"
-                    } else {
-                        "macos-app-scoped-keyring"
-                    }
-                },
-            }),
+            Arc::new(UnavailableCredentials("macos.credentials.keychain")),
             Arc::new(ClipboardProvider {
                 provider_id: "macos.ui.clipboard",
                 implementation: "macos-nspasteboard",
@@ -689,9 +626,8 @@ impl MacosHostBackend {
             Arc::new(OsHealthProvider {
                 platform: "macos",
                 provider_id: "macos.os.health",
-                implementation: "macos-darwin-sysctl",
-                backend_label: "macos-darwin-sysctl",
-                description: "macOS sw_vers, arch, and Aqua display availability",
+                implementation: "macos-host-sw-vers",
+                description: "Host process architecture and optional macOS product version from sw_vers",
                 environment: Arc::clone(&environment),
             }),
             Arc::new(ProbeDomainProvider {
@@ -939,7 +875,6 @@ impl WindowsHostBackend {
     ) -> Result<Self, String> {
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create Windows app storage root: {e}"))?;
-        let secrets_file = app_storage_root.join(".dpapi_scoped.json");
         let os_permissions: Arc<dyn OsPermissionProvider> = Arc::new(PlatformOsPermissionProvider {
             provider_id: "windows.permission.app_capability",
             source_api: "Windows.Security.Authorization.AppCapabilityAccess",
@@ -960,26 +895,11 @@ impl WindowsHostBackend {
             }),
             Arc::new(FilePickerProvider {
                 provider_id: "windows.file.picker",
-                implementation: "windows-ifileopendialog",
-                description: "Windows IFileOpenDialog / Win32 Shell picker",
+                implementation: "windows-host-confirmed-selection",
                 is_supported: cfg!(target_os = "windows"),
-                backend_label: "windows-ifileopendialog-or-explicit-path",
-                unsupported_reason: "IFileOpenDialog requires Windows host",
-                missing_path_err: "file.picker requires picked_path from IFileOpenDialog",
+                unsupported_reason: "File selection confirmation requires a Windows host.",
             }),
-            Arc::new(CredentialsProvider {
-                provider_id: "windows.credentials.dpapi",
-                implementation: "windows-credential-manager",
-                description: "Windows DPAPI / Credential Manager",
-                secrets_file,
-                probe_backend: || {
-                    if cfg!(target_os = "windows") {
-                        "windows-credential-manager"
-                    } else {
-                        "windows-app-scoped-keyring"
-                    }
-                },
-            }),
+            Arc::new(UnavailableCredentials("windows.credentials.dpapi")),
             Arc::new(ClipboardProvider {
                 provider_id: "windows.ui.clipboard",
                 implementation: "windows-win32-clipboard",
@@ -1024,9 +944,8 @@ impl WindowsHostBackend {
             Arc::new(OsHealthProvider {
                 platform: "windows",
                 provider_id: "windows.os.health",
-                implementation: "windows-win32-sysinfo",
-                backend_label: "windows-win32-sysinfo",
-                description: "Windows OS version, architecture, and interactive session diagnostics",
+                implementation: "windows-host-session",
+                description: "Host process architecture and optional Windows SESSIONNAME",
                 environment: Arc::clone(&environment),
             }),
             Arc::new(ProbeDomainProvider {
@@ -1219,8 +1138,8 @@ impl CapabilityBackend for WindowsHostBackend {
     }
 }
 
-/// Mobile (`ios` / `android` targeting Zed `v1.30.2` `gpui_ios` & `gpui_android`) and
-/// Browser Web (`web`) composed DomainCapabilityProvider roots with honest Host-First semantics.
+/// Composition roots for mobile and Web Preview. A profile selects services,
+/// independently of which renderer (if any) is active in the client.
 pub struct TargetProfileHostBackend {
     composed: ComposedHostBackend,
 }
@@ -1245,6 +1164,9 @@ impl TargetProfileHostBackend {
         permissions: Arc<DynamicPermissionEngine>,
         environment: Arc<EnvironmentService>,
     ) -> Result<Self, String> {
+        if !matches!(target_platform, "ios" | "android" | "web") {
+            return Err(format!("unknown mobile or Web Preview profile: {target_platform}"));
+        }
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create target storage root: {e}"))?;
 
@@ -1264,25 +1186,7 @@ impl TargetProfileHostBackend {
                         provider_id: "ios.storage.sync",
                         platform_label: "ios",
                     }),
-                    Arc::new(ProbeDomainProvider {
-                        provider_id: "ios.credentials.keychain",
-                        domain_id: "credentials.secure",
-                        implementation: "ios-keychain-secitem",
-                        capability_id: "credentials.secure",
-                        category: "security",
-                        requires_permission: true,
-                        description: "iOS Keychain Services (SecItemAdd/CopyMatching)",
-                        platform_label: "ios",
-                        probe_fn: || {
-                            (
-                                CapabilitySupport::Supported {
-                                    backend: "ios-keychain-secitem".into(),
-                                },
-                                AvailabilityState::Available,
-                                DeploymentReadiness::Ready,
-                            )
-                        },
-                    }),
+                    Arc::new(UnavailableCredentials("ios.credentials.keychain")),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "ios.media.avcapture",
                         domain_id: "media.camera",
@@ -1332,9 +1236,8 @@ impl TargetProfileHostBackend {
                     Arc::new(OsHealthProvider {
                         platform: "ios",
                         provider_id: "ios.os.health",
-                        implementation: "ios-gpui-v1.30.2",
-                        backend_label: "ios-gpui-v1.30.2",
-                        description: "iOS UIDevice & Zed v1.30.2 gpui_ios lifecycle diagnostics",
+                        implementation: "ios-host-process",
+                        description: "iOS target profile and host process diagnostics",
                         environment: Arc::clone(&environment),
                     }),
                 ],
@@ -1354,25 +1257,7 @@ impl TargetProfileHostBackend {
                         provider_id: "android.storage.sync",
                         platform_label: "android",
                     }),
-                    Arc::new(ProbeDomainProvider {
-                        provider_id: "android.credentials.keystore",
-                        domain_id: "credentials.secure",
-                        implementation: "android-keystore",
-                        capability_id: "credentials.secure",
-                        category: "security",
-                        requires_permission: true,
-                        description: "Android Keystore Hardware-Backed Secret Storage",
-                        platform_label: "android",
-                        probe_fn: || {
-                            (
-                                CapabilitySupport::Supported {
-                                    backend: "android-keystore-v1.30.2".into(),
-                                },
-                                AvailabilityState::Available,
-                                DeploymentReadiness::Ready,
-                            )
-                        },
-                    }),
+                    Arc::new(UnavailableCredentials("android.credentials.keystore")),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "android.media.camera2",
                         domain_id: "media.camera",
@@ -1422,9 +1307,8 @@ impl TargetProfileHostBackend {
                     Arc::new(OsHealthProvider {
                         platform: "android",
                         provider_id: "android.os.health",
-                        implementation: "android-gpui-v1.30.2-target",
-                        backend_label: "android-gpui-v1.30.2-target",
-                        description: "Android Build/NDK diagnostics targeting Zed v1.30.2 gpui_android",
+                        implementation: "android-host-process",
+                        description: "Android target profile and host process diagnostics",
                         environment: Arc::clone(&environment),
                     }),
                 ],
@@ -1435,15 +1319,16 @@ impl TargetProfileHostBackend {
                 vec![
                     Arc::new(StorageAppProvider {
                         provider_id: "web.storage.app",
-                        implementation: "web-opfs-or-storage-volatile",
-                        backend_label: "web-opfs-or-storage-volatile",
-                        description: "Browser Storage / OPFS Worker VFS (subject to origin quota)",
+                        implementation: "web-preview-host-kv",
+                        backend_label: "web-preview-host-kv",
+                        description: "Web Preview host app storage, persisted in the bridge data directory",
                         app_storage_root,
                     }),
                     Arc::new(StorageSyncProvider {
                         provider_id: "web.storage.sync",
                         platform_label: "web",
                     }),
+                    Arc::new(UnavailableCredentials("web.credentials.secure")),
                     Arc::new(ProbeDomainProvider {
                         provider_id: "web.ui.clipboard",
                         domain_id: "clipboard",
@@ -1510,9 +1395,8 @@ impl TargetProfileHostBackend {
                     Arc::new(OsHealthProvider {
                         platform: target_platform,
                         provider_id: "web.os.health",
-                        implementation: "web-gpui-wasm32",
-                        backend_label: "web-gpui-wasm32",
-                        description: "Browser User-Agent, CrossOriginIsolated, and gpui_web Canvas diagnostics",
+                        implementation: "web-preview-host-process",
+                        description: "Web Preview bridge process platform and architecture",
                         environment: Arc::clone(&environment),
                     }),
                 ],
@@ -1592,8 +1476,20 @@ pub fn default_host_backend(
     app_storage_root: PathBuf,
     permissions: Arc<DynamicPermissionEngine>,
 ) -> Result<Arc<dyn CapabilityBackend>, String> {
+    host_backend(app_storage_root, permissions, None)
+}
+
+pub(crate) fn host_backend(
+    app_storage_root: PathBuf,
+    permissions: Arc<DynamicPermissionEngine>,
+    credential_owner: Option<&str>,
+) -> Result<Arc<dyn CapabilityBackend>, String> {
     match std::env::consts::OS {
-        "linux" => Ok(Arc::new(LinuxHostBackend::new(app_storage_root, permissions)?)),
+        "linux" => Ok(Arc::new(LinuxHostBackend::for_installation(
+            app_storage_root,
+            permissions,
+            credential_owner,
+        )?)),
         "macos" => Ok(Arc::new(MacosHostBackend::new(app_storage_root, permissions)?)),
         "windows" => Ok(Arc::new(WindowsHostBackend::new(app_storage_root, permissions)?)),
         "ios" => Ok(Arc::new(TargetProfileHostBackend::for_target(
@@ -1606,10 +1502,11 @@ pub fn default_host_backend(
             app_storage_root,
             permissions,
         )?)),
-        _ => Ok(Arc::new(TargetProfileHostBackend::for_target(
+        _ if cfg!(target_arch = "wasm32") => Ok(Arc::new(TargetProfileHostBackend::for_target(
             "web",
             app_storage_root,
             permissions,
         )?)),
+        other => Err(format!("no native capability backend for {other}")),
     }
 }

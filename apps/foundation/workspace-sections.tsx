@@ -1,0 +1,246 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
+import { createSignal, For, Show } from "solid-js";
+import { Action, applications, Heading, theme } from "./app.tsx";
+import { Apps, type AppsProps } from "./workspace-apps.tsx";
+import { Settings } from "./workspace-settings.tsx";
+import {
+  Box, canOpenApplication, providerVersion, runtimeIdentity, runtimeLabel, sections,
+  type Mounted, type PaneProps, type Task,
+} from "./workspace-ui.tsx";
+
+const phases: Record<string, string> = {
+  waiting: "Waiting for the library", preparing: "Preparing", committing: "Writing", verifying: "Verifying",
+  cancelling: "Cancelling", saved: "Saved", cancelled: "Cancelled", failed: "Failed", finished: "Finished",
+  conflict: "Name already in use", unknown: "Check Files", recovered: "Recovered after interruption",
+};
+const tips: Record<string, string> = {
+  saved: "Open Files and choose Show receipt to see the saved file and its SHA-256.",
+  recovered: "The contents were verified after an interruption. The original save was not confirmed.",
+  cancelled: "The save was cancelled.",
+  conflict: "The existing file is unchanged. Choose another destination to save a copy.",
+  unknown: "Check the destination before retrying. The latest save could not be verified.",
+  failed: "The save failed. Check access and available storage before retrying.",
+};
+const pageSize = 8;
+
+function warning(phase: string) {
+  return ["failed", "unknown", "conflict"].includes(phase);
+}
+
+function SaveRow(props: { task: Task; id?: string }) {
+  const size = () => {
+    const { prepared, phase, bytes } = props.task;
+    if (bytes === undefined) return "";
+    const progress = prepared !== undefined && ["waiting", "preparing", "committing", "cancelling"].includes(phase);
+    return (progress ? prepared + " / " : "") + bytes + " bytes";
+  };
+  return (
+    <row id={props.id} gap={8} align="center" flexWrap={true} justify="between">
+      <row gap={8} align="center" minWidth={0} flexShrink={1}>
+        <column width={7} height={7} radius={4} flexShrink={0}
+          background={warning(props.task.phase) ? theme().warn : theme().muted} />
+        <label color={warning(props.task.phase) ? theme().warn : theme().ink} fontSize={14} flexShrink={1}>
+          {phases[props.task.phase] || props.task.phase}
+        </label>
+      </row>
+      <Show when={!props.id}>
+        <label color={theme().muted} fontSize={13}>{"Save · " + props.task.id.slice(0, 8)}</label>
+      </Show>
+      <Show when={size()}>
+        <label color={theme().muted} fontSize={13}>{size()}</label>
+      </Show>
+    </row>
+  );
+}
+
+export function RecentSaves(props: PaneProps) {
+  const tasks = () => props.state.workspace?.tasks;
+  return (
+    <column id="home-saves" width="full" minWidth={0} flexShrink={0} padding={14} gap={12} radius={14}
+      background={theme().surface} borderColor={theme().line} borderWidth={1}>
+      <row justify="between" align="center" flexWrap={true} gap={6}>
+        <Heading level={2}>Recent saves</Heading>
+        <Action id="home-activity" quiet compact onClick={() => props.request("workspace", { section: "activity" })}>
+          View activity
+        </Action>
+      </row>
+      <Show when={tasks()?.length} fallback={
+        <column gap={6} minWidth={0}>
+          <label color={theme().ink} fontSize={14}>
+            {tasks() ? "No saves yet." : "Task history is unavailable."}
+          </label>
+          <Show when={tasks()}>
+            <label color={theme().muted} width="full" fontSize={13}>
+              Add an article from Reader to your board, then choose Save as.
+            </label>
+          </Show>
+        </column>
+      }>
+        <For each={tasks()?.slice(0, 3)}>
+          {(task, index) => <SaveRow id={"home-save-" + index()} task={task} />}
+        </For>
+      </Show>
+      <row gap={8} flexWrap={true}>
+        <Show when={tasks()?.length === 0}>
+          <Action id="home-save-reader" compact onClick={() => props.request("reader")}>Open Reader</Action>
+        </Show>
+        <Action id="home-save-files" compact onClick={() => props.request("files")}>Open Files</Action>
+      </row>
+    </column>
+  );
+}
+
+function Activity(props: PaneProps) {
+  const tasks = () => props.state.workspace?.tasks;
+  const latest = () => props.state.workspace?.latestSave;
+  const [offset, setOffset] = createSignal(0);
+  const [issues, setIssues] = createSignal(false);
+  const filtered = () => (tasks() || []).filter(task => !issues() || warning(task.phase));
+  const pages = () => Math.ceil(filtered().length / pageSize);
+  const page = () => Math.min(offset(), Math.max(0, pages() - 1));
+  const toggle = () => {
+    setOffset(0);
+    setIssues(!issues());
+  };
+  return (
+    <column gap={14} minWidth={0} flexShrink={0}>
+      <Box title="Latest result">
+        <Show when={latest()} fallback={
+          <label id="activity-result-empty" color={theme().muted}>
+            Open Files to see the latest receipt or cancel a pending save.
+          </label>
+        }>
+          {result => (
+            <column gap={6} minWidth={0}>
+              <label id="activity-result" role="status" color={warning(result().status) ? theme().warn : theme().ink}>
+                {(phases[result().status] || result().status)
+                  + (result().bytes === undefined ? "" : " · " + result().bytes + " bytes")}
+              </label>
+              <label id="activity-tip" color={theme().muted} width="full">{tips[result().status]}</label>
+            </column>
+          )}
+        </Show>
+        <row>
+          <Action id="activity-open-files" onClick={() => props.request("files")}>Open Files</Action>
+        </row>
+      </Box>
+      <Box title="Save history">
+        <Show when={tasks()?.length} fallback={
+          <label id="activity-empty" color={theme().muted}>
+            {tasks() ? "No save tasks in this profile." : "Task history is unavailable."}
+          </label>
+        }>
+          <row gap={8} align="center" flexWrap={true}>
+            <Action id="activity-filter" compact primary={issues()} onClick={toggle}>
+              {issues() ? "Show all saves" : "Show issues"}
+            </Action>
+            <label id="activity-count" fontSize={13} color={theme().muted}>
+              {filtered().length + (filtered().length === 1 ? " task" : " tasks")}
+            </label>
+          </row>
+          <Show when={!filtered().length}>
+            <label id="activity-no-issues" color={theme().muted}>No issues in the available history.</label>
+          </Show>
+          <For each={filtered().slice(page() * pageSize, (page() + 1) * pageSize)}>
+            {task => <SaveRow task={task} />}
+          </For>
+          <Show when={pages() > 1}>
+            <row gap={10} align="center" flexWrap={true}>
+              <Action id="activity-prev" disabled={page() === 0} compact onClick={() => setOffset(page() - 1)}>
+                Newer
+              </Action>
+              <label id="activity-page" color={theme().muted}>{page() + 1 + " / " + pages()}</label>
+              <Action id="activity-next" disabled={page() + 1 === pages()} compact onClick={() => setOffset(page() + 1)}>
+                Older
+              </Action>
+            </row>
+          </Show>
+        </Show>
+      </Box>
+    </column>
+  );
+}
+
+function Control(props: PaneProps) {
+  const info = () => props.state.workspace;
+  const destination = (name: string) =>
+    applications.find(item => item.id === name && canOpenApplication(props.state, item.id));
+  return (
+    <column gap={16} flexShrink={0}>
+      <Box title="Current session">
+        <label id="control-runtime" color={theme().ink}>
+          {runtimeLabel(info())}
+        </label>
+        <label id="control-availability" color={theme().muted}>
+          {info()?.controlAvailable ? "Developer control is available." : "Developer control is unavailable."}
+        </label>
+        <row align="center" gap={10} flexWrap={true}>
+          <label id="control-revision" color={theme().muted}>{"Scene revision " + info()?.revision}</label>
+          <Action id="control-refresh" compact onClick={() =>
+            props.request("workspace", { section: "control" })}>Refresh</Action>
+        </row>
+      </Box>
+      <Box title="Runtime inspector">
+        <For each={info()?.apps || []}>
+          {(app: Mounted) => (
+            <row align="center" gap={10} flexWrap={true}>
+              <column flexGrow={1} minWidth={194} gap={4}>
+                <Heading level={3}>{app.name + " · " + providerVersion(app)}</Heading>
+                <Show when={runtimeIdentity(app)}>
+                  {identity => (
+                    <label id={"control-identity-" + app.name} fontSize={13} color={theme().muted}>
+                      {identity()}
+                    </label>
+                  )}
+                </Show>
+              </column>
+              <label id={"control-status-" + app.name} color={theme().muted}>
+                {app.visible ? "On screen" : app.running ? "Running" : "Stopped"}
+              </label>
+              <Show when={destination(app.name)} keyed>
+                {item => (
+                  <Action id={"control-open-" + item.id} compact onClick={() => props.request(item.id)}>
+                    {"Open " + item.label}
+                  </Action>
+                )}
+              </Show>
+            </row>
+          )}
+        </For>
+      </Box>
+    </column>
+  );
+}
+
+export function WorkspaceSection(props: AppsProps) {
+  // Rune stores scroll by the mounted node. A page change needs its own
+  // scroll container. Fresh activity, permission or theme data does not.
+  return (
+    <Show when={props.state.workspace?.section} keyed>
+      {section => (
+        <column id={"workspace-" + section} flex={1} minHeight={0} minWidth={0}
+          gap={18} padding={14} overflow="scroll">
+          <row align="center" justify="between" gap={8} flexShrink={0} flexWrap={true}>
+            <Heading>{sections.find(s => s.id === section)?.label}</Heading>
+            <Show when={section === "apps" && props.state.workspace?.managerAvailable}>
+              <Show when={!props.state.workspace?.managerOpen} fallback={
+                <label id="apps-manager-open" role="status" color={theme().muted}>Manager open in this workspace</label>
+              }>
+                <Action id="apps-manage" compact primary onClick={() => props.request("manage_apps")}>
+                  Manage packages
+                </Action>
+              </Show>
+            </Show>
+          </row>
+          <Show when={section === "apps"}>
+            <Apps state={props.state} request={props.request}
+              installedSearch={props.installedSearch} clearSearch={props.clearSearch} />
+          </Show>
+          <Show when={section === "activity"}><Activity state={props.state} request={props.request} /></Show>
+          <Show when={section === "control"}><Control state={props.state} request={props.request} /></Show>
+          <Show when={section === "settings"}><Settings state={props.state} request={props.request} /></Show>
+        </column>
+      )}
+    </Show>
+  );
+}

@@ -1,0 +1,215 @@
+{
+  "status": "passed",
+  "display": "Xvfb + xfwm4",
+  "input": "XTEST",
+  "launcher": "gio",
+  "rendering": "RUNE_CPU_FIRST=only",
+  "frames": [
+    {
+      "image": "original-home.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568",
+      "click": "Reader",
+      "point": [
+        118,
+        160
+      ]
+    },
+    {
+      "image": "original-reader.png",
+      "sha256": "ff6b1e386c59bda125a8c863dac6647c6e582a030906ee415ae03bc89e3c8ce4",
+      "click": "Add to board",
+      "point": [
+        892,
+        218
+      ]
+    },
+    {
+      "image": "original-board.png",
+      "sha256": "b937d2bb046225f8a5d207d44e35d1f12a56300d8280bf2dfa562ffad4a8525b",
+      "click": "Save as",
+      "point": [
+        65,
+        224
+      ]
+    },
+    {
+      "image": "original-destination.png",
+      "sha256": "f02fdb018a9bd021d49905ed96bc8531ea49c450aa1ccf6fc31b0f0f3e42dbd7",
+      "click": "Documents",
+      "point": [
+        80,
+        223
+      ]
+    },
+    {
+      "image": "original-saved.png",
+      "sha256": "814830b976541a71c69ecdb67034716b16d7929f81afee7d871e1c01f37df098"
+    },
+    {
+      "image": "repaired-home.png",
+      "sha256": "0d0153f334435615f2d8fc74fbc6bc1db9181d567d15d478553e2791f2b10778",
+      "click": "Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "image": "repaired-saved.png",
+      "sha256": "9be3d80d1d27d6e744229642cfaff7e37f902b85e7208b23c4937ced41da0de9"
+    },
+    {
+      "image": "rolled-back-home.png",
+      "sha256": "0d0153f334435615f2d8fc74fbc6bc1db9181d567d15d478553e2791f2b10778",
+      "click": "Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "image": "rolled-back-saved.png",
+      "sha256": "9fd07e97fe7bfe8f31810f5f3bb703d6eba88b90005107f6374e27c00cb18094"
+    }
+  ],
+  "checkpoints": [
+    {
+      "stage": "original",
+      "current": "a1992b06f42e6e69d524b5cd39b80955291343e1c483bd3966a755e52edf5f29",
+      "previous": "none",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    },
+    {
+      "stage": "rejected-truncated-update",
+      "current": "a1992b06f42e6e69d524b5cd39b80955291343e1c483bd3966a755e52edf5f29",
+      "previous": "none",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    },
+    {
+      "stage": "killed-during-copy",
+      "current": "a1992b06f42e6e69d524b5cd39b80955291343e1c483bd3966a755e52edf5f29",
+      "previous": "none",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    },
+    {
+      "stage": "retried-update",
+      "current": "b246acb0333e0c3668b414b06fa6e375bc2b8ab4f79b27f4709b015226bc66e7",
+      "previous": "a1992b06f42e6e69d524b5cd39b80955291343e1c483bd3966a755e52edf5f29",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    },
+    {
+      "stage": "repaired-launcher",
+      "current": "b246acb0333e0c3668b414b06fa6e375bc2b8ab4f79b27f4709b015226bc66e7",
+      "previous": "a1992b06f42e6e69d524b5cd39b80955291343e1c483bd3966a755e52edf5f29",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    },
+    {
+      "stage": "rolled-back",
+      "current": "a1992b06f42e6e69d524b5cd39b80955291343e1c483bd3966a755e52edf5f29",
+      "previous": "b246acb0333e0c3668b414b06fa6e375bc2b8ab4f79b27f4709b015226bc66e7",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    },
+    {
+      "stage": "reselected-update",
+      "current": "b246acb0333e0c3668b414b06fa6e375bc2b8ab4f79b27f4709b015226bc66e7",
+      "previous": "a1992b06f42e6e69d524b5cd39b80955291343e1c483bd3966a755e52edf5f29",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    },
+    {
+      "stage": "clean-reinstall",
+      "current": "b246acb0333e0c3668b414b06fa6e375bc2b8ab4f79b27f4709b015226bc66e7",
+      "previous": "none",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    }
+  ],
+  "launches": [
+    {
+      "stage": "original",
+      "elf": "2b7056a3a07b2292a12ec54fc4ff8a391b0faae5f985f4c175d96092a7fd49b5",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "exit_status": 0
+    },
+    {
+      "stage": "repaired",
+      "elf": "de330109e65b216e12ecb39cc6d7dddb78928bb0e49ebed3b530fbac61a80065",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "exit_status": 0
+    },
+    {
+      "stage": "rolled-back",
+      "elf": "2b7056a3a07b2292a12ec54fc4ff8a391b0faae5f985f4c175d96092a7fd49b5",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "exit_status": 0
+    }
+  ],
+  "inputs": [
+    {
+      "manifest": "a1992b06f42e6e69d524b5cd39b80955291343e1c483bd3966a755e52edf5f29",
+      "elf": "2b7056a3a07b2292a12ec54fc4ff8a391b0faae5f985f4c175d96092a7fd49b5",
+      "installer": "3fcdd90683e81146e62fa87eacc5ca0fbe1188dd5994d01eb15fd1c2a36a301d"
+    },
+    {
+      "manifest": "b246acb0333e0c3668b414b06fa6e375bc2b8ab4f79b27f4709b015226bc66e7",
+      "elf": "de330109e65b216e12ecb39cc6d7dddb78928bb0e49ebed3b530fbac61a80065",
+      "installer": "1c1935bb99fefbc65aef1c8a7f2890d065e27cf04f1ee40ba7b1cac54f8a9dca"
+    }
+  ],
+  "interruption": {
+    "partial_bytes": 2949120,
+    "total_bytes": 167775472
+  },
+  "retained_after_uninstall": {
+    "file": "article-568220dc3deb9ba8.txt",
+    "bytes": 193,
+    "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+  },
+  "retained_after_reinstall_removal": {
+    "file": "article-568220dc3deb9ba8.txt",
+    "bytes": 193,
+    "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+  }
+}

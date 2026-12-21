@@ -1,6 +1,9 @@
 //! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/specs/capability-and-platform.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH, CON-FOUNDATION-SLICE)
 //! Bounded feed parsing and subscription state. Article descriptions are
 //! projected to plain text; links are never fetched during parsing.
+mod local;
+pub use local::read_local_feed;
+
 use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -506,6 +509,18 @@ pub fn parse(source: &str, bytes: &[u8]) -> Result<Channel, String> {
 /// for board references while sharing the same safe reader/plain-text layer.
 pub fn parse_foundation(source: &str, bytes: &[u8]) -> Result<Channel, String> {
     let (title, articles) = read_data(source, bytes)?;
+    foundation_channel(title, articles)
+}
+
+fn foundation_channel(title: String, articles: Vec<RawArticle>) -> Result<Channel, String> {
+    // Titles are shared by the Reader, Board and save dialog. Body text
+    // is paginated, titles are not. Reject instead of modifying user data.
+    if std::iter::once(&title)
+        .chain(articles.iter().map(|item| &item.title))
+        .any(|value| value.chars().nth(1024).is_some())
+    {
+        return Err("Feed and article titles must have at most 1024 characters.".into());
+    }
     let mut stories = Vec::new();
     let mut ids = BTreeSet::new();
     for article in articles {

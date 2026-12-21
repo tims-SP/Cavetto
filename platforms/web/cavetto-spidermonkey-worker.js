@@ -12,7 +12,10 @@ self.onmessage = async ({data: {module, boot, mailbox}}) => {
       return bytes;
     }
     while (!Atomics.load(size, 0)) Atomics.wait(size, 0, 0);
-    const bytes = new Uint8Array(mailbox, 4, Atomics.load(size, 0)).slice();
+    const frame = new Uint8Array(mailbox, 4, Atomics.load(size, 0));
+    const bytes = frame.slice();
+    // Do not leave a prior private document behind a shorter next message.
+    frame.fill(0);
     Atomics.store(size, 0, 0);
     return bytes;
   };

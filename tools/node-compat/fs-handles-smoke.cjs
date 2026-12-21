@@ -7,8 +7,66 @@ const p='/fds';
 const zlib=require('zlib');
 const closeTask=(fd)=>new Promise((res,rej)=>graceful.close(fd,e=>e?rej(e):res()));
 async function main(){
+ require('./encoding-smoke.cjs');
  const start=performance.now();
  await fsp.mkdir(p,{recursive:true});
+ await require('./fs-arguments-smoke.cjs')(p);
+ // Non-wrapping quotas are stricter than Node's signed int32 conversion.
+ const guard=await fsp.open(p+'/read-quota','w+');
+ try {
+   await assert.rejects(guard.read(Buffer.alloc(1),0,'4294967297',0),{code:'ERR_OUT_OF_RANGE'});
+ } finally { await guard.close() }
+ // Descriptor writes must be registered before a following flush or close,
+ // even while another file is supplying the data.
+ for (const method of ["writeFile", "appendFile"]) {
+   const path = p + "/" + method;
+   const fd = fs.openSync(path, "w");
+   const write = new Promise((resolve, reject) => {
+     fs[method](fd, Buffer.from(method), error => error ? reject(error) : resolve());
+   });
+   await Promise.all([write, closeTask(fd)]);
+   assert.strictEqual(fs.readFileSync(path, "utf8"), method);
+   fs.unlinkSync(path);
+ }
+ const delayedPath = p + "/delayed-write";
+ const delayed = await fsp.open(delayedPath, "w");
+ async function* delayedChunks() {
+   await fsp.writeFile(p + "/independent", "payload");
+   yield await fsp.readFile(p + "/independent");
+ }
+ const order = [];
+ const writing = delayed.writeFile(delayedChunks()).then(() => order.push("write"));
+ const flushing = delayed.datasync().then(() => order.push("flush"));
+ await Promise.all([writing, flushing]);
+ assert.deepStrictEqual(order, ["write", "flush"]);
+ async function* broken() {
+   throw Error("input failed");
+ }
+ await Promise.all([
+   assert.rejects(delayed.appendFile(broken()), /input failed/),
+   delayed.sync(),
+ ]);
+ await delayed.close();
+ assert.strictEqual(fs.readFileSync(delayedPath, "utf8"), "payload");
+ fs.unlinkSync(delayedPath);
+ fs.unlinkSync(p + "/independent");
+ // Cancellation before native dispatch must leave the file unchanged and
+ // release the following flush and close, even with every slot occupied.
+ const cancelPath = p + "/cancel-write";
+ const cancelled = await fsp.open(cancelPath, "w");
+ const controller = new AbortController();
+ const busy = Array.from({length: 8}, () => cancelled.stat());
+ const pendingWrite = cancelled.writeFile("not written", {signal: controller.signal});
+ const syncAfterCancel = cancelled.sync();
+ controller.abort();
+ await Promise.all([
+   ...busy,
+   assert.rejects(pendingWrite, {code: "ABORT_ERR"}),
+   syncAfterCancel,
+   cancelled.close(),
+ ]);
+ assert.strictEqual(fs.readFileSync(cancelPath, "utf8"), "");
+ fs.unlinkSync(cancelPath);
  // Utf8Stream.destroy() flushes and closes before the write callback
  // necessarily runs. A native close must not invalidate a submitted write.
  await Promise.all(Array.from({length:16},async (_,index)=>{

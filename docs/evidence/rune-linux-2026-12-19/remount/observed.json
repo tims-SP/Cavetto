@@ -1,0 +1,103 @@
+{
+  "scope": "Linux Xvfb + XFWM and real X11 Chromium, one private display and one client session per run. UI Kit debug bundle, SpiderMonkey, controller lease, XTest mouse and Escape.",
+  "fixed": "ee4e1b45de648782d7e638fb28aab0e8d9a76383",
+  "before": {
+    "method": "Public CLI only. tab-motion-btn → start shared animation → tab-overlays-btn → motion graph. Group remained after both unmounts.",
+    "inputs": {
+      "dist/uikit-showcase.debug.js": "d722764bc08f1bb840d5bf0286fdf55b2d42b11350635b7f921222e6f52bdef3",
+      "dist/uikit-showcase.debug.js.manifest.json": "e8065cc492ccf29864df8bfd4d0f834ac67dd04c281d9356d0ed00565542c989",
+      "dist/uikit-showcase.debug.js.map": "a3fa99c4ade91c9844c031ea0f8c7fcb9bfc1e967e4a724078c9d7aee8b83a09",
+      "cavetto-dev": "49696fbe102ea25dc016ad04e12b82bd4fc1e744856f9630475be7531cd7c95b",
+      "cavetto-dev-host": "8819257fa9c84b3df5cd024ef472f006fde86f00ede9ddd23b86d2c273c58d3b"
+    },
+    "detached": [
+      {
+        "graph": {
+          "diagnostics_count": 0,
+          "groups": [
+            {
+              "child_groups": [],
+              "completed": false,
+              "group_id": "showcase-motion-group",
+              "kind": {
+                "kind": "parallel"
+              },
+              "track_ids": []
+            }
+          ],
+          "identities": [],
+          "state_machines": [],
+          "timestamp_us": 5698368,
+          "tracks": []
+        }
+      },
+      {
+        "graph": {
+          "diagnostics_count": 0,
+          "groups": [
+            {
+              "child_groups": [],
+              "completed": false,
+              "group_id": "showcase-motion-group",
+              "kind": {
+                "kind": "parallel"
+              },
+              "track_ids": []
+            }
+          ],
+          "identities": [],
+          "state_machines": [],
+          "timestamp_us": 8774423,
+          "tracks": []
+        }
+      }
+    ]
+  },
+  "shared": {
+    "dist/uikit-showcase.debug.js": "3c424875d98b4db37a061fc264f7184e4b71bdb7c4055fd80e3edc3bbbc1e7f9",
+    "dist/uikit-showcase.debug.js.manifest.json": "5dd4c266a4dfc1b70444fce09ea033ec8d1de9e83724eb4bdbce1e7af27bc6c4",
+    "dist/uikit-showcase.debug.js.map": "a1de3d27e596fe84f3aa23c3fa4272fcef94fa6745a74cac82a310e6b5a48add",
+    "run-uikit-cli-suite.py": "4af218c8dc025fdb835840c683cefb2461fb3fcdee1409b4b499b97927725b99",
+    "cavetto-dev": "eb88d065c21d44c559bf3a24ef4fc30e9d60707d831a494b800d6e70d29e2d00",
+    "uikit_anchors.py": "f6d7d3acb03cebde305ab6f13b38c6d8c3f39717dd9bd657e9b9f9ac47c8d3ea",
+    "uikit_remount.py": "5503d66fc0d4864f113bf8f767b8ca788d9c9e04290bc75ce55ae40cde90477b"
+  },
+  "modules": "24 tracked inputs match the Git objects at the fix. Five node_modules inputs are outside this comparison. Host and bridge binaries were built separately. Hashes identify the artifacts actually exercised.",
+  "evidence": "The CLI savedPath field is omitted from archived PNG receipts. Original images, SHA-256, byte counts, session and operation IDs, app revisions, matrix, events and reports are retained.",
+  "limits": "Three cycles and one live reload under a deterministic Motion clock. RSS is a client process-tree sample, not a leak or performance guarantee. This standalone example reports Scene IDs without mapped SDK component ownership. No implicit claims about other platforms, release packaging or production deployment.",
+  "linux": {
+    "inputs": {
+      "cavetto-dev-host": "aa09a9eba4071c43e34443b842d99a3c1e8412dc388166fab35f60d2bc5a463d"
+    },
+    "captures": 9,
+    "rss_kib": [
+      165224,
+      166736,
+      167620
+    ]
+  },
+  "web": {
+    "inputs": {
+      "cavetto-web-bridge": "db5a665d284879969af4ab4135c9dcb7c9f6e5d7ee7b2012ae1bd67e94c978f4",
+      "pkg/cavetto_rune_web_host_bg.wasm": "0c8a5a5eb0aafcf4d27a1336309a2dc9c1d85e8401baaf7e676bc6b98699f7cf",
+      "pkg/cavetto_spidermonkey.wasm": "398753e8b17e20c07d74873b631ed9536eef2147f2d38b40d6723256cf48bdc7",
+      "pkg/cavetto_video.wasm": "f69f6b055a8481c3fbbeb663ad3a30b7f5706f6a2e56704ae6636de1c3bfdc70",
+      "platforms/web/cavetto-foundation.js": "7b0ea904df7292f548b6b13ecbfb653afe8dc89f85f7e5853be7fc14fb57bf9e",
+      "platforms/web/cavetto-local-file.js": "f25184be4d0a859a4febd7deeafb7f5ef7e6e49bbfdff8f1819ace2ad38c8774",
+      "platforms/web/cavetto-spidermonkey-worker.js": "cc1294d259032e0029397d4f5f44dc6f3aa12af1b850a7d948c12554cd25f061",
+      "platforms/web/cavetto-spidermonkey.js": "0efd587a59f3aaf5b5b9c9f90db249778bf0e7a9ee08c8987c3f8812e1aca1f4",
+      "platforms/web/cavetto-video-static.js": "8d77989a797fa8e7f10f66bba359b22e9f2bc3e30f3ff7bc7b649545163b2c34",
+      "platforms/web/cavetto-video-worker.js": "17accb0e4cf371ec8383c8654c1a61ea239fc6b95ff3760f6e9c3c24a27d4916",
+      "platforms/web/cavetto-video.js": "6bdecb7dbdee87f4620859b27902e5217fb5fbd27445f7435ab4511017a02cf0",
+      "platforms/web/cavetto-wasi.js": "d39ecc48b9a81fc6a7527fe9851671f00ed1a55885e7674aeb00fc86f2de45e5",
+      "platforms/web/cavetto-web-runtime.html": "37b4a64e2221b228ab290d6590e702f0b38aea91e70772f80f98e471e8c18738",
+      "platforms/web/cavetto-web-runtime.js": "f6362ec52666c9f69865004f6f9e6d2d48e79e7bf1e59c9820324a83cb232474"
+    },
+    "captures": 9,
+    "rss_kib": [
+      869732,
+      895460,
+      897320
+    ]
+  }
+}

@@ -1,0 +1,438 @@
+//! Spec: docs/design-system/INTERACTION_MODEL.md.
+//! Bridge Scene control semantics to Rune. The same element receives physical
+//! input and accessibility actions. Keep application logic in the JS listeners.
+
+#[cfg(test)]
+mod behavior;
+mod fields;
+mod grid;
+mod overlay;
+mod slider;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use fields::field;
+#[cfg(any(test, not(target_family = "wasm")))]
+pub(crate) use fields::type_text;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use fields::validate_type;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use overlay::{dismiss_overlay, is_modal};
+pub(crate) use overlay::{overlay, overlay_root};
+
+use super::{node_key, RuneView};
+use cavetto_scene_mutation::contract::{
+    extract_public_id, parse_focus_props, parse_layout_and_visual, NodeCategory, OverflowProp,
+};
+use cavetto_scene_mutation::{Scene, SceneNode};
+use rune::{Color, El};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(crate) struct InputState {
+    generation: u64,
+    scene: Scene,
+    fields: BTreeMap<u64, fields::Field>,
+    slider_preview: BTreeMap<u64, f64>,
+    next_binding: u64,
+    pub(crate) focused: Option<u64>,
+}
+
+impl InputState {
+    pub(crate) fn sync(&mut self, scene: &Scene, generation: u64) {
+        if generation != self.generation || !self.scene.same_producer(scene) {
+            self.fields.clear();
+            self.focused = None;
+            self.generation = generation;
+        } else if self.scene.same_snapshot(scene) {
+            return;
+        }
+        self.slider_preview.clear();
+        self.sync_fields(scene);
+        if let Some(id) = self.focused {
+            if scene.node(id).is_none_or(|node| {
+                let enabled = focusable(node);
+                if self.focused_busy_button() || !enabled {
+                    !(enabled || busy_button(node)) || !self.same_button(scene, node)
+                } else {
+                    false
+                }
+            }) {
+                self.focused = None;
+            }
+        }
+        self.scene = scene.clone();
+    }
+
+    // A temporary loading state must not redirect the user's next Space
+    // press to Rune's fallback control. Keep the existing focus path only
+    // while this is the very same mounted button, never by public id.
+    pub(super) fn focused_busy_button(&self) -> bool {
+        self.focused
+            .and_then(|id| self.scene.node(id))
+            .is_some_and(busy_button)
+    }
+
+    fn same_button(&self, scene: &Scene, node: &SceneNode) -> bool {
+        scene.same_button_binding(&self.scene, node.id)
+            && parse_focus_props(&node.attrs).focusable != Some(false)
+            && self.scene.node(node.id).is_some_and(|old| {
+                old.parent == node.parent
+                    && extract_public_id(&old.attrs) == extract_public_id(&node.attrs)
+            })
+            && node.parent.map_or_else(
+                || scene.root_id() == Some(node.id),
+                |parent| scene.input_path(parent, parent),
+            )
+            && !flag(node, "hidden")
+            && !node.attrs.get("display").is_some_and(|v| v == "none")
+            && !node.attrs.get("open").is_some_and(|v| v == false)
+    }
+}
+
+fn busy_button(node: &SceneNode) -> bool {
+    category(node) == NodeCategory::Button && flag(node, "busy") && flag(node, "disabled")
+}
+
+fn flag(node: &SceneNode, key: &str) -> bool {
+    node.attrs
+        .get(key)
+        .is_some_and(|v| v == true || v == "true")
+}
+
+fn category(node: &SceneNode) -> NodeCategory {
+    NodeCategory::from_node(&node.kind, &node.name)
+}
+
+pub(crate) fn focusable(node: &SceneNode) -> bool {
+    if slider::track(node) {
+        return slider::enabled(node) && parse_focus_props(&node.attrs).focusable != Some(false);
+    }
+    !flag(node, "disabled")
+        && parse_focus_props(&node.attrs).focusable.unwrap_or_else(|| {
+            matches!(
+                category(node),
+                NodeCategory::Button
+                    | NodeCategory::Checkbox
+                    | NodeCategory::Switch
+                    | NodeCategory::Input
+                    | NodeCategory::Textarea
+            )
+        })
+}
+
+/// A decorative child of the single press target. Keep position and shape
+/// meaningful without color and keep its individual parts out of the AT tree.
+pub(crate) fn toggle(node: &SceneNode) -> El {
+    let checked = flag(node, "checked");
+    let active = Color::srgb(0x4e6b56);
+    let neutral = Color::srgb(0x747772);
+    let ink = Color::srgb(0xffffff);
+    let base = rune::el().shrink_by(0.).a11y_hidden();
+    if category(node) == NodeCategory::Switch {
+        return base
+            .size(36., 20.)
+            .radius(10.)
+            .fill(if checked { active } else { neutral })
+            .child(
+                rune::el()
+                    .absolute(if checked { 18. } else { 2. }, 2.)
+                    .size(16., 16.)
+                    .radius(8.)
+                    .fill(ink),
+            );
+    }
+    let box_el = base.size(18., 18.).radius(4.);
+    if !checked {
+        return box_el.border(1.5, neutral);
+    }
+    let stroke = |length: f32| rune::el().size(length, 2.).radius(1.).fill(ink);
+    box_el
+        .fill(active)
+        .child(
+            stroke(6.)
+                .absolute(2.5, 9.5)
+                .rotate(std::f32::consts::FRAC_PI_4),
+        )
+        .child(
+            stroke(11.)
+                .absolute(5.5, 8.)
+                .rotate(-std::f32::consts::FRAC_PI_4),
+        )
+}
+
+fn accessible(node: &SceneNode, mut el: El) -> El {
+    let role = match node.attrs.get("role").and_then(|v| v.as_str()) {
+        Some("link") => "link",
+        Some("navigation") => "navigation",
+        Some("grid") => "grid",
+        Some("row") => "row",
+        Some("gridcell") => "gridcell",
+        Some("tab") => "tab",
+        Some("tablist") => "tablist",
+        Some("radio") => "radio",
+        Some("radiogroup") => "radiogroup",
+        Some("menu") => "menu",
+        Some("menuitem") => "menuitem",
+        Some("option") => "option",
+        Some("listbox") => "listbox",
+        Some("alertdialog") => "alertdialog",
+        // Overlay roles come from their parsed intent, not the dialog fallback.
+        _ if category(node) == NodeCategory::OverlayScope => "generic",
+        _ => category(node).default_role(),
+    };
+    if role != "generic" {
+        el = el.role(role);
+    }
+    // Keep a single stop in the Tab order. Rune's radio and tab roles move
+    // selection on arrows, skip disabled siblings and use the existing press
+    // handler. Menu and listbox overlays handle their own manual activation.
+    if matches!(role, "tablist" | "radiogroup") {
+        el = el.focus_group();
+    }
+    if matches!(role, "tab" | "radio" | "option" | "gridcell") {
+        el = el.focus_selected(flag(node, "selected") || flag(node, "checked"));
+    }
+    if let Some(name) = node
+        .attrs
+        .get("name")
+        .or_else(|| node.attrs.get("label"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        el = el.label(name);
+    }
+    if let Some(description) = node.attrs.get("description").and_then(|v| v.as_str()) {
+        el = el.description(description);
+    }
+    if let Some(checked) = node.attrs.get("checked").and_then(|v| v.as_bool()) {
+        el = el.checked(checked);
+    }
+    if let Some(selected) = node.attrs.get("selected").and_then(|v| v.as_bool()) {
+        el = el.a11y_selected(selected);
+    }
+    if let Some(expanded) = node.attrs.get("expanded").and_then(|v| v.as_bool()) {
+        el = el.expanded(expanded);
+    }
+    el.required(flag(node, "required"))
+        .invalid(flag(node, "invalid"))
+        .busy(flag(node, "busy"))
+}
+
+fn in_modal(scene: &Scene, node: &SceneNode) -> bool {
+    let mut cursor = node.parent;
+    while let Some(parent) = cursor.and_then(|id| scene.node(id)) {
+        if category(parent) == NodeCategory::OverlayScope {
+            let kind = parent
+                .attrs
+                .get("overlayScope")
+                .or_else(|| parent.attrs.get("overlay_scope"));
+            return flag(parent, "modal") || kind.is_some_and(|v| v == "modal");
+        }
+        cursor = parent.parent;
+    }
+    false
+}
+
+// Scene geometry and anchoring belong to the stationary viewport. The
+// moving, editable descendant is the only keyboard and IME focus target.
+const EDITOR_PREFIX: &str = "editor-";
+
+pub(crate) fn editor_owner(view: &RuneView, prefix: &str, key: &str) -> Option<u64> {
+    let id = key
+        .strip_prefix(EDITOR_PREFIX)?
+        .strip_prefix(prefix)?
+        .parse()
+        .ok()?;
+    (category(view.scene.node(id)?) == NodeCategory::Textarea).then_some(id)
+}
+
+pub(crate) fn focus_key(view: &RuneView, id: u64) -> String {
+    let key = node_key(view.generation, id);
+    if view
+        .scene
+        .node(id)
+        .is_some_and(|n| category(n) == NodeCategory::Textarea)
+    {
+        format!("{EDITOR_PREFIX}{key}")
+    } else {
+        key
+    }
+}
+
+fn ring_color(node: &SceneNode) -> Color {
+    Color::srgb(
+        if node.attrs.get("theme").and_then(|v| v.as_str()) == Some("light") {
+            0x4e6b56
+        } else {
+            0x829d89
+        },
+    )
+}
+
+pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
+    if slider::track(node) {
+        return focus_target(view, node, slider::control(view, node, el));
+    }
+    if category(node) == NodeCategory::Textarea {
+        // Rune delegates presses on empty space and padding to the sole editor.
+        return el
+            .role("textbox")
+            .focus_within_ring(2., 2., ring_color(node));
+    }
+    focus_target(view, node, el)
+}
+
+/// Locate the nearest attached viewport in this input's owning surface.
+/// Rune mounts each overlay panel as a scroll viewport inside a portal.
+/// Its logical parents behind the portal must never receive this gesture.
+pub(crate) fn scroll_viewport(scene: &Scene, target: u64) -> Option<u64> {
+    if !scene.input_path(target, target) {
+        return None;
+    }
+    let mut node = scene.node(target)?;
+    while scene.same_surface(target, node.id) {
+        if matches!(
+            category(node),
+            NodeCategory::Scroll
+                | NodeCategory::VirtualList
+                | NodeCategory::Textarea
+                | NodeCategory::OverlayScope
+        ) || parse_layout_and_visual(node.id, None, &node.attrs, &mut Vec::new())
+            .0
+            .overflow
+            == Some(OverflowProp::Scroll)
+        {
+            return Some(node.id);
+        }
+        node = scene.node(node.parent?)?;
+    }
+    None
+}
+
+// An on_press element in Rune normally activates on Space even without
+// press_on_space_release. For links, handle Space before that default.
+fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
+    let generation = view.generation;
+    let snapshot = view.scene.clone();
+    el.on_key_preview(move |view: &mut RuneView, event, tx| {
+        if view.inputs.focused != Some(id) || !matches!(&event.key, rune::Key::Text(s) if s == " ")
+        {
+            return false;
+        }
+        let m = event.mods;
+        if !m.alt
+            && !m.ctrl
+            && !m.cmd
+            && !m.logo
+            && view.generation == generation
+            && view.scene.same_snapshot(&snapshot)
+        {
+            if let Some(viewport) = scroll_viewport(&view.scene, id) {
+                tx.scroll_page(node_key(generation, viewport), if m.shift { -1 } else { 1 });
+            }
+        }
+        true
+    })
+}
+
+// Register a context action only at an explicit button. Rune handles pointer
+// capture, release outside, keyboard menus and touch holds. Never take a menu
+// from an embedded control, text selection or another application.
+fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
+    let id = node.id;
+    if !view.scene.has_listener(id, "contextmenu") || !view.scene.input_path(id, id) {
+        return el;
+    }
+    let mut children = node.children.clone();
+    while let Some(child) = children.pop() {
+        let Some(n) = view.scene.node(child) else {
+            return el;
+        };
+        if !view.scene.same_surface(id, child)
+            || focusable(n)
+            || matches!(
+                category(n),
+                NodeCategory::Input | NodeCategory::Textarea | NodeCategory::OverlayScope
+            )
+            || flag(n, "selectable")
+        {
+            return el;
+        }
+        children.extend_from_slice(&n.children);
+    }
+    let generation = view.generation;
+    let scene = view.scene.clone();
+    el.on_secondary_press(move |view: &mut RuneView, point, _| {
+        if view.generation == generation && view.scene.same_snapshot(&scene) {
+            view.emit(id, "contextmenu", |event| {
+                event.point = Some([point.x, point.y])
+            });
+        }
+    })
+}
+
+fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
+    let mut el = grid::navigation(view, node, accessible(node, el));
+    let disabled = flag(node, "disabled");
+    if disabled {
+        if !node.attrs.contains_key("opacity") {
+            el = el.opacity(0.58);
+        }
+        if view.inputs.focused != Some(node.id) || !busy_button(node) {
+            return el.disabled(true);
+        }
+        el = el.aria_disabled(true);
+    }
+    // Only a terminal text run carries Rune's read-only selection state.
+    // Explicit child elements keep their own hit targets, focus and bounds.
+    if category(node) == NodeCategory::Text
+        && node.kind == "element"
+        && node.attrs.get("selectable").is_some_and(|v| v == true)
+    {
+        el = el.selectable(true);
+    }
+    if category(node) == NodeCategory::Button {
+        el = context_action(view, node, el);
+    }
+    if !disabled && !focusable(node) {
+        return el.focusable(false);
+    }
+    let id = node.id;
+    let generation = view.generation;
+    let props = parse_focus_props(&node.attrs);
+    if !disabled && props.auto_focus && in_modal(&view.scene, node) {
+        el = el.autofocus();
+    }
+    el = el
+        .focusable(true)
+        .tab_index(props.tab_index.unwrap_or(0))
+        .focus_ring(2.0, 2.0, ring_color(node))
+        .on_focus_change(move |view: &mut RuneView, focused, _| {
+            if view.generation != generation || view.scene.node(id).is_none() {
+                return;
+            }
+            if focused {
+                view.inputs.focused = Some(id);
+            } else if view.inputs.focused == Some(id) {
+                view.inputs.focused = None;
+            }
+            view.emit(id, if focused { "focus" } else { "blur" }, |_| {});
+        });
+    if disabled {
+        return el;
+    }
+    if matches!(
+        category(node),
+        NodeCategory::Button | NodeCategory::Checkbox | NodeCategory::Switch
+    ) {
+        el = el.press_on_return().pressing_tracks_bounds();
+        if category(node) == NodeCategory::Button
+            && node.attrs.get("role").is_some_and(|role| role == "link")
+        {
+            return navigation_link(view, id, el);
+        }
+        el = el.press_on_space_release();
+    }
+    el
+}

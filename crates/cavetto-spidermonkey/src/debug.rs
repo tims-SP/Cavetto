@@ -71,7 +71,20 @@ impl DebugCmd {
     }
 }
 
+mod watchdog;
+use watchdog::WaitClock;
+
+/// The runtime's pause lease is also bounded here so a disconnected
+/// controller cannot leave a target parked until the next RPC.
+const PAUSE_LIMIT: Duration = Duration::from_secs(120);
+
 struct DebugInner {
+    clock: WaitClock,
+    deadline: Option<Instant>,
+    controller_deadline: Option<Instant>,
+    detached: bool,
+    reset_hooks: bool,
+    expired: bool,
     paused: bool,
     pause_seq: u64,
     turn_seq: u64,
@@ -88,6 +101,12 @@ struct DebugInner {
 impl Default for DebugInner {
     fn default() -> Self {
         Self {
+            clock: WaitClock::default(),
+            deadline: None,
+            controller_deadline: None,
+            detached: false,
+            reset_hooks: false,
+            expired: false,
             paused: false,
             pause_seq: 0,
             turn_seq: 0,
@@ -130,12 +149,37 @@ impl DebugSession {
         *self.interrupt_cb.lock().unwrap() = None;
     }
 
-    pub(crate) fn snapshot_sync_inputs(&self) -> (Vec<(String, u32)>, bool) {
+    pub(crate) fn begin_turn(&self) {
+        self.state.lock().unwrap().clock = WaitClock::default();
+    }
+
+    /// A breakpoint just before a deadline should park both owners rather
+    /// than repeatedly polling a nearly exhausted budget.
+    pub(crate) fn wait_budget(&self, start: Instant, limit: Duration) -> Duration {
+        let mut g = self.state.lock().unwrap();
+        loop {
+            let remaining = limit.saturating_sub(g.clock.elapsed(start, Instant::now()));
+            if remaining.is_zero() || !g.clock.waiting() {
+                return remaining;
+            }
+            g = self.cv.wait(g).unwrap();
+        }
+    }
+
+    pub(crate) fn execution_time(&self, start: Instant, end: Instant) -> Duration {
+        self.state.lock().unwrap().clock.elapsed(start, end)
+    }
+
+    pub(crate) fn snapshot_sync_inputs(&self) -> (Vec<(String, u32)>, bool, bool) {
         let mut g = self.state.lock().unwrap();
         let pause_now = g.pause_requested;
         g.pause_requested = false;
         self.pause_flag.store(false, Ordering::Release);
-        (g.breakpoints.clone(), pause_now)
+        (
+            g.breakpoints.clone(),
+            pause_now,
+            std::mem::take(&mut g.reset_hooks),
+        )
     }
 
     pub(crate) fn finish_turn(&self) {
@@ -156,10 +200,13 @@ impl DebugSession {
     /// Called synchronously on the SpiderMonkey worker thread while paused inside `inspector.js`.
     pub(crate) fn exchange_pause(&self, reason: String, frames: Vec<Value>) -> Option<DebugCmd> {
         let mut g = self.state.lock().unwrap();
-        if g.closed {
+        if g.closed || g.detached || g.reset_hooks {
             return None;
         }
         if !g.paused {
+            g.deadline = Some(Instant::now() + PAUSE_LIMIT);
+            g.pause_requested = false;
+            self.pause_flag.store(false, Ordering::Release);
             g.paused = true;
             g.pause_seq = g.pause_seq.saturating_add(1);
             g.active_pause = Some((reason.clone(), frames.clone()));
@@ -175,22 +222,26 @@ impl DebugSession {
             self.cv.notify_all();
         }
         loop {
-            if g.closed {
-                g.paused = false;
-                g.active_pause = None;
-                if let Some(tx) = g.eval_waiter.take() {
-                    let _ = tx.send(Err("debugger detached".into()));
-                }
-                if let Some((_, _, tx)) = g.step_waiter.take() {
-                    let _ = tx.send(Ok(()));
-                }
-                self.cv.notify_all();
+            if !g.paused || g.closed {
+                return None;
+            }
+            let now = Instant::now();
+            let deadline = g.deadline.expect("paused target has a deadline");
+            let remaining = g
+                .controller_deadline
+                .map_or(deadline, |end| end.min(deadline))
+                .saturating_duration_since(now);
+            if remaining.is_zero() {
+                g.expired = true;
+                self.release(&mut g);
                 return None;
             }
             if let Some(cmd) = g.cmd_queue.pop_front() {
                 if matches!(cmd, DebugCmd::Step { .. }) {
                     g.paused = false;
+                    g.deadline = None;
                     g.active_pause = None;
+                    g.unconsumed_pause = None;
                     if let Some(tx) = g.eval_waiter.take() {
                         let _ = tx.send(Err("resumed before debugger request completed".into()));
                     }
@@ -203,7 +254,12 @@ impl DebugSession {
                 }
                 return Some(cmd);
             }
-            g = self.cv.wait(g).unwrap();
+            // Only the time actually waiting for a controller is free.
+            // Running an inspector expression can execute target JS too.
+            g.clock.park(Instant::now());
+            (g, _) = self.cv.wait_timeout(g, remaining).unwrap();
+            g.clock.resume(Instant::now());
+            self.cv.notify_all();
         }
     }
 
@@ -221,23 +277,40 @@ impl DebugSession {
         self.state.lock().unwrap().paused
     }
 
-    pub(crate) fn detach(&self) {
-        let (eval_w, step_w) = {
-            let mut g = self.state.lock().unwrap();
-            g.closed = true;
-            g.paused = false;
-            g.active_pause = None;
-            g.cmd_queue.clear();
-            (g.eval_waiter.take(), g.step_waiter.take())
-        };
+    fn release(&self, g: &mut DebugInner) {
+        g.paused = false;
+        g.detached = true;
+        g.controller_deadline = None;
+        g.reset_hooks = true;
+        g.pause_requested = false;
+        g.deadline = None;
+        g.active_pause = None;
+        g.unconsumed_pause = None;
+        g.breakpoints.clear();
+        g.cmd_queue.clear();
         self.pause_flag.store(false, Ordering::Release);
-        if let Some(tx) = eval_w {
-            let _ = tx.send(Err("debugger detached".into()));
+        if let Some(tx) = g.eval_waiter.take() {
+            let _ = tx.try_send(Err("debugger detached".into()));
         }
-        if let Some((_, _, tx)) = step_w {
-            let _ = tx.send(Ok(()));
+        if let Some((_, _, tx)) = g.step_waiter.take() {
+            let _ = tx.try_send(Err("debugger detached".into()));
         }
         self.cv.notify_all();
+    }
+
+    // The owner has exceeded its hard turn budget. Invalidate an active
+    // stop before waking its caller, even if the inspector is mid-evaluation.
+    pub(crate) fn expire_turn(&self) {
+        let mut g = self.state.lock().unwrap();
+        g.closed = true;
+        g.expired |= g.paused;
+        self.release(&mut g);
+    }
+
+    pub(crate) fn detach(&self) {
+        let mut g = self.state.lock().unwrap();
+        g.closed = true;
+        self.release(&mut g);
     }
 }
 
@@ -250,6 +323,32 @@ pub struct DebugControl {
 impl DebugControl {
     pub(crate) fn new(session: Arc<DebugSession>) -> Self {
         Self { session }
+    }
+
+    /// Restrict this target to the remaining lifetime of its controller.
+    /// A renewed lease can extend that lifetime but never a single pause.
+    pub fn set_lease(&self, remaining: Duration) {
+        let mut g = self.session.state.lock().unwrap();
+        let now = Instant::now();
+        g.controller_deadline = Some(now.checked_add(remaining).unwrap_or(now));
+        self.session.cv.notify_all();
+    }
+
+    /// End the current controller's pause and hooks without terminating the VM.
+    /// A later explicit breakpoint or pause can arm this target again.
+    pub fn disconnect(&self) {
+        let mut g = self.session.state.lock().unwrap();
+        self.session.release(&mut g);
+    }
+
+    /// Permanently disarm this generation before joining its owner.
+    pub fn shutdown(&self) {
+        self.session.detach();
+    }
+
+    /// Consume notification of a stop ended by a lease or execution deadline.
+    pub fn take_expired_pause(&self) -> bool {
+        std::mem::take(&mut self.session.state.lock().unwrap().expired)
     }
 
     pub fn is_paused(&self) -> bool {
@@ -278,6 +377,7 @@ impl DebugControl {
         if g.closed {
             return Err("target debugger is closed".into());
         }
+        g.detached = false;
         let entry = (file.to_string(), line);
         if !g.breakpoints.contains(&entry) {
             g.breakpoints.push(entry);
@@ -299,6 +399,7 @@ impl DebugControl {
             if g.paused {
                 true
             } else {
+                g.detached = false;
                 g.pause_requested = true;
                 self.session.pause_flag.store(true, Ordering::Release);
                 false
@@ -313,15 +414,28 @@ impl DebugControl {
     }
 
     pub fn wait_until_paused(&self, timeout: Duration) -> Option<Vec<Value>> {
+        self.wait_for_pause(timeout, false)
+    }
+
+    /// Consume a pause in the synchronous control reply. The asynchronous
+    /// poll must not publish another pause ID for this same stop.
+    pub fn take_pause_frames(&self, timeout: Duration) -> Option<Vec<Value>> {
+        self.wait_for_pause(timeout, true)
+    }
+
+    fn wait_for_pause(&self, timeout: Duration, consume: bool) -> Option<Vec<Value>> {
         let deadline = Instant::now() + timeout;
         let mut g = self.session.state.lock().unwrap();
-        while !g.paused && !g.closed && Instant::now() < deadline {
+        while !g.paused && !g.closed && !g.detached && Instant::now() < deadline {
             let rem = deadline.saturating_duration_since(Instant::now());
             let (next, res) = self.session.cv.wait_timeout(g, rem).unwrap();
             g = next;
             if res.timed_out() {
                 break;
             }
+        }
+        if consume {
+            g.unconsumed_pause = None;
         }
         g.active_pause.as_ref().map(|(_, frames)| frames.clone())
     }
@@ -350,6 +464,9 @@ impl DebugControl {
             if !g.paused {
                 return Err("target is not paused".into());
             }
+            if g.step_waiter.is_some() || g.eval_waiter.is_some() {
+                return Err("another debugger request is in progress".into());
+            }
             let seq = g.pause_seq;
             let turn = g.turn_seq;
             g.step_waiter = Some((seq, turn, tx));
@@ -357,19 +474,6 @@ impl DebugControl {
                 action: normalized.to_string(),
             });
             self.session.cv.notify_all();
-        }
-        if normalized == "continue" {
-            let mut g = self.session.state.lock().unwrap();
-            let deadline = Instant::now() + timeout;
-            while g.paused && !g.closed && Instant::now() < deadline {
-                let rem = deadline.saturating_duration_since(Instant::now());
-                let (next, res) = self.session.cv.wait_timeout(g, rem).unwrap();
-                g = next;
-                if res.timed_out() {
-                    break;
-                }
-            }
-            return Ok(());
         }
         rx.recv_timeout(timeout)
             .map_err(|_| format!("debugger {normalized} timed out"))?
@@ -393,7 +497,7 @@ impl DebugControl {
             if !g.paused {
                 return Err("target is not paused".into());
             }
-            if g.eval_waiter.is_some() {
+            if g.eval_waiter.is_some() || g.step_waiter.is_some() {
                 return Err("another frame evaluation is in progress".into());
             }
             g.eval_waiter = Some(tx);
@@ -419,7 +523,7 @@ impl DebugControl {
             if !g.paused {
                 return Err("target is not paused".into());
             }
-            if g.eval_waiter.is_some() {
+            if g.eval_waiter.is_some() || g.step_waiter.is_some() {
                 return Err("another debugger request is in progress".into());
             }
             g.eval_waiter = Some(tx);
@@ -451,7 +555,7 @@ impl DebugControl {
             if !g.paused {
                 return Err("target is not paused".into());
             }
-            if g.eval_waiter.is_some() {
+            if g.eval_waiter.is_some() || g.step_waiter.is_some() {
                 return Err("another debugger request is in progress".into());
             }
             g.eval_waiter = Some(tx);

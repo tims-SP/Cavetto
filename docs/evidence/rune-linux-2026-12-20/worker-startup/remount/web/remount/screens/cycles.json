@@ -1,0 +1,404 @@
+[
+  {
+    "captures": {
+      "hero": {
+        "file": "cycle-1-hero.png",
+        "sha256": "1f1937e6238127df3ca73231ba6f7c2792fca3dd2e7a9035e2601f77c929c6cb"
+      },
+      "dialog": {
+        "file": "cycle-1-dialog.png",
+        "sha256": "c1e9fb3c5c9e8792b99b2d398c504fc61f5c3296e7727909ebdc293b78f6f9e3"
+      },
+      "closed": {
+        "file": "cycle-1-closed.png",
+        "sha256": "110b84346242db5e274978f4412af4cb5ce0a247a9110a34e5ac82a2e1df2abc"
+      }
+    },
+    "owner": {
+      "node": 251,
+      "source": "unavailable",
+      "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+    },
+    "mounted": {
+      "groups": [
+        "showcase-motion-group"
+      ],
+      "identities": [
+        "hero-detail",
+        "hero-thumb",
+        "showcase-animated-box",
+        "showcase-presence-card",
+        "showcase-transition-card"
+      ],
+      "tracks": [
+        "showcase-animated-box-width",
+        "showcase-presence-card-enter-opacity",
+        "showcase-transition-card-enter-opacity"
+      ]
+    },
+    "widths": [
+      120.0,
+      240.0
+    ],
+    "hero_click": [
+      648,
+      227
+    ],
+    "active": {
+      "capability": {
+        "status": "supported"
+      },
+      "eviction_reason": null,
+      "ownership": "shared_scene",
+      "progress": 0.17477469146251678,
+      "proxy_bounds": {
+        "height": 34.79639434814453,
+        "width": 129.2252197265625,
+        "x": 402.9729614257813,
+        "y": 253.25
+      },
+      "proxy_kind": "live_proxy",
+      "session_id": "showcase-hero-transition",
+      "shared_id": "showcase-hero",
+      "source_element_id": "hero-thumb",
+      "status": "active",
+      "target_element_id": "hero-detail"
+    },
+    "unmounted": {
+      "groups": [],
+      "identities": [],
+      "tracks": []
+    },
+    "evicted": {
+      "capability": null,
+      "eviction_reason": "SharedElement unmounted",
+      "ownership": "shared_scene",
+      "progress": 0.17477469146251678,
+      "proxy_bounds": null,
+      "proxy_kind": null,
+      "session_id": "showcase-hero-transition",
+      "shared_id": "showcase-hero",
+      "source_element_id": "hero-thumb",
+      "status": "evicted",
+      "target_element_id": "hero-detail"
+    },
+    "box_removed": "NODE_NOT_FOUND",
+    "rejected": [
+      {
+        "id": "showcase-animated-toggle-btn",
+        "code": "HOST_ACTION_FAILED",
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "showcase-close-dialog-btn",
+        "code": "HOST_ACTION_FAILED",
+        "reason": "NODE_NOT_FOUND"
+      }
+    ],
+    "frames": [
+      19,
+      22,
+      27
+    ],
+    "open_click": [
+      59,
+      267
+    ],
+    "dialog_owner": {
+      "node": 366,
+      "source": "unavailable",
+      "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+    },
+    "dismiss": [
+      640,
+      850
+    ],
+    "dialog_removed": "NODE_NOT_FOUND",
+    "label": "dialog:closed",
+    "dialog_bounds": {
+      "coordinateSpace": "window-logical",
+      "height": 127.25,
+      "scaleFactor": 1.0,
+      "width": 250.96875,
+      "x": 514.515625,
+      "y": 756.375
+    },
+    "dialog_delta_pixels": 10669,
+    "revisions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "client_tree_rss_kib": 892008
+  },
+  {
+    "captures": {
+      "hero": {
+        "file": "cycle-2-hero.png",
+        "sha256": "f7820a6b25c2d9a4e0590d4fd5bdccab149bbe37aaf40ba6a1ad182ec575de7d"
+      },
+      "dialog": {
+        "file": "cycle-2-dialog.png",
+        "sha256": "247c38017f11f4b3941af383a7c616105b44bb68e2be5f2d63fb84d8e85293d9"
+      },
+      "closed": {
+        "file": "cycle-2-closed.png",
+        "sha256": "bdb21c34c65b61d8119f5f317c4d7ed1aee871647fa898ea4033eab12981dd49"
+      }
+    },
+    "owner": {
+      "node": 407,
+      "source": "unavailable",
+      "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+    },
+    "mounted": {
+      "groups": [
+        "showcase-motion-group"
+      ],
+      "identities": [
+        "hero-detail",
+        "hero-thumb",
+        "showcase-animated-box",
+        "showcase-presence-card",
+        "showcase-transition-card"
+      ],
+      "tracks": [
+        "showcase-animated-box-width",
+        "showcase-presence-card-enter-opacity",
+        "showcase-transition-card-enter-opacity"
+      ]
+    },
+    "widths": [
+      240.0,
+      120.0
+    ],
+    "hero_click": [
+      641,
+      227
+    ],
+    "active": {
+      "capability": {
+        "status": "supported"
+      },
+      "eviction_reason": null,
+      "ownership": "shared_scene",
+      "progress": 0.17477469146251678,
+      "proxy_bounds": {
+        "height": 45.20360565185547,
+        "width": 200.7747802734375,
+        "x": 361.0270385742187,
+        "y": 253.25
+      },
+      "proxy_kind": "live_proxy",
+      "session_id": "showcase-hero-transition",
+      "shared_id": "showcase-hero",
+      "source_element_id": "hero-detail",
+      "status": "active",
+      "target_element_id": "hero-thumb"
+    },
+    "unmounted": {
+      "groups": [],
+      "identities": [],
+      "tracks": []
+    },
+    "evicted": {
+      "capability": null,
+      "eviction_reason": "SharedElement unmounted",
+      "ownership": "shared_scene",
+      "progress": 0.17477469146251678,
+      "proxy_bounds": null,
+      "proxy_kind": null,
+      "session_id": "showcase-hero-transition",
+      "shared_id": "showcase-hero",
+      "source_element_id": "hero-detail",
+      "status": "evicted",
+      "target_element_id": "hero-thumb"
+    },
+    "box_removed": "NODE_NOT_FOUND",
+    "rejected": [
+      {
+        "id": "showcase-animated-toggle-btn",
+        "code": "HOST_ACTION_FAILED",
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "showcase-close-dialog-btn",
+        "code": "HOST_ACTION_FAILED",
+        "reason": "NODE_NOT_FOUND"
+      }
+    ],
+    "frames": [
+      43,
+      47,
+      52
+    ],
+    "open_click": [
+      59,
+      267
+    ],
+    "dialog_owner": {
+      "node": 522,
+      "source": "unavailable",
+      "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+    },
+    "dismiss": "Escape",
+    "dialog_removed": "NODE_NOT_FOUND",
+    "label": "dialog:false",
+    "dialog_bounds": {
+      "coordinateSpace": "window-logical",
+      "height": 127.25,
+      "scaleFactor": 1.0,
+      "width": 250.96875,
+      "x": 514.515625,
+      "y": 756.375
+    },
+    "dialog_delta_pixels": 10669,
+    "revisions": [
+      8,
+      9,
+      10,
+      11,
+      12,
+      13
+    ],
+    "client_tree_rss_kib": 911892
+  },
+  {
+    "captures": {
+      "hero": {
+        "file": "cycle-3-hero.png",
+        "sha256": "ba02244c062c139b377de51cc6cb6dafb30720e04a63eec69b486b8afa24f2df"
+      },
+      "dialog": {
+        "file": "cycle-3-dialog.png",
+        "sha256": "b93e8b4c22d9022a9892c16523b090d8679652aaaab60107abacc9f423b8bf32"
+      },
+      "closed": {
+        "file": "cycle-3-closed.png",
+        "sha256": "110b84346242db5e274978f4412af4cb5ce0a247a9110a34e5ac82a2e1df2abc"
+      }
+    },
+    "owner": {
+      "node": 563,
+      "source": "unavailable",
+      "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+    },
+    "mounted": {
+      "groups": [
+        "showcase-motion-group"
+      ],
+      "identities": [
+        "hero-detail",
+        "hero-thumb",
+        "showcase-animated-box",
+        "showcase-presence-card",
+        "showcase-transition-card"
+      ],
+      "tracks": [
+        "showcase-animated-box-width",
+        "showcase-presence-card-enter-opacity",
+        "showcase-transition-card-enter-opacity"
+      ]
+    },
+    "widths": [
+      120.0,
+      240.0
+    ],
+    "hero_click": [
+      648,
+      227
+    ],
+    "active": {
+      "capability": {
+        "status": "supported"
+      },
+      "eviction_reason": null,
+      "ownership": "shared_scene",
+      "progress": 0.17477469146251678,
+      "proxy_bounds": {
+        "height": 34.79639434814453,
+        "width": 129.2252197265625,
+        "x": 402.9729614257813,
+        "y": 253.25
+      },
+      "proxy_kind": "live_proxy",
+      "session_id": "showcase-hero-transition",
+      "shared_id": "showcase-hero",
+      "source_element_id": "hero-thumb",
+      "status": "active",
+      "target_element_id": "hero-detail"
+    },
+    "unmounted": {
+      "groups": [],
+      "identities": [],
+      "tracks": []
+    },
+    "evicted": {
+      "capability": null,
+      "eviction_reason": "SharedElement unmounted",
+      "ownership": "shared_scene",
+      "progress": 0.17477469146251678,
+      "proxy_bounds": null,
+      "proxy_kind": null,
+      "session_id": "showcase-hero-transition",
+      "shared_id": "showcase-hero",
+      "source_element_id": "hero-thumb",
+      "status": "evicted",
+      "target_element_id": "hero-detail"
+    },
+    "box_removed": "NODE_NOT_FOUND",
+    "rejected": [
+      {
+        "id": "showcase-animated-toggle-btn",
+        "code": "HOST_ACTION_FAILED",
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "showcase-close-dialog-btn",
+        "code": "HOST_ACTION_FAILED",
+        "reason": "NODE_NOT_FOUND"
+      }
+    ],
+    "frames": [
+      69,
+      72,
+      77
+    ],
+    "open_click": [
+      59,
+      267
+    ],
+    "dialog_owner": {
+      "node": 678,
+      "source": "unavailable",
+      "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+    },
+    "dismiss": [
+      640,
+      850
+    ],
+    "dialog_removed": "NODE_NOT_FOUND",
+    "label": "dialog:closed",
+    "dialog_bounds": {
+      "coordinateSpace": "window-logical",
+      "height": 127.25,
+      "scaleFactor": 1.0,
+      "width": 250.96875,
+      "x": 514.515625,
+      "y": 756.375
+    },
+    "dialog_delta_pixels": 10669,
+    "revisions": [
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ],
+    "client_tree_rss_kib": 880816
+  }
+]

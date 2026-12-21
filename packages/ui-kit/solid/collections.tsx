@@ -1,6 +1,9 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import type { Element } from "solid-js";
 import { themes } from "../tokens.js";
+import { Button } from "./base.jsx";
+import { Input } from "./inputs.jsx";
+import { DropdownMenu } from "./overlays.jsx";
 
 interface CollapsibleProps {
   id?: string | undefined;
@@ -25,17 +28,24 @@ interface AccordionProps {
 interface TabItem {
   label: unknown;
   value: string;
+  disabled?: boolean | undefined;
   content?: unknown;
 }
 
 interface TabsProps {
   id?: string | undefined;
+  name?: string | undefined;
+  theme?: string | undefined;
   items?: TabItem[] | undefined;
   value?: string | undefined;
   onValueChange?: ((value: string) => void) | undefined;
 }
 
-type SelectOption = string | { label: string; value: string };
+type SelectOption = string | { label: string; value: string; disabled?: boolean | undefined };
+
+function optionDisabled(option: SelectOption): boolean {
+  return typeof option !== "string" && !!option.disabled;
+}
 
 function optionValue(option: SelectOption): string {
   return typeof option === "string" ? option : option.value;
@@ -47,6 +57,9 @@ function optionLabel(option: SelectOption): string {
 
 interface SelectProps {
   id?: string | undefined;
+  name?: string | undefined;
+  theme?: string | undefined;
+  disabled?: boolean | undefined;
   options?: SelectOption[] | undefined;
   value?: string | undefined;
   placeholder?: string | undefined;
@@ -126,21 +139,28 @@ export function Accordion(props: AccordionProps) {
 
 /** UI Kit primitive for the `Tabs` component. */
 export function Tabs(props: TabsProps) {
-  const items = () => props.items || [];
-  const active = () => props.value ?? items()[0]?.value;
+  const [local, setLocal] = createSignal<string>();
+  // The JSX getter can create live panel nodes. Evaluate it under this
+  // component's owner, once per options change, never inside a click callback.
+  const items = createMemo(() => props.items ?? []);
+  const active = createMemo(() => props.value ?? items().find(it => !it.disabled && it.value === local())?.value
+    ?? items().find(it => !it.disabled)?.value);
   return (
     <column id={props.id} gap={6}>
-      <row role="tablist" gap={4}>
+      <row role="tablist" name={props.name} gap={4} flexWrap={true}>
         <For each={items()}>
           {(it: TabItem) => (
-            <button
-              role="tab"
-              selected={active() === it.value}
-              background={active() === it.value ? themes.dark.primary : themes.dark.secondary}
-              onClick={() => props.onValueChange?.(it.value)}
+            <Button role="tab" theme={props.theme} size="sm" disabled={it.disabled}
+              id={props.id ? `${props.id}-${it.value}` : undefined}
+              selected={active() === it.value} variant={active() === it.value ? "default" : "secondary"}
+              onClick={() => {
+                if (active() === it.value) return;
+                if (props.value === undefined) setLocal(it.value);
+                props.onValueChange?.(it.value);
+              }}
             >
               {it.label}
-            </button>
+            </Button>
           )}
         </For>
       </row>
@@ -152,26 +172,48 @@ export function Tabs(props: TabsProps) {
 /** UI Kit primitive for the `Select` component. */
 export function Select(props: SelectProps) {
   const [open, setOpen] = createSignal(false);
+  const [local, setLocal] = createSignal<string>();
+  const fallback = createUniqueId();
+  const trigger = () => `${props.id ?? "select-" + fallback}-trigger`;
+  const value = () => props.value ?? local();
   const options = () => props.options || [];
-  const currentLabel = () => { const current = options().find((o) => optionValue(o) === props.value); return current !== undefined ? optionLabel(current) : (props.placeholder || "Select..."); };
+  const disabled = () => !!props.disabled || options().every(optionDisabled);
+  createEffect(disabled, blocked => { if (blocked) setOpen(false); });
+  const currentLabel = createMemo(() => {
+    const current = options().find(o => optionValue(o) === value());
+    return current !== undefined ? optionLabel(current) : (props.placeholder || "Select…");
+  });
+  function choose(option: SelectOption) {
+    if (disabled() || optionDisabled(option)) return;
+    const next = optionValue(option);
+    setOpen(false);
+    if (props.value === undefined) setLocal(next);
+    props.onValueChange?.(next);
+    props.onChange?.(next);
+  }
   return (
     <column id={props.id} gap={2}>
-      <button id={props.id ? `${props.id}-trigger` : undefined} onClick={() => setOpen((o) => !o)}>
-        {currentLabel()}
-      </button>
-      <Show when={open()}>
-        <overlay_scope overlayScope="menu" anchorRef={props.id ? `${props.id}-trigger` : undefined} open={true} onDismiss={() => setOpen(false)}>
-          <column gap={2}>
-            <For each={options()}>
-              {(opt: SelectOption) => (
-                <button variant="ghost" onClick={() => { const value = optionValue(opt); props.onValueChange?.(value); props.onChange?.(value); setOpen(false); }}>
-                  {optionLabel(opt)}
-                </button>
-              )}
-            </For>
-          </column>
-        </overlay_scope>
-      </Show>
+      <DropdownMenu id={props.id ? `${props.id}-listbox` : undefined}
+        role="listbox" theme={props.theme} anchorRef={trigger()}
+        open={open() && !disabled()} onOpenChange={setOpen}
+        trigger={
+          <Button id={trigger()} theme={props.theme} variant="secondary" name={props.name ?? currentLabel()}
+            expanded={open() && !disabled()} disabled={disabled()} onClick={() => setOpen(o => !o)}>
+              {currentLabel() + " ⌄"}
+          </Button>
+        }>
+        <For each={options()}>
+          {(opt: SelectOption) => (
+            <Button id={props.id ? `${props.id}-option-${optionValue(opt)}` : undefined}
+              role="option" theme={props.theme} name={optionLabel(opt)}
+              selected={value() === optionValue(opt)} disabled={optionDisabled(opt)}
+              variant={value() === optionValue(opt) ? "default" : "ghost"}
+              onClick={() => choose(opt)}>
+              {(value() === optionValue(opt) ? "✓ " : "") + optionLabel(opt)}
+            </Button>
+          )}
+        </For>
+      </DropdownMenu>
     </column>
   );
 }
@@ -185,7 +227,8 @@ export function Combobox(props: SelectProps) {
   });
   return (
     <column id={props.id} gap={4}>
-      <input value={query()} placeholder={props.placeholder || "Filter..."} onInput={(ev: { value?: string; text?: string }) => setQuery(ev.value ?? ev.text ?? "")} />
+      <Input value={query()} disabled={props.disabled} theme={props.theme} name={props.name}
+        placeholder={props.placeholder || "Filter..."} onInput={setQuery} />
       <Select {...props} id={props.id ? `${props.id}-select` : undefined} options={filtered()} />
     </column>
   );

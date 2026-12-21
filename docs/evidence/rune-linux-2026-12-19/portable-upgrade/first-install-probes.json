@@ -1,0 +1,200 @@
+{
+  "before": [
+    {
+      "op": "source",
+      "rawSha256": "a4a9c362442b28a52e8895f742b169f1fdbc409112766d3f55edfed63968d8b5",
+      "elfSha256": "2b7056a3a07b2292a12ec54fc4ff8a391b0faae5f985f4c175d96092a7fd49b5",
+      "installerSha256": "3fcdd90683e81146e62fa87eacc5ca0fbe1188dd5994d01eb15fd1c2a36a301d",
+      "manifestSha256": "a1992b06f42e6e69d524b5cd39b80955291343e1c483bd3966a755e52edf5f29"
+    },
+    {
+      "op": "install",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "resource check",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "missing desktop reported by status",
+      "code": 0,
+      "entry_ready": false,
+      "profile_unchanged": true
+    },
+    {
+      "op": "repair external desktop",
+      "code": 2,
+      "entry_ready": false,
+      "profile_unchanged": true
+    },
+    {
+      "op": "same build install",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "unrelated replacement",
+      "code": 1,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "restore original after conflict removed",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "removed generated desktop, status",
+      "code": 1,
+      "entry_ready": false,
+      "profile_unchanged": true
+    },
+    {
+      "op": "removed generated desktop, reinstall",
+      "code": 1,
+      "entry_ready": false,
+      "profile_unchanged": true
+    },
+    {
+      "op": "removed generated desktop, rollback",
+      "code": 1,
+      "entry_ready": false,
+      "profile_unchanged": true
+    },
+    {
+      "op": "SIGKILL while writing actual binary",
+      "partialBytes": 458752
+    },
+    {
+      "op": "retry after stage failure",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "uninstall after stage failure",
+      "code": 0,
+      "entry_ready": false,
+      "profile_unchanged": true
+    },
+    {
+      "op": "leftovers",
+      "directory": true,
+      "temporaryCount": 1
+    },
+    {
+      "op": "install again after interrupted stage then uninstall",
+      "code": 1,
+      "entry_ready": false,
+      "profile_unchanged": true
+    }
+  ],
+  "after": [
+    {
+      "op": "source",
+      "rawSha256": "48da84bbc8b21e0084e894a3c613696f8ca636abf0a25446f44fff158a9fec24",
+      "elfSha256": "de330109e65b216e12ecb39cc6d7dddb78928bb0e49ebed3b530fbac61a80065",
+      "installerSha256": "1c1935bb99fefbc65aef1c8a7f2890d065e27cf04f1ee40ba7b1cac54f8a9dca",
+      "manifestSha256": "b246acb0333e0c3668b414b06fa6e375bc2b8ab4f79b27f4709b015226bc66e7"
+    },
+    {
+      "op": "install",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "resource check",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "missing desktop reported by status",
+      "code": 1,
+      "entry_ready": false,
+      "profile_unchanged": true
+    },
+    {
+      "op": "repair external desktop",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "same build install",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "unrelated replacement",
+      "code": 1,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "restore original after conflict removed",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "removed generated desktop, status",
+      "code": 1,
+      "entry_ready": false,
+      "profile_unchanged": true
+    },
+    {
+      "op": "removed generated desktop, reinstall",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "rollback without previous build",
+      "code": 1,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "SIGKILL while writing actual binary",
+      "partialBytes": 2641920
+    },
+    {
+      "op": "retry after stage failure",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "uninstall after stage failure",
+      "code": 0,
+      "entry_ready": false,
+      "profile_unchanged": true
+    },
+    {
+      "op": "leftovers",
+      "directory": false,
+      "temporaryCount": 0
+    },
+    {
+      "op": "install again after interrupted stage then uninstall",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    },
+    {
+      "op": "status after reinstall",
+      "code": 0,
+      "entry_ready": true,
+      "profile_unchanged": true
+    }
+  ]
+}

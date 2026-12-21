@@ -1,50 +1,49 @@
-"""Consistency of the captured native GPUI samples. No live display is needed."""
-import csv
-import hashlib
-import json
-from pathlib import Path
+"""Timing and workload contracts for the Rune native-window motion collector."""
+from copy import deepcopy
 import unittest
+
+from tools.bench.run_motion_host import CASES, distribution, validate_samples
+
+
+def motion_samples(tracks, frames):
+    return [dict(frame_seq=i+7, channels=tracks or 4, seq=(i+1)*(tracks or 5),
+                 paint_interval_us=10_000 if i else None, tree_us=170, through_paint_us=360,
+                 mutation_us=4, clicks=0 if tracks else min(i, 3), command_gaps=0,
+                 shared_proxy=not tracks and i == 1, interruptions=1 if i == 3 else 0,
+                 cancelled=not tracks and i == frames-1)
+            for i in range(frames)]
 
 
 class MotionHostBaseline(unittest.TestCase):
-    def test_motion_host_evidence(self):
-        folder = Path(__file__).resolve().parents[2] / "benchmarks/results/motion-host"
-        summary = json.loads((folder / "summary.json").read_text())
-        samples = folder / "samples.csv"
-        self.assertEqual(hashlib.sha256(samples.read_bytes()).hexdigest(), summary["samples_sha256"])
-        self.assertIsNone(summary["t4_gpu_present_latency_ms"])
-        self.assertEqual(summary["profile"], "bench-release")
-        with samples.open() as stream:
-            rows = list(csv.DictReader(stream))
-        self.assertEqual({row["case"] for row in rows}, set(summary["cases"]))
-        for case, record in summary["cases"].items():
-            data = [row for row in rows if row["case"] == case]
-            frames = record["browser"]["frames_executed"]
-            self.assertEqual(len(data), frames * summary["rounds"])
-            report = record["host"]
-            self.assertEqual(report["command_gaps"], 0)
-            for i in range(summary["rounds"]):
-                run = [r for r in data if int(r["round"]) == i]
-                self.assertEqual([int(r["frame"]) for r in run], list(range(frames)))
-                self.assertEqual(run[0]["paint_interval_us"], "")
-                self.assertTrue(all(r["paint_interval_us"] for r in run[1:]))
-                self.assertTrue(all(int(r["command_gaps"]) == 0 for r in run))
-                if case == "B4":
-                    self.assertTrue(any(r["shared_proxy"] == "True" for r in run))
-                    self.assertTrue(any(int(r["interruptions"]) > 0 for r in run))
-                    self.assertEqual(run[-1]["cancelled"], "True")
-                    self.assertEqual(int(run[-1]["clicks"]), summary["native_clicks_per_b4"])
-                else:
-                    tracks = record["browser"]["track_count"]
-                    self.assertEqual([int(r["channels"]) for r in run], [tracks] * frames)
-                    self.assertEqual([int(r["seq"]) for r in run], [tracks * (k + 1) for k in range(frames)])
-            intervals = [int(r["paint_interval_us"]) for r in data if r["paint_interval_us"]]
-            for hz in (60, 120):
-                self.assertEqual(report[f"over_{hz}hz_period"], sum(t * hz > 1_000_000 for t in intervals))
-            for stage in ("mutation_us", "tree_us", "through_paint_us", "paint_interval_us"):
-                times = sorted(int(r[stage]) for r in data if r[stage])
-                stats = report[stage]
-                self.assertEqual(stats["n"], len(times))
-                self.assertEqual(stats["max"], max(times))
-                for q in (50, 90, 95, 99):
-                    self.assertEqual(stats[f"p{q}"], times[round((len(times) - 1) * q / 100)])
+    def test_native_draws_are_ordered_and_complete(self):
+        for case, (tracks, frames) in CASES.items():
+            with self.subTest(case=case):
+                samples = motion_samples(tracks, frames)
+                validate_samples(samples, tracks, frames, 3)
+                with self.assertRaises(RuntimeError):
+                    validate_samples(samples[:-1], tracks, frames, 3)
+                for i, field, value in [(0, "paint_interval_us", 1), (1, "paint_interval_us", None),
+                                       (1, "frame_seq", 7), (2, "command_gaps", 1),
+                                       (0, "through_paint_us", 12), (1, "channels", 0)]:
+                    broken = deepcopy(samples)
+                    broken[i][field] = value
+                    with self.assertRaises(RuntimeError):
+                        validate_samples(broken, tracks, frames, 3)
+
+    def test_rejects_mirrored_tracks_and_missing_b4_proofs(self):
+        for tracks, frames in CASES.values():
+            for key in (("seq", "channels") if tracks else
+                        ("cancelled", "shared_proxy", "clicks", "interruptions")):
+                samples = motion_samples(tracks, frames)
+                for sample in samples:
+                    sample[key] = 1 if tracks else 0
+                with self.subTest(tracks=tracks, key=key), self.assertRaises(RuntimeError):
+                    validate_samples(samples, tracks, frames, 3)
+
+    def test_distribution_uses_observed_samples(self):
+        values = [13, 24, 2, 8, 4, 17, 5, 41, 7, 22, 9, 8, 5, 12, 16, 10, 24, 23, 34, 36, 6]
+        stats = distribution(values)
+        self.assertEqual(stats["n"], len(values))
+        self.assertEqual(stats["max"], max(values))
+        for q in (50, 90, 95, 99):
+            self.assertEqual(stats[f"p{q}"], sorted(values)[round((len(values) - 1) * q / 100)])

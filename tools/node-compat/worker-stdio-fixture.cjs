@@ -6,7 +6,20 @@ const {once}=require("events");
 const {Worker,isMainThread,parentPort,workerData}=require("worker_threads");
 
 if(!isMainThread) {
-  if(workerData==="default") {
+  if (workerData === "burst") {
+    process.stdin.on("data", chunk => process.stdout.write(chunk));
+    process.stdin.on("end", () => {
+      for (let i = 0; i < 130; i++) process.stderr.write("x");
+    });
+    process.once("exit", () => {
+      // No synchronous write may keep the worker alive for this microtask.
+      Promise.resolve().then(() => {
+        process.stderr.write("exit");
+        process.stdout.write(Buffer.alloc(70000, 255));
+        process.stdout.write("tail");
+      });
+    });
+  } else if(workerData==="default") {
     // No options: stdin is an ended Readable, stdout/stderr default to the app streams.
     assert.ok(process.stdin instanceof require("stream").Readable);
     assert.equal(process.stdin.readable,true);
@@ -76,7 +89,32 @@ if(!isMainThread) {
     assert.deepEqual(await bigExit,[0]);
     assert.deepEqual(Buffer.concat(bigOut),Buffer.from([0,1,2,255,254,253]));
     assert.equal(Buffer.concat(bigErr).toString("utf8"),"err:"+large.toString("utf8"));
-    return {status:"PASS",len:msg.len,big:bmsg.len};
+    // Exceed the old 1 MiB transport queue and the native inbox frame count.
+    const burst = new Worker(__filename, {
+      workerData: "burst", stdin: true, stdout: true, stderr: true,
+    });
+    const burstExit = once(burst, "exit");
+    const output = [];
+    const errors = [];
+    burst.stdout.on("data", chunk => output.push(chunk));
+    burst.stderr.on("data", chunk => errors.push(chunk));
+    const input = Array.from({length: 18}, (_, i) => Buffer.alloc(65536, i));
+    let completed = 0;
+    for (const bytes of input) {
+      burst.stdin.write(bytes, error => {
+        assert.ifError(error);
+        completed++;
+      });
+    }
+    burst.stdin.end();
+    assert.deepEqual(await burstExit, [0]);
+    assert.equal(completed, input.length);
+    const expected = Buffer.concat([...input, Buffer.alloc(70000, 255), Buffer.from("tail")]);
+    const received = Buffer.concat(output);
+    assert.equal(received.length, expected.length);
+    assert.deepEqual(received, expected);
+    assert.equal(Buffer.concat(errors).toString(), "x".repeat(130) + "exit");
+    return {status: "PASS", len: msg.len, big: bmsg.len, completed};
   }
   function finish(result) {
     const text=JSON.stringify(result);

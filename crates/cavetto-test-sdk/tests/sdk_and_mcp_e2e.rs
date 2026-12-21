@@ -373,6 +373,8 @@ async fn rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end() {
     let manifest: Value =
         serde_json::from_str(&std::fs::read_to_string(bundle_dir.join("manifest.json")).unwrap())
             .unwrap();
-    assert_eq!(manifest["bundle_version"], "0.1");
+    assert_eq!(manifest["bundle_version"], "0.2");
+    assert_eq!(manifest["envelope_version"], 2);
+    assert_eq!(manifest["schema_version"], 3);
     assert_eq!(manifest["files"][0], "evidence.sqlite");
 }

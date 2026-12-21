@@ -23,6 +23,12 @@ pub enum EngineIdentity {
 }
 
 impl EngineIdentity {
+    pub(crate) fn execution_mode(&self) -> &str {
+        match self {
+            Self::SpiderMonkey { execution_mode, .. } => execution_mode,
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::SpiderMonkey { .. } => "spidermonkey",
@@ -210,6 +216,13 @@ impl DebugPauseController {
         Ok(snap.clone())
     }
 
+    pub(crate) fn active_for(&self, generation: &str) -> Option<PauseSnapshot> {
+        let g = self.inner.lock();
+        g.active_pause.as_ref().and_then(|(pause, expires)| {
+            (pause.generation_id == generation && Utc::now() <= *expires).then(|| pause.clone())
+        })
+    }
+
     pub fn has_active_pause(&self) -> bool {
         let g = self.inner.lock();
         matches!(&g.active_pause, Some((_, exp)) if Utc::now() <= *exp)
@@ -269,7 +282,13 @@ impl DebugPauseController {
         let seq = g.seq;
         drop(g);
         let rec = make_event(
-            "debugger.resumed",
+            // A hard JS deadline or process shutdown can retire the VM
+            // without executing another instruction in it.
+            if matches!(reason, "pause_expired" | "host_shutdown") {
+                "debugger.pause_ended"
+            } else {
+                "debugger.resumed"
+            },
             json!({"pause_id": pid, "reason": reason}),
             "runtime.debugger",
             ProducerKind::Debugger,
@@ -283,14 +302,13 @@ impl DebugPauseController {
         Some(pid)
     }
 
-    pub fn resume_or_step(
+    pub(crate) fn validate_resume(
         &self,
         ctx: &ExecutionContext,
         pause_id: &str,
         command_seq: u64,
-        action: &str,
     ) -> Result<(), String> {
-        let mut g = self.inner.lock();
+        let g = self.inner.lock();
         if command_seq <= g.last_command_seq {
             return Err(format!(
                 "rejected out-of-order/replayed debug command seq {command_seq} <= {}",
@@ -303,10 +321,26 @@ impl DebugPauseController {
         if snap.pause_id != pause_id || snap.generation_id != ctx.generation_id || Utc::now() > exp {
             return Err(format!("stale or expired pause_id '{pause_id}'"));
         }
-        g.last_command_seq = command_seq;
-        if action == "continue" {
-            g.active_pause = None;
+        Ok(())
+    }
+
+    /// Record a confirmed transition. A successful step either reports
+    /// a fresh stop or ends the turn. Neither can reuse the old pause ID.
+    pub fn resume_or_step(
+        &self,
+        ctx: &ExecutionContext,
+        pause_id: &str,
+        command_seq: u64,
+        action: &str,
+    ) -> Result<(), String> {
+        let mut g = self.inner.lock();
+        if !g.active_pause.as_ref().is_some_and(|(p, deadline)| {
+            p.pause_id == pause_id && p.generation_id == ctx.generation_id && Utc::now() <= *deadline
+        }) || command_seq <= g.last_command_seq {
+            return Err("pause was retired while awaiting the debugger".into());
         }
+        g.last_command_seq = command_seq;
+        g.active_pause = None;
         g.seq += 1;
         let seq = g.seq;
         drop(g);
@@ -406,5 +440,54 @@ impl DebugPauseController {
         let val = g.pending_pause_request;
         g.pending_pause_request = false;
         val
+    }
+}
+
+// An omitted frame selects the top frame. A malformed or ambiguous
+// selector must not silently evaluate against frame zero.
+pub(crate) fn frame_index(p: &serde_json::Value) -> Option<u32> {
+    match (p.get("frameIndex"), p.get("frame_index")) {
+        (None, None) => Some(0),
+        (Some(v), None) | (None, Some(v)) => u32::try_from(v.as_u64()?).ok(),
+        _ => None,
+    }
+}
+
+impl crate::CavettoRuntime {
+    /// Some hosts return the refreshed frames inline. SpiderMonkey returns
+    /// only the edited variable or expression result, so query its still
+    /// parked inspector. Never persist the other locals with that result.
+    pub(crate) fn frames_after_edit(&self, result: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
+        let frames = |s: &serde_json::Value| s.get("frames")?.as_array().cloned();
+        result.get("snapshot").and_then(frames).or_else(|| {
+            self.host.debugger_snapshot().ok().as_ref().and_then(frames)
+        })
+    }
+
+    pub(crate) fn refresh_debugger_lease(&self, session: &crate::SessionState) {
+        if let Some(exp) = session.lease_expires_at {
+            self.host.set_debugger_lease((exp - Utc::now()).to_std().unwrap_or_default());
+        }
+    }
+
+    pub(crate) fn retire_debugger(&self, reason: &str) {
+        let ctx = self.session.lock().execution_context(None);
+        self.debugger.enforce_watchdog(&ctx, reason);
+        self.debugger.teardown_generation(&ctx.generation_id);
+    }
+
+    /// End inspector control without depending on a running JS command
+    /// queue. The application may later accept another controller.
+    pub fn disconnect_debugger(&self) {
+        if self.host.disconnect_debugger(false) {
+            self.retire_debugger("controller_detached");
+        }
+    }
+
+    /// Close the inspector permanently before the host joins its worker.
+    pub fn shutdown_debugger(&self) {
+        if self.host.disconnect_debugger(true) {
+            self.retire_debugger("host_shutdown");
+        }
     }
 }

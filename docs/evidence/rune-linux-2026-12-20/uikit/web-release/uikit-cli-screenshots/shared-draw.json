@@ -1,0 +1,46 @@
+{
+  "before": {
+    "backend": "rune",
+    "drawn_backdrop_blur_nodes": 0,
+    "drawn_content_blur_nodes": 0,
+    "drawn_frames": 205,
+    "drawn_group_opacity_nodes": 0,
+    "generation": 1,
+    "memory": null,
+    "ok": true,
+    "presentedAt": null,
+    "render_path": {
+      "adapted_transforms": 0,
+      "cpu_content_blurs": 0,
+      "drawn_live_proxies": 0,
+      "omitted_content_blurs": 0,
+      "renderer": "cpu",
+      "tier": "SoftwareCpu"
+    },
+    "revision": 60,
+    "virtual_lists": [],
+    "visible_scene_nodes": 63
+  },
+  "during": {
+    "backend": "rune",
+    "drawn_backdrop_blur_nodes": 0,
+    "drawn_content_blur_nodes": 0,
+    "drawn_frames": 208,
+    "drawn_group_opacity_nodes": 0,
+    "generation": 1,
+    "memory": null,
+    "ok": true,
+    "presentedAt": null,
+    "render_path": {
+      "adapted_transforms": 0,
+      "cpu_content_blurs": 0,
+      "drawn_live_proxies": 1,
+      "omitted_content_blurs": 0,
+      "renderer": "cpu",
+      "tier": "SoftwareCpu"
+    },
+    "revision": 61,
+    "virtual_lists": [],
+    "visible_scene_nodes": 63
+  }
+}

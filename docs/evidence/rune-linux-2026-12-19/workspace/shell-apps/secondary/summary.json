@@ -1,0 +1,30 @@
+{
+  "desktop_sha256": "5e3640f9e1c8df09666c67616e106dda17832b0a7f2d0d8e125a3327cfb92ae2",
+  "display": "Linux Xvfb",
+  "target": "linux-shell-apps",
+  "events": [
+    {
+      "event": "created",
+      "target": "linux-shell-apps",
+      "release_sha256": "f368eac3b49a33cb0126e3c66ecf0cd9918be771c9c7bfce643931bb84c82fed"
+    },
+    {
+      "event": "signed",
+      "target": "linux-shell-apps",
+      "version": 1,
+      "file": "Journal 1.cavetto",
+      "sha256": "f1e6e3cfa445a3530d06d19885ecaefa0fb598e21af32ed0ca63cdb4a11a4315"
+    },
+    {
+      "event": "signed",
+      "target": "linux-shell-apps",
+      "version": 2,
+      "file": "Journal 2.cavetto",
+      "sha256": "c813f37094af967e16e9b485dc52fba64fc680d9bc91ce6db3e1611b186a4e59"
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev": "ca0fcba4647a4e9cd5522caf7c11902c02218d1086a7068cbb1060500fd3b1ef",
+    "cavetto-sdk-0.1.0.tgz": "6e352fbd37ae9ea9a8ceb90c3f2945ec83b8deab62d21d2281c18e8626fef7e0"
+  }
+}

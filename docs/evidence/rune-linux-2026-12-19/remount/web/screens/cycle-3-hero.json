@@ -1,0 +1,26 @@
+{
+  "artifacts": [],
+  "data": {
+    "artifact": {
+      "artifact_id": "art-37f834ac8d0a75c8",
+      "byte_size": 128041,
+      "generation_id": "gen-1",
+      "kind": "frame_png",
+      "mime_type": "image/png",
+      "operation_id": "cli-1ed1f405-0e26-4cc2-bfd0-36beee658bbe",
+      "relative_key": "objects/37/37f834ac8d0a75c8392569453be7bf743c88927d4a2c51949d005df8394225ab",
+      "session_id": "sess-0cb28caf-2ad8-4f7a-85bc-160b20ab9367",
+      "sha256": "37f834ac8d0a75c8392569453be7bf743c88927d4a2c51949d005df8394225ab"
+    },
+    "captureSource": "canvas_readback",
+    "height": 1600,
+    "width": 1280
+  },
+  "diagnostics": [],
+  "ok": true,
+  "operationId": "cli-1ed1f405-0e26-4cc2-bfd0-36beee658bbe",
+  "schemaVersion": "0.2",
+  "sessionId": "sess-0cb28caf-2ad8-4f7a-85bc-160b20ab9367",
+  "status": "completed",
+  "summary": "captured 128041 bytes frame artifact art-37f834ac8d0a75c8"
+}

@@ -4,7 +4,12 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::Path;
+mod discovery;
+pub use discovery::{
+    default_ready_dir, discover_ready_targets, is_local_endpoint, load_ready_file,
+    local_credential, runtime_dir, write_private_record, write_ready_descriptor,
+    ControlPublication,
+};
 
 /// Authenticated RPC and MCP routes relative to the same target.
 pub const RPC_PATH: &str = "/runtime/v1/rpc";
@@ -169,61 +174,85 @@ impl RuntimeReadyDescriptor {
     }
 }
 
-pub fn default_ready_dir() -> std::path::PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        if !dir.is_empty() {
-            return std::path::PathBuf::from(dir)
-                .join("cavetto")
-                .join("targets");
-        }
-    }
-    std::env::temp_dir().join("cavetto-targets")
-}
-
+/// Exclude exited servers from discovery, including children awaiting reaping.
+/// Permission errors are treated conservatively when pruning another process.
 pub fn is_pid_alive(pid: u32) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        std::path::Path::new(&format!("/proc/{pid}")).exists()
+    if pid == 0 {
+        return false;
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        pid > 0
+    if pid == std::process::id() {
+        return true;
     }
-}
-
-/// Read one local descriptor, excluding exited targets and unrelated data.
-pub fn load_ready_file(path: &Path) -> Option<RuntimeReadyDescriptor> {
-    let raw = std::fs::read(path).ok()?;
-    let desc: RuntimeReadyDescriptor = serde_json::from_slice(&raw).ok()?;
-    (desc.schema == "cavetto-runtime-ready/v1" && is_pid_alive(desc.pid)).then_some(desc)
-}
-
-/// List targets newest first. Only an explicit prune removes stale registry files.
-pub fn discover_ready_targets(dir: &Path, prune: bool) -> Vec<RuntimeReadyDescriptor> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        match std::fs::read(format!("/proc/{pid}/stat")) {
+            Ok(stat) => running_stat(&stat),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
         }
-        if let Some(desc) = load_ready_file(&path) {
-            out.push(desc);
-        } else if prune && entry.file_name().to_string_lossy().starts_with("target-") {
-            if let Err(error) = std::fs::remove_file(&path) {
-                eprintln!("cannot prune {}: {error}", path.display());
+    }
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+    {
+        use rustix::process::{test_kill_process, Pid};
+        i32::try_from(pid)
+            .ok()
+            .and_then(Pid::from_raw)
+            .is_some_and(|id| test_kill_process(id) != Err(rustix::io::Errno::SRCH))
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, STILL_ACTIVE},
+            System::Threading::{
+                GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        };
+        // SAFETY: Query-only, non-inheritable handle owned for this call. The
+        // output pointer is valid and the handle is closed exactly once.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return GetLastError() != ERROR_INVALID_PARAMETER;
             }
+            let mut code = 0;
+            let success = GetExitCodeProcess(process, &mut code);
+            CloseHandle(process);
+            success == 0 || code == STILL_ACTIVE as u32
         }
     }
-    out.sort_by(|a, b| b.written_at_utc.cmp(&a.written_at_utc));
-    out
+    #[cfg(not(any(unix, windows)))]
+    {
+        // Platforms without OS process enumeration can only identify self.
+        false
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn running_stat(stat: &[u8]) -> bool {
+    // The comm field is parenthesized and may itself contain spaces or ')'.
+    let state = stat
+        .iter()
+        .rposition(|byte| *byte == b')')
+        .and_then(|i| stat.get(i + 2));
+    !matches!(state, Some(b'Z' | b'X' | b'x'))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_process_can_be_targeted_but_zero_cannot() {
+        assert!(is_pid_alive(std::process::id()));
+        assert!(!is_pid_alive(0));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn zombies_have_no_live_transport() {
+        assert!(!running_stat(b"51 (a) name) Z 1 2 3"));
+        assert!(!running_stat(b"51 (name) X 1 2 3"));
+        assert!(running_stat(b"51 (name) S 1 2 3"));
+    }
 
     #[test]
     fn only_local_target_addresses_accept_development_certificates() {

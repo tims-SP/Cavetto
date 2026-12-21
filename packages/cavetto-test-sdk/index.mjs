@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
+function rpcFailure(res, token) {
+  const detail = res.error?.message || res.error?.code || res.summary || "Invalid RPC response";
+  return detail.replaceAll(token, "[REDACTED]");
+}
 function describeError(err) {
   if (typeof err === "object" && err !== null && "message" in err) {
     const message = err.message;
@@ -79,6 +83,7 @@ function postJson(urlStr, headers, payload, allowSelfSignedLoopback) {
 }
 class CavettoTestSdkClient {
   endpoint;
+  /** The active bearer credential. Excluded from ordinary JSON and console output. */
   token;
   principalId;
   leaseEpoch;
@@ -87,15 +92,21 @@ class CavettoTestSdkClient {
    * Creates a client bound to a development runtime endpoint.
    *
    * @param options - Endpoint, bearer token, principal identity, and TLS policy.
+   *   An omitted token is read from CAVETTO_DEV_RUNTIME_TOKEN.
+   * @throws If no usable bearer credential was supplied.
    */
   constructor({
     endpoint = "http://127.0.0.1:8787",
-    token = "local-dev-token",
+    token = process.env.CAVETTO_DEV_RUNTIME_TOKEN,
     principalId = "ts-sdk",
     allowSelfSignedLoopback = true
   } = {}) {
+    if (typeof token !== "string" || !/^[\x21-\x7e]{1,1024}$/.test(token)) {
+      throw new Error("Provide 1-1024 visible ASCII characters as token or set CAVETTO_DEV_RUNTIME_TOKEN");
+    }
     this.endpoint = endpoint.replace(/\/+$/, "");
     this.token = token;
+    Object.defineProperty(this, "token", { enumerable: false });
     this.principalId = principalId;
     this.leaseEpoch = null;
     this.allowSelfSignedLoopback = allowSelfSignedLoopback;
@@ -126,9 +137,13 @@ class CavettoTestSdkClient {
       this.allowSelfSignedLoopback
     );
     if (res.status < 200 || res.status >= 300) {
-      throw new Error(`HTTP ${res.status} calling ${method}: ${res.body}`);
+      throw new Error(`HTTP ${res.status} calling ${method}`);
     }
-    return JSON.parse(res.body);
+    try {
+      return JSON.parse(res.body);
+    } catch {
+      throw new Error("Invalid JSON response calling " + method);
+    }
   }
   /**
    * Invokes an RPC method and measures round-trip time.
@@ -154,7 +169,7 @@ class CavettoTestSdkClient {
    */
   async acquireController(ttlSecs = 600, role = "controller") {
     const res = await this.call("session.lease.acquire", { role, ttlSecs });
-    if (!res.ok || !res.data) throw new Error(`acquireController failed: ${JSON.stringify(res)}`);
+    if (!res.ok || !res.data) throw new Error(`acquireController failed: ${rpcFailure(res, this.token)}`);
     this.leaseEpoch = res.data.lease_epoch;
     return this.leaseEpoch;
   }
@@ -281,7 +296,8 @@ class CavettoTestSdkClient {
       timeoutMs
     });
     if (!res.ok) {
-      throw new Error(res.error?.message || `Timed out waiting for target '${targetId}' after ${timeoutMs}ms`);
+      const detail = res.error?.message || `Timed out waiting for target '${targetId}' after ${timeoutMs}ms`;
+      throw new Error(detail.replaceAll(this.token, "[REDACTED]"));
     }
     const matched = res.data?.matched;
     return {
@@ -310,6 +326,44 @@ class CavettoTestSdkClient {
    */
   trace(filter = {}) {
     return this.call("trace.query", filter);
+  }
+  /**
+   * Verifies that exactly one dispatch is linked to a successful control input.
+   * Dispatch does not imply that a frame was drawn or presented.
+   *
+   * @param input - Data from act, actAt or actTimed.
+   * @returns The correlated dispatch and the backend reported by the host.
+   * @throws If the RPC fails, evidence is missing, duplicated or inconsistent,
+   * or the host returns a different version of the evidence contract.
+   */
+  async traceHostInput(input) {
+    const { receipt, outcome } = input;
+    if (!receipt?.overall_ok || !receipt.operation_id || !receipt.trace_id || !receipt.span_id || !outcome?.eventDispatched || outcome.route !== "host_input") {
+      throw new Error("Expected a successful host.input operation");
+    }
+    const eventName = "host.input.dispatched";
+    const response = await this.call("trace.query", {
+      operationId: receipt.operation_id,
+      eventName,
+      limit: 2
+    });
+    if (!response.ok) throw new Error(rpcFailure(response, this.token));
+    const events = response.data?.events;
+    const event = events?.[0];
+    const record = event?.envelope;
+    const ctx = record?.context;
+    const payload = record?.payload;
+    if (!Array.isArray(events) || events.length !== 1 || !event || !Number.isSafeInteger(event.store_sequence) || event.store_sequence < 1 || record?.envelope_version !== 2 || record.payload_version !== 1 || record.record_kind !== "event" || record.event_name !== eventName || record.producer?.kind !== "host" || record.origin?.actor !== "agent" || ctx?.operation_id !== receipt.operation_id || ctx.trace?.trace_id !== receipt.trace_id || ctx.trace.span_id !== receipt.span_id || !ctx.generation_id || !ctx.session_id || !payload?.input_kind || !payload.backend || payload.host_event_id !== String(outcome.sequence) || payload.scene_revision !== input.sceneRevision || outcome.sceneRevision !== input.sceneRevision || (payload.target_element_id ?? null) !== outcome.routedPublicId) {
+      throw new Error("Missing or inconsistent host.input.dispatched evidence");
+    }
+    return {
+      backend: payload.backend,
+      generationId: ctx.generation_id,
+      inputKind: payload.input_kind,
+      sessionId: ctx.session_id,
+      storeSequence: event.store_sequence,
+      targetId: payload.target_element_id ?? null
+    };
   }
   /**
    * Runs a declarative scenario specification.
@@ -509,16 +563,6 @@ class CavettoTestSdkClient {
    */
   renderStats() {
     return this.call("render.stats", {});
-  }
-  /**
-   * Overrides the renderer blur algorithm.
-   *
-   * @param algorithm - Blur algorithm override.
-   * @returns The host RPC result envelope.
-   * @throws Throws when the HTTP request fails or returns a non-2xx status.
-   */
-  setRenderBlurOverride(algorithm) {
-    return this.call("render.set_blur_override", { algorithm });
   }
   /**
    * Lists session capabilities.
@@ -857,69 +901,68 @@ class CavettoTestSdkClient {
   async runDebugFirstTest(opts, fn) {
     const startRes = await this.call("test.start", { suiteId: opts.suiteName, testName: opts.testName });
     if (!startRes.ok || !startRes.data?.run?.run_id) {
-      throw new Error(`test.start failed: ${startRes.error?.message || JSON.stringify(startRes)}`);
+      throw new Error(`test.start failed: ${rpcFailure(startRes, this.token)}`);
     }
     const runId = startRes.data.run.run_id;
-    const attRes = await this.call("test.attempt", { runId });
-    if (!attRes.ok || !attRes.data?.attempt?.attempt_id) {
-      throw new Error(`test.attempt failed: ${attRes.error?.message || JSON.stringify(attRes)}`);
-    }
-    const attemptId = attRes.data.attempt.attempt_id;
+    const safeError = (err) => {
+      const message = describeError(err);
+      return message.includes(this.token) ? new Error(message.replaceAll(this.token, "[REDACTED]")) : err;
+    };
     let failed = false;
     try {
+      const attemptId = startRes.data.attempt?.attempt_id ?? startRes.data.run.active_attempt_id;
+      if (!attemptId) throw new Error("test.start failed: missing active attempt");
       await fn({
         runId,
         attemptId,
         step: async (name, body) => {
-          const sb = await this.call("test.step_begin", { runId, attemptId, label: name });
-          const stepId = sb.data?.step?.step_id;
-          if (!sb.ok || !stepId) {
-            failed = true;
-            throw new Error(`test.step_begin('${name}') failed: ${sb.error?.message || JSON.stringify(sb)}`);
-          }
           try {
-            const out = await body();
-            const se = await this.call("test.step_end", {
+            const begin = await this.call("test.step_begin", {
+              runId,
+              attemptId,
+              label: name
+            });
+            const stepId = begin.data?.step?.step_id;
+            if (!begin.ok || !stepId) {
+              throw new Error(`test.step_begin('${name}') failed: ${rpcFailure(begin, this.token)}`);
+            }
+            let outcome;
+            try {
+              outcome = { passed: true, value: await body() };
+            } catch (err) {
+              outcome = { passed: false, error: safeError(err) };
+            }
+            const end = await this.call("test.step_end", {
               runId,
               stepId,
-              passed: true,
-              receipt: { stepName: name, completed: true }
+              passed: outcome.passed,
+              ...outcome.passed ? { receipt: { stepName: name, completed: true } } : { diagnostics: { message: describeError(outcome.error) } }
             });
-            if (!se.ok) {
-              failed = true;
-              throw new Error(`test.step_end('${name}') failed: ${se.error?.message || JSON.stringify(se)}`);
+            if (!end.ok) {
+              const reason = outcome.passed ? "" : ` (${describeError(outcome.error)})`;
+              throw new Error(`test.step_end('${name}') failed${reason}: ${rpcFailure(end, this.token)}`);
             }
-            return out;
+            if (!outcome.passed) throw outcome.error;
+            return outcome.value;
           } catch (err) {
             failed = true;
-            const se = await this.call("test.step_end", {
-              runId,
-              stepId,
-              passed: false,
-              diagnostics: { message: describeError(err) }
-            });
-            if (!se.ok) {
-              throw new Error(
-                `step '${name}' failed (${describeError(err)}) and test.step_end failed: ${se.error?.message || JSON.stringify(se)}`
-              );
-            }
-            throw err;
+            throw safeError(err);
           }
         }
       });
     } catch (err) {
-      failed = true;
-      const finErr = await this.call("test.finish", { runId, passed: false });
-      if (!finErr.ok) {
+      const failure = safeError(err);
+      const finish = await this.call("test.finish", { runId, passed: false });
+      if (!finish.ok) {
         throw new Error(
-          `test run failed (${describeError(err)}) and test.finish failed: ${finErr.error?.message || JSON.stringify(finErr)}`
+          `test run failed (${describeError(failure)}) and test.finish failed: ${rpcFailure(finish, this.token)}`
         );
       }
-      throw err;
+      throw failure;
     }
     const finRes = await this.call("test.finish", { runId, passed: !failed });
     if (!finRes.ok) {
-      throw new Error(`test.finish failed: ${finRes.error?.message || JSON.stringify(finRes)}`);
+      throw new Error(`test.finish failed: ${rpcFailure(finRes, this.token)}`);
     }
     return this.call("test.inspect", { runId });
   }

@@ -9,11 +9,24 @@
   </style>
 </head>
 <body>
-<script type="module">
+<script>
 const bootT0 = performance.now();
+const sendReport = report => fetch("/__bench_report", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "X-Cavetto-Bench": location.hash.slice(1) },
+  body: JSON.stringify(report),
+});
+function reportError(message) {
+  document.title = "Cavetto benchmark failed";
+  sendReport({ error: String(message) }).catch(() => {});
+}
+window.addEventListener("error", e => reportError(e.message || "module load failed"));
+window.addEventListener("unhandledrejection", e => reportError(e.reason));
+</script>
+<script type="module">
 const params = new URLSearchParams(location.search);
 const FW = params.get("fw") || "solid";
-const REPORT_URL = "/__bench_report";
+if (FW !== "solid") throw Error("Unknown benchmark workload");
 
 import init, {
   cavetto_bench_web_start,
@@ -44,87 +57,107 @@ function summarizeUs(samples) {
   };
 }
 
-let frameSeq = 0;
+let frame = { seq: 0, revision: 0 };
 let firstFrameMs = null;
-let lastPaintBodyUs = 0;
-let frameWaiters = [];
-
-globalThis.__cavettoWebBenchOnEvents = () => {};
-globalThis.__cavettoWebBenchOnFrame = (seq, _rev, renderBodyMs) => {
-  frameSeq = Number(seq);
-  lastPaintBodyUs = Math.round(Number(renderBodyMs) * 1000);
-  if (firstFrameMs === null) {
-    firstFrameMs = Math.round((performance.now() - bootT0) * 100) / 100;
-  }
-  const waiters = frameWaiters;
-  frameWaiters = [];
-  for (const w of waiters) w(performance.now());
+let waiter = null;
+let committedRevision = 0;
+let currentBatchOps = 0;
+globalThis.__cavettoWebBenchOnEvents = json => {
+  const chain = JSON.parse(json);
+  queueMicrotask(() => globalThis.__cavettoDispatchEvent(chain));
+};
+globalThis.__cavettoWebBenchOnFrame = (seq, rev, paintMs, nodes) => {
+  if (!(nodes > 0 && rev > 0 && seq > frame.seq)) return;
+  frame = { seq: Number(seq), revision: Number(rev), at: performance.now(), paintMs, nodes };
+  if (firstFrameMs === null) firstFrameMs = frame.at - bootT0;
+  waiter?.();
 };
 
-function waitNextFrame(timeoutMs = 5000) {
-  return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(performance.now()), timeoutMs);
-    frameWaiters.push((ts) => {
-      clearTimeout(t);
-      resolve(ts);
-    });
+function waitForPaint(before, revision, timeoutMs = 15000) {
+  if (waiter) throw Error("Overlapping benchmark steps");
+  return new Promise((resolve, reject) => {
+    function finish(error) {
+      clearTimeout(timeout);
+      waiter = null;
+      if (error) reject(error);
+      else resolve(frame);
+    }
+    const timeout = setTimeout(() => finish(Error(
+      `Timed out waiting for revision ${revision}, last painted ${frame.revision}`
+    )), timeoutMs);
+    waiter = () => {
+      if (frame.seq <= before || frame.revision < revision) return;
+      finish(frame.revision === revision ? null : Error(`Superseded scene revision ${revision}`));
+    };
+    waiter();
   });
 }
 
-let currentBatchOps = 0;
-let pendingCommitMs = 0;
-globalThis.cavettoEmit = (batchJson) => {
-  const arr = JSON.parse(batchJson);
-  if (!arr.length) return;
-  const res = JSON.parse(cavetto_bench_web_commit_batch(batchJson));
-  currentBatchOps += Number(res.ops || arr.length);
-  pendingCommitMs = performance.now();
+globalThis.cavettoEmit = batchJson => {
+  const batch = JSON.parse(batchJson);
+  if (!batch.length) return;
+  const receipt = JSON.parse(cavetto_bench_web_commit_batch(batchJson));
+  if (!Number.isSafeInteger(receipt.ops) || receipt.ops < 0 ||
+      !Number.isSafeInteger(receipt.rev) || receipt.rev <= committedRevision) {
+    throw Error("Invalid mutation receipt");
+  }
+  currentBatchOps += receipt.ops;
+  committedRevision = receipt.rev;
 };
 
 await init();
-cavetto_bench_web_start(window.innerWidth || 1280, window.innerHeight || 800);
-
-// Load the single minified production benchmark bundle for this package
+const identity = JSON.parse(cavetto_bench_web_start(window.innerWidth, window.innerHeight));
+if (identity.backend !== "rune" || identity.execution_mode !== "web-native-js") {
+  throw Error("Wrong benchmark renderer or execution mode");
+}
 const scriptRes = await fetch(`./bench-${FW}.prod.js`);
-const scriptText = await scriptRes.text();
-(0, eval)(scriptText);
+if (!scriptRes.ok) throw Error(`Missing workload: ${scriptRes.status}`);
+const scriptBytes = await scriptRes.arrayBuffer();
+const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", scriptBytes));
+const bundleSha = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+// Execute only the bytes whose digest the external harness will verify.
+const workload = document.createElement("script");
+workload.src = URL.createObjectURL(new Blob([scriptBytes], { type: "text/javascript" }));
+try {
+  await new Promise((resolve, reject) => {
+    workload.onload = resolve;
+    workload.onerror = () => reject(Error("Failed to load benchmark workload"));
+    document.head.append(workload);
+  });
+} finally {
+  URL.revokeObjectURL(workload.src);
+  workload.remove();
+}
 await Promise.resolve();
 globalThis.__cavettoTick?.();
-
-// Wait for first WebGL2 frame paint
-if (frameSeq === 0) await waitNextFrame(10000);
-let peakRssKib = Number(cavetto_bench_web_memory_kib());
+if (!committedRevision) throw Error("Workload created no initial scene");
+await waitForPaint(0, committedRevision, 30000);
+let peakMemoryKib = Number(cavetto_bench_web_memory_kib());
 const sampleMem = () => {
-  const m = Number(cavetto_bench_web_memory_kib());
-  if (m > peakRssKib) peakRssKib = m;
+  peakMemoryKib = Math.max(peakMemoryKib, Number(cavetto_bench_web_memory_kib()));
 };
 
-async function runStepAndWaitFrame(caseName, seq) {
+async function runJsOnly(caseName, seq, setup = false) {
   currentBatchOps = 0;
-  const fWait = waitNextFrame(5000);
+  const before = frame.seq;
   const t0 = performance.now();
   globalThis.__cavettoDispatchEvent([{ event_type: "__cavetto_bench_step", text: caseName, sequence: seq }]);
   await Promise.resolve();
   await Promise.resolve();
   globalThis.__cavettoTick?.();
   const t1 = performance.now();
-  const t3 = await fWait;
-  const t0_to_t1_us = Math.max(0, Math.round((t1 - t0) * 1000));
-  const t0_to_t3_us = Math.max(t0_to_t1_us, Math.round((t3 - t0) * 1000));
-  const t2_to_t3_us = Math.min(lastPaintBodyUs, t0_to_t3_us);
-  const t1_to_t2_us = Math.max(0, t0_to_t3_us - t0_to_t1_us - t2_to_t3_us);
-  return { ops: currentBatchOps, t01: t0_to_t1_us, t12: t1_to_t2_us, t23: t2_to_t3_us, t03: t0_to_t3_us };
+  if (!setup && currentBatchOps === 0) throw Error(`${caseName} produced no scene operations`);
+  return { ops: currentBatchOps, before, t0, t01: Math.round((t1 - t0) * 1000) };
 }
 
-async function runJsOnly(caseName, seq) {
-  currentBatchOps = 0;
-  const t0 = performance.now();
-  globalThis.__cavettoDispatchEvent([{ event_type: "__cavetto_bench_step", text: caseName, sequence: seq }]);
-  await Promise.resolve();
-  await Promise.resolve();
-  globalThis.__cavettoTick?.();
-  const t1 = performance.now();
-  return { ops: currentBatchOps, t01: Math.max(0, Math.round((t1 - t0) * 1000)) };
+async function runStepAndWaitFrame(caseName, seq, setup = false) {
+  const { ops, before, t0, t01 } = await runJsOnly(caseName, seq, setup);
+  if (setup && ops === 0) return;
+  const painted = await waitForPaint(before, committedRevision);
+  const t03 = Math.round((painted.at - t0) * 1000);
+  const t23 = Math.round(painted.paintMs * 1000);
+  const t12 = Math.max(0, t03 - t01 - t23);
+  return { ops, t01, t12, t23, t03 };
 }
 
 // Warmup (2 cycles, discarded)
@@ -141,13 +174,14 @@ sampleMem();
 async function measureCase(caseId, warmupRuns, iterations, setupFn) {
   for (let w = 0; w < warmupRuns; w++) {
     if (setupFn) await setupFn(w);
-    await runStepAndWaitFrame(caseId, 10000 + w);
+    await runStepAndWaitFrame(caseId, w + 1);
   }
   const jsS = [], qS = [], pS = [], totS = [];
   let totalOps = 0;
   for (let i = 0; i < iterations; i++) {
     if (setupFn) await setupFn(warmupRuns + i);
-    const res = await runStepAndWaitFrame(caseId, i + 1);
+    // Continue the native sequence so select_row always changes the selected row.
+    const res = await runStepAndWaitFrame(caseId, warmupRuns + i + 1);
     totalOps += res.ops;
     jsS.push(res.t01);
     qS.push(res.t12);
@@ -163,37 +197,37 @@ async function measureCase(caseId, warmupRuns, iterations, setupFn) {
     total_ops: totalOps,
     js_scene: summarizeUs(jsS),
     queue_wait: summarizeUs(qS),
-    gpui_paint: summarizeUs(pS),
+    host_paint: summarizeUs(pS),
     frame_total: summarizeUs(totS),
   };
 }
 
 const cases = [];
-cases.push(await measureCase("create_1k", 2, 12, (i) => runStepAndWaitFrame("clear_rows", i)));
+cases.push(await measureCase("create_1k", 2, 12, (i) => runStepAndWaitFrame("clear_rows", i, true)));
 cases.push(await measureCase("replace_1k", 2, 12, null));
 cases.push(await measureCase("partial_update_10th", 2, 12, null));
 cases.push(await measureCase("select_row", 2, 15, null));
 cases.push(await measureCase("swap_rows", 2, 15, null));
 cases.push(await measureCase("append_1k", 2, 12, async (i) => {
-  await runStepAndWaitFrame("clear_rows", 100 + i);
+  await runStepAndWaitFrame("clear_rows", 100 + i, true);
   await runStepAndWaitFrame("create_1k", 100 + i);
 }));
 cases.push(await measureCase("clear_rows", 2, 12, (i) => runStepAndWaitFrame("create_1k", 200 + i)));
-await runStepAndWaitFrame("clear_rows", 300);
+await runStepAndWaitFrame("clear_rows", 300, true);
 cases.push(await measureCase("uikit_theme_toggle", 2, 20, null));
 
 // 9. immediate_burst_120
 const burstJs = [];
 let burstOps = 0;
 const bStart = performance.now();
-const lastFramePromise = waitNextFrame(5000);
+const beforeBurst = frame.seq;
 for (let b = 1; b <= 120; b++) {
   const r = await runJsOnly("burst_step", b);
   burstOps += r.ops;
   burstJs.push(r.t01);
 }
 const burstJsTotalUs = Math.max(0, Math.round((performance.now() - bStart) * 1000));
-const burstEnd = await lastFramePromise;
+const burstEnd = (await waitForPaint(beforeBurst, committedRevision)).at;
 const burstFlushUs = Math.max(burstJsTotalUs, Math.round((burstEnd - bStart) * 1000));
 sampleMem();
 
@@ -201,32 +235,32 @@ sampleMem();
 await runStepAndWaitFrame("create_1k", 999);
 
 const report = {
-  schema: "cavetto-perf-package/v1",
+  schema: "cavetto-perf-package/v2",
+  ...identity,
   framework: FW,
   os: "web",
   arch: "wasm32",
-  backend: "zed-v1.30.2-gpui_web",
-  build_profile: "release",
-  bundle_bytes: scriptText.length,
+  frame_seq: frame.seq,
+  painted_revision: frame.revision,
+  bundle_bytes: scriptBytes.byteLength,
+  bundle_sha256: bundleSha,
   cold_start_ms: firstFrameMs,
-  peak_rss_kib: peakRssKib,
+  peak_rss_kib: null,
+  peak_wasm_memory_kib: peakMemoryKib,
   cases,
   immediate_burst_120: {
     steps: 120,
     total_ops: burstOps,
     js_scene_total_us: burstJsTotalUs,
     frame_flush_total_us: burstFlushUs,
-    dropped_or_overwritten: 0,
+    dropped_or_overwritten: 120 - burstJs.length,
     js_scene: summarizeUs(burstJs),
   },
   t4_gpu_present_latency_ms: null,
 };
 
-await fetch(REPORT_URL, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(report),
-});
+const response = await sendReport(report);
+if (!response.ok) throw Error(`Report rejected: ${response.status}`);
 document.title = `CAVETTO_PERF_READY_${FW}`;
 </script>
 </body>

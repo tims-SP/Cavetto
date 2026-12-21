@@ -1,0 +1,170 @@
+{
+  "recorded_utc": "2026-12-20T00:25:32+00:00",
+  "scenario": "Fresh npm project from the SDK archive. Both hosts compiled and ran the installed README reading plan.",
+  "reproduce": "python3 tools/e2e/run-project-calendar.py --dev-home \"$CAVETTO_DEV_HOME\" --sdk \"$PWD/cavetto-sdk-0.1.0.tgz\" --executable \"$(command -v chromium)\" --out \"$(mktemp -d)/calendar\"",
+  "scope": "Linux native window on Xvfb with XTEST, followed by Chromium using the Rune CPU fallback. Development build. No physical keyboard, touch, hardware GPU or release validation.",
+  "source_sha256": "3934d9af4fc7a09aa65bf437003c62beaa9cc6bfa28003e417c42e995c435d6c",
+  "bundle_sha256": "501fedaf5383dd50357d9ba0f59391ef151238ebe47c13f511785be296aabb2b",
+  "browser": "156.0.8078.79",
+  "sha256": {
+    "bin/cavetto-dev-host": "db218bbd8cd2c74047f55880ca78b6c654eb9069f7603fe3bc31b630a239e681",
+    "bin/cavetto-dev": "5a2914472219abc88c39221c1cf60c0e6fc314e9f109dfb6e4d2dff7604b0285",
+    "cavetto-sdk-0.1.0.tgz": "cbefc9c6d55b12cbfaa41148f18893a81bafc17d9ec8752e2518583c603a5dea",
+    "bin/cavetto-web-bridge": "3928e680830b6088a2ee47704caa3aae2131a8c9963fd09c26342ae363228638",
+    "pkg/cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+    "pkg/cavetto_rune_web_host_bg.wasm": "390beef4a3d85182b260f640a1c01855cae30d66ed4d6f2f710e646646eb7ba8",
+    "pkg/cavetto_rune_web_host.js": "dcf4514c29b8ed153f7f4d0d392934380415039f846f83be3b1d42a1c88d17e8",
+    "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "platforms/web/cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+    "platforms/web/cavetto-web-runtime.js": "2c47b5c680d099fea4a043197eb0c371078883bd18f0c5912dade9eccb69c825",
+    "platforms/web/cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+    "platforms/web/cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495"
+  },
+  "checks": "Clicking disabled day 27 leaves day 26 selected. Esc closes the picker and restores focus. Tab enters the grid. Right skips to 28, Up to 21, Down to 28, End to 29. Enter selects 29 and keeps focus. Paging and cancelling keep the selection. Picking March 1 and paging back to December 2023 retains March 1.",
+  "targets": {
+    "native": {
+      "runtime": {
+        "scale": 1,
+        "backend": "rune",
+        "execution_mode": "native-window",
+        "engine": "JavaScript-C153.9.0"
+      },
+      "source": [
+        {
+          "id": "daily-pages",
+          "file": "../src/main.tsx",
+          "line": 34,
+          "reverse": true
+        },
+        {
+          "id": "choose-date",
+          "file": "../src/main.tsx",
+          "line": 25,
+          "reverse": true
+        },
+        {
+          "id": "reading-month",
+          "file": "../src/main.tsx",
+          "line": 27,
+          "reverse": true
+        }
+      ],
+      "keyboard": {
+        "skipped_disabled": true,
+        "keyboard": true
+      },
+      "selection": {
+        "cancellation": true,
+        "focus_restored": true,
+        "year_boundary": true
+      },
+      "bars": [
+        {
+          "screenshot": "native-104.png",
+          "pages": 104,
+          "heights_px": [
+            21,
+            42,
+            62,
+            83,
+            104
+          ],
+          "sha256": "a5524646dd6bd5ac0b1fe0ed0428f142c37db03ec378e12dc6b1049d869471cd"
+        },
+        {
+          "screenshot": "native-116.png",
+          "pages": 116,
+          "heights_px": [
+            23,
+            46,
+            70,
+            93,
+            116
+          ],
+          "sha256": "1f097490a466dc6aa9a38a4e5e2fd8f2d0fdfdc8873ed89abc55e134efac72f7"
+        }
+      ]
+    },
+    "web": {
+      "runtime": {
+        "watch": false,
+        "proof": {
+          "engine": "JavaScript-C153.9.0",
+          "instances": 1,
+          "nodes": 124,
+          "revision": 1
+        },
+        "renderer": "cpu",
+        "generation": 1,
+        "frame": 3
+      },
+      "source": [
+        {
+          "id": "daily-pages",
+          "file": "../src/main.tsx",
+          "line": 34,
+          "reverse": true
+        },
+        {
+          "id": "choose-date",
+          "file": "../src/main.tsx",
+          "line": 25,
+          "reverse": true
+        },
+        {
+          "id": "reading-month",
+          "file": "../src/main.tsx",
+          "line": 27,
+          "reverse": true
+        }
+      ],
+      "keyboard": {
+        "skipped_disabled": true,
+        "keyboard": true
+      },
+      "selection": {
+        "cancellation": true,
+        "focus_restored": true,
+        "year_boundary": true
+      },
+      "bars": [
+        {
+          "screenshot": "web-104.png",
+          "pages": 104,
+          "heights_px": [
+            21,
+            42,
+            62,
+            83,
+            104
+          ],
+          "sha256": "c4246d92312ee367d71f8bd5b46d9fefe75da6aeb1bccd405df66dae91a27484"
+        },
+        {
+          "screenshot": "web-116.png",
+          "pages": 116,
+          "heights_px": [
+            23,
+            46,
+            70,
+            93,
+            116
+          ],
+          "sha256": "73ca7edb9597d636b6f534d99aa82103733a4d79ff611a0a7f406687a4a60023"
+        }
+      ],
+      "rejected_requests": {
+        "bridge/source": 403,
+        "bridge/poll": 403,
+        "bridge/preview-inspector": 403,
+        "bridge/project/storage": 403,
+        "bridge/reload": 403,
+        "bridge/queue-cmd": 403,
+        "cavetto.json": 404,
+        "dist/app.debug.js": 404
+      }
+    }
+  }
+}

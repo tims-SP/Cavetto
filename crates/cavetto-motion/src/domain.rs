@@ -28,7 +28,9 @@ use crate::value::{
 };
 use cavetto_platform_core::{EnvironmentService, LocaleConfigSnapshot, WindowDisplaySnapshot};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+
+mod history;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayoutSnapshot {
@@ -558,13 +560,18 @@ pub struct MotionDomain {
     pub resolved_channels: BTreeMap<(String, MotionPropertyChannel), ResolvedChannelView>,
     pub capability_reports: BTreeMap<String, CapabilityStatus>,
     pub diagnostics: Vec<MotionDiagnostic>,
+    // Independent orders. Assertions inspect the latest request for a shared key,
+    // whereas history expires only completed work in termination order.
+    session_requests: VecDeque<(String, CapabilityStatus)>,
+    finished_sessions: VecDeque<String>,
+    detached_tracks: VecDeque<String>,
     trace: BoundedTraceBuffer,
     next_order: u64,
 }
 
 impl Default for MotionDomain {
     fn default() -> Self {
-        Self::new(RendererCapabilities::zed_v1_30_2())
+        Self::new(RendererCapabilities::solver())
     }
 }
 
@@ -587,6 +594,9 @@ impl MotionDomain {
             resolved_channels: BTreeMap::new(),
             capability_reports: BTreeMap::new(),
             diagnostics: Vec::new(),
+            session_requests: VecDeque::new(),
+            finished_sessions: VecDeque::new(),
+            detached_tracks: VecDeque::new(),
             trace: BoundedTraceBuffer::new(4096),
             next_order: 1,
         }
@@ -696,12 +706,27 @@ impl MotionDomain {
     /// transition, environment policy or group crosses this boundary.
     pub fn retire_surface(&mut self, namespace: u16) {
         let prefix = format!("@surface/{namespace}/");
-        self.identities.retain(|id, _| !id.starts_with(&prefix));
-        self.layout_snapshots.retain(|id, _| !id.starts_with(&prefix));
-        self.tracks.retain(|id, _| !id.starts_with(&prefix));
-        self.resolved_channels.retain(|(id, _), _| !id.starts_with(&prefix));
-        self.capability_reports.retain(|id, _| !id.starts_with(&prefix));
-        self.diagnostics.retain(|d| !d.element_id.starts_with(&prefix));
+        self.retain_motion(|id| !id.starts_with(&prefix));
+    }
+
+    /// A different shell owns its own identities and command history. Keep
+    /// the host clock, trace, environment and namespaced provider animations,
+    /// including the in-flight values of providers that did not change.
+    pub fn retire_root(&mut self) {
+        self.retain_motion(|id| id.starts_with("@surface/"));
+        self.groups.clear();
+        self.state_machines.clear();
+        self.clear_sessions();
+    }
+
+    fn retain_motion(&mut self, keep: impl Fn(&str) -> bool) {
+        self.identities.retain(|id, _| keep(id));
+        self.layout_snapshots.retain(|id, _| keep(id));
+        self.tracks.retain(|id, _| keep(id));
+        self.detached_tracks.retain(|id| keep(id));
+        self.resolved_channels.retain(|(id, _), _| keep(id));
+        self.capability_reports.retain(|id, _| keep(id));
+        self.diagnostics.retain(|d| keep(&d.element_id));
     }
 
     /// H17: Virtualized list / recycle eviction safely cancels dependent tracks/sessions
@@ -717,11 +742,13 @@ impl MotionDomain {
         self.evict_motion(None, &reason);
         self.identities.clear();
         self.tracks.clear();
+        self.detached_tracks.clear();
         self.groups.clear();
         self.state_machines.clear();
-        self.sessions.clear();
+        self.clear_sessions();
         self.resolved_channels.clear();
         self.capability_reports.clear();
+        self.trim_detached_diagnostics();
         self.diagnostics.retain(|d| d.code != "MOTION_SEQUENCE_GAP");
         self.diagnostics.push(make_diagnostic(
             "MOTION_SEQUENCE_GAP",
@@ -741,11 +768,6 @@ impl MotionDomain {
         if let Some(element_id) = element_id {
             self.layout_snapshots.remove(element_id);
             self.identities.remove(element_id);
-            // Completed tracks still contribute their final value. Do not let
-            // that fill override the next occupant of a recycled identity.
-            self.tracks.retain(|_, t| {
-                t.state != TrackState::Completed || t.descriptor.identity.element_id != element_id
-            });
         }
 
         for track in self.tracks.values_mut() {
@@ -769,17 +791,21 @@ impl MotionDomain {
             }
         }
 
+        if let Some(element_id) = element_id {
+            self.retire_element_tracks(element_id);
+        }
+
+        let mut finished = Vec::new();
         for sess in self.sessions.values_mut() {
             let matches_eviction = element_id.is_none_or(|id| {
                 sess.target_element_id == id || (sess.source_element_id == id
                     && (is_virtualized_reason || sess.proxy.as_ref().is_some_and(|p| p.kind == ProxyKind::LiveProxy)))
             });
-            if matches_eviction
-                && !matches!(sess.status, SessionStatus::Completed | SessionStatus::Cancelled | SessionStatus::Evicted)
-            {
+            if matches_eviction && !sess.status.is_terminal() {
                 sess.status = SessionStatus::Evicted;
                 sess.eviction_reason = Some(reason.to_string());
                 sess.updated_at_us = now_us;
+                finished.push(sess.session_id.clone());
                 self.trace.push(MotionTraceEvent {
                     seq: 0,
                     timestamp_us: now_us,
@@ -796,6 +822,9 @@ impl MotionDomain {
                     message: Some(format!("session '{}' evicted: {reason}", sess.session_id)),
                 });
             }
+        }
+        for id in finished {
+            self.finish_session(id);
         }
     }
 
@@ -817,22 +846,15 @@ impl MotionDomain {
 
     fn stage_track(&mut self, mut desc: MotionTrackDescriptor) -> Result<(), MotionError> {
         let now_us = self.clock.now_us;
-        self.identities
-            .entry(desc.identity.element_id.clone())
-            .or_insert_with(|| desc.identity.clone());
-
         // Capability negotiation (H13/H14)
         let capability = self
             .capabilities
             .check_channel(desc.channel, desc.declared_fallback.as_deref());
-        self.capability_reports.insert(
-            format!("{}.{:?}", desc.identity.element_id, desc.channel),
-            capability.clone(),
-        );
-        self.capability_reports
-            .insert(desc.track_id.clone(), capability.clone());
-
-        if let CapabilityStatus::Unsupported { ref reason } = capability {
+        // Negotiating a fallback informs the caller. An unsupported channel
+        // must never run merely because a fallback was named in the request.
+        if let CapabilityStatus::Unsupported { ref reason }
+        | CapabilityStatus::DeclaredFallback { ref reason, .. } = capability
+        {
             let msg = reason.clone();
             let diag = make_diagnostic(
                 "MOTION_UNSUPPORTED_CAPABILITY",
@@ -843,7 +865,6 @@ impl MotionDomain {
                 msg.clone(),
                 now_us,
             );
-            self.diagnostics.push(diag);
             self.trace.push(MotionTraceEvent {
                 seq: 0,
                 timestamp_us: now_us,
@@ -861,28 +882,26 @@ impl MotionDomain {
             });
             let order = self.next_order;
             self.next_order += 1;
-            self.tracks.insert(
-                desc.track_id.clone(),
-                RuntimeTrack {
-                    descriptor: desc,
-                    state: TrackState::Unsupported,
-                    current_value: MotionValue::Scalar { value: 0.0 },
-                    current_velocity: Vec::new(),
-                    effective_from: MotionValue::Scalar { value: 0.0 },
-                    start_scalars: Vec::new(),
-                    target_scalars: Vec::new(),
-                    initial_velocity: Vec::new(),
-                    started_at_us: now_us,
-                    last_tick_us: now_us,
-                    elapsed_ms: 0.0,
-                    cycle: 0,
-                    reversing: false,
-                    interruption_count: 0,
-                    submission_order: order,
-                    capability,
-                    downgraded_by_reduce_motion: false,
-                },
-            );
+            self.store_track(RuntimeTrack {
+                descriptor: desc,
+                state: TrackState::Unsupported,
+                current_value: MotionValue::Scalar { value: 0.0 },
+                current_velocity: Vec::new(),
+                effective_from: MotionValue::Scalar { value: 0.0 },
+                start_scalars: Vec::new(),
+                target_scalars: Vec::new(),
+                initial_velocity: Vec::new(),
+                started_at_us: now_us,
+                last_tick_us: now_us,
+                elapsed_ms: 0.0,
+                cycle: 0,
+                reversing: false,
+                interruption_count: 0,
+                submission_order: order,
+                capability,
+                downgraded_by_reduce_motion: false,
+            });
+            self.record_track_failure(diag);
             return Err(MotionError::UnsupportedCapability { reason: msg });
         }
 
@@ -902,7 +921,7 @@ impl MotionDomain {
                     err.to_string(),
                     now_us,
                 );
-                self.diagnostics.push(diag);
+                self.record_track_failure(diag);
                 return Err(err);
             }
         }
@@ -1020,7 +1039,7 @@ impl MotionDomain {
             downgraded_by_reduce_motion,
         };
 
-        self.tracks.insert(desc.track_id.clone(), track);
+        self.store_track(track);
         self.trace.push(MotionTraceEvent {
             seq: 0,
             timestamp_us: now_us,
@@ -1119,6 +1138,49 @@ impl MotionDomain {
         Ok(())
     }
 
+    /// Report a renderer restriction on one transition without retiring its
+    /// participants' property tracks or other sessions. Call while resolving
+    /// the current sample, never from a delayed renderer callback.
+    pub fn reject_proxy(&mut self, session_id: &str, reason: &str) -> bool {
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return false;
+        };
+        if session.status.is_terminal() {
+            return false;
+        }
+        session.status = SessionStatus::Evicted;
+        session.updated_at_us = self.clock.now_us;
+        session.eviction_reason = Some(reason.to_owned());
+        let capability = CapabilityStatus::Unsupported {
+            reason: reason.to_owned(),
+        };
+        let shared_id = session.shared_id.clone();
+        let message = format!("Shared session '{session_id}' evicted: {reason}");
+        let source = session.source_element_id.clone();
+        if let Some((_, report)) = self.session_requests.iter_mut().find(|(id, _)| id == session_id) {
+            *report = capability.clone();
+            self.refresh_capability_key(&shared_id);
+        }
+        self.trace.push(MotionTraceEvent {
+            seq: 0,
+            timestamp_us: self.clock.now_us,
+            frame_index: self.clock.frame_index,
+            kind: TraceEventKind::SessionEvicted,
+            track_id: None,
+            element_id: Some(source.clone()),
+            channel: None,
+            state: None,
+            value: None,
+            velocity: vec![],
+            interruption_policy: None,
+            capability: Some(capability),
+            message: Some(message.clone()),
+        });
+        self.proxy_diagnostic(source, message);
+        self.finish_session(session_id.to_owned());
+        true
+    }
+
     /// Starts or updates a SharedElement / Lookahead transition session (`H04`, `H13`).
     pub fn start_shared_transition(
         &mut self,
@@ -1159,7 +1221,7 @@ impl MotionDomain {
                     CapabilityStatus::Supported
                 } else {
                     CapabilityStatus::Unsupported {
-                        reason: "Zed v1.30.2 cannot rasterize live Div subtree into offscreen SnapshotProxy; use LiveProxy or ResourceProxy".into(),
+                        reason: "renderer lacks snapshot proxy".into(),
                     }
                 }
             }
@@ -1208,15 +1270,10 @@ impl MotionDomain {
         };
 
         if is_unsupported {
-            self.diagnostics.push(make_diagnostic(
-                "MOTION_PROXY_UNSUPPORTED",
-                DiagnosticSeverity::Warning,
+            self.proxy_diagnostic(
                 source_element_id.clone(),
-                None,
-                Vec::new(),
                 format!("SharedElement '{shared_id}' requested unsupported {proxy_kind:?}"),
-                now_us,
-            ));
+            );
         }
 
         let session = TransitionSession {
@@ -1245,7 +1302,8 @@ impl MotionDomain {
             eviction_reason: None,
         };
 
-        self.sessions.insert(session_id.clone(), session.clone());
+        let view = session_to_view(&session);
+        self.replace_session(session, cap.clone());
         self.trace.push(MotionTraceEvent {
             seq: 0,
             timestamp_us: now_us,
@@ -1262,9 +1320,12 @@ impl MotionDomain {
             message: Some(format!("session '{session_id}' ({shared_id})")),
         });
 
-        let view = session_to_view(&session);
-        if is_unsupported {
-            return Err(MotionError::SnapshotProxyUnsupported);
+        if let CapabilityStatus::Unsupported { reason } = cap {
+            self.finish_session(session_id);
+            return Err(match proxy_kind {
+                ProxyKind::SnapshotProxy => MotionError::SnapshotProxyUnsupported,
+                _ => MotionError::UnsupportedCapability { reason },
+            });
         }
         Ok(view)
     }
@@ -1481,11 +1542,8 @@ impl MotionDomain {
         }
 
         // Step SharedElement Lookahead FLIP sessions
-        let sess_ids: Vec<String> = self.sessions.keys().cloned().collect();
-        for sid in sess_ids {
-            let Some(sess) = self.sessions.get_mut(&sid) else {
-                continue;
-            };
+        let mut finished = Vec::new();
+        for sess in self.sessions.values_mut() {
             if sess.status == SessionStatus::PendingCapture {
                 if sess.capture_attempted {
                     // One layout opportunity. An absent participant must not keep
@@ -1493,7 +1551,7 @@ impl MotionDomain {
                     sess.status = SessionStatus::Evicted;
                     sess.eviction_reason = Some("missing participant layout".into());
                     sess.updated_at_us = now_us;
-                    sess.proxy = None;
+                    finished.push(sess.session_id.clone());
                     self.trace.push(MotionTraceEvent {
                         seq: 0,
                         timestamp_us: now_us,
@@ -1550,6 +1608,7 @@ impl MotionDomain {
             sess.updated_at_us = now_us;
             if settled {
                 sess.status = SessionStatus::Completed;
+                finished.push(sess.session_id.clone());
                 self.trace.push(MotionTraceEvent {
                     seq: 0,
                     timestamp_us: now_us,
@@ -1566,6 +1625,9 @@ impl MotionDomain {
                     message: Some(format!("shared session '{}' completed", sess.shared_id)),
                 });
             }
+        }
+        for id in finished {
+            self.finish_session(id);
         }
 
         // Step scroll physics
@@ -1689,7 +1751,12 @@ impl MotionDomain {
                 })
                 .collect(),
             resolved_values: self.resolved_channels.values().cloned().collect(),
-            sessions: self.sessions.values().map(session_to_view).collect(),
+            sessions: self
+                .session_requests
+                .iter()
+                .filter_map(|(id, _)| self.sessions.get(id))
+                .map(session_to_view)
+                .collect(),
             scrolls: self
                 .scroll_coordinator
                 .scrolls
@@ -1756,10 +1823,11 @@ impl MotionDomain {
     pub fn reset_all(&mut self) {
         self.identities.clear();
         self.tracks.clear();
+        self.detached_tracks.clear();
         self.groups.clear();
         self.state_machines.clear();
         self.layout_snapshots.clear();
-        self.sessions.clear();
+        self.clear_sessions();
         self.scroll_coordinator.scrolls.clear();
         self.pointer_arbitrator = PointerArbitrator::default();
         self.resolved_channels.clear();

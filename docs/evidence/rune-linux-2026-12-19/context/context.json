@@ -1,0 +1,161 @@
+{
+  "scenario": "ReadingSize, the published SDK context-menu example. Each tarball installed into a fresh project outside the checkout.",
+  "reproduce": "python3 tools/e2e/run-project-context.py --dev-home \"$CAVETTO_DEV_HOME\" --sdk \"$PWD/cavetto-sdk-0.1.0.tgz\" --executable \"$(command -v chromium)\" --out \"$(mktemp -d)/context\"",
+  "inputs": {
+    "versions": {
+      "bin/cavetto-dev-host": "78a26505c063fbabe3319419b37c2bb13b7cba11cb93bdb7d429b20d1d6f0f3e",
+      "bin/cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+      "bin/cavetto-web-bridge": "aed6f2a64fceead90b1bf540e5cba708f8833d210eddefccf474ea3f4ba34b68",
+      "pkg/cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+      "pkg/cavetto_rune_web_host_bg.wasm": "5f3907855a09344397393ab9bd401c8b103004ca5df018170984a6d1178d0453",
+      "pkg/cavetto_rune_web_host.js": "9d3c35c130b8bee2ace17e5fc6a2a59a868c2eae4cebd088adf8f35dd008ab1a",
+      "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+      "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+      "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+      "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+      "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+      "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+      "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+      "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+      "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+      "platforms/web/cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+      "platforms/web/cavetto-web-runtime.js": "4f7f20bed9739643046d13c591d845f8a8c4f2b2fce9596bbb11c96a92b53454",
+      "platforms/web/cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+      "platforms/web/cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495"
+    },
+    "source_sha256": "3476df5109690a1df67755995ce2312b4e13d9289fa5af1ab7fb588f1c30f5a2",
+    "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+    "engine": "JavaScript-C153.9.0",
+    "browser": "156.0.8078.79",
+    "web_renderer": "cpu"
+  },
+  "scope": [
+    "Each build compiles the initial notes template, replaces src/main.tsx with the installed SDK guide and then compiles the guide in release mode.",
+    "Both development hosts run the same debug bundle on Linux. Release checks cover source, config, digest, revision and absence of source maps. The release bundle was not installed by this test.",
+    "Xvfb with XTEST and a private Chromium context with Playwright. Web uses CPU rendering and WASI SpiderMonkey. Touch long-press has Rune runtime tests only.",
+    "The host kit predates the callback fix. Only the external SDK changes here. The screenshots belong to the second run."
+  ],
+  "checks": [
+    "Primary click sets size 20. Release the secondary button outside to cancel, then open over the same button. Escape returns focus.",
+    "Linux additionally opens through the menu key. Both hosts open through Shift+F10, select size 14, and restore size 16 through the separate menu button.",
+    "Check measured heights, focus, expanded state and bidirectional source locations on each menu mount. Heights correspond to sizes 16, 20, 14, 16."
+  ],
+  "before_callback_fix": {
+    "ended_utc": "2026-12-20T01:18:51.793342+00:00",
+    "sdk_sha256": "30f95c45b4f3ca5670967da46d5bd497f3c7767961d392b86c157b209064ab5c",
+    "notes_release_sha256": "1956c7539520ba9bc4df42c9ba4296a92da981bb2587ec0220cd51b18033ccc3",
+    "guide_release_sha256": "0569be7343b37ed6460a9590dd6b20beb010010d27440e25e7cb9f8603e97a0c",
+    "debug_sha256": "31f73cef074055cb6300cf590334054371e690af79ef4ae9efad537848b33361",
+    "results": {
+      "native": {
+        "methods": [
+          "secondary",
+          "menu-key",
+          "shift-f10",
+          "explicit"
+        ],
+        "reading_line_heights": [
+          20.0,
+          25.0,
+          17.5,
+          20.0
+        ],
+        "main_tsx_lines": {
+          "font-toggle": 13,
+          "font-more": 17,
+          "reading-size": 20,
+          "font-menu": 21
+        },
+        "menu_location_checks": 4,
+        "capture_sha256": "dfe281d385c69660f883e8632ac9a005c5a158eff9b0fd939658e1a0de94f588"
+      },
+      "web": {
+        "methods": [
+          "secondary",
+          "shift-f10",
+          "explicit"
+        ],
+        "reading_line_heights": [
+          20.0,
+          25.0,
+          17.5,
+          20.0
+        ],
+        "main_tsx_lines": {
+          "font-toggle": 13,
+          "font-more": 17,
+          "reading-size": 20,
+          "font-menu": 21
+        },
+        "menu_location_checks": 3,
+        "capture_sha256": "03d1db5360c6c395515871aaed9f8deb37e0436f0d7f7f0037d67f723c272a5d"
+      }
+    }
+  },
+  "after_callback_fix": {
+    "ended_utc": "2026-12-20T01:20:36.189011+00:00",
+    "sdk_sha256": "79599cecf39a32e02b0698debcc91fc2f0a4f1a1685dddd2e07f5ab0d17c3655",
+    "notes_release_sha256": "b69fb03c1e8e4e594e9cfcc2c3ae519b86b8d932495b8e7f43116a0581e66eaa",
+    "guide_release_sha256": "d734d46567b21edc1d3fd713a105c59c0beafd21357c3a7916ff13723b741b10",
+    "debug_sha256": "ed9869146ce9406980b129e63561503a513d3b7f76637fa1d01dca77d272953d",
+    "results": {
+      "native": {
+        "methods": [
+          "secondary",
+          "menu-key",
+          "shift-f10",
+          "explicit"
+        ],
+        "reading_line_heights": [
+          20.0,
+          25.0,
+          17.5,
+          20.0
+        ],
+        "main_tsx_lines": {
+          "font-toggle": 13,
+          "font-more": 17,
+          "reading-size": 20,
+          "font-menu": 21
+        },
+        "menu_location_checks": 4,
+        "capture_sha256": "dfe281d385c69660f883e8632ac9a005c5a158eff9b0fd939658e1a0de94f588",
+        "capture": "native-context.png"
+      },
+      "web": {
+        "methods": [
+          "secondary",
+          "shift-f10",
+          "explicit"
+        ],
+        "reading_line_heights": [
+          20.0,
+          25.0,
+          17.5,
+          20.0
+        ],
+        "main_tsx_lines": {
+          "font-toggle": 13,
+          "font-more": 17,
+          "reading-size": 20,
+          "font-menu": 21
+        },
+        "menu_location_checks": 3,
+        "capture_sha256": "4d7703f90ae88a632c4866d3bbbc3c44c47bd36664bab05c2bd18f0850037679",
+        "capture": "web-context.png"
+      }
+    }
+  }
+}

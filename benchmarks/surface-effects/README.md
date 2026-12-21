@@ -1,6 +1,10 @@
 # IR18 / IR19 · Concurrent GPUI roots, compositing and hit testing
 
-## Reproduction
+## Historical scope
+
+The results and reproduction commands below apply to the [original checkout](https://github.com/tims-SP/Cavetto/tree/2c7a219d27e72f261bbbc8a8215b8d1b99f1c790). Use the [current procedure](#current-measurement-procedure) for a fresh [Rune](../../docs/specs/rune-backend.md) run. Keep all previously recorded samples and hashes separate.
+
+## Historical reproduction
 
 Use a prepared Linux desktop development checkout with X11, Vulkan, Xvfb, xauth, xdotool and ImageMagick `import`. The driver focuses its own GPUI window and sends native mouse events. Run it on a private X display. This capture used Mesa lavapipe, a four-CPU quota shared with other work and the debug profile with debug symbols disabled. Set `VK_DRIVER_FILES` to the installed lavapipe Vulkan ICD file to reproduce the software backend.
 
@@ -40,3 +44,16 @@ Each of six cases ran three times in a fresh process, reversing case order in th
 The four-root overlay case used 1,728 KiB of compositor targets and median encode time rose to 10.13 ms from 2.08 ms for four plain roots. Both effects cases had long intervals over 25 ms. The shared machine had other active workloads, so tail ordering between those cases needs a controlled recheck. The initial [unfocused control](unfocused/report.json) also captured [900 intervals](unfocused/frames.csv), all over 25 ms with medians near 48 ms even for one plain root. This led to the explicit focus step in the runner. Its earlier driver hash predates the focus option. Both captures used the same binary.
 
 `through_paint_us` spans the start of the view render through a final GPUI canvas paint marker. `paint_interval_us` spans consecutive markers. The marker reads the latest WGPU counters from the preceding submission. `frame_encode_ms` is CPU wall time for WGPU encoding through queue submission, which may include waiting. These samples do not measure GPU execution duration, T4 presentation, physical input latency or refresh-rate compliance. This diagnostic covers simultaneous visible roots in one window. Hidden-app scheduling, device loss, and physical-device behavior remain unmeasured.
+
+## Current measurement procedure
+
+Build the [current example](../../crates/cavetto-rune-host-renderer/examples/surface_effects.rs) and start the [runner](../../tools/bench/run_surface_effects.py) on a fresh Xvfb display. Set `CAVETTO_DISPLAY` to the actual screen configuration and renderer observed for the run. Install Xvfb, xauth, xdotool and ImageMagick. Use a separate output directory with `--background` for unfocused windows.
+
+```sh
+cargo build --locked --profile bench-release -p cavetto-rune-host-renderer --example surface_effects
+xvfb-run -a -s '-screen 0 1280x900x24' python3 tools/bench/run_surface_effects.py \
+  --binary target/bench-release/examples/surface_effects --out "$(mktemp -d)" \
+  --display "$CAVETTO_DISPLAY"
+```
+
+These commands define a new run. This report contains no measured Rune baseline.

@@ -2,7 +2,7 @@
 
 > **Status:** R6.2/R6.3 研究交接快照；#62 已于 2026-12-16 决策 **暂不启动 R6.4–R8**，保持 GPUI 为唯一生产 UI 后端，不构成现行后端契约。
 
-> 2026-12-15 收尾快照（R6.2 + R6.3 1–28 项已闭环验证）。本文是实验进度、实测边界、复现入口与待验收清单，不是新的架构契约或产品支持声明。当前 Cavetto 唯一生产 UI 后端仍为 GPUI；以 [UI Backend Architecture](../specs/gpui-backend.md)（CTR-UI-BACKEND-ARCH，最初 PR [#44](https://github.com/tims-SP/Cavetto/pull/44)）为所有权与采用边界。主仓库只收录本研究交接，不引入实验适配器、Flutter 依赖或稳定 ABI。
+> 2026-12-15 收尾快照（R6.2 + R6.3 1–28 项已闭环验证）。本文是实验进度、实测边界、复现入口与待验收清单，不是新的架构契约或产品支持声明。当前 Cavetto 唯一生产 UI 后端仍为 GPUI；以 [UI Backend Architecture](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/docs/specs/gpui-backend.md)（CTR-UI-BACKEND-ARCH，最初 PR [#44](https://github.com/tims-SP/Cavetto/pull/44)）为所有权与采用边界。主仓库只收录本研究交接，不引入实验适配器、Flutter 依赖或稳定 ABI。
 
 ## 0. 决策结论（#62，2026-12-16）
 
@@ -222,4 +222,4 @@ python3 experiments/impeller-scene-r6/analyze.py evidence full
 
 ## 8. 下一步交接说明
 
-R6.2 + R6.3 第 1–28 项已在 `tims-SP/github-actions-lab`（commit [`b0f0659`](https://github.com/tims-SP/github-actions-lab/commit/b0f0659)，[Run 49558493431](https://github.com/tims-SP/github-actions-lab/actions/runs/49558493431)）完成闭环验证，成果与代价已如实同步入本 PR 文档，后续议程已收口至 [Issue #62](https://github.com/tims-SP/Cavetto/issues/62)。任何后续 R6.4–R8 迭代均须遵守 [UI_BACKEND_ARCHITECTURE.md](../specs/gpui-backend.md) 规则 `A13`（严禁第三方引擎 Fork / 私有接口 / 侵入式补丁，不以 GPUI 为唯一计算提供者，按公开接口双向按需交换与后端自治原则演进）。
+R6.2 + R6.3 第 1–28 项已在 `tims-SP/github-actions-lab`（commit [`b0f0659`](https://github.com/tims-SP/github-actions-lab/commit/b0f0659)，[Run 49558493431](https://github.com/tims-SP/github-actions-lab/actions/runs/49558493431)）完成闭环验证，成果与代价已如实同步入本 PR 文档，后续议程已收口至 [Issue #62](https://github.com/tims-SP/Cavetto/issues/62)。任何后续 R6.4–R8 迭代均须遵守 [UI_BACKEND_ARCHITECTURE.md](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/docs/specs/gpui-backend.md) 规则 `A13`（严禁第三方引擎 Fork / 私有接口 / 侵入式补丁，不以 GPUI 为唯一计算提供者，按公开接口双向按需交换与后端自治原则演进）。

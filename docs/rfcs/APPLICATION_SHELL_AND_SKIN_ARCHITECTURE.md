@@ -65,7 +65,7 @@ An installed App, a running App instance, an embedded Surface instance, a window
 - Commit changes independently. Measure whether updating one root rebuilds unrelated roots. Prefer direct subtree composition where supported. Use offscreen passes when required by effects or backend constraints.
 - On hide, reduce work according to visibility and provider needs. A retained snapshot is optional and must respect current access. On detach, release view resources, listeners and placement leases. Discard late updates. On provider failure, isolate the affected placement and allow retry.
 
-Keep the contract independent of the JS engine and UI backend. Test the current implementation against [Host state](../../crates/cavetto-gpui-host-renderer/src/host_state.rs) and [Scene rendering](../../crates/cavetto-gpui-host-renderer/src/renderer.rs). Logical ownership alone does not sandbox hostile code. Validate isolation, resource limits and recovery before claiming support for untrusted executable packages.
+Keep the contract independent of the JS engine and UI backend. Test the current implementation against [Host state](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/crates/cavetto-gpui-host-renderer/src/host_state.rs) and [Scene rendering](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/crates/cavetto-gpui-host-renderer/src/renderer.rs). Logical ownership alone does not sandbox hostile code. Validate isolation, resource limits and recovery before claiming support for untrusted executable packages.
 
 ## 6. Device adaptation and authoring
 

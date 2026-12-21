@@ -79,6 +79,7 @@ pub struct CapabilitySupportEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TargetCapabilityInventory {
+    pub backend: String,
     #[serde(flatten)]
     pub engine: crate::EngineIdentity,
     pub target_os: String,
@@ -90,6 +91,7 @@ pub struct TargetCapabilityInventory {
 impl TargetCapabilityInventory {
     pub fn build(
         target_os: &str,
+        backend: &str,
         target: crate::DebugTargetDescriptor,
         hmr_supported: bool,
         live: crate::LiveHostCapabilities,
@@ -98,6 +100,7 @@ impl TargetCapabilityInventory {
         let frame_eval = target.frame_eval_supported();
         Self {
             engine: target.engine,
+            backend: backend.to_owned(),
             target_os: target_os.to_string(),
             framework: target.framework,
             build_profile: target.build_profile,
@@ -338,7 +341,7 @@ impl InterventionEngine {
             g.seq
         };
         let env = EvidenceRecordEnvelope {
-            envelope_version: 1,
+            envelope_version: cavetto_evidence_store::ENVELOPE_VERSION,
             record_id: format!("rec-iv-{}", Uuid::new_v4()),
             record_kind: RecordKind::Event,
             event_name: event_name.to_string(),

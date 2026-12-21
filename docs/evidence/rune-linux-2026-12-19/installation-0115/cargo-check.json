@@ -1,0 +1,35 @@
+{
+  "method": "Re-checked a later Cargo --message-format=json receipt for the same cached binary. This is a separate verification, after the original direct build.",
+  "cargo_jsonl_sha256": "8ef56768174d41a604bac4bffadb142ae11449a0a5ab14f132a7e6e3f1e562a2",
+  "gates": {
+    "c5c406b01c4fe9f1d66768514a784686c7a2898102cb3163af697302fb71fd91": "Nominal host identity and profile verified",
+    "16e02927d00d160ed43f78b13070b7798aac6c152b4ce09b099f4b885f7abc4d": "Expected a minimal SpiderMonkey adapter without development features"
+  },
+  "cavetto_spidermonkey": {
+    "profile": {
+      "opt_level": "3",
+      "debuginfo": 0,
+      "debug_assertions": false,
+      "overflow_checks": false,
+      "test": false
+    },
+    "features": [
+      "devtools"
+    ],
+    "fresh": true
+  },
+  "cavetto": {
+    "profile": {
+      "opt_level": "3",
+      "debuginfo": 0,
+      "debug_assertions": false,
+      "overflow_checks": false,
+      "test": false
+    },
+    "features": [
+      "bundled-desktop",
+      "spidermonkey"
+    ],
+    "fresh": true
+  }
+}

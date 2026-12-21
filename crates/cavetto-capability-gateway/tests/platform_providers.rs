@@ -1,8 +1,12 @@
 use cavetto_capability_gateway::{
     CapabilityBackend, CapabilitySupport, DynamicPermissionEngine, GrantScope, LinuxHostBackend,
-    MacosHostBackend, PermissionState, TargetProfileHostBackend, WindowsHostBackend,
+    MacosHostBackend, PermissionError, PermissionState, TargetProfileHostBackend,
+    WindowsHostBackend,
 };
 use cavetto_evidence_store::ExecutionContext;
+use cavetto_platform_core::{
+    AvailabilityState, DeploymentReadiness, DomainResolution, SupportState,
+};
 use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -20,51 +24,63 @@ fn test_ctx(tag: &str) -> ExecutionContext {
 }
 
 #[test]
-fn six_target_domain_providers_compose_permissions_and_preserve_honest_support() {
+fn profile_health_reports_the_real_host_without_inventing_a_device_or_renderer() {
+    let dir = TempDir::new().unwrap();
+    for (target, implementation) in [
+        ("ios", "ios-host-process"),
+        ("android", "android-host-process"),
+        ("web", "web-preview-host-process"),
+    ] {
+        let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let backend = TargetProfileHostBackend::for_target(target, dir.path().join(target), engine)
+            .unwrap();
+        let health = backend.probe_all().into_iter().find(|(d, _)| d.id == "os.health").unwrap();
+        assert_eq!(health.1, CapabilitySupport::Supported { backend: implementation.into() });
+        let payload = backend.invoke(&test_ctx(target), "os.health", "probe", &json!({})).unwrap();
+        assert_eq!(payload["platform"], target);
+        assert_eq!(payload["host_platform"], std::env::consts::OS);
+        assert_eq!(payload["host_arch"], std::env::consts::ARCH);
+        if target == std::env::consts::OS {
+            assert_eq!(payload["arch"], std::env::consts::ARCH);
+        } else {
+            assert_eq!(payload.get("arch"), Some(&serde_json::Value::Null));
+        }
+        let snapshot = backend.environment().snapshot("os.health").unwrap();
+        assert_eq!(snapshot.payload, payload);
+        assert_eq!(snapshot.provenance.source_api, implementation);
+        assert!(snapshot.provenance.api_version.is_none());
+    }
+}
+
+#[test]
+fn a_misspelled_profile_cannot_create_a_web_store() {
     let dir = TempDir::new().unwrap();
     let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+    let root = dir.path().join("never-created");
+    let target = TargetProfileHostBackend::for_target("andriod", root.clone(), engine);
+    assert!(target.is_err());
+    assert!(!root.exists());
+}
 
-    let backends: Vec<(&str, Arc<dyn CapabilityBackend>)> = vec![
-        (
-            "linux",
-            Arc::new(LinuxHostBackend::new(dir.path().join("linux"), engine.clone()).unwrap()),
-        ),
-        (
-            "macos",
-            Arc::new(MacosHostBackend::new(dir.path().join("macos"), engine.clone()).unwrap()),
-        ),
-        (
-            "windows",
-            Arc::new(WindowsHostBackend::new(dir.path().join("windows"), engine.clone()).unwrap()),
-        ),
-        (
-            "ios",
-            Arc::new(
-                TargetProfileHostBackend::for_target("ios", dir.path().join("ios"), engine.clone())
+#[test]
+fn six_target_domain_providers_compose_permissions_and_preserve_honest_support() {
+    let dir = TempDir::new().unwrap();
+    for expected_name in ["linux", "macos", "windows", "ios", "android", "web"] {
+        // Each host owns its registry. Sharing one engine would let the last
+        // profile silently replace the other five hosts' probe results.
+        let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let storage = dir.path().join(expected_name);
+        let backend: Box<dyn CapabilityBackend> = match expected_name {
+            "linux" => Box::new(LinuxHostBackend::new(storage.clone(), engine.clone()).unwrap()),
+            "macos" => Box::new(MacosHostBackend::new(storage.clone(), engine.clone()).unwrap()),
+            "windows" => {
+                Box::new(WindowsHostBackend::new(storage.clone(), engine.clone()).unwrap())
+            }
+            target => Box::new(
+                TargetProfileHostBackend::for_target(target, storage.clone(), engine.clone())
                     .unwrap(),
             ),
-        ),
-        (
-            "android",
-            Arc::new(
-                TargetProfileHostBackend::for_target(
-                    "android",
-                    dir.path().join("android"),
-                    engine.clone(),
-                )
-                .unwrap(),
-            ),
-        ),
-        (
-            "web",
-            Arc::new(
-                TargetProfileHostBackend::for_target("web", dir.path().join("web"), engine.clone())
-                    .unwrap(),
-            ),
-        ),
-    ];
-
-    for (expected_name, backend) in backends {
+        };
         assert_eq!(backend.platform_name(), expected_name);
         let ctx = test_ctx(expected_name);
         let probed = backend.probe_all();
@@ -86,6 +102,36 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
             !reports.is_empty(),
             "{expected_name}: ProviderRuntimeReport list must not be empty"
         );
+
+        // Only the Linux desktop adapter can prompt. A Web bridge running
+        // on Linux must never inherit the development machine's chooser.
+        let dialog = backend.file_dialog_report();
+        assert_eq!(dialog.deployment, DeploymentReadiness::Unknown);
+        if expected_name == "linux" && cfg!(all(target_os = "linux", feature = "linux-file-portal")) {
+            assert!(matches!(dialog.support, SupportState::Supported { .. }));
+            for availability in [&dialog.select_file, &dialog.open_folder] {
+                assert!(matches!(
+                    availability,
+                    AvailabilityState::Available | AvailabilityState::TemporarilyUnavailable { .. }
+                ));
+            }
+        } else {
+            assert!(matches!(dialog.support, SupportState::Unsupported { .. }));
+            assert!(matches!(dialog.select_file, AvailabilityState::Unavailable { .. }));
+            assert!(matches!(dialog.open_folder, AvailabilityState::Unavailable { .. }));
+        }
+        let picker = reports.iter().find(|r| r.feature == "file.picker");
+        if matches!(expected_name, "linux" | "windows" | "macos") {
+            let support = &picker.expect("host selection provider").support;
+            if expected_name == "linux" || expected_name == std::env::consts::OS {
+                assert!(matches!(support, SupportState::Supported { implementation, .. }
+                    if implementation == &format!("{expected_name}-host-confirmed-selection")));
+            } else {
+                assert!(matches!(support, SupportState::Unsupported { .. }));
+            }
+        } else {
+            assert!(picker.is_none());
+        }
 
         let _ = backend.sync_os_permissions(&ctx, "storage.app");
 
@@ -109,12 +155,65 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
             .expect("storage.app get");
         assert_eq!(get_res["value"], expected_name);
 
-        // clipboard / credentials.secure never leak past default-deny without grant
-        let denied = backend.invoke(&ctx, "credentials.secure", "get", &json!({ "key": "k" }));
-        assert!(
-            denied.is_err(),
-            "{expected_name}: credentials.secure must deny without grant"
+        let cap = "credentials.secure";
+        let (descriptor, support) = probed.iter().find(|(d, _)| d.id == cap).unwrap();
+        assert!(descriptor.requires_permission);
+        assert!(matches!(support, CapabilitySupport::Unsupported { .. }));
+        let report = reports.iter().find(|r| r.feature == cap).unwrap();
+        assert!(matches!(report.support, SupportState::Unsupported { .. }));
+        assert!(matches!(
+            report.availability,
+            AvailabilityState::Unavailable { .. }
+        ));
+        assert!(matches!(
+            report.deployment,
+            DeploymentReadiness::RestrictedByPolicy { .. }
+        ));
+        assert!(matches!(
+            backend.registry().unwrap().resolve_feature(cap, cap),
+            DomainResolution::Unavailable { .. }
+        ));
+        for scope in [
+            GrantScope::AllowOnce,
+            GrantScope::Session,
+            GrantScope::Persistent,
+        ] {
+            assert!(matches!(
+                engine.grant(&ctx, cap, scope),
+                Err(PermissionError::UnsupportedCapability { .. })
+            ));
+        }
+        assert!(matches!(
+            engine.register_handle(cap, "gen-1", "vault"),
+            Err(PermissionError::UnsupportedCapability { .. })
+        ));
+        assert!(matches!(
+            engine.register_session_handle(cap, "gen-1", "vault", Arc::new(|| {})),
+            Err(PermissionError::UnsupportedCapability { .. })
+        ));
+        for action in ["get", "set", "delete"] {
+            let error = backend
+                .invoke(
+                    &ctx,
+                    cap,
+                    action,
+                    &json!({"key":"k", "value":"test-only-marker"}),
+                )
+                .unwrap_err();
+            assert!(
+                error.contains("UNSUPPORTED_CAPABILITY"),
+                "{expected_name}: {error}"
+            );
+            assert!(!error.contains("test-only-marker"));
+        }
+        assert!(engine.pending_prompts().is_empty());
+        assert_eq!(
+            engine.evaluate(&ctx, cap, None, None, true).state,
+            PermissionState::Unsupported
         );
+        assert!(!storage.join(".secure_credentials.json").exists());
+        assert!(!storage.join(".keychain_scoped.json").exists());
+        assert!(!storage.join(".dpapi_scoped.json").exists());
 
         // Host-directory sync is deferred across ALL 6 platforms and must honestly report Unsupported.
         let (_, sync_sup) = probed
@@ -144,24 +243,26 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
         }
     }
 
-    // Grant credentials.secure and confirm invocation succeeds on host-profiled backends,
-    // then revoke and confirm immediate state transition.
+    // Preserve a complete positive permission, invocation and revocation
+    // cycle using an explicitly supported host operation.
+    let engine = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+    let backend = LinuxHostBackend::new(dir.path().join("grant"), engine.clone()).unwrap();
     let ctx = test_ctx("grant-cycle");
-    engine
-        .grant(&ctx, "credentials.secure", GrantScope::Session)
-        .unwrap();
-    let mac = MacosHostBackend::new(dir.path().join("mac-grant"), engine.clone()).unwrap();
-    let cred_set = mac.invoke(
-        &ctx,
-        "credentials.secure",
-        "set",
-        &json!({ "key": "tok", "value": "secret-123" }),
+    let cap = "file.picker";
+    let routes = backend.file_dialog_report();
+    let selection = json!({"picked_path":dir.path().join("selected.txt")});
+    engine.grant(&ctx, cap, GrantScope::Session).unwrap();
+    assert_eq!(
+        backend.invoke(&ctx, cap, "select", &selection).unwrap()["selected"],
+        selection["picked_path"]
     );
-    assert!(cred_set.is_ok(), "expected granted credentials.secure set ok: {cred_set:?}");
-
     engine
-        .deny_or_revoke(&ctx, "credentials.secure", true, "os revoke test")
+        .deny_or_revoke(&ctx, cap, true, "os revoke test")
         .unwrap();
-    let eval_revoked = engine.evaluate(&ctx, "credentials.secure", None, None, false);
-    assert_eq!(eval_revoked.state, PermissionState::Revoked);
+    assert_eq!(
+        engine.evaluate(&ctx, cap, None, None, false).state,
+        PermissionState::Revoked
+    );
+    assert!(backend.invoke(&ctx, cap, "select", &selection).is_err());
+    assert_eq!(backend.file_dialog_report(), routes);
 }

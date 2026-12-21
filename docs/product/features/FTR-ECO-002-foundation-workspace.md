@@ -1,33 +1,105 @@
 # Foundation workspace
 
-Cavetto's Foundation workspace hosts eight bundled [SolidJS](../../specs/scene-and-host.md) applications—Shell, Feed Reader, Staging Board, File Manager, Home, Images, Books and Video—on one [Core](../../../crates/cavetto-core/README.md) and [Foundation Host](../../../crates/cavetto-foundation-host/src/lib.rs). All upper-layer application UI is written in [SolidJS](../../specs/scene-and-host.md)/TSX through [SpiderMonkey](../../specs/runtime-and-core.md) and [Scene](../../specs/scene-and-host.md) mutations; there are no Rust/[GPUI](../../specs/gpui-backend.md) application views.
+The Foundation workspace bundles Shell, Feed Reader, Staging Board, File Manager, Home, Images, Books and Video. [SolidJS](../../specs/scene-and-host.md) applications use [SpiderMonkey](../../specs/runtime-and-core.md) and submit Scene mutations to the [Rune Host](../../specs/rune-backend.md). On Linux, [Core](../../../crates/cavetto-core/README.md) and the [Foundation Host](../../../crates/cavetto-foundation-host/src/lib.rs) own provider and storage operations. [Web Preview](../../../platforms/web/cavetto-foundation.js) runs the same application bundles through a browser adapter with different platform capabilities.
 
 ## Start and storage
 
-Run `npm run build` and `npm run dev` for the local development window, or `npm run preview:web` for the Web bridge. The Host loads the bundled release manifests, activates the eight application subjects and mounts their Surfaces into the replaceable Shell skins (`shell` columns/rows and `shell-deck`). Switching skins preserves provider generations and state.
+From the source checkout, run `npm run dev` for the Linux development window or `npm run preview:web` for the Web bridge. To build all release bundles separately, use `npm run build -- --all`. See the [setup instructions](../../../README.md) for prerequisites. Verify the packaged desktop launch separately.
 
-Each application owns its Three-Space boundary: business state lives under the Provider sandbox `business/` directory via `Core::data_dir`, regenerable caches (image thumbnails and previews) live under `Core::app_cache_dir`, small settings use `storage.app`, and user exports go to create-only [Cavetto Home](../../../crates/cavetto-core/src/storage.rs) files through `Core::write_home_file`. Uninstall retain keeps Provider business data, delete removes it, and cleanup removes caches without touching Cavetto Home.
+Start on Home with Board alongside it. Open Reader, Board, Files, Images, Books or Video from a launcher. The [workspace sections](../../../apps/foundation/workspace-sections.tsx) have these responsibilities.
+
+- **Home** shows launchers and customizable placements. Scroll down on a narrow window to reach Board and the session card. **Recently opened** keeps up to three distinct built-in apps opened in the current session. Automatic transitions do not add entries. An unavailable or uninstalled app drops out of the list, and restarting clears the list.
+- **Apps** lists the bundled applications. Where a trusted Host provides signed application management, it can show those entries too. Actions require a user gesture and a fresh Host authorization check.
+- **Activity** separates the latest Files result from submitted tasks. Cancelling the destination picker leaves task history intact. Desktop shows up to 50 tasks here and three on Home. Web Preview shows the most recent task. Open Files for the full receipt, including the path and checksum.
+- **Control** reports runtime, layout and capability information supplied by the Host.
+- **Settings** opens [seven sections](../../../apps/foundation/workspace-settings.tsx). Appearance changes the theme and General switches layouts. Storage & data opens Files or Activity. Privacy & security links to app details and sharing. Runtime & resources shows the current engine and running apps. Services & connections reports whether developer control and package management are available. About & recovery links to saves and app status.
+
+Use **Find** to search workspace pages and built-in apps. Press Tab to reach a matching entry and Enter to open it. Escape closes the search. On a desktop with package management, choose **Search installed apps** to filter **Apps** by name, app ID or declared capability. Search matches part of a value and ignores case. For example, search for `file.picker` to see which installed versions can request a file. Check **Details** before choosing **Open**. Each request still requires a new selection in the system dialog. **Show all apps** returns to the full list. Switching pages starts the new page at the top. Updates to the current page preserve its scroll container.
+
+Reader keeps the same article and page when its source reorders entries. When the selected article disappears, changes content or no longer has a unique identifier, collection stops until you select an article again. **Open first article** chooses the first unambiguous entry at the top of the list. Opening a replacement feed successfully starts a new selection. Cancelling or failing to save the replacement keeps the old selection.
+
+On desktop, **Apps → App connections** controls Reader to Board sharing and Board to Files saving. The initial built-in installation configures these two links when all three providers are new and no previous policy exists. An explicit revocation takes effect immediately. With the affected app open, use **Review sharing access** or **Review saving access** in the footer to return to Apps. Reader titles disappear from Board when sharing is off, and saving requires both links. Previously exported files stay in Cavetto Home. Changes to a participating installation, release or grant epoch retire that link. Use **Review access** and confirm the named connection in the desktop window to restore it. An RPC client cannot approve the request. See the [host authority rules](../../../crates/cavetto-foundation-host/README.md).
+
+Switching workspace layouts preserves application state. A Shell-only browser view sends `shellOnly: true` with `active: 0` and `mounts: []`. Keep provider Scenes private and route input only to the Shell. An ordinary workspace update without mounts must fail.
+
+On Linux, each application stores private business data in `business/` via `Core::data_dir`. Regenerable thumbnails and previews use `Core::app_cache_dir`. Small preferences use `storage.app`. User exports go to create-only [Cavetto Home files](../../../crates/cavetto-core/src/storage.rs) through `Core::write_home_file`. An uninstall can retain or delete provider business data. Cache cleanup and removal of a library entry leave Home files in place.
 
 | Application | Capabilities | Persistence |
 |---|---|---|
 | Home | Add, reorder, resize, hide, duplicate and remove placements; corrupt layout falls back to the previous valid layout | `home.json` with `home.previous.json` backup |
-| Images | Import local library images, edit rotation/mirror/monochrome/square/brightness/favorite, tag, export PNG, remove | `images.json`, original under `images/`, export `Documents/images/image-<id>.png`, cache thumbnails/previews |
-| Books | Import text/Markdown/HTML/EPUB, page navigation, bookmarks, excerpts, markdown export, remove | `books.json`, book bytes under `books/`, export `Documents/books/excerpt-<hash>.md` |
-| Video | Import playlist references, select/play/pause/seek, next/previous, subtitle validation, remove | `videos.json`; media remains in the user library and is referenced by validated relative path |
+| Images | Choose and preview an image, rotate, mirror, crop to square, adjust brightness, toggle monochrome, favorite, hide, tag, export PNG and remove | `images.json`, native copy under `images/`, temporary thumbnails and previews, export `Documents/images/image-<id>.png` |
+| Books | Choose a book, page through text, bookmark a passage, save and browse excerpts, export a chosen quotation to Markdown and remove a book | `books.json`, native copy under `books/`, export `Documents/books/excerpt-<hash>.md` |
+| Video | Add a reference, select, seek, switch videos and remove a playlist item. Linux and the Web Preview with media assets support inline playback and captions. | `videos.json` keeps relative paths, positions and caption text. Media files stay in Cavetto Home. |
 | Feed Reader / Staging Board / File Manager | Existing local feed reading, board collection and explicit article export | `cavetto-host-feeds` business/cache split, board JSON, task journal and Cavetto Home exports |
+
+## Using the media library
+
+Open **Files → Import a file…** where available. Select one supported image, book or video of at most 32 MiB. The Host copies it into `Imports/` under Cavetto Home. The source stays in place. Choose a different name if the destination already exists. Empty files, hidden names and links are rejected by the desktop importer. Linux and Web Preview also accept SRT and WebVTT subtitle files up to 512 KiB. Browser import supports text, Markdown and HTML books. Use Linux for EPUB.
+
+**Files** lists supported direct imports, saved articles named `article-<16 lowercase hex digits>.txt` in Documents or Archive, book excerpts named `excerpt-<12 lowercase hex>.md` in Documents/books, and images named `image-<16 lowercase hex>.png` in Documents/images. Existing Imports and articles remain visible, and other paths are not listed. Storage totals include other Home files. Media apps scan for their own formats separately. When multiple files are listed, filter by name and choose **Clear** to restore the list. Search matches canonically equivalent Unicode spellings and preserves distinct original paths. An Agent can use `act file-search --action input --value "笔记"`, read the decimal `value` of `file-matches` and the paths in `file-list`, then run `act file-clear` through Dev CLI in the same controller session. The list supports up to 4096 entries. Web Preview also limits the serialized list to 960 KiB to leave room for the rest of the Files state. An oversized list shows an error and leaves stored files intact.
+
+The Linux desktop uses `$XDG_DATA_HOME/cavetto/apps/foundation` for Cavetto Home, defaulting to `~/.local/share/cavetto/apps/foundation`. With `--data-dir DIR`, the library is `DIR/apps/foundation`. Development defaults to `.cavetto/core/apps/foundation`. You can also place regular files there and reopen the application. A scan surfaces up to 200 image candidates or 100 candidates of another media type, subject to format, size and traversal limits.
+
+Search now covers more than titles. Book search matches title, filename and author when available. Image and subtitle lists also match filenames, images match tags only within the current group, and excerpts match chapter and text. Web Preview text imports have no author. Picking a match pins only that list. Clicking an image selects it, while clicking a subtitle only highlights it.
+
+Files folder filters combine with the query. In the Dev CLI, `act excerpt-search --action input --value "sea"` then `query --id excerpt-matches`.
+
+After a verified copy, open **Images**, **Books** or **Video**. The matching app suggests the file as **Latest from Files** only if its own scan lists the exact relative path and it is still a candidate. A manual choice stays selected while available. **Use latest** switches the candidate without adding it. A new file selection clears the previous suggestion, even if cancelled or rejected. Suggestions are local to the running workspace. No selection, library entry or playback is committed by the suggestion.
+
+An Agent can compare the names of `book-candidate` and `book-origin` using Dev CLI `query --id`. When a manual choice takes priority, activate `book-latest` to return to the suggested file, verify its exact path, then activate `book-import` to add it. For Images and Video use the `image-` and `video-` prefixes. Opening the system chooser still requires a direct user action.
+
+1. Check the candidate path. When several files are available, use **Browse files** to search by name or folder, or step through them with **Previous file** and **Next file**. Selecting a result changes only the candidate. **Cancel** keeps the previous choice. Choose **Import image**, **Import book** or **Add video**. A file already listed under that name is omitted from the candidates.
+2. In **Images**, choose a file and use **Load preview** when offered. Edit the displayed item before exporting. **Favorites** and **Hidden images** filter the library. PNG export applies visual edits including rotation and brightness. If a destination already exists, move or rename the earlier export before trying again.
+3. In **Books**, filter by title and browse the shelf. The current passage stays open until you choose **Open book**. Adjust reading size or navigate to a bookmark. **Save excerpt** records a passage once. Browse saved excerpts, return to the matching passage when available or export the selected quotation.
+4. In **Video**, search the playlist by filename. **Select video** changes the current item. **Play** opens the selected file inside Video. The player adapts to the available width, with a height of 144 to 360 logical pixels. If audio output fails, reconnect the device and reopen the video. **Pause** holds the current frame. Check the video named in the subtitle heading. Choose a UTF-8 SRT or WebVTT file from Home under **File to load** and press **Load subtitles**. The filename identifies the candidate. Only a successful **Replace subtitles** changes a loaded track. **Clear subtitles** removes the saved caption copy and preserves the source file. Switching away closes the player. Reopening restores the last saved position without autoplay.
+5. Confirm removal for the displayed entry. Changing the candidate cancels the prompt. Removing a book clears its bookmarks and reading position. Saved excerpts, originals and previously exported files remain available.
+
+## Timed text on embedded video
+
+The [shared subtitle parser](../../../crates/cavetto-host-video/src/captions.rs) accepts UTF-8 SRT and WebVTT up to 512 KiB. A leading byte-order mark, CRLF, multiple lines and out-of-order cues are supported. Choose up to 4,096 cues in the first 24 hours of playback. Each cue needs nonempty text, no more than 16 lines and at most 4,096 UTF-8 bytes of visible text. Invalid times, reversed or empty intervals, missing text, malformed encoding or more than eight simultaneous cues reject the selection. A failed selection must preserve the current track.
+
+The host stores validated source text privately. Only the result of `TimedCaptions::text_at` belongs on the video surface. Query it with the current media position in microseconds after playback, seeking or pausing. The start is inclusive, the end is exclusive. Empty intervals between captions clear the overlay. When cues overlap, display their lines in start-time order, breaking ties by file order. Render them as plain text, including in a browser. Ignore positioning, style and comment blocks. Do not interpret markup, load links or submit subtitle text to a remote service.
+
+The parser has no decoder or window dependency. The same contract applies to Linux, Windows, macOS, Android, iOS and Web. Parser tests exercised Linux x86-64 and WASI under Node. Windows cross-compiled metadata and the WebAssembly library build only check compilation. Playback surfaces, clock synchronization, text layout and font coverage require separate checks on each target. Standalone player evidence does not verify embedded rendering.
+
+Run the format checks independently of the playback backend from the repository root.
+
+```sh
+checks=$(mktemp -d)
+rustc --edition 2021 --test crates/cavetto-host-video/src/captions.rs -o "$checks/captions"
+"$checks/captions"
+```
+
+For playback acceptance, load a track with overlapping Chinese and English cues. Pause at a boundary, seek backward into an overlap, seek past the final cue, switch videos and clear the track. Check the painted lines against the actual media position and confirm that old text disappears. Repeat with an invalid replacement and confirm that the previous track is still selectable.
 
 ## Behavior and limits
 
 - **Capability reuse.** Image processing uses `cavetto-host-images`, book parsing `cavetto-host-books`, video validation/captions `cavetto-host-video`, layout persistence `cavetto-host-home`, feed parsing/caching `cavetto-host-feeds` and local/DAV storage `cavetto-host-files`. The Host reuses these L2 providers rather than duplicating desktop state.
 - **Authority.** Core validates package identity, resolves declared operation versions and routes input through the mounted Surface revision. Each provider action is accepted only from its own mounted owner; cross-provider actions and invalid parameters are rejected.
-- **Web bridge.** `platforms/web/cavetto-foundation.js` mirrors the same Action/state contract over OPFS/IndexedDB, including conflict-safe Cavetto Home exports and available-library candidate scans.
-- **Limits.** Headless logic and state-machine tests are complete. Real hardware playback (mpv/GPU), device-specific input, WebDAV accounts and production signing require separate platform verification. Video playback persistence and subtitle validation are implemented; decoding/rendering is a platform adapter concern.
+- **Capacity.** The library accepts up to 200 images of 48 MiB each, 64 books of 32 MiB each, 500 excerpts and 64 video references to files of up to 512 MiB. Supported video containers are MP4, Matroska and WebM. Caption files are limited to 512 KiB. Format decoding, available storage and index limits can further constrain imports.
+- **Linux player.** The worker reads an already authorized file. Rune displays the frame inside the clipped media area. The default ALSA PCM may route through a PulseAudio or PipeWire plugin. Test with a physical output before claiming audible playback or synchronization.
+- **Web bridge.** [The Web adapter](../../../platforms/web/cavetto-foundation.js) uses OPFS or IndexedDB for the current browser origin. The Web and Linux windows share application code and have separate libraries. Web image previews use browser decoders and OffscreenCanvas. A changed or missing Home source must be restored or reimported to export. Web reads UTF-8 text, basic Markdown headings and an inert HTML text projection. EPUB requires the native reader. A Web Preview with the static reactor, caption bridge and Worker can play local videos and save progress. Playback requires a browser gesture. A legacy browser-only run does not establish static decoder acceptance.
+- **Recovery.** Native provider indexes reject oversized files and filesystem links. A failed index load must preserve existing data and leave the other applications usable. During playback a checkpoint is saved approximately every five seconds, so an abrupt exit may lose the latest progress. Physical GPU/audio output, device-specific input, WebDAV accounts and production signing need separate platform checks.
+
+## Embedded video
+
+The shared Video app places the transport controls above the picture so opening the surface keeps Pause in reach. The clock appears below the picture, ahead of the file name. The playlist panel groups imports and subtitle controls. The subtitle heading names the current video even when you highlight another playlist entry. “File to load” identifies a candidate. If replacement fails, the previous track remains active.
+
+To check the installed Linux app, run `python3 tools/e2e/run-linux-installed-video.py --desktop "$(command -v cavetto)" --out target/installed-video` using a new output directory. The [test](../../../tools/e2e/run-linux-installed-video.py) uses the desktop suite’s X11 prerequisites and FFmpeg to create a disposable clip. It uses the normal launcher window size, real X11 input, alternating video frames and private ALSA output. It does not measure speaker quality or GPU acceleration.
+
+For a quick edit cycle, run `node tools/build.mjs --target=video` in a built workspace, then `python3 tools/e2e/run-web-media.py --desktop-window --out target/preview-video`. The 960 × 720 browser viewport reserves 40 pixels for preview controls. Both checks exercise the same 960 × 680 application area and [clip](../../../tools/e2e/video_window.py). Run `python3 tools/e2e/video_window.py --desktop "$(command -v cavetto)" --preview target/preview-video --linux target/installed-video` from the built workspace. It checks the tested executable, its embedded video.js, the preview bundle digest, the clip digest, every screenshot checksum and the four shared button positions. Both movie regions must remain pixel-identical during pause. Preview checks the paused clock’s visible bounds and the contrast of its painted region. The clock must hold for at least 2.1 seconds and advance from the paused position after one click. Linux checks silent PCM during the hold and audible samples after resume. The installed window test alone cannot establish the exact resume timestamp. Run the full media suite separately for subtitle timing, persistence and permissions.
+
+The [build recipe](../../../tools/build_media.py) pins FFmpeg 8.1.4 and miniaudio 0.11.23 by SHA-256. Native Cargo builds and the WebAssembly reactor share the [decoder ABI](../../../crates/cavetto-host-video/native/decoder.h). Input is bounded random access to one authorized file or Blob. FFmpeg has no URL protocols, network access, programs or external playlist reader. Output is SDR RGBA8 and interleaved 48 kHz float stereo with microsecond timestamps. The player confirms a seek only once a new frame has been accepted. A position saved for a closed item is a resume request. A paused item retains its visible frame until stop, replacement or revocation.
+
+The shared [six-platform decision and outstanding checks](../feature-catalog.md) are tracked under `M4-VIDEO`. Native device adapters target ALSA on Linux, WASAPI on Windows, CoreAudio on macOS and iOS, and AAudio on Android. The browser uses a dedicated WASI Worker, canvas and Web Audio. Linux software output and Chromium Preview results do not verify the other hosts. The native transport test exercises 2× playback with a corresponding pitch change. There is no public speed selector. HDR tone mapping, commercial codec distribution rights, hardware decoding and physical output still require acceptance.
+
+For offline builds, use the [cache instructions](../../../README.md#run-cavetto-from-source). For redistribution, include the matching Cavetto source, FFmpeg source and any changes, license text and a tested relinking path. The generated notices and download URLs alone do not close this release requirement. See the [native and WASI comparison](../../evidence/rune-linux-2026-12-19/static-decoder/README.md) for fixture generation, exact build commands and measured AAC differences.
 
 ## Acceptance
 
 ```sh
-cargo test --locked -p cavetto-foundation-host --offline
-cargo test --locked -p cavetto-foundation --offline
+cargo test --locked -p cavetto-foundation-host
+cargo test --locked -p cavetto-foundation
 npm run typecheck
 npm run test:protocol
 npm run test:ts
@@ -35,3 +107,34 @@ python3 -m unittest discover -s tools/tests -v
 ```
 
 `crates/cavetto-foundation-host/src/permissions.rs` drives all eight applications through Core, covering Home layout edits, Images import/edit/tag/export conflict/remove, Books paging/bookmarks/excerpts/export, Video seek/subtitle validation, cache cleanup, restart recovery and tiered uninstall.
+
+Use the FFmpeg command line only to create test files. These worker and authorization checks consume a private ALSA null device. They verify frame delivery, audio scheduling, captions, pause, seek, cancellation and recovery. Use the GUI scenario below to test window input and painting.
+
+```sh
+fixture=$(mktemp -d)
+printf 'pcm.!default {type null}\n' > "$fixture/alsa.conf"
+export ALSA_CONFIG_PATH="$fixture/alsa.conf"
+CAVETTO_REQUIRE_AUDIO=1 cargo test --locked -p cavetto-host-video --lib real_ -- --ignored --test-threads=1
+ffmpeg -loglevel error -f lavfi -i testsrc2=s=160x90:r=20 -f lavfi -i sine=frequency=440 \
+  -t 8 -c:v mpeg4 -c:a aac "$fixture/clip.mp4"
+CAVETTO_TEST_VIDEO="$fixture/clip.mp4" cargo test --locked -p cavetto-foundation-host \
+  --lib real_video -- --ignored --test-threads=1
+unset ALSA_CONFIG_PATH
+```
+
+For Linux, build the application bundles, development Host and CLI. Install Xvfb, xauth, xfwm4, D-Bus, xprop, xdotool, ImageMagick, Pillow, ffmpeg, ffprobe and the ALSA runtime. Run the [native media scenario](../../../tools/e2e/run-linux-media.py) with a new evidence directory. The CLI locates painted controls. X11 input operates the actual windows.
+
+```sh
+npm run build -- --all
+cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host -p cavetto-dev-cli --bin cavetto-dev
+python3 tools/e2e/run-linux-media.py --out target/reports/linux-media
+```
+
+With CJK fonts installed, run the [workspace checks](../../../apps/foundation/README.md) in separate private X11 sessions. The [reading run](../../evidence/rune-linux-2026-12-19/workspace/reading/report.json) checks the visible heights of both lines of the selected title in split view. The [320 × 568 run](../../evidence/rune-linux-2026-12-19/workspace/narrow-current/report.json) and [1.5× run](../../evidence/rune-linux-2026-12-19/workspace/scaled-current/report.json) cover the five main pages, keyboard search, access to the app connections list, theme persistence and clearing recent history after restart. These runs use a development Host and release JS bundles.
+
+For Web, build the bridge, Rune and SpiderMonkey WASM assets, Dev CLI and Foundation release bundles using the [browser development instructions](../../../README.md#browser-development). Install Chromium, Playwright, Pillow and ffmpeg. The [Web media scenario](../../../tools/e2e/run-web-media.py) seeds Home files in a disposable browser profile. It uses real browser clicks, checks color and monochrome pixels, export bytes, hashes and duplicate quotes, then restarts the bridge and Workers on the same origin. Each storage mode requires a separate report. For both platforms, record the exact Host and assets used. Historical renderer runs cannot verify the current builds.
+
+```sh
+python3 tools/e2e/run-web-media.py --storage OPFS --require-static --out target/reports/web-media-opfs
+python3 tools/e2e/run-web-media.py --storage IndexedDB --require-static --out target/reports/web-media-indexeddb
+```

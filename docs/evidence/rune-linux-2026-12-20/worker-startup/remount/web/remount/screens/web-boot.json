@@ -1,0 +1,10 @@
+{
+  "elapsed_ms": 22461,
+  "node_count": 184,
+  "frame_seq": 3,
+  "revision": 1,
+  "content_revision": 1,
+  "backend": "rune",
+  "renderer": "cpu",
+  "worker_booted": true
+}

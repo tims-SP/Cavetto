@@ -1,0 +1,50 @@
+{
+  "platform": "Linux x86_64, Xvfb with xfwm4, Rune native window, SpiderMonkey",
+  "host_build": "Development ELF in the 01:05 UTC build batch on 2026-12-20",
+  "command": "python3 tools/e2e/run-linux-connections.py --host <kit>/cavetto-dev-host --cli <kit>/cavetto-dev --out <new-dir>",
+  "exit": 0,
+  "scripts_sha256": {
+    "tools/e2e/run-linux-workspace.py": "286005d4dd983b1d49d359bc225f647c7b24af9ef7cc07a21998ab54a4a2533d",
+    "tools/e2e/run-linux-connections.py": "090b735c26ffbb6a7ba96406c427897bad68e264620382b033c6bb62fe443120",
+    "tools/e2e/foundation_x11.py": "e097b9132222d50b765779e835e995e6bb7b57f7faf94b7e4e526755541975a8",
+    "tools/e2e/run-foundation-cli.py": "f30b7d888c9a198d6b4ff08455bd1d0d5bd6859bada3c315836dbf9e033f9ff9",
+    "tools/e2e/project_x11.py": "aa561795107e7293269df0eccea8883263fdbbcc87d81969a36dc947ee565df4",
+    "tools/e2e/foundation_pixels.py": "eaefb2f8bc373dcfce4e37e088413d87069c3f711b06873699dd2f28c9daceff"
+  },
+  "scope": [
+    "X11 XTEST with an isolated profile. This checks the developer host with packed release JS. The digest check also identified those same JS bytes in the corresponding desktop executable.",
+    "Bindings and script snapshots are specific to this build. The shared/scene.js input predates deb243d and has SHA-256 1d9bda59b0b2e13ba194e4d24c9d2a3854549541e975b9e549ba246162099acc.",
+    "Image references are relative to this directory. If a capture is absent from matching_captures, its original PNG is next to report.json.",
+    "Ctrl+K during the provider confirmation must leave the review visible and grants unchanged. The 193-byte export uses the bundled welcome article."
+  ],
+  "desktop_byte_check": {
+    "executable_sha256": "fca7d8011465e9a22bbe865145c025ae667d2ee77aa1326b7b03759bf4cdfba2",
+    "js_offsets": {
+      "books.js": 20566009,
+      "feed-reader.js": 20135069,
+      "file-manager.js": 20313900,
+      "home.js": 20394198,
+      "images.js": 20474844,
+      "shell-deck.js": 19906977,
+      "shell.js": 20012131,
+      "staging-board.js": 20228982,
+      "video.js": 20658550
+    }
+  },
+  "matching_captures": {
+    "both-on.png": "../../connections-current/both-on.png",
+    "cancelled-review.png": "../../connections-current/cancelled-review.png",
+    "hidden.png": "../../connections/hidden.png",
+    "initial.png": "../../connections-current/initial.png",
+    "preserved.png": "../../connections-current/preserved.png",
+    "reader-blocked.png": "../../connections/reader-blocked.png",
+    "reopened.png": "../../connections-current/reopened.png",
+    "restarted.png": "../../connections-current/restarted.png",
+    "review-collect.png": "../../connections-current/review-collect.png",
+    "review-save.png": "../../connections-current/review-save.png",
+    "saved.png": "../../connections-current/saved.png",
+    "saving-blocked.png": "../../connections/saving-blocked.png",
+    "sharing-off.png": "../../connections-current/sharing-off.png",
+    "sharing-on.png": "../../connections-current/sharing-on.png"
+  }
+}

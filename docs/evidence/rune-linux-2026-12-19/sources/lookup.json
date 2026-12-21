@@ -1,0 +1,353 @@
+{
+  "recorded_utc": "2026-12-19T23:43Z",
+  "scenario": "Linux Xvfb XTEST and Chromium using the same external SDK project, installed by npm from an updated SDK archive",
+  "reproduce": "python3 tools/e2e/run-project-sources.py --dev-home \"$CAVETTO_DEV_HOME\" --sdk \"$PWD/cavetto-sdk-0.1.0.tgz\" --executable \"$(command -v chromium)\" --out \"$(mktemp -d)/sources\"",
+  "scope": "Summarized CLI replies and original screenshots. The reproducer creates a fresh project. No physical keyboard, GPU or production build claim.",
+  "source_sha256": "8ab62ecf67dcb745caf7386bcc704a48e4f19eee6c0b095342501d8b099c86fa",
+  "bundle_sha256": "d81ee59223923a13bc8392cfd77725dcc88fe005cfcd950394175da9b5d2ac56",
+  "kit": {
+    "cavetto-sdk-0.1.0.tgz": "fb912ae6fd1e251b737e8d37cb19e5aad8fe2fe04c72a9070784fb8018e5ceb4",
+    "bin/cavetto-dev-host": "f78caec9bc458448fdc3c957cdc969c19bad3c653cb5f3c791a5fd617bf3b1c0",
+    "bin/cavetto-dev": "de1e92c439905e81c05a5d633edb5ea0b728774863321889fd146ad680dac17e",
+    "bin/cavetto-web-bridge": "8f4c3cb57a3b1d5e25de68de4d06e465765bb0457aadcf182a8b93f87bda697e",
+    "pkg/cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+    "pkg/cavetto_rune_web_host_bg.wasm": "81c78a827ef28162f5f9b35d14226ddc4edb64fac8c75ce0f795e458db409934"
+  },
+  "browser": "156.0.8078.79",
+  "native": {
+    "engine": "JavaScript-C153.9.0",
+    "renderer": "rune",
+    "lookups": [
+      {
+        "id": "preview",
+        "revision": "rev-d81ee5922392",
+        "line": 26,
+        "reverse_ids": [
+          30
+        ],
+        "node_id": 30,
+        "components": [
+          [
+            "Tabs",
+            "../src/main.tsx",
+            26
+          ]
+        ]
+      },
+      {
+        "id": "picker-option-page",
+        "revision": "rev-d81ee5922392",
+        "line": 21,
+        "reverse_ids": [
+          50
+        ],
+        "node_id": 50,
+        "components": [
+          [
+            "Button",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            207
+          ],
+          [
+            "For",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            205
+          ],
+          [
+            "Show",
+            "../node_modules/@cavetto/ui-kit/solid/overlays.tsx",
+            73
+          ],
+          [
+            "OverlaySurface",
+            "../node_modules/@cavetto/ui-kit/solid/overlays.tsx",
+            170
+          ],
+          [
+            "DropdownMenu",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            196
+          ],
+          [
+            "Select",
+            "../src/main.tsx",
+            21
+          ]
+        ]
+      },
+      {
+        "id": "picker-option-page",
+        "revision": "rev-d81ee5922392",
+        "line": 21,
+        "reverse_ids": [],
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "preview",
+        "revision": "rev-d81ee5922392",
+        "line": 26,
+        "reverse_ids": [],
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "preview",
+        "revision": "rev-d81ee5922392",
+        "line": 26,
+        "reverse_ids": [
+          30
+        ],
+        "node_id": 30,
+        "components": [
+          [
+            "Tabs",
+            "../src/main.tsx",
+            26
+          ]
+        ]
+      },
+      {
+        "id": "picker-option-page",
+        "revision": "rev-d81ee5922392",
+        "line": 21,
+        "reverse_ids": [
+          62
+        ],
+        "node_id": 62,
+        "components": [
+          [
+            "Button",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            207
+          ],
+          [
+            "For",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            205
+          ],
+          [
+            "Show",
+            "../node_modules/@cavetto/ui-kit/solid/overlays.tsx",
+            73
+          ],
+          [
+            "OverlaySurface",
+            "../node_modules/@cavetto/ui-kit/solid/overlays.tsx",
+            170
+          ],
+          [
+            "DropdownMenu",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            196
+          ],
+          [
+            "Select",
+            "../src/main.tsx",
+            21
+          ]
+        ]
+      },
+      {
+        "id": "picker-option-page",
+        "revision": "rev-d81ee5922392",
+        "line": 21,
+        "reverse_ids": [],
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "preview",
+        "revision": "rev-d81ee5922392",
+        "line": 26,
+        "reverse_ids": [],
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "preview",
+        "revision": "rev-d81ee5922392",
+        "line": 26,
+        "reverse_ids": [
+          30
+        ],
+        "node_id": 30,
+        "components": [
+          [
+            "Tabs",
+            "../src/main.tsx",
+            26
+          ]
+        ]
+      }
+    ]
+  },
+  "web": {
+    "engine": "JavaScript-C153.9.0",
+    "renderer": "cpu",
+    "lookups": [
+      {
+        "id": "preview",
+        "revision": "rev-d81ee5922392",
+        "line": 26,
+        "reverse_ids": [
+          30
+        ],
+        "node_id": 30,
+        "components": [
+          [
+            "Tabs",
+            "../src/main.tsx",
+            26
+          ]
+        ]
+      },
+      {
+        "id": "picker-option-page",
+        "revision": "rev-d81ee5922392",
+        "line": 21,
+        "reverse_ids": [
+          50
+        ],
+        "node_id": 50,
+        "components": [
+          [
+            "Button",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            207
+          ],
+          [
+            "For",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            205
+          ],
+          [
+            "Show",
+            "../node_modules/@cavetto/ui-kit/solid/overlays.tsx",
+            73
+          ],
+          [
+            "OverlaySurface",
+            "../node_modules/@cavetto/ui-kit/solid/overlays.tsx",
+            170
+          ],
+          [
+            "DropdownMenu",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            196
+          ],
+          [
+            "Select",
+            "../src/main.tsx",
+            21
+          ]
+        ]
+      },
+      {
+        "id": "picker-option-page",
+        "revision": "rev-d81ee5922392",
+        "line": 21,
+        "reverse_ids": [],
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "preview",
+        "revision": "rev-d81ee5922392",
+        "line": 26,
+        "reverse_ids": [],
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "preview",
+        "revision": "rev-d81ee5922392",
+        "line": 26,
+        "reverse_ids": [
+          30
+        ],
+        "node_id": 30,
+        "components": [
+          [
+            "Tabs",
+            "../src/main.tsx",
+            26
+          ]
+        ]
+      },
+      {
+        "id": "picker-option-page",
+        "revision": "rev-d81ee5922392",
+        "line": 21,
+        "reverse_ids": [
+          62
+        ],
+        "node_id": 62,
+        "components": [
+          [
+            "Button",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            207
+          ],
+          [
+            "For",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            205
+          ],
+          [
+            "Show",
+            "../node_modules/@cavetto/ui-kit/solid/overlays.tsx",
+            73
+          ],
+          [
+            "OverlaySurface",
+            "../node_modules/@cavetto/ui-kit/solid/overlays.tsx",
+            170
+          ],
+          [
+            "DropdownMenu",
+            "../node_modules/@cavetto/ui-kit/solid/collections.tsx",
+            196
+          ],
+          [
+            "Select",
+            "../src/main.tsx",
+            21
+          ]
+        ]
+      },
+      {
+        "id": "picker-option-page",
+        "revision": "rev-d81ee5922392",
+        "line": 21,
+        "reverse_ids": [],
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "preview",
+        "revision": "rev-d81ee5922392",
+        "line": 26,
+        "reverse_ids": [],
+        "reason": "NODE_NOT_FOUND"
+      },
+      {
+        "id": "preview",
+        "revision": "rev-d81ee5922392",
+        "line": 26,
+        "reverse_ids": [
+          30
+        ],
+        "node_id": 30,
+        "components": [
+          [
+            "Tabs",
+            "../src/main.tsx",
+            26
+          ]
+        ]
+      }
+    ]
+  },
+  "fresh_project_recheck": {
+    "time": "2026-12-19T23:53Z",
+    "script": "tools/e2e/run-project-sources.py",
+    "initial_template_release_sha256": "aa10eefa496d717887234223ef1ef36fbcdbf8880bc98c61d81d57f25add730c",
+    "matching_debug_bundle": true,
+    "identical_pairs_per_host": 9,
+    "matches_same_project_input": true
+  }
+}

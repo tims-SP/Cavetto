@@ -1,16 +1,40 @@
 # FTR-ECO-003 — Read, collect and save a local feed article
 
-The first [Core product slice](../../specs/runtime-and-core.md) runs four trusted, separately loaded bundles. Delivery status and test ownership live in [the product catalog](../catalog.json).
+In the [Foundation workspace](FTR-ECO-002-foundation-workspace.md), Shell, Reader, Board and Files collaborate through the [Core product contract](../../specs/runtime-and-core.md). Delivery status and test ownership live in the [product catalog](../catalog.json).
 
 ## User contract
 
-1. Launch with a local UTF-8 RSS or Atom document. Reader displays the title, paged article text and a local progress indicator. The indicator follows the article selection across navigation and reverses from its current width on a rapid return. It does not visit links, execute HTML or fetch external entities. The local import accepts up to 2 MiB, at most 64 candidate entries and at most 256 KiB of exported text per article.
-2. Reader can ask Board to collect an article from this import. Board stores the SHA-256 reference of the plain-text export. Collecting the same content again moves the reference to the front. Removing the reference preserves exported files.
+1. From Home, open Reader. In the bundled Linux desktop with a file chooser or an unsigned local Web Preview with browser file selection, choose **Source → Open feed** and select a UTF-8 RSS or Atom file. With multiple articles, use **Previous** and **Next** or open **Titles** to search. Filtering keeps the current article open until you select another title. Use **Close** to give the text more room. Page controls stop at the beginning and end of the article. Reader does not follow links, execute HTML or fetch external entities. Local selection accepts one `.rss`, `.atom` or `.xml` file up to 2 MiB, with 1–64 nonempty articles. Channel and article titles are limited to 1024 Unicode scalars each. The exported text of each article must fit in 256 KiB.
+2. Choose **Add to board** to collect a reference. Board stores the SHA-256 digest of the plain-text export. Collecting the same content again moves the reference to the front. With multiple entries, open **Titles** on Board to search the collection. Removing a reference preserves exported files.
 3. Board can initiate Save as for a collected reference. Files displays the active request, offers Documents and Archive within the host-selected library, and owns confirmation. Navigating away or cancelling before confirmation abandons that request. A stale reference cannot silently resolve to newly modified content.
-4. Files writes a new UTF-8 file containing the title, link, blank line and plain text. The host chooses the name from the digest. No application supplies filesystem paths. Completion requires a read-back check. A saved receipt includes relative filename, byte count and SHA-256. Existing files produce a conflict. I/O failures and indeterminate outcomes stay distinct. The Host journals the most recent confirmed save before writing. After restart a saved receipt requires matching bytes. An interrupted request with matching bytes reports recovered content with unconfirmed authorship. Missing or changed content reports an unknown outcome. Recovery never rewrites files. Recovery of multiple concurrent saves remains open.
-5. Top tabs and the sidebar are two layouts in the bundled Shell. Selection and Board references survive reload and restart. The mounted application's input is scoped by host generation, composed revision and node namespace. Reusing local node numbers in different VMs must never deliver input to another application.
+4. Files writes a new UTF-8 file containing the title, an optional link, a blank line and plain text. The host chooses the name from the digest. No application supplies filesystem paths. Completion requires a read-back check. A saved receipt includes relative filename, byte count and SHA-256. Existing files produce a conflict. I/O failures and indeterminate outcomes stay distinct. The Host journals the most recent confirmed save before writing. After restart a saved receipt requires matching bytes. An interrupted request with matching bytes reports recovered content with unconfirmed authorship. Missing or changed content reports an unknown outcome. Recovery never rewrites files. Recovery of multiple concurrent saves remains open.
+5. Switch layouts in the bundled Shell. Selection and Board references survive reload and restart. The mounted application’s input is scoped by host generation, composed revision and node namespace. Reusing local node numbers in separate VMs must never deliver input to another application.
+
+On the Board, choose Open in Reader. This button is disabled when Reader sharing is off or the article is no longer in the current feed. Reader starts at the matching checkpoint when valid, otherwise at the first page, and it does not save automatically.
+
+## Finding a passage
+
+Choose **Find text** in Reader to search the bodies of all readable articles in the current feed. **Titles** searches titles only. Typing and clearing leave the current article and page in place. **Matches** counts matching pages, including the current page. A phrase spanning two pages counts on the page where it starts. Repeated occurrences on one page count once.
+
+**Next match** and **Previous match** move through matching pages in feed order and wrap at the ends. If the only matching page is already open, Reader shows **This page**. Moving to a match uses the regular reading checkpoint. **Add to board** collects the article currently displayed. Closing the search discards the query.
+
+## Local sources and consent
+
+On Linux the bundled Reader asks for one document on each use of **Open feed**. The system chooser must belong to the active Reader. The application never receives the absolute path or general directory access. A successful import replaces its private source file and the articles available for collection. Refresh by choosing a file again. Cancelling the chooser, losing access or selecting malformed content preserves the previous copy. If the stored XML is damaged, the desktop keeps a recovery copy before replacing it. References without a matching article remain unavailable until an import restores the same content digest. Existing exports remain intact.
+
+An existing desktop with the exact bundled Reader v1 can keep reading without granting file selection. The host offers the optional update only if it has a configured interactive file picker and can verify a local gesture. Losing either condition during review invalidates the pending confirmation. Choose **Enable local feeds** to review the change, then **Cancel** to retain v1 or **Update Reader** to opt into v2. The host rechecks the installed role at confirmation. The new role retains private data and requires fresh **Reader to Board** approval through **Apps → Review access → Allow sharing**. Neither an unrelated package with the same name nor a remote control request can authorize the update.
+
+The [local Web Preview](../../../platforms/web/cavetto-foundation.js) enables this action on loopback HTTP or HTTPS pages with browser file selection, the welcome source and no installed package. It parses selected bytes on the developer’s computer and stores a copy of articles in the browser profile for the current origin. Signed Web Preview installations receive no new permission through this route. The browser and desktop have separate stores. An explicit `--feed` supplies a session-only source on either host and leaves the saved reading list untouched. The embedded welcome articles remain the default for a fresh profile.
+
+The [platform capabilities](../../specs/capability-and-platform.md) report interactive support independently of permission. The Windows and macOS desktop paths can load explicit feeds but lack an interactive native file adapter. The [Android](../../../crates/cavetto-dev-host-android/src/lib.rs) and [iOS](../../../crates/cavetto-dev-host/src/bin/cavetto-dev-host-ios.rs) development hosts use the feed embedded by the [native host](../../../crates/cavetto-dev-host/src/sm_host.rs). Device document selection and full Reader verification remain open on both. Web Preview evidence covers its tested browser and origin only.
 
 ## Confirmed local saves
+
+Where the Host exposes connection controls, revoking article sharing disables **Add to board**. Revoking file access disables **Save as…**. Review the connection in **Apps** to restore access, then return to the article. The Host checks permission again when it handles the action.
+
+The native Host also checks Board’s own `storage.app` permission. Losing this permission hides saved references and disables collection. Reading remains available. After Board regains access, the mounted Board or Reader refreshes without navigation. Runtime permission commands do not change Board’s grant. Web Preview uses the browser library for this workflow. A pending destination choice expires with its original grant. Even if permission is restored, start **Save as…** again. A choice rejected before admission creates no task.
+
+The save worker rechecks Board’s storage permission while waiting for the library lock, during staging and before publication. Revocation while waiting cancels the task without replacing the last completed receipt. A later revocation cannot turn a published file into a cancelled save. Files still verifies the actual result.
 
 Files accepts one active save per Workspace. A second Save as while it runs reopens the existing task. Switching Shell layout, navigating away or removing a Board reference leaves confirmed work intact. Files receives a complete snapshot with a generation-local task ID, revision, phase, prepared bytes and total bytes. The terminal snapshot accompanies the existing typed receipt. The Shell sees a short status. Neither Reader nor Board receives the task handle. Task IDs alone grant no access.
 
@@ -24,9 +48,27 @@ This is a local provider projection. Revision is scoped to one task. Durable str
 
 Native Hosts export under the app's private library. Browser Hosts use origin-private files (OPFS) and Web Locks where both are present. On browsers without these APIs the local library uses an IndexedDB object store with unique file keys, transactional inserts and independent read-back. Files labels the backend. An IndexedDB entry is a library object, not an OS-visible download. State belongs to the current browser origin and profile. Quota, private browsing and site-data removal can limit retention. Do not silently fall back to volatile storage after a write error.
 
-Shell owns a 180 ms selection indicator for each destination. The app providers do not need a JS timer to animate it. Mounted provider motion tracks are rejected until track namespaces are supported.
+The [workspace](../../../apps/foundation/workspace.tsx) requests a 180 ms destination indicator for the standard layout and 160 ms for Deck. The Host applies [Motion](../../specs/motion.md) values. Verify their effect through observed frames on each target. Keep provider tracks scoped to the mounted owner.
 
 ## Acceptance
+
+For Linux, build the [Foundation workspace](FTR-ECO-002-foundation-workspace.md#acceptance) and install Xvfb, xauth, xfwm4, D-Bus, xprop, xdotool, ImageMagick and Pillow. Run the [reading check](../../../tools/e2e/run-linux-reading.py) from the repository root using the bundled welcome feed and two fresh output directories.
+
+```sh
+python3 tools/e2e/run-linux-reading.py --out target/reports/reading-compact
+python3 tools/e2e/run-linux-reading.py --width 960 --height 680 --out target/reports/reading-desktop
+```
+
+The [X11 driver](../../../tools/e2e/foundation_x11.py) checks the actual client size against the requested dimensions. The compact run requests 320 × 568. Both sizes exercise title search in Reader and Board, selection, collection, sidebar layout and Split deck navigation. The checks use XTEST pointer and keyboard events, painted control bounds and screenshots. Keep the resulting reports separate from touch or physical-device results.
+
+For an ordinary Linux desktop with bundled roles, run the [local feed check](../../../tools/e2e/run-linux-feeds.py). It also requires the XDG desktop portal with the GTK backend, Tesseract English and the Python support used by [the manager check](../../../tools/e2e/run-linux-manager.py). Use a new output directory for each run. The upgrade check requires a previous desktop carrying the exact supported v1 bundle.
+
+```sh
+python3 tools/e2e/run-linux-feeds.py --desktop target/debug/cavetto --out target/reports/local-feed
+python3 tools/e2e/run-linux-feeds.py --previous "$PREVIOUS_CAVETTO" --desktop target/debug/cavetto --out target/reports/reader-upgrade
+```
+
+The [Linux 0152 desktop run](../../evidence/rune-linux-2026-12-19/workspace/feeds/local-0152/inputs.json) covered GTK cancellation, valid input, malformed input, a file one byte over the 2 MiB limit, a 44-byte export and two subsequent launches. The original file was removed before the final restart. The [v1 upgrade run](../../evidence/rune-linux-2026-12-19/workspace/feeds/upgrade-0152/inputs.json) records cancellation, explicit approval, lost sharing consent, renewed approval and resumed reading. Its `restored` capture reused the preceding frame. Verify the success message in [the next frame](../../evidence/rune-linux-2026-12-19/workspace/feeds/upgrade-0152/return.png). The current driver requires a new frame and a connection-specific confirmation. The [0224 upgrade recheck](../../evidence/rune-linux-2026-12-19/workspace/feeds/upgrade-0224/inputs.json) used that stricter driver and captured the [new approval frame](../../evidence/rune-linux-2026-12-19/workspace/feeds/upgrade-0224/restored.png) separately. All three runs used native debug executables with embedded release JavaScript.
 
 Run [the real Host flow](../../../tools/e2e/run-foundation-cli.py) using two articles and a fresh library. Verify input routing, layout bounds, provider switch, cancellation without files, real bytes and receipt, no overwrite after an external edit, reload, restart, alternate destination and removal. On desktop, Web, a fresh iOS Simulator or a debuggable Android emulator add `--task` to occupy the real writer lock, detach and reattach Files, cancel the confirmed request, verify no export, release the lock and verify a new save. Use `--motion` to retarget the Shell indicator after 90 ms, compare resolved widths against rendered layout, and require interruption, restart and completion on both tracks. A virtual clock does not measure physical display time. Repeat on each declared platform. See [evidence and limitations](../../evidence/CORE_VERIFICATION.zh-CN.md).
 

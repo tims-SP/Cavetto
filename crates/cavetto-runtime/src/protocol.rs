@@ -91,8 +91,42 @@ pub struct LiveHostCapabilities {
     pub replay: bool,
 }
 
+/// Manifest constraints of the active SDK build, independent of host grants.
+#[derive(Debug, Serialize)]
+pub struct ProjectCapabilities {
+    /// Verified application identity.
+    pub app_id: String,
+    /// Revision of the code running with these declarations.
+    pub code_revision: String,
+    /// An empty list means the project declares no capabilities.
+    pub declared: Vec<String>,
+}
+
 /// Routes Runtime operations to the active application Host.
 pub trait HostDriver: Send + Sync {
+    /// The observed UI backend, independent of the VM and execution mode.
+    /// An uninstrumented driver must not claim a production renderer.
+    fn ui_backend_name(&self) -> &str {
+        "unknown"
+    }
+
+    /// Return the exact SDK artifact activated by this host. Tooling cannot
+    /// supply an unrelated manifest for the same application generation.
+    fn active_artifact(&self) -> Option<crate::update::ArtifactManifest> {
+        None
+    }
+
+    /// Report only committed SDK declarations. Other targets return None.
+    fn active_project_capabilities(&self) -> Option<ProjectCapabilities> {
+        None
+    }
+
+    /// Transfer the verified source map of the initial or just committed generation.
+    /// A host with no active debug artifact exposes no mapping.
+    fn take_source_map(&self) -> Option<crate::sourcemap::ParsedSourceMap> {
+        None
+    }
+
     fn live_capabilities(&self) -> LiveHostCapabilities {
         LiveHostCapabilities::default()
     }
@@ -132,10 +166,14 @@ pub trait HostDriver: Send + Sync {
         _height: Option<u32>,
         _scale_factor: Option<f32>,
     ) -> Result<Vec<u8>, String> {
-        Err("UNSUPPORTED_CAPABILITY: capture.render offscreen GPU readback is not implemented by this host".into())
+        Err("UNSUPPORTED_CAPABILITY: capture.render is not implemented by this host".into())
     }
     fn gpu_renderer_name(&self) -> String {
         format!("{}-host", std::env::consts::OS)
+    }
+    /// Renderer used for `capture.render`. It may differ from the live window.
+    fn render_capture_renderer_name(&self) -> String {
+        self.gpu_renderer_name()
     }
     fn dispatch_host_input(&self, _req: &HostInputRequest) -> Result<HostInputOutcome, String> {
         Err("UNSUPPORTED_CAPABILITY: host.input is not implemented by this host".into())
@@ -148,7 +186,13 @@ pub trait HostDriver: Send + Sync {
     ) -> Result<HostInputOutcome, String> {
         Err("UNSUPPORTED_CAPABILITY: framework.invoke is not implemented by this host".into())
     }
-    fn wait_for_host_change(&self, max_wait: std::time::Duration) -> bool {
+    /// Wait relative to the snapshot that was actually tested. A frame
+    /// arriving before the host reacquires its lock must still count.
+    fn wait_for_host_change(
+        &self,
+        _previous: &CoherentHostSnapshot,
+        max_wait: std::time::Duration,
+    ) -> bool {
         std::thread::sleep(max_wait.min(std::time::Duration::from_millis(20)));
         false
     }
@@ -159,6 +203,16 @@ pub trait HostDriver: Send + Sync {
         Err("UNSUPPORTED_CAPABILITY: source reload unavailable".into())
     }
     fn target_descriptor(&self) -> crate::debugger::DebugTargetDescriptor;
+    /// A live controller may hold a pause only for its remaining lease.
+    fn set_debugger_lease(&self, _remaining: std::time::Duration) {}
+    /// Unblock a native owner directly, even if its normal queue is parked.
+    /// Return true only when this Host handles this lifecycle notification.
+    fn disconnect_debugger(&self, _closing: bool) -> bool {
+        false
+    }
+    fn take_debugger_expiry(&self) -> bool {
+        false
+    }
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String>;
     fn set_breakpoint(&self, _file: &str, _line: u32) -> Result<(), String> {
         Err("UNSUPPORTED_CAPABILITY: debug.breakpoints.set is not implemented by this host".into())
@@ -247,9 +301,6 @@ pub trait HostDriver: Send + Sync {
     }
     fn render_stats(&self) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: render.stats is not implemented by this host".into())
-    }
-    fn set_render_blur_override(&self, _algorithm: &str) -> Result<Value, String> {
-        Err("UNSUPPORTED_CAPABILITY: render.set_blur_override is not implemented by this host".into())
     }
     fn storage_usage(&self) -> Result<Value, String> {
         Err("UNSUPPORTED_CAPABILITY: storage.usage is not implemented by this host".into())
