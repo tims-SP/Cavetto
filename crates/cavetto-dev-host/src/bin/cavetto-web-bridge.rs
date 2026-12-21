@@ -306,7 +306,14 @@ impl WebProxyHostDriver {
                         g.reload = None;
                     }
                     g.pending_cmds.retain(|c| c.cmd_id != cmd_id);
-                    g.in_flight.remove(&cmd_id);
+                    let claimed = g.in_flight.remove(&cmd_id);
+                    if cmd_type == "host_input" {
+                        use cavetto_scene_mutation::ui_backend::UiInputPermit;
+                        // Poll transfers ownership under this lock. Once claimed, the
+                        // input may already have moved the viewport despite a lost reply.
+                        let reason = if claimed { UiInputPermit::UNKNOWN } else { UiInputPermit::EXPIRED };
+                        return Err(reason.into());
+                    }
                     return Err(format!("timed out waiting for browser command '{cmd_type}'"));
                 }
                 cv.wait_until(&mut g, deadline);
@@ -2223,6 +2230,59 @@ fn retrying_a_result_does_not_repeat_the_reload_or_resurrect_a_consumed_reply() 
     assert!(!state.accept_result(&registry, reply, "different".into()));
     assert!(state.cmd_results.is_empty());
     assert_eq!(state.generation, 2);
+}
+
+#[test]
+fn host_input_timeout_distinguishes_a_claimed_wheel_from_a_queued_one() {
+    use cavetto_scene_mutation::ui_backend::UiInputPermit;
+
+    let driver = WebProxyHostDriver {
+        project: None,
+        build_profile: "web-wasi-debug".into(),
+        shared: Arc::new((Mutex::new(SharedWebState::default()), Condvar::new())),
+        cmd_notify: Arc::new(Notify::new()),
+        framework: "foundation".into(),
+        session_id: "test".into(),
+        process_id: "test".into(),
+    };
+    let wheel = || json!({"action":"scroll", "scrollDelta":[0,-120]});
+    let (lock, cv) = &*driver.shared;
+    std::thread::scope(|scope| {
+        let first =
+            scope.spawn(|| driver.queue_and_wait("host_input", wheel(), Duration::from_secs(8)));
+        let mut state = lock.lock();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while state.pending_cmds.is_empty() {
+            assert!(!cv.wait_until(&mut state, deadline).timed_out());
+        }
+        // Claim only the first command, as /bridge/poll does, and withhold its result.
+        let claimed = state.pending_cmds.pop_front().unwrap();
+        state.in_flight.insert(claimed.cmd_id.clone());
+        drop(state);
+
+        let queued = driver.queue_and_wait("host_input", wheel(), Duration::ZERO);
+        assert_eq!(queued.unwrap_err(), UiInputPermit::EXPIRED);
+        assert!(lock.lock().pending_cmds.is_empty());
+        assert_eq!(first.join().unwrap().unwrap_err(), UiInputPermit::UNKNOWN);
+
+        let late = BridgeCmdResult {
+            cmd_id: claimed.cmd_id,
+            ok: true,
+            error: None,
+            data: json!({}),
+        };
+        let mut state = lock.lock();
+        assert!(!state.accept_result(
+            &cavetto_runtime::InspectorRegistry::new(),
+            late,
+            "late".into()
+        ));
+        assert!(
+            state.pending_cmds.is_empty()
+                && state.in_flight.is_empty()
+                && state.cmd_results.is_empty()
+        );
+    });
 }
 
 #[test]
