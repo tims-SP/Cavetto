@@ -56,5 +56,42 @@ module.exports = async function checkFileArguments(directory) {
   assert.strictEqual(closes, 1);
   assert.strictEqual(handle.fd, -1);
   await assert.rejects(handle.read(), { code: 'EBADF' });
+
+  // A producer can refill the same slice once the consumer asks for more.
+  function* chunks() {
+    const scratch = Buffer.from('.A.');
+    const slice = scratch.subarray(1, 2);
+    yield slice;
+    scratch[1] = 66;
+    yield slice;
+  }
+  async function* asyncChunks() {
+    const view = new DataView(new ArrayBuffer(3), 1, 1);
+    view.setUint8(0, 65);
+    yield view;
+    view.setUint8(0, 66);
+    yield view;
+  }
+  for (const source of [chunks, asyncChunks]) {
+    for (const op of ['writeFile', 'appendFile']) {
+      const append = op === 'appendFile';
+      const expected = append ? '+AB' : 'AB';
+      for (const flush of [false, true]) {
+        fs.writeFileSync(filename, '+');
+        await fsp[op](filename, source(), { flush });
+        assert.strictEqual(fs.readFileSync(filename, 'utf8'), expected);
+      }
+      fs.writeFileSync(filename, '+');
+      const file = await fsp.open(filename, append ? 'a' : 'w');
+      try {
+        await file[op](source());
+      } finally {
+        await file.close();
+      }
+      assert.throws(() => fs[op + 'Sync'](filename, source()), invalid);
+      assert.throws(() => fs[op](filename, source(), unexpected), invalid);
+      assert.strictEqual(fs.readFileSync(filename, 'utf8'), expected);
+    }
+  }
   await fsp.unlink(filename);
 };
