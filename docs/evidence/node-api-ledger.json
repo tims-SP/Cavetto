@@ -972,7 +972,8 @@
         "tools/node-compat/custom-event-interop.mts",
         "tools/node-compat/event-registration-interop.mts",
         "tools/node-compat/event-warning-interop.mts",
-        "tools/node-compat/event-watermarks-interop.mts"
+        "tools/node-compat/event-watermarks-interop.mts",
+        "tools/node-compat/events-abort-interop.mts"
       ],
       "tested_surfaces": [
         "listenerCount 按函数身份统计重复、一次性和符号监听器",
@@ -985,7 +986,8 @@
         "原生 CustomEvent 的 detail、构造错误与分发，EventTarget 的注册、重复、捕获、移除、取消及接收者校验",
         "EventEmitter、EventTarget 和 AbortSignal 的超限警告，覆盖异步通知、对象身份、去重、重置、符号事件及移除顺序",
         "on 的高低水位及别名、挂起读取、暂停恢复、关闭后排空与无效选项",
-        "背压队列关闭后仍能读取剩余事件，不再恢复已关闭的输入流"
+        "背压队列关闭后仍能读取剩余事件，不再恢复已关闭的输入流",
+        "addAbortListener 的微任务、回调身份、重复注册、释放、onabort 与阻止传播时的原始事件"
       ],
       "note": ""
     },
@@ -1950,11 +1952,14 @@
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/querystring-interop.mts"
+        "tools/node-compat/querystring-interop.mts",
+        "tools/node-compat/querystring-matrix-interop.mts",
+        "tools/node-compat/querystring-boundaries-interop.mts"
       ],
       "tested_surfaces": [
         "escape、非有限 maxKeys、多字符分隔符",
-        "编解码别名共享函数、重复键、限制、空值、自定义回调参数和调用顺序、解码异常回退"
+        "编解码别名共享函数、重复键、限制、空值、自定义回调参数和调用顺序、解码异常回退",
+        "多字符分隔符前缀重叠、加号和百分号、替换 escape 与 unescape、回调接收者及原始值转换"
       ],
       "note": ""
     },
