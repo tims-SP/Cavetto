@@ -96,4 +96,3 @@ try{
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",syncExisting:ref.syncExisting,asyncExisting:ref.asyncExisting,syncMissingCode:ref.syncMissingCode,asyncMissing:ref.asyncMissing}));
 }finally{rmSync(dir,{recursive:true,force:true})}
-
