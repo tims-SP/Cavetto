@@ -305,8 +305,18 @@ const harness: Plugin = {
     b.onLoad({filter:/.*/,namespace:"extra-agent"},()=>({contents:'exports.Agent=process.getBuiltinModule("http").Agent'}));
     b.onResolve({filter:/^internal\/http$/},()=>({path:join(here,"http-symbols.ts")}));
     b.onResolve({filter:/^_http_common$/},()=>({path:join(here,"http-validation.ts")}));
+    // Keep probes that require private event symbols unsupported.
+    b.onResolve({filter:/^internal\/event_target$/},args=>{
+      if (/test-timers-(timeout|interval|immediate)-promisified\.js$/.test(args.importer))
+        return {path:join(here,"official-event-target.cjs")};
+    });
     // The socket test inspects the live session timer via this internal key.
     b.onResolve({filter:/^internal\/timers$/},()=>({path:join(here,"timer-key.ts")}));
+    b.onResolve({filter:/^internal\/test\/binding$/},args=>{
+      if (/test-timers-(ordering|immediate-queue)\.js$/.test(args.importer))
+        return {path:"timers",namespace:"extra-timers-binding"};
+    });
+    b.onLoad({filter:/.*/,namespace:"extra-timers-binding"},()=>({contents:'exports.internalBinding=name=>{if(name!=="timers")throw Error("Unsupported internalBinding: "+name);return {getLibuvNow:()=>Number(process.hrtime.bigint()/1000000n)};};',loader:"js"}));
     b.onResolve({filter:/^\.\.\/common\/countdown$/},()=>({path:join(checkout,"test/common/countdown.js")}));
     b.onResolve({filter:/^\.\/$/},args=>args.importer===join(checkout,"test/common/countdown.js")?{path:"../common",namespace:"extra-helper"}:undefined);
     b.onResolve({filter:/^internal\/util$/},()=>({path:join(here,"official-util.cjs")}));
@@ -563,6 +573,20 @@ try {
       :test==="assert-esm-cjs-message-verify"?[
         ["--input-type","commonjs","--eval",'const assert = require("assert");\nassert.ok(0 === 2);\n'],
         ["--input-type","module","--eval",'import assert from "assert";\nassert.ok(0 === 2);\n'],
+      ]:test==="timers-interval-promisified"?[
+        ["-pe","const assert = require('assert');" +
+          'const interval = require(\'timers/promises\')' +
+          '.setInterval(1000, null, { ref: false });' +
+          'interval[Symbol.asyncIterator]().next()' +
+          '.then(assert.fail)'],
+      ]:test==="timers-timeout-promisified"?[
+        ["-pe",'const assert = require(\'assert\');' +
+          'require(\'timers/promises\').setTimeout(1000, null, { ref: false }).' +
+          'then(assert.fail)'],
+      ]:test==="timers-immediate-promisified"?[
+        ["-pe","const assert = require('assert');" +
+          'require(\'timers/promises\').setImmediate(null, { ref: false }).' +
+          'then(assert.fail)'],
       ]:[];
     const timerWarning=test==="timers-negative-duration-warning"||test==="timers-nan-duration-warning";
     const table=timerWarning||commands.length?join(dir,name+".programs.json"):undefined;

@@ -17,16 +17,33 @@ function parseArgv(argv){
     i=1;
   }
   if(inputType!=="module" && inputType!=="commonjs")throw Error("Invalid input type");
-  if((argv[i]!=="-e"&&argv[i]!=="--eval")||argv.length!==i+2)throw Error("Expected fixed eval arguments");
-  return {inputType,code:argv[i+1]};
+  const evalArg=argv[i];
+  if(evalArg!=="-e"&&evalArg!=="--eval"&&evalArg!=="-pe"&&evalArg!=="-p"&&evalArg!=="--print"){
+    throw Error("Expected fixed eval arguments");
+  }
+  if(argv.length!==i+2)throw Error("Expected fixed eval arguments");
+  const print=evalArg==="-pe"||evalArg==="-p"||evalArg==="--print";
+  if(print && inputType!=="commonjs")throw Error("Unsupported print input type");
+  return {inputType,code:argv[i+1],print};
 }
 
-async function compileOne({inputType,code}){
+function preparePrintSource(code){
+  const babel=require("@babel/core");
+  const ast=babel.parseSync(code,{babelrc:false,configFile:false,sourceType:"script"});
+  const last=ast?.program.body.at(-1);
+  if(last?.type!=="ExpressionStatement")throw Error("Expected a final print expression");
+  const expr=last.expression;
+  const expressionCode=code.slice(expr.start,expr.end);
+  return code.slice(0,last.start)+";console.log(("+expressionCode+"));"+code.slice(last.end);
+}
+
+async function compileOne({inputType,code,print}){
+  const source=print?preparePrintSource(code):code;
   // Never resolve imports relative to the build host's working directory.
   const builtinsOnly={name:"fixed-program",setup(build){
     build.onResolve({filter:/.*/},args=>({errors:[{text:"Unsupported child import "+args.path}]}));
   }};
-  const result=await esbuild.build({...base,stdin:{contents:code,sourcefile:inputType==="module"?"[eval].mjs":"[eval].cjs"},
+  const result=await esbuild.build({...base,stdin:{contents:source,sourcefile:inputType==="module"?"[eval].mjs":"[eval].cjs"},
     plugins:[app,builtinsOnly],logLevel:"silent",write:false});
   return "process.execArgv=process.argv.splice(1);\ntry {\n"+result.outputFiles[0].text+
     "\n} catch (error) { process.stderr.write(String(error)+'\\n'); process.exit(1); }";

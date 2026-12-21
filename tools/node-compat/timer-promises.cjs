@@ -2,6 +2,16 @@ const timers = require("./timers.cjs");
 const { received } = require("./argument-errors.ts");
 const { resistAbort } = require("./abort.ts");
 
+function withCodeString(err) {
+  Object.defineProperty(err, "toString", {
+    value() { return `${this.name} [${this.code}]: ${this.message}`; },
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  return err;
+}
+
 const kScheduler = Symbol("kScheduler");
 const kInvalidThis = "ERR_INVALID_THIS";
 const kIllegalConstructor = "ERR_ILLEGAL_CONSTRUCTOR";
@@ -20,7 +30,7 @@ function invalidArgType(name, expected, actual) {
     `The "${name}" ${kind} must be ${requirement}. Received ${received(actual)}`,
   );
   err.code = "ERR_INVALID_ARG_TYPE";
-  return err;
+  return withCodeString(err);
 }
 
 function isAbortSignal(value) {
@@ -109,14 +119,14 @@ function invalidThisError() {
   const err = new TypeError(`Value of "this" must be of type Scheduler`);
   err.code = kInvalidThis;
   err.name = "TypeError";
-  return err;
+  return withCodeString(err);
 }
 
 class Scheduler {
   constructor() {
-    throw Object.assign(new TypeError("Illegal constructor"), {
-      code: kIllegalConstructor,
-    });
+    const err = new TypeError("Illegal constructor");
+    err.code = kIllegalConstructor;
+    throw withCodeString(err);
   }
 
   wait(delay, options) {
