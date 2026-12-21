@@ -74,6 +74,17 @@ const common={
  localhostIPv4:"127.0.0.1",
  get inFreeBSDJail(){return platform==="freebsd"?unsupported("inFreeBSDJail"):false},
  skipIfSQLiteMissing(){if(!process.getBuiltinModule("node:sqlite")?.DatabaseSync) common.skip("missing SQLite")},
+ escapePOSIXShell(cmdParts,...args){
+  if(common.isWindows)return [String.raw({raw:cmdParts},...args)];
+  const env={...process.env};
+  let cmd=cmdParts[0];
+  for(let i=0;i<args.length;i++){
+   const key='ESCAPED_'+i;
+   env[key]=args[i];
+   cmd+='${'+key+'}'+cmdParts[i+1];
+  }
+  return [cmd,{env}];
+ },
  allowGlobals(...values){
   if(!checkGlobals)for(const key of Object.keys(globalThis))allowedGlobals.add(globalThis[key]);
   checkGlobals=true;
