@@ -188,6 +188,8 @@ impl NodeObserver {
     }
 }
 pub(super) struct NodeHost {
+    // Standalone compatibility probes have no managed application manifest.
+    pub http_gateway: Option<Arc<cavetto_capability_gateway::AppGateway>>,
     threads: super::node_threads::Threads,
     #[cfg(target_os = "linux")]
     sigint: Option<sigint::Watcher>,
@@ -237,6 +239,7 @@ impl NodeHost {
         Self {
             #[cfg(target_os = "linux")]
             sigint: None,
+            http_gateway: None,
             crypto: super::node_crypto::CryptoTable::new(io.metrics.binary.clone()),
             threads,
             config,
@@ -312,11 +315,53 @@ impl NodeHost {
             self.server.take_read(id, n)
         }
     }
+    fn authorize_http(&self, args: &Value) -> Result<Value, String> {
+        let Some(gateway) = &self.http_gateway else {
+            return Ok(Value::Bool(false));
+        };
+        const DENIED: &str = "EACCES: HTTP request denied by application policy";
+        let method = args[0].as_str().ok_or(DENIED)?;
+        let protocol = args[1].as_str().ok_or(DENIED)?;
+        let host = args[2].as_str().ok_or(DENIED)?;
+        let port = args[3].as_u64().filter(|p| (1..=65535).contains(p)).ok_or(DENIED)?;
+        let path = args[4].as_str().ok_or(DENIED)?;
+        let header = args[5].as_str().ok_or(DENIED)?;
+        let default_port = match protocol {
+            "http:" => 80,
+            "https:" => 443,
+            _ => return Err(DENIED.into()),
+        };
+        if args[6] != false || !path.starts_with('/') || !path.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(DENIED.into());
+        }
+        let name = if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
+            format!("[{ip}]")
+        } else if !host.is_empty()
+            && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        {
+            host.to_owned()
+        } else {
+            return Err(DENIED.into());
+        };
+        let authority = format!("{name}:{port}");
+        if !(header.eq_ignore_ascii_case(&authority)
+            || (port == default_port && header.eq_ignore_ascii_case(&name)))
+        {
+            return Err(DENIED.into());
+        }
+        let url = format!("{protocol}//{authority}{path}");
+        gateway
+            .authorize_http(&gateway.execution_context().generation_id, method, &url)
+            .map_err(|_| DENIED)?;
+        Ok(Value::Bool(true))
+    }
+
     pub fn op(&mut self, req: Value, packet: Option<super::spidermonkey::worker_data::ClonePacket>) -> Result<Value, String> {
         let op = req[0].as_str().ok_or("invalid operation")?;
         let a = &req[1];
         let id = a[0].as_u64().unwrap_or(0);
         Ok(match op {
+            "http.authorize" => self.authorize_http(a)?,
             "env" => json!(self.config.env),
             "strip_types" => typescript::strip(a)?,
             "entry_name" => json!(self.entry_name.take()),

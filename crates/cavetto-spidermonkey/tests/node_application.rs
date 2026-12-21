@@ -133,3 +133,162 @@ fn process_exit_is_instance_local_and_stops_jobs() -> Result<(), String> {
     }
     rt.close(live)
 }
+
+#[test]
+fn managed_http_scope_revokes_network_capability() -> Result<(), String> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+    };
+    let server = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(2))
+                }
+                Err(err) => panic!("accept: {err}"),
+            }
+        };
+        socket
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        for _ in 0..2 {
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+                assert!(request.len() < 16384);
+            }
+            assert!(request.starts_with(b"GET /allowed HTTP/1.1\r\n"));
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok",
+                )
+                .unwrap();
+        }
+        // Closing the generation must produce EOF without a third request.
+        assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    });
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut rt = Runtime::new(temp.path().into(), Duration::from_secs(10))?;
+
+    let bundle = |expect_denied: bool| {
+        let source = format!(
+            "const port = {}, expectDenied = {expect_denied};\n{}",
+            addr.port(),
+            r#"
+            const {http, https} = __cavettoNodeModules;
+            cavettoEmit(JSON.stringify([['create',1,'fragment','',''],['create',2,'text','','pending'],['insert',1,2,null]]));
+            const state = v => cavettoEmit(JSON.stringify([['text',2,v]]));
+            const agent = new http.Agent({keepAlive:true, maxSockets:1});
+            const base = {hostname:'127.0.0.1', port, path:'/allowed'};
+            const request = (options, client = http) => new Promise((resolve, reject) => {
+                const req = client.get({...base, agent:client===http?agent:false, ...options}, res => {
+                    let body = '';
+                    res.setEncoding('utf8');
+                    res.on('data', chunk => { body += chunk; });
+                    res.on('end', () => resolve({status:res.statusCode, body}));
+                });
+                req.on('error', reject);
+            });
+            async function denied(options, client){
+                try { await request(options,client); throw Error("unexpected admission"); }
+                catch(e) { if(e.code!=="EACCES")throw e; }
+            }
+            let held;
+            async function run(){
+                if(expectDenied){
+                    await denied();
+                    state('no-access');
+                    return;
+                }
+                for(const options of [{method:"POST"},{path:"/allowed-other"},{headers:{Host:"other.test"}}]){
+                    await denied(options);
+                }
+                await denied({},https);
+                for(let i=0;i<2;i++){
+                    const result=await request();
+                    if(result.status!==200||result.body!=='ok')throw Error('bad response');
+                }
+                held=http.request({...base,agent});
+                held.once('socket',()=>state('assigned'));
+                held.once('error',e=>state(e.code));
+            }
+            run().catch(e=>state('test-error:'+e));
+            globalThis.__cavettoReceive = msg => {
+                if(msg.third)held.end();
+                else denied().then(()=>state('revoked'),e=>state('test-error:'+e));
+                return JSON.stringify({accepted:true});
+            };
+            "#,
+        );
+        let manifest = serde_json::json!({
+            "artifact_id": "http-scope",
+            "artifact_digest": format!("{:x}", Sha256::digest(source.as_bytes())),
+            "node_compat": true,
+        });
+        Bundle::from_trusted_manifest(&manifest.to_string(), source)
+    };
+    let config = move || {
+        let mut cfg = NodeConfig::sandboxed(BOOT);
+        cfg.endpoint = Some(addr);
+        cfg
+    };
+    fn wait(rt: &mut Runtime, t: Target, expected: &str) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let text = rt.scene(t)?.text_content(1);
+            if text == expected {
+                return Ok(());
+            }
+            if text.starts_with("test-error:") || Instant::now() >= deadline {
+                return Err(format!("expected {expected}, got {text}"));
+            }
+            rt.node_wait(t, Duration::from_millis(50))?;
+        }
+    }
+    // Neither the declaration nor the trusted TCP endpoint supplies a URL scope.
+    rt.configure_node_apps(move |_| Some(config()), |_| {});
+    let no_grant = rt.activate(bundle(true)?, &["network.http"])?;
+    wait(&mut rt, no_grant, "no-access")?;
+    rt.close(no_grant)?;
+    rt.configure_node_apps_with_http(
+        move |_| {
+            let scope = cavetto_capability_gateway::network::HttpScope::new(
+                "GET",
+                &format!("http://{addr}/allowed"),
+            ).unwrap();
+            Some((config(), vec![scope]))
+        },
+        |_| {},
+    );
+    let undeclared = rt.activate(bundle(true)?, &[])?;
+    wait(&mut rt, undeclared, "no-access")?;
+    rt.close(undeclared)?;
+    let target = rt.activate(bundle(false)?, &["network.http"])?;
+    wait(&mut rt, target, "assigned")?;
+    rt.revoke_node_capability(target, "network.http")?;
+    rt.message(target, &serde_json::json!({"third":true}))?;
+    wait(&mut rt, target, "EACCES")?;
+    rt.message(target, &serde_json::json!({"third":false}))?;
+    wait(&mut rt, target, "revoked")?;
+    rt.close(target)?;
+    server.join().unwrap();
+    Ok(())
+}

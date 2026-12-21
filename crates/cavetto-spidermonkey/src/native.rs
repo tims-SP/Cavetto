@@ -16,7 +16,9 @@ use super::{
     node_io::{udp_scope, NodeIo, PROCESS_CAPABILITY, TCP_CAPABILITY, UDP_CAPABILITY},
 };
 #[cfg(feature = "node-compat")]
-use cavetto_capability_gateway::{CapabilityDescriptor, CapabilitySupport, GrantScope};
+use cavetto_capability_gateway::{
+    network::HttpScope, CapabilityDescriptor, CapabilitySupport, GrantScope, CAP_NET_HTTP,
+};
 use cavetto_core::{
     execution::{Execution, SourceGeneration},
     storage::StorageSpaces,
@@ -157,8 +159,11 @@ fn shared_engine_handle() -> Result<JSEngineHandle, String> {
 }
 
 #[cfg(feature = "node-compat")]
+type NodeStartup = (NodeConfig, Vec<(String, String)>, Vec<HttpScope>);
+
+#[cfg(feature = "node-compat")]
 struct NodeAppHost {
-    configure: Box<dyn Fn(&Bundle) -> Option<NodeConfig> + Send + Sync>,
+    configure: Box<dyn Fn(&Bundle) -> Option<(NodeConfig, Vec<HttpScope>)> + Send + Sync>,
     wake: Arc<dyn Fn(Target) + Send + Sync>,
 }
 
@@ -283,6 +288,20 @@ impl Runtime {
         configure: impl Fn(&Bundle) -> Option<NodeConfig> + Send + Sync + 'static,
         wake: impl Fn(Target) + Send + Sync + 'static,
     ) {
+        self.configure_node_apps_with_http(
+            move |bundle| configure(bundle).map(|config| (config, Vec::new())),
+            wake,
+        );
+    }
+
+    /// A managed HTTP client needs both a declared capability and an explicit
+    /// host policy. URL scopes do not grant TCP endpoints or DNS lookups.
+    #[cfg(feature = "node-compat")]
+    pub fn configure_node_apps_with_http(
+        &mut self,
+        configure: impl Fn(&Bundle) -> Option<(NodeConfig, Vec<HttpScope>)> + Send + Sync + 'static,
+        wake: impl Fn(Target) + Send + Sync + 'static,
+    ) {
         self.node_apps = Some(NodeAppHost {
             configure: Box::new(configure),
             wake: Arc::new(wake),
@@ -380,7 +399,7 @@ impl Runtime {
             bundle,
             &["os.health", "storage.app"],
             sandbox_dir,
-            Some((config, server_contexts)),
+            Some((config, server_contexts, Vec::new())),
         )
     }
 
@@ -405,7 +424,7 @@ impl Runtime {
             bundle,
             &["os.health", "storage.app"],
             Some(sandbox_dir),
-            Some((config, Vec::new())),
+            Some((config, Vec::new(), Vec::new())),
         )
     }
 
@@ -438,6 +457,7 @@ impl Runtime {
         if !matches!(
             capability,
             FS_CAPABILITY
+                | CAP_NET_HTTP
                 | DNS_CAPABILITY
                 | TCP_CAPABILITY
                 | LISTEN_CAPABILITY
@@ -550,10 +570,9 @@ impl Runtime {
                     .node_apps
                     .as_ref()
                     .ok_or("Node compatibility disabled by host")?;
-                Some((
-                    (host.configure)(&bundle).ok_or("Node application denied by host policy")?,
-                    Vec::new(),
-                ))
+                let (config, scopes) =
+                    (host.configure)(&bundle).ok_or("Node application denied by host policy")?;
+                Some((config, Vec::new(), scopes))
             } else {
                 None
             };
@@ -574,7 +593,7 @@ impl Runtime {
         bundle: Bundle,
         declarations: &[&str],
         sandbox_override: Option<PathBuf>,
-        #[cfg(feature = "node-compat")] node_config: Option<(NodeConfig, Vec<(String, String)>)>,
+        #[cfg(feature = "node-compat")] node_config: Option<NodeStartup>,
     ) -> Result<Target, String> {
         let previous = self
             .instances
@@ -590,7 +609,7 @@ impl Runtime {
             declarations,
         )?;
         #[cfg(feature = "node-compat")]
-        let (node, node_observer) = if let Some((config, server_contexts)) = node_config {
+        let (node, node_observer) = if let Some((config, server_contexts, scopes)) = node_config {
             if self.reactor.is_none() {
                 self.reactor = Some(
                     tokio::runtime::Builder::new_multi_thread()
@@ -601,6 +620,14 @@ impl Runtime {
                 );
             }
             let gateway = generation.gateway();
+            if bundle.requires_node() {
+                let allowed = if declarations.contains(&CAP_NET_HTTP) {
+                    scopes
+                } else {
+                    Vec::new()
+                };
+                gateway.grant_http_scopes(generation.subject().generation(), allowed)?;
+            }
             let permissions = gateway.permissions().clone();
             let context = gateway.execution_context().clone();
             permissions.register_capability(
@@ -837,6 +864,9 @@ impl Runtime {
             )
             .map_err(|error| error.to_string())?;
             let mut node = NodeHost::new(config, io, tasks, server, threads);
+            if bundle.requires_node() {
+                node.http_gateway = Some(gateway);
+            }
             node.server_contexts = server_contexts;
             if node.config.app_files {
                 node.cache = Some(self.cache.clone());

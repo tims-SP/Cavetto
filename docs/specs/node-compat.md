@@ -17,6 +17,8 @@
 - **目标**：支撑 npm 生态所需 Node.js API（对照 Node.js `v24.24.0`），按应用可观察的行为对齐。Node-API/N-API 原生插件 ABI 属于独立的二进制扩展边界。
 - **严格 CSP 不变量**：全局 `APPLICATION_POLICY` 持续禁止 `eval`、`new Function` 与运行期 `WebAssembly.compile`（Fastify 5.6 因 `find-my-way` 无条件调用 `new Function` 记为 CSP 受限；Express/Koa/ws/pg/mysql2/redis/jose/jsonwebtoken 可在严格 CSP 下运行）。
 - **权限不降级**：所有文件/网络/DNS 访问均走 `AppGateway` 与动态作用域；DNS 解析不自动扩张 TCP 权限；TLS 证书必须校验。
+- **托管应用的 HTTP/1 客户端**。原生 `node_compat: true` 应用需声明 `network.http`，宿主通过 `Runtime::configure_node_apps_with_http` 配置每代的 `HttpScope`。普通 `configure_node_apps` 不提供 HTTP 范围。每条范围匹配方法、协议、主机、有效端口和按路径段划分的前缀。DNS、TCP 和 TLS 仍分别校验，HTTP 权限不授予原始套接字，原始 TCP 授权也不会生成 HTTP 范围。不要给只需受限 HTTP 的不可信应用授权任意原始 TCP。
+- [HTTP 客户端](../../tools/node-compat/http.cjs) 在解析地址前、获得连接并发出请求头前分别调用 [AppGateway](../../crates/cavetto-capability-gateway/src/app_gateway.rs) 复查。HTTP 与 HTTPS 共享这一路径，返回 3xx 时不自动跟随。托管路径拒绝无法核对目标的代理、自定义 lookup、createConnection 和 Unix socketPath。显式独立兼容测试宿主使用原有端点策略。前述检查不覆盖 HTTP/2、原始套接字协议内容、已发送请求的持续取消或 Web Fetch。见 [原生权限测试](../../crates/cavetto-spidermonkey/tests/node_application.rs) 和 [Node 对照](../../tools/node-compat/http-scopes-interop.mts)。
 
 ---
 
