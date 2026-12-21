@@ -53,8 +53,18 @@ impl Workspace {
     // and the current content can attest to the latest saved copy today.
     // Interrupted writes have a separate recovery path below.
     fn recheck_activity_receipt(&mut self) {
-        let Some(Receipt::Saved { file, sha256, bytes }) = &self.receipt else {
-            return;
+        let (file, sha256, bytes, recovered) = match &self.receipt {
+            Some(Receipt::Saved {
+                file,
+                sha256,
+                bytes,
+            }) => (file, sha256, bytes, false),
+            Some(Receipt::Recovered {
+                file,
+                sha256,
+                bytes,
+            }) => (file, sha256, bytes, true),
+            _ => return,
         };
         if self.saving() {
             return;
@@ -66,19 +76,33 @@ impl Workspace {
             .ok()
             .and_then(|dir| read_record(&dir).ok().flatten());
         let valid = current.is_some_and(|record| {
-            record.file == *file
-                && record.sha256 == *sha256
-                && self.root == self.core.home_root()
-                && self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
-                && (record.binding.is_none()
-                    || matches!(
-                        record.bound_status(&mut self.core, &self.root, provider),
-                        Some(Status::Succeeded(_))
-                    ))
-                && matches!(
-                    reconcile(&self.root, record),
-                    Receipt::Saved { bytes: n, .. } if n == *bytes
+            if record.file != *file
+                || record.sha256 != *sha256
+                || !self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
+            {
+                return false;
+            }
+            // A bound recovery also requires a live grant and the original
+            // task. Only reconcile_followed_save can perform that read.
+            if recovered && record.binding.is_some() {
+                return true;
+            }
+            // Legacy Workspace::start uses its explicit library root. For
+            // bound records, bound_status checks the canonical root and both
+            // installation identities against the exact signed-off journal.
+            if record.binding.is_some()
+                && !matches!(
+                    record.bound_status(&mut self.core, &self.root, provider),
+                    Some(Status::Succeeded(_))
                 )
+            {
+                return false;
+            }
+            match reconcile(&self.root, record) {
+                Receipt::Saved { bytes: n, .. } => !recovered && n == *bytes,
+                Receipt::Recovered { bytes: n, .. } => recovered && n == *bytes,
+                _ => false,
+            }
         });
         if !valid {
             self.receipt = Some(Receipt::Unknown);
