@@ -226,9 +226,30 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  const readFileSync=fs.readFileSync,writeFileSync=fs.writeFileSync,appendFileSync=fs.appendFileSync;
  const readFile=promises.readFile,writeFile=promises.writeFile,appendFile=promises.appendFile;
  const dataBytes=(d,o)=>typeof d==='string'?Buffer.from(d,typeof o==='string'?o:o?.encoding||'utf8'):view(d);
+ const emptyPathError=()=>Object.assign(Error("ENOENT: no such file or directory, open ''"),{errno:-2,code:'ENOENT',syscall:'open',path:''});
+ const isEmpty = p => p === '' || (Buffer.isBuffer(p) && p.length === 0);
+ const isFd = p => Number.isInteger(p) && p >= -2147483648 && p <= 2147483647;
+ function readPath(p, allowFd) {
+  if (allowFd && isFd(p)) return p;
+  if ((typeof p === 'string' && p.includes('\0')) || (p instanceof Uint8Array && Uint8Array.prototype.includes.call(p, 0))) {
+   const display = require('./util-format.ts').inspectValue(p).replace(/\\\\|\\u0000/g, part => part === '\\u0000' ? '\\x00' : part);
+   throw fail("The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received " + display, 'ERR_INVALID_ARG_VALUE');
+  }
+  if (p instanceof Uint8Array && !Buffer.isBuffer(p)) p = Buffer.from(p.buffer, p.byteOffset, p.byteLength);
+  if (isEmpty(p)) return p;
+  return name(p);
+ }
+ function readAsync(p, o, target) {
+  if (isEmpty(p)) return Promise.reject(emptyPathError());
+  if (target !== undefined) return bufferedAsync(p, o, target);
+  return typeof p === 'number' ? call('readFile', p).then(v => output(v, o)) : readFile(p, o);
+ }
  fs.readFileSync=(p,o)=>{
    assertEncoding(o);
    const target=readBuffer(o);
+   p=readPath(p,true);
+   if(isEmpty(p))throw emptyPathError();
+   if(typeof p==='number'&&p<0)throw rangeError('fd','It must be >= 0 && <= 2147483647.',p);
    if(target!==undefined)return bufferedSync(p,o,target);
    return typeof p==='number'?output(sync('readFile',p),o):readFileSync(p,o);
  };
@@ -238,9 +259,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    if(p instanceof FileHandle)return p.readFile(o);
    assertEncoding(o);
    const target=readBuffer(o);
-   if(target===undefined)return readFile(p,o);
-   if(typeof p==='number')name(p);
-   return bufferedAsync(p,o,target);
+   abort(o?.signal);
+   return readAsync(readPath(p,false),o,target);
  };
  promises.writeFile=(p,d,o)=>p instanceof FileHandle?p.writeFile(d,o):writeFile(p,d,o);
  promises.appendFile=(p,d,o)=>p instanceof FileHandle?p.appendFile(d,o):appendFile(p,d,o);
@@ -248,11 +268,12 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    if(typeof o==='function'){cb=o;o=undefined}
    assertEncoding(o);
    const target=readBuffer(o);
-   if(typeof p!=='number')name(p);
-   wrap(()=>{
-     if(target!==undefined)return bufferedAsync(p,o,target);
-     return typeof p==='number'?call('readFile',p).then(v=>output(v,o)):readFile(p,o);
-   },cb);
+   mustCallback(cb);
+   if(!isFd(p)){
+     try{abort(o?.signal)}catch(error){cb(error);return}
+   }
+   p=readPath(p,true);
+   wrap(()=>readAsync(p,o,target),cb);
  };
  fs.writeFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.writeFile(p,d,o),cb)};
  fs.appendFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.appendFile(p,d,o),cb)};
