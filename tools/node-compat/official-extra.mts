@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {createRequire} from "node:module";
 // Independent from the frozen 142-file baseline. Use the upstream files intact.
 import {execFileSync, spawnSync} from "node:child_process";
 import {writeFileSync, existsSync, openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, statSync, rmSync} from "node:fs";
@@ -340,13 +341,14 @@ const makeHarness = (exposeInternals:boolean): Plugin => ({
     b.onLoad({filter:/.*/, namespace:"extra-helper"}, args=>({
       resolveDir:here,loader:"js",
       contents:args.path.endsWith("/tmpdir") ?
-        'const path="/official-tmp";if(process.argv.length>2)require("fs").mkdirSync(path,{recursive:true});module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
+        'const path="/official-tmp";if(process.argv.length>2)require("fs").mkdirSync(path,{recursive:true});module.exports={path,fileURL:(...names)=>require("url").pathToFileURL(require("path").resolve(path,...names)),resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
         : args.path.endsWith("fixtures")
-        ? 'module.exports={fixturesDir:"/test/fixtures",readKey:(file,encoding)=>require("fs").readFileSync(require("path").join("/test/fixtures/keys",file),encoding),fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/test/fixtures",...names)),path:(...names)=>require("path").join("/test/fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/test/fixtures",name),encoding)}'
+        ? 'module.exports={utf8TestText:'+JSON.stringify(utf8TestText)+',fixturesDir:"/test/fixtures",readKey:(file,encoding)=>require("fs").readFileSync(require("path").join("/test/fixtures/keys",file),encoding),fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/test/fixtures",...names)),path:(...names)=>require("path").join("/test/fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/test/fixtures",name),encoding)}'
         : 'module.exports=require("./official-common.cjs").common',
     }));
   }
 });
+const {utf8TestText}=createRequire(import.meta.url)(join(checkout,"test/common/fixtures.js"));
 const dir = mkdtempSync(join(tmpdir(),"cavetto-official-extra-"));
 let failures = 0;
 try {
@@ -393,7 +395,7 @@ try {
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
-    for (const file of ["file-to-read-with-bom.txt","file-to-read-without-bom.txt","elipses.txt","printA.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
+    for (const file of ["file-to-read-with-bom.txt","file-to-read-without-bom.txt","elipses.txt","printA.js","baz.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
       if (text.includes("fixtures.path('"+file+"')")) {
         Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
       }
