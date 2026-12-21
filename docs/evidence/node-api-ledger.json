@@ -1183,6 +1183,7 @@
         "tools/node-compat/http-validation.ts"
       ],
       "evidence": [
+        "tools/node-compat/http-accept-interop.mts",
         "tools/node-compat/http-diagnostics-interop.mts",
         "tools/node-compat/README.md",
         "docs/evidence/node-r5-ci-final.json",
