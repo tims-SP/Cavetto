@@ -3,6 +3,7 @@
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
 import {packWorkerData,unpackWorkerData} from "./worker-data.ts";
+import {adoptFile,detach,returnId} from "./worker-files.ts";
 import type {NetReply,NetRequest,Returned,Ticket,Transfer,Address} from "./thread-net-protocol.ts";
 
 let send:(frame:NetRequest)=>void;
@@ -29,6 +30,7 @@ export function netBusy() {
 export function receiveNet(frame:NetReply) { receivers.get(frame.id)?.receive(frame); }
 export function unpackTransfer(frame:Transfer,buffers:unknown[]=[],keys:unknown[]=[]) {
   const handles=frame.tickets.map(ticket=>{
+    if("file" in ticket) return adoptFile(ticket);
     const handle=Object.create(BoundSocket.prototype) as BoundSocket;
     if(typeof ticket.address==="string") pipes.add(handle);
     held.set(handle,ticket);
@@ -40,6 +42,7 @@ export function unpackTransfer(frame:Transfer,buffers:unknown[]=[],keys:unknown[
 export function sendBack(value:unknown,list:readonly unknown[],post:(frame:Returned)=>void) {
   checkTransfer(list);
   const handles=list.map(item=>{
+    if(item && typeof item==="object" && returnId(item)!==undefined) return item;
     if(!(item instanceof BoundSocket) || !held.has(item))
       throw new DomError("Expected an unadopted BoundSocket","DataCloneError");
     return item;
@@ -48,8 +51,17 @@ export function sendBack(value:unknown,list:readonly unknown[],post:(frame:Retur
   const {data,buffers,ids}=packWorkerData(value,handles);
   if(ids.length || buffers.length!==handles.length) throw new DomError("Unsupported transfer","DataCloneError");
   checkTransfer(handles);
-  post({kind:"returnBindings",ids:handles.map(handle=>live(handle).id),data});
-  for(const handle of handles) consume(handle);
+  const returned=handles.map(handle=>{
+    if(handle instanceof BoundSocket) return live(handle).id;
+    const id=returnId(handle);
+    if(id===undefined) throw new DomError("FileHandle is not transferable","DataCloneError");
+    return id;
+  });
+  post({kind:"returnBindings",ids:returned,data});
+  for(const handle of handles) {
+    if(handle instanceof BoundSocket) consume(handle);
+    else detach(handle);
+  }
 }
 function live(handle:BoundSocket) {
   const ticket=held.get(handle);
