@@ -393,7 +393,7 @@ try {
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
-    for (const file of ["elipses.txt","printA.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
+    for (const file of ["file-to-read-with-bom.txt","file-to-read-without-bom.txt","elipses.txt","printA.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
       if (text.includes("fixtures.path('"+file+"')")) {
         Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
       }
