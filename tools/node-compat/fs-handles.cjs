@@ -46,6 +46,8 @@ function readArgs(buffer,offset,length,position){
 function writeArgs(data,offset,length,position){
  if(typeof data==='string'){
   if(typeof offset==='string')offset=undefined;
+  if(typeof length==='string'&&length.toLowerCase()==='hex'&&data.length%2)
+    throw fail("The argument 'encoding' is invalid for data of length "+data.length+". Received '"+length+"'",'ERR_INVALID_ARG_VALUE');
   const bytes=Buffer.from(data,typeof length==='string'?length:'utf8');checkRange(bytes,0,bytes.length);return {buffer:data,bytes,position:pos(offset)}}
  if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
  if(!ArrayBuffer.isView(data))throw fail('The "buffer" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(data));
@@ -216,7 +218,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    chown(uid,gid){return this.#run('fchown',async fd=>{await call('chown',fd,ownership(uid,gid))})}
    chmod(mode){return this.#run('fchmod',async fd=>{await call('chmod',fd,[permissions(mode)])})}
    utimes(at,mt){return this.#run('futimes',async fd=>{await call('utimes',fd,[timestamp(at),timestamp(mt)])})}
-   stat(o){return this.#run('fstat',async fd=>Stats.fromMetadata(await call('stat',fd,[o?.bigint===true]),o))}
+   stat(o){
+     if(!this||typeof this!=='object'||!(#fd in this))return Promise.reject(Object.assign(
+       Error('handle must be an instance of FileHandle'),{code:'ERR_INTERNAL_ASSERTION'}));
+     return this.#run('fstat',async fd=>Stats.fromMetadata(await call('stat',fd,[o?.bigint===true]),o))}
    truncate(length=0){return this.#run('ftruncate',async fd=>{await call('truncate',fd,[lengthOption(length)])})}
    sync(){return this.#run('fsync',async fd=>{await call('sync',fd)})}
    datasync(){return this.#run('fdatasync',async fd=>{await call('datasync',fd)})}

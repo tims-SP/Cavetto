@@ -127,9 +127,14 @@ function listing(base, entries, options) {
 }
 async function statAsync(op,p,options){
  abort(options?.signal);
- const metadata=await a(op,p,options?.bigint===true);
- abort(options?.signal);
- return Stats.fromMetadata(metadata,options);
+ try{
+   const metadata=await a(op,p,options?.bigint===true);
+   abort(options?.signal);
+   return Stats.fromMetadata(metadata,options);
+ }catch(error){
+   if(op==='stat'&&options?.throwIfNoEntry===false&&error.code==='ENOENT')return undefined;
+   throw error;
+ }
 }
 function statOptions(run, options) {
  try {return Stats.fromMetadata(run(),options)} catch(e) {

@@ -51,6 +51,7 @@ async function probeFiles(){
   pairs.push(['noEntry.stat',fs.statSync(file+'-missing',{bigint:true,throwIfNoEntry:false})===undefined]);
   await fs.promises.lstat(file+'-missing',{bigint:true,throwIfNoEntry:false}).then(
     ()=>pairs.push(['noEntry.lstat','resolved']),e=>pairs.push(['noEntry.lstat',e.code]));
+  pairs.push(['noEntry.stat.promise',await fs.promises.stat(file+'-missing',{throwIfNoEntry:false})===undefined]);
   fs.unlinkSync(file);
   const rel='probe-flush.txt';
   fs.writeFileSync(rel,'a',{flush:true});
@@ -72,7 +73,7 @@ async function probeFiles(){
   pairs.push(['unchanged-after-failures',fs.readFileSync(rel,'utf8')]);
   fs.unlinkSync(rel);
   pairs.push(['removed',fs.existsSync(rel)]);
-  
+
   const dest='tmp-views';
   const view=Buffer.from('xABCy').subarray(1,4);
   const options=Object.freeze({offset:1,length:2,position:0});
@@ -90,6 +91,9 @@ async function probeFiles(){
     }));
     synchronous=false;
     await pending;
+    const odd=await handle.write("abc",0,"hex").then(()=>"ok",e=>e.code);
+    pairs.push(["oddHex",odd,(await handle.write("abcd",0,"hex")).bytesWritten]);
+    pairs.push(["borrowedStat",await handle.stat.call({}).then(()=>"ok",e=>e.code)]);
   }finally{await handle.close()}
   rejected('exists',()=>fs.exists(dest,null));
   for(const key of ['mkdir','mkdtemp','unlink','rmdir'])rejected(key,()=>fs[key](123,()=>{}));
@@ -133,7 +137,7 @@ try{
   const ref=run(process.execPath,[probe],dir);
   await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
-  assert.ok(Array.isArray(ref)&&ref.length===41,JSON.stringify(ref));
+  assert.ok(Array.isArray(ref)&&ref.length===44,JSON.stringify(ref));
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 }finally{rmSync(dir,{recursive:true,force:true})}
