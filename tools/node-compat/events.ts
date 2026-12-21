@@ -59,7 +59,12 @@ export function addAbortListener(signal: AbortSignal, listener: EventListener) {
 }
 
 function invalidArg(message: string) {
-  return Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
+  const error = Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
+  Object.defineProperty(error, "toString", {
+    value() {return this.name+" ["+this.code+"]: "+this.message;},
+    configurable: true, writable: true,
+  });
+  return error;
 }
 
 function outOfRange(message: string) {
@@ -152,7 +157,7 @@ function privateQueue<T>(
     }
   }));
   if (name !== "error" && "on" in target) off.push(listen(target, "error", finish));
-  if (signal) off.push(listen(signal, "abort", () => finish(abortError(signal))));
+  if (signal) off.push(resistAbort(signal, () => finish(abortError(signal))));
   for (const event of close) off.push(listen(target, event, () => finish()));
   const iterator: AsyncIterableIterator<T> = {
     [Symbol.asyncIterator]() { return this; },
@@ -179,16 +184,20 @@ function privateQueue<T>(
       finish();
       return done;
     },
-    async throw(error: Error): Promise<Result> {
-      finish(error);
-      throw error;
-    },
   };
   Object.defineProperty(iterator, WATERMARK_DATA, {value: {
     get size() { return queue.length; },
     get low() { return low; },
     get high() { return high; },
     get isPaused() { return paused; },
+  }});
+  // Node reports the error through next(). throw itself returns undefined,
+  // unlike the Promise-returning method in TypeScript's AsyncIterator.
+  Object.defineProperty(iterator, "throw", {configurable:true,writable:true,enumerable:true,value(error:unknown){
+    if (!(error instanceof Error)) {
+      throw invalidArg(`The "EventEmitter.AsyncIterator" property must be an instance of Error. Received ${received(error)}`);
+    }
+    finish(error);
   }});
   return iterator;
 }
@@ -210,9 +219,7 @@ export function getEventListeners(emitter: Emitter, eventName: Name) {
   throw invalidTarget("emitter", emitter);
 }
 function invalidTarget(name: string, value: unknown) {
-  return Object.assign(new TypeError(
-    `The "${name}" argument must be an instance of EventEmitter or EventTarget. Received ${received(value)}`),
-    {code: "ERR_INVALID_ARG_TYPE"});
+  return invalidArg(`The "${name}" argument must be an instance of EventEmitter or EventTarget. Received ${received(value)}`);
 }
 export function getMaxListeners(target: Emitter) {
   if (typeof (target as EventEmitter | null)?.getMaxListeners === "function")
