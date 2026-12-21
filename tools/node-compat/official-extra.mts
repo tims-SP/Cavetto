@@ -502,9 +502,15 @@ try {
         default:return globalThis.require(id);
       }
     };` : "";
+    // The guest executable path is virtual. Stage its actual JS bootstrap in
+    // app storage for tests needing a second readable file, never the host binary.
+    const execFixture = /\bfs\.open\(process\.execPath\b/.test(text)
+      ? `process.getBuiltinModule("fs").writeFileSync(process.execPath,Buffer.from(${JSON.stringify(readFileSync(join(here,"dist/bootstrap.js"),"base64"))},"base64"));`
+      : "";
     const contents = `const h=require("./official-common.cjs");
       try {
         h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))},"/test/fixtures",${JSON.stringify(sourceDir)});
+        ${execFixture}
         ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/test/fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
         if (${flags.includes("--pending-deprecation")}) process.execArgv.push("--pending-deprecation");
         for (const key of ${JSON.stringify(reportSettings)}) process.report[key]=true;

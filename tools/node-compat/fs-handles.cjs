@@ -54,21 +54,30 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    #fd;#closePromise;#pending=new Set();
    constructor(fd){super();this.#fd=id(fd)}
    get fd(){return this.#fd}
-   #run(f){if(this.#fd<0)return Promise.reject(fail('file handle closed','EBADF'));let p;try{p=Promise.resolve(f(this.#fd))}catch(e){return Promise.reject(e)}this.#pending.add(p);p.then(()=>this.#pending.delete(p),()=>this.#pending.delete(p));return p}
-   read(buffer=Buffer.alloc(16384),offset,length,position){return this.#run(fd=>readA(fd,readArgs(buffer,offset,length,position)))}
-   write(data,offset,length,position){return this.#run(fd=>writeA(fd,writeArgs(data,offset,length,position)))}
-   readv(buffers,p){return this.#run(fd=>readvA(fd,buffers,p))}
-   writev(buffers,p){return this.#run(fd=>writevA(fd,buffers,p))}
-   chown(uid,gid){return this.#run(async fd=>{await call('chown',fd,ownership(uid,gid))})}
-   chmod(mode){return this.#run(async fd=>{await call('chmod',fd,[permissions(mode)])})}
-   utimes(at,mt){return this.#run(async fd=>{await call('utimes',fd,[timestamp(at),timestamp(mt)])})}
-   stat(){return this.#run(async fd=>new Stats(await call('stat',fd)))}
-   truncate(length=0){return this.#run(async fd=>{await call('truncate',fd,[length])})}
-   sync(){return this.#run(async fd=>{await call('sync',fd)})}
-   datasync(){return this.#run(async fd=>{await call('datasync',fd)})}
-   readFile(o){return this.#run(async fd=>{abort(o?.signal);const b=await call('readFile',fd);abort(o?.signal);return output(b,o)})}
-   writeFile(d,o){return this.#run(async fd=>{const b=await gather(d,o);abort(o?.signal);await call('writeFile',fd,[],b);abort(o?.signal)})}
+   #run(syscall,f){
+     if(this.#fd<0)return Promise.reject(Object.assign(Error('file closed'),{code:'EBADF',syscall}));
+     let p;
+     try{p=Promise.resolve(f(this.#fd))}catch(e){return Promise.reject(e)}
+     this.#pending.add(p);
+     const settled=()=>this.#pending.delete(p);
+     p.then(settled,settled);
+     return p;
+   }
+   read(buffer=Buffer.alloc(16384),offset,length,position){return this.#run('read',fd=>readA(fd,readArgs(buffer,offset,length,position)))}
+   write(data,offset,length,position){return this.#run('write',fd=>writeA(fd,writeArgs(data,offset,length,position)))}
+   readv(buffers,p){return this.#run('readv',fd=>readvA(fd,buffers,p))}
+   writev(buffers,p){return this.#run('writev',fd=>writevA(fd,buffers,p))}
+   chown(uid,gid){return this.#run('fchown',async fd=>{await call('chown',fd,ownership(uid,gid))})}
+   chmod(mode){return this.#run('fchmod',async fd=>{await call('chmod',fd,[permissions(mode)])})}
+   utimes(at,mt){return this.#run('futimes',async fd=>{await call('utimes',fd,[timestamp(at),timestamp(mt)])})}
+   stat(){return this.#run('fstat',async fd=>new Stats(await call('stat',fd)))}
+   truncate(length=0){return this.#run('ftruncate',async fd=>{await call('truncate',fd,[length])})}
+   sync(){return this.#run('fsync',async fd=>{await call('sync',fd)})}
+   datasync(){return this.#run('fdatasync',async fd=>{await call('datasync',fd)})}
+   readFile(o){return this.#run('readFile',async fd=>{abort(o?.signal);const b=await call('readFile',fd);abort(o?.signal);return output(b,o)})}
+   writeFile(d,o){return this.#run('writeFile',async fd=>{const b=await gather(d,o);abort(o?.signal);await call('writeFile',fd,[],b);abort(o?.signal)})}
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
+   [Symbol.asyncDispose]() {return this.close()}
    close(){
      if(this.#closePromise)return this.#closePromise;
      const fd=this.#fd;this.#fd=-1;
