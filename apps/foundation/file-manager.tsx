@@ -1,6 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
-import { createMemo, createSignal, Show } from "solid-js";
+import { createMemo, createSignal, flush, Show } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { FilterSummary } from "./work-list.tsx";
 
@@ -20,6 +20,7 @@ interface FileTask {
 }
 
 interface StorageSpace {
+  cache_bytes?: number;
   total_bytes?: number;
   file_count?: number;
 }
@@ -136,6 +137,18 @@ function storageSummary(storage?: StorageInfo) {
     "App storage · " + size(sbxBytes) + " across " + quantity(appCount, "app"),
     "Cavetto Home · " + size(homeBytes) + " across " + quantity(homeCount, "file"),
   ].join("\n");
+}
+
+// Some hosts report only space totals, which include private data and metadata.
+function cacheSummary(storage?: StorageInfo) {
+  const valid = (value?: number): value is number =>
+    value !== undefined && Number.isSafeInteger(value) && value >= 0;
+  const bytes = (value?: number) => valid(value) ? size(value) : "Size unknown";
+  const apps = storage?.app_sandboxes?.reduce<number | undefined>((total, { cache_bytes }) =>
+    total !== undefined && valid(cache_bytes) ? total + cache_bytes : undefined, 0);
+  const system = storage?.system?.cache_bytes;
+  if (!valid(apps) && !valid(system)) return "Cache sizes unavailable.\nReopen Files to refresh totals.";
+  return `App caches · ${bytes(apps)}\nSystem cache · ${bytes(system)}`;
 }
 
 function size(bytes: number) {
@@ -326,7 +339,7 @@ start<FileState>({ files: [] }, (state, request) => {
           <label id="file-list" selectable={!state().listError && matches().length > 0}
             width="full" color={state().listError ? theme().bad : theme().ink}>{listing()}</label>
         </column>
-        <Show when={state().storage}>
+        <Show when={state().storage && !state().storageError}>
           <column id="storage-spaces-panel" width={232} minWidth={0} flexGrow={1} flexShrink={1}
             padding={12} radius={12} gap={10} background={theme().group}>
             <Heading level={3}>Storage</Heading>
@@ -336,8 +349,27 @@ start<FileState>({ files: [] }, (state, request) => {
             <label id="storage-sync-status" color={theme().muted} fontSize={13}>
               {state().storage?.host_directory_sync_supported ? "Host sync: On" : "Host sync: Unsupported"}
             </label>
-            <Action id="storage-cleanup-caches" disabled={!!saving()} quiet
-              onClick={() => request("cleanup_caches")}>Clean caches</Action>
+            <Show when={state()} keyed>
+              {frame => {
+                // A failed cleanup can remove some files without returning fresh totals.
+                const [requested, setRequested] = createSignal(false);
+                function clean() {
+                  flush();
+                  if (state() !== frame || saving() || requested()) return;
+                  setRequested(true);
+                  request("cleanup_caches");
+                }
+                return (
+                  <>
+                    <label id="storage-cache-summary" role="status" color={theme().ink} fontSize={13}>
+                      {requested() ? "Cleanup unconfirmed.\nReopen Files to refresh." : cacheSummary(frame.storage)}
+                    </label>
+                    <Action id="storage-cleanup-caches" disabled={!!saving() || requested()} quiet
+                      onClick={clean}>Clear all caches</Action>
+                  </>
+                );
+              }}
+            </Show>
           </column>
         </Show>
         <Show when={state().storageError}>
