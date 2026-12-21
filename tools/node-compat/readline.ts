@@ -1,9 +1,9 @@
 // Spec: docs/specs/node-compat.md
-import {inspect} from "node:util";
+import {inspect, promisify} from "node:util";
 import {received} from "./argument-errors.ts";
 import {TerminalEditor} from "./readline-editor.ts";
 import {LineHistory, type LineHistoryOptions} from "./readline-history.ts";
-import {moveCursor, Readline} from "./cursor.ts";
+import {clearScreenDown, cursorTo, moveCursor, Readline} from "./cursor.ts";
 export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
 import {EventEmitter} from "node:events";
 import {StringDecoder} from "node:string_decoder";
@@ -116,6 +116,9 @@ class LineReader extends EventEmitter {
     this.completer = setup.completer;
     this.crlfDelay = Math.max(100, setup.crlfDelay || 100);
     this.#signal = setup.signal;
+    if (setup.signal !== undefined && (setup.signal === null || typeof setup.signal !== "object" || !("aborted" in setup.signal))) {
+      throw Object.assign(new TypeError('The "signal" argument must be an instance of AbortSignal. Received ' + received(setup.signal)), {code:"ERR_INVALID_ARG_TYPE"});
+    }
     if (setup.escapeCodeTimeout === undefined) {
       this.escapeCodeTimeout = 500;
     } else if (typeof setup.escapeCodeTimeout !== "number" || !Number.isFinite(setup.escapeCodeTimeout)) {
@@ -148,20 +151,35 @@ class LineReader extends EventEmitter {
   #handleKey(key: EditKey): boolean {
     const {name} = key;
     const ctrl = !!key.ctrl;
+    const search = (name === "up" || name === "down") && !ctrl && !key.meta && !key.shift;
+    if (!search && this.#prefix !== undefined) {
+      this.#prefix = undefined;
+      if (this.historyIndex === this.history.length) this.historyIndex = -1;
+    }
     if (name === "enter" || name === "return") return false;
-    if ((name === "up" || (ctrl && name === "p")) || (name === "down" || (ctrl && name === "n"))) {
+    if (name === "up" || name === "down" || (ctrl && (name === "p" || name === "n"))) {
       const dir = name === "up" || name === "p" ? "up" : "down";
-      const cursor = this.cursor;
-      const prefix = this.#prefix ??= this.line.slice(0, cursor ?? 0);
+      const prefix = search ? (this.#prefix ??= this.line.slice(0, this.cursor)) : "";
       const next = this.#history.navigate(dir, this.line, prefix);
       if (next === undefined) return true;
       this.line = next;
       this.#refreshLine();
       return true;
     }
-    this.#prefix = undefined;
     if (ctrl && name === "d" && this.line.length === 0) {
       this.endInput();
+      return true;
+    }
+    if (ctrl && name === "c") {
+      if (!this.emit("SIGINT")) this.#interrupt("C");
+      return true;
+    }
+    if (ctrl && name === "l") {
+      if (this.output) {
+        cursorTo(this.output, 0, 0);
+        clearScreenDown(this.output);
+        this.#refreshLine();
+      }
       return true;
     }
     const oldLine = this.line;
@@ -317,8 +335,20 @@ class LineReader extends EventEmitter {
         return;
       }
       if (hits.length > 1) {
-        let prefix = hits[0]!;
+        const groups: string[][] = [];
+        let current: string[] = [];
         for (const hit of hits) {
+          if (hit === "") {
+            groups.push(current);
+            current = [];
+          } else {
+            current.push(hit);
+          }
+        }
+        groups.push(current);
+        const flat = groups.flat();
+        let prefix = flat[0] ?? "";
+        for (const hit of flat) {
           let i = 0;
           while (i < prefix.length && i < hit.length && prefix[i] === hit[i]) i++;
           prefix = prefix.slice(0, i);
@@ -331,7 +361,7 @@ class LineReader extends EventEmitter {
           return;
         }
         if (this.#tabCount > 1) {
-          this.#writeCompletions(hits);
+          this.#writeCompletions(groups);
           this.#tabCount = 0;
         }
         return;
@@ -353,30 +383,49 @@ class LineReader extends EventEmitter {
       );
       return;
     }
-    if (Array.isArray(returned)) settle(null, returned);
+    if (Array.isArray(returned)) {
+      if (this instanceof PromiseInterface) Promise.resolve(returned).then((result) => settle(null, result));
+      else settle(null, returned);
+    }
     // A callback-style completer may still be pending here.
   }
-  #writeCompletions(hits: string[]) {
+  #writeCompletions(groups: string[][]) {
     const output = this.output;
     if (!output) return;
-    output.write("\r\n");
     const width = this.columns;
-    const sizes = hits.map((hit) => columns(hit));
-    if (width === Infinity) {
-      for (const hit of hits) output.write(hit + "\r\n");
-    } else {
-      const max = sizes.reduce((m, s) => (s > m ? s : m), 0);
-      const step = max + 2;
-      const perRow = Math.max(1, Math.floor(width / step));
-      const last = hits.length - 1;
-      for (let i = 0; i <= last; i++) {
-        output.write(hits[i]!);
-        if (i === last) break;
-        output.write((i + 1) % perRow === 0 ? "\r\n" : " ".repeat(step - sizes[i]!));
+    const flat = groups.flat();
+    const sizes = flat.map((hit) => columns(hit));
+    const max = sizes.reduce((m, s) => (s > m ? s : m), 0);
+    const step = max + 2;
+    let text = "\r\n";
+    for (let g = 0; g < groups.length; g++) {
+      if (g > 0) text += "\r\n";
+      const hits = groups[g]!;
+      if (width === Infinity) {
+        for (const hit of hits) text += hit + "\r\n";
+      } else {
+        const perRow = Math.max(1, Math.floor(width / step));
+        const last = hits.length - 1;
+        let col = 0;
+        for (let i = 0; i <= last; i++) {
+          const hit = hits[i]!;
+          const size = columns(hit);
+          text += hit;
+          col += size;
+          if (i === last) break;
+          if ((i + 1) % perRow === 0 || col + step > width) {
+            text += "\r\n";
+            col = 0;
+          } else {
+            text += " ".repeat(step - size);
+            col += step - size;
+          }
+        }
+        text += "\r\n";
       }
-      output.write("\r\n");
     }
-    output.write("\r\n");
+    text += "\r\n";
+    output.write(text);
     this.#refreshLine();
   }
   getCursorPos() {
@@ -385,7 +434,12 @@ class LineReader extends EventEmitter {
     const pos = displayPosition(text, this.columns, this.tabSize);
     return {cols: pos.cols, rows: pos.rows};
   }
-  protected endInput() { if (!this.line) this.close(); }
+  #interrupt(key: "C" | "D") {
+    const reject = this.#question?.cancel;
+    this.close();
+    reject?.(Object.assign(new Error("Aborted with Ctrl+" + key), {name:"AbortError", code:"ABORT_ERR"}));
+  }
+  protected endInput() { if (!this.line) this.#interrupt("D"); }
   #onClose = () => this.close();
   close() {
     if (this.closed) return;
@@ -471,7 +525,7 @@ class LineReader extends EventEmitter {
       return;
     }
     const saved = this.#prompt;
-    const abort = () => {
+    const onAbort = () => {
       if (!this.#question) return;
       const request = this.#question;
       this.#question = undefined;
@@ -480,8 +534,9 @@ class LineReader extends EventEmitter {
       this.clearLine();
       if (signal) request.cancel?.(abortError(signal));
     };
-    signal?.addEventListener("abort", abort, {once: true});
-    this.#question = {prompt: saved, answer, ...(cancel && {cancel}), cleanup: () => signal?.removeEventListener("abort", abort)};
+    Object.defineProperty(onAbort, "name", {value:"onAbort", configurable:true});
+    signal?.addEventListener("abort", onAbort, {once: true});
+    this.#question = {prompt: saved, answer, ...(cancel && {cancel}), cleanup: () => signal?.removeEventListener("abort", onAbort)};
     this.#prompt = prompt;
     this.prompt();
   }
@@ -500,6 +555,12 @@ const PromiseInterface = class Interface extends LineReader {
     return new Promise<string>((resolve, reject) => this.ask(prompt, options, resolve, reject));
   }
 };
+Object.defineProperty(CallbackInterface.prototype.question, promisify.custom, {
+  value: function question(this: LineReader, prompt: string, options?: QuestionOptions) {
+    return PromiseInterface.prototype.question.call(this, prompt, options);
+  },
+  configurable: true, writable: true, enumerable: true,
+});
 export const Interface = new Proxy(CallbackInterface, {
   apply(target, _this, args: ConstructorParameters<typeof LineReader>) { return new target(...args); },
 });

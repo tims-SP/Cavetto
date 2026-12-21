@@ -30,7 +30,7 @@ function trackAbortListeners(signal: EventTarget) {
       ? count : 0},
     listeners: {value: (type: string) => type === "abort"
       ? Array.from(entries, ([fn, group]) => Array(group.size).fill(fn)).flat() : []},
-    addEventListener: {value(type: string, fn: Handler | null, opts?: ResistantOptions | boolean) {
+    addEventListener: {configurable:true, writable:true, value(type: string, fn: Handler | null, opts?: ResistantOptions | boolean) {
       if (type !== "abort" || !fn) return add(type, fn, opts);
       const capture = typeof opts === "boolean" ? opts : !!opts?.capture;
       const once = typeof opts === "object" && !!opts?.once;
@@ -51,7 +51,7 @@ function trackAbortListeners(signal: EventTarget) {
       count++;
       checkTargetLimit(signal, type, count, "[AbortSignal]");
     }},
-    removeEventListener: {value(type: string, fn: Handler | null, opts?: EventListenerOptions | boolean) {
+    removeEventListener: {configurable:true, writable:true, value(type: string, fn: Handler | null, opts?: EventListenerOptions | boolean) {
       if (type !== "abort" || !fn) return remove(type, fn, opts);
       const capture = typeof opts === "boolean" ? opts : !!opts?.capture;
       const entry = entries.get(fn)?.get(capture);
