@@ -61,4 +61,3 @@ try {
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 } finally {rmSync(dir,{recursive:true,force:true})}
-
