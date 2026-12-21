@@ -125,20 +125,18 @@ function copyError(error,src,dest){
 function requireCopySupport(options){
  if(options.forced)throw Object.assign(Error('unsupported copy mode'),{code:'ENOTSUP'});
 }
+// Creation honors the application and host masks. A subsequent chmod
+// is owner-only, so avoid it when the destination mode already matches.
 async function copyAsync(src,dest,options){
  try{
   requireCopySupport(options);
   const data=await promises.readFile(src);
-  const mode=(await promises.stat(src)).mode;
-  const owner=mode&0o700;
-  let handle;
+  const mode=(await promises.stat(src)).mode&0o777;
+  const handle=await promises.open(dest,options.flag,mode);
   try{
-   handle=await promises.open(dest,options.flag,owner);
    await handle.writeFile(data);
-   await handle.chmod(owner);
-  }finally{
-   if(handle)await handle.close();
-  }
+   if(((await handle.stat()).mode&0o777)!==mode)await handle.chmod(mode&0o700);
+  }finally{await handle.close()}
  }catch(error){throw copyError(error,src,dest)}
 }
 let warnedTemplate=false;
@@ -288,21 +286,18 @@ const fs={
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync(p,o){s('rm',p,o?.recursive===true,o?.force===true)},
  copyFileSync(p,q,mode){
- const [src,dest,options]=copyArgs(p,q,mode);
- try{
-  requireCopySupport(options);
-  const data=fs.readFileSync(src);
-  const owner=fs.statSync(src).mode&0o700;
-  let fd;
+  const [src,dest,options]=copyArgs(p,q,mode);
   try{
-   fd=fs.openSync(dest,options.flag,owner);
-   fs.writeFileSync(fd,data);
-   fs.fchmodSync(fd,owner);
-  }finally{
-   if(fd!==undefined)fs.closeSync(fd);
-  }
- }catch(error){throw copyError(error,src,dest)}
-},
+   requireCopySupport(options);
+   const data=fs.readFileSync(src);
+   const bits=fs.statSync(src).mode&0o777;
+   const fd=fs.openSync(dest,options.flag,bits);
+   try{
+    fs.writeFileSync(fd,data);
+    if((fs.fstatSync(fd).mode&0o777)!==bits)fs.fchmodSync(fd,bits&0o700);
+   }finally{fs.closeSync(fd)}
+  }catch(error){throw copyError(error,src,dest)}
+ },
  mkdtempSync(prefix,o){
   prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){

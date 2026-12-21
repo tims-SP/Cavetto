@@ -26,7 +26,8 @@ for (const name of cases) {
       cwd: resolve(checkout),
       encoding: "utf8",
       timeout: 20000,
-    });    assert.ifError(reference.error);
+    });
+    assert.ifError(reference.error);
     const referenceOutput=reference.stdout+reference.stderr;
     assert.equal(reference.status,0,referenceOutput);
     assert.doesNotMatch(referenceOutput, /(?:^|\s)#\s*skip(?:ped)?\b/im, "Reference skipped "+name);

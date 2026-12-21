@@ -360,6 +360,11 @@ async function probeFiles(){
     fs.mkdirSync(base);
     const src = base + "/src.txt", dst = base + "/dst.txt", missing = base + "/missing.txt";
     fs.writeFileSync(src, "payload");
+    const originalMode = fs.statSync(src).mode & 0o777;
+    fs.copyFileSync(src, dst);
+    pairs.push(["sync-created-mode", (fs.statSync(dst).mode & 0o777) === originalMode]);
+    await fs.promises.copyFile(src, dst);
+    pairs.push(["async-overwrite-mode", (fs.statSync(dst).mode & 0o777) === originalMode]);
     fs.chmodSync(src, 384);
     const err = (e) => ({ name: e.name, code: e.code, message: e.message, path: e.path, dest: e.dest, errno: e.errno });
     pairs.push(["sync-ok", fs.copyFileSync(src, dst), fs.readFileSync(dst, "utf8"), (fs.statSync(src).mode & 511) === (fs.statSync(dst).mode & 511)]);
@@ -672,7 +677,7 @@ try{
   const ref=run(process.execPath,[probe],dir);
   await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
-  assert.ok(Array.isArray(ref)&&ref.length===214,JSON.stringify(ref));
+  assert.ok(Array.isArray(ref)&&ref.length===216,JSON.stringify(ref));
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 }finally{rmSync(dir,{recursive:true,force:true})}
