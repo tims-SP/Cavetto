@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Only names/indices go through the bounded JSON control channel. SpiderMonkey
 // clones binary values. Rust clones key leases, preserving their native policy.
+import {requireFileTransfer} from "./file-transfer.ts";
 import {checkClone} from "./clone-policy";
 type Codec = {
   id(value: object): number | undefined;
@@ -33,6 +34,7 @@ export function packWorkerData(input: unknown, transfers: readonly object[] = []
     checkClone(value);
     const prior = slots.get(value);
     if (prior) return {...prior};
+    requireFileTransfer(value);
     const id = keys?.id(value);
     if (id !== undefined || value instanceof ArrayBuffer || ArrayBuffer.isView(value) ||
         (typeof SharedArrayBuffer === "function" && value instanceof SharedArrayBuffer)) {

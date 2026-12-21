@@ -225,8 +225,22 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    return finishRead(target,data,o);
   }finally{if(own)await call('close',fd)}
  }
+ const attached=new WeakSet();
  class FileHandle extends require('events').EventEmitter{
    #fd;#closePromise;#pending=0;#finishClose;
+   static { require("./file-transfer.ts").registerFiles({
+     fd(value) {
+       if (!value || typeof value !== "object" || !(#fd in value)) return undefined;
+       if (value.#fd < 0 || value.#pending > 0 || value.#closePromise !== undefined || attached.has(value)) return -1;
+       return value.#fd;
+     },
+     move(value) {
+       const moved = new FileHandle(value.#fd);
+       collectedFiles.unregister(value);
+       value.#fd = -1;
+       return moved;
+     },
+   }); }
    constructor(fd){
      super();
      this.#fd=id(fd);
@@ -266,6 +280,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    [Symbol.asyncDispose]() {return this.close()}
    close(){
      if(this.#closePromise)return this.#closePromise;
+     if(this.#fd<0)return Promise.resolve();
      collectedFiles.unregister(this);
      const fd=this.#fd;
      this.#closePromise=new Promise((resolve,reject)=>{
@@ -525,6 +540,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(existing instanceof FileHandle){
        if(o.fs)throw Object.assign(Error('The FileHandle with fs method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
        owner.handle=existing;
+       attached.add(existing);
        existing.once(closing,()=>owner.destroy());
      }
      return Promise.resolve(owner.handle);
