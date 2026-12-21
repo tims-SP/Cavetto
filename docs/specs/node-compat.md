@@ -208,6 +208,9 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [工具函数](../../tools/node-compat/util-functions-interop.mts) 核对继承及回调时序，另验 [弃用告警](../../tools/node-compat/util-deprecate-interop.mts) 和 [终端样式](../../tools/node-compat/style-text-interop.mts)。
 - [Buffer 与 ArrayBuffer 对照](../../tools/node-compat/buffer-arraybuffer-interop.mts) 覆盖 `Buffer.from`、旧式调用和构造器的共享视图、偏移与长度转换、无效输入和伪造原型。旧式调用的弃用警告另行跟踪。Linux 官方文件 `assert-checktag` 和 `assert-deep-with-error` 对照内建对象标记以及错误原因缺失、显式 undefined 和嵌套错误的比较与差异输出。
 - [事件水位与逐行读取对照](../../tools/node-compat/event-watermarks-interop.mts) 验证 `events.on` 的高低水位、选项别名、等待中的读取和关闭后排空。`readline` 在同一个接口上复用异步迭代器，排队超过 1024 行时暂停输入，排空时恢复。Linux 官方文件另测嵌套迭代、空行、跨块回车和提前退出。这里只验证 `escapeCodeTimeout` 属性与参数校验，完整终端编辑仍待验证。
+- [定时器刷新](../../tools/node-compat/timer-refresh-interop.mts) 验证首次触发顺序。相同延迟的定时器在刷新后排到队尾，数字标识和引用状态不变。上游诊断通过共享适配文件调用 `setUnrefTimeout`，应用没有新增内部模块入口。
+- [定时器取消](../../tools/node-compat/timer-abort-interop.mts) 覆盖阻止事件传播后的拒绝、原因对象身份及释放。包含三种 Promise 定时器和 `scheduler.wait`。
+- [解码器状态](../../tools/node-compat/decoder-state-interop.mts) 对照跨块字节序列、视图、错误接收者以及结束后复用。验证 `lastChar` 及底层缓冲区的读取，未验证外部修改计数后的行为。
 - [Promise 计时器对照](../../tools/node-compat/timer-promises-interop.mts) 区分 Scheduler 方法接收者错误与计时器参数拒绝，验证微任务和 yield 顺序、预先取消和间隔迭代中止。计时与引用状态仍由原生定时器管理。
 - [Buffer 字节操作](../../tools/node-compat/buffer-compare.ts) 统一静态和实例比较。比较接受 Buffer 或 Uint8Array，复制按底层字节范围处理类型数组和重叠视图。通过官方 compare、compare-offset、equals 和 copy 文件对照。
 - [子进程诊断对照](../../tools/node-compat/child-diagnostics-interop.mts) 检查 Linux 固定入口的进程对象、参数身份、启动及拒绝事件、退订和关闭时序。集群诊断仅授予固定工作进程入口。官方 `diagnostics-channel-child-process` 使用预打包子程序、已授权但不存在的命令和未授权路径，分别核对启动成功、ENOENT 和 EACCES。路径拒绝经错误事件返回，不将该路径交给宿主执行。

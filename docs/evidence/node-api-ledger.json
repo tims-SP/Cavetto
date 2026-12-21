@@ -2227,11 +2227,13 @@
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/encoding-interop.mts"
+        "tools/node-compat/encoding-interop.mts",
+        "tools/node-compat/decoder-state-interop.mts"
       ],
       "tested_surfaces": [
         "增量解码、截断序列、缓冲字节、end 重置及上游随机分片",
-        "上游 test-string-decoder.js 对照"
+        "上游 test-string-decoder.js 对照",
+        "跨块错误序列、Base64 分组、编码名称、视图、接收者、lastChar 和 end 后复用"
       ],
       "note": ""
     },
@@ -2298,18 +2300,21 @@
         "crates/cavetto-spidermonkey/src/node_tasks.rs",
         "tools/node-compat/timer-handles.ts",
         "crates/cavetto-spidermonkey/src/node_io.rs",
-        "tools/node-compat/bridge.cjs"
+        "tools/node-compat/bridge.cjs",
+        "tools/node-compat/timer-key.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r6-ci-final.json",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/timer-refresh-interop.mts"
       ],
       "tested_surfaces": [
         "定时器创建/清除/取消与 generation 关闭",
         "refresh、数字句柄取消、ref/unref/hasRef",
-        "活跃资源中的定时器、重复定时器与 immediate 生命周期"
+        "活跃资源中的定时器、重复定时器与 immediate 生命周期",
+        "相同延迟的首次触发顺序、refresh 重新排队、数字标识、引用状态和回调内取消"
       ],
       "note": ""
     },
@@ -2333,12 +2338,14 @@
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
-        "tools/node-compat/timer-promises-interop.mts"
+        "tools/node-compat/timer-promises-interop.mts",
+        "tools/node-compat/timer-abort-interop.mts"
       ],
       "tested_surfaces": [
         "AbortSignal 取消、setInterval 迭代、setImmediate 和 scheduler.wait/yield",
         "AbortSignal.any 的中止原因与 timeout",
-        "Scheduler 构造器和接收者错误、yield 与微任务顺序、wait 取消、计时器选项拒绝和间隔迭代中止"
+        "Scheduler 构造器和接收者错误、yield 与微任务顺序、wait 取消、计时器选项拒绝和间隔迭代中止",
+        "setTimeout、setImmediate、setInterval 和 scheduler.wait 的阻止传播后取消、原因对象身份与监听器释放"
       ],
       "note": ""
     },
