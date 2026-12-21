@@ -84,6 +84,22 @@ const script=String.raw`{
     trace.push(["fh-utf8-eof",await h2.readFile({encoding:"utf8"})]);
     await h2.close();
 
+    const sizes=[];
+    const opts={buffer(size){sizes.push(size);return Buffer.alloc(8)}};
+
+      try{fs.readFileSync(base,opts);trace.push(["dir-sync-opts","accepted"]);}catch(e){trace.push(["dir-sync-opts",info(e)]);}
+      const dfd=fs.openSync(base,"r");
+      try{
+        try{fs.readFileSync(dfd);trace.push(["dir-fd-sync","accepted"]);}catch(e){trace.push(["dir-fd-sync",info(e)]);}
+        try{fs.readFileSync(dfd,opts);trace.push(["dir-fd-sync-opts","accepted"]);}catch(e){trace.push(["dir-fd-sync-opts",info(e)]);}
+        try{await fs.promises.readFile(base,opts);trace.push(["dir-promise-opts","accepted"]);}catch(e){trace.push(["dir-promise-opts",info(e)]);}
+      }finally{fs.closeSync(dfd);}
+      const dh=await fs.promises.open(base,"r");
+      try{
+        try{await dh.readFile();trace.push(["dir-fh","accepted"]);}catch(e){trace.push(["dir-fh",info(e)]);}
+        try{await dh.readFile(opts);trace.push(["dir-fh-opts","accepted"]);}catch(e){trace.push(["dir-fh-opts",info(e)]);}
+      }finally{await dh.close();}
+    trace.push(["sizes",sizes]);
     return trace;
   }
   compare().then(report,e=>report({failure:String(e),stack:e.stack}));
@@ -99,7 +115,13 @@ try {
   writeFileSync(probe,script);
   const ref=run(process.execPath,[probe]);
   assert.equal(ref.failure,undefined,JSON.stringify(ref));
-  assert.equal(ref.length,25);
+  assert.equal(ref.length,32);
+  for(const [,error] of ref.slice(25,31)) {
+    assert.equal(error.code,"EISDIR");
+    assert.equal(error.syscall,"read");
+    assert.equal(error.errno,-21);
+  }
+  assert.deepEqual(ref[31],["sizes",[0,0,0,0]]);
   for(let i=0;i<4;i++){
     assert.equal(ref[4+i*2][2],true);
     assert.equal(ref[5+i*2][2],false);
@@ -109,7 +131,7 @@ try {
       assert.equal(e.errno,-21);
     }
   }
-  assert.deepEqual(ref.slice(16),[
+  assert.deepEqual(ref.slice(16,25),[
     ["fd-buf-first","abcdef"],
     ["fd-buf-eof","",0],
     ["fd-buf-eof-read",""],

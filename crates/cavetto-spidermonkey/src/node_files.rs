@@ -425,7 +425,12 @@ impl FileTable {
                 let n = at_position(&mut f.file, pos, |file| file.write(&input)).map_err(ioerr)?;
                 empty(json!(n))
             }
-            "fs.fd.readFile" => bounded(&mut f.file),
+            "fs.fd.readFile" => {
+                if f.file.metadata().map_err(ioerr)?.is_dir() {
+                    return Err("EISDIR: illegal operation on a directory".into());
+                }
+                bounded(&mut f.file)
+            }
             "fs.fd.writeFile" => {
                 check_write(f, None, input.len())?;
                 f.file.write_all(&input).map_err(ioerr)?;

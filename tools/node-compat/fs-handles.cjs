@@ -112,6 +112,12 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function writevBytes(buffers){const {views,length}=readvBuf(buffers);return Buffer.concat(views,length)}
  function writevS(fd,buffers,position){return sync('write',fd,[pos(position)],writevBytes(buffers))}
  async function writevA(fd,buffers,position){return {bytesWritten:await call('write',fd,[pos(position)],writevBytes(buffers)),buffers}}
+ function readFailure(e){throw e.code==='EISDIR'?decorate(e,'read'):e}
+ function readSyncBytes(fd){
+   try{return sync('readFile',fd)}catch(e){return readFailure(e)}
+ }
+ function readBytes(fd){return call('readFile',fd).catch(readFailure)}
+ function fileSize(stats){return (stats[1]&0o170000)===0o100000?stats[8]:0}
  function readBuffer(o){
   const x=o?.buffer;
   if(x===undefined||typeof x==='function'||ArrayBuffer.isView(x))return x;
@@ -140,10 +146,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
   if(own){try{fd=openS(p,flags)}catch(e){throw readOpenError(e,flags)}}
   else fd=id(p);
   try{
-   if(x===undefined)return output(sync('readFile',fd),o);
-   const size=binding.fstat(fd,false)[8];
+   if(x===undefined)return output(readSyncBytes(fd),o);
+   const size=fileSize(binding.fstat(fd,false));
    const target=destination(x,size);
-   const data=sync('readFile',fd);
+   const data=readSyncBytes(fd);
    return finishRead(target,data,o);
   }finally{if(own)sync('close',fd)}
  }
@@ -156,15 +162,15 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
   try{
    abort(o?.signal);
    if(x===undefined){
-    const data=await call('readFile',fd);
+    const data=await readBytes(fd);
     abort(o?.signal);
     return output(data,o);
    }
-   const size=await new Promise((resolve,reject)=>binding.fstat(fd,false,{oncomplete(err,stats){if(err)reject(err);else resolve(stats[8])}}));
+   const size=await new Promise((resolve,reject)=>binding.fstat(fd,false,{oncomplete(err,stats){if(err)reject(err);else resolve(fileSize(stats))}}));
    abort(o?.signal);
    const target=destination(x,size);
    abort(o?.signal);
-   const data=await call('readFile',fd);
+   const data=await readBytes(fd);
    abort(o?.signal);
    return finishRead(target,data,o);
   }finally{if(own)await call('close',fd)}
@@ -197,7 +203,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      assertEncoding(o);
      const target=readBuffer(o);
      if(target!==undefined)return bufferedAsync(fd,o,target);
-     abort(o?.signal);const b=await call('readFile',fd);abort(o?.signal);return output(b,o)})}
+     abort(o?.signal);const b=await readBytes(fd);abort(o?.signal);return output(b,o)})}
    writeFile(d,o){return this.#run('writeFile',async fd=>{const b=await gather(d,o);abort(o?.signal);await call('writeFile',fd,[],b);abort(o?.signal)})}
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
    [Symbol.asyncDispose]() {return this.close()}
@@ -312,7 +318,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function readAsync(p, o, target, flags) {
   if (isEmpty(p)) return Promise.reject(emptyPathError());
   if (target !== undefined || flags) return bufferedAsync(p, o, target, flags);
-  return typeof p === 'number' ? call('readFile', p).then(v => output(v, o)) : readFile(p, o);
+  return typeof p === 'number' ? readBytes(p).then(v => output(v, o)) : readFile(p, o);
  }
  fs.readFileSync=(p,o)=>{
    assertEncoding(o);
@@ -322,7 +328,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    if(isEmpty(p))throw emptyPathError();
    if(typeof p==='number'&&p<0)throw rangeError('fd','It must be >= 0 && <= 2147483647.',p);
    if(target!==undefined || flags)return bufferedSync(p,o,target,flags);
-   return typeof p==='number'?output(sync('readFile',p),o):readFileSync(p,o);
+   return typeof p==='number'?output(readSyncBytes(p),o):readFileSync(p,o);
  };
  fs.writeFileSync=(p,d,o)=>typeof p==='number'?(sync('writeFile',p,[],dataBytes(d,o)),undefined):writeFileSync(p,d,o);
  fs.appendFileSync=(p,d,o)=>typeof p==='number'?fs.writeFileSync(p,d,o):appendFileSync(p,d,o);
