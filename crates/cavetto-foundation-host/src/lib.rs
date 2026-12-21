@@ -597,6 +597,12 @@ fn task_to_json(snap: &cavetto_core::tasks::Snapshot) -> Value {
     })
 }
 
+enum Publication {
+    Refresh,
+    Find,
+    LocalActiveInput,
+}
+
 pub struct Workspace {
     feed: feed::Feed,
     core: Core,
@@ -624,6 +630,8 @@ pub struct Workspace {
     projections: provider_storage::Projections,
     storage_waker: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
     scene: Scene,
+    // Only the last composed companion, without retaining its private payload.
+    companion_ack: Option<(Target, u64, [u8; 32])>,
 }
 
 struct ProviderState {
@@ -757,6 +765,7 @@ impl Workspace {
                 projections: provider_storage::Projections::default(),
                 storage_waker: None,
                 scene: Scene::default(),
+                companion_ack: None,
             };
             app.refresh_reader_appearance(runtime)?;
             app.publish(runtime)?;
@@ -974,7 +983,9 @@ impl Workspace {
         self.publish(runtime)
     }
 
-    fn update(&self, runtime: &mut Runtime, app: usize, value: Value) -> Result<(), String> {
+    fn update(&mut self, runtime: &mut Runtime, app: usize, value: Value) -> Result<(), String> {
+        // Direct updates bypass the publication batch.
+        self.companion_ack = None;
         runtime
             .message(
                 self.apps[&app].target,
@@ -1211,15 +1222,17 @@ impl Workspace {
         }) {
             return Ok(false);
         }
-        self.publish_shell(runtime, true)?;
+        self.publish_shell(runtime, Publication::Find)?;
         Ok(true)
     }
 
     fn publish(&mut self, runtime: &mut Runtime) -> Result<(), String> {
-        self.publish_shell(runtime, false)
+        self.publish_shell(runtime, Publication::Refresh)
     }
 
-    fn publish_shell(&mut self, runtime: &mut Runtime, find: bool) -> Result<(), String> {
+    fn publish_shell(&mut self, runtime: &mut Runtime, reason: Publication) -> Result<(), String> {
+        let previous = self.companion_ack.take();
+        let mut companion = None;
         self.dashboard.clear_request();
         if self.feed.busy() && !self.reader_active() {
             self.feed.dismiss();
@@ -1263,7 +1276,7 @@ impl Workspace {
             }
         }
         let mut workspace = self.workspace_state(runtime);
-        if find {
+        if matches!(reason, Publication::Find) {
             // Only this publication asks to open Find. Do not persist it in
             // preferences or repeat it when a worker updates its status.
             workspace["findRequest"] = Value::Bool(true);
@@ -1291,10 +1304,21 @@ impl Workspace {
                     payload["disabled"] = json!(disabled);
                     payload["failed"] = json!(failed);
                 }
-                msgs.push((
-                    self.apps[&idx].target,
-                    json!({"type":"state","value":payload}),
-                ));
+                let target = self.apps[&idx].target;
+                if idx != self.active {
+                    // Recompute the authorized projection first. Never elide an
+                    // input owner's reply, a changed projection or a new scene.
+                    let mut hash = Sha256::new();
+                    serde_json::to_writer(&mut hash, &payload).map_err(|e| e.to_string())?;
+                    let digest: [u8; 32] = hash.finalize().into();
+                    companion = Some((target, digest));
+                    if matches!(reason, Publication::LocalActiveInput)
+                        && previous == Some((target, runtime.scene(target)?.revision(), digest))
+                    {
+                        continue;
+                    }
+                }
+                msgs.push((target, json!({"type":"state","value":payload})));
             }
         }
         if msgs.is_empty() {
@@ -1319,7 +1343,13 @@ impl Workspace {
             chrome?;
         }
 
-        self.compose_scenes(runtime)
+        let ack = match companion {
+            Some((target, digest)) => Some((target, runtime.scene(target)?.revision(), digest)),
+            None => None,
+        };
+        self.compose_scenes(runtime)?;
+        self.companion_ack = ack;
+        Ok(())
     }
 
     /// Publish asynchronous mutations only for a current workspace generation.
@@ -1488,6 +1518,8 @@ impl Workspace {
                 }
                 return Err(error);
             }
+        } else if owner == self.active {
+            return self.publish_shell(runtime, Publication::LocalActiveInput);
         }
         self.publish(runtime)
     }
