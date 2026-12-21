@@ -40,19 +40,28 @@ function escape(value){
  });
  return encodeURIComponent(text);
 }
-function getCodec(options, name) {
-  if (options == null || typeof options !== 'object') return undefined;
-  const fn = options[name];
-  return typeof fn === 'function' ? fn : undefined;
-}
 
 function parse(input, sep, eq, options) {
   const out = Object.create(null);
   if (typeof input !== 'string' || input.length === 0) return out;
+  // Getters can observe the default scanner's option checks before the general parser.
+  const fastPath = (sep === undefined || sep === '&') && (eq === undefined || eq === '=') &&
+    exportsObj.unescape === unescape &&
+    (!options || (options.maxKeys === undefined && options.decodeURIComponent === undefined));
   sep = String(sep || '&') || '&';
   eq = String(eq || '=') || '=';
 
-  const decode = getCodec(options, 'decodeURIComponent') || exportsObj.unescape;
+  let maxKeys = 1000;
+  let decode = unescape;
+  if (!fastPath) {
+    if (options && typeof options.maxKeys === 'number') {
+      maxKeys = options.maxKeys > 0 ? options.maxKeys : -1;
+    }
+    decode = exportsObj.unescape;
+    if (options && typeof options.decodeURIComponent === 'function') {
+      decode = options.decodeURIComponent;
+    }
+  }
   const custom = decode !== unescape;
   // Characters that are part of a prospective delimiter are literal if
   // the match fails. Record only spaces and escaped bytes seen as data.
@@ -69,11 +78,6 @@ function parse(input, sep, eq, options) {
     try { return decode(raw); } catch { return exportsObj.unescape(raw, true); }
   };
 
-  const maxKeys = options != null && typeof options === 'object' && typeof options.maxKeys === 'number'
-    ? options.maxKeys
-    : 1000;
-  const hasLimit = maxKeys > 0 && Number.isInteger(maxKeys);
-  let count = 0;
 
   const len = input.length;
   const sepLen = sep.length;
@@ -106,7 +110,7 @@ function parse(input, sep, eq, options) {
     if (input[i] === sep[sepIndex]) {
       if (++sepIndex === sepLen) {
         emit(i - sepLen + 1);
-        if (hasLimit && ++count === maxKeys) return out;
+        if (--maxKeys === 0) return out;
         start = i + 1;
         sepIndex = eqIndex = 0;
       }
@@ -145,27 +149,31 @@ function stringifyValue(value) {
 function stringify(obj, sep, eq, options) {
   sep = sep || '&';
   eq = eq || '=';
+  let encode = exportsObj.escape;
+  if (options && typeof options.encodeURIComponent === 'function') {
+    encode = options.encodeURIComponent;
+  }
   if (obj == null || typeof obj !== 'object') return '';
-  const encode = getCodec(options, 'encodeURIComponent') || exportsObj.escape;
-  const encodeField = v => {
-    const res = encode(v);
-    return typeof res === 'string' ? res : '' + res;
-  };
-  const parts = [];
+  let result = '';
   const keys = Object.keys(obj);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
     const value = obj[key];
-    const prefix = encodeField(key) + eq;
+    const prefix = encode(key) + eq;
     if (Array.isArray(value)) {
-      for (let j = 0; j < value.length; j++) {
-        parts.push(prefix + encodeField(stringifyValue(value[j])));
+      const len = value.length;
+      for (let j = 0; j < len; j++) {
+        if (result !== '' || j > 0) result += sep;
+        result += prefix;
+        result += encode(stringifyValue(value[j]));
       }
     } else {
-      parts.push(prefix + encodeField(stringifyValue(value)));
+      if (result !== '') result += sep;
+      result += prefix;
+      result += encode(stringifyValue(value));
     }
   }
-  return parts.join(sep);
+  return result;
 }
 
 const exportsObj = { escape, unescape, unescapeBuffer, parse, decode: parse, stringify, encode: stringify };
