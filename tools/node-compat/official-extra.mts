@@ -309,10 +309,7 @@ const harness: Plugin = {
     b.onResolve({filter:/^internal\/timers$/},()=>({path:join(here,"timer-key.ts")}));
     b.onResolve({filter:/^\.\.\/common\/countdown$/},()=>({path:join(checkout,"test/common/countdown.js")}));
     b.onResolve({filter:/^\.\/$/},args=>args.importer===join(checkout,"test/common/countdown.js")?{path:"../common",namespace:"extra-helper"}:undefined);
-    b.onResolve({filter:/^internal\/util$/}, () => ({path:"inspect",namespace:"extra-inspect"}));
-    b.onLoad({filter:/.*/,namespace:"extra-inspect"}, () => ({
-      contents:'module.exports={encodingsMap:Object.fromEntries(["ascii","utf8","base64","utf16le","latin1","hex","buffer","base64url"].map(k=>[k,k])),customInspectSymbol:Symbol.for("nodejs.util.inspect.custom")}',loader:"js",
-    }));
+    b.onResolve({filter:/^internal\/util$/},()=>({path:join(here,"official-util.cjs")}));
     b.onResolve({filter:/^\.\.\/(?:common|common\/index\.mjs|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
       ({path:arg.path==="../common/index.mjs"?"../common":arg.path,namespace:"extra-helper"}));
     b.onLoad({filter:/.*/, namespace:"extra-helper"}, args=>({
