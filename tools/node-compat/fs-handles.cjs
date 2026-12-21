@@ -20,7 +20,9 @@ function checkRange(b,offset,length){
 function readArgs(buffer,offset,length,position){
  if(buffer&&typeof buffer==='object'&&!ArrayBuffer.isView(buffer)){const o=buffer;buffer=o.buffer??Buffer.alloc(16384);offset=o.offset;length=o.length;position=o.position}
  else if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
- const bytes=view(buffer);offset=offset??0;length=Number(length??bytes.length-offset);checkRange(bytes,offset,length);return {buffer,bytes,offset,length,position:pos(position)};
+ const bytes=view(buffer);offset=offset??0;length=Number(length??bytes.length-offset);
+ if(!bytes.length&&length>0)throw fail("The argument 'buffer' is empty and cannot be written. Received "+require('util').inspect(buffer),'ERR_INVALID_ARG_VALUE');
+ checkRange(bytes,offset,length);return {buffer,bytes,offset,length,position:pos(position)};
 }
 function writeArgs(data,offset,length,position){
  if(typeof data==='string'){
@@ -96,7 +98,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      // Node supports positional form, (fd, buffer, options, cb),
      // (fd, options, cb) and (fd, cb).
      if(typeof buffer==='function'){cb=buffer;buffer=Buffer.alloc(16384)}
-     else if(typeof offset==='function'){cb=offset;offset=undefined}
+     else if(typeof offset==='function'){cb=offset;offset=undefined;buffer??=Buffer.alloc(16384)}
      else if(typeof length==='function'){cb=length;length=undefined}
      else if(typeof position==='function'){cb=position;position=undefined}
      wrap(()=>readA(fd,readArgs(buffer,offset,length,position)),cb,r=>[r.bytesRead,r.buffer]);
