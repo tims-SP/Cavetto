@@ -42,6 +42,7 @@ const globals = require("./host-globals.cjs");
 globals.installEncoding();
 require("./buffer-read.ts").installBufferRead(buffer.Buffer);
 require("./buffer-write.ts").installBufferWrite(buffer.Buffer);
+require("./buffer-fill.ts").installBufferFill(buffer.Buffer);
 require("./buffer-inspect.ts").installBufferInspect(buffer);
 const abort = require("./abort.ts");
 globalThis.AbortController = abort.AbortController;
