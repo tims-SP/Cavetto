@@ -177,10 +177,10 @@ jobs:
           node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
           (ulimit -c 0 && node tools/node-compat/process-abort-interop.mts "$exe" node-official) > results/node-compat/process-abort-interop.json
           node tools/node-compat/assert-location-test.mts
-          for probe in util-keys diff-input util-types util-functions util-deprecate style-text path-arguments tty-output \
+          for probe in util-keys diff-input util-types util-functions util-deprecate style-text path-arguments path-format tty-output \
               readline-pause readline-terminal readline-display readline-cursor \
               readline-construct readline-options readline-edit readline-navigation readline-history readline-words \
-              readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state stream-consumers stream-web-bytes stream-duplex-pair readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix buffer-search \
+              readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state stream-consumers stream-web-bytes stream-duplex-pair readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix querystring-options buffer-search \
               readfile-directory readfile-buffer readfile-path readfile-flags readv descriptor directory buffer-concat buffer-fill buffer-copy buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
               child-programs child-diagnostics module-import-trace; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
