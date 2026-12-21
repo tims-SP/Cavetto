@@ -6,6 +6,7 @@ import {basename, dirname, join, resolve} from "node:path";
 import {networkInterfaces,tmpdir} from "node:os";
 import {build, type Plugin} from "esbuild";
 import config from "./build.cjs";
+import programs from "./precompiled-programs.cjs";
 import loaderConfig from "./loader-build.cjs";
 
 const [, , checkout, executable, ...selection] = process.argv;
@@ -558,8 +559,24 @@ try {
     } else await build(bundle);
     const clusterSupervisor=test==="cluster-fork-windowsHide";
     const clusterEntry=!clusterSupervisor && (test.startsWith("cluster-") || test==="diagnostics-channel-process") && text.includes("cluster.fork");
+    // Provision the literal child programs before launching the upstream
+    // test. Only complete, predeclared argv arrays can select these bundles.
+    const childDiagnostics=test==="diagnostics-channel-child-process";
+    const commands=childDiagnostics?[["-e","process.exit(0)"]]
+      :test==="assert-esm-cjs-message-verify"?[
+        ["--input-type","commonjs","--eval",'const assert = require("assert");\nassert.ok(0 === 2);\n'],
+        ["--input-type","module","--eval",'import assert from "assert";\nassert.ok(0 === 2);\n'],
+      ]:[];
+    const table=commands.length?join(dir,name+".programs.json"):undefined;
+    if(table)writeFileSync(table,JSON.stringify(await programs.compilePrograms(filename,commands)));
     const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
       env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
+        BENCH_NODE_PROGRAMS:table,
+        // Register the absent executable in the private fixture directory.
+        // This exercises a genuine failed lookup after the command grant.
+        BENCH_FIXED_COMMANDS:childDiagnostics?JSON.stringify({
+          "does-not-exist":[join(dir,"does-not-exist"),[]],
+        }):undefined,
         BENCH_EXEC_ARGV:(permissionExec ? flags.includes("--allow-child-process")
           : ["process-execve","process-execve-on-exit","process-execve-socket"].includes(test))
           ? JSON.stringify([filename,"replaced"]) : undefined,

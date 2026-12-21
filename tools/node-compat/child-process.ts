@@ -52,7 +52,7 @@ export class ChildProcess extends EventEmitter {
   }
   #start(file:string,args:string[],options:Options,callback?:Callback,clusterId?:number) {
     const entry=file===process.execPath;
-    const {argv,options:opts,entryIpc}=normalize(entry?"cavetto":file,args,options,entry,true);
+    const {argv,options:opts,entryIpc,deniedPath}=normalize(entry?"cavetto":file,args,options,entry,true);
     options=opts;
     const {signal,encoding="utf8",stdio}=options;
     const output=(data:Buffer)=>decode(data,encoding);
@@ -92,6 +92,9 @@ export class ChildProcess extends EventEmitter {
     });
     if (signal?.aborted) { queueMicrotask(() => finish({error:"ABORT_ERR"})); return -require("./linux-constants.json").os.errno.ECANCELED; }
     try {
+      // A path is never a command alias. Report denial via the usual
+      // spawn error sequence without forwarding it to the host.
+      if(deniedPath)throw failure("EACCES");
       const timeout=options.timeout || 5000;
       const limit=options.maxBuffer ?? 262144;
       const launch:{id:number,pid:number}=clusterId!==undefined
