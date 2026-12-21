@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from graphlib import CycleError, TopologicalSorter
 import hashlib
 import json
 import os
@@ -28,6 +29,26 @@ FTR_ID_RE = re.compile(r"^FTR-[A-Z]{3}-\d{3}$")
 CON_ID_RE = re.compile(r"^CON-[A-Z0-9-]+$")
 HIST_ID_RE = re.compile(r"^(PR#\d+|COMMIT#[0-9a-f]{7,40})$")
 COMMIT_HEX_RE = re.compile(r"^[0-9a-f]{7,40}$")
+# These are historical index edges only. They neither resolve current source
+# citations nor convert older evidence files to a new schema.
+_HISTORY_SUCCESSORS = {
+    "concepts": {
+        "CON-ANDROID-GPUI": "CON-ANDROID-RUNE",
+        "CON-GPUI-HOST-RENDERER": "CON-RUNE-HOST-RENDERER",
+        "CON-GPUI-COMPOSITOR": "CON-RUNE-COMPOSITOR",
+        "CON-GPUI-UPSTREAM-PIN": "CON-RUNE-UPSTREAM-PIN",
+    },
+    "contracts": {
+        "CTR-GPUI-UPSTREAM-PLAN": "CTR-RUNE-UPSTREAM-PLAN",
+        "CTR-MATRIX-SPEC-V1": "CTR-MATRIX-SPEC-V2",
+        "CTR-BROWSER-BENCH-V1": "CTR-BROWSER-BENCH-V2",
+        "CTR-EVIDENCE-RECORD-0.1": "CTR-EVIDENCE-RECORD-0.2",
+        "CTR-EVIDENCE-SPAN-0.1": "CTR-EVIDENCE-SPAN-0.2",
+        "CTR-EVIDENCE-EVENT-0.1": "CTR-EVIDENCE-EVENT-0.2",
+        "CTR-EVIDENCE-LOG-0.1": "CTR-EVIDENCE-LOG-0.2",
+        "CTR-EVIDENCE-OBS-0.1": "CTR-EVIDENCE-OBS-0.2",
+    },
+}
 HIST_URL_RE = re.compile(r"^https://github\.com/[^/]+/[^/]+/(pull/\d+|commit/[0-9a-f]{7,40})$")
 HIST_KINDS = {"pr", "commit"}
 SLUG_RE = re.compile(r"^[a-z0-9-]+$")
@@ -261,7 +282,14 @@ def _json_pointer_exists(text: str, pointer: str) -> bool:
     return True
 
 
-def verify_code_ref(repo_root: Path, ref: str, *, context: str) -> None:
+# The catalog and its generated Markdown repeat the same references. Cache
+# successful symbol checks only for this invocation, keyed by source content.
+_VerifiedSymbols = set[tuple[str, str, bytes]]
+
+
+def verify_code_ref(
+    repo_root: Path, ref: str, *, context: str, verified: _VerifiedSymbols | None = None,
+) -> None:
     path_part, sep, symbol = _split_ref(ref)
     if not path_part:
         raise ValueError(f"{context}: empty path in reference {ref!r}")
@@ -280,6 +308,9 @@ def verify_code_ref(repo_root: Path, ref: str, *, context: str) -> None:
         raise ValueError(f"{context}: symbol anchor requires a file target: '{ref}'")
     text = target.read_text(encoding="utf-8")
     suffix = target.suffix.lower()
+    key = (suffix, symbol, hashlib.sha256(text.encode("utf-8")).digest())
+    if verified is not None and key in verified:
+        return
     if suffix == ".rs":
         if not _rust_symbol_exists(text, symbol):
             raise ValueError(f"{context}: missing Rust symbol '{symbol}' in '{path_part}'")
@@ -292,17 +323,180 @@ def verify_code_ref(repo_root: Path, ref: str, *, context: str) -> None:
     elif suffix == ".json":
         if not _json_pointer_exists(text, symbol):
             raise ValueError(f"{context}: missing JSON pointer '{symbol}' in '{path_part}'")
+    if verified is not None:
+        verified.add(key)
 
 
 
-def validate_catalog(catalog: dict, repo_root: Path) -> None:
+DELIVERY_STATES = {
+    "待分析", "待开发", "开发中", "待集成", "待验证", "部分完成",
+    "验收失败", "已验证", "已阻塞", "已废弃", "已被替代",
+}
+DELIVERY_TARGETS = ("Windows", "macOS", "Linux", "Android", "iOS", "Web")
+PRODUCT_GATES = {
+    "M7-RELEASE": ("Linux",),
+    **{f"M8-{target.upper()}": (target,) for target in DELIVERY_TARGETS if target != "Linux"},
+    "M8-PORTS": DELIVERY_TARGETS,
+    "M9-FINAL": DELIVERY_TARGETS,
+}
+
+
+def _delivery_decisions(delivery: dict, repo_root: Path | None) -> dict:
+    choices = delivery["decisions"]
+    if not isinstance(choices, dict) or not choices:
+        raise ValueError("delivery.decisions must be a non-empty object")
+    for name, choice in choices.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or not isinstance(choice, dict):
+            raise ValueError(f"invalid delivery decision {name!r}")
+        _check_exact_keys(choice, {"title", "contract", "targets"}, name)
+        for field in ("title", "contract"):
+            _require_non_empty_str(choice, field, name)
+        if not isinstance(choice["targets"], dict) or set(choice["targets"]) != set(DELIVERY_TARGETS):
+            raise ValueError(f"{name}: expected one route per product platform")
+        for target, route in choice["targets"].items():
+            ctx = f"{name}/{target}"
+            if not isinstance(route, dict):
+                raise ValueError(f"{ctx}: expected a platform route")
+            _check_allowed_keys(route, {"path", "adapter", "remaining"}, {"verification"}, ctx)
+            for field in ("path", "adapter"):
+                _require_non_empty_str(route, field, ctx)
+            if "verification" not in route:
+                _require_non_empty_str(route, "remaining", ctx)
+                continue
+            proof = route["verification"]
+            if not isinstance(proof, dict):
+                raise ValueError(f"{ctx}: invalid verification")
+            _check_exact_keys(proof, {"scope", "level", "result", "evidence"}, ctx)
+            preview = proof["scope"] == "Web Preview" and target == "Web"
+            if proof["scope"] != target and not preview:
+                raise ValueError(f"{ctx}: evidence belongs to a different platform")
+            if proof["level"] == "production":
+                if preview or route["remaining"] != "":
+                    raise ValueError(f"{ctx}: preview or outstanding checks cannot pass production")
+            elif proof["level"] == "runtime":
+                _require_non_empty_str(route, "remaining", ctx)
+            else:
+                raise ValueError(f"{ctx}: invalid verification level")
+            _require_non_empty_str(proof, "result", ctx)
+            refs = _require_str_list(proof, "evidence", ctx, allow_empty=False)
+            if len(refs) != len(set(refs)):
+                raise ValueError(f"{ctx}: duplicate verification evidence")
+            for ref in refs:
+                path = Path(ref)
+                if (path.parts[:2] != ("docs", "evidence") or ".." in path.parts
+                        or path.as_posix() != ref or "\\" in ref or "#" in ref
+                        or (repo_root is not None and (
+                            not (repo_root / path).is_file()
+                            or (repo_root / path).resolve() != repo_root.resolve() / path))):
+                    raise ValueError(f"{ctx}: missing verification evidence {ref!r}")
+    return choices
+
+
+def delivery_queue(catalog: dict, repo_root: Path | None = None) -> dict:
+    """Validate release work separately from the catalog's feature decisions."""
+    delivery = catalog.get("delivery")
+    if not isinstance(delivery, dict):
+        raise ValueError("delivery must be an object")
+    _check_exact_keys(delivery, {"objective", "baseline", "resume", "principle", "decisions", "tasks"}, "delivery")
+    for field in ("objective", "baseline", "resume", "principle"):
+        _require_non_empty_str(delivery, field, "delivery")
+    choices = _delivery_decisions(delivery, repo_root)
+    features = {f["id"] for f in catalog["features"]}
+    tasks = delivery["tasks"]
+    if not isinstance(tasks, list) or not tasks:
+        raise ValueError("delivery.tasks must be a non-empty list")
+    by_id: dict[str, dict] = {}
+    for index, task in enumerate(tasks):
+        ctx = f"delivery.tasks[{index}]"
+        if not isinstance(task, dict):
+            raise ValueError(f"{ctx}: expected an object")
+        fields = {"id", "title", "source", "feature", "value", "platforms", "priority",
+                  "status", "requirement", "acceptance", "next"}
+        _check_exact_keys(task, fields | {"dependencies", "evidence", "limits", "decisions"}, ctx)
+        for field in fields:
+            _require_non_empty_str(task, field, ctx)
+        key = task["id"]
+        if not re.fullmatch(r"M[0-9]-[A-Z][A-Z0-9-]*", key) or key in by_id:
+            raise ValueError(f"{ctx}: invalid or duplicate delivery id {key!r}")
+        if task["feature"] not in features:
+            raise ValueError(f"{key}: unknown feature {task['feature']!r}")
+        if task["status"] not in DELIVERY_STATES or not re.fullmatch("P[0-5]", task["priority"]):
+            raise ValueError(f"{key}: invalid delivery status or priority")
+        if not isinstance(task["limits"], str) or (task["status"] == "已阻塞" and not task["limits"].strip()):
+            raise ValueError(f"{key}: specify the actual blocker in limits")
+        _require_str_list(task, "dependencies", key)
+        _require_str_list(task, "evidence", key, allow_empty=task["status"] not in {"已验证", "已废弃", "已被替代"})
+        refs = _require_str_list(task, "decisions", key, allow_empty=False)
+        if set(refs) - choices.keys() or len(refs) != len(set(refs)):
+            raise ValueError(f"{key}: unknown or duplicate delivery decision")
+        # Node compatibility is an opt-in SDK surface. Shipping a product
+        # cannot silently shed a required decision by removing its reference.
+        if key in PRODUCT_GATES and (missing := choices.keys() - {"node"} - set(refs)):
+            raise ValueError(f"{key}: missing product decisions {sorted(missing)}")
+        if task["status"] == "已验证":
+            # A feature experiment can close within its stated scope. Product
+            # gates require independent runs for every relevant target.
+            if key in PRODUCT_GATES:
+                for name in refs:
+                    for target in PRODUCT_GATES[key]:
+                        if choices[name]["targets"][target].get("verification", {}).get("level") != "production":
+                            raise ValueError(f"{key}: production verification missing for {name}/{target}")
+            elif task["platforms"] == "六端":
+                for name in refs:
+                    for target, route in choices[name]["targets"].items():
+                        if route.get("verification", {}).get("scope") != target:
+                            raise ValueError(f"{key}: platform verification missing for {name}/{target}")
+        by_id[key] = task
+    for key, task in by_id.items():
+        missing = set(task["dependencies"]) - by_id.keys()
+        if missing:
+            raise ValueError(f"{key}: unknown delivery dependencies {sorted(missing)}")
+    try:
+        order = list(TopologicalSorter({k: t["dependencies"] for k, t in by_id.items()}).static_order())
+    except CycleError as exc:
+        raise ValueError(f"delivery dependency cycle: {exc.args[1]}") from exc
+    # A P0 blocker can depend on a normally lower priority tool. Propagate the
+    # priority to unfinished prerequisites, retaining the documented order for
+    # ties. Alphabetic issue ids have no bearing on the rollout sequence.
+    effective = {task["id"]: task["priority"] for task in tasks}
+    for key in reversed(order):
+        if by_id[key]["status"] in {"已废弃", "已被替代", "已阻塞"}:
+            continue
+        for dependency in by_id[key]["dependencies"]:
+            if by_id[key]["status"] == "已验证" and by_id[dependency]["status"] != "已验证":
+                raise ValueError(f"{key}: unverified dependency {dependency}")
+            effective[dependency] = min(effective[key], effective[dependency])
+    pending = []
+    for task in tasks:
+        if task["status"] in {"已验证", "已被替代", "已废弃"}:
+            continue
+        unmet = [key for key in task["dependencies"] if by_id[key]["status"] != "已验证"]
+        pending.append({**task, "waiting_for": unmet, "effective_priority": effective[task["id"]]})
+    pending.sort(key=lambda task: (task["status"] == "已阻塞" or bool(task["waiting_for"]),
+                                   task["effective_priority"], task["priority"]))
+    for rank, task in enumerate(pending, start=1):
+        task["rank"] = rank
+    return {**delivery, "tasks": pending}
+
+
+def _history_target(field: str, identifier: str) -> str:
+    return _HISTORY_SUCCESSORS.get(field, {}).get(identifier, identifier)
+
+
+def _history_targets(record: dict, field: str) -> list[str]:
+    return list(dict.fromkeys(_history_target(field, value) for value in record.get(field, [])))
+
+
+def validate_catalog(catalog: dict, repo_root: Path, *, verified: _VerifiedSymbols | None = None) -> None:
+    if verified is None:
+        verified = set()
     if not isinstance(catalog, dict):
         raise ValueError("catalog root must be a JSON object")
 
     _check_allowed_keys(
         catalog,
         {"schema", "version", "domains", "components", "contracts", "features"},
-        {"concepts", "history"},
+        {"concepts", "history", "delivery"},
         "catalog",
     )
     if catalog["schema"] != "cavetto-docs-catalog/0.1":
@@ -385,7 +579,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
                     raise ValueError(f"{ctx} ({cmp_id}): missing source_path '{rel_path}'")
         _optional_str_list(cmp_obj, "aliases", ctx)
         for ref in _optional_str_list(cmp_obj, "code_refs", ctx):
-            verify_code_ref(repo_root, ref, context=f"{ctx} ({cmp_id}).code_refs")
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({cmp_id}).code_refs", verified=verified)
         components[cmp_id] = cmp_obj
 
     # 3. Contracts
@@ -429,7 +623,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         _optional_str_list(ctr, "aliases", ctx)
         _optional_str_list(ctr, "couplings", ctx)
         for ref in _optional_str_list(ctr, "code_refs", ctx):
-            verify_code_ref(repo_root, ref, context=f"{ctx} ({ctr_id}).code_refs")
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({ctr_id}).code_refs", verified=verified)
         contracts[ctr_id] = ctr
 
     # Contract dependencies are direct design dependencies, not all cross-references.
@@ -530,7 +724,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         verified_by = _require_str_list(ftr, "verified_by", ctx, allow_empty=True)
         for vb in verified_by:
             try:
-                verify_code_ref(repo_root, vb, context=f"{ctx} ({ftr_id}).verified_by")
+                verify_code_ref(repo_root, vb, context=f"{ctx} ({ftr_id}).verified_by", verified=verified)
             except ValueError as exc:
                 if "missing target" in str(exc):
                     raise ValueError(f"{ctx} ({ftr_id}): missing verified_by target '{vb}'") from exc
@@ -538,7 +732,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         _optional_str_list(ftr, "aliases", ctx)
         _optional_str_list(ftr, "couplings", ctx)
         for ref in _optional_str_list(ftr, "code_refs", ctx):
-            verify_code_ref(repo_root, ref, context=f"{ctx} ({ftr_id}).code_refs")
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({ftr_id}).code_refs", verified=verified)
         evidence = _require_str_list(ftr, "evidence", ctx, allow_empty=True)
 
         # Status invariants
@@ -584,6 +778,8 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
     # Symmetry invariant: depends_on <-> enables
     for ftr_id, ftr in features.items():
         for dep in ftr["relations"]["depends_on"]:
+            if ftr["status"]["decision"] != "deprecated" and features[dep]["status"]["decision"] == "deprecated":
+                raise ValueError(f"{ftr_id} depends on deprecated feature {dep}")
             if ftr_id not in features[dep]["relations"]["enables"]:
                 raise ValueError(
                     f"{ftr_id}.relations.depends_on references {dep!r}, but {dep}.relations.enables is missing {ftr_id!r}"
@@ -612,6 +808,9 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
 
     for ftr_id in features:
         _visit(ftr_id, [])
+
+    if "delivery" in catalog:
+        delivery_queue(catalog, repo_root)
 
     # 6. Concepts (optional in test fixtures, full dictionary in repo catalog)
     concepts_raw = catalog.get("concepts", [])
@@ -650,7 +849,7 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
         _optional_str_list(con, "match_terms", ctx)
         _require_non_empty_str(con, "summary", ctx)
         canonical_doc = _require_non_empty_str(con, "canonical_doc", ctx)
-        verify_code_ref(repo_root, canonical_doc, context=f"{ctx} ({con_id}).canonical_doc")
+        verify_code_ref(repo_root, canonical_doc, context=f"{ctx} ({con_id}).canonical_doc", verified=verified)
         dom_id = _require_non_empty_str(con, "domain", ctx)
         if dom_id not in domains:
             raise ValueError(f"{ctx} ({con_id}): unknown domain {dom_id!r}")
@@ -664,9 +863,9 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
             if cmp_id not in components:
                 raise ValueError(f"{ctx} ({con_id}): unknown component {cmp_id!r}")
         for ref in _require_str_list(con, "code_refs", ctx, allow_empty=False):
-            verify_code_ref(repo_root, ref, context=f"{ctx} ({con_id}).code_refs")
+            verify_code_ref(repo_root, ref, context=f"{ctx} ({con_id}).code_refs", verified=verified)
         for vb in _require_str_list(con, "verified_by", ctx, allow_empty=True):
-            verify_code_ref(repo_root, vb, context=f"{ctx} ({con_id}).verified_by")
+            verify_code_ref(repo_root, vb, context=f"{ctx} ({con_id}).verified_by", verified=verified)
         _optional_str_list(con, "couplings", ctx)
         concepts[con_id] = con
 
@@ -757,13 +956,13 @@ def validate_catalog(catalog: dict, repo_root: Path) -> None:
             if dom_id not in domains:
                 raise ValueError(f"{ctx} ({hist_id}): unknown domain {dom_id!r}")
         for con_id in _require_str_list(hist, "concepts", ctx, allow_empty=True):
-            if not CON_ID_RE.match(con_id) or (concepts and con_id not in concepts):
+            if not CON_ID_RE.match(con_id) or (concepts and _history_target("concepts", con_id) not in concepts):
                 raise ValueError(f"{ctx} ({hist_id}): unknown concept {con_id!r}")
         for fid in _require_str_list(hist, "features", ctx, allow_empty=True):
             if fid not in features:
                 raise ValueError(f"{ctx} ({hist_id}): unknown feature {fid!r}")
         for cid in _require_str_list(hist, "contracts", ctx, allow_empty=True):
-            if cid not in contracts:
+            if _history_target("contracts", cid) not in contracts:
                 raise ValueError(f"{ctx} ({hist_id}): unknown contract {cid!r}")
         for cmp_id in _require_str_list(hist, "components", ctx, allow_empty=True):
             if cmp_id not in components:
@@ -856,6 +1055,8 @@ def check_retired_engine_naming(catalog: dict) -> None:
 
 def _markdown_link_targets(line: str):
     """Yield inline link destinations, excluding literal Markdown in code spans."""
+    if "](" not in line:
+        return
     code_spans = tuple(
         match.span()
         for match in re.finditer(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", line)
@@ -879,8 +1080,13 @@ def _is_external_markdown_target(target: str) -> bool:
     return target.startswith(("#", "http://", "https://", "mailto:", "ftp://", "zed://"))
 
 
-def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
+def check_markdown_links(
+    repo_root: Path, markdown_files: list[Path], *, verified: _VerifiedSymbols | None = None,
+) -> None:
+    if verified is None:
+        verified = set()
     repo_resolved = repo_root.resolve()
+    resolved_paths: dict[Path, Path] = {}
     for md_file in markdown_files:
         if not md_file.is_file():
             raise ValueError(f"missing markdown file for link check: {md_file.relative_to(repo_root)}")
@@ -901,7 +1107,10 @@ def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
                 target_path = target_path.split("?", 1)[0]
                 if not target_path:
                     continue
-                resolved = (md_file.parent / target_path).resolve()
+                path = md_file.parent / target_path
+                if path not in resolved_paths:
+                    resolved_paths[path] = path.resolve()
+                resolved = resolved_paths[path]
                 try:
                     rel_target = resolved.relative_to(repo_resolved)
                 except ValueError as exc:
@@ -919,6 +1128,7 @@ def check_markdown_links(repo_root: Path, markdown_files: list[Path]) -> None:
                         repo_root,
                         f"{rel_target.as_posix()}{sep}{symbol}",
                         context=f"{md_file.relative_to(repo_root)}:{line_no}",
+                        verified=verified,
                     )
 
 
@@ -1194,6 +1404,28 @@ def check_code_doc_citations(repo_root: Path, catalog: dict, arch: dict) -> int:
     return cited_entries
 
 
+def _platform_choices(delivery: dict) -> list[str]:
+    """Present the routes of each decision once, alongside its owning tasks."""
+    lines = ["## 六端选型与验收", "", delivery["principle"], "",
+             "以下路径含待实施的适配方案。运行记录只覆盖表中列出的场景。", ""]
+    for name, choice in delivery["decisions"].items():
+        owners = (task["id"] for task in delivery["tasks"] if name in task["decisions"])
+        lines.extend([f"### {choice['title']}", "", choice["contract"], "",
+                      "关联任务 " + "、".join(f"`{key}`" for key in owners), "",
+                      "| 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |", "| --- | --- | --- | --- | --- |"])
+        for target in DELIVERY_TARGETS:
+            route = choice["targets"][target]
+            result = "待验证"
+            if proof := route.get("verification"):
+                level = "生产验收" if proof["level"] == "production" else "验证"
+                refs = " ".join(f"[记录 {i}](../../{p})" for i, p in enumerate(proof["evidence"], 1))
+                result = f"{proof['scope']} {level} · {proof['result']} {refs}"
+            cells = (target, route["path"], route["adapter"], result, route["remaining"] or "—")
+            lines.append("| " + " | ".join(c.replace("|", "\\|").replace("\n", " ") for c in cells) + " |")
+        lines.append("")
+    return lines
+
+
 def render_feature_catalog_markdown(catalog: dict) -> str:
     domains = catalog["domains"]
     components = {c["id"]: c for c in catalog["components"]}
@@ -1240,7 +1472,7 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         return hid.lower().replace("#", "-")
 
     def _link_history_short(field: str, entity_id: str, limit: int = 4) -> str:
-        matches = [h for h in history if entity_id in h.get(field, [])]
+        matches = [h for h in history if entity_id in _history_targets(h, field)]
         if not matches:
             return "—"
         links = [f"[`{h['id']}`](#{_history_anchor(h['id'])})" for h in matches[:limit]]
@@ -1265,9 +1497,10 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
         f"- **Concepts (名字词典):** {len(concepts)}",
         f"- **PR & Commit History:** {len(history)}",
         "",
-        "## Domains & Features",
-        "",
     ]
+    if "delivery" in catalog:
+        lines.extend(_platform_choices(catalog["delivery"]))
+    lines.extend(["## Domains & Features", ""])
 
     features_by_domain: dict[str, list[dict]] = {d["id"]: [] for d in domains}
     for f in features:
@@ -1380,6 +1613,8 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
             "",
             "## PR & Commit History Index (PR / Commit → 概念 → 功能 → 模块)",
             "",
+            "历史条目保留当时的标识、版本和路径。已替换的概念链接到现行职责，原始证据只适用于对应提交。",
+            "",
             "| ID | Commit | Date | Title | Concepts | Features | Components | Key Paths |",
             "|---|---|---|---|---|---|---|---|",
         ])
@@ -1389,7 +1624,9 @@ def render_feature_catalog_markdown(catalog: dict) -> str:
             sha_short = h["commit"][:7]
             date_str = h.get("merged_at", "—")[:10]
             title_escaped = h["title"].replace("|", "\\|")
-            cons = ", ".join(f"[`{cid}`](#{cid.lower()})" for cid in h["concepts"]) or "—"
+            cons = ", ".join(
+                f"[`{cid}`](#{_history_target('concepts', cid).lower()})" for cid in h["concepts"]
+            ) or "—"
             ftrs = ", ".join(_link_feature(fid) for fid in h["features"]) or "—"
             cmps = ", ".join(_link_component(cid) for cid in h["components"]) or "—"
             paths = ", ".join(f"`{p}`" for p in h["paths"][:6]) or "—"
@@ -1415,7 +1652,7 @@ def _history_for_entity(history: list[dict], *, field: str, entity_id: str, limi
             "paths": h["paths"],
         }
         for h in history
-        if entity_id in h.get(field, [])
+        if entity_id in _history_targets(h, field)
     ]
     return hits[:limit] if limit is not None else hits
 
@@ -1480,7 +1717,7 @@ def query_context(catalog: dict, entity_id: str) -> dict:
             "history_entry": h,
             "domains": [domains[did] for did in h["domains"]],
             "features": [feature_ref(fid) for fid in h["features"]],
-            "contracts": [contract_ref(cid) for cid in h["contracts"]],
+            "contracts": [contract_ref(cid) for cid in _history_targets(h, "contracts")],
             "components": [components[cid] for cid in h["components"]],
         }
     raise ValueError(f"unknown catalog entity {entity_id!r}")
@@ -1493,11 +1730,12 @@ def query_impact(catalog: dict, entity_id: str) -> dict:
     contracts = catalog["contracts"]
     if "history_entry" in context:
         h = context["history_entry"]
+        targeted_contracts = set(_history_targets(h, "contracts"))
         return {
             "entity": entity_id,
             "direct_contract_consumers": [
                 {k: c[k] for k in ("id", "name", "path", "owner_domain", "status")}
-                for c in contracts if c["id"] in h["contracts"]
+                for c in contracts if c["id"] in targeted_contracts
             ],
             "direct_feature_consumers": [
                 {k: f[k] for k in ("id", "title", "domain", "spec_path", "status")}
@@ -1572,6 +1810,10 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
             ("title", h["title"]),
             ("url", h["url"]),
             ("paths", h["paths"]),
+            ("historical_ids", [
+                code for field, mapping in _HISTORY_SUCCESSORS.items()
+                for code in h[field] if code in mapping
+            ]),
         ])
         if hits:
             matched_hist_ids.add(h["id"])
@@ -1787,9 +2029,9 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
     for hid in matched_hist_ids:
         h = history_by_id[hid]
         expanded_dom_ids.update(h["domains"])
-        expanded_con_ids.update(h["concepts"])
+        expanded_con_ids.update(_history_targets(h, "concepts"))
         expanded_ftr_ids.update(h["features"])
-        expanded_ctr_ids.update(h["contracts"])
+        expanded_ctr_ids.update(_history_targets(h, "contracts"))
         expanded_cmp_ids.update(h["components"])
 
     for con_id in list(expanded_con_ids):
@@ -1830,10 +2072,10 @@ def query_trace(catalog: dict, repo_root: Path, query: str) -> dict:
 
     for h in history:
         if (
-            any(cid in expanded_con_ids for cid in h["concepts"])
+            any(cid in expanded_con_ids for cid in _history_targets(h, "concepts"))
             or any(fid in expanded_ftr_ids for fid in h["features"])
             or any(cid in expanded_cmp_ids for cid in h["components"])
-            or any(ctrid in expanded_ctr_ids for ctrid in h["contracts"])
+            or any(ctrid in expanded_ctr_ids for ctrid in _history_targets(h, "contracts"))
         ):
             expanded_hist_ids.add(h["id"])
 
@@ -2063,9 +2305,10 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--context", metavar="ID", help="Show bounded context for a catalog entity")
     group.add_argument("--impact", metavar="ID", help="Show direct registered consumers")
     group.add_argument("--trace", metavar="QUERY", help="Trace full chain by name, alias, ID, file path, or code symbol")
+    group.add_argument("--queue", action="store_true", help="Show outstanding delivery work, with ready items first")
     args = parser.parse_args(argv)
 
-    if not args.generate and not args.check and not args.context and not args.impact and not args.trace:
+    if not args.generate and not args.check and not args.context and not args.impact and not args.trace and not args.queue:
         args.check = True
 
     repo_root = args.repo_root.resolve()
@@ -2074,11 +2317,14 @@ def main(argv: list[str] | None = None) -> int:
     default_output = (repo_root / "docs/product/feature-catalog.md").resolve()
 
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    validate_catalog(catalog, repo_root)
-    if args.context or args.impact or args.trace:
+    verified: _VerifiedSymbols = set()
+    validate_catalog(catalog, repo_root, verified=verified)
+    if args.context or args.impact or args.trace or args.queue:
         if args.generate or args.check:
             parser.error("query options cannot be combined with --generate or --check")
-        if args.context:
+        if args.queue:
+            result = delivery_queue(catalog, repo_root)
+        elif args.context:
             result = query_context(catalog, args.context)
         elif args.impact:
             result = query_impact(catalog, args.impact)
@@ -2140,7 +2386,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         markdown_files = collect_repo_markdown_files(repo_root)
         check_document_ownership(repo_root, catalog, markdown_files)
-        check_markdown_links(repo_root, markdown_files)
+        check_markdown_links(repo_root, markdown_files, verified=verified)
         cited_docs = check_inline_concept_citations(repo_root, catalog, markdown_files)
         cited_code_entries = check_code_doc_citations(repo_root, catalog, arch)
         mermaid_blocks = check_mermaid_blocks(repo_root, markdown_files)

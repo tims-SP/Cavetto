@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {outOfRange} from "./buffer-read.ts";
 import {received} from "./argument-errors.ts";
 
 function invalidArgType(name: string, value: unknown): TypeError {
@@ -15,13 +16,6 @@ function invalidNumber(name: string, value: unknown): TypeError {
   );
 }
 
-function outOfRange(name: string, value: number, message: string): RangeError {
-  return Object.assign(
-    new RangeError(`The value of "${name}" is out of range. It must be ${message}. Received ${value}`),
-    {code: "ERR_OUT_OF_RANGE"}
-  );
-}
-
 function bytes(value: unknown, name: string): Uint8Array {
   if (!(value instanceof Uint8Array)) throw invalidArgType(name,value);
   return value;
@@ -30,9 +24,9 @@ function bytes(value: unknown, name: string): Uint8Array {
 function bounds(value: unknown, name: string, max: number, fallback: number): number {
   if (value === undefined) return fallback;
   if (typeof value !== "number") throw invalidNumber(name, value);
-  if (!Number.isInteger(value)) throw outOfRange(name,value,"an integer");
+  if (!Number.isInteger(value)) throw outOfRange(name,"an integer",value);
   if (value < 0 || value > max) {
-    throw outOfRange(name, value, `>= 0 && <= ${max}`);
+    throw outOfRange(name, `>= 0 && <= ${max}`, value);
   }
   return value;
 }
@@ -88,27 +82,33 @@ function equals(this: Uint8Array, other: unknown) {
   return staticCompare(this,bytes(other,"otherBuffer")) === 0;
 }
 
-function copyOffset(value: number, name:string, maximum?:number) {
-  const n = Math.floor(value);
-  if (!Number.isSafeInteger(n)) return 0;
-  if (maximum !== undefined && (n<0 || n>maximum)) throw outOfRange(name,n,">= 0 && <= "+maximum);
-  if (n<0) throw outOfRange(name,n,">= 0");
-  return n;
+function toIndex(n: number | undefined, d: number): number {
+  if (n === undefined) return d;
+  if (Number.isInteger(n)) return n;
+  const f = Math.floor(+n);
+  return Number.isSafeInteger(f) ? f : 0;
 }
 
 function copy(this: Uint8Array, target:unknown, targetStart?:number, sourceStart?:number, sourceEnd?:number) {
   if (!ArrayBuffer.isView(this)) throw invalidArgType("source",this);
   if (!ArrayBuffer.isView(target)) throw invalidArgType("target",target);
-  const sourceBytes = bytesOf(this);
-  const destBytes = bytesOf(target);
-  const tStart = copyOffset(targetStart ?? 0,"targetStart");
-  const sStart = copyOffset(sourceStart ?? 0,"sourceStart",sourceBytes.length);
-  const sEnd = Math.min(copyOffset(sourceEnd===undefined?sourceBytes.length:sourceEnd,"sourceEnd"),sourceBytes.length);
-  const targetLength = destBytes.length;
-  if (tStart >= targetLength || sStart >= sEnd) return 0;
-  const count = Math.min(sEnd - sStart, targetLength - tStart);
-  const segment = sourceBytes.subarray(sStart, sStart + count);
-  destBytes.set(segment, tStart);
+  const len = this.byteLength;
+  const to = toIndex(targetStart, 0);
+  if (to < 0) throw outOfRange("targetStart", ">= 0", to);
+  const from = toIndex(sourceStart, 0);
+  if (from < 0 || from > len) throw outOfRange("sourceStart", ">= 0 && <= " + len, from);
+  const end = toIndex(sourceEnd, len);
+  if (end < 0) throw outOfRange("sourceEnd", ">= 0", end);
+  const count = Math.min(end - from, len - from, target.byteLength - to);
+  if (count <= 0) return 0;
+  // A full copy to a byte array uses element conversion, partial copies use raw bytes.
+  if (from === 0 && count === len && target instanceof Uint8Array) {
+    Uint8Array.prototype.set.call(target, this, to);
+    return len;
+  }
+  const src = new Uint8Array(this.buffer, this.byteOffset + from, count);
+  const dst = new Uint8Array(target.buffer, target.byteOffset + to, count);
+  Uint8Array.prototype.set.call(dst, src, 0);
   return count;
 }
 

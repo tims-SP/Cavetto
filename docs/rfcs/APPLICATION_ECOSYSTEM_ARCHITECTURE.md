@@ -35,7 +35,7 @@ This is an internal application ecosystem. Application A and Application B are n
 
 ### 2.1 One Cavetto Runtime Program
 
-The application ecosystem described here exists inside one running Cavetto Runtime Program. GPUI is the current UI Host. Under the [UI backend architecture reservation](../specs/gpui-backend.md), application identity, provider-owned Operations and Surface lifecycle do not derive from the toolkit. Surface composition uses the active Host; mounting a Surface neither transfers the provider's business permissions nor implies mixed-backend composition.
+The application ecosystem described here exists inside one running Cavetto Runtime Program. GPUI is the current UI Host. Under the [UI backend architecture reservation](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/docs/specs/gpui-backend.md), application identity, provider-owned Operations and Surface lifecycle do not derive from the toolkit. Surface composition uses the active Host; mounting a Surface neither transfers the provider's business permissions nor implies mixed-backend composition.
 
 - Application identity, package installation, provider discovery, invocation, data exchange, surface composition, and application lifecycle are managed by the Cavetto Runtime.
 - Application-to-application calls use Runtime-managed in-process dispatch and typed contracts.
@@ -411,7 +411,7 @@ Each provider Surface must have an explicit root and ownership boundary. Do not 
 
 The implementation should use Runtime-managed Surface instances and typed communication. The provider's framework adapter and state remain provider-owned. The Host composes the resulting roots through the shared GPUI rendering path.
 
-The [GPUI Host Renderer](../../crates/cavetto-gpui-host-renderer/src/renderer.rs) renders committed Scenes. [Presentation](../../crates/cavetto-core/src/presentation.rs) scopes local node identities and input to mounted roots. Reusable third-party Surface protocols and arbitrary nested composition require additional contracts.
+The [GPUI Host Renderer](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/crates/cavetto-gpui-host-renderer/src/renderer.rs) renders committed Scenes. [Presentation](../../crates/cavetto-core/src/presentation.rs) scopes local node identities and input to mounted roots. Reusable third-party Surface protocols and arbitrary nested composition require additional contracts.
 
 ## 8. Application Data Model System
 

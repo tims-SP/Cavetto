@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { snapshotData } from "./constant-data.mjs";
 import vm from "node:vm";
+import { createRequire } from "node:module";
 
 const t = babel.types;
 const helperFile = fileURLToPath(new URL("./define-macro.ts", import.meta.url));
@@ -17,6 +18,8 @@ const globals = new Set([
 ]);
 
 export const isMacroFile = file => macroFile.test(file);
+export const isBuildOnlyFile = file => isMacroFile(file) || file === helperFile ||
+  file === fileURLToPath(new URL("./constant-data.mjs", import.meta.url));
 const inside = (p, root) => p === root || Boolean(p.findParent(parent => parent === root));
 const isMarker = p => p.isCallExpression() && p.get("callee").isIdentifier({ name: "comptime" }) &&
   !p.scope.getBinding("comptime");
@@ -195,17 +198,31 @@ function resultNode(value) {
     t.objectProperty(t.stringLiteral(key), resultNode(value[key]), key === "__proto__")));
 }
 
-export function createComptime() {
+/** @param {{trusted?: boolean, record?: (file: string, bytes: Uint8Array) => void}} [options] */
+export function createComptime({ trusted = false, record } = {}) {
   const modules = new Map();
   const declarations = new Map();
   const links = new Map();
   const token = Math.random().toString(36).slice(2);
+  const sources = new Map();
+  async function readInput(file) {
+    if (!sources.has(file)) sources.set(file, fs.readFile(file));
+    const bytes = await sources.get(file);
+    record?.(file, bytes);
+    return bytes;
+  }
+
+  function isConstantHelper(file, specifier) {
+    if (path.resolve(path.dirname(file), specifier) === helperFile) return true;
+    if (specifier !== "@cavetto/sdk/comptime") return false;
+    return createRequire(file).resolve(specifier) === helperFile;
+  }
 
   // Only direct named export const X = defineConstant(...) declarations mint
   // constants. The callee must be the actual build-only helper, not its TS type.
   async function constantNames(file) {
     if (!declarations.has(file)) declarations.set(file, (async () => {
-      const source = await fs.readFile(file, "utf8");
+      const source = (await readInput(file)).toString("utf8");
       const ast = babel.parseSync(source, { filename: file, babelrc: false, configFile: false,
         parserOpts: {plugins: /\.[cm]?ts$/.test(file) ? ["typescript"] : []} });
       const names = new Set();
@@ -219,7 +236,7 @@ export function createComptime() {
             const binding = init.scope.getBinding(init.node.callee.name);
             const spec = binding?.path;
             if (spec?.isImportSpecifier() && spec.node.imported.name === "defineConstant" &&
-                path.resolve(path.dirname(file), spec.parentPath.node.source.value) === helperFile) {
+                isConstantHelper(file, spec.parentPath.node.source.value)) {
               names.add(d.node.id.name);
             }
           }
@@ -250,6 +267,17 @@ export function createComptime() {
           entryPoints: [file], bundle: true, platform: "node", format: "esm",
           target: "node22", write: false, metafile: true, logLevel: "silent",
           plugins: [{ name: "shared-macro-modules", setup(build) {
+            // The provenance check must agree with esbuild's actual resolution,
+            // including project tsconfig paths; an alias cannot mint constants.
+            const checkingHelper = {};
+            build.onResolve({ filter: /^@cavetto\/sdk\/comptime$/ }, async args => {
+              if (args.pluginData === checkingHelper) return;
+              const resolved = await build.resolve(args.path, { importer: args.importer,
+                resolveDir: args.resolveDir, kind: args.kind, pluginData: checkingHelper });
+              if (resolved.errors.length) return { errors: resolved.errors };
+              if (resolved.path !== helperFile || resolved.external) throw new Error("SDK comptime helper must resolve to the actual compiler helper");
+              return { path: resolved.path };
+            });
             build.onResolve({filter: /\.macro(?:\.[cm]?[jt]s)?$/}, async args => {
               if (args.kind === "entry-point") return;
               if (args.kind !== "import-statement" || !macroFile.test(args.path) || !/^\.\.?\//.test(args.path)) {
@@ -263,6 +291,9 @@ export function createComptime() {
               // different macro entries import the same constant module.
               return {path: loaded.url, external: true};
             });
+            build.onLoad({ filter: /.*/, namespace: "file" }, async ({ path: input }) => ({
+              contents: await readInput(input), loader: "default", resolveDir: path.dirname(input),
+            }));
           }}],
         });
         for (const input of Object.keys(out.metafile.inputs)) watchFiles.add(path.resolve(input));
@@ -340,8 +371,13 @@ export function createComptime() {
       },
     });
 
+    if (!trusted && (imports.length || inline.size)) {
+      throw error(file, imports[0] ?? [...inline][0], "Compile-time execution requires --trusted-comptime");
+    }
+    const watchFiles = new Set();
     for (const [binding, entry] of macroBindings) {
       entry.module = await fs.realpath(entry.module);
+      watchFiles.add(entry.module);
       if ((await constantNames(entry.module)).has(entry.name)) {
         constantBindings.set(binding, entry);
         macroBindings.delete(binding);
@@ -386,7 +422,6 @@ export function createComptime() {
         if (binding?.kind === "const") uses.set(binding, binding.referencePaths.map(ref => classifyUse(ref, buildCalls)));
       },
     });
-    const watchFiles = new Set();
     const loadedModule = async module => {
       const loaded = await loadModule(module);
       for (const dependency of loaded.watchFiles) watchFiles.add(dependency);

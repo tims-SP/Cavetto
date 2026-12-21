@@ -16,6 +16,7 @@ const maxBytes=8*1024*1024;
 
 export class FileQueue {
   #active=0;
+  #preparing=0;
   #bytes=0;
   #pending:Request[]=[];
   // Native blocking jobs can finish out of order. In particular, Utf8Stream
@@ -31,7 +32,34 @@ export class FileQueue {
     }
     return true;
   }
-  get pending(){return this.#pending.length;}
+  get pending(){return this.#preparing + this.#pending.length;}
+
+  // Reserve the write before invoking the iterable. Collecting its chunks
+  // can itself need file operations, so never hold a native slot here.
+  async prepareWrite(
+    request: Omit<Request, "bytes"> & {fd: number},
+    collect: () => Promise<Uint8Array>,
+  ): Promise<void> {
+    if (this.pending >= maxPending) {
+      throw Object.assign(new Error("File request queue full"), {code: "ENOBUFS"});
+    }
+    this.#writes.set(request.id, request.fd);
+    try {
+      this.#preparing++;
+      let bytes: Uint8Array;
+      try {
+        bytes = await collect();
+      } finally {
+        this.#preparing--;
+      }
+      this.submit({...request, bytes});
+    } catch (error) {
+      this.#writes.delete(request.id);
+      this.#drain();
+      throw error;
+    }
+  }
+
   submit(request:Request) {
     if(this.#active<maxActive && this.#ready(request)){
       request.start(request.header,request.bytes);
@@ -54,13 +82,19 @@ export class FileQueue {
   complete(id:number) {
     this.#writes.delete(id);
     this.#active--;
-    while(this.pending && this.#active<maxActive) {
+    this.#drain();
+  }
+  #drain() {
+    while(this.#pending.length && this.#active<maxActive) {
       const index=this.#pending.findIndex(request=>this.#ready(request));
       if(index===-1)break;
       const request=this.#pending.splice(index,1)[0]!;
       this.#bytes-=request.bytes.byteLength+request.header.length*2;
       try {this.submit(request);}
-      catch(error) {request.reject(error);}
+      catch (error) {
+        this.#writes.delete(request.id);
+        request.reject(error);
+      }
     }
   }
 }

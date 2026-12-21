@@ -13,7 +13,7 @@ pub(super) enum Command {
         #[arg(long)]
         public: PathBuf,
     },
-    /// Sign the four Foundation release artifacts without executing them.
+    /// Sign eight Foundation release artifacts and the optional shell-deck skin without executing them.
     Pack {
         #[arg(long)]
         secret: PathBuf,

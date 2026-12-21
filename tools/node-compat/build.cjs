@@ -38,6 +38,19 @@ function makeBoot(web) {
   return {
     name: "shared-pure-modules",
     setup(build) {
+      // The pinned util fallback enumerates properties after user code starts.
+      const utilModule=fs.realpathSync(path.join(here,"node_modules",pure.util));
+      build.onLoad({filter:/util[.]js$/},args=>{
+        if(fs.realpathSync(args.path)!==utilModule)return;
+        let contents=fs.readFileSync(utilModule,"utf8");
+        // Streams and user-defined custom promisifiers share Node's global symbol.
+        const marker="Symbol('util.promisify.custom')";
+        if(contents.split(marker).length!==2) throw Error("Unexpected util.promisify symbol");
+        contents=contents.replace(marker,"Symbol.for('nodejs.util.promisify.custom')");
+        if(contents.split("Object.keys(").length!==4) throw Error("Unexpected util Object.keys count");
+        contents="const utilObjectKeys=Object.keys;\n"+contents.replaceAll("Object.keys(","utilObjectKeys(");
+        return {contents,loader:"js"};
+      });
       // Public assertion errors expose function and constructor names even
       // when the rest of the bootstrap is minified.
       require("./stream-sources.cjs")(build);
@@ -108,7 +121,7 @@ function makeBoot(web) {
         const id = args.path.replace(/^node:/, "").replace(/\/$/, "");
         if (id === "events") return {path: path.join(here, "event-emitter.cjs")};
         if (id === "process") return {path: path.join(here, web ? "pure-process.cjs" : "process.cjs")};
-        if (Object.hasOwn(pure, id)) return {path: path.join(here, "node_modules", pure[id])};
+        if (Object.hasOwn(pure, id)) return {path: fs.realpathSync(path.join(here, "node_modules", pure[id]))};
       });
     },
   };
@@ -119,7 +132,7 @@ const names = new Set(registry.registered);
 const webNames = new Set(registry.registered.filter(id => !nativeOnly.has(id)));
 // Share a single table per application realm. Prefix-only modules such as
 // node:sqlite must never shadow an npm package of the same bare name.
-function resolver(available, mainFile = "") { return {
+function resolver(available, mainFile = "", recordInput) { return {
   name: "one-node-module-instance",
   setup(build) {
     build.onResolve({filter: /^(node:|[a-z_])/}, args => {
@@ -137,14 +150,14 @@ function resolver(available, mainFile = "") { return {
       if (id.startsWith("node:") || names.has(key)) return {errors: [{text: "Unsupported builtin " + id}]};
     });
     build.onLoad({filter: /.*/, namespace: "core"}, args => {
-      const esm=args.suffix==='?esm';
-      return {
-        contents: esm ? esmWrapper(args.path) : "module.exports = globalThis.__cavettoNodeModules[" + JSON.stringify(args.path) + "];",
-        loader: "js",
-      };
+      const contents = args.suffix === "?esm" ? esmWrapper(args.path)
+        : "module.exports = globalThis.__cavettoNodeModules[" + JSON.stringify(args.path) + "];";
+      recordInput?.(args.namespace + ":" + args.path + args.suffix, contents);
+      return {contents, loader: "js"};
     });
   },
 }; }
+const applicationPlugin = (web, recordInput) => resolver(web ? webNames : names, "", recordInput);
 const app = resolver(names);
 const webApp = resolver(webNames);
 
@@ -212,6 +225,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     build.onResolve({filter: /^(node:)?crypto$/}, () => ({path: path.join(here, "crypto.cjs")}));
     build.onResolve({filter: /^(node:)?child_process$/}, () => ({path: path.join(here, "command-sync.ts")}));
     build.onResolve({filter: /^\.\/command-provider\.ts$/}, () => ({path: path.join(here, "worker-command-provider.ts")}));
+    build.onResolve({filter: /^(node:)?fs$/}, () => ({path: path.join(here, "worker-fs.ts")}));
     build.onResolve({filter: /^(node:)?net$/}, () => ({path: path.join(here, "worker-net.ts")}));
     build.onResolve({filter: /^(node:)?worker_threads$/}, () => ({path: path.join(here, "child-port.ts")}));
   }};
@@ -236,6 +250,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
       if(typeof id!=="string")throw Object.assign(new TypeError('Expected a string module id'),{code:"ERR_INVALID_ARG_TYPE"});
       if(id==="node:sqlite")return require('node:sqlite');
       switch(id.replace(/^node:/,"")){
+        case "fs":return require("fs");
         case "worker_threads":return require("worker_threads");
         case "util":case "sys":return util;
         case "process":return process;
@@ -244,7 +259,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
         case "events":return require("events");
       }
     };
-    require("./worker-exit.ts").runEntry(()=>require(${JSON.stringify(path.resolve(entry))}));
+    require(${JSON.stringify(path.resolve(entry))});
     ${after}
   `;
   const result = await esbuild.build({...base, stdin:{contents:start,resolveDir:here},
@@ -282,10 +297,15 @@ async function literalWorkerEntries(entry, text) {
   }
   return entries;
 }
-module.exports = {base, app, webApp, buildBootstrap, entryFactory, mainBanner, workerSource,literalWorkerEntries};
+module.exports = {base, app, webApp, applicationPlugin, buildBootstrap, entryFactory, mainBanner, workerSource,literalWorkerEntries};
 if (require.main === module) (async () => {
   await buildBootstrap(process.argv.includes("--web"));
   if (process.argv.includes("--bootstrap-only")) return;
+  const fixture=path.join(here,"worker-file-revoke.cjs");
+  const define={__filename:JSON.stringify("/worker-file-revoke.cjs")};
+  const workers={"/worker-file-revoke.cjs":await workerSource(fixture,{define})};
+  const banner={js:"// cavetto-workers "+JSON.stringify(workers).replaceAll("\u2028","\\u2028").replaceAll("\u2029","\\u2029")};
+  await esbuild.build({...base,entryPoints:[fixture],outfile:"dist/worker-file-revoke.js",define,banner,plugins:[app]});
   await esbuild.build({...base, entryPoints: ['driver.cjs','pool.cjs','p0-smoke.cjs','fs-handles-smoke.cjs','api-inventory.cjs','r5-express.cjs','r5-koa.cjs','r5-fastify.cjs','r5-ws.cjs','r6-crypto.cjs','r6-context.cjs','r6-api-inventory.cjs','r7-asym.cjs','r81-cipher.cjs','r82-rsa.cjs','r83-ecdh.cjs','r84-scrypt-hkdf.cjs','r85-encrypted-keys.cjs', "portable-smoke.ts"],
     outdir: "dist", plugins: [app], minify: false});
   await buildBootstrap(true);

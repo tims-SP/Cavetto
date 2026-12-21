@@ -34,6 +34,8 @@
     "tests/ts/**/*.ts",
     "tests/comptime/**/*.ts",
     "tests/comptime/**/*.tsx",
+    "tools/cavetto-app.ts",
+    "tools/node-options.mjs",
     "apps/solid/**/*.tsx",
     "apps/settings-solid/**/*.tsx",
     "apps/settings-redux/**/*.tsx",

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["crates/cavetto-spidermonkey", ".zed-source", ".ibex-source", ".gpui-mobile", ".gpui-mobile/example", "platforms/mobile/vendor/gpui-pre-wgpu-0.3.6"]
+exclude = ["crates/cavetto-spidermonkey", ".ibex-source"]
 members = [
     "crates/cavetto-host-files",
     "crates/cavetto-host-books",
@@ -10,6 +10,7 @@ members = [
     "crates/cavetto-host-home",
     "apps/foundation",
     "crates/cavetto-core",
+    "crates/cavetto-registry-client",
     "crates/cavetto-foundation-host",
     "crates/cavetto-install",
     "crates/cavetto-motion",
@@ -22,16 +23,24 @@ members = [
     "crates/cavetto-dev-mcp",
     "crates/cavetto-test-sdk",
     "crates/cavetto-dev-cli",
-    "crates/cavetto-gpui-host-renderer",
+    "crates/cavetto-rune-host-renderer",
     "crates/cavetto-dev-host",
-    "crates/cavetto-gpui-web-host",
-    "crates/cavetto-gpui-android-backend",
+    "crates/cavetto-rune-web-host",
     "crates/cavetto-dev-host-android",
     "crates/cavetto-bench-core",
     "crates/cavetto-bench-runner",
     "crates/cavetto-bench-android",
     "crates/cavetto-bench-web",
 ]
+
+[workspace.dependencies]
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "dbc123fea7ed079d32b496bfdcfea5623bf8735a", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "dbc123fea7ed079d32b496bfdcfea5623bf8735a", default-features = false, features = ["full-runtime", "cpu-boot", "text-full", "embedded-sans", "retained-paint", "partial-damage", "text-edit", "text-selection", "virtual-list", "css-grid", "png", "jpeg", "gif", "webp", "svg", "svg-raster", "layer-effects", "a11y-tree", "accessibility", "x11", "dbus", "wayland-csd-frame", "wayland-csd-title", "web-browser", "jspi", "metal-backend", "wgsl-compiler", "metal-wgsl-compiler"] }
+
+# Debug SDK bundles carry inline source maps. Keep all integrity checks,
+# including the hashes of cached SpiderMonkey bytecode, on every launch.
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.bench-release]
 inherits = "release"

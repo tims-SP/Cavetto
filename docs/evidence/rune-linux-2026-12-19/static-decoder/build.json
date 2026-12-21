@@ -1,0 +1,58 @@
+{
+  "utc": "2026-12-20 03:02–03:04",
+  "probe_commit": "4a8ce89",
+  "environment": {
+    "kernel": "Linux 6.18.64",
+    "arch": "x86_64",
+    "gcc": "14.2.0",
+    "ffmpeg": "8.1.4",
+    "ffmpeg_encoder": "7.1.5-0+deb13u1",
+    "wasi_sdk": "35",
+    "node": "v24.22.3"
+  },
+  "sources_sha256": {
+    "tools/tests/video_native.c": "cbe8e8716d429640d5e917c9c78e61a6f7251deb1460a2b7d3a7716aa39506c2",
+    "crates/cavetto-host-video/native/convert.c": "611bd2b9a925379c4a4a78c8828d8beb907d2786dbb3c81cc2b43df726babb76",
+    "crates/cavetto-host-video/native/decoder.c": "4cf2284c392f60223939d529d1c8ba7aa72a155b983bf2758fd800ccd50dcb30",
+    "crates/cavetto-host-video/native/decoder.h": "471de7b47cd5b84081b4935a5afd606f1433cfcda5e6b1c58af54b16359a389a",
+    "crates/cavetto-host-video/native/internal.h": "39fd7bbd562fc9e481558ccd92392f03592a693cf22044ab9630a429915d073d",
+    "crates/cavetto-host-video/native/orientation.h": "ed22e936d7014cb1354a2fe508717ac2f467577019b9e52c48097e7235d19d76",
+    "tools/tests/video_decoder.cjs": "32785def9d1bc9855ce89719b8a2013ac02ddff9986bbee7cbbcdf36b7e6a808",
+    "tools/build_media.py": "e394aa5d1d7e10dd192511db73991cf50c2aa64bad8f0a6f5735136a239fd3be",
+    "tools/e2e/make-video-fixtures.py": "2b4b4ae33c95534b06bd6e1cede63d3339d6128dc27ee7bd4a943c9b0d99a1bb",
+    "platforms/web/cavetto-wasi.js": "d39ecc48b9a81fc6a7527fe9851671f00ed1a55885e7674aeb00fc86f2de45e5"
+  },
+  "linux_archives_sha256": {
+    "libavcodec.a": "393faf783d7f853ecb9ec04b011eda72747a78c9ac7a1bb769c1130510423d53",
+    "libavformat.a": "544dd62346854f3e93bb5324093e91f15fbd70f548e0fe16f1a3b1b55c86ebd2",
+    "libavutil.a": "b89de3a8b1ea78f2973eb9f75832adc9bceb33cde94279626d5b4f47ecab84e0",
+    "libswresample.a": "ee9bab6085b72dc727d452229f150977e5599afd016a245ab8bfb55d24ad8291",
+    "libswscale.a": "7787bc379b6c4fb7a75af27b0d705f61413330f03fbccea054c41061c8db97bc"
+  },
+  "wasi_archives_sha256": {
+    "libavcodec.a": "9de8e82107f62f3796995113755c82eb3edc1a2def9a1fc8267558dda5a911aa",
+    "libavformat.a": "5f762c6046e33365a51a252ed5f1e6b359f0861403070fafc8e585c4e3d9edd6",
+    "libavutil.a": "9e8001852fe3caffe277ab4eaec69a20c3669c4f358c66a6602c79f87219183f",
+    "libswresample.a": "d704e5a79e4859799906226c5a5299771ea1e42487a157548e18f19415bf1857",
+    "libswscale.a": "47744ab8f7342fff194a3843b71c113a3a59875c9b85878624b32ee83690430f"
+  },
+  "native_needed": [
+    "libm.so.6",
+    "libc.so.6"
+  ],
+  "native_probe_sha256": "ca908f6c1ddfae9f88be69181ea5be107feca20856880fb2c0ceb3cc4ca699a5",
+  "instrumented_probe_sha256": "e22b7bdec8111c0fd54d8980c27677824d2171d70745aef36785706a80cb8b42",
+  "native_report_sha256": "ca97fdef7393e1b326535d007f63f8b6f96d010220b08f507bdfbbfaeba1a2dd",
+  "instrumented_report_sha256": "ca97fdef7393e1b326535d007f63f8b6f96d010220b08f507bdfbbfaeba1a2dd",
+  "wasi_report_sha256": "936fedc35fc63792a6bc8d2dda5a970df4e62ae40c51ea720e26e788d3118770",
+  "summary": {
+    "tests": 30,
+    "video_frames": 1075,
+    "pcm_frames": 2663783,
+    "pcm_values": 5327566,
+    "exact_audio_passes": 20,
+    "different_pcm_values": 1294,
+    "max_abs_diff": 1.4901161193847656e-08,
+    "rms": 7.878709297521034e-11
+  }
+}

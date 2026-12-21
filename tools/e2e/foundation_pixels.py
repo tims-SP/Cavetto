@@ -1,7 +1,7 @@
 """Verify that an actual Reader screenshot contains visible title and body ink."""
 import re
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageStat
 
 
 def color_mask(image, color, tolerance):
@@ -38,15 +38,17 @@ def reader_pixels(path, bounds, *, check_cjk=False):
     with Image.open(path) as shot:
         image = shot.convert("RGB")
     marker = bounds["indicator-reader"]
-    mask = color_mask(image, (39, 132, 118), 5)
+    mask = color_mask(image, (183, 183, 186), 5)
     candidates = []
-    # Keep actual horizontal spans so an unrelated desktop pixel cannot move
-    # the anchor to the edge of the monitor.
+    # Keep actual horizontal spans so a desktop pixel outside the window
+    # cannot move the anchor to the edge of the monitor.
     line = re.compile(b"\xff{30,}")
     data = mask.tobytes()
     for y in range(image.height // 2):
         for span in line.finditer(data[y * image.width:(y + 1) * image.width]):
-            candidates.append((span.end() - span.start(), span.start(), y))
+            length = span.end() - span.start()
+            if length <= marker["width"] * 5 + 1:
+                candidates.append((length, span.start(), y))
     if not candidates:
         raise ValueError("No rendered Reader indicator")
     length, left, y = max(candidates)
@@ -59,17 +61,21 @@ def reader_pixels(path, bounds, *, check_cjk=False):
     offset_x = left + length / 2 - (marker["x"] + marker["width"] / 2) * scale
     offset_y = y + 1 - (marker["y"] + marker["height"]) * scale
     evidence = {"scale":scale, "offset":[offset_x, offset_y]}
-    for key, color in (("article-title", (23, 60, 53)), ("article-body", (39, 62, 57))):
+    for key in ("article-title", "article-body"):
         rect = bounds[key]
         x, y = rect["x"] * scale + offset_x, rect["y"] * scale + offset_y
         area = (round(x), round(y), round(x + rect["width"] * scale),
                 round(y + rect["height"] * scale))
         patch = image.crop(area)
+        if patch.width < 1 or patch.height < 1:
+            raise ValueError(f"{key} lacks visible text in {path.name}")
+        dark_surface = ImageStat.Stat(patch.convert("L")).median[0] < 128
         if key == "article-body" and check_cjk:
-            check_article_suffix(patch, scale)
-        dark = color_mask(patch, color, 18)
-        ink = dark.histogram()[255]
-        box = dark.getbbox()
+            check_article_suffix(ImageChops.invert(patch) if dark_surface else patch, scale)
+        color = (250, 250, 250) if dark_surface else (24, 24, 27)
+        text = color_mask(patch, color, 18)
+        ink = text.histogram()[255]
+        box = text.getbbox()
         if not box or box[3] - box[1] < 3 * scale or ink < 4 * scale:
             raise ValueError(f"{key} lacks visible text in {path.name}, pixels={ink}, area={area}")
         evidence[key] = {"area":list(area), "ink":ink}

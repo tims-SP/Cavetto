@@ -2,12 +2,13 @@
 //! directory and a fresh generation before handing an app its invocation path.
 //! Only the Host may grant, revoke, or supply OS policy and native resources.
 
-use crate::{default_host_backend, CapabilityBackend, DynamicPermissionEngine, GrantScope};
+use crate::{CapabilityBackend, DynamicPermissionEngine, GrantScope};
 use cavetto_evidence_store::ExecutionContext;
 use parking_lot::{Mutex, MutexGuard};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -25,8 +26,12 @@ pub struct AppGateway {
 pub struct FileLock(File);
 
 impl FileLock {
-    pub fn acquire(file: File) -> Result<Self, String> {
-        file.try_lock().map_err(|e| e.to_string())?;
+    /// Take an exclusive lease without waiting for the current owner.
+    ///
+    /// # Errors
+    /// Returns `WouldBlock` on contention, or the underlying file error.
+    pub fn acquire(file: File) -> io::Result<Self> {
+        file.try_lock()?;
         Ok(Self(file))
     }
 }
@@ -38,9 +43,18 @@ impl Drop for FileLock {
     }
 }
 
+/// Only the host may rotate a retained sandbox to a different installation.
+#[derive(Clone, Copy)]
+enum OwnerPolicy {
+    RequireMatch,
+    AllowRebind,
+}
+
 struct State {
     resources: BTreeMap<String, BTreeMap<String, Box<dyn Send>>>,
     os_denied: BTreeSet<String>,
+    // Rotated on withdrawal. A later re-grant cannot revive a stale OS prompt.
+    picker_lease: Arc<()>,
     // Release the installation lock only after dropping its resources.
     installation: Option<FileLock>,
     closed: bool,
@@ -54,45 +68,165 @@ impl AppGateway {
     /// Retain the application's data on reinstall while replacing its authority.
     /// The installation identifier is Host metadata and never part of a path.
     pub fn open_scoped(root: &Path, installation: &str, generation: &str) -> Result<Self, String> {
+        Self::open_declared(root, installation, generation, &[])
+    }
+
+    /// Bind the verified installation's declared capabilities. A declaration
+    /// selects the host backend and never grants access by itself.
+    ///
+    /// # Errors
+    /// Returns an error when the installation cannot be exclusively opened,
+    /// its grant state cannot be recovered, or the host cannot be initialized.
+    pub fn open_declared(
+        root: &Path,
+        installation: &str,
+        generation: &str,
+        declarations: &[String],
+    ) -> Result<Self, String> {
+        // This host-owned path also supports a retained Rust app changing identity.
+        Self::open_installation(
+            root,
+            root.join("storage"),
+            installation,
+            generation,
+            declarations,
+            OwnerPolicy::AllowRebind,
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    /// Rotate the owner of a retained sandbox under the installer's exclusive lease.
+    /// Never use a launch request or an update as evidence of a new installation.
+    ///
+    /// # Errors
+    /// Rejects unavailable or unsafe authority files and an already running owner.
+    pub fn rebind_retained(root: &Path, installation: &str) -> io::Result<()> {
+        let _lock = Self::lock_authority(root, installation)?;
+        Self::bind_owner(root, installation, OwnerPolicy::AllowRebind)
+    }
+
+    /// Bind the verified installation's declared capabilities. Authorization
+    /// files and their lock stay under the stable `root`, while only the
+    /// application's private data lives under `storage`. A declaration selects
+    /// the host backend and never grants access by itself.
+    ///
+    /// # Errors
+    /// Returns an error when the installation identity is missing, the
+    /// installation cannot be exclusively opened, its grant state cannot be
+    /// recovered, or the host cannot be initialized.
+    pub fn open_declared_with_storage(
+        root: &Path,
+        storage: std::path::PathBuf,
+        installation: &str,
+        generation: &str,
+        declarations: &[String],
+    ) -> io::Result<Self> {
+        Self::open_installation(
+            root,
+            storage,
+            installation,
+            generation,
+            declarations,
+            OwnerPolicy::RequireMatch,
+        )
+    }
+
+    fn lock_authority(root: &Path, installation: &str) -> io::Result<FileLock> {
         if installation.trim().is_empty() {
-            return Err("missing installation identity".into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing installation identity",
+            ));
         }
-        if generation.trim().is_empty() {
-            return Err("missing app generation".into());
+        fs::create_dir_all(root)?;
+        for guarded in [
+            root.join("gateway.lock"),
+            root.join("grant-owner"),
+            root.join("grants.json"),
+            DynamicPermissionEngine::revocation_path(&root.join("grants.json")),
+        ] {
+            match fs::symlink_metadata(&guarded) {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unsafe application installation state",
+                    ))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
-        fs::create_dir_all(root).map_err(|e| e.to_string())?;
         let lock = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(root.join("gateway.lock"))
-            .map_err(|e| e.to_string())?;
-        let lock = FileLock::acquire(lock)
-            .map_err(|e| format!("cannot acquire application installation: {e}"))?;
+            .open(root.join("gateway.lock"))?;
+        FileLock::acquire(lock)
+    }
+
+    fn bind_owner(root: &Path, installation: &str, policy: OwnerPolicy) -> io::Result<()> {
         let owner = root.join("grant-owner");
         let grants = root.join("grants.json");
-        if !owner.try_exists().map_err(|e| e.to_string())?
-            || fs::read_to_string(&owner).map_err(|e| e.to_string())? != installation
-        {
-            // Remove stale authority before binding the new identity. A failed
-            // write can lose grants but cannot assign them to another install.
-            for stale in [&grants, &DynamicPermissionEngine::revocation_path(&grants)] {
-                if stale.try_exists().map_err(|e| e.to_string())? {
-                    fs::remove_file(stale).map_err(|e| e.to_string())?;
+        let pending = DynamicPermissionEngine::revocation_path(&grants);
+        let bound = owner.try_exists()?;
+        if bound && fs::read_to_string(&owner)? == installation {
+            return Ok(());
+        }
+        if matches!(policy, OwnerPolicy::AllowRebind) {
+            // Clear old authority before binding a new identity. An interrupted
+            // reinstall cannot assign the old grants to the new installation.
+            for stale in [&grants, &pending] {
+                if stale.try_exists()? {
+                    fs::remove_file(stale)?;
                 }
             }
-            crate::persistence::sync_parent(&owner).map_err(|e| e.to_string())?;
-            crate::persistence::publish(&owner, installation.as_bytes())
-                .map_err(|e| e.to_string())?;
+        } else if bound || grants.try_exists()? || pending.try_exists()? {
+            // Only an empty authority store can be initialized on first launch.
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "application permission owner is missing or inconsistent",
+            ));
         }
-        Self::bind(root.join("storage"), generation, Some(grants), Some(lock))
+        crate::persistence::sync_parent(&owner)?;
+        crate::persistence::publish(&owner, installation.as_bytes())
+    }
+
+    fn open_installation(
+        root: &Path,
+        storage: std::path::PathBuf,
+        installation: &str,
+        generation: &str,
+        declarations: &[String],
+        policy: OwnerPolicy,
+    ) -> io::Result<Self> {
+        if generation.trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing app generation",
+            ));
+        }
+        let lock = Self::lock_authority(root, installation)?;
+        Self::bind_owner(root, installation, policy)?;
+        let grants = root.join("grants.json");
+        let credential_owner = declarations
+            .iter()
+            .any(|id| id == crate::providers::CREDENTIALS)
+            .then_some(installation);
+        Self::bind(
+            storage,
+            generation,
+            Some(grants),
+            Some(lock),
+            credential_owner,
+        )
     }
 
     /// A staged source generation cannot inherit durable grants from a VM
     /// running alongside it. The host supplies the private storage root.
     pub fn session(storage: std::path::PathBuf, generation: &str) -> Result<Self, String> {
-        Self::bind(storage, generation, None, None)
+        Self::bind(storage, generation, None, None, None).map_err(|error| error.to_string())
     }
 
     pub fn permissions(&self) -> &Arc<DynamicPermissionEngine> {
@@ -108,14 +242,19 @@ impl AppGateway {
         generation: &str,
         grants: Option<std::path::PathBuf>,
         installation: Option<FileLock>,
-    ) -> Result<Self, String> {
+        credential_owner: Option<&str>,
+    ) -> io::Result<Self> {
         if generation.trim().is_empty() {
-            return Err("missing app generation".into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing app generation",
+            ));
         }
-        let permissions = Arc::new(
-            DynamicPermissionEngine::new(grants, None).map_err(|error| error.to_string())?,
-        );
-        let backend = default_host_backend(storage, permissions.clone())?;
+        let permissions =
+            Arc::new(DynamicPermissionEngine::new(grants, None).map_err(io::Error::other)?);
+        let backend =
+            crate::native_hosts::host_backend(storage, permissions.clone(), credential_owner)
+                .map_err(io::Error::other)?;
         Ok(Self {
             ctx: ExecutionContext {
                 runtime_process_instance_id: std::process::id().to_string(),
@@ -126,12 +265,14 @@ impl AppGateway {
                 trace_id: Uuid::new_v4().to_string(),
                 current_span_id: None,
             },
-            network: crate::NetworkGateway::new(permissions.clone(), None)?,
+            network: crate::NetworkGateway::new(permissions.clone(), None)
+                .map_err(io::Error::other)?,
             permissions,
             backend,
             state: Mutex::new(State {
                 resources: BTreeMap::new(),
                 os_denied: BTreeSet::new(),
+                picker_lease: Arc::new(()),
                 installation,
                 closed: false,
             }),
@@ -183,6 +324,75 @@ impl AppGateway {
     ) -> Result<crate::HttpResponseData, String> {
         let admission = self.admitted(generation, crate::CAP_NET_HTTP)?;
         self.network.execute_guarded(&self.ctx, spec, admission)
+    }
+
+    /// Install the host's immutable URL constraints for this generation. They
+    /// apply to streaming requests and every hop of the built-in transport.
+    pub fn grant_http_scopes(
+        &self,
+        generation: &str,
+        scopes: Vec<crate::network::HttpScope>,
+    ) -> Result<(), String> {
+        let _state = self.admitted(generation, crate::CAP_NET_HTTP)?;
+        if _state.installation.is_some() {
+            return Err("HTTP URL scopes require a session gateway".into());
+        }
+        let hosts: Vec<String> = scopes.iter().map(|scope| scope.host().to_owned()).collect();
+        self.network.install_scopes(scopes)?;
+        if hosts.is_empty() {
+            return Ok(());
+        }
+        self.permissions
+            .grant(
+                &self.ctx,
+                crate::CAP_NET_HTTP,
+                GrantScope::HostLocked { hosts },
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    /// Authorize a hop for a streaming transport that independently pins its
+    /// TCP peer. Recheck immediately before writing even on an existing socket.
+    pub fn authorize_http(&self, generation: &str, method: &str, url: &str) -> Result<(), String> {
+        let _state = self.admitted(generation, crate::CAP_NET_HTTP)?;
+        self.network.authorize_http(&self.ctx, method, url)
+    }
+
+    /// Authorize an HTTP/2 preconnect origin. Preconnect carries no method, so
+    /// an installed rule must cover the exact scheme, canonical host, and
+    /// effective port, and the origin must have no credentials, non-root path,
+    /// query, or fragment. Per-request authorization still checks method and
+    /// path independently. Returns the canonical unbracketed host.
+    pub fn authorize_http_origin(&self, generation: &str, origin: &str) -> Result<String, String> {
+        let _state = self.admitted(generation, crate::CAP_NET_HTTP)?;
+        self.network.authorize_http_origin(&self.ctx, origin)
+    }
+
+    // The system chooser may itself obtain one-shot consent. A recorded
+    // denial, revocation or unavailable capability must block even that UI.
+    pub(crate) fn file_dialog_lease(&self, generation: &str) -> Result<Arc<()>, String> {
+        let state = self.admitted(generation, "file.picker")?;
+        let decision = self
+            .permissions
+            .evaluate(&self.ctx, "file.picker", None, None, false);
+        if decision.allowed || decision.state == crate::PermissionState::PromptRequired {
+            Ok(state.picker_lease.clone())
+        } else {
+            Err("file selection denied".into())
+        }
+    }
+
+    pub(crate) fn under_dialog_lease<T>(
+        &self,
+        generation: &str,
+        lease: &Arc<()>,
+        action: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let state = self.admitted(generation, "file.picker")?;
+        if !Arc::ptr_eq(lease, &state.picker_lease) {
+            return Err("foreign or retired file selection".into());
+        }
+        action()
     }
 
     /// Confirm a single Host-supplied selection. This does not open a file
@@ -268,6 +478,9 @@ impl AppGateway {
             .permissions
             .deny_or_revoke(&self.ctx, capability, os, "app gateway revocation")
             .map_err(|error| error.to_string());
+        if capability == "file.picker" {
+            state.picker_lease = Arc::new(());
+        }
         let retired = state.resources.remove(capability);
         if let Some(released) = &retired {
             for id in released.keys() {
@@ -359,6 +572,111 @@ impl AppGateway {
 mod tests {
     use super::*;
     use crate::CAP_NET_HTTP;
+
+    #[test]
+    fn http_scope_exact_boundary_and_denials() {
+        use crate::network::HttpScope;
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = AppGateway::session(dir.path().into(), "g").unwrap();
+        let url = "https://api.example.org/v1/x?token=private";
+        let check = |method, url| gateway.authorize_http("g", method, url);
+        assert!(check("GET", url).is_err());
+        let scope = HttpScope::new("GET", "https://api.example.org:443/v1").unwrap();
+        gateway.grant_http_scopes("g", vec![scope]).unwrap();
+        assert!(gateway.grant_http_scopes("g", vec![]).is_err());
+        check("GET", url).unwrap();
+        check("GET", "https://api.example.org/v1").unwrap();
+        assert!(check("POST", url).is_err());
+        assert!(gateway.authorize_http("old", "GET", url).is_err());
+        for target in [
+            "https://api.example.org/v10/x",
+            "https://api.example.org:8443/v1/x",
+            "http://api.example.org/v1/x",
+            "https://api.example.org.evil/v1/x",
+            "https://user:pw@api.example.org/v1/",
+            "https://api.example.org/v1/#frag",
+            "https://api.example.org/v1/%2e%2e/v1/x",
+            "https://api.example.org/v1/%2f/x",
+            "https://api.example.org/v1/../v1/x",
+            "https://api.example.org/v1/%252F",
+        ] {
+            assert!(check("GET", target).is_err(), "{target}");
+        }
+        let spec = serde_json::from_value(serde_json::json!({"method":"POST","url":url})).unwrap();
+        assert!(gateway
+            .request_http("g", spec)
+            .unwrap_err()
+            .contains("scope"));
+        gateway.set_os_denied("g", CAP_NET_HTTP, true).unwrap();
+        assert!(check("GET", url).unwrap_err().contains("OS policy"));
+        gateway.set_os_denied("g", CAP_NET_HTTP, false).unwrap();
+        assert!(check("GET", url).is_err());
+        gateway.shutdown();
+        assert!(check("GET", url).unwrap_err().contains("stale"));
+    }
+
+    #[test]
+    fn http2_origin_requires_exact_installed_scope_without_method() {
+        use crate::network::HttpScope;
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = AppGateway::session(dir.path().into(), "g").unwrap();
+        let origin = |o: &str| gateway.authorize_http_origin("g", o);
+        let scope = HttpScope::new("POST", "https://api.example.org:443/v1").unwrap();
+        assert!(origin("https://api.example.org").is_err());
+        gateway.grant_http_scopes("g", vec![scope]).unwrap();
+        assert_eq!(
+            origin("https://api.example.org").unwrap(),
+            "api.example.org".to_owned()
+        );
+        assert_eq!(
+            origin("https://api.example.org:443").unwrap(),
+            "api.example.org".to_owned()
+        );
+        assert!(origin("https://other.example.org").is_err());
+        assert!(origin("https://api.example.org:8443").is_err());
+        assert!(origin("http://api.example.org").is_err());
+        assert!(origin("https://user:pw@api.example.org").is_err());
+        assert!(origin("https://api.example.org/v1").is_err());
+        assert!(origin("https://api.example.org/?a=1").is_err());
+        assert!(origin("https://api.example.org/#frag").is_err());
+        assert!(gateway
+            .authorize_http_origin("retired", "https://api.example.org")
+            .is_err());
+        assert!(gateway
+            .authorize_http("g", "GET", "https://api.example.org/")
+            .is_err());
+        gateway.revoke("g", CAP_NET_HTTP).unwrap();
+        assert!(origin("https://api.example.org").is_err());
+        gateway.shutdown();
+        assert!(origin("https://api.example.org").is_err());
+    }
+
+    #[test]
+    fn http2_origin_ipv6_exact_host_and_missing_grant() {
+        use crate::network::HttpScope;
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = AppGateway::session(dir.path().into(), "g").unwrap();
+        let scope = HttpScope::new("GET", "https://[::1]:443/v1").unwrap();
+        gateway.grant_http_scopes("g", vec![scope]).unwrap();
+        assert_eq!(
+            gateway.authorize_http_origin("g", "https://[::1]").unwrap(),
+            "::1".to_owned()
+        );
+        assert!(gateway
+            .authorize_http_origin("g", "https://[0:0:0:0:0:0:0:1]")
+            .is_ok());
+        assert!(gateway.authorize_http_origin("g", "https://[::2]").is_err());
+        assert!(gateway
+            .authorize_http_origin("g", "https://[::1]:8443")
+            .is_err());
+        // A session with no installed scopes admits no preconnect.
+        let empty_dir = tempfile::tempdir().unwrap();
+        let empty = AppGateway::session(empty_dir.path().into(), "g").unwrap();
+        assert!(empty.authorize_http_origin("g", "https://[::1]").is_err());
+        // Missing dynamic grant denies even with an installed scope.
+        gateway.revoke("g", CAP_NET_HTTP).unwrap();
+        assert!(gateway.authorize_http_origin("g", "https://[::1]").is_err());
+    }
 
     #[test]
     fn application_egress_requires_host_scope_and_live_generation() {

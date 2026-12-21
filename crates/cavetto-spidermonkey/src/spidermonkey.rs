@@ -16,6 +16,8 @@ mod async_context;
     all(feature = "node-compat-web", target_os = "wasi")
 ))]
 mod call_sites;
+#[cfg(all(target_os = "wasi", feature = "devtools"))]
+mod web_capability;
 #[cfg(not(target_os = "wasi"))]
 mod worker;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
@@ -199,6 +201,8 @@ impl Drop for Context<'_> {
 
 #[cfg_attr(target_os = "wasi", derive(Default))]
 pub(super) struct State {
+    #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+    picker: crate::picker::PickerTurn,
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     child: Option<worker_data::Child>,
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
@@ -363,6 +367,8 @@ unsafe extern "C" fn track_rejection(
 }
 
 pub(crate) enum Input {
+    #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+    PickerEvents(String),
     Events(String),
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     CollectGarbage,
@@ -373,6 +379,8 @@ pub(crate) enum Input {
     },
     #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
     DebugSync,
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    Inspector,
     Call {
         name: &'static CStr,
         argument: String,
@@ -397,6 +405,7 @@ pub(super) fn compile_stencil_isolated(
         exit_code: Cell::new(None),
         host: None,
         active: Cell::new(false),
+        picker: Default::default(),
         #[cfg(feature = "node-compat")]
         async_context: None,
         #[cfg(feature = "node-compat")]
@@ -440,7 +449,7 @@ fn sync_inspector_debug(cx: &mut JSContext, state: &State, allow_probe: bool) {
     if insp.is_null() {
         return;
     }
-    let (bps, pause_now) = debug.snapshot_sync_inputs();
+    let (bps, pause_now, reset) = debug.snapshot_sync_inputs();
     let bps_json = serde_json::to_string(&bps).unwrap_or_else(|_| "[]".into());
     let should_pause = allow_probe && pause_now;
     rooted!(&in(cx) let insp_root = insp);
@@ -450,9 +459,13 @@ fn sync_inspector_debug(cx: &mut JSContext, state: &State, allow_probe: bool) {
     if !new_js_string(realm_cx, &bps_json, js_bps.handle_mut()) {
         return;
     }
-    let arg_vals = [js_bps.get(), mozjs::jsval::BooleanValue(should_pause)];
+    let arg_vals = [
+        js_bps.get(),
+        mozjs::jsval::BooleanValue(should_pause),
+        mozjs::jsval::BooleanValue(reset),
+    ];
     let args = HandleValueArray {
-        length_: 2,
+        length_: arg_vals.len(),
         elements_: arg_vals.as_ptr(),
     };
     rooted!(&in(realm_cx) let mut rval = UndefinedValue());
@@ -477,6 +490,8 @@ pub(super) fn run(
     on_started: impl FnOnce() -> Result<(), String>,
     mut next: impl FnMut(Completed) -> Result<Option<(Scene, Input)>, String>,
 ) -> Result<(), String> {
+    #[cfg(not(target_os = "wasi"))]
+    let mut startup = crate::stencil::Startup::new(state.cache_stats.as_deref(), source.len());
     let mut owner = Context::new(engine, state)?;
     let cx = &mut owner.cx;
     #[cfg_attr(not(all(feature = "node-compat", not(target_os = "wasi"))), allow(unused_mut))]
@@ -531,7 +546,7 @@ pub(super) fn run(
             {
                 return Err(exception(cx));
             }
-            #[cfg(not(target_os = "wasi"))]
+            #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
             if !state.isolated()
                 && api::JS_DefineFunction(
                     cx,
@@ -671,6 +686,7 @@ pub(super) fn run(
             (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
             (c"__cavettoMarkPromise", mark_promise, 1),
+            (c"__cavettoBuiltinClass", node_builtin_class, 1),
             (c"__cavettoCallSites", call_sites::capture, 1),
             (c"structuredClone", structured_clone, 1),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
@@ -684,9 +700,34 @@ pub(super) fn run(
         }
         node.borrow_mut().prepare_entry_map(&name, &source);
         let boot = node.borrow().config.bootstrap.clone();
-        let opts =
-            CompileOptionsWrapper::new(cx, CString::new("node-compat-bootstrap.js").unwrap(), 1);
-        evaluate_script(cx, global, &boot, result.handle_mut(), opts).map_err(|_| exception(cx))?;
+        #[cfg(target_os = "linux")]
+        let cache = node.borrow().entry_bootstrap_cache(state.cache.as_deref());
+        #[cfg(not(target_os = "linux"))]
+        let cache: Option<Arc<StencilCache>> = None;
+        let script = crate::stencil::NODE_BOOTSTRAP;
+        if let Some(cache) = cache {
+            // Remain under the initialization deadline. Application counters
+            // and the first JS turn start independently after host bootstrap.
+            let mut stats = StencilCacheStats::default();
+            load_or_compile_and_execute(
+                cx,
+                global,
+                script,
+                &boot,
+                result.handle_mut(),
+                Some(&cache),
+                &mut stats,
+                exception,
+                || Ok(()),
+            )?;
+            #[cfg(target_os = "linux")]
+            node.borrow().io.metrics.entry_bootstrap.get_or_init(|| stats);
+        } else {
+            let filename = CString::new(script).expect("static bootstrap filename has no NUL");
+            let opts = CompileOptionsWrapper::new(cx, filename, 1);
+            evaluate_script(cx, global, &boot, result.handle_mut(), opts)
+                .map_err(|_| exception(cx))?;
+        }
         node.borrow_mut().finish_bootstrap();
     }
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
@@ -698,7 +739,9 @@ pub(super) fn run(
             (c"__cavettoThreadControl", worker_data::control as unsafe extern "C" fn(*mut RawJSContext, u32, *mut Value) -> bool, 2),
             (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
+            (c"__cavettoNodeExit", node_exit, 1),
             (c"__cavettoMarkPromise", mark_promise, 1),
+            (c"__cavettoBuiltinClass", node_builtin_class, 1),
             (c"__cavettoCallSites", call_sites::capture, 1),
             (c"structuredClone", structured_clone, 1),
         ] {
@@ -718,6 +761,7 @@ pub(super) fn run(
             ),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
             (c"__cavettoMarkPromise", mark_promise, 1),
+            (c"__cavettoBuiltinClass", node_builtin_class, 1),
             (c"__cavettoCallSites", call_sites::capture, 1),
             (c"structuredClone", structured_clone, 1),
         ] {
@@ -743,13 +787,27 @@ pub(super) fn run(
     #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
     sync_inspector_debug(cx, state, true);
 
-    // Engine creation, self-hosted initialization and host bootstrap scripts
-    // are startup work, not part of the application's turn budget. The worker
-    // signals readiness here, before any application source is executed.
-    on_started()?;
+    // The native application path can prepare an inert Stencil under the
+    // startup deadline. Arm its first turn immediately before executing JS.
+    // Isolated/WASI evaluation combines compilation and execution, so retain
+    // the boundary before evaluating the source on those paths.
+    #[cfg(not(target_os = "wasi"))]
+    startup.bootstrap_complete();
+
+    #[cfg(all(not(target_os = "wasi"), feature = "node-compat"))]
+    let bundled_worker = state.child.is_some();
+    #[cfg(all(not(target_os = "wasi"), not(feature = "node-compat")))]
+    let bundled_worker = false;
 
     #[cfg(not(target_os = "wasi"))]
-    if !state.isolated() {
+    if bundled_worker {
+        // This immutable entry belongs to the parent bundle. Keep parsing under
+        // the startup cap without persisting it in the application's cache.
+        let stencil = crate::stencil::compile_stencil(cx, &name, &source, exception)?;
+        crate::stencil::execute_stencil(
+            cx, global, &name, stencil, result.handle_mut(), exception, on_started,
+        )?;
+    } else if !state.isolated() {
         // Prefer the generation's activated Node compile cache namespace when
         // present; clone the Arc so no host borrow is held across JS execution.
         #[cfg(feature = "node-compat")]
@@ -768,10 +826,12 @@ pub(super) fn run(
             &source,
             result.handle_mut(),
             cache,
-            state.cache_stats.as_deref(),
+            &mut startup.sample,
             exception,
+            on_started,
         )?;
     } else {
+        on_started()?;
         let cname = CString::new(name.as_str()).map_err(|e| e.to_string())?;
         let opts = CompileOptionsWrapper::new(cx, cname, 1);
         evaluate_script(cx, global, &source, result.handle_mut(), opts)
@@ -779,6 +839,7 @@ pub(super) fn run(
     }
     #[cfg(target_os = "wasi")]
     {
+        on_started()?;
         let cname = CString::new(name.as_str()).map_err(|e| e.to_string())?;
         let opts = CompileOptionsWrapper::new(cx, cname, 1);
         evaluate_script(cx, global, &source, result.handle_mut(), opts)
@@ -888,6 +949,8 @@ pub(super) fn run(
         if state.unhandled.get() != 0 {
             return Err("unhandled Promise rejection".into());
         }
+        #[cfg(not(target_os = "wasi"))]
+        startup.finish();
         // This realm is idle while the owner is waiting for the next turn.
         // Do not count synchronous I/O or work performed by the JS job queue.
         #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
@@ -905,8 +968,14 @@ pub(super) fn run(
         else {
             break;
         };
+        // Reading the initial inspector batch can execute getters and jobs.
+        // It must never activate a staged VM or deactivate an already live one.
         #[cfg(not(target_os = "wasi"))]
-        state.active.set(true);
+        match &input {
+            #[cfg(feature = "devtools")]
+            Input::Inspector => {}
+            _ => state.active.set(true),
+        }
         #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
         if let Some((node, begin)) = idle {
             node.borrow_mut().record_wait(begin);
@@ -921,6 +990,21 @@ pub(super) fn run(
                 // context, never while a native callback holds a JS slice.
                 unsafe { api::JS_GC(cx, js::GCReason::API) };
                 Ok(String::new())
+            }
+            #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+            Input::PickerEvents(payload) => {
+                // A failed listener can leave partially updated state and an
+                // outstanding Promise. Retire this VM exactly as for Events.
+                let reply = state.picker.dispatch(|| {
+                    call(
+                        cx,
+                        global,
+                        c"__cavettoDispatchEvent",
+                        &payload,
+                        result.handle_mut(),
+                    )
+                })?;
+                Ok(reply)
             }
             Input::Events(payload) => {
                 call(
@@ -941,6 +1025,15 @@ pub(super) fn run(
             }
             #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
             Input::DebugSync => Ok(String::new()),
+            #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+            Input::Inspector => call(
+                cx,
+                global,
+                c"__cavettoTakeInspectorUpdates",
+                "null",
+                result.handle_mut(),
+            )
+            .and_then(|_| value_string(cx, result.handle())),
             Input::Call { name, argument } => {
                 call(cx, global, name, &argument, result.handle_mut()).and_then(|_| {
                     // Resume a suspended Node timer batch only after the previous
@@ -971,10 +1064,11 @@ fn drain_jobs(
     _state: &State,
 ) -> Result<(), String> {
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    if _state.exit_code.get().is_some() {
+        return Err("application exited".into());
+    }
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     if _state.host.as_ref().is_some_and(|h| h.node.is_some()) {
-        if _state.exit_code.get().is_some() {
-            return Err("application exited".into());
-        }
         rooted!(&in(cx) let mut ticks = UndefinedValue());
         let empty = HandleValueArray {
             length_: 0,
@@ -1015,6 +1109,10 @@ fn drain_jobs(
     }
     // SAFETY: Called only from the owning thread with a live context.
     unsafe { api::RunJobs(cx) };
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    if _state.exit_code.get().is_some() {
+        return Err("worker exited".into());
+    }
     Ok(())
 }
 
@@ -1118,22 +1216,45 @@ unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> b
 // SAFETY: Registered as `__cavettoCapabilityCall`; SpiderMonkey supplies a live
 // context/argument vector and `callback` catches panics and reports host errors
 // without crossing the C ABI.
-#[cfg(not(target_os = "wasi"))]
+#[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
 unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
-    let handler = |state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
+    let handler = |_state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
         let id = string_arg(cx, args, 0)?;
         let action = string_arg(cx, args, 1)?;
-        let payload = if id == "storage.app" && argc >= 3 {
+        let payload = if matches!(id.as_str(), "storage.app" | "file.picker") && argc >= 3 {
             string_arg(cx, args, 2).ok()
         } else {
             None
         };
-        let response = state
-            .host
-            .as_ref()
-            .ok_or("missing application host")?
-            .invoke(&id, &action, payload, state.active.get())
-            .unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}));
+        let response = if id == "file.picker" {
+            #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+            {
+                #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+                let paused = _state
+                    .debug
+                    .as_ref()
+                    .is_some_and(|debug| debug.is_paused_flag());
+                #[cfg(any(target_os = "wasi", not(feature = "devtools")))]
+                let paused = false;
+                if argc == 3 && !paused {
+                    _state.picker.request(&action, payload.as_deref())
+                } else {
+                    serde_json::json!({"status":"denied"})
+                }
+            }
+            #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+            serde_json::json!({"status":"unsupported"})
+        } else {
+            #[cfg(not(target_os = "wasi"))]
+            let result = _state
+                .host
+                .as_ref()
+                .ok_or("missing application host")?
+                .invoke(&id, &action, payload, _state.active.get());
+            #[cfg(target_os = "wasi")]
+            let result = web_capability::invoke(&id, &action, payload.as_deref());
+            result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}))
+        };
         // SAFETY: `args.rval()` is a live output slot for this native call.
         let out = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
         if !parse_json(cx, &response.to_string(), out) {
@@ -1166,7 +1287,7 @@ unsafe extern "C" fn node_syntax(cx: *mut RawJSContext, argc: u32, vp: *mut Valu
     unsafe { callback(cx, argc, vp, handle) }
 }
 
-// SAFETY: Registered only on the native Node application global. JSAPI
+// SAFETY: Registered only in native Node application and child realms. JSAPI
 // supplies the live context and argument vector on its owning thread.
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 unsafe extern "C" fn node_exit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
@@ -1181,6 +1302,12 @@ unsafe extern "C" fn node_exit(cx: *mut RawJSContext, argc: u32, vp: *mut Value)
         let code = args.get(0).get();
         if code.is_int32() {
             state.exit_code.set(Some(code.to_int32()));
+            if state.child.is_some() && state.async_context.is_none() {
+                // SAFETY: This worker owns the live context and uses the
+                // internal queue. Exiting from a Promise must also stop jobs
+                // already queued after it in the current checkpoint.
+                unsafe { js::StopDrainingJobQueue(cx) };
+            }
         }
     }
     false
@@ -1705,6 +1832,63 @@ fn crypto_operation(
     }
 }
 // Marking a promise must not consult user-defined .then or Symbol.species.
+// SAFETY: This JSNative is registered only on a Node realm. JSAPI provides
+// the owning context and its live argument vector for the entire call.
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+unsafe extern "C" fn node_builtin_class(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    fn handle(_: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), String> {
+        let value = args.get(0).get();
+        let mut class = js::ESClass::Other;
+        if value.is_object() {
+            rooted!(&in(cx) let object = value.to_object());
+            // SAFETY: The object is rooted and remains alive in this realm; the
+            // raw JSObject is used only transiently and not held across calls.
+            let clasp = unsafe { mozjs::rust::get_object_class(object.get()) };
+            // SAFETY: get_object_class returns a non-null JSClass pointer for
+            // a valid JSObject, and its name field is a valid C string.
+            let (name, flags) =
+                unsafe { (CStr::from_ptr((*clasp).name).to_bytes(), (*clasp).flags) };
+            let is_proxy = (flags & js::JSCLASS_IS_PROXY) != 0 && name == b"Proxy";
+            if is_proxy {
+                args.rval().set(mozjs::jsval::Int32Value(12));
+                return Ok(());
+            }
+            if name == b"Generator" || name == b"AsyncGenerator" {
+                args.rval().set(mozjs::jsval::Int32Value(13));
+                return Ok(());
+            }
+            // SAFETY: The object is rooted in this realm and GetBuiltinClass
+            // inspects only its native class without invoking user code,
+            // consuming iterators, or touching promise handling.
+            if !unsafe { api::GetBuiltinClass(cx, object.handle(), &mut class) } {
+                return Err("Failed to inspect built-in class".into());
+            }
+        }
+        use js::ESClass as Brand;
+        let code: i32 = match class {
+            Brand::Date => 1,
+            Brand::RegExp => 2,
+            Brand::Error => 3,
+            Brand::Promise => 4,
+            Brand::Arguments => 5,
+            Brand::Map => 6,
+            Brand::Set => 7,
+            Brand::MapIterator => 8,
+            Brand::SetIterator => 9,
+            Brand::ArrayBuffer => 10,
+            Brand::SharedArrayBuffer => 11,
+            _ => 0,
+        };
+        args.rval().set(mozjs::jsval::Int32Value(code));
+        Ok(())
+    }
+    // SAFETY: The native call frame is live and callback contains Rust panics.
+    unsafe { callback(cx, argc, vp, handle) }
+}
+
 // SAFETY: This JSNative is registered only on a Node realm. JSAPI provides
 // the owning context and its live argument vector for the entire call.
 #[cfg(any(

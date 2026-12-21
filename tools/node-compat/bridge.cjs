@@ -8,16 +8,19 @@ const tasks=new Map();
 function decodeTask(id,r){const v=result(r);if(v.bytes===null)return v.value;const data=read(id,v.bytes,true);if(data===null)throw Object.assign(Error('EACCES: task data unavailable'),{code:'EACCES'});return data;}
 function taskSync(op,args,input){const id=next++;return decodeTask(id,task(JSON.stringify({id,op,args,async:false}),input||new Uint8Array()));}
 const fileQueue=new (require("./file-queue.ts").FileQueue)();
-function taskAsync(op,args,input){
+function taskAsync(op,args,input,beforeStart){
  const id=next++;
  return new Promise((resolve,reject)=>{
   const header=JSON.stringify({id,op,args,async:true});
   const bytes=input||new Uint8Array();
   function start(header,bytes){
+    beforeStart?.();
     result(task(header,bytes));
     tasks.set(id,{resolve,reject,op});
   }
-  if(op.startsWith("fs."))fileQueue.submit({id,op,fd:op.startsWith("fs.fd.")?args[0]:undefined,header,bytes,start,reject});
+  if (op === "fs.fd.writeFile" && typeof input === "function") {
+    fileQueue.prepareWrite({id,op,fd:args[0],header,start,reject}, input).catch(reject);
+  } else if(op.startsWith("fs."))fileQueue.submit({id,op,fd:op.startsWith("fs.fd.")?args[0]:undefined,header,bytes,start,reject});
   else start(header,bytes);
  });
 }
@@ -132,6 +135,7 @@ Object.defineProperty(globalThis,'__cavettoNodePump',{value:pump,writable:false,
 function startWorker(id,filename,input,ids,buffers,shareEnv){
  return result(control(JSON.stringify(['worker_start',[id,filename,input,ids,shareEnv]]),buffers));
 }
+const watchResources=new Map(), watchTimers=new WeakSet();
 function activeResources() {
  const active=Array(fileQueue.pending).fill('FSReqCallback');
  for(const {op} of tasks.values()) {
@@ -143,6 +147,7 @@ function activeResources() {
  for(const server of servers.values())if(server.listening)active.push(server.path?'PipeServerWrap':'TCPServerWrap');
  for(const child of childEvents.values())if(child.referenced)active.push('ProcessWrap');
  for(const worker of workerEvents.values())if(worker.referenced)active.push('Worker');
- return active.concat(activeTimers());
+ for(const count of watchResources.values())for(let i=0;i<count;i++)active.push('FSEventWrap');
+ return active.concat(activeTimers(watchTimers));
 }
-module.exports={iterations,activeResources,childEvents,clusterEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};
+module.exports={iterations,activeResources,watchResources,watchTimers,childEvents,clusterEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};

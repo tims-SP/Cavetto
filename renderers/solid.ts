@@ -1,6 +1,7 @@
 // Spec: docs/specs/scene-and-host.md (CON-SOLID-RENDERER, CTR-HOST-CONTRACT-0.1, CTR-SPIDERMONKEY-RUNTIME)
 import {createRenderer} from "@solidjs/universal";
-import {makeNode,attach,detach,changeText,setAttr,removeAttr,swapListener} from "../shared/scene.js";
+import {For, Match, Repeat, Show} from "solid-js";
+import {makeNode,attach,detach,changeText,setAttr,removeAttr,swapListener,getRoot} from "../shared/scene.js";
 import type { SceneNode } from "../shared/scene.js";
 
 interface DevInstance {
@@ -22,30 +23,80 @@ declare global {
   var __cavettoReadDevOwnership: (() => string) | undefined;
 }
 function applyProperty(n: SceneNode, k: string, v: unknown, previous: unknown) {
+  if (k === "selectable" && v != null) {
+    // Reject before replacing an already valid value or mutating the Scene.
+    if (typeof v !== "boolean") throw new TypeError("selectable must be a boolean");
+    if (n.type !== "element" || !/^(label|text|span|p|paragraph)$/i.test(n.name)) {
+      throw new TypeError("selectable requires a plain text element");
+    }
+  }
   if(/^on[A-Z]/.test(k)){
     const event=k.slice(2).toLowerCase();
     swapListener(n,event,previous,v);
   }else if(v===undefined||v===null)removeAttr(n,k);else setAttr(n,k,v);
 }
-const _isDevBuild = typeof process === "undefined" ? true : process.env.NODE_ENV !== "production";
+// Keep build conditions inline. esbuild replaces these at compile time and
+// removes all dev instrumentation from both packaged and workspace releases.
+// SpiderMonkey never reads a global process object.
 let _devInstSeq = 0;
-const _devCompStack: DevInstance[] = [];
-function _devOwnershipRoot(): DevOwnership {
-  if (!globalThis.__cavettoDevOwnership) {
-    const root: DevOwnership = { instances: {}, nodeToInstance: {} };
-    globalThis.__cavettoDevOwnership = root;
-    globalThis.__cavettoReadDevOwnership = () => JSON.stringify(Object.values(root.instances));
-  }
-  return globalThis.__cavettoDevOwnership;
+interface DevOwner {
+  instance: Omit<DevInstance, "node_ids">;
+  parent: DevOwner | null;
 }
+
+const _devCompStack: DevOwner[] = [];
+const _devNodeOwners = process.env.NODE_ENV !== "production" ? new WeakMap<SceneNode, DevOwner>() : undefined;
+
+function rememberOwner(node: SceneNode) {
+  const owner = _devCompStack[_devCompStack.length - 1];
+  if (owner) _devNodeOwners?.set(node, owner);
+}
+
+// Keep the producer with the JSX object for as long as Solid retains it.
+// Project only the active root when an inspector asks. A cached panel keeps
+// its original source after remount, while disposed branches need no registry.
+function mountedOwnership(): DevOwnership {
+  const state: DevOwnership = { instances: {}, nodeToInstance: {} };
+  const root = getRoot();
+  if (!root || !_devNodeOwners) return state;
+  const pending = [root];
+  while (pending.length) {
+    const node = pending.pop()!;
+    for (let child = node._last; child; child = child._prev) pending.push(child);
+    const owner = _devNodeOwners.get(node);
+    if (!owner) continue;
+    for (let current: DevOwner | null = owner; current; current = current.parent) {
+      const instance = current.instance;
+      if (state.instances[instance.instance_id]) break;
+      state.instances[instance.instance_id] = { ...instance, node_ids: [] };
+    }
+    const id = owner.instance.instance_id;
+    state.nodeToInstance[node.id] = id;
+    state.instances[id]!.node_ids.push(node.id);
+  }
+  return state;
+}
+
+if (process.env.NODE_ENV !== "production") {
+  Object.defineProperty(globalThis, "__cavettoDevOwnership", { configurable: true, get: mountedOwnership });
+  globalThis.__cavettoReadDevOwnership = () => JSON.stringify(Object.values(mountedOwnership().instances));
+}
+
 function _parseTopStackLoc(stackStr: unknown): { line: number; column: number } | null {
   if (typeof stackStr !== "string") return null;
   const lines = stackStr.split("\n");
+  // new Error() is created inside createComponentDev. In bundled code both
+  // this helper and its caller share one URL. Skip the first location in both
+  // V8 ("at …") and SpiderMonkey ("…@…") stack formats.
+  let inRenderer = true;
   for (const line of lines) {
     const m = line.match(/:(\d+):(\d+)\)?\s*$/);
-    if (m && !line.includes("renderers/solid.") && !line.includes("_parseTopStackLoc")) {
-      return { line: Number(m[1]), column: Math.max(0, Number(m[2]) - 1) };
+    if (!m) continue;
+    if (inRenderer) {
+      inRenderer = false;
+      continue;
     }
+    return { line: Number(m[1]), column: Math.max(0, Number(m[2]) - 1) };
   }
   return null;
 }
@@ -53,12 +104,16 @@ function _parseTopStackLoc(stackStr: unknown): { line: number; column: number } 
 const _renderer=createRenderer({
   createElement(name: string, staticProps?: Record<string, unknown>) {
     const node=makeNode("element",name);
-    if(_isDevBuild && _devCompStack.length > 0){
-      const cur = _devCompStack[_devCompStack.length - 1];
-      if (cur) {
-        cur.node_ids.push(node.id);
-        _devOwnershipRoot().nodeToInstance[node.id] = cur.instance_id;
-      }
+    if (process.env.NODE_ENV !== "production") {
+      // Only transformed JSX with an exact source position carries the third
+      // argument. Never guess a source for direct renderer calls or text nodes.
+      if (!_devCompStack.length && arguments[2] === true) {
+        const loc = _parseTopStackLoc(new Error().stack);
+        if (loc) _devNodeOwners?.set(node, { parent: null, instance: {
+          instance_id: "comp-" + ++_devInstSeq, component_name: name, parent_instance_id: null,
+          generated_line: loc.line, generated_column: loc.column,
+        } });
+      } else rememberOwner(node);
     }
     if(staticProps){
       for(const k in staticProps){
@@ -69,13 +124,7 @@ const _renderer=createRenderer({
   },
   createTextNode(t: unknown) {
     const node = makeNode("text","",t);
-    if(_isDevBuild && _devCompStack.length > 0){
-      const cur = _devCompStack[_devCompStack.length - 1];
-      if (cur) {
-        cur.node_ids.push(node.id);
-        _devOwnershipRoot().nodeToInstance[node.id] = cur.instance_id;
-      }
-    }
+    if (process.env.NODE_ENV !== "production") rememberOwner(node);
     return node;
   },
   replaceText(n: SceneNode, t: unknown) { changeText(n, t); },
@@ -83,16 +132,6 @@ const _renderer=createRenderer({
   insertNode(parent: SceneNode, node: SceneNode, anchor?: SceneNode | null) { attach(parent, node, anchor); },
   removeNode(parent: SceneNode, node: SceneNode) {
     if (node.parent !== parent) throw Error("Remove parent mismatch");
-    if (_isDevBuild) {
-      const own = globalThis.__cavettoDevOwnership;
-      if (own) {
-        const iid = own.nodeToInstance[node.id];
-        if (iid && own.instances[iid]) {
-          own.instances[iid].node_ids = own.instances[iid].node_ids.filter((id: number) => id !== node.id);
-        }
-        delete own.nodeToInstance[node.id];
-      }
-    }
     detach(node);
   },
   isTextNode(n: SceneNode) { return n.type === "text"; },
@@ -100,24 +139,60 @@ const _renderer=createRenderer({
   getFirstChild(n: SceneNode) { return n._first ?? undefined; },
   getNextSibling(n: SceneNode) { return n._next ?? undefined; }
 });
+// Solid can read a control-flow child long after the component that
+// supplied it has returned (e.g. opening a Select). Capture only the public
+// child getter and render callback. No owner internals or extra effects.
+function readChild<T>(owner: DevOwner, read: () => T): T {
+  if (_devCompStack.length) return read();
+  _devCompStack.push(owner);
+  try { return read(); } finally { _devCompStack.pop(); }
+}
+
+function scopedChildren(component: unknown, props: unknown, owner: DevOwner) {
+  if ((component !== Show && component !== For && component !== Match && component !== Repeat)
+      || !props || typeof props !== "object") return props;
+  const child = Object.getOwnPropertyDescriptor(props, "children");
+  // A Proxy must return the exact value of a frozen data property.
+  if (child && !child.configurable && "value" in child && !child.writable) return props;
+  let previous: unknown;
+  let bound: unknown;
+  return new Proxy(props, {
+    get(target, key, receiver) {
+      if (key !== "children") return Reflect.get(target, key, receiver);
+      const value = readChild(owner, () => Reflect.get(target, key, receiver));
+      if (typeof value !== "function") return value;
+      if (previous !== value) {
+        previous = value;
+        // Preserve arity (Show distinguishes render callbacks from accessors)
+        // and stable identity while the same callback is supplied.
+        bound = new Proxy(value, {
+          apply(fn, self, args) {
+            return readChild(owner, () => Reflect.apply(fn, self, args));
+          }
+        });
+      }
+      return bound;
+    }
+  });
+}
+
 const _origCreateComponent = _renderer.createComponent;
-export const createComponent = _isDevBuild
+export const createComponent = process.env.NODE_ENV !== "production"
   ? function createComponentDev(Comp: { name?: string; displayName?: string }, props: unknown) {
-      const parent = _devCompStack.length > 0 ? (_devCompStack[_devCompStack.length - 1]?.instance_id ?? null) : null;
+      const parent = _devCompStack[_devCompStack.length - 1] ?? null;
       const instance_id = `comp-${++_devInstSeq}`;
       const loc = _parseTopStackLoc(new Error().stack || "");
       const entry = {
         instance_id,
         component_name: (Comp && (Comp.name || Comp.displayName)) || "Anonymous",
-        parent_instance_id: parent,
-        node_ids: [],
+        parent_instance_id: parent?.instance.instance_id ?? null,
         generated_line: loc ? loc.line : null,
         generated_column: loc ? loc.column : null,
       };
-      _devOwnershipRoot().instances[instance_id] = entry;
-      _devCompStack.push(entry);
+      const owner = { instance: entry, parent };
+      _devCompStack.push(owner);
       try {
-        return _origCreateComponent(Comp as never, props as never);
+        return _origCreateComponent(Comp as never, scopedChildren(Comp, props, owner) as never);
       } finally {
         _devCompStack.pop();
       }

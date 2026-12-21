@@ -49,14 +49,19 @@ def check_navigation(report):
         raise ValueError("expected a continuous change of direction and a settled Reader")
 
 
+def observed_width(hit):
+    """A node may exist before paint. Only the Host can confirm zero width."""
+    bounds = hit.get("bounds") if hit else None
+    return bounds["width"] if bounds is not None else None
+
+
 def navigation(cli, click, query, until, capture, out):
     def layout(expected=None):
         values = {}
         for name in NAMES:
-            hit = query("indicator-" + name)
-            if not hit:
+            actual = observed_width(query("indicator-" + name))
+            if actual is None:
                 return None
-            actual = hit["bounds"]["width"]
             if expected and not math.isclose(actual, expected[name], abs_tol=1):
                 return None
             values[name] = actual
@@ -105,8 +110,18 @@ def navigation(cli, click, query, until, capture, out):
     return report
 
 
+def check_reader_progress(samples, count):
+    if count < 2 or [sample["delta_ms"] for sample in samples] != [90, 45, 135]:
+        raise ValueError("incomplete Reader progress samples")
+    if not all(math.isclose(row["bounds"], row["resolved"], abs_tol=1) for row in samples):
+        raise ValueError("Reader progress layout and motion disagree")
+    a, b, c = [row["resolved"] for row in samples]
+    if not (64 / count > a > b > c and math.isclose(c, 32 / count, abs_tol=0.01)):
+        raise ValueError(f"unexpected progress reversal: {samples}")
+
+
 def reader_progress(cli, click, query, until, count):
-    """Reverse a provider-owned track after remount and check actual GPUI bounds."""
+    """Reverse a provider-owned track after remount and check actual Rune bounds."""
     if count < 2:
         raise ValueError("progress requires two articles")
     cli("clock", "mode", "deterministic_test")
@@ -124,15 +139,13 @@ def reader_progress(cli, click, query, until, count):
             width = match[0]["value"]["value"]
 
             def measured():
-                hit = query("reader-progress")
-                if hit and math.isclose(hit["bounds"]["width"], width, abs_tol=1):
-                    return hit["bounds"]["width"]
+                actual = observed_width(query("reader-progress"))
+                if actual is not None and math.isclose(actual, width, abs_tol=1):
+                    return actual
                 return None
 
             samples.append({"delta_ms":ms, "resolved":width, "bounds":until(measured)})
-        a, b, c = [row["resolved"] for row in samples]
-        if not (64 / count > a > b > c and math.isclose(c, 32 / count, abs_tol=0.01)):
-            raise ValueError(f"unexpected progress reversal: {samples}")
+        check_reader_progress(samples, count)
         return samples
     finally:
         cli("clock", "mode", "live_debug")

@@ -1,0 +1,394 @@
+{
+  "desktop_sha256": "8d25bddf5b3632b3fea0365c42129e53b6d4aae4258742baedd3211777821473",
+  "display": "Linux Xvfb",
+  "target": "registry",
+  "events": [
+    {
+      "event": "created",
+      "release_sha256": "07b8cd2ad935609db3bf48cb0cbc41c05b59aa4493c827c2ec05e2b262864664"
+    },
+    {
+      "event": "provisioned",
+      "publisher": "d38456765d61db730a8a92a30fb476c0da04299b42dad2a2e31959e37c06ba1d"
+    },
+    {
+      "event": "published",
+      "version": 1,
+      "signed_sha256": "87e8176cc5e8e9187c57a2548819f8b42c66f03f25dae94006d04b230c65ff21",
+      "release_sha256": "d1398a4dcaa33674129e6e98517336cf1394a9b1b4b20437764554fc4efec2b8",
+      "failing_trial": false
+    },
+    {
+      "event": "installed",
+      "version": 1,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "image": "first.png",
+      "screenshot_sha256": "69405adf02cd36b46fa36b0baab06f342802dee1f0c41f639a46aa1144034f6e",
+      "expected": [
+        "release 1",
+        "no saved note",
+        "write a note"
+      ],
+      "observed": "cavetto sid notebook release 1 no saved note / cavetto sid notebook release 1 write a note no saved note"
+    },
+    {
+      "event": "painted",
+      "image": "first-typed.png",
+      "screenshot_sha256": "76c73e7217159b1704e884ea358baa7fc1edab662d8946f1820c421676053c2f",
+      "expected": [
+        "maple syrup",
+        "unsaved changes"
+      ],
+      "observed": "cavetto sid notebook release 1 maple syrup unsaved changes"
+    },
+    {
+      "event": "painted",
+      "image": "first-saved.png",
+      "screenshot_sha256": "03bc78c217300a3a4c4d9c89dd62ad45d458a6295a71b071a3dcb24183701bcd",
+      "expected": [
+        "maple syrup",
+        "saved locally"
+      ],
+      "observed": "cavetto sid notebook release 1 maple syrup saved locally"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.notes",
+      "version": 1,
+      "highest": 1,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "image": "reopened.png",
+      "screenshot_sha256": "03109b0f0da42a9e29b51c14b7aeceee6b119d225f6394801b3a42385e57e7ed",
+      "expected": [
+        "release 1",
+        "restored",
+        "maple syrup"
+      ],
+      "observed": "cavetto sid notebook release 1 maple syrup restored"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.notes",
+      "version": 1,
+      "highest": 1,
+      "previous": null
+    },
+    {
+      "event": "launch-rejected",
+      "app_id": "org.example.notes",
+      "reason": "disabled"
+    },
+    {
+      "event": "published",
+      "version": 2,
+      "signed_sha256": "8819196333488ce2005e28791ef69d98725ef29d71bb112e248a46718d0da22b",
+      "release_sha256": "ba715ab12551b0a987b9ade92cd98819049c803e22c104c7ac93c38978f3dd3b",
+      "failing_trial": true
+    },
+    {
+      "event": "installed",
+      "version": 2,
+      "previous": 1
+    },
+    {
+      "event": "launch-rejected",
+      "app_id": "org.example.notes",
+      "reason": "Trial aborted after denied staged write"
+    },
+    {
+      "event": "painted",
+      "image": "recovered.png",
+      "screenshot_sha256": "03109b0f0da42a9e29b51c14b7aeceee6b119d225f6394801b3a42385e57e7ed",
+      "expected": [
+        "release 1",
+        "restored",
+        "maple syrup"
+      ],
+      "observed": "cavetto sid notebook release 1 maple syrup restored"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.notes",
+      "version": 1,
+      "highest": 2,
+      "previous": null
+    },
+    {
+      "event": "published",
+      "version": 3,
+      "signed_sha256": "8c9bb467b9936b6d1cedfbab00670dd2996db5fc0ea63fd5ad5904018934ffa1",
+      "release_sha256": "b2a3be2b46bfdb26208bf8a5863bb591f0524713040d984c650f3392f90eb327",
+      "failing_trial": false
+    },
+    {
+      "event": "installed",
+      "version": 3,
+      "previous": 1
+    },
+    {
+      "event": "painted",
+      "image": "updated.png",
+      "screenshot_sha256": "54227cd9646048c2787220121c4a8fbd3267e72850f64595b1db22bf97ced37d",
+      "expected": [
+        "release 3",
+        "restored",
+        "maple syrup"
+      ],
+      "observed": "cavetto sid notebook release 3 maple syrup restored"
+    },
+    {
+      "event": "painted",
+      "image": "updated-typed.png",
+      "screenshot_sha256": "d34d15309f5c35e474dc4638f080e31d866b5b63dc4f586d658d756c9edc7fb2",
+      "expected": [
+        "mango cake",
+        "unsaved changes"
+      ],
+      "observed": "cavetto sid notebook release 3 unsaved changes / cavetto sid notebook release 3 mango cake unsaved changes"
+    },
+    {
+      "event": "painted",
+      "image": "updated-saved.png",
+      "screenshot_sha256": "1d2cb48e16be0f3fa4e0d56527b46fdf034f0ea4138724869872e80d00f1cfb9",
+      "expected": [
+        "mango cake",
+        "saved locally"
+      ],
+      "observed": "cavetto sid notebook release 3 saved locally / cavetto sid notebook release 3 mango cake saved locally"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.notes",
+      "version": 3,
+      "highest": 3,
+      "previous": 1
+    },
+    {
+      "event": "painted",
+      "image": "updated-reopened.png",
+      "screenshot_sha256": "be38205b784448d62cad407f821992ef4799c03d57ba1b5a147b67c73c691a52",
+      "expected": [
+        "release 3",
+        "restored",
+        "mango cake"
+      ],
+      "observed": "cavetto sid notebook release 3 restored / cavetto sid notebook release 3 mango cake"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.notes",
+      "version": 3,
+      "highest": 3,
+      "previous": 1
+    },
+    {
+      "event": "painted",
+      "image": "parallel-primary.png",
+      "screenshot_sha256": "be38205b784448d62cad407f821992ef4799c03d57ba1b5a147b67c73c691a52",
+      "expected": [
+        "release 3",
+        "restored",
+        "mango cake"
+      ],
+      "observed": "cavetto sid notebook release 3 restored / cavetto sid notebook release 3 mango cake"
+    },
+    {
+      "event": "launch-rejected",
+      "app_id": "org.example.notes",
+      "reason": "application busy"
+    },
+    {
+      "event": "painted",
+      "image": "parallel-journal.png",
+      "screenshot_sha256": "5b37589ec0cb5f780b35efb3446c1a81dd18060ddd4a1857f871d78617c31225",
+      "expected": [
+        "release 4",
+        "no saved note",
+        "write a note"
+      ],
+      "observed": "journal notebook release 4 write a note no saved note"
+    },
+    {
+      "event": "painted",
+      "image": "parallel-journal-typed.png",
+      "screenshot_sha256": "e3c29f555cea38d9e5e69366853253d30907bbd7473e197091bb33bb894eb54f",
+      "expected": [
+        "ginger tea",
+        "unsaved changes"
+      ],
+      "observed": "journal notebook release 4 unsaved changes / journal notebook release 4 ginger tea unsaved changes"
+    },
+    {
+      "event": "painted",
+      "image": "parallel-journal-saved.png",
+      "screenshot_sha256": "de06dc92e67e6fc444ec51d2768d1b90ecb7e1678959f156aebb3638d52e202e",
+      "expected": [
+        "ginger tea",
+        "saved locally"
+      ],
+      "observed": "journal notebook release 4 saved locally / journal notebook release 4 ginger tea saved locally"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.journal",
+      "version": 4,
+      "highest": 4,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "image": "parallel-journal-reopened.png",
+      "screenshot_sha256": "21a3fa1bba8bd84af5fdf26ed22ba000b603ab140f77dc9f7dfc8505384d6f7e",
+      "expected": [
+        "release 4",
+        "restored",
+        "ginger tea"
+      ],
+      "observed": "journal notebook release 4 restored / journal notebook release 4 ginger tea"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.journal",
+      "version": 4,
+      "highest": 4,
+      "previous": null
+    },
+    {
+      "event": "trial-timeout",
+      "app_id": "org.example.journal",
+      "elapsed_s": 30.859,
+      "screenshot_sha256": "d9bed9a24909818ee253daac4ab6bf5992bd749c0f454e9262905c091b0277ba"
+    },
+    {
+      "event": "launch-rejected",
+      "app_id": "org.example.journal",
+      "reason": "No usable frame"
+    },
+    {
+      "event": "painted",
+      "image": "parallel-journal-recovered.png",
+      "screenshot_sha256": "21a3fa1bba8bd84af5fdf26ed22ba000b603ab140f77dc9f7dfc8505384d6f7e",
+      "expected": [
+        "release 4",
+        "restored",
+        "ginger tea"
+      ],
+      "observed": "journal notebook release 4 restored / journal notebook release 4 ginger tea"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.journal",
+      "version": 4,
+      "highest": 5,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "image": "parallel-isolated.png",
+      "screenshot_sha256": "be38205b784448d62cad407f821992ef4799c03d57ba1b5a147b67c73c691a52",
+      "expected": [
+        "release 3",
+        "restored",
+        "mango cake"
+      ],
+      "observed": "cavetto sid notebook release 3 restored / cavetto sid notebook release 3 mango cake"
+    },
+    {
+      "event": "parallel",
+      "primary": "org.example.notes",
+      "removed": "org.example.journal",
+      "signed_sha256": "61f79336ebeaeb00ebf7c6901ba9845669e3c45520a70993b13a5228f626ea34"
+    },
+    {
+      "event": "painted",
+      "image": "rolled-back.png",
+      "screenshot_sha256": "26e34cb573c95dd25c61cceb3963f29ca639845efae26b41a0ad5ca8b8d7a20e",
+      "expected": [
+        "release 1",
+        "restored",
+        "mango cake"
+      ],
+      "observed": "cavetto sid notebook release 1 restored / cavetto sid notebook release 1 mango cake"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.notes",
+      "version": 1,
+      "highest": 3,
+      "previous": null
+    },
+    {
+      "event": "downgrade-rejected",
+      "version": 1
+    },
+    {
+      "event": "installed",
+      "version": 3,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "image": "retained.png",
+      "screenshot_sha256": "be38205b784448d62cad407f821992ef4799c03d57ba1b5a147b67c73c691a52",
+      "expected": [
+        "release 3",
+        "restored",
+        "mango cake"
+      ],
+      "observed": "cavetto sid notebook release 3 restored / cavetto sid notebook release 3 mango cake"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.notes",
+      "version": 3,
+      "highest": 3,
+      "previous": null
+    },
+    {
+      "event": "deleted",
+      "files": 4
+    },
+    {
+      "event": "installed",
+      "version": 3,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "image": "fresh.png",
+      "screenshot_sha256": "4886e9d19a1b17f673831c6594ef6dcd5100d3c01d8b4ace779202ed03275647",
+      "expected": [
+        "release 3",
+        "no saved note",
+        "write a note"
+      ],
+      "observed": "cavetto sid notebook release 3 no saved note / cavetto sid notebook release 3 write a note no saved note"
+    },
+    {
+      "event": "closed",
+      "app_id": "org.example.notes",
+      "version": 3,
+      "highest": 3,
+      "previous": null
+    },
+    {
+      "event": "deleted",
+      "files": 2
+    },
+    {
+      "event": "complete",
+      "last_release": 3,
+      "uninstalled": true
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev": "3a4c0a26b5158c649c79c5afa54458e9b689a7e0e7fdde7d8575c4413adce234",
+    "cavetto-sdk-0.1.0.tgz": "afbc0f4a16f4a6ce38a8228454a13719608d21b8917d137254cfd52872c08b5a"
+  }
+}

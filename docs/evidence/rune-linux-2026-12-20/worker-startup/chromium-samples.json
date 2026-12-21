@@ -1,0 +1,1243 @@
+[
+  {
+    "batch": "web1",
+    "trial": "0-original",
+    "wasm": "5130491657cbb80b1c1d0282cd5cb4cbf58b14f9926534b3ae695944809d24ae",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-12",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-12"
+        },
+        "cliMs": 1956
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-15",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-15"
+        },
+        "cliMs": 753
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-17",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-17"
+        },
+        "cliMs": 452
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-19",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-19"
+        },
+        "cliMs": 532
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-21",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-21"
+        },
+        "cliMs": 1652
+      }
+    ],
+    "boot": {
+      "connectMs": 41.55,
+      "hostAndAppsMs": 10457.52,
+      "modulesMs": 3629.27,
+      "storageCheckMs": 3355.71,
+      "waitForPaintMs": 1536.41,
+      "workerBootMs": 10205.41
+    },
+    "firstMs": 17982.725,
+    "readyMs": 18041.94,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web1",
+    "trial": "1-single",
+    "wasm": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-13",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-13"
+        },
+        "cliMs": 1619
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-16",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-16"
+        },
+        "cliMs": 546
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-18",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-18"
+        },
+        "cliMs": 362
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-20",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-20"
+        },
+        "cliMs": 333
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-22",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-22"
+        },
+        "cliMs": 2021
+      }
+    ],
+    "boot": {
+      "connectMs": 30.2,
+      "hostAndAppsMs": 5817.74,
+      "modulesMs": 1751.12,
+      "storageCheckMs": 1753.63,
+      "waitForPaintMs": 2567.1,
+      "workerBootMs": 5730.82
+    },
+    "firstMs": 11911.115,
+    "readyMs": 11999.795,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web1",
+    "trial": "2-adapter",
+    "wasm": "7eac41a3edbc0d1401d78c001dd91eff04aed9e20c1ee8112a3057a84e0fa585",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-8",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-8"
+        },
+        "cliMs": 2559
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-11",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-11"
+        },
+        "cliMs": 563
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-13",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-13"
+        },
+        "cliMs": 456
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-15",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-15"
+        },
+        "cliMs": 402
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-17",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-17"
+        },
+        "cliMs": 3689
+      }
+    ],
+    "boot": {
+      "connectMs": 84.75,
+      "hostAndAppsMs": 7508.55,
+      "modulesMs": 2428.67,
+      "storageCheckMs": 2438.04,
+      "waitForPaintMs": 3401.65,
+      "workerBootMs": 7293.37
+    },
+    "firstMs": 15477.255,
+    "readyMs": 15690.42,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web1",
+    "trial": "3-adapter",
+    "wasm": "7eac41a3edbc0d1401d78c001dd91eff04aed9e20c1ee8112a3057a84e0fa585",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-8",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-8"
+        },
+        "cliMs": 3433
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-11",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-11"
+        },
+        "cliMs": 2356
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-16",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-16"
+        },
+        "cliMs": 1374
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-18",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-18"
+        },
+        "cliMs": 882
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-20",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-20"
+        },
+        "cliMs": 2585
+      }
+    ],
+    "boot": {
+      "connectMs": 54.52,
+      "hostAndAppsMs": 8151.93,
+      "modulesMs": 3188.31,
+      "storageCheckMs": 1410.03,
+      "waitForPaintMs": 2365.54,
+      "workerBootMs": 8005.43
+    },
+    "firstMs": 16031.54,
+    "readyMs": 16130.14,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web1",
+    "trial": "4-single",
+    "wasm": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-12",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-12"
+        },
+        "cliMs": 2213
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-15",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-15"
+        },
+        "cliMs": 1173
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-18",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-18"
+        },
+        "cliMs": 614
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-20",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-20"
+        },
+        "cliMs": 594
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-22",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-22"
+        },
+        "cliMs": 2807
+      }
+    ],
+    "boot": {
+      "connectMs": 66.66,
+      "hostAndAppsMs": 7522.13,
+      "modulesMs": 4698.2,
+      "storageCheckMs": 4395.66,
+      "waitForPaintMs": 1938.22,
+      "workerBootMs": 7402.69
+    },
+    "firstMs": 17012.78,
+    "readyMs": 17087.03,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web1",
+    "trial": "5-original",
+    "wasm": "5130491657cbb80b1c1d0282cd5cb4cbf58b14f9926534b3ae695944809d24ae",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-14",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-14"
+        },
+        "cliMs": 1724
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-17",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-17"
+        },
+        "cliMs": 886
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-19",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-19"
+        },
+        "cliMs": 426
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-21",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-21"
+        },
+        "cliMs": 462
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-23",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-23"
+        },
+        "cliMs": 2216
+      }
+    ],
+    "boot": {
+      "connectMs": 32.48,
+      "hostAndAppsMs": 6298.43,
+      "modulesMs": 1585.03,
+      "storageCheckMs": 446.22,
+      "waitForPaintMs": 1838.74,
+      "workerBootMs": 6222.26
+    },
+    "firstMs": 11160.935,
+    "readyMs": 11340.16,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web2",
+    "trial": "0-single",
+    "wasm": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-12",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-12"
+        },
+        "cliMs": 1361
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-15",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-15"
+        },
+        "cliMs": 701
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-18",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-18"
+        },
+        "cliMs": 578
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-20",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-20"
+        },
+        "cliMs": 410
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-22",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-22"
+        },
+        "cliMs": 2072
+      }
+    ],
+    "boot": {
+      "connectMs": 52.57,
+      "hostAndAppsMs": 6688.86,
+      "modulesMs": 2138.65,
+      "storageCheckMs": 1503.46,
+      "waitForPaintMs": 1718.09,
+      "workerBootMs": 6576.19
+    },
+    "firstMs": 12519.96,
+    "readyMs": 12587.58,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web2",
+    "trial": "1-onlyadapter",
+    "wasm": "7c22e1ff961712069c155b732e25f433510082cbcffa39ea79e6179b970d45b3",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-10",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-10"
+        },
+        "cliMs": 3147
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-13",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-13"
+        },
+        "cliMs": 802
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-16",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-16"
+        },
+        "cliMs": 840
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-18",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-18"
+        },
+        "cliMs": 946
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-20",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-20"
+        },
+        "cliMs": 2101
+      }
+    ],
+    "boot": {
+      "connectMs": 34.74,
+      "hostAndAppsMs": 5516.13,
+      "modulesMs": 1829.95,
+      "storageCheckMs": 381.26,
+      "waitForPaintMs": 2130.44,
+      "workerBootMs": 5434.23
+    },
+    "firstMs": 10591.145,
+    "readyMs": 10935.325,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web2",
+    "trial": "2-original",
+    "wasm": "5130491657cbb80b1c1d0282cd5cb4cbf58b14f9926534b3ae695944809d24ae",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-11",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-11"
+        },
+        "cliMs": 2571
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-14",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-14"
+        },
+        "cliMs": 1225
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-18",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-18"
+        },
+        "cliMs": 1325
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-20",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-20"
+        },
+        "cliMs": 850
+      }
+    ],
+    "boot": {
+      "connectMs": 32.44,
+      "hostAndAppsMs": 6897.56,
+      "modulesMs": 2845.7,
+      "storageCheckMs": 499.67,
+      "waitForPaintMs": 1832.96,
+      "workerBootMs": 6641.39
+    },
+    "firstMs": 14131.38,
+    "readyMs": 14178.175,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "failed": "tab-collections-btn",
+    "reason": "cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, Rune paint timeout, late frame)"
+  },
+  {
+    "batch": "web2",
+    "trial": "3-adapter",
+    "wasm": "7eac41a3edbc0d1401d78c001dd91eff04aed9e20c1ee8112a3057a84e0fa585",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-9",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-9"
+        },
+        "cliMs": 2055
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-12",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-12"
+        },
+        "cliMs": 1386
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-15",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-15"
+        },
+        "cliMs": 1479
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-17",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-17"
+        },
+        "cliMs": 518
+      }
+    ],
+    "boot": {
+      "connectMs": 49.65,
+      "hostAndAppsMs": 9895.66,
+      "modulesMs": 4954.91,
+      "storageCheckMs": 3773.3,
+      "waitForPaintMs": 1950.34,
+      "workerBootMs": 9746.12
+    },
+    "firstMs": 19047.715,
+    "readyMs": 19176.94,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "failed": "tab-collections-btn",
+    "reason": "cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, Rune paint timeout, late frame)"
+  },
+  {
+    "batch": "web2",
+    "trial": "4-adapter",
+    "wasm": "7eac41a3edbc0d1401d78c001dd91eff04aed9e20c1ee8112a3057a84e0fa585",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-13",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-13"
+        },
+        "cliMs": 1645
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-16",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-16"
+        },
+        "cliMs": 985
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-19",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-19"
+        },
+        "cliMs": 555
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-21",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-21"
+        },
+        "cliMs": 462
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-23",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-23"
+        },
+        "cliMs": 3191
+      }
+    ],
+    "boot": {
+      "connectMs": 45.98,
+      "hostAndAppsMs": 12377.23,
+      "modulesMs": 5484.41,
+      "storageCheckMs": 4378.4,
+      "waitForPaintMs": 1647.84,
+      "workerBootMs": 12007.45
+    },
+    "firstMs": 21981.97,
+    "readyMs": 22030.66,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web2",
+    "trial": "5-original",
+    "wasm": "5130491657cbb80b1c1d0282cd5cb4cbf58b14f9926534b3ae695944809d24ae",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-13",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-13"
+        },
+        "cliMs": 3183
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-16",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-16"
+        },
+        "cliMs": 810
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-18",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-18"
+        },
+        "cliMs": 393
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-20",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-20"
+        },
+        "cliMs": 490
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-22",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-22"
+        },
+        "cliMs": 3334
+      }
+    ],
+    "boot": {
+      "connectMs": 49.95,
+      "hostAndAppsMs": 10275.95,
+      "modulesMs": 2370.04,
+      "storageCheckMs": 1878.77,
+      "waitForPaintMs": 3244.52,
+      "workerBootMs": 10069.54
+    },
+    "firstMs": 18121.545,
+    "readyMs": 18447.935,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web2",
+    "trial": "6-onlyadapter",
+    "wasm": "7c22e1ff961712069c155b732e25f433510082cbcffa39ea79e6179b970d45b3",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-12",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-12"
+        },
+        "cliMs": 2473
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-15",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-15"
+        },
+        "cliMs": 1107
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-18",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-18"
+        },
+        "cliMs": 544
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-20",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-20"
+        },
+        "cliMs": 399
+      },
+      {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-22",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-22"
+        },
+        "cliMs": 1752
+      }
+    ],
+    "boot": {
+      "connectMs": 50.29,
+      "hostAndAppsMs": 8688.91,
+      "modulesMs": 4204.13,
+      "storageCheckMs": 3561.32,
+      "waitForPaintMs": 2917.62,
+      "workerBootMs": 8532.2
+    },
+    "firstMs": 19293.09,
+    "readyMs": 19426.995,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "capture": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+  },
+  {
+    "batch": "web2",
+    "trial": "7-single",
+    "wasm": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+    "ui": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "rune": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "actions": [
+      {
+        "routedPublicId": "showcase-slider-inc",
+        "sceneRevision": 2,
+        "frameId": "web-frame-11",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 2,
+          "frame_id": "web-frame-11"
+        },
+        "cliMs": 2199
+      },
+      {
+        "routedPublicId": "showcase-input",
+        "sceneRevision": 3,
+        "frameId": "web-frame-14",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 3,
+          "frame_id": "web-frame-14"
+        },
+        "cliMs": 968
+      },
+      {
+        "routedPublicId": "showcase-checkbox",
+        "sceneRevision": 4,
+        "frameId": "web-frame-17",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 4,
+          "frame_id": "web-frame-17"
+        },
+        "cliMs": 795
+      },
+      {
+        "routedPublicId": "showcase-switch",
+        "sceneRevision": 5,
+        "frameId": "web-frame-19",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 5,
+          "frame_id": "web-frame-19"
+        },
+        "cliMs": 505
+      }
+    ],
+    "boot": {
+      "connectMs": 40.52,
+      "hostAndAppsMs": 8445.64,
+      "modulesMs": 2221.3,
+      "storageCheckMs": 285.74,
+      "waitForPaintMs": 3837.92,
+      "workerBootMs": 8296.51
+    },
+    "firstMs": 16063.595,
+    "readyMs": 16716.715,
+    "proof": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "first": {
+      "frameSeq": 3,
+      "renderer": "cpu",
+      "revision": 1
+    },
+    "failed": "tab-collections-btn",
+    "reason": "cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, Rune paint timeout, late frame)"
+  }
+]

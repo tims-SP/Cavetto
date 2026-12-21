@@ -1,0 +1,471 @@
+{
+  "none": {
+    "inputs": {
+      "cavetto-dev-host": "0586ea2bd4a72f3e953dc7125d17276734d96ce00a980a642dd7630a4e7cf8af",
+      "cavetto-dev": "5a2914472219abc88c39221c1cf60c0e6fc314e9f109dfb6e4d2dff7604b0285",
+      "uikit-showcase.debug.js": "bd5995736b73f7fe878980b66c1dbe3275a0ed052e2317300924f45dcce02b56",
+      "uikit-showcase.debug.js.manifest.json": "1ba3d43987eb970b586fad091e679fa88725718874cb657c9059c8ff509ac09b",
+      "gpu-ab.py": "4f1c966cdf4f2accec942f9d796d23d17d63241e8058200e1d1c4090419eb964"
+    },
+    "snapshots": {
+      "after.png": "45c2b9a710c513b3944dada4fa4708052c411e772138cef238df3aca02322624",
+      "effects.png": "5b2897c43a8b4bdb232399cd982353093fcad341a4fb2056e214fb72d4458561",
+      "first.png": "35fc08bb5eb23ac14ba170fa47cac44be012286866a2e80a7866a5bd9cf48b9f"
+    },
+    "samples": [
+      {
+        "stage": "ready",
+        "mode": "none",
+        "seconds": 2.0,
+        "load": 11.07,
+        "cpu_seconds": 0.86,
+        "rss_kib": 98248
+      },
+      {
+        "stage": "first_painted",
+        "mode": "none",
+        "seconds": 17.052,
+        "load": 11.54,
+        "cpu_seconds": 10.67,
+        "rss_kib": 288252,
+        "scene": 1
+      },
+      {
+        "stage": "first_interaction_painted",
+        "mode": "none",
+        "seconds": 18.718,
+        "load": 11.49,
+        "cpu_seconds": 11.25,
+        "rss_kib": 290908,
+        "scene": 2
+      },
+      {
+        "stage": "effects_painted",
+        "mode": "none",
+        "seconds": 37.194,
+        "load": 10.57,
+        "cpu_seconds": 23.08,
+        "rss_kib": 302788,
+        "scene": 3
+      },
+      {
+        "stage": "before_scroll",
+        "mode": "none",
+        "seconds": 39.732,
+        "load": 10.77,
+        "cpu_seconds": 23.9,
+        "rss_kib": 303564,
+        "y": 421.25
+      },
+      {
+        "stage": "reply",
+        "mode": "none",
+        "seconds": 44.913,
+        "load": 10.38,
+        "cpu_seconds": 27.83,
+        "rss_kib": 364876,
+        "outcome": "cavetto-dev act failed (exit 2, HOST_ACTION_RESULT_UNKNOWN)",
+        "lag": 5.181
+      },
+      {
+        "stage": "moved",
+        "mode": "none",
+        "seconds": 57.538,
+        "load": 9.08,
+        "cpu_seconds": 37.36,
+        "rss_kib": 386252,
+        "y": 344.0,
+        "lag": 17.806
+      },
+      {
+        "stage": "totals",
+        "mode": "none",
+        "seconds": 58.207,
+        "load": 8.51,
+        "cpu_seconds": 37.36,
+        "rss_kib": 386252,
+        "outcome": "cavetto-dev act failed (exit 2, HOST_ACTION_RESULT_UNKNOWN)"
+      }
+    ]
+  },
+  "all": {
+    "inputs": {
+      "cavetto-dev-host": "0586ea2bd4a72f3e953dc7125d17276734d96ce00a980a642dd7630a4e7cf8af",
+      "cavetto-dev": "5a2914472219abc88c39221c1cf60c0e6fc314e9f109dfb6e4d2dff7604b0285",
+      "uikit-showcase.debug.js": "bd5995736b73f7fe878980b66c1dbe3275a0ed052e2317300924f45dcce02b56",
+      "uikit-showcase.debug.js.manifest.json": "1ba3d43987eb970b586fad091e679fa88725718874cb657c9059c8ff509ac09b",
+      "gpu-ab.py": "4f1c966cdf4f2accec942f9d796d23d17d63241e8058200e1d1c4090419eb964"
+    },
+    "snapshots": {
+      "after.png": "45c2b9a710c513b3944dada4fa4708052c411e772138cef238df3aca02322624",
+      "effects.png": "5b2897c43a8b4bdb232399cd982353093fcad341a4fb2056e214fb72d4458561",
+      "first.png": "78b8a41ee47e759e7f4db6c98ea6a5fc4faab1c85f00bbee88a92244ec16c52d"
+    },
+    "samples": [
+      {
+        "stage": "ready",
+        "mode": "all",
+        "seconds": 0.464,
+        "load": 7.99,
+        "cpu_seconds": 0.44,
+        "rss_kib": 97584
+      },
+      {
+        "stage": "first_painted",
+        "mode": "all",
+        "seconds": 18.991,
+        "load": 8.29,
+        "cpu_seconds": 14.12,
+        "rss_kib": 250560,
+        "scene": 1
+      },
+      {
+        "stage": "first_interaction_painted",
+        "mode": "all",
+        "seconds": 20.965,
+        "load": 8.29,
+        "cpu_seconds": 14.95,
+        "rss_kib": 254572,
+        "scene": 2
+      },
+      {
+        "stage": "effects_painted",
+        "mode": "all",
+        "seconds": 43.559,
+        "load": 9.07,
+        "cpu_seconds": 28.33,
+        "rss_kib": 336620,
+        "scene": 3
+      },
+      {
+        "stage": "before_scroll",
+        "mode": "all",
+        "seconds": 46.716,
+        "load": 9.07,
+        "cpu_seconds": 29.54,
+        "rss_kib": 337004,
+        "y": 421.25
+      },
+      {
+        "stage": "reply",
+        "mode": "all",
+        "seconds": 51.87,
+        "load": 8.82,
+        "cpu_seconds": 33.14,
+        "rss_kib": 376488,
+        "outcome": "cavetto-dev act failed (exit 2, HOST_ACTION_RESULT_UNKNOWN)",
+        "lag": 5.153
+      },
+      {
+        "stage": "moved",
+        "mode": "all",
+        "seconds": 68.064,
+        "load": 8.25,
+        "cpu_seconds": 46.0,
+        "rss_kib": 345788,
+        "y": 344.0,
+        "lag": 21.347
+      },
+      {
+        "stage": "totals",
+        "mode": "all",
+        "seconds": 68.425,
+        "load": 8.25,
+        "cpu_seconds": 46.0,
+        "rss_kib": 345788,
+        "outcome": "cavetto-dev act failed (exit 2, HOST_ACTION_RESULT_UNKNOWN)"
+      }
+    ]
+  },
+  "large": {
+    "inputs": {
+      "cavetto-dev-host": "0586ea2bd4a72f3e953dc7125d17276734d96ce00a980a642dd7630a4e7cf8af",
+      "cavetto-dev": "5a2914472219abc88c39221c1cf60c0e6fc314e9f109dfb6e4d2dff7604b0285",
+      "uikit-showcase.debug.js": "bd5995736b73f7fe878980b66c1dbe3275a0ed052e2317300924f45dcce02b56",
+      "uikit-showcase.debug.js.manifest.json": "1ba3d43987eb970b586fad091e679fa88725718874cb657c9059c8ff509ac09b",
+      "gpu-compare.py": "f14025962588b1be0252bc1e6325bf73a8ba4c9d359b19d0e8de644bd27f1461"
+    },
+    "snapshots": {
+      "after.png": "45c2b9a710c513b3944dada4fa4708052c411e772138cef238df3aca02322624",
+      "effects.png": "5b2897c43a8b4bdb232399cd982353093fcad341a4fb2056e214fb72d4458561",
+      "first.png": "13d15ac64d15ba39615437d368d47b07b70517bb23cd3a9b688ab4e826991355",
+      "visible-blends.png": "7a0cec4ea28f919440a67879789310d0207d19e5d3f02f55d60640c8dd567110"
+    },
+    "samples": [
+      {
+        "stage": "ready",
+        "mode": "large",
+        "seconds": 2.004,
+        "load": 7.71,
+        "cpu_seconds": 0.7,
+        "rss_kib": 100176
+      },
+      {
+        "stage": "first_painted",
+        "mode": "large",
+        "seconds": 30.478,
+        "load": 11.3,
+        "cpu_seconds": 12.74,
+        "rss_kib": 255096,
+        "scene": 1
+      },
+      {
+        "stage": "first_interaction_painted",
+        "mode": "large",
+        "seconds": 33.405,
+        "load": 11.52,
+        "cpu_seconds": 14.13,
+        "rss_kib": 258540,
+        "scene": 2
+      },
+      {
+        "stage": "effects_painted",
+        "mode": "large",
+        "seconds": 104.538,
+        "load": 14.83,
+        "cpu_seconds": 47.72,
+        "rss_kib": 347528,
+        "scene": 3
+      },
+      {
+        "stage": "first_blend",
+        "mode": "large",
+        "seconds": 105.054,
+        "load": 14.83,
+        "cpu_seconds": 47.98,
+        "rss_kib": 347936,
+        "stage_bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 62.0,
+          "scaleFactor": 1.0,
+          "width": 220.0,
+          "x": 30.0,
+          "y": 627.25
+        },
+        "renderer": "gpu",
+        "tier": "SoftwareGpu"
+      },
+      {
+        "stage": "before_scroll",
+        "mode": "large",
+        "seconds": 110.974,
+        "load": 14.05,
+        "cpu_seconds": 49.43,
+        "rss_kib": 346580,
+        "y": 421.25
+      },
+      {
+        "stage": "reply",
+        "mode": "large",
+        "seconds": 111.585,
+        "load": 14.05,
+        "cpu_seconds": 49.75,
+        "rss_kib": 346868,
+        "outcome": "ok",
+        "lag": 0.61
+      },
+      {
+        "stage": "moved",
+        "mode": "large",
+        "seconds": 111.737,
+        "load": 14.05,
+        "cpu_seconds": 49.76,
+        "rss_kib": 346868,
+        "y": 344.0,
+        "lag": 0.761
+      },
+      {
+        "stage": "totals",
+        "mode": "large",
+        "seconds": 112.236,
+        "load": 14.05,
+        "cpu_seconds": 49.77,
+        "rss_kib": 346868,
+        "outcome": "ok",
+        "renderer": "gpu",
+        "tier": "SoftwareGpu"
+      }
+    ]
+  },
+  "auto": {
+    "inputs": {
+      "cavetto-dev-host": "0586ea2bd4a72f3e953dc7125d17276734d96ce00a980a642dd7630a4e7cf8af",
+      "cavetto-dev": "5a2914472219abc88c39221c1cf60c0e6fc314e9f109dfb6e4d2dff7604b0285",
+      "uikit-showcase.debug.js": "bd5995736b73f7fe878980b66c1dbe3275a0ed052e2317300924f45dcce02b56",
+      "uikit-showcase.debug.js.manifest.json": "1ba3d43987eb970b586fad091e679fa88725718874cb657c9059c8ff509ac09b",
+      "gpu-compare.py": "f14025962588b1be0252bc1e6325bf73a8ba4c9d359b19d0e8de644bd27f1461"
+    },
+    "snapshots": {
+      "after.png": "cd51d2f00df06e72992f729ccd369fb3da218da60a5815424e3652b4de36d4da",
+      "effects.png": "ff6c668c226b726db4f8180c4bdf11dffed6ac9439513a29b9edc17bb3c5086e",
+      "first.png": "fdabde6495ccbe797447168f49b10d09eec6e976d7a5a3fc25da89317d57c04f"
+    },
+    "samples": [
+      {
+        "stage": "ready",
+        "mode": "auto",
+        "seconds": 2.516,
+        "load": 14.52,
+        "cpu_seconds": 1.08,
+        "rss_kib": 109452
+      },
+      {
+        "stage": "first_painted",
+        "mode": "auto",
+        "seconds": 9.366,
+        "load": 15.12,
+        "cpu_seconds": 3.29,
+        "rss_kib": 171540,
+        "scene": 1
+      },
+      {
+        "stage": "first_interaction_painted",
+        "mode": "auto",
+        "seconds": 12.427,
+        "load": 15.12,
+        "cpu_seconds": 4.21,
+        "rss_kib": 174480,
+        "scene": 2
+      },
+      {
+        "stage": "effects_painted",
+        "mode": "auto",
+        "seconds": 15.823,
+        "load": 16.15,
+        "cpu_seconds": 5.34,
+        "rss_kib": 175900,
+        "scene": 3
+      },
+      {
+        "stage": "first_blend",
+        "mode": "auto",
+        "seconds": 16.475,
+        "load": 16.15,
+        "cpu_seconds": 5.41,
+        "rss_kib": 176032,
+        "stage_bounds": {
+          "coordinateSpace": "window-logical",
+          "height": 0.75,
+          "scaleFactor": 1.0,
+          "width": 220.0,
+          "x": 30.0,
+          "y": 627.25
+        },
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      },
+      {
+        "stage": "before_scroll",
+        "mode": "auto",
+        "seconds": 21.13,
+        "load": 16.62,
+        "cpu_seconds": 6.23,
+        "rss_kib": 176160,
+        "y": 421.25
+      },
+      {
+        "stage": "reply",
+        "mode": "auto",
+        "seconds": 22.09,
+        "load": 16.62,
+        "cpu_seconds": 6.68,
+        "rss_kib": 176544,
+        "outcome": "ok",
+        "lag": 0.959
+      },
+      {
+        "stage": "moved",
+        "mode": "auto",
+        "seconds": 22.198,
+        "load": 16.62,
+        "cpu_seconds": 6.74,
+        "rss_kib": 176544,
+        "y": 344.0,
+        "lag": 1.067
+      },
+      {
+        "stage": "totals",
+        "mode": "auto",
+        "seconds": 23.042,
+        "load": 17.21,
+        "cpu_seconds": 6.75,
+        "rss_kib": 176544,
+        "outcome": "ok",
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      },
+      {
+        "stage": "idle",
+        "mode": "auto",
+        "seconds": 26.633,
+        "load": 17.21,
+        "cpu_seconds": 7.29,
+        "rss_kib": 176672,
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      },
+      {
+        "stage": "idle",
+        "mode": "auto",
+        "seconds": 28.782,
+        "load": 17.99,
+        "cpu_seconds": 7.31,
+        "rss_kib": 176672,
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      },
+      {
+        "stage": "idle",
+        "mode": "auto",
+        "seconds": 30.966,
+        "load": 17.99,
+        "cpu_seconds": 7.32,
+        "rss_kib": 176672,
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      },
+      {
+        "stage": "idle",
+        "mode": "auto",
+        "seconds": 33.139,
+        "load": 18.07,
+        "cpu_seconds": 7.32,
+        "rss_kib": 176672,
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      },
+      {
+        "stage": "idle",
+        "mode": "auto",
+        "seconds": 35.278,
+        "load": 18.07,
+        "cpu_seconds": 7.33,
+        "rss_kib": 176672,
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      },
+      {
+        "stage": "idle",
+        "mode": "auto",
+        "seconds": 37.406,
+        "load": 18.07,
+        "cpu_seconds": 7.34,
+        "rss_kib": 176672,
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      }
+    ]
+  },
+  "suite": {
+    "launcher_commit": "4d6ce26c64448d382f67451727828a19c6723d10",
+    "inputs": {
+      "cavetto-dev-host": "25f855ececfa86d1874b992cc613b1519867167b58427e5b6f9a399405803b8c",
+      "cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+      "uikit-showcase.debug.js": "912146349318df9f8520b8c0b0f8b42f21d3063a80aad2cccab01544ff843b19",
+      "uikit-showcase.debug.js.manifest.json": "9ecbc08540d2b25aa408c1e596ba1dbec606bd3d0e0882784005739f31bb260c",
+      "run-xvfb-e2e.py": "42d5399dfcd2d61ce6bc91778b9778024053766885d19e24cbe200f396c8c625",
+      "effect_pixels.py": "286577d64c531d871f4ba44151be9e34ad81a944da026ace3a86143035074187",
+      "run-runtime-suite.ts": "f18e1a909a5466b704463df353156802e8c8d54878ecce55c7a7c172dfa16446"
+    }
+  }
+}

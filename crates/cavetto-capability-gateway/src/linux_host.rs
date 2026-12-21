@@ -3,8 +3,13 @@
 //! Never fabricates fake hardware/sensor data in production backends; absent hardware
 //! on headless Linux VMs returns honest `Unsupported` (test simulation only via D4).
 
+#[cfg(all(target_os = "linux", feature = "linux-secret-service"))]
+pub(crate) mod credentials;
+
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
-use crate::providers::{ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider};
+use crate::providers::{
+    ComposedHostBackend, DomainCapabilityProvider, StorageSyncProvider, UnavailableCredentials,
+};
 use cavetto_evidence_store::ExecutionContext;
 use cavetto_platform_core::{
     AvailabilityState, ClockDomain, DeploymentReadiness, EnvironmentService,
@@ -23,6 +28,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub trait CapabilityBackend: Send + Sync {
     fn platform_name(&self) -> &'static str;
     fn probe_all(&self) -> Vec<(CapabilityDescriptor, CapabilitySupport)>;
+    /// Never infer target UI from a development machine's desktop session.
+    fn file_dialog_report(&self) -> crate::FileDialogReport {
+        crate::FileDialogReport::unavailable(self.platform_name())
+    }
     fn invoke(
         &self,
         ctx: &ExecutionContext,
@@ -149,17 +158,14 @@ impl DomainCapabilityProvider for LinuxStorageAppProvider {
 
 struct LinuxFilePickerProvider;
 
+const CONFIRM_SELECTION: &str = "linux-host-confirmed-selection";
+
 impl DomainCapabilityProvider for LinuxFilePickerProvider {
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
             provider_id: "linux.storage.file_picker".into(),
             domain_id: "file.picker".into(),
-            implementation: if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-                "xdg-desktop-portal"
-            } else {
-                "linux-portal-or-explicit-path"
-            }
-            .into(),
+            implementation: CONFIRM_SELECTION.into(),
             supported_features: BTreeSet::from(["file.picker".into()]),
             priority: 100,
         }
@@ -177,20 +183,15 @@ impl DomainCapabilityProvider for LinuxFilePickerProvider {
         AvailabilityState,
         DeploymentReadiness,
     ) {
-        let backend = if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-            "xdg-desktop-portal"
-        } else {
-            "linux-portal-or-explicit-path"
-        };
         (
             CapabilityDescriptor {
                 id: "file.picker".into(),
                 category: "storage".into(),
                 requires_permission: true,
-                description: "User-mediated file selection via XDG Desktop Portal".into(),
+                description: crate::file_dialog::CONFIRMATION_DESCRIPTION.into(),
             },
             CapabilitySupport::Supported {
-                backend: backend.into(),
+                backend: CONFIRM_SELECTION.into(),
             },
             AvailabilityState::Available,
             DeploymentReadiness::Ready,
@@ -204,71 +205,8 @@ impl DomainCapabilityProvider for LinuxFilePickerProvider {
         _args: &Value,
         picked_path: Option<&str>,
     ) -> Result<Value, String> {
-        let path = picked_path.ok_or("file.picker requires picked_path from OS portal/picker")?;
+        let path = picked_path.ok_or("file.picker requires a trusted host selection")?;
         Ok(json!({ "selected": path }))
-    }
-}
-
-struct LinuxCredentialsProvider {
-    secrets_file: PathBuf,
-}
-
-impl DomainCapabilityProvider for LinuxCredentialsProvider {
-    fn descriptor(&self) -> ProviderDescriptor {
-        ProviderDescriptor {
-            provider_id: "linux.security.credentials".into(),
-            domain_id: "credentials.secure".into(),
-            implementation: if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-                "secret-service-dbus"
-            } else {
-                "app-scoped-keyring-file"
-            }
-            .into(),
-            supported_features: BTreeSet::from(["credentials.secure".into()]),
-            priority: 100,
-        }
-    }
-
-    fn capability_id(&self) -> &str {
-        "credentials.secure"
-    }
-
-    fn probe(
-        &self,
-    ) -> (
-        CapabilityDescriptor,
-        CapabilitySupport,
-        AvailabilityState,
-        DeploymentReadiness,
-    ) {
-        let backend = if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-            "secret-service-dbus"
-        } else {
-            "app-scoped-keyring-file"
-        };
-        (
-            CapabilityDescriptor {
-                id: "credentials.secure".into(),
-                category: "security".into(),
-                requires_permission: true,
-                description: "Host-backed credential storage".into(),
-            },
-            CapabilitySupport::Supported {
-                backend: backend.into(),
-            },
-            AvailabilityState::Available,
-            DeploymentReadiness::Ready,
-        )
-    }
-
-    fn invoke(
-        &self,
-        _ctx: &ExecutionContext,
-        action: &str,
-        args: &Value,
-        _picked_path: Option<&str>,
-    ) -> Result<Value, String> {
-        crate::persistence::scoped_secrets(&self.secrets_file, action, args)
     }
 }
 
@@ -494,9 +432,22 @@ impl LinuxHostBackend {
         app_storage_root: PathBuf,
         permissions: Arc<DynamicPermissionEngine>,
     ) -> Result<Self, String> {
+        Self::for_installation(app_storage_root, permissions, None)
+    }
+
+    pub(crate) fn for_installation(
+        app_storage_root: PathBuf,
+        permissions: Arc<DynamicPermissionEngine>,
+        _credential_owner: Option<&str>,
+    ) -> Result<Self, String> {
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create app storage root: {e}"))?;
-        let secrets_file = app_storage_root.join(".secure_credentials.json");
+        let credentials: Arc<dyn DomainCapabilityProvider> =
+            Arc::new(UnavailableCredentials("linux.security.credentials"));
+        #[cfg(all(target_os = "linux", feature = "linux-secret-service"))]
+        let credentials = _credential_owner
+            .and_then(|id| credentials::connect(id, app_storage_root.parent()?))
+            .unwrap_or(credentials);
         let environment = Arc::new(EnvironmentService::default());
         let os_permissions = Arc::new(HostPolicyOsPermissionProvider::new(
             "linux.permission.host_policy",
@@ -510,7 +461,7 @@ impl LinuxHostBackend {
                 platform_label: "linux",
             }),
             Arc::new(LinuxFilePickerProvider),
-            Arc::new(LinuxCredentialsProvider { secrets_file }),
+            credentials,
             Arc::new(LinuxClipboardProvider {
                 fallback: Mutex::new(String::new()),
             }),
@@ -751,6 +702,10 @@ impl LinuxHostBackend {
 }
 
 impl CapabilityBackend for LinuxHostBackend {
+    fn file_dialog_report(&self) -> crate::FileDialogReport {
+        crate::FileDialogReport::linux()
+    }
+
     fn platform_name(&self) -> &'static str {
         self.composed.platform_name()
     }

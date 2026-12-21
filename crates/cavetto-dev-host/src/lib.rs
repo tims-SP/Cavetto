@@ -1,16 +1,17 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md, docs/specs/scene-and-host.md (CON-DEV-RUNTIME, CON-HOST-EVENT-BRIDGE, CTR-HOST-CONTRACT-0.1, CTR-DEV-RUNTIME-DESIGN)
 //! Shared Cavetto host used by desktop (`cavetto-dev-host`),
 //! iOS Simulator (`cavetto-dev-host-ios`), and Android (`cavetto-dev-host-android`).
-//! Zero direct dependency on GPUI or concrete rendering backends.
+//! The shared host dispatches via the public scene backend interfaces.
 
 use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
 use cavetto_runtime::{
     CavettoRuntime, DebugTargetDescriptor, HostDriver, RuntimeServices, SessionState,
 };
 use cavetto_capability_gateway::default_host_backend;
-use cavetto_scene_mutation::contract::{BoundsRect, EventPhase, HostEvent};
+use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
+use cavetto_scene_mutation::ui_backend::UiInputPermit;
 pub use cavetto_scene_mutation::ui_backend::{
-    publish_ui_host_state as publish, usable_reader, UiBackendHost,
+    publish_ui_host_state as publish, usable_reader, usable_workspace, UiBackendHost,
     UiDispatchResult as HostDispatchResult, UiEventSink, UiHostState as SharedHostState,
     UiInputJob as HostInputJob, UiMotionCommand as MotionHostCmd,
 };
@@ -18,7 +19,6 @@ use cavetto_scene_mutation::Scene;
 use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
@@ -26,10 +26,33 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "control-server")]
 pub mod control;
+#[cfg(feature = "bundled-desktop")]
+mod bundled;
+pub mod desktop;
+pub mod framework_events;
 mod js_queue;
+mod reload;
 pub use js_queue::JsQueue;
 
 impl UiEventSink for JsQueue {
+    fn request_find(&self, generation: u64, origin: &Scene) -> bool {
+        self.workspace_find
+            && self.send(JsCmd::WindowFind { generation, origin: origin.clone() }).is_ok()
+    }
+
+    fn dispatch_native_events(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        if events.first().is_some_and(|event| event.event_type == "input" && event.text.is_some()) {
+            self.send(JsCmd::NativeEdit { generation, origin: origin.clone(), events })
+        } else {
+            self.send(JsCmd::DispatchEvents { native: true, generation, events, reply: None })
+        }
+    }
+
     fn dispatch_events(
         &self,
         generation: u64,
@@ -37,6 +60,7 @@ impl UiEventSink for JsQueue {
         reply: Option<Sender<Result<(), String>>>,
     ) -> Result<(), String> {
         self.send(JsCmd::DispatchEvents {
+            native: false,
             generation,
             events,
             reply,
@@ -44,16 +68,57 @@ impl UiEventSink for JsQueue {
     }
 }
 
+#[cfg(feature = "node-compat")]
+mod node_selection;
+pub mod project;
+#[cfg(feature = "devtools")]
 pub mod replay_target;
 mod sm_host;
 
+#[derive(Default)]
+struct BuildMetadata {
+    declarations: Vec<String>,
+    artifact: Option<cavetto_runtime::update::ArtifactManifest>,
+    map: Option<cavetto_runtime::sourcemap::ParsedSourceMap>,
+}
+
+/// A script and the authority assigned to it by this host, never by JS.
+pub struct AppBundle {
+    script: cavetto_spidermonkey::Bundle,
+    declarations: Vec<String>,
+    /// Holds the signed app lease for the lifetime of this bundle.
+    installed: Option<Arc<cavetto_core::app::InstalledApp>>,
+    metadata: BuildMetadata,
+}
+
+/// Verified input for one activation or reload.
 pub enum RuntimeBundle {
-    App(cavetto_spidermonkey::Bundle),
+    App(Box<AppBundle>),
     Foundation(cavetto_foundation::Sources),
 }
 
+impl From<cavetto_spidermonkey::Bundle> for RuntimeBundle {
+    fn from(script: cavetto_spidermonkey::Bundle) -> Self {
+        Self::App(Box::new(AppBundle {
+            script,
+            declarations: Vec::new(),
+            installed: None,
+            metadata: BuildMetadata::default(),
+        }))
+    }
+}
+
+impl RuntimeBundle {
+    fn take_metadata(&mut self) -> BuildMetadata {
+        match self {
+            Self::App(bundle) => std::mem::take(&mut bundle.metadata),
+            Self::Foundation(_) => BuildMetadata::default(),
+        }
+    }
+}
+
 fn scope_debug_supported() -> bool {
-    cavetto_spidermonkey::devtools_supported()
+    cfg!(feature = "devtools") && cavetto_spidermonkey::devtools_supported()
 }
 
 pub mod mobile_bundles {
@@ -62,6 +127,10 @@ pub mod mobile_bundles {
 
 #[derive(Clone)]
 pub enum BundleSource {
+    /// The lease remains alive in LiveBridge while its VM can access the sandbox.
+    SignedApp(Arc<cavetto_core::app::InstalledApp>),
+    #[cfg(feature = "bundled-desktop")]
+    Bundled { feed: Option<PathBuf> },
     Installed { session: Arc<cavetto_install::foundation::Session>, feed: PathBuf },
     Foundation { dist: PathBuf, profile: String, feed: PathBuf },
     FilePath { path: PathBuf, profile: String },
@@ -71,6 +140,9 @@ pub enum BundleSource {
 impl BundleSource {
     pub fn label(&self) -> String {
         match self {
+            BundleSource::SignedApp(app) => format!("cavetto://{}/{}", app.info.id, app.info.version),
+            #[cfg(feature = "bundled-desktop")]
+            BundleSource::Bundled { .. } => "cavetto://shell".into(),
             BundleSource::Foundation { .. } => "cavetto://shell".into(),
             BundleSource::Installed { session, .. } => format!("cavetto://{}/shell/{}", session.id(), session.version()),
             BundleSource::FilePath { path, .. } => path.to_string_lossy().into_owned(),
@@ -83,7 +155,7 @@ impl BundleSource {
 fn current_process_rss_kib() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
-        if let Ok(status) = fs::read_to_string("/proc/self/status") {
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
             for line in status.lines() {
                 if let Some(rest) = line.strip_prefix("VmRSS:") {
                     if let Some(val) = rest.split_whitespace().next() {
@@ -107,9 +179,22 @@ fn percentile_us(sorted: &[u64], pct: f64) -> u64 {
 }
 
 pub enum JsCmd {
+    /// Reflect a real control transport attachment in the desktop dashboard.
+    ControlAttached(bool),
+    /// A desktop window command, never a HostEvent or a trusted activation.
+    WindowFind { generation: u64, origin: Scene },
+    /// Complete text values from the platform input method, never RPC or replay.
+    NativeEdit {
+        generation: u64,
+        origin: Scene,
+        events: Vec<HostEvent>,
+    },
     #[cfg(feature = "node-compat")]
     NodeReady(cavetto_spidermonkey::Target),
+    StorageChanged,
     DispatchEvents {
+        // RPC and replay can omit replies too, so origin is explicit.
+        native: bool,
         generation: u64,
         events: Vec<HostEvent>,
         reply: Option<Sender<Result<(), String>>>,
@@ -188,7 +273,11 @@ pub struct LiveBridge {
     pub motion_tx: async_channel::Sender<MotionHostCmd>,
     pub host_input_tx: async_channel::Sender<HostInputJob>,
     pub ui_backend: Arc<dyn UiBackendHost>,
+    ui_identity: cavetto_scene_mutation::ui_backend::UiBackendIdentity,
+    #[cfg(feature = "devtools")]
     sm_debug_ctrl: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
+    metadata: Mutex<BuildMetadata>,
+    watch: Option<project::watch::Watch>,
     pub bundle_source: BundleSource,
     pub profile: String,
     pub framework: String,
@@ -197,7 +286,64 @@ pub struct LiveBridge {
     pub engine_version: String,
 }
 
+impl LiveBridge {
+    fn reload_build(&self, supplied: Option<(&str, &str)>) -> Result<u64, String> {
+        if matches!(self.bundle_source, BundleSource::SignedApp(_)) {
+            return Err("An installed release can only change through a verified update".into());
+        }
+        let mut bundle = self.bundle_source.load_for_reload(supplied)?;
+        let metadata = bundle.take_metadata();
+        let (next_gen, frame_before) = {
+            let g = self.shared.0.lock();
+            (g.generation + 1, g.frame_seq)
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let (commit, prepared) = mpsc::sync_channel(0);
+        let started = Instant::now();
+        self.js_tx
+            .send(JsCmd::HotReload {
+                bundle,
+                new_gen: next_gen,
+                commit,
+                reply: reply_tx,
+            })?;
+        let revision = sm_host::wait_for_reload(prepared, reply_rx, reload::TRANSACTION_BUDGET);
+        // The worker can commit and subsequently fail to paint. The runtime
+        // advances to that generation even when no frame was acknowledged.
+        if self.shared.0.lock().generation == next_gen {
+            *self.metadata.lock() = metadata;
+        }
+        let rev = revision?;
+        reload::wait_for_draw(&self.shared, started, frame_before, next_gen, rev)?;
+        Ok(rev)
+    }
+}
+
 impl HostDriver for LiveBridge {
+    fn ui_backend_name(&self) -> &str {
+        &self.ui_identity.backend_id
+    }
+
+    fn active_project_capabilities(
+        &self,
+    ) -> Option<cavetto_runtime::protocol::ProjectCapabilities> {
+        let metadata = self.metadata.lock();
+        let artifact = metadata.artifact.as_ref()?;
+        Some(cavetto_runtime::protocol::ProjectCapabilities {
+            app_id: artifact.artifact_id.clone(),
+            code_revision: artifact.code_revision.clone(),
+            declared: metadata.declarations.clone(),
+        })
+    }
+
+    fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
+        self.metadata.lock().artifact.clone()
+    }
+
+    fn take_source_map(&self) -> Option<cavetto_runtime::sourcemap::ParsedSourceMap> {
+        self.metadata.lock().map.take()
+    }
+
     fn snapshot_scene(&self) -> Scene {
         self.shared.0.lock().scene.clone()
     }
@@ -228,11 +374,14 @@ impl HostDriver for LiveBridge {
         } else {
             logical_rev
         };
-        let bounds = if has_painted {
+        let mut bounds = if has_painted {
             g.painted_bounds.clone()
         } else {
             g.bounds_by_node.clone()
         };
+        for (id, rect) in g.collapsed_layout() {
+            bounds.insert(id, rect.clone());
+        }
         let focused_node = if has_painted {
             g.painted_focused
         } else {
@@ -241,7 +390,7 @@ impl HostDriver for LiveBridge {
         let bounds_consistent =
             has_painted && g.painted_generation == g.generation
                 && rendered_scene.same_snapshot(&logical_scene)
-                && (logical_rev == 0 || !bounds.is_empty());
+                && (logical_rev == 0 || !g.painted_bounds.is_empty());
         cavetto_runtime::CoherentHostSnapshot {
             logical_scene,
             rendered_scene,
@@ -279,8 +428,12 @@ impl HostDriver for LiveBridge {
         self.ui_backend.gpu_renderer_name()
     }
 
+    fn render_capture_renderer_name(&self) -> String {
+        self.ui_backend.render_capture_renderer_name()
+    }
+
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
-        // Wait for named hitboxes to catch up without blocking GPUI. Pointer
+        // Wait for named hitboxes to catch up without blocking the UI. Pointer
         // input uses the visible snapshot. Neither may cross a generation.
         let (frame_before, rev_before, generation) = {
             let (lock, painted) = &*self.shared;
@@ -292,32 +445,40 @@ impl HostDriver for LiveBridge {
                     return Err("stale input generation".into());
                 }
                 if painted.wait_until(&mut g, deadline).timed_out() {
-                    return Err("host.input timed out waiting for current layout".into());
+                    return Err(UiInputPermit::EXPIRED.into());
                 }
             }
             (g.frame_seq, g.scene.revision(), generation)
         };
 
         let (reply_tx, reply_rx) = mpsc::channel();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let permit = UiInputPermit::until(deadline);
         self.host_input_tx
-            .send_blocking(HostInputJob {
+            .try_send(HostInputJob {
+                permit: permit.clone(),
                 req: req.clone(),
                 generation,
                 reply: reply_tx,
             })
-            .map_err(|_| "GPUI host window unavailable for host.input".to_string())?;
+            .map_err(|_| "host window unavailable for host.input".to_string())?;
 
         let dispatch = reply_rx
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "host.input GPUI window dispatch timeout".to_string())??;
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| {
+                if permit.cancel() {
+                    UiInputPermit::EXPIRED
+                } else {
+                    UiInputPermit::UNKNOWN
+                }
+            })??;
 
         let mut framework_flushed = false;
         for js_rx in dispatch.js_replies {
             js_rx
                 .recv_timeout(Duration::from_secs(3))
-                .map_err(|_| {
-                    "host.input JS dispatch timeout (runtime may be paused in debugger)".to_string()
-                })??;
+                .map_err(|_| UiInputPermit::UNKNOWN)?
+                .map_err(|error| format!("host.input listener failed: {error}"))?;
             framework_flushed = true;
         }
 
@@ -348,7 +509,8 @@ impl HostDriver for LiveBridge {
         let seq = g.host_input_seq;
         let rev_after = g.scene.revision();
         let frame_after = g.frame_seq;
-        let focus_after = dispatch.focus_node_id.or(g.focused_node);
+        // None is an explicit loss of focus. Never restore an older frame's focus here.
+        let focus_after = dispatch.focus_node_id;
         let monotonic_ns = g
             .started_at
             .map(|s| s.elapsed().as_nanos() as u64)
@@ -390,76 +552,23 @@ impl HostDriver for LiveBridge {
             (g.scene.clone(), g.generation, g.frame_seq, g.scene.revision(), seq, mono)
         };
 
-        let mut matches: Vec<u64> = scene
-            .nodes()
-            .iter()
-            .filter_map(|(&id, node)| {
-                let pub_id = cavetto_scene_mutation::contract::extract_public_id(&node.attrs);
-                if pub_id.as_deref() == Some(target_id) {
-                    Some(id)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if matches.is_empty() {
-            return Err(format!("NODE_NOT_FOUND: id='{target_id}'"));
-        }
-        if matches.len() > 1 {
-            return Err(format!(
-                "AMBIGUOUS_LOCATOR: {} nodes match public id '{target_id}'",
-                matches.len()
-            ));
-        }
-        let nid = matches.remove(0);
-
-        let ev_type = match action {
-            "click" => "click",
-            "input" | "type" => "input",
-            "toggle" | "change" => "change",
-            "dismiss" => "dismiss",
-            other => return Err(format!("INVALID_ARGUMENT: unsupported framework.invoke action '{other}'")),
-        };
-
-        let mut chain = Vec::new();
-        let mut cursor = Some(nid);
-        let mut is_target = true;
-        while let Some(cur) = cursor {
-            if let Some(node) = scene.node(cur) {
-                if node.listeners.get(ev_type).is_some_and(|r| r.enabled) || is_target {
-                    chain.push(HostEvent {
-                        event_id: seq,
-                        event_type: ev_type.to_string(),
-                        target_node_id: cur,
-                        public_id: cavetto_scene_mutation::contract::extract_public_id(&node.attrs),
-                        window_id: "main".to_string(),
-                        scene_revision: rev_before,
-                        frame_id: Some(format!("frame-{frame_before}")),
-                        phase: if is_target { EventPhase::Target } else { EventPhase::Bubble },
-                        point: None,
-                        key: None,
-                        modifiers: None,
-                        text: value.and_then(|v| v.as_str().map(str::to_string)),
-                        value: value.cloned(),
-                        checked: value.and_then(|v| v.as_bool()),
-                        input_epoch: Some(1),
-                        scroll_delta: None,
-                        scroll_offset: None,
-                        pointer_capture: false,
-                        sequence: seq,
-                        timestamp_monotonic_ns: monotonic_ns,
-                    });
-                }
-                cursor = node.parent;
-            } else {
-                cursor = None;
-            }
-            is_target = false;
-        }
+        let (nid, chain) = framework_events::resolve(
+            &scene,
+            target_id,
+            action,
+            value,
+            framework_events::Stamp {
+                window: "main",
+                frame: frame_before,
+                sequence: seq,
+                monotonic_ns,
+            },
+        )?;
 
         let (reply_tx, reply_rx) = mpsc::channel();
         self.js_tx
             .send(JsCmd::DispatchEvents {
+                native: false,
                 generation,
                 events: chain,
                 reply: Some(reply_tx),
@@ -509,15 +618,22 @@ impl HostDriver for LiveBridge {
         })
     }
 
-    fn wait_for_host_change(&self, max_wait: Duration) -> bool {
+    fn wait_for_host_change(
+        &self,
+        previous: &cavetto_runtime::CoherentHostSnapshot,
+        max_wait: Duration,
+    ) -> bool {
         let (lock, cv) = &*self.shared;
         let mut g = lock.lock();
-        let frame_before = g.frame_seq;
-        let rev_before = g.scene.revision();
+        let frame_before = previous.frame_seq;
+        let rev_before = previous.logical_scene_revision;
+        if !g.scene.same_snapshot(&previous.logical_scene) {
+            return true;
+        }
         let js_before = g.js_dispatch_seq;
         let deadline = Instant::now() + max_wait;
         while g.frame_seq == frame_before
-            && g.scene.revision() == rev_before
+            && g.scene.same_snapshot(&previous.logical_scene)
             && g.js_dispatch_seq == js_before
             && Instant::now() < deadline
         {
@@ -527,41 +643,16 @@ impl HostDriver for LiveBridge {
         }
         g.frame_seq != frame_before
             || g.scene.revision() != rev_before
+            || !g.scene.same_snapshot(&previous.logical_scene)
             || g.js_dispatch_seq != js_before
     }
 
     fn trigger_hot_reload(&self) -> Result<u64, String> {
-        let bundle = self.bundle_source.load_bundle()?;
-        let (next_gen, frame_before) = {
-            let g = self.shared.0.lock();
-            (g.generation + 1, g.frame_seq)
-        };
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let (commit, prepared) = mpsc::sync_channel(0);
-        self.js_tx
-            .send(JsCmd::HotReload {
-                bundle,
-                new_gen: next_gen,
-                commit,
-                reply: reply_tx,
-            })?;
-        let rev = sm_host::wait_for_reload(prepared, reply_rx, Duration::from_secs(10))?;
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while (g.frame_seq == frame_before
-            || g.painted_generation < next_gen
-            || g.painted_scene_rev < rev)
-            && Instant::now() < deadline
-        {
-            if cv.wait_until(&mut g, deadline).timed_out() {
-                break;
-            }
-        }
-        if !g.has_frame(frame_before, next_gen, rev) {
-            return Err("hot reload has no paint for the requested generation".into());
-        }
-        Ok(rev)
+        self.reload_build(None)
+    }
+
+    fn reload_source(&self, source: &str, artifact_id: &str) -> Result<u64, String> {
+        self.reload_build(Some((source, artifact_id)))
     }
 
     fn target_descriptor(&self) -> DebugTargetDescriptor {
@@ -573,7 +664,11 @@ impl HostDriver for LiveBridge {
             framework: self.framework.clone(),
             engine: cavetto_runtime::EngineIdentity::SpiderMonkey {
                 engine_version: self.engine_version.clone(),
-                execution_mode: "native-gpui".into(),
+                execution_mode: if self.ui_identity.supports_window_loop {
+                    "native-window"
+                } else {
+                    "native-headless"
+                }.into(),
             },
             build_profile: self.profile.clone(),
             scope_debug_supported: scope_debug_supported(),
@@ -581,17 +676,43 @@ impl HostDriver for LiveBridge {
         }
     }
 
+    #[cfg(feature = "devtools")]
+    fn set_debugger_lease(&self, remaining: Duration) {
+        if let Some(ctrl) = self.sm_debug_ctrl.lock().as_ref() {
+            ctrl.set_lease(remaining);
+        }
+    }
+
+    #[cfg(feature = "devtools")]
+    fn take_debugger_expiry(&self) -> bool {
+        self.sm_debug_ctrl.lock().as_ref().is_some_and(|ctrl| ctrl.take_expired_pause())
+    }
+
+    #[cfg(feature = "devtools")]
+    fn disconnect_debugger(&self, closing: bool) -> bool {
+        if let Some(ctrl) = self.sm_debug_ctrl.lock().as_ref() {
+            if closing {
+                ctrl.shutdown();
+            } else {
+                ctrl.disconnect();
+            }
+        }
+        true
+    }
+
+    #[cfg(feature = "devtools")]
     fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
         let Some(ctrl) = self.sm_debug_ctrl.lock().clone() else {
             return Ok(None);
         };
         if ctrl.arm_pause()? {
-            return Ok(ctrl.active_frames());
+            return Ok(ctrl.take_pause_frames(Duration::ZERO));
         }
         let _ = self.js_tx.send(JsCmd::DebugSync);
-        Ok(ctrl.wait_until_paused(Duration::from_millis(600)))
+        Ok(ctrl.take_pause_frames(Duration::from_millis(600)))
     }
 
+    #[cfg(feature = "devtools")]
     fn set_breakpoint(&self, file: &str, line: u32) -> Result<(), String> {
         let ctrl = self
             .sm_debug_ctrl
@@ -605,6 +726,7 @@ impl HostDriver for LiveBridge {
         Ok(())
     }
 
+    #[cfg(feature = "devtools")]
     fn poll_active_pause_frames(&self) -> Option<(String, Vec<Value>)> {
         self.sm_debug_ctrl
             .lock()
@@ -612,6 +734,7 @@ impl HostDriver for LiveBridge {
             .and_then(|c| c.take_pending_pause())
     }
 
+    #[cfg(feature = "devtools")]
     fn step_or_continue_debugger(&self, action: &str) -> Result<(), String> {
         let ctrl = self
             .sm_debug_ctrl
@@ -621,11 +744,27 @@ impl HostDriver for LiveBridge {
         ctrl.step_or_continue(action, Duration::from_secs(10))
     }
 
+    #[cfg(not(feature = "devtools"))]
+    fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
+        Err("UNSUPPORTED_CAPABILITY: this host has no debugger".into())
+    }
+
+    #[cfg(not(feature = "devtools"))]
+    fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
+        Err("UNSUPPORTED_CAPABILITY: this host has no debugger".into())
+    }
+
     fn host_telemetry(&self) -> Value {
         let rss = current_process_rss_kib();
+        let project_watch = self.watch.as_ref().and_then(|watch| {
+            let metadata = self.metadata.lock();
+            watch.snapshot(metadata.artifact.as_ref().map(|build| build.code_revision.as_str()))
+        });
         let g = self.shared.0.lock();
         json!({
+            "project_watch": project_watch,
             "first_frame_ms": g.first_frame_ms,
+            "generation_frame": reload::timing(&g),
             "last_paint_gap_us": g.last_paint_gap_us,
             "last_publish_wait_ns": g.last_publish_wait_ns,
             "last_publish_hold_ns": g.last_publish_hold_ns,
@@ -785,7 +924,7 @@ impl HostDriver for LiveBridge {
         let (tx, rx) = mpsc::channel();
         self.motion_tx
             .send_blocking(MotionHostCmd::Snapshot { reply: tx })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "motion.snapshot timed out".to_string())?
     }
@@ -794,7 +933,7 @@ impl HostDriver for LiveBridge {
         let (tx, rx) = mpsc::channel();
         self.motion_tx
             .send_blocking(MotionHostCmd::Graph { reply: tx })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "motion.graph timed out".to_string())?
     }
@@ -803,7 +942,7 @@ impl HostDriver for LiveBridge {
         let (tx, rx) = mpsc::channel();
         self.motion_tx
             .send_blocking(MotionHostCmd::Trace { limit, reply: tx })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "motion.trace timed out".to_string())?
     }
@@ -815,7 +954,7 @@ impl HostDriver for LiveBridge {
                 mode: mode.to_string(),
                 reply: tx,
             })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "clock.set_mode timed out".to_string())?
     }
@@ -828,7 +967,7 @@ impl HostDriver for LiveBridge {
                 mode: mode.to_string(),
                 reply: tx,
             })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "clock.reset timed out".to_string())?
     }
@@ -840,7 +979,7 @@ impl HostDriver for LiveBridge {
                 delta_ms,
                 reply: tx,
             })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "clock.advance timed out".to_string())?
     }
@@ -849,7 +988,7 @@ impl HostDriver for LiveBridge {
         let (tx, rx) = mpsc::channel();
         self.motion_tx
             .send_blocking(MotionHostCmd::StepFrame { dt_ms, reply: tx })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "clock.step_frame timed out".to_string())?
     }
@@ -861,7 +1000,7 @@ impl HostDriver for LiveBridge {
                 spec: spec.clone(),
                 reply: tx,
             })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "motion.evaluate timed out".to_string())?
     }
@@ -873,11 +1012,12 @@ impl HostDriver for LiveBridge {
                 steps: steps.clone(),
                 reply: tx,
             })
-            .map_err(|_| "GPUI motion host unavailable".to_string())?;
+            .map_err(|_| "motion host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "ui.trajectory timed out".to_string())?
     }
 
+    #[cfg(feature = "devtools")]
     fn read_provider_fields(&self, provider_id: Option<&str>) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -889,6 +1029,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "read_provider_fields timed out".to_string())?
     }
 
+    #[cfg(feature = "devtools")]
     fn dispatch_state_edit(&self, provider_id: &str, field: &str, value: &Value) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -904,6 +1045,7 @@ impl HostDriver for LiveBridge {
         Ok(val.get("readback").cloned().unwrap_or(val))
     }
 
+    #[cfg(feature = "devtools")]
     fn dispatch_store_action(&self, store_id: &str, action: &Value) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -916,6 +1058,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "dispatch_store_action timed out".to_string())?
     }
 
+    #[cfg(feature = "devtools")]
     fn install_host_override(&self, kind: &str, config: &Value) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -928,6 +1071,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "install_host_override timed out".to_string())?
     }
 
+    #[cfg(feature = "devtools")]
     fn remove_host_override(&self, id: &str) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -942,11 +1086,11 @@ impl HostDriver for LiveBridge {
     fn live_capabilities(&self) -> cavetto_runtime::LiveHostCapabilities {
         cavetto_runtime::LiveHostCapabilities {
             interactive: true,
-            eval: true,
-            source_reload: false,
-            provider_edit: true,
-            store_dispatch: true,
-            replay: true,
+            eval: cfg!(feature = "devtools"),
+            source_reload: matches!(&self.bundle_source, BundleSource::FilePath { path, .. } if project::is_project(path)),
+            provider_edit: cfg!(feature = "devtools"),
+            store_dispatch: cfg!(feature = "devtools"),
+            replay: cfg!(feature = "devtools"),
         }
     }
 
@@ -954,6 +1098,7 @@ impl HostDriver for LiveBridge {
         true
     }
 
+    #[cfg(feature = "devtools")]
     fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
         let (tx, rx) = mpsc::channel();
         self.js_tx
@@ -966,6 +1111,7 @@ impl HostDriver for LiveBridge {
             .map_err(|_| "eval_source_in_scene timed out".to_string())?
     }
 
+    #[cfg(feature = "devtools")]
     fn debugger_eval_in_frame(&self, frame_index: u32, expression: &str) -> Result<Value, String> {
         let ctrl = self
             .sm_debug_ctrl
@@ -975,6 +1121,7 @@ impl HostDriver for LiveBridge {
         ctrl.eval_in_frame(frame_index, expression, Duration::from_secs(10))
     }
 
+    #[cfg(feature = "devtools")]
     fn debugger_snapshot(&self) -> Result<Value, String> {
         let ctrl = self
             .sm_debug_ctrl
@@ -984,6 +1131,7 @@ impl HostDriver for LiveBridge {
         ctrl.snapshot(Duration::from_secs(10))
     }
 
+    #[cfg(feature = "devtools")]
     fn debugger_set_variable_in_frame(
         &self,
         frame_index: u32,
@@ -998,6 +1146,7 @@ impl HostDriver for LiveBridge {
         ctrl.set_variable_in_frame(frame_index, name, value, Duration::from_secs(10))
     }
 
+    #[cfg(feature = "devtools")]
     fn open_replay_target(
         &self,
         manifest: &Value,
@@ -1013,31 +1162,9 @@ impl HostDriver for LiveBridge {
         let (tx, rx) = mpsc::channel();
         self.motion_tx
             .send_blocking(MotionHostCmd::RenderStats { reply: tx })
-            .map_err(|_| "GPUI render host unavailable".to_string())?;
+            .map_err(|_| "render host unavailable".to_string())?;
         rx.recv_timeout(Duration::from_secs(15))
             .map_err(|_| "render.stats timed out".to_string())?
-    }
-
-    fn set_render_blur_override(&self, algorithm: &str) -> Result<Value, String> {
-        let frame_before = self.shared.0.lock().frame_seq;
-        let (tx, rx) = mpsc::channel();
-        self.motion_tx
-            .send_blocking(MotionHostCmd::SetBlurOverride {
-                algorithm: algorithm.to_string(),
-                reply: tx,
-            })
-            .map_err(|_| "GPUI render host unavailable".to_string())?;
-        let _ = rx
-            .recv_timeout(Duration::from_secs(15))
-            .map_err(|_| "render.set_blur_override timed out".to_string())??;
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock();
-        let deadline = Instant::now() + Duration::from_millis(500);
-        while g.frame_seq == frame_before && Instant::now() < deadline {
-            cv.wait_until(&mut g, deadline);
-        }
-        drop(g);
-        self.render_stats()
     }
 
     fn storage_usage(&self) -> Result<Value, String> {
@@ -1099,6 +1226,9 @@ impl HostDriver for LiveBridge {
 #[must_use]
 pub struct HostLifetime {
     pub runtime: Arc<CavettoRuntime>,
+    /// SDK launcher feedback, owned by the native host process.
+    #[cfg(feature = "control-server")]
+    pub watch: Option<project::watch::Watch>,
     queue: JsQueue,
     owner: Option<std::thread::JoinHandle<()>>,
 }
@@ -1106,6 +1236,9 @@ pub struct HostLifetime {
 impl Drop for HostLifetime {
     fn drop(&mut self) {
         self.queue.close();
+        // The queue cannot service a sentinel while the VM is parked at
+        // a breakpoint. Disconnect through the controller before joining.
+        self.runtime.shutdown_debugger();
         if let Some(owner) = self.owner.take() {
             let _ = owner.join();
         }
@@ -1128,7 +1261,36 @@ pub fn start_host(
     data_dir: &std::path::Path,
     ui_backend: Arc<dyn UiBackendHost>,
 ) -> Result<HostRuntimeInit, String> {
-    let bundle = bundle_source.load_bundle()?;
+    start_host_with_node_selection(
+        bundle_source,
+        framework,
+        profile,
+        data_dir,
+        ui_backend,
+        None,
+    )
+}
+
+/// Start a development host with an explicit Node selection from the launcher.
+///
+/// # Errors
+/// Rejects a bundle outside the launch selection or a failed host startup.
+pub fn start_host_with_node_selection(
+    bundle_source: BundleSource,
+    framework: String,
+    profile: String,
+    data_dir: &std::path::Path,
+    ui_backend: Arc<dyn UiBackendHost>,
+    selection: Option<&str>,
+) -> Result<HostRuntimeInit, String> {
+    #[cfg(not(feature = "node-compat"))]
+    if selection.is_some() {
+        return Err("Node selection requires the node-compat host feature".into());
+    }
+    let mut bundle = bundle_source.load_bundle()?;
+    #[cfg(feature = "node-compat")]
+    let node_artifacts = bundle.selected_node_artifacts(&profile, selection)?;
+    let metadata = bundle.take_metadata();
     let framework = match &bundle {
         RuntimeBundle::Foundation(_) => "foundation".to_owned(),
         RuntimeBundle::App(_) => framework,
@@ -1161,26 +1323,42 @@ pub fn start_host(
     let shared = Arc::new((Mutex::new(init_state), Condvar::new()));
     // Wakes are level-triggered. Commands and Scene deltas are not coalesced.
     let (wake_tx, wake_rx) = async_channel::bounded(1);
-    let inspector_holder = Arc::new(Mutex::new(Some(services.inspector.clone())));
-    let sm_debug_ctrl = Arc::new(Mutex::new(None));
+    #[cfg(feature = "devtools")]
+    let tools = sm_host::DevTools {
+        inspector: Arc::new(Mutex::new(Some(services.inspector.clone()))),
+        ..Default::default()
+    };
 
+    let ui_backend_identity = ui_backend.identity();
     let (js_tx, engine_version, owner) = sm_host::spawn(
         bundle,
         data_dir.join("apps"),
         shared.clone(),
         wake_tx,
-        inspector_holder,
-        Some(sm_debug_ctrl.clone()),
+        sm_host::HostServices {
+            #[cfg(feature = "node-compat")]
+            node_artifacts,
+            #[cfg(feature = "devtools")]
+            tools: tools.clone(),
+            input_observer: Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
+            source: Some(bundle_source.clone()),
+        },
     )?;
 
-    let ui_backend_identity = ui_backend.identity();
+    let watch = (cfg!(feature = "control-server") && profile == "debug"
+        && matches!(&bundle_source, BundleSource::FilePath { path, .. } if project::is_project(path)))
+        .then(project::watch::Watch::default);
     let driver = Arc::new(LiveBridge {
+        watch: watch.clone(),
         shared: shared.clone(),
         js_tx: js_tx.clone(),
         motion_tx,
         host_input_tx,
         ui_backend: ui_backend.clone(),
-        sm_debug_ctrl,
+        ui_identity: ui_backend_identity.clone(),
+        #[cfg(feature = "devtools")]
+        sm_debug_ctrl: tools.control,
+        metadata: Mutex::new(metadata),
         bundle_source: bundle_source.clone(),
         profile: profile.clone(),
         framework: framework.clone(),
@@ -1213,6 +1391,8 @@ pub fn start_host(
     Ok(HostRuntimeInit {
         lifetime: HostLifetime {
             runtime,
+            #[cfg(feature = "control-server")]
+            watch,
             queue: js_tx.clone(),
             owner: Some(owner),
         },
@@ -1223,7 +1403,7 @@ pub fn start_host(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "devtools"))]
 mod tests {
     use super::replay_target::SpiderMonkeyReplayTarget;
     use cavetto_runtime::recording::{InputFamily, RecordingEntry, ReplayPolicy, ReplayTargetSession};

@@ -1,0 +1,1992 @@
+{
+  "platform": "desktop",
+  "engine_checks": [
+    {
+      "engine": "spidermonkey",
+      "engine_version": "JavaScript-C153.9.0",
+      "execution_mode": "native-window",
+      "backend": "rune"
+    },
+    {
+      "engine": "spidermonkey",
+      "engine_version": "JavaScript-C153.9.0",
+      "execution_mode": "native-window",
+      "backend": "rune"
+    },
+    {
+      "engine": "spidermonkey",
+      "engine_version": "JavaScript-C153.9.0",
+      "execution_mode": "native-window",
+      "backend": "rune"
+    },
+    {
+      "engine": "spidermonkey",
+      "engine_version": "JavaScript-C153.9.0",
+      "execution_mode": "native-window",
+      "backend": "rune"
+    },
+    {
+      "engine": "spidermonkey",
+      "engine_version": "JavaScript-C153.9.0",
+      "execution_mode": "native-window",
+      "backend": "rune"
+    }
+  ],
+  "engine": "spidermonkey",
+  "title": "First article",
+  "receipt": {
+    "bytes": 79,
+    "file": "Documents/article-b10d88e87da15b18.txt",
+    "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+    "status": "saved"
+  },
+  "actions": [
+    [
+      "nav-apps",
+      4
+    ],
+    [
+      "nav-activity",
+      5
+    ],
+    [
+      "nav-control",
+      6
+    ],
+    [
+      "nav-settings",
+      7
+    ],
+    [
+      "theme-light",
+      8
+    ],
+    [
+      "theme-dark",
+      9
+    ],
+    [
+      "nav-home",
+      10
+    ],
+    [
+      "nav-reader",
+      11
+    ],
+    [
+      "nav-board",
+      12
+    ],
+    [
+      "nav-reader",
+      13
+    ],
+    [
+      "article-next",
+      14
+    ],
+    [
+      "article-prev",
+      15
+    ],
+    [
+      "article-next",
+      16
+    ],
+    [
+      "article-prev",
+      17
+    ],
+    [
+      "collect",
+      18
+    ],
+    [
+      "skin-deck",
+      19
+    ],
+    [
+      "nav-reader",
+      20
+    ],
+    [
+      "article-next",
+      21
+    ],
+    [
+      "article-prev",
+      22
+    ],
+    [
+      "skin-deck",
+      23
+    ],
+    [
+      "nav-board",
+      24
+    ],
+    [
+      "skin-switch",
+      25
+    ],
+    [
+      "nav-reader",
+      26
+    ],
+    [
+      "nav-board",
+      27
+    ],
+    [
+      "save-as",
+      28
+    ],
+    [
+      "save-cancel",
+      29
+    ],
+    [
+      "save-as",
+      30
+    ],
+    [
+      "save-documents",
+      31
+    ],
+    [
+      "skin-switch",
+      32
+    ],
+    [
+      "nav-reader",
+      33
+    ],
+    [
+      "nav-board",
+      34
+    ],
+    [
+      "save-as",
+      35
+    ],
+    [
+      "skin-switch",
+      36
+    ],
+    [
+      "save-stop",
+      38
+    ],
+    [
+      "nav-board",
+      39
+    ],
+    [
+      "save-as",
+      40
+    ],
+    [
+      "save-documents",
+      41
+    ],
+    [
+      "nav-files",
+      45
+    ],
+    [
+      "nav-files",
+      47
+    ],
+    [
+      "nav-board",
+      48
+    ],
+    [
+      "save-as",
+      49
+    ],
+    [
+      "save-documents",
+      51
+    ],
+    [
+      "nav-board",
+      53
+    ],
+    [
+      "nav-files",
+      4
+    ],
+    [
+      "nav-board",
+      4
+    ],
+    [
+      "nav-apps",
+      5
+    ],
+    [
+      "nav-apps",
+      4
+    ],
+    [
+      "nav-apps",
+      4
+    ],
+    [
+      "nav-board",
+      15
+    ],
+    [
+      "save-as",
+      16
+    ],
+    [
+      "save-archive",
+      18
+    ],
+    [
+      "storage-cleanup-caches",
+      19
+    ],
+    [
+      "nav-board",
+      20
+    ],
+    [
+      "board-remove",
+      21
+    ]
+  ],
+  "indicator_widths": {
+    "reader": 34.0,
+    "board": 34.0,
+    "files": 34.0
+  },
+  "blank_captures": {},
+  "profile": "release",
+  "feed_sha256": "94ebababceea39762d6eba9b44ee7ad04172d5d95f3a71573f257755e1b5251c",
+  "restarted": true,
+  "reload": true,
+  "cancelled": true,
+  "conflict_preserved": true,
+  "captures": {
+    "00-home": {
+      "sha256": "642453ba5f7ff9064dcc984747d3bedc1b7d72c77072b5784c36740fec701c7d",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 29.92
+    },
+    "00-apps": {
+      "sha256": "d5b4bb51fd77438ce66d77cdf28f5ffbf1004774f282ef7c397fa367624ddaaf",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 24.6
+    },
+    "00-activity": {
+      "sha256": "5156f28eba5f40ce60d635c9059ab4b4c7957ec735e7e7fdc4123a601885a4ef",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 17.24
+    },
+    "00-control": {
+      "sha256": "a1c1a91d8f1d5e39ce9dac243e85b02eceb942c158a55d940cd2fee66d25d776",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 24.84
+    },
+    "00-settings-light": {
+      "sha256": "8f13541dc961433bc2f2eb027cd3d550f3a2e583bd39542740d32bf2a5687f02",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 27.95
+    },
+    "motion-turn": {
+      "sha256": "1c5450e30797a353aa20e30120fff7faa6f2064c6d7c96b5faf1d913deeb67db",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 23.24
+    },
+    "motion-reverse": {
+      "sha256": "b5569acc7bc76233f15a8ee6973cf99aadf7ed78a8090e44d31d653ed0c80eba",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 28.38
+    },
+    "01-reader": {
+      "sha256": "d96b8eae1992db0eda9cc46f58ff56816f0503c95d13cf445ebbf0fd9e2e4beb",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 28.38
+    },
+    "02-board": {
+      "sha256": "d01b54da407c88731bd4dab7b156d6e7d48645588403a80108bc5903038edca8",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 28.32
+    },
+    "02-deck": {
+      "sha256": "bd7397701c79fb2975991bf53015a29c339d02ebc2491d415521fd073bdb8b7f",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 36.2
+    },
+    "03-sidebar": {
+      "sha256": "1f43c834e45b54be699e04c385bb70d9f1967dd82ab1387498b8db48c9b20347",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 26.14
+    },
+    "04-picker": {
+      "sha256": "c51e63ffc707bb90b7ef017b55320944ebf7426228adf0e758eef40396c6fa9f",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 28.52
+    },
+    "task-waiting": {
+      "sha256": "00a53a71bd5c18815c64b03ce28fda93757f2199b05db7f7a66a02907767e12a",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 22.53
+    },
+    "task-cancelled": {
+      "sha256": "4ea1dcf04a1089b5e64c64d0c25ec2bb6eea9fcaf995f12f6d0850b63091465e",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 23.16
+    },
+    "05-saved": {
+      "sha256": "d2f43b1569e3bfd72abcf5b49a5de01dfe965d574b979bef8e34203a59915c54",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 24.36
+    },
+    "08-recovered": {
+      "sha256": "83152fc0a85524c67727232cdfa0d8756929299f9451068ac137638be0c1ea7c",
+      "capture": "dev-cli",
+      "generation": "gen-2",
+      "stddev": 25.45
+    },
+    "06-updated": {
+      "sha256": "203c3ce785d6e07c0f87dad80eb6ff69648b2ff495e0dab469e7821cd748aeb6",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 24.12
+    },
+    "07-rolled-back": {
+      "sha256": "caca42ff8ddd28ed3579f0ff2f1c3723c2b877fdea97451e9244d7f3318d7d98",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 32.11
+    },
+    "09-access-denied": {
+      "sha256": "23b7409af7af29d4b568cb9dfa387fb01dcff187b30d65555a0ba22a9d0098cf",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 25.85
+    },
+    "10-access-restored": {
+      "sha256": "0fa351fdbef2b17f677e48122823c98d5bdf404a3a4cafc9021c7db0293e1178",
+      "capture": "dev-cli",
+      "generation": "gen-1",
+      "stddev": 24.94
+    }
+  },
+  "cli_act_round_trip_ms": [
+    1030.22,
+    1321.9,
+    1709.66,
+    1673.38,
+    1159.77,
+    1548.02,
+    1472.15,
+    926.08,
+    711.21,
+    690.22,
+    1467.0,
+    806.7,
+    731.46,
+    656.6,
+    820.36,
+    1768.17,
+    789.02,
+    1040.27,
+    891.66,
+    834.49,
+    807.99,
+    698.75,
+    473.6,
+    1037.33,
+    925.99,
+    1380.09,
+    1408.63,
+    1155.27,
+    800.2,
+    738.52,
+    1172.31,
+    668.63,
+    1230.42,
+    497.88,
+    674.52,
+    685.66,
+    1320.75,
+    1272.75,
+    1644.6,
+    744.8,
+    982.82,
+    998.98,
+    1365.52,
+    1704.55,
+    1491.96,
+    1484.05,
+    1767.03,
+    1173.71,
+    1486.19,
+    1435.3,
+    1833.66,
+    1996.87,
+    1589.82,
+    1016.8
+  ],
+  "physical_present_ms": null,
+  "reader_pixels": {
+    "scale": 1,
+    "offset": [
+      -0.484375,
+      -0.5
+    ],
+    "article-title": {
+      "area": [
+        270,
+        162,
+        858,
+        192
+      ],
+      "ink": 569
+    },
+    "article-body": {
+      "area": [
+        270,
+        274,
+        858,
+        296
+      ],
+      "ink": 424
+    }
+  },
+  "cache_cleanup": "ui",
+  "provider_access": {
+    "native_presses": [
+      {
+        "id": "provider-collect-allow",
+        "point": [
+          792,
+          187
+        ],
+        "before": 6,
+        "committed": 8,
+        "observed": "provider-collect-confirm"
+      },
+      {
+        "id": "provider-collect-confirm",
+        "point": [
+          173,
+          298
+        ],
+        "before": 8,
+        "committed": 10,
+        "observed": "provider-collect-revoke"
+      },
+      {
+        "id": "provider-save-allow",
+        "point": [
+          792,
+          238
+        ],
+        "before": 10,
+        "committed": 12,
+        "observed": "provider-save-confirm"
+      },
+      {
+        "id": "provider-save-confirm",
+        "point": [
+          170,
+          349
+        ],
+        "before": 12,
+        "committed": 14,
+        "observed": "provider-save-revoke"
+      }
+    ],
+    "restored": [
+      "Allowed",
+      "Allowed"
+    ],
+    "updated": [
+      "Not allowed",
+      "Not allowed"
+    ],
+    "rolled_back": [
+      "Not allowed",
+      "Not allowed"
+    ],
+    "reinstalled": [
+      "Not allowed",
+      "Not allowed"
+    ],
+    "rpc_denied": "HOST_ACTION_FAILED"
+  },
+  "task_watch": {
+    "waiting": {
+      "id": "c1f18fa7-306f-44c2-9b01-5fd9441601f1",
+      "phase": "waiting",
+      "preparedBytes": 0,
+      "revision": 2,
+      "totalBytes": 79
+    },
+    "reattached": {
+      "id": "c1f18fa7-306f-44c2-9b01-5fd9441601f1",
+      "phase": "waiting",
+      "preparedBytes": 0,
+      "revision": 2,
+      "totalBytes": 79
+    },
+    "cancelled": {
+      "id": "c1f18fa7-306f-44c2-9b01-5fd9441601f1",
+      "phase": "finished",
+      "preparedBytes": 0,
+      "revision": 132,
+      "totalBytes": 79
+    },
+    "retry": {
+      "id": "be81dbcb-5653-4089-93d1-6cc0835e9cbd",
+      "phase": "waiting",
+      "preparedBytes": 0,
+      "revision": 2,
+      "totalBytes": 79
+    },
+    "finished": {
+      "id": "be81dbcb-5653-4089-93d1-6cc0835e9cbd",
+      "phase": "finished",
+      "preparedBytes": 79,
+      "revision": 132,
+      "totalBytes": 79
+    }
+  },
+  "motion": {
+    "mode": "deterministic_test",
+    "start_us": 31283085,
+    "start_frame": 5,
+    "samples": [
+      {
+        "now_us": 31328086,
+        "frame": 8,
+        "delta_ms": 45,
+        "resolved": {
+          "board": 12.85700225830078,
+          "reader": 21.14299774169922
+        },
+        "bounds": {
+          "reader": 21.140625,
+          "board": 12.859375
+        }
+      },
+      {
+        "now_us": 31373087,
+        "frame": 11,
+        "delta_ms": 45,
+        "resolved": {
+          "board": 23.278274536132812,
+          "reader": 10.721725463867188
+        },
+        "bounds": {
+          "reader": 10.71875,
+          "board": 23.28125
+        }
+      },
+      {
+        "now_us": 31418088,
+        "frame": 14,
+        "delta_ms": 45,
+        "resolved": {
+          "board": 14.475662231445312,
+          "reader": 19.524337768554688
+        },
+        "bounds": {
+          "reader": 19.53125,
+          "board": 14.46875
+        }
+      },
+      {
+        "now_us": 31463089,
+        "frame": 17,
+        "delta_ms": 45,
+        "resolved": {
+          "board": 7.34068489074707,
+          "reader": 26.65931510925293
+        },
+        "bounds": {
+          "reader": 26.65625,
+          "board": 7.34375
+        }
+      },
+      {
+        "now_us": 31553091,
+        "frame": 23,
+        "delta_ms": 90,
+        "resolved": {
+          "board": 0.0,
+          "reader": 34.0
+        },
+        "bounds": {
+          "reader": 34.0,
+          "board": 0.0
+        }
+      }
+    ],
+    "physical_present_ms": null,
+    "at_retarget": {
+      "reader": 10.71875,
+      "board": 23.28125
+    },
+    "events": [
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 2,
+        "interruption_policy": "retarget_preserve_velocity",
+        "kind": "track_started",
+        "message": null,
+        "seq": 1,
+        "state": "running",
+        "timestamp_us": 30873938,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 2,
+        "interruption_policy": "retarget_preserve_velocity",
+        "kind": "track_started",
+        "message": null,
+        "seq": 2,
+        "state": "running",
+        "timestamp_us": 30873938,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 3,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 9,
+        "state": "running",
+        "timestamp_us": 30874613,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 3,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 13,
+        "state": "running",
+        "timestamp_us": 30874613,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.21729473769664764
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 4,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 16,
+        "state": "running",
+        "timestamp_us": 30877754,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 4,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 20,
+        "state": "running",
+        "timestamp_us": 30877754,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 1.2071082592010498
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 5,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 24,
+        "state": "running",
+        "timestamp_us": 31283085,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 5,
+        "interruption_policy": null,
+        "kind": "track_completed",
+        "message": null,
+        "seq": 25,
+        "state": "completed",
+        "timestamp_us": 31283085,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 5,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 32,
+        "state": "running",
+        "timestamp_us": 31283085,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 34.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 5,
+        "interruption_policy": null,
+        "kind": "track_completed",
+        "message": null,
+        "seq": 33,
+        "state": "completed",
+        "timestamp_us": 31283085,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 34.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 5,
+        "interruption_policy": "retarget_preserve_velocity",
+        "kind": "track_started",
+        "message": null,
+        "seq": 36,
+        "state": "running",
+        "timestamp_us": 31283085,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 34.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 5,
+        "interruption_policy": "retarget_preserve_velocity",
+        "kind": "track_started",
+        "message": null,
+        "seq": 37,
+        "state": "running",
+        "timestamp_us": 31283085,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 6,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 38,
+        "state": "running",
+        "timestamp_us": 31299752,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 5.071816921234131
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 6,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 39,
+        "state": "running",
+        "timestamp_us": 31299752,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 28.92818260192871
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 7,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 40,
+        "state": "running",
+        "timestamp_us": 31316419,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 9.764410018920898
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 7,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 41,
+        "state": "running",
+        "timestamp_us": 31316419,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 24.2355899810791
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 8,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 42,
+        "state": "running",
+        "timestamp_us": 31328086,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 12.85700225830078
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 8,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 43,
+        "state": "running",
+        "timestamp_us": 31328086,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 21.14299774169922
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 9,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 44,
+        "state": "running",
+        "timestamp_us": 31344753,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 17.004304885864258
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 9,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 45,
+        "state": "running",
+        "timestamp_us": 31344753,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 16.995695114135742
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 10,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 46,
+        "state": "running",
+        "timestamp_us": 31361420,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 20.819435119628903
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 10,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 47,
+        "state": "running",
+        "timestamp_us": 31361420,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 13.180564880371094
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 11,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 48,
+        "state": "running",
+        "timestamp_us": 31373087,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 23.278274536132812
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 11,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 49,
+        "state": "running",
+        "timestamp_us": 31373087,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 10.721725463867188
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 11,
+        "interruption_policy": "retarget_preserve_velocity",
+        "kind": "track_interrupted",
+        "message": "replaced 'indicator-reader-width' (compatible: true)",
+        "seq": 50,
+        "state": "interrupted",
+        "timestamp_us": 31373087,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 10.721725463867188
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 11,
+        "interruption_policy": "retarget_preserve_velocity",
+        "kind": "track_started",
+        "message": null,
+        "seq": 51,
+        "state": "running",
+        "timestamp_us": 31373087,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 10.721725463867188
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 11,
+        "interruption_policy": "retarget_preserve_velocity",
+        "kind": "track_interrupted",
+        "message": "replaced 'indicator-board-width' (compatible: true)",
+        "seq": 52,
+        "state": "interrupted",
+        "timestamp_us": 31373087,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 23.278274536132812
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 11,
+        "interruption_policy": "retarget_preserve_velocity",
+        "kind": "track_started",
+        "message": null,
+        "seq": 53,
+        "state": "running",
+        "timestamp_us": 31373087,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 23.278274536132812
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 12,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 54,
+        "state": "running",
+        "timestamp_us": 31389754,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 19.805828094482425
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 12,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 55,
+        "state": "running",
+        "timestamp_us": 31389754,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 14.194170951843262
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 13,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 56,
+        "state": "running",
+        "timestamp_us": 31406421,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 16.593021392822266
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 13,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 57,
+        "state": "running",
+        "timestamp_us": 31406421,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 17.406978607177734
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 14,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 58,
+        "state": "running",
+        "timestamp_us": 31418088,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 14.475662231445312
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 14,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 59,
+        "state": "running",
+        "timestamp_us": 31418088,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 19.524337768554688
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 15,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 60,
+        "state": "running",
+        "timestamp_us": 31434755,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 11.636190414428713
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 15,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 61,
+        "state": "running",
+        "timestamp_us": 31434755,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 22.36380958557129
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 16,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 62,
+        "state": "running",
+        "timestamp_us": 31451422,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 9.024141311645508
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 16,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 63,
+        "state": "running",
+        "timestamp_us": 31451422,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 24.975858688354492
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 17,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 64,
+        "state": "running",
+        "timestamp_us": 31463089,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 7.34068489074707
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 17,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 65,
+        "state": "running",
+        "timestamp_us": 31463089,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 26.65931510925293
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 18,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 66,
+        "state": "running",
+        "timestamp_us": 31479756,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 5.163068771362305
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 18,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 67,
+        "state": "running",
+        "timestamp_us": 31479756,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 28.836931228637695
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 19,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 68,
+        "state": "running",
+        "timestamp_us": 31496423,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 3.2855682373046875
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 19,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 69,
+        "state": "running",
+        "timestamp_us": 31496423,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 30.714431762695312
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 20,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 70,
+        "state": "running",
+        "timestamp_us": 31513090,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 1.7572650909423828
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 20,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 71,
+        "state": "running",
+        "timestamp_us": 31513090,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 32.24273681640625
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 21,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 72,
+        "state": "running",
+        "timestamp_us": 31529757,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.6475658416748047
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 21,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 73,
+        "state": "running",
+        "timestamp_us": 31529757,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 33.35243225097656
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 22,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 74,
+        "state": "running",
+        "timestamp_us": 31546424,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.05787467956542969
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 22,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 75,
+        "state": "running",
+        "timestamp_us": 31546424,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 33.94212341308594
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 23,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 76,
+        "state": "running",
+        "timestamp_us": 31553091,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-board",
+        "frame_index": 23,
+        "interruption_policy": null,
+        "kind": "track_completed",
+        "message": null,
+        "seq": 77,
+        "state": "completed",
+        "timestamp_us": 31553091,
+        "track_id": "indicator-board-width",
+        "value": {
+          "kind": "scalar",
+          "value": 0.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": null,
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 23,
+        "interruption_policy": null,
+        "kind": "track_sampled",
+        "message": null,
+        "seq": 78,
+        "state": "running",
+        "timestamp_us": 31553091,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 34.0
+        },
+        "velocity": [
+          0.0
+        ]
+      },
+      {
+        "capability": {
+          "status": "supported"
+        },
+        "channel": "width",
+        "element_id": "indicator-reader",
+        "frame_index": 23,
+        "interruption_policy": null,
+        "kind": "track_completed",
+        "message": null,
+        "seq": 79,
+        "state": "completed",
+        "timestamp_us": 31553091,
+        "track_id": "indicator-reader-width",
+        "value": {
+          "kind": "scalar",
+          "value": 34.0
+        },
+        "velocity": [
+          0.0
+        ]
+      }
+    ],
+    "restored": "live_debug",
+    "reader_progress": [
+      {
+        "delta_ms": 90,
+        "resolved": 26.95448303222656,
+        "bounds": 26.953125
+      },
+      {
+        "delta_ms": 45,
+        "resolved": 22.812076568603516,
+        "bounds": 22.8125
+      },
+      {
+        "delta_ms": 135,
+        "resolved": 16.0,
+        "bounds": 16.0
+      }
+    ]
+  },
+  "active_target": {
+    "arch": "x86_64",
+    "backend": "rune",
+    "buildProfile": "release",
+    "engine": "spidermonkey",
+    "executionMode": "native-window",
+    "framework": "foundation",
+    "freshVmReplay": true,
+    "gpuRenderer": "unknown",
+    "l0_l4_tiers": {
+      "L0_observation_trace": true,
+      "L1_typed_intervention": true,
+      "L2_eval_hooks_fakes": true,
+      "L3_breakpoint_pause": true,
+      "L4_paused_frame_eval": true
+    },
+    "os": "linux",
+    "sourceReload": false,
+    "t4_gpu_present_latency_ms": null
+  },
+  "os": "linux",
+  "display": "Xvfb",
+  "lifecycle": [
+    {
+      "operation": "pack",
+      "result": {
+        "digest": "459bfa31ad26b76821bf284577bc9cf7f30d5fd1b266773022e6b19acb335088",
+        "version": 1
+      }
+    },
+    {
+      "operation": "stage",
+      "result": {
+        "active": null,
+        "grant_epoch": 1,
+        "highest": null,
+        "installation": "8735034a8da93dad02e62a442ed883a4db10525f4d78821818b4b2cc7da7af9c",
+        "pending": {
+          "digest": "459bfa31ad26b76821bf284577bc9cf7f30d5fd1b266773022e6b19acb335088",
+          "version": 1
+        },
+        "previous": null,
+        "publisher": "030814a13c08b61670d83353447c2d7b59605a7dc2231a18d03c94f3bb053dd2",
+        "recovery": null,
+        "trial": null
+      }
+    },
+    {
+      "operation": "first_frame",
+      "version": 1,
+      "recovery": null
+    },
+    {
+      "operation": "uninstall",
+      "rejected": "installation busy"
+    },
+    {
+      "operation": "stage",
+      "rejected": "invalid signature"
+    },
+    {
+      "operation": "pack",
+      "result": {
+        "digest": "8aac807a35dcbf48fb63093eda6cbf7ee48dd95eb050d001385f31e4ff18ec98",
+        "version": 2
+      }
+    },
+    {
+      "operation": "stage",
+      "result": {
+        "active": {
+          "digest": "459bfa31ad26b76821bf284577bc9cf7f30d5fd1b266773022e6b19acb335088",
+          "version": 1
+        },
+        "grant_epoch": 1,
+        "highest": {
+          "digest": "459bfa31ad26b76821bf284577bc9cf7f30d5fd1b266773022e6b19acb335088",
+          "version": 1
+        },
+        "installation": "8735034a8da93dad02e62a442ed883a4db10525f4d78821818b4b2cc7da7af9c",
+        "pending": {
+          "digest": "8aac807a35dcbf48fb63093eda6cbf7ee48dd95eb050d001385f31e4ff18ec98",
+          "version": 2
+        },
+        "previous": null,
+        "publisher": "030814a13c08b61670d83353447c2d7b59605a7dc2231a18d03c94f3bb053dd2",
+        "recovery": null,
+        "trial": null
+      }
+    },
+    {
+      "operation": "first_frame",
+      "version": 1,
+      "recovery": "previous trial stopped before first frame"
+    },
+    {
+      "operation": "pack",
+      "result": {
+        "digest": "391215fa5246280f073f87a8b6ddaf1e51a31746b37c5760d092ef7ad7f538e7",
+        "version": 2
+      }
+    },
+    {
+      "operation": "stage",
+      "result": {
+        "active": {
+          "digest": "459bfa31ad26b76821bf284577bc9cf7f30d5fd1b266773022e6b19acb335088",
+          "version": 1
+        },
+        "grant_epoch": 1,
+        "highest": {
+          "digest": "459bfa31ad26b76821bf284577bc9cf7f30d5fd1b266773022e6b19acb335088",
+          "version": 1
+        },
+        "installation": "8735034a8da93dad02e62a442ed883a4db10525f4d78821818b4b2cc7da7af9c",
+        "pending": {
+          "digest": "391215fa5246280f073f87a8b6ddaf1e51a31746b37c5760d092ef7ad7f538e7",
+          "version": 2
+        },
+        "previous": null,
+        "publisher": "030814a13c08b61670d83353447c2d7b59605a7dc2231a18d03c94f3bb053dd2",
+        "recovery": null,
+        "trial": null
+      }
+    },
+    {
+      "operation": "first_frame",
+      "version": 2,
+      "recovery": null
+    },
+    {
+      "operation": "rollback",
+      "result": {
+        "active": {
+          "digest": "391215fa5246280f073f87a8b6ddaf1e51a31746b37c5760d092ef7ad7f538e7",
+          "version": 2
+        },
+        "grant_epoch": 1,
+        "highest": {
+          "digest": "391215fa5246280f073f87a8b6ddaf1e51a31746b37c5760d092ef7ad7f538e7",
+          "version": 2
+        },
+        "installation": "8735034a8da93dad02e62a442ed883a4db10525f4d78821818b4b2cc7da7af9c",
+        "pending": {
+          "digest": "459bfa31ad26b76821bf284577bc9cf7f30d5fd1b266773022e6b19acb335088",
+          "version": 1
+        },
+        "previous": {
+          "digest": "459bfa31ad26b76821bf284577bc9cf7f30d5fd1b266773022e6b19acb335088",
+          "version": 1
+        },
+        "publisher": "030814a13c08b61670d83353447c2d7b59605a7dc2231a18d03c94f3bb053dd2",
+        "recovery": null,
+        "trial": null
+      }
+    },
+    {
+      "operation": "first_frame",
+      "version": 1,
+      "recovery": null
+    },
+    {
+      "operation": "uninstall",
+      "result": {
+        "cavetto_home_preserved": true,
+        "data_policy": "retain",
+        "installation": "8735034a8da93dad02e62a442ed883a4db10525f4d78821818b4b2cc7da7af9c",
+        "packages_removed": 3
+      }
+    },
+    {
+      "operation": "stage",
+      "result": {
+        "active": null,
+        "grant_epoch": 2,
+        "highest": {
+          "digest": "391215fa5246280f073f87a8b6ddaf1e51a31746b37c5760d092ef7ad7f538e7",
+          "version": 2
+        },
+        "installation": "8735034a8da93dad02e62a442ed883a4db10525f4d78821818b4b2cc7da7af9c",
+        "pending": {
+          "digest": "391215fa5246280f073f87a8b6ddaf1e51a31746b37c5760d092ef7ad7f538e7",
+          "version": 2
+        },
+        "previous": null,
+        "publisher": "030814a13c08b61670d83353447c2d7b59605a7dc2231a18d03c94f3bb053dd2",
+        "recovery": null,
+        "trial": null
+      }
+    },
+    {
+      "operation": "first_frame",
+      "version": 2,
+      "recovery": null
+    },
+    {
+      "operation": "uninstall",
+      "result": {
+        "app_data_deleted": true,
+        "cavetto_home_preserved": true,
+        "data_policy": "delete",
+        "installation": "8735034a8da93dad02e62a442ed883a4db10525f4d78821818b4b2cc7da7af9c",
+        "packages_removed": 1,
+        "reclaimed_bytes": 7073947,
+        "reclaimed_files": 75
+      }
+    }
+  ],
+  "restore_verified": true,
+  "grant_epoch_rotated": true,
+  "save_recovery": [
+    "recovered",
+    "unknown",
+    "conflict"
+  ]
+}

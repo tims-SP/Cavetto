@@ -8,6 +8,38 @@ export interface RuntimeResponse<T = unknown> {
   error?: { code?: string; message?: string; retryable?: boolean };
 }
 
+/** Host outcome and operation receipt returned by the host.input RPC. */
+export interface HostInputResult {
+  receipt: {
+    operation_id: string;
+    trace_id: string;
+    span_id: string;
+    overall_ok: boolean;
+    stages: Record<string, { status: string; frame_id: string | null; scene_revision: number | null }>;
+  };
+  outcome: {
+    route: "host_input";
+    eventDispatched: boolean;
+    routedPublicId: string | null;
+    sequence: number;
+    sceneRevision: number;
+    frameId: string | null;
+    frameChanged: boolean;
+  };
+  sceneRevision: number;
+  frameId: string | null;
+}
+
+/** A control dispatch verified against the corresponding host.input result. */
+export interface HostInputDispatch {
+  backend: string;
+  generationId: string;
+  inputKind: string;
+  sessionId: string;
+  storeSequence: number;
+  targetId: string | null;
+}
+
 export interface ScenarioStep {
   action: "click" | "input" | "type" | "toggle" | "change" | "dismiss";
   target_id?: string;
@@ -67,11 +99,13 @@ export declare function computeLatencyStats(samplesUs: number[]): LatencyStats;
 
 export declare class CavettoTestSdkClient {
   endpoint: string;
+  /** Active credential. Do not log it or store it in test artifacts. */
   token: string;
   principalId: string;
   leaseEpoch: number | null;
   allowSelfSignedLoopback: boolean;
 
+  /** Uses CAVETTO_DEV_RUNTIME_TOKEN when token is omitted. Throws if neither supplies a credential. */
   constructor(opts?: {
     endpoint?: string;
     token?: string;
@@ -87,14 +121,15 @@ export declare class CavettoTestSdkClient {
   observe(opts?: Record<string, unknown>): Promise<RuntimeResponse>;
   diff(opts?: Record<string, unknown>): Promise<RuntimeResponse>;
   query(criteria: Record<string, unknown>): Promise<RuntimeResponse>;
-  act(targetId: string, action?: string, value?: unknown): Promise<RuntimeResponse>;
-  actTimed(targetId: string, action?: string, value?: unknown): Promise<{ response: RuntimeResponse; rttUs: number }>;
-  actAt(point: [number, number], action?: string, value?: unknown): Promise<RuntimeResponse>;
+  act(targetId: string, action?: string, value?: unknown): Promise<RuntimeResponse<HostInputResult>>;
+  actTimed(targetId: string, action?: string, value?: unknown): Promise<{ response: RuntimeResponse<HostInputResult>; rttUs: number }>;
+  actAt(point: [number, number], action?: string, value?: unknown): Promise<RuntimeResponse<HostInputResult>>;
   invoke(targetId: string, action?: string, value?: unknown): Promise<RuntimeResponse>;
   waitFor(cond: Record<string, unknown>): Promise<RuntimeResponse>;
   waitForId(targetId: string, timeoutMs?: number, state?: string): Promise<RuntimeResponse>;
   reloadApp(): Promise<RuntimeResponse>;
   trace(filter?: Record<string, unknown>): Promise<RuntimeResponse>;
+  traceHostInput(input: HostInputResult): Promise<HostInputDispatch>;
   runScenario(scenario: ScenarioSpec): Promise<RuntimeResponse>;
   capture(): Promise<RuntimeResponse>;
   readArtifact(relativeKey: string): Promise<RuntimeResponse>;
@@ -104,6 +139,17 @@ export declare class CavettoTestSdkClient {
   inspectExpand(handleId: string): Promise<RuntimeResponse>;
   grantCapability(capabilityId: string, scope?: Record<string, unknown>): Promise<RuntimeResponse>;
   runMatchedBenchmark(steps?: number): Promise<RuntimeResponse<MatchedBenchResult>>;
+  clockSetMode(mode?: string): Promise<RuntimeResponse>;
+  clockReset(startUs?: number, mode?: string): Promise<RuntimeResponse>;
+  clockAdvance(deltaMs?: number): Promise<RuntimeResponse>;
+  clockStepFrame(dtMs?: number | null): Promise<RuntimeResponse>;
+  motionSnapshot(filter?: Record<string, unknown>): Promise<RuntimeResponse>;
+  motionGraph(): Promise<RuntimeResponse>;
+  motionTrace(limit?: number): Promise<RuntimeResponse>;
+  motionEvaluate(spec: Record<string, unknown>): Promise<RuntimeResponse>;
+  motionReport(spec: Record<string, unknown>): Promise<RuntimeResponse>;
+  uiTrajectory(steps: unknown[]): Promise<RuntimeResponse>;
+  renderStats(): Promise<RuntimeResponse>;
   sessionCapabilities(): Promise<RuntimeResponse>;
   stateList(): Promise<RuntimeResponse>;
   stateRead(providerId: string): Promise<RuntimeResponse>;

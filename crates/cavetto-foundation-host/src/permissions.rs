@@ -4,14 +4,63 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
+#[test]
+fn bundled_release_validates_roles_and_uses_the_embedded_welcome_feed() {
+    let source = "void 0";
+    let packages = || {
+        APPS.into_iter()
+            .map(|role| {
+                let manifest = json!({
+                    "artifact_id": format!("{role}:release"),
+                    "artifact_digest": sha256_hex(source.as_bytes()),
+                });
+                (source, manifest.to_string())
+            })
+            .collect::<Vec<_>>()
+    };
+    let release = Sources::bundled_release(packages(), vec![], None).unwrap();
+    let welcome =
+        storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml")).unwrap();
+    assert_eq!(release.articles[0].id, welcome[0].id);
+    let mut swapped = packages();
+    swapped.swap(BOARD, FILES);
+    assert!(Sources::bundled_release(swapped, vec![], None).is_err());
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("missing.xml");
+    assert!(Sources::installed_with_skins(packages(), vec![], &missing).is_err());
+}
+
 // Test providers run inside the normal SpiderMonkey workers. Every provider
 // deliberately reuses local button 2. A click forwards its value as a request,
 // so both legitimate and disallowed requests cross the normal drain boundary.
 fn provider(name: &str) -> Bundle {
-    provider_with_setup(name, "")
+    provider_with_buttons(name, &[])
 }
 
-fn provider_with_setup(name: &str, setup: &str) -> Bundle {
+pub(super) fn provider_with_buttons(name: &str, buttons: &[&str]) -> Bundle {
+    versioned_provider(name, buttons, None)
+}
+
+fn versioned_provider(name: &str, buttons: &[&str], version: Option<u64>) -> Bundle {
+    installed_provider(name, buttons, version, None)
+}
+
+fn installed_provider(
+    name: &str,
+    buttons: &[&str],
+    version: Option<u64>,
+    installation: Option<&str>,
+) -> Bundle {
+    provider_script(name, buttons, version, installation, "")
+}
+
+fn provider_script(
+    name: &str,
+    buttons: &[&str],
+    version: Option<u64>,
+    installation: Option<&str>,
+    setup: &str,
+) -> Bundle {
     let script = r#"
         const role = "ROLE";
         if (__cavettoCapabilityCall("os.health", "probe").status !== "denied")
@@ -24,11 +73,19 @@ fn provider_with_setup(name: &str, setup: &str) -> Bundle {
         if (role === "shell") batch.push(
             ["create", 3, "element", "column", ""],
             ["attr", 3, "id", "app-surface"], ["insert", 1, 3, null]);
+        BUTTONS.forEach((id, offset) => {
+            const node = 4 + offset;
+            batch.push(["create", node, "element", "button", ""],
+                ["attr", node, "id", id], ["event", node, "click", true],
+                ["insert", 1, node, null]);
+        });
         cavettoEmit(JSON.stringify(batch));
         let request = null;
         globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
         globalThis.__cavettoReceive = message => {
             if (message.type === "state") {
+                if (message.value.workspace?.findRequest && role !== "shell")
+                    throw Error("Find command leaked to " + role);
                 if (role !== "file-manager" && (["task", "picker", "files"]
                         .some(field => field in message.value) ||
                         (["reader", "board", "shell"].includes(role) && "receipt" in message.value)))
@@ -41,11 +98,14 @@ fn provider_with_setup(name: &str, setup: &str) -> Bundle {
             return JSON.stringify(value);
         };
     "#;
-    let script = format!("{setup}\n{script}").replace("ROLE", name);
+    let script = format!("{setup}\n{script}").replace("ROLE", name)
+        .replace("BUTTONS", &json!(buttons).to_string());
     let manifest = json!({
         "node_compat": !setup.is_empty(),
         "artifact_id": format!("{name}:release"),
         "artifact_digest": format!("{:x}", Sha256::digest(script.as_bytes())),
+        "version": version,
+        "installation": installation,
     });
     Bundle::from_trusted_manifest(&manifest.to_string(), script).unwrap()
 }
@@ -75,6 +135,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("library");
     let sources = Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: std::collections::BTreeMap::new(),
         articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
@@ -83,7 +144,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     let other = sources.articles[1].id.clone();
     let mut core = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
     let mut app = Workspace::start(&mut core, sources, root.clone())?;
-    let targets = app.targets;
+    let targets: Vec<_> = app.apps.values().map(|app| app.target).collect();
     let denied = |app: &mut Workspace, core: &mut Runtime, owner, request| {
         let revision = app.scene().revision();
         let err = send(app, core, owner, request).unwrap_err();
@@ -112,9 +173,43 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     denied(
         &mut app,
         &mut core,
+        SHELL,
+        json!({"action":"read_collected","id":article}),
+    );
+    denied(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"read_collected","id":other}),
+    );
+    denied(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"read_collected","id":"unknown"}),
+    );
+    send(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"read_collected","id":article}),
+    )?;
+    assert_eq!(app.active, READER);
+    send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
+    assert_eq!(app.active, BOARD);
+    denied(
+        &mut app,
+        &mut core,
         BOARD,
         json!({"action":"save_as","id":other}),
     );
+    denied(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"remove","id":other}),
+    );
+    denied(&mut app, &mut core, BOARD, json!({"action":"retry_board"}));
     assert!(app.picker.is_none());
     send(
         &mut app,
@@ -134,7 +229,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     assert!(!root.join("board.json").exists());
     assert!(app
         .core
-        .data_dir(&app.subjects[BOARD])?
+        .data_dir(&app.apps[&BOARD].subject)?
         .join("board.json")
         .is_file());
     send(&mut app, &mut core, SHELL, json!({"action":"reader"}))?;
@@ -184,8 +279,13 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
         denied(&mut app, &mut core, BOARD, cancel.clone());
         send(&mut app, &mut core, SHELL, json!({"action":"files"}))?;
-        let save_id = app.active_task.as_ref().expect("active save task").0.clone();
-        let files_sub = app.subjects[FILES].clone();
+        let save_id = app
+            .active_task
+            .as_ref()
+            .expect("active save task")
+            .0
+            .clone();
+        let files_sub = app.apps[&FILES].subject.clone();
         let snap = app
             .core
             .tasks()
@@ -204,11 +304,13 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         assert!(!root.join("last-save.json").exists());
         assert!(!app
             .core
-            .data_dir(&app.subjects[FILES])?
+            .data_dir(&app.apps[&FILES].subject)?
             .join("last-save.json")
             .exists());
         previous = Some(id);
     }
+    drop(guard);
+    // A valid Exchange delegation cannot override the provider's OS policy.
     send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
     send(
         &mut app,
@@ -216,8 +318,29 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         BOARD,
         json!({"action":"save_as","id":article}),
     )?;
-    let board_sub = app.subjects[BOARD].clone();
-    let files_sub = app.subjects[FILES].clone();
+    let files_sub = app.apps[&FILES].subject.clone();
+    let before = app.core.tasks().history(&files_sub)?;
+    app.core
+        .gateway(&files_sub)?
+        .set_os_denied(files_sub.generation(), "file.picker", true)?;
+    send(&mut app, &mut core, FILES, json!({"action":"documents"}))?;
+    assert_eq!(app.status, "Save access expired or denied");
+    assert!(matches!(app.receipt, Some(Receipt::Failed { .. })));
+    assert!(!app.saving() && app.picker.is_none());
+    assert_eq!(app.core.tasks().history(&files_sub)?, before);
+    assert!(storage::files(&root).unwrap().is_empty());
+    app.core
+        .gateway(&files_sub)?
+        .set_os_denied(files_sub.generation(), "file.picker", false)?;
+
+    send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
+    send(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"save_as","id":article}),
+    )?;
+    let board_sub = app.apps[&BOARD].subject.clone();
     app.core
         .exchange()
         .revoke(&board_sub, &files_sub, Operation::Save, 1);
@@ -230,6 +353,111 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         assert!(core.scene(target).is_err());
         assert!(core.message(target, &json!({"type":"drain"})).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn cancelled_waiter_preserves_the_last_receipt_and_reload_verifies_it() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("apps/foundation");
+    let spaces = Workspace::native_spaces(home.clone(), dir.path().join("system"))?;
+    let sources = || Sources {
+        default_feed: true,
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+            .unwrap(),
+    };
+    let story = sources().articles.remove(0);
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources(), spaces.clone())?;
+    let wait = |app: &mut Workspace, runtime: &mut Runtime| -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.saving() {
+            assert!(Instant::now() < deadline, "save did not finish");
+            app.poll(runtime)?;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    };
+    send(
+        &mut app,
+        &mut runtime,
+        READER,
+        json!({"action":"collect","id":story.id}),
+    )?;
+    send(
+        &mut app,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":story.id}),
+    )?;
+    send(&mut app, &mut runtime, FILES, json!({"action":"archive"}))?;
+    wait(&mut app, &mut runtime)?;
+    let file = match &app.receipt {
+        Some(Receipt::Saved {
+            file,
+            sha256,
+            bytes,
+        }) => {
+            assert_eq!(sha256, &story.id);
+            assert_eq!(*bytes, story.bytes.len());
+            assert!(file.starts_with("Archive/"));
+            home.join(file)
+        }
+        other => panic!("expected verified save, got {other:?}"),
+    };
+    assert_eq!(fs::read(&file).unwrap(), story.bytes);
+    let state = app
+        .core
+        .data_dir(&app.apps[&FILES].subject)?
+        .join("last-save.json");
+    let original = fs::read(&state).unwrap();
+    let lease = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(home.join(".save.lock"))
+        .unwrap();
+    lease.lock().unwrap();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    send(
+        &mut app,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":story.id}),
+    )?;
+    send(&mut app, &mut runtime, FILES, json!({"action":"documents"}))?;
+    assert!(app.saving());
+    assert!(app
+        .reload_with(&mut runtime, sources(), |_, _| Ok(()))
+        .is_err());
+    assert_eq!(fs::read(&state).unwrap(), original);
+    let id = app.snapshot.as_ref().unwrap()["id"].clone();
+    send(
+        &mut app,
+        &mut runtime,
+        FILES,
+        json!({"action":"stop","id":id}),
+    )?;
+    wait(&mut app, &mut runtime)?;
+    assert!(matches!(app.receipt, Some(Receipt::Cancelled)));
+    assert_eq!(fs::read(&state).unwrap(), original);
+    drop(lease);
+    app.close(&mut runtime);
+
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources(), spaces)?;
+    assert!(matches!(app.receipt, Some(Receipt::Saved { .. })));
+    fs::write(&file, b"edited outside the application").unwrap();
+    app.reload_with(&mut runtime, sources(), |_, _| Ok(()))?;
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert_eq!(fs::read(&file).unwrap(), b"edited outside the application");
+    assert_eq!(fs::read(&state).unwrap(), original);
+    fs::write(&state, b"{").unwrap();
+    app.reload_with(&mut runtime, sources(), |_, _| Ok(()))?;
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert_eq!(fs::read(&state).unwrap(), b"{");
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    app.close(&mut runtime);
     Ok(())
 }
 
@@ -269,6 +497,138 @@ fn test_skin_bundle(artifact: &str, include_aux: bool) -> Bundle {
 }
 
 #[test]
+fn native_vm_storage_belongs_to_the_installed_sandbox_across_restarts() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("apps/foundation");
+    let system = dir.path().join("system");
+    let spaces = Workspace::native_spaces(home.clone(), system.clone())?;
+    let sources = || Sources {
+        default_feed: true,
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml")).unwrap(),
+    };
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    for _ in 0..2 {
+        let mut workspace =
+            Workspace::start_with_spaces(&mut runtime, sources(), spaces.clone())?;
+        assert!(workspace.core.recovery_issues().is_empty());
+        assert!(workspace.receipt.is_none());
+        assert_eq!(workspace.root, home);
+        assert_eq!(workspace.core.spaces(), &spaces);
+        workspace.reload_with(&mut runtime, sources(), |_, _| Ok(()))?;
+        for role in APPS {
+            let path = workspace.core.app_sandbox_dir(role)?;
+            assert_eq!(path.parent(), Some(spaces.sandbox_root.as_path()));
+            assert!(path.join("storage").is_dir());
+            assert!(path.join("grant-owner").is_file());
+        }
+        workspace.close(&mut runtime);
+        let count_dirs = |path: &Path| {
+            fs::read_dir(path)
+                .unwrap()
+                .map(Result::unwrap)
+                .filter(|entry| entry.file_type().unwrap().is_dir())
+                .count()
+        };
+        assert_eq!(count_dirs(&system.join("installs")), APPS.len());
+        assert_eq!(count_dirs(&spaces.sandbox_root), APPS.len());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn source_generation_rejects_a_redirected_storage_directory() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(other.path(), app.path().join("storage")).unwrap();
+    let mut runtime = Runtime::new(dir.path().to_owned(), Duration::from_secs(3))?;
+    runtime
+        .activate_in_sandbox(provider("shell"), &[], app.path().to_owned())
+        .expect_err("storage must remain in the trusted sandbox");
+    assert_eq!(other.path().read_dir().unwrap().count(), 0);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn files_panel_contains_only_authorized_names_and_survives_a_redirected_folder(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("apps/foundation");
+    let spaces = Workspace::native_spaces(home.clone(), dir.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let sources = Sources {
+        default_feed: true,
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
+    };
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces)?;
+    let docs = home.join("Documents");
+    fs::create_dir(&docs).unwrap();
+    fs::write(docs.join("article-not-a-public-reference.txt"), b"data").unwrap();
+    fs::write(docs.join("article-0123456789abcdef.txt"), b"article").unwrap();
+    let imports = home.join("Imports");
+    fs::create_dir(&imports).unwrap();
+    fs::write(imports.join("江上.TXT"), b"book").unwrap();
+    fs::write(imports.join("maple.png"), b"image").unwrap();
+    let payload = app.provider_payload(FILES)?.unwrap();
+    assert_eq!(
+        payload["files"],
+        json!([
+            "Documents/article-0123456789abcdef.txt",
+            "Imports/maple.png",
+            "Imports/江上.TXT"
+        ])
+    );
+    assert_eq!(payload["storage"]["cavetto_home"]["file_count"], 4);
+    let serialized = payload.to_string();
+    assert!(!serialized.contains("not-a-public-reference"));
+    assert!(!serialized.contains("sandbox_dir") && !serialized.contains("sha256"));
+    let private = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(private.path(), home.join("Archive")).unwrap();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"files"}))?;
+    let denied = app.provider_payload(FILES)?.unwrap();
+    assert!(denied["listError"].is_string());
+    assert_eq!(denied["files"], json!([]));
+    let revision = app.scene().revision();
+    // Neither extra fields nor a message drained from an unrelated button
+    // can produce an OS prompt, even from the Files provider itself.
+    for request in [
+        json!({"action":"import_files","path":"/tmp/private.txt"}),
+        json!({"action":"open_home_folder","path":"/"}),
+        json!({"action":"import_files"}),
+        json!({"action":"open_home_folder"}),
+        json!({"action":"cancel_import"}),
+    ] {
+        assert!(send(&mut app, &mut runtime, FILES, request).is_err());
+        assert_eq!(app.scene().revision(), revision);
+        assert!(app.library.request.is_none());
+    }
+    for action in ["import_files", "open_home_folder", "cancel_import"] {
+        assert!(serde_json::from_value::<Action>(json!({"action":action})).is_ok());
+        assert!(
+            serde_json::from_value::<Action>(json!({"action":action,"path":"private"})).is_err()
+        );
+    }
+    let files = app.apps[&FILES].subject.clone();
+    app.core
+        .gateway(&files)?
+        .set_os_denied(files.generation(), "file.picker", true)?;
+    let os_denied = app.provider_payload(FILES)?.unwrap();
+    assert_eq!(os_denied["canImportFiles"], false);
+    assert_eq!(os_denied["canOpenHome"], false);
+    send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+    assert_eq!(app.active, READER);
+    assert!(private.path().read_dir().unwrap().next().is_none());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
 fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let root_broken = dir.path().join("broken");
@@ -277,6 +637,7 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
 
     let mut core = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
     let broken_sources = Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles: articles.clone(),
@@ -316,12 +677,40 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
     // Valid shell-deck mounts both app-surface (Reader) and aux-surface (Board) concurrently.
     let root_deck = dir.path().join("deck");
     let deck_sources = Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles,
     }
     .with_skin("shell-deck", test_skin_bundle("shell-deck", true));
-    let mut deck = Workspace::start(&mut core, deck_sources, root_deck)?;
+    let mut deck = Workspace::start(&mut core, deck_sources, root_deck.clone())?;
+    let standard_shell = deck.shell();
+    let provider_targets = |deck: &Workspace| {
+        deck.apps
+            .values()
+            .skip(1)
+            .map(|app| app.target)
+            .collect::<Vec<_>>()
+    };
+    let providers = provider_targets(&deck);
+
+    // A valid candidate whose preference cannot commit must leave every
+    // existing mount operational. A directory is unwritable as a normal file
+    // even when this test runs as a privileged user.
+    let preference = root_deck.join("presentation/shell.json");
+    fs::remove_file(&preference).unwrap();
+    fs::create_dir(&preference).unwrap();
+    send(
+        &mut deck,
+        &mut core,
+        SHELL,
+        json!({"action": "switch_skin", "skin": "deck"}),
+    )
+    .expect_err("a failed preference write must reject the switch");
+    assert_eq!(deck.shell(), standard_shell);
+    assert_eq!(deck.skin(), Skin::columns());
+    send(&mut deck, &mut core, SHELL, json!({"action":"reader"}))?;
+    fs::remove_dir(&preference).unwrap();
 
     send(
         &mut deck,
@@ -330,6 +719,8 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
         json!({"action": "switch_skin", "skin": "deck"}),
     )?;
     assert_eq!(deck.skin(), cavetto_core::presentation::Skin::deck());
+    assert!(core.scene(standard_shell).is_err());
+    assert_eq!(provider_targets(&deck), providers);
     assert!(deck.scene().find_by_public_id("app-surface").is_some());
     assert!(deck.scene().find_by_public_id("aux-surface").is_some());
 
@@ -389,6 +780,26 @@ fn replaceable_skin_rollback_and_multi_root_deck_isolation() -> Result<(), Strin
     assert!(deck.scene().find_by_public_id(APPS[BOARD]).is_some());
     assert!(deck.scene().find_by_public_id(APPS[READER]).is_none());
 
+    // A normal return also replaces only the shell. The pending Files
+    // confirmation remains bound to the same generation.
+    let previous_deck = deck.shell();
+    send(
+        &mut deck,
+        &mut core,
+        SHELL,
+        json!({"action": "switch_skin", "skin": "columns"}),
+    )?;
+    assert!(core.scene(previous_deck).is_err());
+    assert_eq!(provider_targets(&deck), providers);
+    assert!(deck.picker.is_some());
+    assert!(deck.scene().find_by_public_id("aux-surface").is_none());
+    send(
+        &mut deck,
+        &mut core,
+        SHELL,
+        json!({"action": "switch_skin", "skin": "deck"}),
+    )?;
+
     // Recover resets Skin back to default Columns layout and drops aux-surface companion.
     deck.recover_shell(&mut core)?;
     assert_eq!(deck.skin(), cavetto_core::presentation::Skin::columns());
@@ -422,6 +833,7 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
 
     let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
     let sources = || Sources {
+        default_feed: true,
         bundles: APPS.into_iter().map(provider).collect(),
         skins: BTreeMap::new(),
         articles: articles.clone(),
@@ -461,7 +873,7 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
 
     send(&mut app, &mut core, SHELL, json!({"action":"images"}))?;
     send(&mut app, &mut core, IMAGES, json!({"action":"images_import","path":"sample.png"}))?;
-    let image_payload = app.images.payload(&root);
+    let image_payload = app.media.images.payload(&root);
     let image_id = image_payload["selected"].as_str().ok_or("image not selected")?.to_string();
     send(&mut app, &mut core, IMAGES, json!({"action":"images_edit","id":image_id,"edit":"rotate"}))?;
     send(&mut app, &mut core, IMAGES, json!({"action":"images_edit","id":image_id,"edit":"favorite"}))?;
@@ -471,109 +883,1111 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     let exported = home_root.join(format!("Documents/images/image-{image_id}.png"));
     assert!(exported.is_file());
     send(&mut app, &mut core, IMAGES, json!({"action":"images_export","id":image_id}))?;
-    assert_eq!(app.images.payload(&root)["receipt"]["status"], "conflict");
+    assert_eq!(app.media.images.payload(&root)["receipt"]["status"], "conflict");
     send(&mut app, &mut core, IMAGES, json!({"action":"images_import","path":"sample2.png"}))?;
-    let second_image = app.images.payload(&root)["items"]
+    let second_image = app.media.images.payload(&root)["items"]
         .as_array()
         .and_then(|items| items.iter().find(|item| item["id"] != image_id))
         .and_then(|item| item["id"].as_str())
         .ok_or("second image missing")?
         .to_string();
     send(&mut app, &mut core, IMAGES, json!({"action":"images_select","id":second_image}))?;
-    assert_eq!(app.images.payload(&root)["selected"], second_image.as_str());
+    assert_eq!(app.media.images.payload(&root)["selected"], second_image.as_str());
     send(&mut app, &mut core, IMAGES, json!({"action":"images_edit","id":second_image,"edit":"bogus"}))
         .expect_err("invalid image edit rejected");
     send(&mut app, &mut core, IMAGES, json!({"action":"images_tag","id":second_image,"tag":"x".repeat(33)}))
         .expect_err("overlong image tag rejected");
     send(&mut app, &mut core, IMAGES, json!({"action":"images_remove","id":second_image}))?;
-    assert_eq!(app.images.payload(&root)["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(app.media.images.payload(&root)["items"].as_array().map(Vec::len), Some(1));
     let cache_dir = app.core.app_cache_dir("images").map_err(|e| e.to_string())?;
     assert!(fs::read_dir(&cache_dir).unwrap().next().is_some());
 
     send(&mut app, &mut core, SHELL, json!({"action":"books"}))?;
-    send(&mut app, &mut core, BOOKS, json!({"action":"books_import","path":"notes.txt"}))?;
-    send(&mut app, &mut core, BOOKS, json!({"action":"books_page","delta":1}))?;
-    send(&mut app, &mut core, BOOKS, json!({"action":"books_bookmark"}))?;
-    send(&mut app, &mut core, BOOKS, json!({"action":"books_excerpt"}))?;
-    send(&mut app, &mut core, BOOKS, json!({"action":"books_export","index":0}))?;
-    let book_business = app.core.data_dir(&app.subjects[BOOKS]).map_err(|e| e.to_string())?;
-    let book_payload = app.books.payload(&root, &book_business);
+    send(
+        &mut app,
+        &mut core,
+        BOOKS,
+        json!({"action":"books_import","path":"notes.txt"}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        BOOKS,
+        json!({"action":"books_page","delta":1}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        BOOKS,
+        json!({"action":"books_bookmark"}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        BOOKS,
+        json!({"action":"books_excerpt"}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        BOOKS,
+        json!({"action":"books_export","index":0}),
+    )?;
+    let book_business = app
+        .core
+        .data_dir(&app.apps[&BOOKS].subject)
+        .map_err(|e| e.to_string())?;
+    let book_payload = app.media.books.payload(&root, &book_business);
     let book_file = book_payload["receipt"]["file"].as_str().ok_or("book export missing")?.to_string();
     assert_eq!(book_payload["receipt"]["status"], "saved");
     assert!(home_root.join(&book_file).is_file());
     send(&mut app, &mut core, BOOKS, json!({"action":"books_export","index":0}))?;
     assert_eq!(
-        app.books.payload(&root, &book_business)["receipt"]["status"],
+        app.media.books.payload(&root, &book_business)["receipt"]["status"],
         "conflict"
     );
     send(&mut app, &mut core, BOOKS, json!({"action":"books_export","index":99}))
         .expect_err("missing excerpt rejected");
     send(&mut app, &mut core, BOOKS, json!({"action":"books_import","path":"notes2.txt"}))?;
-    let second_book = app.books.payload(&root, &book_business)["shelf"]
+    let second_book = app.media.books.payload(&root, &book_business)["shelf"]
         .as_array()
-        .and_then(|shelf| shelf.iter().find(|book| book["id"] != app.books.payload(&root, &book_business)["current"]))
+        .and_then(|shelf| shelf.iter().find(|book| book["id"] != app.media.books.payload(&root, &book_business)["current"]))
         .and_then(|book| book["id"].as_str())
         .ok_or("second book missing")?
         .to_string();
     send(&mut app, &mut core, BOOKS, json!({"action":"books_select","id":second_book}))?;
     send(&mut app, &mut core, BOOKS, json!({"action":"books_remove","id":second_book}))?;
-    assert_eq!(app.books.payload(&root, &book_business)["shelf"].as_array().map(Vec::len), Some(1));
+    assert_eq!(app.media.books.payload(&root, &book_business)["shelf"].as_array().map(Vec::len), Some(1));
 
     send(&mut app, &mut core, SHELL, json!({"action":"video"}))?;
     send(&mut app, &mut core, VIDEO, json!({"action":"video_import","path":"notes2.txt"}))
         .expect_err("unsupported video extension rejected");
     send(&mut app, &mut core, VIDEO, json!({"action":"video_import","path":"clip.mp4"}))?;
     send(&mut app, &mut core, VIDEO, json!({"action":"video_import","path":"clip2.mp4"}))?;
-    let first_video = app.videos.payload(&root)["current"].as_str().ok_or("video not selected")?.to_string();
+    let first_video = app.media.videos.payload(&root)["current"].as_str().ok_or("video not selected")?.to_string();
     send(&mut app, &mut core, VIDEO, json!({"action":"video_select","id":first_video}))?;
     send(&mut app, &mut core, VIDEO, json!({"action":"video_next"}))?;
-    let second_video = app.videos.payload(&root)["current"].as_str().ok_or("next video missing")?.to_string();
+    let second_video = app.media.videos.payload(&root)["current"].as_str().ok_or("next video missing")?.to_string();
     assert_ne!(first_video, second_video);
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_play"}))?;
+    let before_play = app.scene().revision();
+    send(&mut app, &mut core, VIDEO, json!({"action":"video_play"}))
+        .expect_err("invalid media must never be reported as playing");
+    assert!(app.scene().revision() > before_play);
+    assert!(app.status.contains("Cannot play"));
+    assert!(!app.status.contains(root.to_str().unwrap()));
+    assert!(!app.needs_poll());
+    assert!(!app.media.videos.has_player());
+    assert_eq!(app.media.videos.payload(&root)["playing"], false);
     send(&mut app, &mut core, VIDEO, json!({"action":"video_pause"}))?;
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_previous"}))?;
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_seek","position":12.5}))?;
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_seek","position":-1}))
-        .expect_err("negative seek rejected");
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_subtitle","text":"1\n00:00:01,000 --> 00:00:02,000\nHello\n"}))?;
-    send(&mut app, &mut core, VIDEO, json!({"action":"video_remove","id":second_video}))?;
-    assert_eq!(app.videos.payload(&root)["subtitle_loaded"], true);
-    assert_eq!(app.videos.payload(&root)["playlist"].as_array().map(Vec::len), Some(1));
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_previous"}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_seek","position":12.5}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_seek","position":-1}),
+    )
+    .expect_err("negative seek rejected");
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_subtitle","text":"1\n00:00:01,000 --> 00:00:02,000\nHello\n"}),
+    )?;
+    fs::write(
+        root.join("captions.srt"),
+        b"1\n00:00:01,000 --> 00:00:02,000\nHello\n",
+    )
+    .map_err(|e| e.to_string())?;
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_subtitle_file","path":"../captions.srt"}),
+    )
+    .expect_err("subtitle must be in the authorized library");
+    assert_eq!(app.media.videos.payload(&root)["subtitle_loaded"], true);
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_subtitle_clear"}),
+    )?;
+    assert_eq!(app.media.videos.payload(&root)["subtitle_loaded"], false);
+    assert!(root.join("captions.srt").is_file());
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_subtitle_file","path":"captions.srt"}),
+    )?;
+    send(
+        &mut app,
+        &mut core,
+        VIDEO,
+        json!({"action":"video_remove","id":second_video}),
+    )?;
+    assert_eq!(app.media.videos.payload(&root)["subtitle_loaded"], true);
+    assert_eq!(app.media.videos.payload(&root)["playlist"].as_array().map(Vec::len), Some(1));
 
     let cleaned = app.cleanup_storage("app_caches", Some("images"))?;
     assert!(cleaned["reclaimed_files"].as_u64().unwrap_or(0) >= 1);
     assert!(fs::read_dir(&cache_dir).unwrap().next().is_none());
 
-    let image_business = app.core.data_dir(&app.subjects[IMAGES]).map_err(|e| e.to_string())?;
-    let image_file = image_business.join("images").join(format!("{image_id}.bin"));
+    let image_business = app
+        .core
+        .data_dir(&app.apps[&IMAGES].subject)
+        .map_err(|e| e.to_string())?;
+    let image_file = image_business
+        .join("images")
+        .join(format!("{image_id}.bin"));
     assert!(image_file.is_file());
     app.close(&mut core);
 
     let mut restored = Workspace::start(&mut core, sources(), root.clone())?;
     assert_eq!(restored.home.payload()["placements"].as_array().map(Vec::len), Some(home_count + 2));
-    let restored_images = restored.images.payload(&root);
+    let restored_images = restored.media.images.payload(&root);
     assert_eq!(restored_images["items"].as_array().map(Vec::len), Some(1));
     assert_eq!(restored_images["items"][0]["favorite"], true);
     assert_eq!(restored_images["items"][0]["tags"], json!(["trip"]));
-    let restored_business = restored.core.data_dir(&restored.subjects[IMAGES]).map_err(|e| e.to_string())?;
+    let restored_business = restored
+        .core
+        .data_dir(&restored.apps[&IMAGES].subject)
+        .map_err(|e| e.to_string())?;
     assert_eq!(restored_business, image_business);
-    let restored_books_business = restored.core.data_dir(&restored.subjects[BOOKS]).map_err(|e| e.to_string())?;
-    assert_eq!(restored.books.payload(&root, &restored_books_business)["excerpts"].as_array().map(Vec::len), Some(1));
-    assert_eq!(restored.videos.payload(&root)["position"], 12.5);
+    let restored_books_business = restored
+        .core
+        .data_dir(&restored.apps[&BOOKS].subject)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(
+        restored.media.books.payload(&root, &restored_books_business)["excerpts"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(restored.media.videos.payload(&root)["position"], 12.5);
     assert!(exported.is_file());
     send(&mut restored, &mut core, SHELL, json!({"action":"home"}))?;
     send(&mut restored, &mut core, HOME, json!({"action":"home_reset"}))?;
     assert_eq!(restored.home.payload()["placements"].as_array().map(Vec::len), Some(home_count));
-    let retained = restored.uninstall_app("images", "retain")?;
+    let reader = restored.shell();
+    restored
+        .uninstall_app(&mut core, "file-manager", "delete")
+        .expect_err("Files is required");
+    let removed = restored.apps[&IMAGES].target;
+    send(&mut restored, &mut core, SHELL, json!({"action":"images"}))?;
+    let retained = restored.uninstall_app(&mut core, "images", "retain")?;
+    assert!(core.scene(removed).is_err());
+    assert_eq!(restored.active, READER);
+    assert_eq!(reader, restored.shell());
+    send(&mut restored, &mut core, SHELL, json!({"action":"board"}))?;
+    assert_eq!(restored.active, BOARD);
     assert_eq!(retained["sandbox_retained"], true);
     assert!(image_file.is_file());
     restored.close(&mut core);
 
-    let mut deleted = Workspace::start(&mut core, sources(), root)?;
-    let deleted_receipt = deleted.uninstall_app("images", "delete")?;
+    let mut deleted = Workspace::start(&mut core, sources(), root.clone())?;
+    assert!(!deleted.apps.contains_key(&IMAGES));
+    assert!(
+        !deleted
+            .core
+            .install_status("images")
+            .unwrap()
+            .unwrap()
+            .installed
+    );
+    send(&mut deleted, &mut core, SHELL, json!({"action":"images"}))?;
+    assert_eq!(deleted.active, READER);
+    let install = json!({"action":"install_bundled","app":"images"});
+    send(&mut deleted, &mut core, READER, install.clone())
+        .expect_err("only the shell can request a bundled application");
+    send(
+        &mut deleted,
+        &mut core,
+        SHELL,
+        json!({"action":"install_bundled","app":"home"}),
+    )
+    .expect_err("cannot replace a required application through a shell action");
+    send(&mut deleted, &mut core, SHELL, install.clone())?;
+    assert_eq!(deleted.active, IMAGES);
+    assert_eq!(
+        deleted.media.images.payload(&deleted.root)["items"][0]["favorite"],
+        true
+    );
+    let deleted_receipt = deleted.uninstall_app(&mut core, "images", "delete")?;
     assert_eq!(deleted_receipt["sandbox_retained"], false);
     assert!(!image_file.exists());
+    deleted.reload_with(&mut core, sources(), |_, _| Ok(()))?;
+    assert!(!deleted.apps.contains_key(&IMAGES));
+    send(&mut deleted, &mut core, SHELL, install.clone())?;
+    assert_eq!(deleted.active, IMAGES);
+    assert_eq!(deleted.media.images.payload(&root)["items"], json!([]));
+    assert!(exported.is_file());
     deleted.close(&mut core);
+
+    Core::open(&root)?
+        .set_app_enabled("images", false)
+        .map_err(|e| e.to_string())?;
+    let mut disabled = Workspace::start(&mut core, sources(), root)?;
+    assert!(!disabled.apps.contains_key(&IMAGES));
+    send(&mut disabled, &mut core, SHELL, install)
+        .expect_err("reinstall cannot override a disabled selection");
+    send(
+        &mut disabled,
+        &mut core,
+        SHELL,
+        json!({"action":"enable_bundled","app":"images"}),
+    )?;
+    assert_eq!(disabled.active, IMAGES);
+    assert!(
+        disabled
+            .core
+            .install_status("images")
+            .unwrap()
+            .unwrap()
+            .enabled
+    );
+    disabled.close(&mut core);
+    Ok(())
+}
+
+#[test]
+fn reload_stages_the_selected_shell_and_keeps_the_live_workspace_on_rejection() -> Result<(), String>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let sources = || {
+        Sources {
+            default_feed: true,
+            bundles: APPS.into_iter().map(provider).collect(),
+            skins: BTreeMap::new(),
+            articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+                .unwrap(),
+        }
+        .with_skin("shell-deck", test_skin_bundle("shell-deck", true))
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, sources(), root.clone())?;
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"switch_skin","skin":"deck"}),
+    )?;
+    let existing = app.shell();
+    let previous = app.scene().revision();
+    let mut rejected_target = None;
+    let err = app.reload_with(&mut runtime, sources(), |runtime, target| {
+        assert!(runtime
+            .scene(target)?
+            .find_by_public_id("aux-surface")
+            .is_some());
+        rejected_target = Some(target);
+        Err::<(), _>("inspector rejected source".to_owned())
+    });
+    assert_eq!(err.unwrap_err(), "inspector rejected source");
+    assert!(runtime.scene(rejected_target.unwrap()).is_err());
+    assert_eq!(app.scene().revision(), previous);
+    assert_eq!(app.shell(), existing);
+    send(&mut app, &mut runtime, SHELL, json!({"action":"files"}))?;
+    assert_eq!(app.active, FILES);
+    let accepted = app.reload_with(&mut runtime, sources(), |_, target| Ok(target))?;
+    assert_eq!(app.shell(), accepted);
+    assert_ne!(accepted, existing);
+    assert!(runtime.scene(existing).is_err());
+    assert_eq!(app.skin(), Skin::deck());
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    assert_eq!(app.active, BOARD);
+    app.close(&mut runtime);
+
+    // A removed or malformed optional skin never strands the user at startup.
+    let broken = sources().with_skin("shell-deck", test_skin_bundle("shell-deck", false));
+    let mut fallback = Workspace::start(&mut runtime, broken, root)?;
+    assert_eq!(fallback.skin(), Skin::columns());
+    send(
+        &mut fallback,
+        &mut runtime,
+        SHELL,
+        json!({"action":"board"}),
+    )?;
+    assert_eq!(fallback.active, BOARD);
+    fallback.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn unreadable_optional_index_is_quarantined_until_a_successful_retry() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    fs::create_dir_all(&root).unwrap();
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]))
+        .save(root.join("sample.png"))
+        .unwrap();
+    let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
+    let sources = || Sources {
+        default_feed: true,
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: articles.clone(),
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
+    send(
+        &mut workspace,
+        &mut runtime,
+        SHELL,
+        json!({"action":"images"}),
+    )?;
+    send(
+        &mut workspace,
+        &mut runtime,
+        IMAGES,
+        json!({"action":"images_import","path":"sample.png"}),
+    )?;
+    let index = workspace
+        .core
+        .data_dir(&workspace.apps[&IMAGES].subject)?
+        .join("images.json");
+    let valid = fs::read(&index).unwrap();
+    workspace.close(&mut runtime);
+
+    let invalid = b"{truncated";
+    fs::write(&index, invalid).unwrap();
+    let mut workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
+    assert!(!workspace.apps.contains_key(&IMAGES));
+    assert!(
+        workspace
+            .core
+            .install_status("images")
+            .unwrap()
+            .unwrap()
+            .enabled
+    );
+    let retry = json!({"action":"retry_bundled","app":"images"});
+    let install = json!({"action":"install_bundled","app":"images"});
+    send(&mut workspace, &mut runtime, READER, retry.clone())
+        .expect_err("retry requires the shell");
+    send(&mut workspace, &mut runtime, SHELL, retry.clone())
+        .expect_err("a damaged index is not an empty library");
+    assert!(workspace.status.contains("Cannot open this app"));
+    assert!(!workspace.status.contains(root.to_str().unwrap()));
+    assert!(!workspace.apps.contains_key(&IMAGES));
+    send(&mut workspace, &mut runtime, SHELL, install.clone())
+        .expect_err("retry must not reinstall or change the active release");
+    send(
+        &mut workspace,
+        &mut runtime,
+        SHELL,
+        json!({"action":"board"}),
+    )?;
+    assert_eq!(workspace.active, BOARD);
+    workspace.reload_with(&mut runtime, sources(), |_, _| Ok(()))?;
+    assert!(!workspace.apps.contains_key(&IMAGES));
+    assert_eq!(fs::read(&index).unwrap(), invalid);
+    fs::write(&index, &valid).unwrap();
+    send(&mut workspace, &mut runtime, SHELL, retry.clone())?;
+    assert_eq!(workspace.active, IMAGES);
+    assert_eq!(
+        workspace.media.images.payload(&root)["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    send(&mut workspace, &mut runtime, SHELL, retry)
+        .expect_err("cannot replace a working generation");
+
+    workspace.uninstall_app(&mut runtime, "images", "retain")?;
+    fs::write(&index, invalid).unwrap();
+    send(&mut workspace, &mut runtime, SHELL, install.clone())
+        .expect_err("failed retained-data activation must roll back to uninstalled");
+    let retained = workspace.core.install_status("images").unwrap().unwrap();
+    assert!(!retained.installed);
+    assert!(retained.sandbox_retained);
+    assert_eq!(fs::read(&index).unwrap(), invalid);
+    fs::write(&index, &valid).unwrap();
+    send(&mut workspace, &mut runtime, SHELL, install)?;
+    assert_eq!(workspace.active, IMAGES);
+    assert_eq!(fs::read(&index).unwrap(), valid);
+    workspace.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn board_corruption_does_not_block_reader_or_authorize_replacement() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
+    let sources = || Sources {
+        default_feed: true,
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: articles.clone(),
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
+    let index = workspace
+        .core
+        .data_dir(&workspace.apps[&BOARD].subject)?
+        .join("board.json");
+    let id = &articles[0].id;
+    let collect = json!({"action":"collect","id":id});
+    send(&mut workspace, &mut runtime, READER, collect.clone())?;
+    let saved = fs::read(&index).unwrap();
+    workspace.close(&mut runtime);
+
+    let truncated = b"[";
+    fs::write(&index, truncated).unwrap();
+    let mut workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
+    assert_eq!(workspace.active, READER);
+    let payload = workspace.provider_payload(BOARD)?.unwrap();
+    assert_eq!(payload["unavailable"], true);
+    assert_eq!(payload["items"], json!([]));
+    let retry = json!({"action":"retry_board"});
+    send(&mut workspace, &mut runtime, READER, retry.clone())
+        .expect_err("only the board can authorize rereading its index");
+    send(&mut workspace, &mut runtime, READER, collect)?;
+    assert_eq!(workspace.active, BOARD);
+    send(
+        &mut workspace,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":id}),
+    )?;
+    send(
+        &mut workspace,
+        &mut runtime,
+        BOARD,
+        json!({"action":"remove","id":id}),
+    )?;
+    assert!(workspace.picker.is_none());
+    assert_eq!(fs::read(&index).unwrap(), truncated);
+    send(&mut workspace, &mut runtime, BOARD, retry.clone())?;
+    assert!(workspace.board.unavailable());
+    fs::write(&index, &saved).unwrap();
+    send(&mut workspace, &mut runtime, BOARD, retry.clone())?;
+    assert_eq!(workspace.board.as_slice(), std::slice::from_ref(id));
+    assert_eq!(
+        workspace.provider_payload(BOARD)?.unwrap()["unavailable"],
+        false
+    );
+
+    // A damaged or restored index can also appear while the user is reading.
+    fs::write(&index, truncated).unwrap();
+    send(
+        &mut workspace,
+        &mut runtime,
+        BOARD,
+        json!({"action":"remove","id":id}),
+    )
+    .expect_err("a live view cannot silently replace externally changed data");
+    assert!(workspace.board.unavailable());
+    assert_eq!(fs::read(&index).unwrap(), truncated);
+    fs::write(&index, &saved).unwrap();
+    send(&mut workspace, &mut runtime, BOARD, retry)?;
+    send(
+        &mut workspace,
+        &mut runtime,
+        BOARD,
+        json!({"action":"remove","id":id}),
+    )?;
+    assert_eq!(fs::read(&index).unwrap(), b"[]");
+    workspace.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
+    let sources = || Sources {
+        default_feed: true,
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles: articles.clone(),
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
+    let private = workspace.core.data_dir(&workspace.apps[&READER].subject)?;
+    let index = private.join("reader-progress.json");
+    let id = &articles[1].id;
+    let progress = json!({"action":"read_progress","id":id,"page":0});
+    send(&mut workspace, &mut runtime, SHELL, progress.clone())
+        .expect_err("the shell cannot overwrite Reader's position");
+    send(
+        &mut workspace,
+        &mut runtime,
+        READER,
+        json!({"action":"read_progress","id":"absent","page":0}),
+    )
+    .expect_err("cannot reference an article outside this feed");
+    send(
+        &mut workspace,
+        &mut runtime,
+        READER,
+        json!({"action":"read_progress","id":id,"page":100}),
+    )
+    .expect_err("an invalid page must not overwrite a checkpoint");
+    assert!(!index.exists());
+    send(&mut workspace, &mut runtime, READER, progress)?;
+    let saved = fs::read(&index).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved).unwrap(),
+        json!({"id":id,"page":0})
+    );
+    assert!(!root.join("reader-progress.json").exists());
+    workspace.close(&mut runtime);
+    let workspace = Workspace::start(&mut runtime, sources(), root.clone())?;
+    let position = Position::load(&private, &articles, false).unwrap();
+    assert_eq!(position.id, *id);
+    assert_eq!(position.page, 0);
+    assert!(Position::load(&private, &articles[..1], false).is_none());
+    assert_eq!(fs::read(&index).unwrap(), saved);
+    workspace.close(&mut runtime);
+    fs::write(&index, b"{").unwrap();
+    let workspace = Workspace::start(&mut runtime, sources(), root)?;
+    assert!(Position::load(&private, &articles, false).is_none());
+    assert_eq!(fs::read(&index).unwrap(), b"{");
+    workspace.close(&mut runtime);
+    Ok(())
+}
+
+pub(super) fn dashboard_sources() -> Sources {
+    let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
+    bundles[FILES] = versioned_provider("file-manager", &[], Some(7));
+    bundles[SHELL] = provider_with_buttons(
+        "shell",
+        &[
+            "nav-apps",
+            "nav-home",
+            "nav-settings",
+            "aux-surface",
+            "workspace-find",
+            "apps-manage",
+            "apps-launch-0",
+            "apps-launch-1",
+            "apps-launch-2",
+            "theme-light",
+            "provider-collect-allow",
+            "provider-collect-confirm",
+            "provider-collect-revoke",
+            "provider-collect-cancel",
+            "provider-save-allow",
+            "provider-save-confirm",
+            "provider-save-revoke",
+        ],
+    );
+    bundles[HOME] = provider_with_buttons("home", &["nav-reader", "nav-files", "nav-board"]);
+    Sources {
+        default_feed: true,
+        bundles,
+        skins: BTreeMap::new(),
+        articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+            .unwrap(),
+    }
+}
+
+pub(super) fn gesture(app: &Workspace, id: &str, request: Value) -> HostEvent {
+    let scene = app.scene();
+    let node = scene.find_by_public_id(id).expect("control mounted");
+    serde_json::from_value(json!({
+        "event_id": 1, "event_type": "click", "target_node_id": node,
+        "window_id": "test", "scene_revision": scene.revision(), "phase": "target",
+        "value": request, "pointer_capture": false, "sequence": 1, "timestamp_monotonic_ns": 0
+    }))
+    .unwrap()
+}
+
+#[test]
+fn find_is_bound_to_the_shell_and_never_consumes_a_desktop_request() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut sources = dashboard_sources();
+    // The Home provider may not opt another Shell into a global command by
+    // borrowing its public id, even in a correctly composed workspace.
+    sources.bundles[SHELL] = provider("shell");
+    sources.bundles[HOME] = provider_with_buttons("home", &["workspace-find"]);
+    let mut app = Workspace::start(&mut runtime, sources, dir.path().join("older"))?;
+    let before = app.scene().revision();
+    assert!(!app.show_find(&mut runtime)?);
+    assert_eq!(app.scene().revision(), before);
+    app.close(&mut runtime);
+
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), dir.path().join("current"))?;
+    let before = app.scene().revision();
+    assert!(app.show_find(&mut runtime)?);
+    assert!(app.scene().revision() > before);
+    assert!(app.take_desktop_request().is_none());
+    assert!(app.workspace_state(&runtime).get("findRequest").is_none());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(
+        &mut runtime,
+        dashboard_sources(),
+        dir.path().join("library"),
+    )?;
+    assert_eq!(app.active, HOME);
+    assert_eq!(app.active_bindings().len(), 2);
+    let projection = app.workspace_state(&runtime);
+    assert_eq!(projection["apps"][FILES]["version"], 7);
+    assert_eq!(projection["apps"][READER]["version"], 0);
+    assert_eq!(projection["apps"][READER]["bundled"], true);
+    let selected: Vec<_> = [
+        "org.example.notes",
+        "org.example.paused",
+        "org.example.unknown",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(index, id)| InstalledSummary {
+        id: (*id).to_owned(),
+        label: "Notes".into(),
+        version: 1,
+        enabled: index != 1,
+        running: false,
+        publisher: (index != 2).then(|| "a".repeat(64)),
+        capabilities: vec!["storage.app".into()],
+        digest: Some("c".repeat(64)),
+    })
+    .collect();
+    let mut context = DesktopContext {
+        platform: "linux".into(),
+        manager_available: true,
+        manager_open: false,
+        catalog_loading: false,
+        catalog_incomplete: true,
+        control_available: false,
+        provider_access_available: false,
+        file_picker_available: false,
+        installed: selected,
+    };
+    assert!(!app.apps_visible());
+    app.report_desktop_error(&mut runtime, "Could not open this app.")?;
+    assert_eq!(app.status, "Could not open this app.");
+    assert!(app.report_desktop_error(&mut runtime, "invalid\nnotice").is_err());
+    app.set_desktop_context(&mut runtime, context.clone())?;
+    assert_eq!(app.workspace_state(&runtime)["installed"], json!([]));
+    assert_eq!(app.workspace_state(&runtime)["catalogIncomplete"], false);
+    assert!(!DesktopContext::default().catalog_incomplete);
+    let before = app.scene.revision();
+    let mut background = context.clone();
+    background.installed[0].running = true;
+    background.manager_open = true;
+    app.set_desktop_context(&mut runtime, background)?;
+    assert_eq!(app.scene.revision(), before);
+    assert_eq!(app.workspace_state(&runtime)["managerOpen"], false);
+    assert_eq!(app.workspace_state(&runtime)["installed"], json!([]));
+    app.set_desktop_context(&mut runtime, context.clone())?;
+    let manage = json!({"action":"manage_apps"});
+    let launch =
+        |index: usize| json!({"action":"launch_installed","id":context.installed[index].id});
+    // A trusted element ID alone is insufficient outside the Apps page.
+    let event = gesture(&app, "apps-manage", manage.clone());
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    let event = gesture(&app, "nav-reader", launch(0));
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    assert!(app.take_desktop_request().is_none());
+    let event = gesture(
+        &app,
+        "nav-reader",
+        json!({"action":"open_workspace_app","app":"reader"}),
+    );
+    app.dispatch(&mut runtime, &[event])?;
+    assert_eq!(app.active, READER);
+    let event = gesture(
+        &app,
+        "nav-apps",
+        json!({"action":"workspace","section":"apps"}),
+    );
+    app.dispatch(&mut runtime, &[event])?;
+    assert!(app.active_bindings().is_empty());
+    assert!(app.scene().find_by_public_id("feed-reader").is_none());
+    for (control, request) in [
+        ("apps-launch-1", launch(0)), // ID substitution
+        ("apps-launch-1", launch(1)), // disabled
+        ("apps-launch-2", launch(2)), // no pin
+        ("apps-launch-0", manage.clone()),
+        ("nav-apps", launch(0)),
+        (
+            "apps-launch-0",
+            json!({"action":"launch_installed","id":"org.example.forged"}),
+        ),
+    ] {
+        let event = gesture(&app, control, request);
+        assert!(app.dispatch(&mut runtime, &[event]).is_err());
+        assert!(app.take_desktop_request().is_none());
+    }
+    let event = gesture(&app, "apps-launch-0", launch(0));
+    assert!(app.apps_visible());
+    let visible = app.workspace_state(&runtime);
+    assert_eq!(visible["catalogIncomplete"], true);
+    assert_eq!(
+        visible["installed"][0]["capabilities"],
+        json!(["storage.app"])
+    );
+    assert_eq!(visible["installed"][0]["digest"], "c".repeat(64));
+    let mut forged = event.clone();
+    forged.origin_node_id = Some(gesture(&app, "apps-manage", manage.clone()).target_node_id);
+    assert!(app.dispatch(&mut runtime, &[forged]).is_err());
+    assert!(app.take_desktop_request().is_none());
+    let mut delegated = event.clone();
+    delegated.phase = cavetto_scene_mutation::contract::EventPhase::Bubble;
+    assert!(app.dispatch(&mut runtime, &[delegated]).is_err());
+    assert!(app.take_desktop_request().is_none());
+    app.dispatch(&mut runtime, std::slice::from_ref(&event))?;
+    assert_eq!(
+        app.take_desktop_request(),
+        Some(DesktopRequest::Launch {
+            id: context.installed[0].id.clone()
+        })
+    );
+    assert!(app.take_desktop_request().is_none());
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    assert!(app.take_desktop_request().is_none());
+    let event = gesture(&app, "apps-manage", manage.clone());
+    app.dispatch(&mut runtime, &[event])?;
+    assert_eq!(app.take_desktop_request(), Some(DesktopRequest::ManageApps));
+    for loading in [true, false] {
+        let mut active = context.clone();
+        active.manager_open = true;
+        active.catalog_loading = loading;
+        active.installed[0].running = !loading;
+        app.set_desktop_context(&mut runtime, active)?;
+        let projected = app.workspace_state(&runtime);
+        assert_eq!(projected["installed"][0]["running"], !loading);
+        assert_eq!(projected["catalogLoading"], loading);
+        assert_eq!(projected["managerOpen"], true);
+        for (button, intent) in [
+            ("apps-launch-0", launch(0)),
+            ("apps-manage", manage.clone()),
+        ] {
+            let event = gesture(&app, button, intent);
+            assert!(app.dispatch(&mut runtime, &[event]).is_err());
+            assert!(app.take_desktop_request().is_none());
+        }
+    }
+    app.set_desktop_context(&mut runtime, context.clone())?;
+    let event = gesture(&app, "apps-launch-0", launch(0));
+    app.dispatch(&mut runtime, &[event])?;
+    let stale_launch = launch(0);
+    context.manager_available = false;
+    context.installed[0].version = 2;
+    app.set_desktop_context(&mut runtime, context.clone())?;
+    assert!(app.take_desktop_request().is_none());
+    let event = gesture(&app, "apps-manage", manage);
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    let mut missing = context.clone();
+    missing.installed[0].digest = None;
+    app.set_desktop_context(&mut runtime, missing)?;
+    let event = gesture(&app, "apps-launch-0", stale_launch);
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    assert!(app.take_desktop_request().is_none());
+    let revision = app.scene.revision();
+    let mut invalid = context.clone();
+    invalid.installed[0].digest = Some("a".repeat(63));
+    assert!(app.set_desktop_context(&mut runtime, invalid).is_err());
+    let mut invalid = context.clone();
+    invalid.installed[0].capabilities.push("storage.app".into());
+    assert!(app.set_desktop_context(&mut runtime, invalid).is_err());
+    let mut duplicate = context.clone();
+    duplicate.installed.push(duplicate.installed[0].clone());
+    assert!(app.set_desktop_context(&mut runtime, duplicate).is_err());
+    context.installed[0].publisher = Some("A".repeat(64));
+    assert!(app.set_desktop_context(&mut runtime, context).is_err());
+    assert_eq!(app.scene.revision(), revision);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn home_recent_is_bounded_and_only_names_same_session_live_explicit_launches() -> Result<(), String>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    // The initially mounted auxiliary Board is not an explicit visit.
+    assert_eq!(app.home_state()["recent"], json!([]));
+    for role in [READER, FILES, BOARD, READER, IMAGES] {
+        app.open_app(role)?;
+        assert!(app.home_state().get("recent").is_none());
+    }
+    app.open_app(HOME)?;
+    assert_eq!(
+        app.home_state()["recent"],
+        json!(["images", "reader", "board"])
+    );
+    app.open_section(workspace::Section::Apps)?;
+    assert!(app.home_state().get("recent").is_none());
+    app.open_app(HOME)?;
+    app.uninstall_app(&mut runtime, "images", "retain")?;
+    assert_eq!(app.home_state()["recent"], json!(["reader", "board"]));
+    app.restore_optional(&mut runtime, "images", Restore::Install)?;
+    app.open_app(HOME)?;
+    assert_eq!(app.home_state()["recent"], json!(["reader", "board"]));
+    app.reload_with(&mut runtime, dashboard_sources(), |_, _| Ok(()))?;
+    assert_eq!(app.home_state()["recent"], json!([]));
+    app.open_launcher("reader")?;
+    app.open_app(HOME)?;
+    assert_eq!(app.home_state()["recent"], json!(["reader"]));
+    app.close(&mut runtime);
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root)?;
+    assert_eq!(app.home_state()["recent"], json!([]));
+    app.open_app(BOOKS)?;
+    app.open_app(HOME)?;
+    assert_eq!(app.home_state()["recent"], json!(["books"]));
+    // Even before the mounted worker is retired, its revoked installation
+    // must disappear both from the launch history and from navigation.
+    app.core
+        .revoke_package("books", cavetto_core::install::DataPolicy::Retain)?;
+    assert_eq!(app.home_state()["recent"], json!([]));
+    app.open_app(BOOKS)?;
+    assert!(app.apps_visible());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn dashboard_persists_only_valid_appearance_and_resets_the_section_on_restart() -> Result<(), String>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    let settings = json!({"action":"workspace","section":"settings"});
+    let light = json!({"action":"appearance","theme":"light"});
+    let event = gesture(&app, "theme-light", light.clone());
+    assert!(app.dispatch(&mut runtime, &[event]).is_err());
+    send(&mut app, &mut runtime, SHELL, settings.clone())?;
+    let event = gesture(&app, "theme-light", light.clone());
+    app.dispatch(&mut runtime, &[event])?;
+    assert_eq!(app.dashboard.theme(), workspace::Theme::Light);
+    let pref = app
+        .core
+        .spaces()
+        .system_root
+        .join("presentation/workspace.json");
+    app.close(&mut runtime);
+    let app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    assert_eq!(app.dashboard.theme(), workspace::Theme::Light);
+    assert_eq!(app.dashboard.section, workspace::Section::Home);
+    app.close(&mut runtime);
+    fs::write(&pref, "{bad").unwrap();
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root)?;
+    assert_eq!(app.dashboard.theme(), workspace::Theme::Dark);
+    assert_eq!(app.workspace_state(&runtime)["prefsError"], true);
+    send(&mut app, &mut runtime, SHELL, settings)?;
+    let event = gesture(&app, "theme-light", light);
+    app.dispatch(&mut runtime, &[event])?;
+    assert_eq!(fs::read(&pref).unwrap(), b"{bad");
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn dismissing_a_section_and_retiring_a_provider_only_release_their_input_roots(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(
+        &mut runtime,
+        dashboard_sources(),
+        dir.path().join("library"),
+    )?;
+    let home = app.apps[&HOME].mount;
+    let board = app.apps[&BOARD].mount;
+    let presentation = app.core.presentation();
+    presentation.focus(home, 2)?;
+    presentation.focus(board, 2)?;
+    presentation.capture(board, presentation.scene(board)?.revision(), 2)?;
+    let images = app.apps[&IMAGES].target;
+    let image_mount = app.apps[&IMAGES].mount;
+    assert!(app.core.presentation().unmount(image_mount));
+    assert!(app.needs_poll());
+    assert!(app.poll(&mut runtime)?);
+    assert!(!app.needs_poll());
+    assert!(runtime.scene(images).is_err());
+    assert_eq!(app.core.presentation().focused(), Some((board, 2)));
+    assert_eq!(app.core.presentation().captured(), Some((board, 2)));
+    assert!(app.scene().find_by_public_id("staging-board").is_some());
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"workspace","section":"activity"}),
+    )?;
+    assert_eq!(app.core.presentation().focused(), None);
+    assert_eq!(app.core.presentation().captured(), None);
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"workspace","section":"home"}),
+    )?;
+    assert_eq!(app.core.presentation().focused(), None);
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"retry_bundled","app":"images"}),
+    )?;
+    assert_eq!(app.active, IMAGES);
+    assert_ne!(app.apps[&IMAGES].mount, image_mount);
+    let new_images = app.apps[&IMAGES].target;
+    app.core
+        .set_app_enabled(APPS[IMAGES], false)
+        .map_err(|e| e.to_string())?;
+    assert!(app.poll(&mut runtime)?);
+    assert!(runtime.scene(new_images).is_err());
+    assert_ne!(app.active, IMAGES);
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    assert_eq!(app.active, BOARD);
+    assert!(app
+        .core
+        .install_status(APPS[IMAGES])
+        .unwrap()
+        .is_some_and(|status| !status.enabled));
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn a_new_shell_cannot_replace_live_workers_with_an_incomplete_home() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(
+        &mut runtime,
+        dashboard_sources(),
+        dir.path().join("library"),
+    )?;
+    let shell = app.shell();
+    let before = app.scene().revision();
+    let mut candidate = dashboard_sources();
+    candidate.bundles[HOME] = provider("home");
+    let err = app
+        .reload_with(&mut runtime, candidate, |_, _| Ok(()))
+        .unwrap_err();
+    assert!(err.contains("launchers"));
+    assert_eq!(app.shell(), shell);
+    assert_eq!(app.scene().revision(), before);
+    let event = gesture(
+        &app,
+        "nav-files",
+        json!({"action":"open_workspace_app","app":"files"}),
+    );
+    app.dispatch(&mut runtime, &[event])?;
+    assert_eq!(app.active, FILES);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+mod provider_access_tests;
+mod provider_storage_tests;
+
+#[test]
+fn activity_tracks_saves_and_reconciliation_without_exposing_files_or_authority(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    let article = app.articles[0].id.clone();
+    let lock = fs::File::create(root.join(".save.lock")).unwrap();
+    lock.lock().unwrap();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+    send(
+        &mut app,
+        &mut runtime,
+        READER,
+        json!({"action":"collect","id":article}),
+    )?;
+    send(
+        &mut app,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":article}),
+    )?;
+    send(&mut app, &mut runtime, FILES, json!({"action":"documents"}))?;
+    let task = app.active_task.as_ref().unwrap().0.clone();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+    let activity = json!({"action":"workspace","section":"activity"});
+    send(&mut app, &mut runtime, SHELL, activity.clone())?;
+    let waiting = app.workspace_state(&runtime);
+    assert_eq!(waiting["tasks"][0]["phase"], "waiting");
+    assert_eq!(waiting["tasks"][0]["prepared"], 0);
+    assert!(waiting["latestSave"].is_null());
+    assert!(!waiting.to_string().contains(task.as_str()));
+    let home = json!({"action":"workspace","section":"home"});
+    send(&mut app, &mut runtime, SHELL, home)?;
+    let overview = app.workspace_state(&runtime);
+    assert_eq!(overview["tasks"], waiting["tasks"]);
+    assert!(overview["latestSave"].is_null());
+    drop(lock);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.saving() {
+        assert!(Instant::now() < deadline);
+        app.poll(&mut runtime)?;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let Some(Receipt::Saved {
+        file,
+        sha256,
+        bytes,
+    }) = app.receipt.clone()
+    else {
+        return Err("expected a verified receipt".into());
+    };
+    let overview = app.workspace_state(&runtime);
+    assert_eq!(overview["tasks"][0]["phase"], "saved");
+    assert!(overview["latestSave"].is_null());
+    assert_eq!(app.status, "Saved. Open Files for the receipt.");
+    let serialized = overview.to_string();
+    for private in [file.as_str(), sha256.as_str(), article.as_str(), task.as_str()] {
+        assert!(!serialized.contains(private));
+    }
+    send(&mut app, &mut runtime, SHELL, activity.clone())?;
+    let saved = app.workspace_state(&runtime);
+    assert_eq!(saved["latestSave"], json!({"status":"saved","bytes":bytes}));
+    let last = &saved["tasks"][0];
+    assert_eq!(last["phase"], "saved");
+    assert_eq!(last["prepared"], bytes);
+    assert_eq!(last["bytes"], bytes);
+    for private in [&file, &sha256, &article] {
+        assert!(!saved.to_string().contains(private));
+    }
+    send(&mut app, &mut runtime, SHELL, json!({"action":"files"}))?;
+    let files = app.provider_payload(FILES)?.unwrap();
+    assert_eq!(files["receipt"]["file"], file);
+    assert_eq!(files["receipt"]["sha256"], sha256);
+    let hidden = app.workspace_state(&runtime);
+    assert!(hidden["latestSave"].is_null());
+    assert_eq!(hidden["tasks"], json!([]));
+    app.close(&mut runtime);
+    fs::write(root.join(&file), "changed by the user").unwrap();
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root)?;
+    send(&mut app, &mut runtime, SHELL, activity)?;
+    let reopened = app.workspace_state(&runtime);
+    assert_eq!(reopened["latestSave"], json!({"status":"unknown"}));
+    assert_eq!(reopened["tasks"][0]["phase"], "saved");
+    app.close(&mut runtime);
     Ok(())
 }
 
@@ -593,8 +2007,11 @@ fn node_storage_follows_foundation_install_across_reload() -> Result<(), String>
     let sources = || -> Result<Sources, String> {
         let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
         for index in [READER, BOARD] {
-            bundles[index] = provider_with_setup(
+            bundles[index] = provider_script(
                 APPS[index],
+                &[],
+                None,
+                None,
                 r#"
                 const fs = require("node:fs");
                 const name = "generation.txt";
@@ -604,12 +2021,79 @@ fn node_storage_follows_foundation_install_across_reload() -> Result<(), String>
             );
         }
         Ok(Sources {
+            default_feed: false,
             bundles,
-            skins: BTreeMap::new(),
+            skins: BTreeMap::from([("shell-deck".into(), test_skin_bundle("shell-deck", true))]),
             articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?,
         })
     };
     let mut app = Workspace::start(&mut runtime, sources()?, dir.path().join("library"))?;
+    let images = APPS[IMAGES];
+    let retained = app.core.app_sandbox_dir(images)?.join("retained.txt");
+    fs::write(&retained, b"original").map_err(|e| e.to_string())?;
+    let healthy = app.bundled_sources[images].clone();
+    let exited = provider_script(
+        images,
+        &[],
+        None,
+        None,
+        r#"cavettoEmit(JSON.stringify([["create",1,"fragment","",""]])); process.exit(1);"#,
+    );
+    app.bundled_sources.insert(images.into(), exited);
+    app.release_optional(&mut runtime, IMAGES)?;
+    for mode in [Restore::Retry, Restore::Enable, Restore::Install] {
+        match mode {
+            Restore::Retry => {}
+            Restore::Enable => {
+                app.core
+                    .set_app_enabled(images, false)
+                    .map_err(|e| e.to_string())?;
+            }
+            Restore::Install => {
+                app.core
+                    .uninstall_tiered(images, UninstallLevel::RetainAppData)?;
+            }
+        }
+        let before = app
+            .core
+            .install_status(images)
+            .map_err(|e| e.to_string())?
+            .unwrap();
+        let error = app
+            .restore_optional(&mut runtime, images, mode)
+            .unwrap_err();
+        assert!(error.contains("retired generation"), "{error}");
+        assert!(!app.apps.contains_key(&IMAGES));
+        let after = app
+            .core
+            .install_status(images)
+            .map_err(|e| e.to_string())?
+            .unwrap();
+        assert_eq!(
+            (before.installed, before.enabled, before.sandbox_retained),
+            (after.installed, after.enabled, after.sandbox_retained)
+        );
+        assert_eq!(fs::read(&retained).map_err(|e| e.to_string())?, b"original");
+    }
+    app.bundled_sources.insert(images.into(), healthy);
+    app.restore_optional(&mut runtime, images, Restore::Install)?;
+    assert!(runtime.subject(app.apps[&IMAGES].target)?.is_live());
+    let original = app.apps[&BOARD].target;
+    let mut candidate = sources()?;
+    // Exiting after emitting a valid frame must not replace the live board.
+    candidate.bundles[BOARD] = provider_script(
+        APPS[BOARD],
+        &[],
+        None,
+        None,
+        r#"cavettoEmit(JSON.stringify([["create",1,"fragment","",""]])); process.exit(1);"#,
+    );
+    candidate.bundles[READER] = provider(APPS[READER]);
+    let failure = app.reload_with(&mut runtime, candidate, |_, _| Ok(())).unwrap_err();
+    assert!(failure.contains("retired generation"), "{failure}");
+    assert_eq!(app.apps[&BOARD].target, original);
+    assert!(runtime.subject(original)?.is_live());
+    assert!(runtime.scene(original)?.root_id().is_some());
     app.reload_with(&mut runtime, sources()?, |_, _| Ok(()))?;
     for index in [READER, BOARD] {
         let file = app
@@ -618,6 +2102,34 @@ fn node_storage_follows_foundation_install_across_reload() -> Result<(), String>
             .join("storage/node-files/generation.txt");
         assert_eq!(fs::read_to_string(file).unwrap(), APPS[index].repeat(2));
     }
+    send(
+        &mut app,
+        &mut runtime,
+        SHELL,
+        json!({"action":"switch_skin","skin":"deck"}),
+    )?;
+    assert_eq!(app.skin(), Skin::deck());
+    app.close(&mut runtime);
+
+    // A deck that exits with both surfaces present still needs the standard shell.
+    let exited_deck = provider_script(
+        "shell-deck",
+        &[],
+        None,
+        None,
+        r#"cavettoEmit(JSON.stringify([
+            ["create",1,"fragment","",""],
+            ["create",2,"element","column",""], ["attr",2,"id","app-surface"], ["insert",1,2,null],
+            ["create",3,"element","column",""], ["attr",3,"id","aux-surface"], ["insert",1,3,null]
+        ])); process.exit(0);"#,
+    );
+    let app = Workspace::start(
+        &mut runtime,
+        sources()?.with_skin("shell-deck", exited_deck),
+        dir.path().join("library"),
+    )?;
+    assert_eq!(app.skin(), Skin::columns());
+    assert!(runtime.subject(app.shell())?.is_live());
     app.close(&mut runtime);
     Ok(())
 }

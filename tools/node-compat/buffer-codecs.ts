@@ -172,7 +172,7 @@ export function installBufferCodecs() {
   }
   // Native methods can be borrowed by a Uint8Array. Reuse the backing
   // bytes without changing that object's prototype or copying its contents.
-  const {copy, inspect} = proto;
+  const {inspect} = proto;
   const methods = new Map<object,object>();
   for (const key of Object.keys(proto)) {
     if (!["includes","indexOf","lastIndexOf"].includes(key) && !/^(read|write)(Big)?(U?Int|Uint|Float|Double)/.test(key)) continue;
@@ -202,9 +202,6 @@ export function installBufferCodecs() {
     writeBigUint64LE: proto.writeBigUInt64LE, writeBigUint64BE: proto.writeBigUInt64BE,
     toString, toLocaleString:toString,
     inspect:inspectBytes, [Symbol.for("nodejs.util.inspect.custom")]:inspectBytes,
-    copy(this: Uint8Array, target: Uint8Array, targetStart?:number, start?:number,end?:number) {
-      return copy.call(bytes(this),bytes(target),targetStart,start,end);
-    },
     slice(this: Uint8Array, start?:number, end?:number) { return this.subarray(start,end); },
     subarray(this: Uint8Array, start?: number, end?: number) {
       const part = Uint8Array.prototype.subarray.call(this,start,end);

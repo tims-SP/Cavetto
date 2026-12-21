@@ -6,6 +6,7 @@
  * - Diagnostic bundle & trace catalog verification
  */
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -16,11 +17,15 @@ const appBin = process.argv[2] || "target/debug/cavetto-dev-host";
 const bundle = process.argv[3] || "dist/settings-solid.debug.js";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cavetto-sdk-e2e-"));
 
+const token = randomBytes(32).toString("hex");
+const hostEnv = { ...process.env, CAVETTO_DEV_RUNTIME_TOKEN: token };
+delete hostEnv.CAVETTO_DEV_OBSERVER_TOKEN;
+delete hostEnv.CAVETTO_DEV_RUNTIME_ENDPOINT;
 const appProc = spawn(
   appBin,
-  ["--bundle", bundle, "--framework", "solid", "--profile", "debug", "--listen", "127.0.0.1:0", "--data-dir", dataDir, "--token", "local-dev-token"],
+  ["--bundle", bundle, "--framework", "solid", "--profile", "debug", "--listen", "127.0.0.1:0", "--data-dir", dataDir],
   {
-    env: { ...process.env, DISPLAY: process.env.DISPLAY || ":99", LIBGL_ALWAYS_SOFTWARE: "1" },
+    env: { ...hostEnv, DISPLAY: process.env.DISPLAY || ":99", LIBGL_ALWAYS_SOFTWARE: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   }
 );
@@ -47,7 +52,7 @@ const readyPromise = new Promise((resolve, reject) => {
 
 try {
   ready = await readyPromise;
-  const sdk = new CavettoTestSdkClient({ endpoint: ready.endpoint, token: "local-dev-token", principalId: "node-sdk-runner" });
+  const sdk = new CavettoTestSdkClient({ endpoint: ready.endpoint, token, principalId: "node-sdk-runner" });
   const epoch = await sdk.acquireController();
   assert.ok(epoch >= 1);
 

@@ -1,0 +1,314 @@
+{
+  "desktop_sha256": "5e3640f9e1c8df09666c67616e106dda17832b0a7f2d0d8e125a3327cfb92ae2",
+  "display": "Linux Xvfb",
+  "target": "linux-shell-apps",
+  "events": [
+    {
+      "event": "created",
+      "target": "linux-shell-apps",
+      "release_sha256": "f368eac3b49a33cb0126e3c66ecf0cd9918be771c9c7bfce643931bb84c82fed"
+    },
+    {
+      "event": "signed",
+      "target": "linux-shell-apps",
+      "version": 1,
+      "file": "Journal 1.cavetto",
+      "sha256": "5c30335ebc2d2e366a6e1dce6bcb8bedee1b3ea1eabb8a5889bce8b58a6d6c87"
+    },
+    {
+      "event": "signed",
+      "target": "linux-shell-apps",
+      "version": 2,
+      "file": "Journal 2.cavetto",
+      "sha256": "3d3e5a6a83b8d629617fa12831b8748f38437ce8c0078b3bfaa7d50adcd2e15d"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "home.png",
+      "sha256": "0c3378d8d153851df51c882b87fc94a0724d91c5fbcd245e2857e88305db1337"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "empty.png",
+      "sha256": "724ab8bac7c2f6956198b79c0ae7e127b06a559993b1e4f8690867ea84faa25b"
+    },
+    {
+      "event": "installed-with-apps-visible",
+      "target": "linux-shell-apps",
+      "id": "org.example.notes",
+      "version": 1,
+      "digest": "5c30335ebc2d2e366a6e1dce6bcb8bedee1b3ea1eabb8a5889bce8b58a6d6c87"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v1-list.png",
+      "sha256": "b5a176de4ca5f91fe2d2846497b46a6883b90575f9c31b76e497133d0b875295"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v1-identity.png",
+      "sha256": "c95043e724e896e87fd125783621286184d16c990139cd22c5582df71cba98cd"
+    },
+    {
+      "event": "verified-on-screen",
+      "target": "linux-shell-apps",
+      "version": 1,
+      "publisher": "c21da0477d07758b898adecd3edc5fc49a6f6fe476665a903c06fcbfc663ff09",
+      "digest": "5c30335ebc2d2e366a6e1dce6bcb8bedee1b3ea1eabb8a5889bce8b58a6d6c87"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v1-opened.png",
+      "sha256": "e91501722dd2f2997c5a807d14b3b5a438af52d514387f019c66fe6d6f180889"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v1-edited.png",
+      "sha256": "f24cc3af725dfd36cfa852a0b24c7fe7f6001f14f3327754955d5085f66c4160"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v1-saved.png",
+      "sha256": "f145f4a9d7c4e435be290f3792d6c254a85c1d4ed59280ede7205013c67677a4"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v1-running.png",
+      "sha256": "dafe4e8643b59a31df1332c3e67b601a3391a95a624ac8f6a91d6771287f5361"
+    },
+    {
+      "event": "running-lease-protected",
+      "target": "linux-shell-apps",
+      "id": "org.example.notes"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v1-closed.png",
+      "sha256": "ecd8970f5ee79050ce4e2b272f443391f46109bfb1e8cd167fee1863b2d49a91"
+    },
+    {
+      "event": "child-reaped",
+      "target": "linux-shell-apps",
+      "id": "org.example.notes",
+      "version": 1,
+      "digest": "5c30335ebc2d2e366a6e1dce6bcb8bedee1b3ea1eabb8a5889bce8b58a6d6c87",
+      "restored": false
+    },
+    {
+      "event": "confirmed",
+      "target": "linux-shell-apps",
+      "id": "org.example.notes",
+      "version": 1
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "disabled.png",
+      "sha256": "b51820488e0d958b51f066b6b72cfaff10251ea951b9fe68d1c54189e35d4707"
+    },
+    {
+      "event": "installed-with-apps-visible",
+      "target": "linux-shell-apps",
+      "id": "org.example.journal",
+      "version": 1,
+      "digest": "f1e6e3cfa445a3530d06d19885ecaefa0fb598e21af32ed0ca63cdb4a11a4315"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "one-enabled.png",
+      "sha256": "99eb62eef4c19f7731a6ae8762144261a5ed9c58cf5c97c5afedc627c973311b"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "isolated-opened.png",
+      "sha256": "e91501722dd2f2997c5a807d14b3b5a438af52d514387f019c66fe6d6f180889"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "isolated-running.png",
+      "sha256": "1adbb2592e60683577983b22133269c6fcb7ce135b6c34065dd1bf0f639b2a00"
+    },
+    {
+      "event": "running-lease-protected",
+      "target": "linux-shell-apps",
+      "id": "org.example.journal"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "isolated-closed.png",
+      "sha256": "99eb62eef4c19f7731a6ae8762144261a5ed9c58cf5c97c5afedc627c973311b"
+    },
+    {
+      "event": "child-reaped",
+      "target": "linux-shell-apps",
+      "id": "org.example.journal",
+      "version": 1,
+      "digest": "f1e6e3cfa445a3530d06d19885ecaefa0fb598e21af32ed0ca63cdb4a11a4315",
+      "restored": false
+    },
+    {
+      "event": "confirmed",
+      "target": "linux-shell-apps",
+      "id": "org.example.journal",
+      "version": 1
+    },
+    {
+      "event": "installed-with-apps-visible",
+      "target": "linux-shell-apps",
+      "id": "org.example.notes",
+      "version": 2,
+      "digest": "3d3e5a6a83b8d629617fa12831b8748f38437ce8c0078b3bfaa7d50adcd2e15d"
+    },
+    {
+      "event": "updated-selection-rejected-old-pin",
+      "target": "linux-shell-apps",
+      "old": "5c30335ebc2d2e366a6e1dce6bcb8bedee1b3ea1eabb8a5889bce8b58a6d6c87",
+      "current": "3d3e5a6a83b8d629617fa12831b8748f38437ce8c0078b3bfaa7d50adcd2e15d"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "two-installed.png",
+      "sha256": "97f57b2880bc3a2c0544a6a6945283141f0236d04b74c87bee492cc8187da707"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v2-list.png",
+      "sha256": "762070a26be7b7ad09bd043140a98565a165b68a98d3637e83582684e32ac402"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v2-identity.png",
+      "sha256": "762070a26be7b7ad09bd043140a98565a165b68a98d3637e83582684e32ac402"
+    },
+    {
+      "event": "verified-on-screen",
+      "target": "linux-shell-apps",
+      "version": 2,
+      "publisher": "c21da0477d07758b898adecd3edc5fc49a6f6fe476665a903c06fcbfc663ff09",
+      "digest": "3d3e5a6a83b8d629617fa12831b8748f38437ce8c0078b3bfaa7d50adcd2e15d"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v2-opened.png",
+      "sha256": "75e01bdd2092a3594e8e64607927286d5044d81852d89cd1364913f706bb9f26"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v2-running.png",
+      "sha256": "51e67d2e198c5bebce33f7734e2a4e5c98729c4403ab09c8168b005c45ebe6d5"
+    },
+    {
+      "event": "running-lease-protected",
+      "target": "linux-shell-apps",
+      "id": "org.example.notes"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v2-closed.png",
+      "sha256": "762070a26be7b7ad09bd043140a98565a165b68a98d3637e83582684e32ac402"
+    },
+    {
+      "event": "child-reaped",
+      "target": "linux-shell-apps",
+      "id": "org.example.notes",
+      "version": 2,
+      "digest": "3d3e5a6a83b8d629617fa12831b8748f38437ce8c0078b3bfaa7d50adcd2e15d",
+      "restored": true
+    },
+    {
+      "event": "confirmed",
+      "target": "linux-shell-apps",
+      "id": "org.example.notes",
+      "version": 2
+    },
+    {
+      "event": "confirmed",
+      "target": "linux-shell-apps",
+      "id": "org.example.journal",
+      "version": 1
+    },
+    {
+      "event": "repaired",
+      "target": "linux-shell-apps",
+      "id": "org.example.journal",
+      "digest": "f1e6e3cfa445a3530d06d19885ecaefa0fb598e21af32ed0ca63cdb4a11a4315"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "recovered.png",
+      "sha256": "18ccc76385e8f8fd9c217563fdc062a5ee5f9953bf2b9b06d3bb8ac528c95a2e"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "one-remains.png",
+      "sha256": "3e23b7508be218b7a73bb438121e84c468c425c196761ca7d9c9a9adaf39fe4d"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v2-reopened-opened.png",
+      "sha256": "75e01bdd2092a3594e8e64607927286d5044d81852d89cd1364913f706bb9f26"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v2-reopened-running.png",
+      "sha256": "061f2799db1b065dd7f652bd7d3c281b5f44840db2a1d0c0bca99343d54af1e9"
+    },
+    {
+      "event": "running-lease-protected",
+      "target": "linux-shell-apps",
+      "id": "org.example.notes"
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "v2-reopened-closed.png",
+      "sha256": "3e23b7508be218b7a73bb438121e84c468c425c196761ca7d9c9a9adaf39fe4d"
+    },
+    {
+      "event": "child-reaped",
+      "target": "linux-shell-apps",
+      "id": "org.example.notes",
+      "version": 2,
+      "digest": "3d3e5a6a83b8d629617fa12831b8748f38437ce8c0078b3bfaa7d50adcd2e15d",
+      "restored": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-shell-apps",
+      "image": "removed.png",
+      "sha256": "f5099fca3756529537e021ee687401c3b7596384c62fb548d5eed206aee7cf19"
+    },
+    {
+      "event": "closed",
+      "target": "linux-shell-apps",
+      "exit": 0
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev": "ca0fcba4647a4e9cd5522caf7c11902c02218d1086a7068cbb1060500fd3b1ef",
+    "cavetto-sdk-0.1.0.tgz": "6e352fbd37ae9ea9a8ceb90c3f2945ec83b8deab62d21d2281c18e8626fef7e0"
+  }
+}

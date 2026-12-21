@@ -7,7 +7,12 @@ Object.defineProperty(globalThis.process,Symbol.toStringTag,{value:"process",wri
 if (!__CAVETTO_WEB__) Object.assign(globalThis, require("./timers.cjs"));
 const buffer = require("buffer");
 // buffer@6 closes over its own from(), bypassing the Node ArrayBuffer checks.
+function validateSize(size) {
+  if (typeof size === "number" && (!Number.isFinite(size) || size < 0 || size > Number.MAX_SAFE_INTEGER)) throw require('./buffer-read.ts').outOfRange("size",">= 0 && <= 9007199254740991",size);
+}
 function legacyBuffer(target,args) {
+  if (typeof args[0] === "number" && typeof args[1] === "string") throw Object.assign(TypeError('The "string" argument must be of type string. Received '+require('./argument-errors.ts').received(args[0])),{code:"ERR_INVALID_ARG_TYPE"});
+  validateSize(args[0]);
   if (args[0] instanceof ArrayBuffer) return target.from(...args);
   return Reflect.apply(target,undefined,args);
 }
@@ -15,6 +20,15 @@ buffer.Buffer = new Proxy(buffer.Buffer,{
   apply(target,receiver,args) { return legacyBuffer(target,args); },
   construct:legacyBuffer,
 });
+{
+  const sizes = {
+    apply(target,receiver,args) {
+      validateSize(args[0]);
+      return Reflect.apply(target,receiver,args);
+    },
+  };
+  for (const name of ["alloc","allocUnsafe","allocUnsafeSlow"]) buffer.Buffer[name] = new Proxy(buffer.Buffer[name],sizes);
+}
 Object.defineProperty(buffer.Buffer,"name",{value:"Buffer",configurable:true});
 buffer.Buffer.prototype.constructor = buffer.Buffer;
 // buffer@6 enforces its own typed-array cap. The string bound comes from
@@ -28,6 +42,7 @@ const globals = require("./host-globals.cjs");
 globals.installEncoding();
 require("./buffer-read.ts").installBufferRead(buffer.Buffer);
 require("./buffer-write.ts").installBufferWrite(buffer.Buffer);
+require("./buffer-fill.ts").installBufferFill(buffer.Buffer);
 require("./buffer-inspect.ts").installBufferInspect(buffer);
 const abort = require("./abort.ts");
 globalThis.AbortController = abort.AbortController;
@@ -50,7 +65,8 @@ path.win32.matchesGlob=matchesGlob(true);
 path.matchesGlob=path.posix.matchesGlob;
 
 const {TextEncoderStream, TextDecoderStream} = require("./text-encoding.ts");
-const web = {...require("web-streams-polyfill"), TextEncoderStream, TextDecoderStream};
+// Use the same constructors as Blob.stream() and the Node stream adapters.
+const web = {...require("./web-streams.ts").streams, TextEncoderStream, TextDecoderStream};
 const binary = require("./binary.ts");
 Object.assign(globalThis, web, {Blob: binary.Blob, File: binary.File});
 Object.assign(buffer, binary, {atob: globalThis.atob, btoa: globalThis.btoa});
@@ -73,6 +89,7 @@ buffer.resolveObjectURL = id => {
 const stream = require("stream");
 const adapters = require("./stream-adapters.ts");
 adapters.installAdapters();
+require("./stream-dispose.ts").installStreamDisposal();
 const streamState = require("readable-stream/lib/internal/streams/state.js");
 const streamUtils = require("readable-stream/lib/internal/streams/utils.js");
 streamState.setDefaultHighWaterMark(false,65536);
@@ -101,9 +118,8 @@ if (!__CAVETTO_WEB__) {
 }
 Object.assign(util,{aborted:abort.aborted, ...require("./util-diff.ts"),inspect:formatting.inspectValue,format:formatting.format,formatWithOptions:formatting.formatWithOptions});
 Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-functions.ts"), ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("@pkgjs/parseargs")});
-const viewTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag).get;
+util.types=require("./util-types.ts").installTypes(util.types);
 Object.assign(util.types,{
-  isFloat16Array:value=>viewTag.call(value)==="Float16Array",
   isKeyObject:value=>value instanceof crypto.KeyObject,
   isCryptoKey:value=>value instanceof crypto.CryptoKey,
 });
@@ -211,6 +227,30 @@ if (!__CAVETTO_WEB__) {
     return punycode;
   }});
 }
+function nameCustomPromisifiers(modules) {
+  const { promisify } = modules.util;
+  const custom = promisify.custom;
+  const groups = [
+    [modules.fs?.exists, "exists"],
+    [modules.readline?.Interface?.prototype?.question, "question"],
+    [modules.stream?.finished, "finished"],
+    [modules.stream?.pipeline, "pipeline"],
+    [modules.timers?.setImmediate, "setImmediate"],
+    [modules.timers?.setTimeout, "setTimeout"],
+    [modules.child_process?.exec, "exec"],
+    [modules.child_process?.execFile, "execFile"],
+    [modules.http2?.connect, "connect"],
+  ];
+  // Minification may rename the custom function. Keep the existing function object.
+  for (const [fn, name] of groups) {
+    if (!fn) continue;
+    const customFn = fn[custom];
+    if (typeof customFn === "function" && customFn.name !== name) {
+      Object.defineProperty(customFn, "name", { value: name, configurable: true });
+    }
+  }
+}
+nameCustomPromisifiers(modules);
 Object.defineProperty(globalThis, "__cavettoNodeModules", {
   value: Object.freeze(modules), writable: false, configurable: false,
 });

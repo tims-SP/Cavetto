@@ -65,6 +65,7 @@ fn click(text: &str) -> HostEvent {
         event_id: 1,
         event_type: "click".into(),
         target_node_id: 2,
+        origin_node_id: None,
         public_id: None,
         window_id: "headless".into(),
         scene_revision: 1,
@@ -85,12 +86,97 @@ fn click(text: &str) -> HostEvent {
     }
 }
 
+fn picker_requires_a_direct_and_live_activation(
+    core: &mut Runtime,
+    protected: &std::path::Path,
+) -> Result<(), String> {
+    const SOURCE: &str = r#"
+        const request = () => __cavettoCapabilityCall("file.picker","pickText","feed");
+        let log = [request().status];
+        cavettoEmit(JSON.stringify([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "element", "button", ""],
+            ["insert", 1, 2, null],
+            ["event", 2, "click", true]
+        ]));
+        globalThis.__cavettoDispatchEvent = ([ev]) => {
+            log.push(request().status, request().status);
+            if (ev.text === "throw-after-request") {
+                if (log.at(-2) !== "pending") throw Error("missing activation");
+                throw Error("handler failed after requesting a picker");
+            }
+            Promise.resolve().then(() => log.push(request().status));
+            return JSON.stringify({picker:{requestId:999}});
+        };
+        globalThis.__cavettoReceive = () => JSON.stringify(log);
+    "#;
+    let denied = core.activate(bundle("org.demo.denied", SOURCE), &[])?;
+    let active = core.activate(bundle("org.demo.granted", SOURCE), &["file.picker"])?;
+    // A missing profile guarantees that this VM test cannot launch an OS chooser.
+    let missing = protected.join("missing-private-directory");
+    assert!(!missing.exists());
+    assert!(core
+        .dispatch_with_picker(denied, &[click("")], &missing, |_| Ok(()))?
+        .is_none());
+    core.dispatch(active, &[click("")])?;
+    for target in [denied, active] {
+        assert_eq!(
+            core.message(target, &json!(null))?,
+            json!(["denied", "denied", "denied", "denied"])
+        );
+    }
+    let mut pending = core
+        .dispatch_with_picker(active, &[click("")], &missing, |_| Ok(()))?
+        .ok_or("missing request")?;
+    assert_eq!(pending.id(), 1);
+    assert_eq!(
+        core.message(active, &json!(null))?,
+        json!(["denied", "denied", "denied", "denied", "pending", "busy", "denied"])
+    );
+    assert!(matches!(
+        pending.poll(core, denied),
+        Err(cavetto_core::file_import::LibraryError::Denied)
+    ));
+    let next = core.reload(active, bundle("org.demo.granted", SOURCE), &["file.picker"])?;
+    for target in [active, next] {
+        assert!(matches!(
+            pending.poll(core, target),
+            Err(cavetto_core::file_import::LibraryError::Denied)
+        ));
+    }
+    assert_eq!(core.message(next, &json!(null))?, json!(["denied"]));
+
+    // A callback may have mutated JS state and started a Promise before
+    // throwing. Never retain that VM, nor open a chooser on its behalf.
+    let crashed = core.subject(next)?.clone();
+    let failed =
+        core.dispatch_with_picker(next, &[click("throw-after-request")], &missing, |_| Ok(()));
+    assert!(
+        matches!(failed, Err(error) if error.contains("handler failed after requesting a picker"))
+    );
+    assert!(!crashed.is_live());
+    assert!(core.scene(next).is_err());
+    let recovered = core.reload(next, bundle("org.demo.granted", SOURCE), &["file.picker"])?;
+    let new_request = core
+        .dispatch_with_picker(recovered, &[click("")], &missing, |_| Ok(()))?
+        .ok_or("reloaded picker was still busy")?;
+    assert_eq!(new_request.id(), 1);
+    assert_eq!(
+        core.message(denied, &json!(null))?,
+        json!(["denied", "denied", "denied", "denied"])
+    );
+    core.close(denied)?;
+    core.close(recovered)?;
+    Ok(())
+}
+
 // SpiderMonkey initialization and shutdown are once per process. Keep the
 // recovery scenarios in one live Runtime so another VM must survive each fault.
 #[test]
 fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String> {
     let root = tempfile::tempdir().unwrap();
     let mut core = Runtime::new(root.path().into(), Duration::from_secs(1))?;
+    picker_requires_a_direct_and_live_activation(&mut core, root.path())?;
     let deny = &[];
     let kv = r#"
         const call = (action, data) => __cavettoCapabilityCall("storage.app", action, JSON.stringify(data));
@@ -104,6 +190,22 @@ fn live_generations_permissions_jobs_and_failure_recovery() -> Result<(), String
     let get = json!({"action":"get","key":"theme","caller":"x"});
     assert_eq!(core.message(x, &put)?["ok"], true);
     assert_eq!(core.message(y, &get)?, json!({"key":"theme","value":null}));
+    #[cfg(feature = "devtools")]
+    {
+        let candidate = r#"
+            __cavettoInspectorPublish("test", {get n() {
+                call("set", {key:"theme", value:"uncommitted"});
+                queueMicrotask(() => call("set", {key:"theme", value:"queued"}));
+                return 42n;
+            }});
+        "#;
+        let before = core.scene(x)?.clone();
+        let broken = bundle("x", &format!("{kv}{candidate}"));
+        assert!(core.reload_with_inspector(x, broken, storage).is_err());
+        assert!(core.subject(x)?.is_live());
+        assert!(core.scene(x)?.same_snapshot(&before));
+        assert_eq!(core.message(x, &get)?["value"], "dark");
+    }
     let x2 = core.reload(x, bundle("x", kv), storage)?;
     assert_eq!(core.message(x2, &get)?["value"], "dark");
     core.generation(x2)?
@@ -385,6 +487,7 @@ fn sm5_live_debugger_breakpoint_step_eval_and_sibling_responsiveness() -> Result
         event_id: 1,
         event_type: "click".into(),
         target_node_id: 2,
+        origin_node_id: None,
         public_id: None,
         window_id: "main".into(),
         scene_revision: scene_a.revision(),

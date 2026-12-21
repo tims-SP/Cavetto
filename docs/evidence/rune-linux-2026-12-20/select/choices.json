@@ -1,0 +1,336 @@
+{
+  "method": "Rune Dev Host X11 and Chromium Web Preview, debug bundle. Targeted local scenario using the UI Kit CLI harness and public scene queries. No OS screen reader test.",
+  "attempts": "First harness assumed an incorrect fixed height. Second completed both action sequences but failed final digest comparison because the harness only initialized the expected digest for remount tests. Third caught a syntax error before launch. Fourth reran from startup with unconditional digest verification.",
+  "hosts": {
+    "web": {
+      "bundle": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a",
+      "host": "web",
+      "viewport": {
+        "coordinateSpace": "window-logical",
+        "height": 1376.5,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 171.5
+      },
+      "routed": [
+        {
+          "requestedTarget": "tab-collections-btn",
+          "route": "host_input",
+          "resolvedPoint": [
+            75.5703125,
+            116.875
+          ],
+          "routedPublicId": "tab-collections-btn",
+          "listenerInvoked": true,
+          "sceneRevision": 2,
+          "frameId": "web-frame-9",
+          "frameChanged": true,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 2,
+            "frame_id": "web-frame-9"
+          }
+        },
+        {
+          "requestedTarget": "showcase-select-trigger",
+          "route": "host_input",
+          "resolvedPoint": [
+            245.9375,
+            350.125
+          ],
+          "routedPublicId": "showcase-select-trigger",
+          "listenerInvoked": true,
+          "sceneRevision": 3,
+          "frameId": "web-frame-14",
+          "frameChanged": true,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 3,
+            "frame_id": "web-frame-14"
+          }
+        },
+        {
+          "requestedTarget": "showcase-select-option-s2",
+          "route": "host_input",
+          "resolvedPoint": [
+            252.609375,
+            436.625
+          ],
+          "routedPublicId": "showcase-select-option-s2",
+          "listenerInvoked": true,
+          "sceneRevision": 4,
+          "frameId": "web-frame-18",
+          "frameChanged": true,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 4,
+            "frame_id": "web-frame-18"
+          }
+        },
+        {
+          "requestedTarget": "showcase-combobox-select-trigger",
+          "route": "host_input",
+          "resolvedPoint": [
+            356.0703125,
+            390.125
+          ],
+          "routedPublicId": "showcase-combobox-select-trigger",
+          "listenerInvoked": true,
+          "sceneRevision": 5,
+          "frameId": "web-frame-25",
+          "frameChanged": true,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 5,
+            "frame_id": "web-frame-25"
+          }
+        },
+        {
+          "requestedTarget": "showcase-combobox-select-option-c2",
+          "route": "host_input",
+          "resolvedPoint": [
+            362.7421875,
+            476.625
+          ],
+          "routedPublicId": "showcase-combobox-select-option-c2",
+          "listenerInvoked": true,
+          "sceneRevision": 6,
+          "frameId": "web-frame-29",
+          "frameChanged": true,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 6,
+            "frame_id": "web-frame-29"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "trigger": "showcase-select-trigger",
+          "first": "Option S1",
+          "second": "Option S2",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 91.875,
+            "x": 200.0,
+            "y": 332.0
+          },
+          "updated": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 94.515625,
+            "x": 200.0,
+            "y": 332.0
+          }
+        },
+        {
+          "trigger": "showcase-combobox-select-trigger",
+          "first": "Combo One",
+          "second": "Combo Two",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 107.109375,
+            "x": 302.515625,
+            "y": 372.0
+          },
+          "updated": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 107.6875,
+            "x": 302.515625,
+            "y": 372.0
+          }
+        }
+      ],
+      "screens": {
+        "showcase-combobox-select-after.png": "a3df5f20009f727738fcc16f1e4d8576416d6e3a9ceeb590305ad08e90ba2eda",
+        "showcase-combobox-select-before.png": "d947fc4d1c479997e7f3afa88d2b2f144d3348bfe51cf995f6ed629082b305cb",
+        "showcase-combobox-select-menu.png": "aded7ca734611784b8e550b90e59e7f076a198af18e7ec2d1f900c1bf6c5bff5",
+        "showcase-select-after.png": "d947fc4d1c479997e7f3afa88d2b2f144d3348bfe51cf995f6ed629082b305cb",
+        "showcase-select-before.png": "2afe03d09726796afbb02c509cdc8ddcbccc2156189f0db65e06521205fb1e6d",
+        "showcase-select-menu.png": "fa8cdd7ec2897421821e8e94ce527c056a0e51d70e466e11469509141cb76a09"
+      }
+    },
+    "linux": {
+      "bundle": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a",
+      "host": "linux",
+      "viewport": {
+        "coordinateSpace": "window-logical",
+        "height": 1416.5,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 131.5
+      },
+      "routed": [
+        {
+          "requestedTarget": "tab-collections-btn",
+          "route": "host_input",
+          "resolvedPoint": [
+            75.5703125,
+            76.875
+          ],
+          "routedPublicId": "tab-collections-btn",
+          "listenerInvoked": true,
+          "sceneRevision": 2,
+          "frameId": "frame-6",
+          "frameChanged": false,
+          "frameReceipt": {
+            "status": "pending",
+            "scene_revision": 2,
+            "frame_id": null
+          },
+          "paint": {
+            "backend": "rune",
+            "generation": 1,
+            "revision": 2,
+            "drawn_frames": 7
+          }
+        },
+        {
+          "requestedTarget": "showcase-select-trigger",
+          "route": "host_input",
+          "resolvedPoint": [
+            245.9375,
+            310.125
+          ],
+          "routedPublicId": "showcase-select-trigger",
+          "listenerInvoked": true,
+          "sceneRevision": 3,
+          "frameId": "frame-11",
+          "frameChanged": false,
+          "frameReceipt": {
+            "status": "pending",
+            "scene_revision": 3,
+            "frame_id": null
+          },
+          "paint": {
+            "backend": "rune",
+            "generation": 1,
+            "revision": 3,
+            "drawn_frames": 12
+          }
+        },
+        {
+          "requestedTarget": "showcase-select-option-s2",
+          "route": "host_input",
+          "resolvedPoint": [
+            252.609375,
+            396.625
+          ],
+          "routedPublicId": "showcase-select-option-s2",
+          "listenerInvoked": true,
+          "sceneRevision": 4,
+          "frameId": "frame-16",
+          "frameChanged": false,
+          "frameReceipt": {
+            "status": "pending",
+            "scene_revision": 4,
+            "frame_id": null
+          },
+          "paint": {
+            "backend": "rune",
+            "generation": 1,
+            "revision": 4,
+            "drawn_frames": 17
+          }
+        },
+        {
+          "requestedTarget": "showcase-combobox-select-trigger",
+          "route": "host_input",
+          "resolvedPoint": [
+            356.0703125,
+            350.125
+          ],
+          "routedPublicId": "showcase-combobox-select-trigger",
+          "listenerInvoked": true,
+          "sceneRevision": 5,
+          "frameId": "frame-24",
+          "frameChanged": true,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 5,
+            "frame_id": "frame-24"
+          }
+        },
+        {
+          "requestedTarget": "showcase-combobox-select-option-c2",
+          "route": "host_input",
+          "resolvedPoint": [
+            362.7421875,
+            436.625
+          ],
+          "routedPublicId": "showcase-combobox-select-option-c2",
+          "listenerInvoked": true,
+          "sceneRevision": 6,
+          "frameId": "frame-29",
+          "frameChanged": true,
+          "frameReceipt": {
+            "status": "complete",
+            "scene_revision": 6,
+            "frame_id": "frame-29"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "trigger": "showcase-select-trigger",
+          "first": "Option S1",
+          "second": "Option S2",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 91.875,
+            "x": 200.0,
+            "y": 292.0
+          },
+          "updated": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 94.515625,
+            "x": 200.0,
+            "y": 292.0
+          }
+        },
+        {
+          "trigger": "showcase-combobox-select-trigger",
+          "first": "Combo One",
+          "second": "Combo Two",
+          "bounds": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 107.109375,
+            "x": 302.515625,
+            "y": 332.0
+          },
+          "updated": {
+            "coordinateSpace": "window-logical",
+            "height": 36.25,
+            "scaleFactor": 1.0,
+            "width": 107.6875,
+            "x": 302.515625,
+            "y": 332.0
+          }
+        }
+      ],
+      "screens": {
+        "showcase-combobox-select-after.png": "bd5bc0ddc58739325a111c7fb774a8484516f7ef3613682874bb64a6dfed72bb",
+        "showcase-combobox-select-before.png": "c50b1927decd86c2325cb5b0b337a7fc95a38177707fa3f93645b7186a1711e6",
+        "showcase-combobox-select-menu.png": "0382a7968f53edf753d045fe2a03fd726bf6a53b075917d2ebd998003b3244ba",
+        "showcase-select-after.png": "c50b1927decd86c2325cb5b0b337a7fc95a38177707fa3f93645b7186a1711e6",
+        "showcase-select-before.png": "331fc6b8e7d2bd1f11c56077ea6b1e2768fa620c71bcb4c739587cf5dd6e09cd",
+        "showcase-select-menu.png": "09c2e0de73fd26fd10424be2ea891f52733731d0829250abf2416c63a7605436"
+      }
+    }
+  }
+}

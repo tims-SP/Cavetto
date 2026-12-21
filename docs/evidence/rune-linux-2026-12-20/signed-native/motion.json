@@ -1,0 +1,1184 @@
+{
+  "mode": "deterministic_test",
+  "start_us": 54672425,
+  "start_frame": 5,
+  "samples": [
+    {
+      "now_us": 54717426,
+      "frame": 8,
+      "delta_ms": 45,
+      "resolved": {
+        "board": 12.85700225830078,
+        "reader": 21.14299774169922
+      },
+      "bounds": {
+        "reader": 21.140625,
+        "board": 12.859375
+      }
+    },
+    {
+      "now_us": 54762427,
+      "frame": 11,
+      "delta_ms": 45,
+      "resolved": {
+        "board": 23.278274536132812,
+        "reader": 10.721725463867188
+      },
+      "bounds": {
+        "reader": 10.71875,
+        "board": 23.28125
+      }
+    },
+    {
+      "now_us": 54807428,
+      "frame": 14,
+      "delta_ms": 45,
+      "resolved": {
+        "board": 14.475662231445312,
+        "reader": 19.524337768554688
+      },
+      "bounds": {
+        "reader": 19.53125,
+        "board": 14.46875
+      }
+    },
+    {
+      "now_us": 54852429,
+      "frame": 17,
+      "delta_ms": 45,
+      "resolved": {
+        "board": 7.34068489074707,
+        "reader": 26.65931510925293
+      },
+      "bounds": {
+        "reader": 26.65625,
+        "board": 7.34375
+      }
+    },
+    {
+      "now_us": 54942431,
+      "frame": 23,
+      "delta_ms": 90,
+      "resolved": {
+        "board": 0.0,
+        "reader": 34.0
+      },
+      "bounds": {
+        "reader": 34.0,
+        "board": 0.0
+      }
+    }
+  ],
+  "physical_present_ms": null,
+  "at_retarget": {
+    "reader": 10.71875,
+    "board": 23.28125
+  },
+  "events": [
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 2,
+      "interruption_policy": "retarget_preserve_velocity",
+      "kind": "track_started",
+      "message": null,
+      "seq": 1,
+      "state": "running",
+      "timestamp_us": 53736094,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 2,
+      "interruption_policy": "retarget_preserve_velocity",
+      "kind": "track_started",
+      "message": null,
+      "seq": 2,
+      "state": "running",
+      "timestamp_us": 53736094,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 3,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 9,
+      "state": "running",
+      "timestamp_us": 53738446,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 3,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 13,
+      "state": "running",
+      "timestamp_us": 53738446,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.7490516304969788
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 4,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 16,
+      "state": "running",
+      "timestamp_us": 53740688,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 4,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 20,
+      "state": "running",
+      "timestamp_us": 53740688,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 1.448676586151123
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 5,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 24,
+      "state": "running",
+      "timestamp_us": 54672425,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 5,
+      "interruption_policy": null,
+      "kind": "track_completed",
+      "message": null,
+      "seq": 25,
+      "state": "completed",
+      "timestamp_us": 54672425,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 5,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 32,
+      "state": "running",
+      "timestamp_us": 54672425,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 34.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 5,
+      "interruption_policy": null,
+      "kind": "track_completed",
+      "message": null,
+      "seq": 33,
+      "state": "completed",
+      "timestamp_us": 54672425,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 34.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 5,
+      "interruption_policy": "retarget_preserve_velocity",
+      "kind": "track_started",
+      "message": null,
+      "seq": 36,
+      "state": "running",
+      "timestamp_us": 54672425,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 34.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 5,
+      "interruption_policy": "retarget_preserve_velocity",
+      "kind": "track_started",
+      "message": null,
+      "seq": 37,
+      "state": "running",
+      "timestamp_us": 54672425,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 6,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 38,
+      "state": "running",
+      "timestamp_us": 54689092,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 5.071816921234131
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 6,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 39,
+      "state": "running",
+      "timestamp_us": 54689092,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 28.92818260192871
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 7,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 40,
+      "state": "running",
+      "timestamp_us": 54705759,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 9.764410018920898
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 7,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 41,
+      "state": "running",
+      "timestamp_us": 54705759,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 24.2355899810791
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 8,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 42,
+      "state": "running",
+      "timestamp_us": 54717426,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 12.85700225830078
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 8,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 43,
+      "state": "running",
+      "timestamp_us": 54717426,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 21.14299774169922
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 9,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 44,
+      "state": "running",
+      "timestamp_us": 54734093,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 17.004304885864258
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 9,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 45,
+      "state": "running",
+      "timestamp_us": 54734093,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 16.995695114135742
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 10,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 46,
+      "state": "running",
+      "timestamp_us": 54750760,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 20.819435119628903
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 10,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 47,
+      "state": "running",
+      "timestamp_us": 54750760,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 13.180564880371094
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 11,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 48,
+      "state": "running",
+      "timestamp_us": 54762427,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 23.278274536132812
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 11,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 49,
+      "state": "running",
+      "timestamp_us": 54762427,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 10.721725463867188
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 11,
+      "interruption_policy": "retarget_preserve_velocity",
+      "kind": "track_interrupted",
+      "message": "replaced 'indicator-reader-width' (compatible: true)",
+      "seq": 50,
+      "state": "interrupted",
+      "timestamp_us": 54762427,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 10.721725463867188
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 11,
+      "interruption_policy": "retarget_preserve_velocity",
+      "kind": "track_started",
+      "message": null,
+      "seq": 51,
+      "state": "running",
+      "timestamp_us": 54762427,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 10.721725463867188
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 11,
+      "interruption_policy": "retarget_preserve_velocity",
+      "kind": "track_interrupted",
+      "message": "replaced 'indicator-board-width' (compatible: true)",
+      "seq": 52,
+      "state": "interrupted",
+      "timestamp_us": 54762427,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 23.278274536132812
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 11,
+      "interruption_policy": "retarget_preserve_velocity",
+      "kind": "track_started",
+      "message": null,
+      "seq": 53,
+      "state": "running",
+      "timestamp_us": 54762427,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 23.278274536132812
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 12,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 54,
+      "state": "running",
+      "timestamp_us": 54779094,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 19.805828094482425
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 12,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 55,
+      "state": "running",
+      "timestamp_us": 54779094,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 14.194170951843262
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 13,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 56,
+      "state": "running",
+      "timestamp_us": 54795761,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 16.593021392822266
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 13,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 57,
+      "state": "running",
+      "timestamp_us": 54795761,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 17.406978607177734
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 14,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 58,
+      "state": "running",
+      "timestamp_us": 54807428,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 14.475662231445312
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 14,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 59,
+      "state": "running",
+      "timestamp_us": 54807428,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 19.524337768554688
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 15,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 60,
+      "state": "running",
+      "timestamp_us": 54824095,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 11.636190414428713
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 15,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 61,
+      "state": "running",
+      "timestamp_us": 54824095,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 22.36380958557129
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 16,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 62,
+      "state": "running",
+      "timestamp_us": 54840762,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 9.024141311645508
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 16,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 63,
+      "state": "running",
+      "timestamp_us": 54840762,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 24.975858688354492
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 17,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 64,
+      "state": "running",
+      "timestamp_us": 54852429,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 7.34068489074707
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 17,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 65,
+      "state": "running",
+      "timestamp_us": 54852429,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 26.65931510925293
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 18,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 66,
+      "state": "running",
+      "timestamp_us": 54869096,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 5.163068771362305
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 18,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 67,
+      "state": "running",
+      "timestamp_us": 54869096,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 28.836931228637695
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 19,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 68,
+      "state": "running",
+      "timestamp_us": 54885763,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 3.2855682373046875
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 19,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 69,
+      "state": "running",
+      "timestamp_us": 54885763,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 30.714431762695312
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 20,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 70,
+      "state": "running",
+      "timestamp_us": 54902430,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 1.7572650909423828
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 20,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 71,
+      "state": "running",
+      "timestamp_us": 54902430,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 32.24273681640625
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 21,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 72,
+      "state": "running",
+      "timestamp_us": 54919097,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.6475658416748047
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 21,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 73,
+      "state": "running",
+      "timestamp_us": 54919097,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 33.35243225097656
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 22,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 74,
+      "state": "running",
+      "timestamp_us": 54935764,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.05787467956542969
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 22,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 75,
+      "state": "running",
+      "timestamp_us": 54935764,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 33.94212341308594
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 23,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 76,
+      "state": "running",
+      "timestamp_us": 54942431,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-board",
+      "frame_index": 23,
+      "interruption_policy": null,
+      "kind": "track_completed",
+      "message": null,
+      "seq": 77,
+      "state": "completed",
+      "timestamp_us": 54942431,
+      "track_id": "indicator-board-width",
+      "value": {
+        "kind": "scalar",
+        "value": 0.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": null,
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 23,
+      "interruption_policy": null,
+      "kind": "track_sampled",
+      "message": null,
+      "seq": 78,
+      "state": "running",
+      "timestamp_us": 54942431,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 34.0
+      },
+      "velocity": [
+        0.0
+      ]
+    },
+    {
+      "capability": {
+        "status": "supported"
+      },
+      "channel": "width",
+      "element_id": "indicator-reader",
+      "frame_index": 23,
+      "interruption_policy": null,
+      "kind": "track_completed",
+      "message": null,
+      "seq": 79,
+      "state": "completed",
+      "timestamp_us": 54942431,
+      "track_id": "indicator-reader-width",
+      "value": {
+        "kind": "scalar",
+        "value": 34.0
+      },
+      "velocity": [
+        0.0
+      ]
+    }
+  ],
+  "restored": "live_debug"
+}

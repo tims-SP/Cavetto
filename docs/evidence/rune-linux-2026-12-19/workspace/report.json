@@ -1,0 +1,310 @@
+{
+  "bundleProfile": "release",
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "width": 960,
+  "height": 680,
+  "scale": 1.5,
+  "inputs": {
+    "cavetto-dev-host": "92867ac76450fd09b9a7cc4354e3e0de3053cf0663ae33f81f9070730eb019cd",
+    "cavetto-dev": "ca0fcba4647a4e9cd5522caf7c11902c02218d1086a7068cbb1060500fd3b1ef",
+    "foundation.xml": "94ebababceea39762d6eba9b44ee7ad04172d5d95f3a71573f257755e1b5251c",
+    "shell.js": "7674627c7d8cf1d8201b0701afe5804a967ac4452b0fe58aa0d5ca8c98ddb543",
+    "shell-deck.js": "2444ccbaca5517cbb3128cae04c86c42b1dd82079c0513c60c9f1ce29d5cf013",
+    "feed-reader.js": "aec33cf9014f889ad8912f6099a2d26a476d69817d43c89ef9e722ad759a3124",
+    "staging-board.js": "975be5af50a3c7265a75d825190a71b2549c1b2bc58d9bdda24da7315ba6b10a",
+    "file-manager.js": "ad1a8233002195d116a66aafa8e06efd6ef39156f1c6279aa1efd9a353d897f4",
+    "home.js": "6a67607e77d51dc63b583b1fdd94738c906d1a7c42795299f7c409754facce18",
+    "images.js": "0b1637ab27887cad18541f4cab9ee10a293bdb63fffb4f7643c4b42ae27495b7",
+    "books.js": "b0720c758c03b0c10778638ffd5f4de1aef2fdf331acf68485cccb38df85aa26",
+    "video.js": "8938734cd53d753ba8ef3137b0fcdfc23830f82e979488cd0437a44010dc8480"
+  },
+  "captures": {
+    "home": "8c9a0c9b2245c5d8b74f83d588862f0f48507086a79d8374b1cdf417637aa57a",
+    "session": "8c9a0c9b2245c5d8b74f83d588862f0f48507086a79d8374b1cdf417637aa57a",
+    "control": "050d59afaed205cd487e0de05849e55c3415fb3b8b1944ded6e7e8bb247b9365",
+    "apps": "bf196d5ace7ab651dba9de4734b5f485f9d59d89cecf4b15db878821609c0f6a",
+    "activity": "d88c16c6bc7cd2acc3e2b440348134d74602de3dc821f013520bdabc30e740bf",
+    "settings": "70ae64cccd560646996b879a6a4246e5fefa95023bb2f4b5eaeb577193c805df",
+    "search": "5748b0d9aebf467ad26692404dc4dea41a089664b2562e43a61bc61bccce7d4f",
+    "reader-dark": "d6c162130bf92337c075ade40db4c5ce37f7245f15f08a959fb9b4909959bc25",
+    "recent": "4a0efe810861a46c71b1906527f9cf4f197ec4bf6dec2a8ed4c82c8a9fa34ae4",
+    "reader-light": "8378e4e0cb50be34b34eb9f5959c050a0dfe156f3d3c46c144fc6581bf13948b",
+    "restarted": "e2c3a87e67d28a369386700cae30a40630922f933eff5380251df495b92d4286"
+  },
+  "clicks": [
+    {
+      "id": "home-control",
+      "point": [
+        1189,
+        619
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "workspace-control"
+    },
+    {
+      "id": "nav-apps",
+      "point": [
+        561,
+        42
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "workspace-apps"
+    },
+    {
+      "id": "nav-activity",
+      "point": [
+        720,
+        42
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "workspace-activity"
+    },
+    {
+      "id": "nav-settings",
+      "point": [
+        1038,
+        42
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "workspace-settings"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        402,
+        42
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "nav-reader"
+    },
+    {
+      "id": "workspace-find",
+      "point": [
+        1183,
+        987
+      ],
+      "before": 8,
+      "committed": 9,
+      "observed": "find-input"
+    },
+    {
+      "id": "workspace-find",
+      "point": [
+        1183,
+        987
+      ],
+      "before": 16,
+      "committed": 17,
+      "observed": "find-input"
+    },
+    {
+      "id": "nav-settings",
+      "point": [
+        1038,
+        42
+      ],
+      "before": 18,
+      "committed": 19,
+      "observed": "workspace-settings"
+    },
+    {
+      "id": "theme-light",
+      "point": [
+        175,
+        321
+      ],
+      "before": 19,
+      "committed": 20,
+      "observed": "appearance-summary"
+    },
+    {
+      "id": "nav-home",
+      "point": [
+        402,
+        42
+      ],
+      "before": 20,
+      "committed": 21,
+      "observed": "home-recent-reader"
+    },
+    {
+      "id": "home-recent-reader",
+      "point": [
+        241,
+        490
+      ],
+      "before": 21,
+      "committed": 22,
+      "observed": "article-title"
+    }
+  ],
+  "exits": [
+    0,
+    0
+  ],
+  "mixedScript": true,
+  "clientSizes": [
+    [
+      1440,
+      1020
+    ],
+    [
+      1440,
+      1020
+    ]
+  ],
+  "engine": "spidermonkey",
+  "engineVersion": "JavaScript-C153.9.0",
+  "host": "native-window",
+  "navigation": {
+    "home": [
+      324,
+      12,
+      156,
+      60
+    ],
+    "apps": [
+      483,
+      12,
+      156,
+      60
+    ],
+    "activity": [
+      642,
+      12,
+      156,
+      60
+    ],
+    "control": [
+      801,
+      12,
+      156,
+      60
+    ],
+    "settings": [
+      960,
+      12,
+      156,
+      60
+    ]
+  },
+  "appearance": {
+    "home": 16,
+    "recent": 255,
+    "restarted": 255
+  },
+  "keys": [
+    "reader",
+    "Tab",
+    "Return",
+    "Escape"
+  ],
+  "reader-dark": {
+    "layout": {
+      "indicator-reader": {
+        "coordinateSpace": "window-logical",
+        "height": 3.0,
+        "scaleFactor": 1.5,
+        "width": 34.0,
+        "x": 23.48958396911621,
+        "y": 96.5
+      },
+      "article-title": {
+        "coordinateSpace": "window-logical",
+        "height": 30.0,
+        "scaleFactor": 1.5,
+        "width": 668.0,
+        "x": 270.0,
+        "y": 162.25
+      },
+      "article-body": {
+        "coordinateSpace": "window-logical",
+        "height": 22.5,
+        "scaleFactor": 1.5,
+        "width": 668.0,
+        "x": 270.0,
+        "y": 274.0
+      }
+    },
+    "scale": 1.5,
+    "offset": [
+      -0.2343759536743164,
+      -1.25
+    ],
+    "article-title": {
+      "area": [
+        405,
+        242,
+        1407,
+        287
+      ],
+      "ink": 1463
+    },
+    "article-body": {
+      "area": [
+        405,
+        410,
+        1407,
+        444
+      ],
+      "ink": 1417
+    }
+  },
+  "reader-light": {
+    "layout": {
+      "indicator-reader": {
+        "coordinateSpace": "window-logical",
+        "height": 3.0,
+        "scaleFactor": 1.5,
+        "width": 34.0,
+        "x": 23.48958396911621,
+        "y": 96.5
+      },
+      "article-title": {
+        "coordinateSpace": "window-logical",
+        "height": 30.0,
+        "scaleFactor": 1.5,
+        "width": 668.0,
+        "x": 270.0,
+        "y": 162.25
+      },
+      "article-body": {
+        "coordinateSpace": "window-logical",
+        "height": 22.5,
+        "scaleFactor": 1.5,
+        "width": 668.0,
+        "x": 270.0,
+        "y": 274.0
+      }
+    },
+    "scale": 1.5,
+    "offset": [
+      -0.2343759536743164,
+      -1.25
+    ],
+    "article-title": {
+      "area": [
+        405,
+        242,
+        1407,
+        287
+      ],
+      "ink": 1456
+    },
+    "article-body": {
+      "area": [
+        405,
+        410,
+        1407,
+        444
+      ],
+      "ink": 1374
+    }
+  }
+}

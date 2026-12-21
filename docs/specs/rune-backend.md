@@ -1,0 +1,93 @@
+# Cavetto 的 Rune 宿主
+
+本规范对应 `CTR-UI-BACKEND-ARCH`、`CTR-RUNE-UPSTREAM-PLAN`、`FTR-SCN-002`、`FTR-SCN-006` 和 `FTR-PLT-006`。迁移从 `7a5f19c` 开始，依据 [#172](https://github.com/tims-SP/Cavetto/pull/172)。当前处于集成和验证阶段。运行 [目录工具](../../tools/docs_catalog.py) 的 `python3 tools/docs_catalog.py --queue` 查看各项真实验收状态。
+
+## 分层与依赖
+
+[工作区](../../Cargo.toml) 和锁文件统一固定 [anomalyco/rune 的 dbc123fea7ed079d32b496bfdcfea5623bf8735a](https://github.com/anomalyco/rune/tree/dbc123fea7ed079d32b496bfdcfea5623bf8735a)。只调用上游公开 API。升级依赖须评估输入、文本、绘制、CI、许可证及设备支持，禁止私有补丁、并行旧后端和运行时切换开关。
+
+升级时在干净目录重建 Web Host 和浏览器基准的 wasm-bindgen 产物。[打包工具](../../tools/rune_web_assets.py) 与 SDK 共用[模块遍历](../../tools/project-dev.mjs)和[语法解析](../../tools/web-abi.mjs)，只复制实际引用的脚本。校验含生成绑定的目录前先用 Node.js 22.12 以上执行 `npm ci`。只追踪生成器的相对路径字面量导入和重导出，不执行脚本。正式目录、暂存和回退副本分别解析，注释和字符串不能让额外脚本通过。生成器可能保留被链接器裁掉的功能模块。用固定提交下的 `git show <提交>:crates/<crate>/src/…` 与生成文件分别计算 SHA-256，复核用途后同步[架构检查](../../tools/architecture_check.py)的 `RUNE_UNUSED_REVISION` 和 `RUNE_UNUSED_MODULES`。仅允许同一已导入目录下路径与摘要均匹配的副本。未知脚本、旧目录和内容变动须调查，不能豁免整个 `pkg/snippets`。
+
+- L1 的 [Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) 提供不可变修订。[UiBackendHost](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendHost) 定义窗口与截图边界。[UiEventSink](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink) 连接应用的 JS 所有者。Core 和应用只依赖产品契约。
+- L4 的 [RuneView](../../crates/cavetto-rune-host-renderer/src/lib.rs::RuneView) 为每个表面维护输入、视口与 [Motion](motion.md) 的消费进度。原生窗口使用 [RuneUiBackend](../../crates/cavetto-rune-host-renderer/src/backend.rs::RuneUiBackend)。[view](../../crates/cavetto-rune-host-renderer/src/lib.rs::view) 把同一 Scene 映射到 Rune 元素。
+- L6 组装 [桌面宿主](../../crates/cavetto-dev-host)、[Web 宿主](../../crates/cavetto-rune-web-host)、移动端与基准入口。浏览器主线程负责 UI，Worker 运行 JavaScript 并提交 Scene，见 [Scene 与 Host](scene-and-host.md)。原生正式程序不连接开发控制服务。
+
+## 渲染和事件
+
+[UI Kit](../../packages/ui-kit/solid/base.tsx::Separator) 的 `Separator` 对应 Scene 的 `divider`。与同类节点 `separator`、`hr` 一样，默认占满父容器内容宽度，高一逻辑像素，颜色为 `#444741`。显式尺寸、背景色、收缩和隐藏属性优先。
+
+L4 可以使用同一上游提交的 `rune-headless` 公共行为组件。该依赖提供无样式的键盘、指针和辅助功能行为，视觉与受控值仍来自 Solid UI Kit 和 Scene。工作区校验会阻止它与 Rune 主库的版本发生偏离。
+
+应用代次与节点 ID 共同标识元素。挂载的应用通过 Core 分配的命名空间隔离。输入法预编辑、选区、撤销和焦点由 Rune 管理。已认可的值与未确认的本地编辑独立，重新挂载后不可继承旧输入。普通控件和弹层的行为见 [交互规范](../design-system/INTERACTION_MODEL.md)。
+
+桌面窗口通过 [Rune 窗口命令](../../crates/cavetto-rune-host-renderer/src/backend/shortcut.rs) 接收系统主修饰键与 K 的组合。编辑框、输入法组合、菜单和对话框优先，按键重复、额外修饰键及控制接口注入不触发搜索。[UiEventSink](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink) 默认拒绝。仅工作台会话可接收“打开查找”请求，执行前再次验证窗口代次与已绘制的同一份场景。键值和修饰键留在窗口。命令不生成点击事件或授权凭据，不能确认应用权限、文件选择或启动附加应用。浏览器保留自身快捷键，使用 [工作台](../../apps/foundation/README.md) 的 Find 按钮。
+
+未指定绘制背景时，宿主提供与默认深色文字匹配的白色衬底。程序可以绘制自己的主题。图片组件只接收应用通过正式能力获得的内联资源，不直接读取主机路径或请求网络。[图片适配器](../../crates/cavetto-rune-host-renderer/src/images.rs) 在解码前比对 MIME 和光栅头。PNG、JPEG、WebP、GIF、BMP 和 ICO 只显示首帧，每张上限 8 MiB、边长 4096、8388608 像素。每个 Rune 视图最多保留 128 个条目，共 16 MiB 编码数据、16777216 像素。无效或不支持的源显示替代文字。
+
+发布绘制范围时，宿主将祖先裁剪后的矩形再与当前窗口的逻辑视口相交。局部布局仍保留完整尺寸，供滚动定位和聚焦使用。只显示一部分的控件按这部分区域接受命名点击，最终仍要通过 Rune 的命中检查。窗口外的节点没有可点击的绘制范围。
+
+缓存饱和时，宿主等整帧布局结束再回收离开可见区域的条目，优先为当前可见的缺图留位。虚拟列表只为 Rune 实际请求的行准备图片，不遍历整份列表。若可见图片本身就超过上限，超额项保持替代文字，宿主不会反复请求重绘。切换应用代次或场景生产者会清除旧条目和预留。原生与浏览器窗口由同一唤醒和轮询接口刷新。只有独立 CPU 截图会在虚拟行完成布局后等待解码，截图不推进窗口绘制证据。
+
+Cavetto Motion 持有唯一的时间线和通道求值。已应用的修订不能重复回放。根切换和卸载会回收对应轨道。确定性测试必须显式推进时钟。合成能力以节点实际属性、截图、命中测试和对应设备验证为准。后端不暴露私有模糊算法选择器。
+
+Rune 自动选择绘制路径，启动及设备切换期也会重新评估。CPU 光栅器上，适配器保留平移、等比缩放和直角旋转，省略不支持的一般仿射变换，使命中和绘制使用同一几何。GPU 就绪后从原始 Scene 恢复请求，使用 Rune 的图层模糊。软件 Vulkan 和物理 GPU 分别记载。
+
+Linux WebKit 的 WebGL2 上传可能让窗口停在上一帧。仅在该环境的 [Web Preview](../../platforms/web/cavetto-web-runtime.js) 中，CPU 帧默认通过 Canvas 2D 呈现。宿主显式指定的 `globalThis.RUNE_CPU_GL` 优先，WebGPU 的选择不变。用[浏览器渲染验收](../../tools/e2e/run-web-rendering.py)的 `--browser` 分别选择 `chromium`、`firefox` 或 `webkit`。滑块操作前后均先截页面，再读回 Rune 帧，逐像素核对轨道和数值区域，并确认两处分别发生变化。
+
+原生及浏览器窗口通过 [同一合成器](../../crates/cavetto-rune-host-renderer/src/compositor.rs) 处理 CPU 内容模糊。容器、行、列、按钮及画布在子树绘完后只采样各自隔离层的预乘色和透明度，以三次可分离均值滤波近似高斯，较小的亚像素半径用三点核。边界外补透明像素。应用已有的组透明度保持原值。普通图层通过低于 1 的相邻浮点透明度触发隔离，8 位颜色覆盖率保持不变，此适配不会写入 Motion 的透明度快照。
+
+每帧每个窗口累计处理至多 2,097,152 个设备像素，含滤镜边缘。逻辑和设备标准差都须在 0 以上且不超过 64。遇到预算不足、缺少隔离层、滚动区、编辑器、叶节点或未接入合成器的离屏环境时保留原内容。开发时检查 `render.stats` 的 `render_path`，其中 `adapted_transforms` 记录降级变换，`cpu_content_blurs` 只计实际完成的 CPU 合成回调，`omitted_content_blurs` 记录本次视图中未完成的 CPU 模糊请求，包含未进入可见绘制区的节点。仍需用窗口或浏览器截帧复核像素。模糊不承担敏感信息遮蔽，应用须移除无查看权限的节点。
+
+原生输入携带来源 Scene 和代次，事件经过活动挂载核验后才转给 JS。控制请求按已绘制布局解析目标，并走严格修订校验，不产生真实用户授权。应用身份与存储许可仍由 [Core](runtime-and-core.md) 和[能力网关](capability-and-platform.md) 决定。
+
+### 画布和图表
+
+[Chart](../../packages/ui-kit/solid/data_content.tsx::Chart) 与 `custom_paint`、`custom-paint`、`canvas`、`chart` 共用 [PaintCommand](../../crates/cavetto-scene-mutation/src/contract.rs::PaintCommand)。默认宽度占满父容器，高度 160 逻辑像素。显式尺寸优先。所有图元坐标相对于画布左上角，超出部分裁剪，点击归属于画布节点。
+
+[绘制适配](../../crates/cavetto-rune-host-renderer/src/renderer/custom_paint.rs) 按声明顺序绘制圆角矩形、直线、单行文字及路径，文字可被后续图元遮挡。路径支持直线、二次与三次贝塞尔曲线、闭合、非零和奇偶填充，以及端帽、连接、斜接限制和虚线。仅描边时默认线宽为 2，填充时须显式传入正线宽才叠加描边。画布文字换行符按空格处理，字号限于 8 至 512 逻辑像素。`PathProgress` 使用 Motion 采样后的同拓扑路径替换路径段。其他图元与描边样式不变。通用 `ClipRect` 动画未启用。
+
+每块画布上限为 1024 条命令、累计 4096 个路径操作、65536 字节 UTF-8 文本。坐标绝对值最多为 65536。虚线数组按奇数长度补成两份后最多 64 项。路径替换会对每条路径分别计入操作数。格式错误或超过预算时整块画布显示 `Invalid or oversized paintCommands`，避免局部内容被误认为完整结果。
+
+## 帧和测量
+
+1. JS 操作成功、Scene 发布与构建元素树分别计时。任何一步都不能确认一个可用窗口。
+2. Rune 的 `App::on_frame_drawn` 调用 [frame_drawn](../../crates/cavetto-rune-host-renderer/src/lib.rs::frame_drawn)。用 `visit_layout` 观察可见布局，按 `elements` 的键关联真实节点和焦点。几何为窗口逻辑点，另记缩放因子。只记录当前代次，跨修订不能借用后来的输入时序。
+3. `Tx::capture_frame` 取得真实窗口像素。离屏截图由独立 Runtime 绘制，不能用于窗口成功、桌面输入或安装后运行的判定。系统合成器呈现时间不可测时保留空值。见[证据语义](evidence-replay-and-testing.md)。
+4. 正式更新要在有效可见内容和必要控件出现后确认。无窗口、空白帧、代次过期和启动失败必须可恢复。
+5. 桌面在启动前调用 `rune::orderly_exit()`。正常关窗后窗口循环返回，VM、工作线程及安装租约必须能完成清理。仅有进程退出码不足以证明清理发生。
+
+### 安装确认中的应用名称
+
+窗口启动时的系统字体预热是异步的。安装管理器在工作线程上准备已验证的应用名，先用 [RuneUiBackend](../../crates/cavetto-rune-host-renderer/src/backend.rs::RuneUiBackend) 对含非 ASCII 字符的名称做同步测量，再发布带操作按钮的场景。Core 限制名称为 80 个字符。该查询使用 Rune 公开接口及系统字体缓存，不在绘制回调或持有共享状态锁时等待字体，也不执行包内代码。
+
+验收时用[标题采样](../../tools/e2e/manager_title.py)对同一签名包记录首次可见标题、采样间隔和稳定后的字形，同时核对完整公钥指纹和未确认时的安装状态。多次冷进程复验，另用损坏副本验证拒绝路径。缺少相应系统字体的环境仍需单独处理。首个可观察样本与物理显示器实际首帧的时间可能不同。
+
+## 验收与留档
+
+在没有旧源码副本的检出上运行以下检查。完整交付另需正式包、真实交互、用户数据重启恢复及独立开发者流程。
+
+```sh
+python3 tools/verify_rune_dependencies.py
+cargo metadata --locked --format-version 1 > /dev/null
+cargo tree --workspace --target all --locked > /dev/null
+cargo test --locked -p cavetto-scene-mutation -p cavetto-rune-host-renderer
+npm run test:protocol
+npm run test:ts
+python3 tools/docs_catalog.py --check
+```
+
+Linux 验证 X11 与 Wayland、中文字体和输入法、滚动与虚拟列表、缩放、黑白主题切换、点击和动画中命中。Web 分别验证可用及不可用 WebGPU 的实际图形路径。Android 的 Vulkan 可用性、iOS 的输入与生命周期、Windows 和 macOS 的桌面集成需各自实测。模拟器和物理设备分开留档。缺少设备或无法确认覆盖时保留阻塞，不合入主线。
+
+[虚拟图片列表验收](../../tools/e2e/run-image-gallery.py)在一个独立 SDK 工程里验证原生窗口和 Web Preview。先将 Linux 开发套件解压到 `CAVETTO_DEV_HOME`，将 `CAVETTO_SDK_TGZ` 指向开发套件对应的 SDK 压缩包，并指定一个尚不存在的输出目录 `EVIDENCE_DIR`。需要 Xvfb、xfwm4、xdotool、ImageMagick、Pillow、Playwright 和 Chromium。以下命令强制 Linux 原生窗口使用软件光栅，浏览器按实际绘制路径记录。首次联网安装依赖时去掉 `--offline`。
+
+```sh
+RUNE_CPU_FIRST=1 VK_DRIVER_FILES=/dev/null \
+  python3 tools/e2e/run-image-gallery.py --dev-home "$CAVETTO_DEV_HOME" \
+    --sdk "$CAVETTO_SDK_TGZ" --out "$EVIDENCE_DIR" --executable /usr/bin/chromium --offline
+```
+
+滚动前后以 `render.stats.virtual_lists` 获取已经绘制的范围，再核对每次滚动后同一列的 192 个实际像素。必须依次显示 160 张不同的 PNG、返回开头，并在调整窗口大小后点中仅显示一半的按钮。缺少测量字段的旧版 WebAssembly 无法通过这项检查。只运行桌面时可加 `--native-only`，此时没有浏览器验收结果。
+
+[2026-12-20 的 Xvfb 与 Chromium 记录](../evidence/rune-linux-2026-12-19/images/summary.json)使用同一个调试包。Linux 和浏览器均为 CPU 绘制，每端各采 63 次。两份 `wheel.json` 保留可见行、实际图像序号、像素偏移、RGB 摘要和绘制序号，起点、终点、回程及调整窗口后的原图留在同目录。[修前对照](../evidence/rune-linux-2026-12-19/images/before.json)分别记录了 X11 的范围误报与隔离 CPU 帧中的图片失败。该次运行有并发编译负载，不能用于判定发布版性能、硬件 GPU、Wayland 或移动端。
+
+[迁移前目录](https://github.com/tims-SP/Cavetto/pull/172)中的建议与当前验收分开管理。旧版结果留在原文件，回放时使用对应提交的工具。当前版本独立收集验证、基准和截图，保留原 PR、Issue 及历史 ID。

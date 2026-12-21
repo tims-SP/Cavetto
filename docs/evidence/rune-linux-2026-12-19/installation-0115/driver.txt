@@ -1,0 +1,33 @@
+Observed home
+Observed reader
+Observed board
+Observed picker
+Observed saved
+Observed portable-restart-home
+Observed portable-restart-files
+{"uid": 0, "gid": 0, "cap_eff": 0, "no_new_privs": 1, "readonly_installation": false, "nested_userns_denied": true}
+Selecting previously unselected package cavetto.
+(Reading database ... 192101 files and directories currently installed.)
+Preparing to unpack /package.deb ...
+Unpacking cavetto (0.1.0+local1797729021.4868eb6f34) ...
+Setting up cavetto (0.1.0+local1797729021.4868eb6f34) ...
+Observed dpkg-private-root-home
+Observed dpkg-private-root-files
+Observed dpkg-x11-fallback-home
+Observed dpkg-x11-fallback-files
+Observed home
+Observed reader
+Observed board
+Observed picker
+Observed saved
+Observed disconnect-home
+Observed disconnect-files
+Observed reopen-home
+Observed reopen-files
+Observed mixed-home
+Observed mixed-files
+Observed inherited-home
+Observed inherited-files
+{"uid": 0, "gid": 0, "cap_eff": 0, "no_new_privs": 1, "readonly_installation": false, "nested_userns_denied": true}
+(Reading database ... 192106 files and directories currently installed.)
+Removing cavetto (0.1.0+local1797729021.4868eb6f34) ...

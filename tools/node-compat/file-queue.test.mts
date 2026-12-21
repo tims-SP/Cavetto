@@ -51,3 +51,59 @@ test("a queued write blocks a flush until completion, even under load",()=>{
   assert.deepEqual(started.slice(8),[9,12,10]);
   assert.equal(queue.pending,0);
 });
+
+test("preparing data keeps a write ahead of close without consuming a native slot", async () => {
+  const {queue, started, submit, rejected} = fixture();
+  const write = queue.prepareWrite({
+    id: 1, fd: 7, op: "fs.fd.writeFile", header: "",
+    start: () => started.push(1),
+    reject: () => rejected.push(1),
+  }, async () => new Uint8Array([42]));
+  submit(2, 7, "close");
+  for (let id = 3; id <= 10; id++) submit(id, 8, "read");
+  assert.deepEqual(started, [3, 4, 5, 6, 7, 8, 9, 10]);
+  await write;
+  assert.equal(queue.pending, 2);
+  queue.complete(3);
+  assert.deepEqual(started.slice(8), [1]);
+  queue.complete(4);
+  assert.equal(queue.pending, 1);
+  queue.complete(1);
+  assert.deepEqual(started.slice(8), [1, 2]);
+  assert.equal(queue.pending, 0);
+  assert.deepEqual(rejected, []);
+});
+
+test("a queued write that fails to start releases the waiting flush", async () => {
+  const {queue, started, submit, rejected} = fixture();
+  for (let id = 1; id <= 8; id++) submit(id, 8, "read");
+  const write = queue.prepareWrite({
+    id: 9, fd: 7, op: "fs.fd.writeFile", header: "",
+    start() { throw new Error("Failed to start"); },
+    reject: () => rejected.push(9),
+  }, async () => new Uint8Array([42]));
+  submit(10, 7, "sync");
+  await write;
+  queue.complete(1);
+  assert.deepEqual(rejected, [9]);
+  assert.deepEqual(started.slice(8), [10]);
+  assert.equal(queue.pending, 0);
+});
+
+test("preparation is bounded and a rejected input releases its reservation", async () => {
+  const {queue, started, submit} = fixture();
+  function prepare(id: number) {
+    return queue.prepareWrite({
+      id, fd: 7, op: "fs.fd.writeFile", header: "",
+      start: () => assert.fail("invalid input reached native code"),
+      reject: () => assert.fail("invalid input reached the native queue"),
+    }, async () => { throw new Error("input failed"); });
+  }
+  const writes = Array.from({length: 256}, (_, index) => assert.rejects(prepare(index), /input failed/));
+  assert.equal(queue.pending, 256);
+  const overflow = assert.rejects(prepare(256), {code: "ENOBUFS"});
+  await Promise.all([...writes, overflow]);
+  assert.equal(queue.pending, 0);
+  submit(257, 7, "close");
+  assert.deepEqual(started, [257]);
+});

@@ -159,8 +159,10 @@ impl RequestGuard {
     fn finish(mut self) {
         self.finished = true;
         if let Some(upload) = self.after_reads.take() {
-            // A closed or cancelled upload drops the guard immediately.
-            let _ = upload.send(self);
+            if let Err(guard) = upload.send(self) {
+                // Upload already ended or was cancelled. Release the request now.
+                drop(guard);
+            }
         }
     }
 }
@@ -177,6 +179,7 @@ impl Drop for RequestGuard {
 struct BodyInput {
     bytes: Vec<u8>,
     metrics: Arc<Metrics>,
+    consumed: Option<oneshot::Sender<()>>,
 }
 impl Drop for BodyInput {
     fn drop(&mut self) {
@@ -186,10 +189,14 @@ impl Drop for BodyInput {
     }
 }
 impl BodyInput {
-    fn take(mut self) -> Vec<u8> {
+    fn take(mut self) -> Option<Vec<u8>> {
         let v = std::mem::take(&mut self.bytes);
         self.metrics.queued.fetch_sub(v.len(), Ordering::AcqRel);
-        v
+        if let Some(consumed) = self.consumed.take() {
+            // A concurrent abort or timeout can already have ended the upload.
+            consumed.send(()).ok()?;
+        }
+        Some(v)
     }
 }
 // With an application Duplex, accepting a DATA frame into h2 is not a
@@ -415,6 +422,26 @@ fn reject(status: StatusCode) -> Response<ReplyBody> {
 fn latin1(v: &[u8]) -> String {
     v.iter().map(|x| char::from(*x)).collect()
 }
+// The same deadline covers the entire upload, including pauses in JS consumption.
+async fn supervise_upload(
+    upload: impl std::future::Future<Output = Result<(), ()>>,
+    mut revoked: watch::Receiver<bool>,
+    stop: watch::Sender<bool>,
+    deadline: Duration,
+) {
+    let mut aborted = stop.subscribe();
+    tokio::select! {
+        biased;
+        _ = cancelled(&mut revoked) => {},
+        _ = cancelled(&mut aborted) => {},
+        result = tokio::time::timeout(deadline, upload) => {
+            if !matches!(result, Ok(Ok(()))) {
+                stop.send_replace(true);
+            }
+        }
+    }
+}
+
 // One frame per readable-stream demand. Do not drain an unbounded body into JS.
 async fn read_upload<B: Body<Data = Bytes> + Unpin>(
     mut body: B,
@@ -427,9 +454,10 @@ async fn read_upload<B: Body<Data = Bytes> + Unpin>(
 ) -> Result<(), ()> {
     let mut received = 0usize;
     loop {
-        // Once a response is finished, service already granted reads first.
-        // Do not wait for a new read when the application ignored the body.
-        let request = if let Some(done) = after_reads.as_mut() {
+        // A completed HTTP/2 response may release an ignored body. Once the
+        // application starts reading, the request half remains open until EOF,
+        // cancellation or the upload deadline. Never read ahead of JS demand.
+        let request = if let Some(done) = after_reads.as_mut().filter(|_| received == 0) {
             tokio::select! {
                 biased;
                 request = requests.recv() => request,
@@ -464,9 +492,20 @@ async fn read_upload<B: Body<Data = Bytes> + Unpin>(
             return Err(());
         }
         events.metrics.read.fetch_add(n as u64, Ordering::Relaxed);
-        let input = BodyInput { bytes: data.to_vec(), metrics: events.metrics.clone() };
+        // HTTP/2 may finish its response while a credited DATA frame is
+        // still queued for JS. Keep the guard until take_read moves the bytes
+        // out of the slot. The existing upload timeout and abort still apply.
+        let (consumed, receipt) = after_reads.as_ref().map(|_| oneshot::channel()).unzip();
+        let input = BodyInput {
+            bytes: data.to_vec(),
+            metrics: events.metrics.clone(),
+            consumed,
+        };
         *output.lock().unwrap_or_else(|e| e.into_inner()) = Some(input);
         events.send(Event::Data(id, n)).map_err(|_| ())?;
+        if let Some(receipt) = receipt {
+            receipt.await.map_err(|_| ())?;
+        }
     }
     Ok(())
 }
@@ -553,6 +592,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
         || (h2_reply.is_some() && !req.body().is_end_stream());
     let (parts, mut body) = req.into_parts();
     let mut input = BodyInput {
+        consumed: None,
         bytes: Vec::new(),
         metrics: metrics.clone(),
     };
@@ -611,21 +651,21 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
             guard.after_reads = Some(done);
             completion
         });
-        let output = input.clone();
-        let events = events.clone();
-        let stop = abort.clone();
-        let mut cancel = grant.cancel.subscribe();
-        let mut aborted = abort.subscribe();
-        tokio::spawn(async move {
-            tokio::select! {
-                biased;
-                _ = cancelled(&mut cancel) => {},
-                _ = cancelled(&mut aborted) => {},
-                result = tokio::time::timeout(IO_TIMEOUT, read_upload(body, requests, after_reads, rid, events, output, original)) => {
-                    if !matches!(result, Ok(Ok(()))) { stop.send_replace(true); }
-                }
-            }
-        });
+        let upload = read_upload(
+            body,
+            requests,
+            after_reads,
+            rid,
+            events.clone(),
+            input.clone(),
+            original,
+        );
+        tokio::spawn(supervise_upload(
+            upload,
+            grant.cancel.subscribe(),
+            abort.clone(),
+            IO_TIMEOUT,
+        ));
         Some(credit)
     } else {
         None
@@ -808,6 +848,55 @@ impl Drop for ConnectionGuard {
     }
 }
 
+// Register HTTP/1 sockets in accept order. Spawning the worker first can
+// let a later request reach JS before the earlier connection event.
+struct AcceptedHttp {
+    active: Arc<()>,
+    stop_socket: watch::Sender<bool>,
+    socket_cancel: watch::Receiver<bool>,
+    ending: watch::Receiver<bool>,
+    guard: ConnectionGuard,
+}
+
+fn register_http(
+    events: &Events,
+    server: u64,
+    local: Option<SocketAddr>,
+    peer: Option<SocketAddr>,
+    encrypted: bool,
+    server_name: Option<String>,
+) -> Option<AcceptedHttp> {
+    let connection = id();
+    let active = Arc::new(());
+    let (stop_socket, socket_cancel) = watch::channel(false);
+    let (drain, ending) = watch::channel(false);
+    let meta = json!({
+        "remoteAddress": peer.map(|addr| addr.ip().to_string()),
+        "remotePort": peer.map(|addr| addr.port()),
+        "localAddress": local.map(|addr| addr.ip().to_string()),
+        "localPort": local.map(|addr| addr.port()),
+        "encrypted": encrypted,
+        "servername": server_name,
+    });
+    let control = ConnectionControl {
+        drain,
+        server,
+        active: Arc::downgrade(&active),
+        stop: stop_socket.clone(),
+    };
+    if events.send(Event::Connection(server, connection, meta, control)).is_err() {
+        return None;
+    }
+    let guard = ConnectionGuard(events.clone(), server, connection);
+    Some(AcceptedHttp {
+        active,
+        stop_socket,
+        socket_cancel,
+        ending,
+        guard,
+    })
+}
+
 async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     stream: I,
     h2: bool,
@@ -815,38 +904,27 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
     encrypted: bool,
-    server_name: Option<String>,
+    accepted: Option<AcceptedHttp>,
     grant: Arc<ListenerGrant>,
     events: Events,
     metrics: Arc<Metrics>,
     lease: Arc<SocketLease>,
     header_deadline: Duration,
 ) {
-    let connection = id();
     if h2 {
+        let connection = id();
         let _guard = ConnectionGuard(events.clone(), server, connection);
         http2::serve(stream, connection, server, local, peer, encrypted, grant.into(), events, metrics, Arc::downgrade(&lease)).await;
         return;
     }
-    let active = Arc::new(());
+    let Some(AcceptedHttp {
+        active, stop_socket, mut socket_cancel, mut ending, guard: connection_guard,
+    }) = accepted else { return };
+    let connection = connection_guard.2;
     let relaxed = grant.validation & validation::RELAXED != 0;
     let prefix = Prefix::default();
     let (serving, mut in_handler) = watch::channel(false);
     let first = prefix.clone();
-    let (stop_socket, mut socket_cancel) = watch::channel(false);
-    let (drain, mut ending) = watch::channel(false);
-    let _connection = {
-        let meta = json!({"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),
-            "localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"servername":server_name});
-        let control = ConnectionControl {
-            drain,
-            server,
-            active: Arc::downgrade(&active),
-            stop: stop_socket.clone(),
-        };
-        if events.send(Event::Connection(server, connection, meta, control)).is_err() { return; }
-        ConnectionGuard(events.clone(), server, connection)
-    };
     let mut cancel = grant.cancel.subscribe();
     let mut stop = grant.stop_accepting.subscribe();
     // An ordinary close drains in-flight replies. Revocation always wins.
@@ -1326,8 +1404,13 @@ impl NodeServer {
                 metrics.accepted_sockets.fetch_add(1,Ordering::Relaxed);
                 let Ok(lease)=SocketLease::admit(&metrics) else{drop(stream);continue};
                 let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();let raw=raw.clone().map(|r| (r, listener.guard.clone()));
+                if stream.set_nodelay(true).is_err(){continue}
+                let accepted = if !h2 && raw.is_none() && tls.is_none() {
+                    register_http(&events, sid, Some(local), Some(peer), false, None)
+                } else {
+                    None
+                };
                 tokio::spawn(async move{
-                    if stream.set_nodelay(true).is_err(){return}
                     if raw.is_some(){lease.attach(&stream);}
                     let metadata = || json!({
                         "server": sid, "remoteAddress":peer.ip().to_string(), "remotePort":peer.port(),
@@ -1397,14 +1480,17 @@ impl NodeServer {
                             }
                         } else {
                             let name = stream.get_ref().1.server_name().map(str::to_owned);
-                            serve(stream,h2,sid,Some(local),Some(peer),true,name,grant,events,metrics,lease,header_deadline).await;
+                            let accepted = if h2 { None } else {
+                                register_http(&events, sid, Some(local), Some(peer), true, name)
+                            };
+                            serve(stream,h2,sid,Some(local),Some(peer),true,accepted,grant,events,metrics,lease,header_deadline).await;
                         }
                     } else if let Some((acceptor, guard)) = raw {
                         if grant.valid() {
                             acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, metadata()).await;
                         }
                     } else {
-                        serve(stream,h2,sid,Some(local),Some(peer),false,None,grant,events,metrics,lease,header_deadline).await
+                        serve(stream,h2,sid,Some(local),Some(peer),false,accepted,grant,events,metrics,lease,header_deadline).await
                     }
                 });
             }
@@ -1767,7 +1853,7 @@ impl NodeServer {
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .filter(|b| b.bytes.len() == n)
-            .map(BodyInput::take)
+            .and_then(BodyInput::take)
     }
     pub fn drain(&mut self, out: &mut Vec<Value>) {
         self.prune_reservations();
@@ -1883,6 +1969,113 @@ impl Drop for NodeServer {
 #[cfg(test)]
 mod event_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn http2_response_keeps_credited_data_until_consumed_or_cancelled() {
+        enum End {
+            Eof,
+            Abort,
+            Revoke,
+            Timeout,
+        }
+        // Interrupt both wait points: JS has not yet taken the bytes, or
+        // it has consumed the first frame but has not asked for another.
+        for (end, consumed) in [
+            (End::Eof, true),
+            (End::Abort, false),
+            (End::Abort, true),
+            (End::Revoke, false),
+            (End::Revoke, true),
+            (End::Timeout, false),
+            (End::Timeout, true),
+        ] {
+            let (tx, mut rx) = mpsc::channel(2);
+            let events = Events {
+                tx,
+                wake: Arc::new(Wake::default()),
+                metrics: Arc::new(Metrics::default()),
+                overflow: watch::channel(false).0,
+            };
+            let (credit, requests) = mpsc::channel(1);
+            let (done, completion) = oneshot::channel();
+            let input = Arc::new(Mutex::new(None));
+            events
+                .metrics
+                .active_http_requests
+                .store(1, Ordering::Release);
+            let guard = RequestGuard {
+                after_reads: Some(done),
+                _busy: Arc::new(()),
+                id: 7,
+                referenced: Some(events.metrics.clone()),
+                events: events.clone(),
+                finished: false,
+                input: input.clone(),
+            };
+            credit.try_send(()).unwrap();
+            guard.finish();
+            let body = http_body_util::Full::new(Bytes::from_static(b"body"));
+            let read = read_upload(
+                body,
+                requests,
+                Some(completion),
+                7,
+                events.clone(),
+                input.clone(),
+                None,
+            );
+            let (grant, revoked) = watch::channel(false);
+            let (stop, stopped) = watch::channel(false);
+            let deadline = if matches!(end, End::Timeout) {
+                Duration::from_millis(10)
+            } else {
+                IO_TIMEOUT
+            };
+            let mut upload = Box::pin(supervise_upload(read, revoked, stop.clone(), deadline));
+            // Let the uploader run until blocked. The JS owner has not
+            // drained the Data event or consumed its bytes yet.
+            tokio::select! {
+                biased;
+                _ = &mut upload => panic!("completed before the application took the body"),
+                event = rx.recv() => assert!(matches!(event, Some(Event::Data(7, 4)))),
+            }
+            assert!(rx.try_recv().is_err());
+            assert_eq!(events.metrics.queued.load(Ordering::Acquire), 4);
+            if consumed {
+                let chunk = input.lock().unwrap().take().unwrap();
+                assert_eq!(chunk.take().as_deref(), Some(&b"body"[..]));
+                tokio::select! {
+                    biased;
+                    _ = &mut upload => panic!("response closed the request before the next read"),
+                    _ = std::future::ready(()) => {}
+                }
+            }
+            match end {
+                End::Abort => {
+                    stop.send_replace(true);
+                }
+                End::Revoke => {
+                    grant.send_replace(true);
+                }
+                End::Timeout => {}
+                End::Eof => credit.try_send(()).unwrap(),
+            }
+            tokio::time::timeout(Duration::from_secs(1), upload)
+                .await
+                .unwrap();
+            assert_eq!(*stopped.borrow(), matches!(end, End::Abort | End::Timeout));
+            assert_eq!(
+                events.metrics.active_http_requests.load(Ordering::Acquire),
+                0
+            );
+            if matches!(end, End::Eof) {
+                assert!(matches!(rx.try_recv(), Ok(Event::Data(7, 0))));
+            }
+            assert!(matches!(rx.try_recv(), Ok(Event::Done(7, true))));
+            assert!(input.lock().unwrap().is_none());
+            assert_eq!(events.metrics.queued.load(Ordering::Acquire), 0);
+        }
+    }
 
     #[tokio::test]
     async fn http2_response_waits_for_credited_eof_only() {

@@ -1,6 +1,6 @@
 //! Native TCP provider for an opt-in Node adapter. A shared Tokio reactor owns
 //! sockets; no JS engine calls occur on an I/O thread.
-use cavetto_capability_gateway::DynamicPermissionEngine;
+use cavetto_capability_gateway::{DynamicPermissionEngine, CAP_NET_HTTP};
 use cavetto_evidence_store::ExecutionContext;
 use serde_json::{json, Value};
 use std::{
@@ -164,6 +164,10 @@ pub struct Metrics {
     pub tls_handshake_max_ns: AtomicU64,
     pub event_overflow: AtomicBool,
     pub aborted: AtomicBool,
+    #[cfg(target_os = "linux")]
+    pub(super) entry_bootstrap: std::sync::OnceLock<crate::stencil::StencilCacheStats>,
+    #[cfg(target_os = "linux")]
+    entry_cache_error: std::sync::OnceLock<(&'static str, std::io::ErrorKind)>,
 }
 impl std::ops::Deref for Metrics {
     type Target = super::node_binary::BinaryMetrics;
@@ -180,6 +184,23 @@ impl Metrics {
         }
         let mut snapshot = json!({"active_sockets":get!(live),"active_timers":get!(active_timers),"referenced_timers":get!(referenced_timers),"active_tasks":get!(active_tasks),"active_files":get!(active_files),"active_listeners":get!(active_listeners),"active_http_requests":get!(active_http_requests),"peak_files":get!(peak_files),"file_read_bytes":get!(file_read_bytes),"file_written_bytes":get!(file_written_bytes),"file_input_copied":get!(file_input_copied),"crypto_input_borrowed":get!(crypto_input_borrowed),"crypto_input_copied":get!(crypto_input_copied),"crypto_key_imported":get!(crypto_key_imported),"crypto_cipher_direct":get!(crypto_cipher_direct),"crypto_inplace_bytes":get!(crypto_inplace_bytes),"crypto_cipher_buffered":get!(crypto_cipher_buffered),"crypto_cipher_buffered_peak":get!(crypto_cipher_buffered_peak),"active_crypto_states":get!(active_crypto_states),"active_crypto_keys":get!(active_crypto_keys),"peak_crypto_keys":get!(peak_crypto_keys),"crypto_pressure_gc":get!(crypto_pressure_gc),"peak_sockets":get!(peak),"queued_bytes":get!(queued),"bytes_written":get!(written),"bytes_read":get!(read),"external_capacity":get!(external_capacity),"external_peak":get!(external_peak),"external_bytes":get!(external_bytes),"external_freed":get!(external_freed),"copied_reads":get!(copied_reads),"write_copy":get!(write_copy),"events":get!(events),"waits":get!(waits),"pump_calls":get!(pump_calls),"pump_ns":get!(pump_ns),"accepted_sockets":get!(accepted_sockets),"tls_handshakes":get!(tls_handshakes),"tls_handshake_ns":get!(tls_handshake_ns),"tls_handshake_max_ns":get!(tls_handshake_max_ns),"event_overflow":get!(event_overflow)});
         snapshot["referenced_network"]=Value::from(get!(referenced_network));
+        #[cfg(target_os = "linux")]
+        if let Some(stats) = self.entry_bootstrap.get() {
+            snapshot["entry_bootstrap"] = json!({
+                "hits": stats.hits,
+                "compiles": stats.compiles,
+                "invalidations": stats.invalidations,
+                "last_decodes": stats.last_decodes,
+                "last_cache_failures": stats.last_cache_failures,
+            });
+        }
+        #[cfg(target_os = "linux")]
+        if let Some((operation, kind)) = self.entry_cache_error.get() {
+            snapshot["entry_cache_error"] = json!({
+                "operation": operation,
+                "kind": format!("{kind:?}"),
+            });
+        }
         snapshot
     }
 }
@@ -265,12 +286,25 @@ impl Drop for TimerGuard {
         self.0.active_timers.fetch_sub(1, Ordering::Relaxed);
     }
 }
+struct HttpBinding {
+    handle: String,
+    origin: String,
+    permissions: Arc<DynamicPermissionEngine>,
+    generation: String,
+}
+impl Drop for HttpBinding {
+    fn drop(&mut self) {
+        self.permissions
+            .release_generation_handle(&self.handle, &self.generation);
+    }
+}
 struct Socket {
     lease: std::sync::Weak<SocketLease>,
     tx: mpsc::Sender<Command>,
     cancel: watch::Sender<bool>,
     handle: String,
     read_credit: bool,
+    http: Option<HttpBinding>,
 }
 enum Event {
     TlsTrace(String),
@@ -428,6 +462,7 @@ impl Acceptor {
                 cancel,
                 handle,
                 read_credit: false,
+                http: None,
             },
             info,
             guard,
@@ -736,6 +771,15 @@ async fn run_socket(
         resource.error = e;
     }
 }
+async fn shutdown_writer(
+    writer: &mut (impl AsyncWrite + Unpin),
+    deadline: Duration,
+) -> IoResult<()> {
+    tokio::time::timeout(deadline, writer.shutdown())
+        .await
+        .map_err(|_| std::io::ErrorKind::TimedOut)?
+}
+
 async fn drive_socket(
     resource: &Resource,
     stream: Stream,
@@ -774,7 +818,12 @@ async fn drive_socket(
                 resource.emitter.send(Event::Connected(id, info, local));
             }
             if ending && !ended {
-                writer.shutdown().await.map_err(|e| e.to_string())?;
+                shutdown_writer(&mut writer, Duration::from_secs(5))
+                    .await
+                    .map_err(|err| match err.kind() {
+                        std::io::ErrorKind::TimedOut => "ETIMEDOUT: socket shutdown",
+                        _ => "EIO: socket shutdown failed",
+                    })?;
                 ended = true;
                 if let Some(cb) = on_shutdown.take() {
                     resource.emitter.send(Event::Shutdown(id, cb));
@@ -1180,6 +1229,7 @@ impl NodeIo {
                 cancel,
                 handle,
                 read_credit: false,
+                http: None,
             },
         );
         Ok((id,resource,commands,rx))
@@ -1292,12 +1342,59 @@ impl NodeIo {
                 cancel,
                 handle,
                 read_credit: false,
+                http: None,
             },
         );
         self.runtime
             .spawn(run_upgrade(resource, upgrade, commands, rx, parent));
         Ok(())
     }
+    pub fn bind_http(&mut self, id: u64, host: &str, origin: &str) -> Result<(), String> {
+        let socket = self.valid(id).ok_or("EACCES: socket unavailable")?;
+        if socket.http.is_some() {
+            return if self.http_origin(id)?.eq_ignore_ascii_case(origin) {
+                Ok(())
+            } else {
+                Err("EACCES: HTTP origin already bound".into())
+            };
+        }
+        let cancel = socket.cancel.clone();
+        let handle = self
+            .permissions
+            .register_host_locked_handle(
+                CAP_NET_HTTP,
+                &self.ctx.generation_id,
+                host,
+                "network.http",
+                Arc::new(move || {
+                    cancel.send_replace(true);
+                }),
+            )
+            .map_err(|_| "EACCES: HTTP authorization unavailable")?;
+        let socket = self.sockets.get_mut(&id).ok_or("EACCES: socket unavailable")?;
+        socket.http = Some(HttpBinding {
+            handle,
+            origin: origin.to_owned(),
+            permissions: self.permissions.clone(),
+            generation: self.ctx.generation_id.clone(),
+        });
+        Ok(())
+    }
+
+    pub fn http_origin(&self, id: u64) -> Result<&str, String> {
+        let socket = self
+            .valid(id)
+            .ok_or("EACCES: socket unavailable")?;
+        let binding = socket
+            .http
+            .as_ref()
+            .ok_or("EACCES: HTTP binding unavailable")?;
+        if !self.permissions.is_handle_active(&binding.handle) {
+            return Err("EACCES: HTTP binding revoked".into());
+        }
+        Ok(binding.origin.as_str())
+    }
+
     pub fn write(&self, id: u64, cb: u64, bytes: &[u8]) -> bool {
         if let Some(session) = self.duplex.get(&id) {
             return session.feed(bytes);
@@ -1632,6 +1729,21 @@ impl Drop for NodeIo {
 #[cfg(test)]
 mod admission_tests {
     use super::*;
+    #[tokio::test]
+    async fn shutdown_is_bounded_when_the_peer_stops_reading() {
+        let (stream, mut peer) = tokio::io::duplex(1);
+        let mut writer = tokio::io::BufWriter::new(stream);
+        writer.write_all(b"ab").await.unwrap();
+        let error = shutdown_writer(&mut writer, Duration::from_millis(20))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        drop(writer);
+        let mut received = Vec::new();
+        peer.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, b"a");
+    }
+
     #[test]
     fn socket_reference_does_not_release_quota() {
         let metrics = Arc::new(Metrics::default());

@@ -3,6 +3,7 @@ import {inspect, type InspectOptions} from "node:util";
 
 const defaults = {colors:false,depth:2,numericSeparator:false,showHidden:false,customInspect:true};
 const legacyInspect = inspect;
+const objectKeys = Object.keys;
 const defaultOptions = legacyInspect.defaultOptions ?? defaults;
 
 function numeric(value:number | bigint, options: InspectOptions) {
@@ -15,9 +16,109 @@ function numeric(value:number | bigint, options: InspectOptions) {
 }
 
 const custom=Symbol.for("nodejs.util.inspect.custom");
+const arrayBufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!;
+const sharedArrayBufferByteLength = typeof SharedArrayBuffer === "undefined" ? undefined :
+  Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!;
+const arrayBufferDetached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached")?.get;
+
+function isBinaryBuffer(value: unknown) {
+  return value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer);
+}
+
+function displayBuffer(value: unknown, options: InspectOptions): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const isArrayBuffer = value instanceof ArrayBuffer;
+  const isShared = typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer;
+  if (!isArrayBuffer && !isShared) return undefined;
+  const getter = isShared ? sharedArrayBufferByteLength : arrayBufferByteLength;
+  if (!getter) return undefined;
+  let length: number;
+  try { length = Reflect.apply(getter, value, []); }
+  catch { return undefined; } // A forged prototype has no internal buffer slot.
+  if ((options.depth ?? 2) < 0) return isShared ? "[SharedArrayBuffer]" : "[ArrayBuffer]";
+  const name = isShared ? "SharedArrayBuffer" : "ArrayBuffer";
+  const detached = isArrayBuffer && arrayBufferDetached && Reflect.apply(arrayBufferDetached, value, []) === true;
+  const limit = options.maxArrayLength === null ? Infinity : options.maxArrayLength ?? 100;
+  if (limit < 0 && !detached) {
+    throw Object.assign(new RangeError("Index out of range"), {code:"ERR_OUT_OF_RANGE"});
+  }
+  const colors = options.colors === true;
+  let contents = "";
+  if (!detached) {
+    const count = Math.trunc(Math.min(length, limit));
+    if (length === 0) contents = "<>";
+    else {
+      const bytes = new Uint8Array(value, 0, count);
+      const parts: string[] = [];
+      for (let i = 0; i < bytes.length; i++) parts.push(bytes[i]!.toString(16).padStart(2, "0"));
+      contents = "<" + parts.join(" ");
+      if (length > limit) {
+        const rest = length - count;
+        contents += " ... " + rest + " more byte" + (rest === 1 ? "" : "s");
+      }
+      contents += ">";
+    }
+  }
+  const byteLabel = colors ? "\x1b[32m[byteLength]\x1b[39m" : "[byteLength]";
+  const byteValue = colors ? "\x1b[33m" + length + "\x1b[39m" : String(length);
+  const contentsLabel = colors ? "\x1b[36m[Uint8Contents]\x1b[39m" : "[Uint8Contents]";
+  const extras: string[] = [];
+
+  for (const key of Reflect.ownKeys(value)) {
+    const d = Object.getOwnPropertyDescriptor(value, key);
+    if (!d || (!d.enumerable && !options.showHidden)) continue;
+    const label = typeof key === "symbol" ? "[" + display(key,options) + "]" :
+      !d.enumerable ? "[" + key + "]" : /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key,options);
+    if (!("value" in d)) {
+      const text = accessorText(value,d,options,result=>
+        result === value ? "[Circular]" : display(result,{...options,getters:false}));
+      extras.push(label + ": " + text);
+      continue;
+    }
+    if (d.value && typeof d.value === "object") return undefined;
+    extras.push(label + ": " + display(d.value, options));
+  }
+  if (options.sorted) extras.sort(typeof options.sorted === "function" ? options.sorted : undefined);
+  // Node includes SharedArrayBuffer's own prototype descriptors in hidden mode.
+  if (isShared && options.showHidden) {
+    const proto = SharedArrayBuffer.prototype;
+    for (const key of Reflect.ownKeys(proto)) {
+      if (Object.hasOwn(value,key)) continue;
+      const d = Object.getOwnPropertyDescriptor(proto,key);
+      if (!d || typeof d.value === "function") continue;
+      const label = typeof key === "symbol" ? display(key,options) : key;
+      const text = d.get ? (colors ? "\x1b[36m[Getter]\x1b[39m" : "[Getter]") : display(d.value,options);
+      const field = "[" + label + "]: " + text;
+      extras.push(colors ? "\x1b[2m" + field + "\x1b[22m" : field);
+    }
+  }
+  const entries = [detached ? "(detached)" : contentsLabel + ": " + contents, byteLabel + ": " + byteValue, ...extras];
+  const line = name + " { " + entries.join(", ") + " }";
+  const visible = colors ? line.replace(/\x1b\[\d+m/g, "") : line;
+  // Node reserves space for the nested contents when deciding where to wrap.
+  if (options.compact !== false && !line.includes("\n") && visible.length + 9 <= (options.breakLength ?? 80)) return line;
+  return name + " {\n  " + entries.join(",\n  ") + "\n}";
+}
+
+function accessorText(obj: object, d: PropertyDescriptor, options: InspectOptions, format: (item:unknown)=>string) {
+  const {getters,colors} = options;
+  const style = (text:string) => colors ? "\x1b[36m"+text+"\x1b[39m" : text;
+  if (!d.get) return style("[Setter]");
+  const label = d.set ? "Getter/Setter" : "Getter";
+  if (getters!==true && getters!==(d.set ? "set" : "get")) return style("["+label+"]");
+  let result: unknown;
+  try { result=Reflect.apply(d.get,obj,[]); }
+  catch(error) { return "["+label+": <Inspection threw ("+(typeof error==="string"?display(error,options):String(error))+")>]"; }
+  const text = format(result);
+  return result && typeof result==="object" ? style("["+label+"]")+" "+text : "["+label+": "+text+"]";
+}
+
 function displayGetters(value: unknown, options: InspectOptions): string | undefined {
   const getters = options.getters;
-  if ((!getters && !options.showHidden) || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const hasBuffers = Object.getPrototypeOf(value)===Object.prototype &&
+    objectKeys(value).some(key=>isBinaryBuffer(Object.getOwnPropertyDescriptor(value,key)?.value));
+  if (!getters && !options.showHidden && !hasBuffers) return undefined;
   const hidden = options.showHidden === true;
   // Preserve dedicated formatting of intrinsic objects with native accessors.
   const prototype = Object.getPrototypeOf(value);
@@ -49,7 +150,7 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
     return fields;
   }
   const fields = descriptors(value);
-  if (!hiddenAccessor) return undefined;
+  if (!hiddenAccessor && !hasBuffers) return undefined;
 
   function format(item:unknown, depth:number):string {
     if (!item || typeof item!=="object") return display(item,options);
@@ -58,19 +159,8 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
       return "[Circular *"+referenced.get(item)+"]";
     }
     if (depth<0) return Array.isArray(item) ? "[Array]" : "[Object]";
-    if (Array.isArray(item) || custom in item) return display(item,{...options,depth});
+    if (Array.isArray(item) || isBinaryBuffer(item) || custom in item) return display(item,{...options,depth});
     return render(item,depth,descriptors(item));
-  }
-
-  function accessor(obj:object,d:PropertyDescriptor,depth:number) {
-    if (!d.get) return "[Setter]";
-    const label=d.set ? "Getter/Setter" : "Getter";
-    if (getters!==true && getters!==(d.set ? "set" : "get")) return "["+label+"]";
-    let result:unknown;
-    try { result=Reflect.apply(d.get,obj,[]); }
-    catch(error) { return "["+label+": <Inspection threw ("+(typeof error==="string"?display(error,options):String(error))+")>]"; }
-    const text=format(result,depth-1);
-    return result && typeof result==="object" ? "["+label+"] "+text : "["+label+": "+text+"]";
   }
 
   function render(obj:object,depth:number,descs:Map<string|symbol,PropertyDescriptor>):string {
@@ -83,7 +173,7 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
     for (const [key,d] of descs) {
       const label = typeof key==="symbol" || !d.enumerable ? "["+String(key)+"]" :
         /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key,{...options,colors:false});
-      parts.push(label+": "+("value" in d ? format(d.value,depth-1) : accessor(obj,d,depth)));
+      parts.push(label+": "+("value" in d ? format(d.value,depth-1) : accessorText(obj,d,options,result=>format(result,depth-1))));
     }
     active.delete(obj);
     const start=(referenced.has(obj) ? "<ref *"+referenced.get(obj)+"> " : "")+prefix;
@@ -131,6 +221,35 @@ function inspectSpecial(value: unknown, options: InspectOptions): string | undef
   return start + "\n  " + parts.join(",\n").replaceAll("\n", "\n  ") + "\n}";
 }
 
+function compactBytes(value: Uint8Array): string {
+  const length = value.length;
+  const entries = Array.from(Uint8Array.prototype.subarray.call(value, 0, 100), String);
+  const header = "Uint8Array(" + length + ") [";
+  if (length === 0) return header + "]";
+  if (entries.length <= 6) return header + " " + entries.join(", ") + " ]";
+  const count = entries.length;
+  const truncated = length - count;
+  const widths = entries.map((entry) => entry.length);
+  const maxWidth = Math.max(...widths) + 2;
+  const total = widths.reduce((sum, width) => sum + width + 2, 0);
+  const bias = Math.max(maxWidth - 3 - Math.sqrt(maxWidth - total / (count + Number(truncated > 0))), 1);
+  const columns = Math.min(Math.round(Math.sqrt((2.5 * count) / bias)), Math.floor(80 / maxWidth), 12);
+  const rows: string[] = [];
+  const sizes = new Array<number>(columns).fill(0);
+  widths.forEach((width, i) => {
+    const column = i % columns;
+    sizes[column] = Math.max(sizes[column]!, width);
+  });
+  for (let start = 0; start < count; start += columns) {
+    const row = entries.slice(start, start + columns);
+    rows.push(row.map((entry, i) => entry.padStart(sizes[i]!)).join(", "));
+  }
+  const body = rows.join(",\n  ");
+  const tail = truncated > 0 ? ",\n  ... " + truncated + " more item" + (truncated === 1 ? "" : "s") : "";
+  return header + "\n  " + body + tail + "\n]";
+}
+
+
 function displayTypedArray(value: unknown, options: InspectOptions): string | undefined {
   if (!ArrayBuffer.isView(value) || value instanceof DataView || options.compact !== false ||
       options.customInspect !== false || options.showHidden) return undefined;
@@ -161,7 +280,7 @@ function displayTypedArray(value: unknown, options: InspectOptions): string | un
 }
 
 function displayExpanded(value: unknown, options: InspectOptions): string | undefined {
-  if (options.compact !== false || options.colors || options.customInspect !== false || options.showHidden) return undefined;
+  if (options.compact !== false || options.colors || options.showHidden) return undefined;
   const depthLimit = options.depth === null ? Infinity : options.depth ?? 2;
   const maxArrayLength = options.maxArrayLength === null ? Infinity : options.maxArrayLength ?? 100;
   const active = new Set<object>();
@@ -176,6 +295,7 @@ function displayExpanded(value: unknown, options: InspectOptions): string | unde
       }).join(" +\n  ");
     }
     if (item === null || typeof item !== "object") return display(item,options);
+    if (options.customInspect !== false && custom in item) return undefined;
     if (active.has(item) || active.size >= 64) return undefined;
     if(item instanceof Date || item instanceof RegExp || item instanceof Set || item instanceof Map ||
        ArrayBuffer.isView(item) || item instanceof ArrayBuffer) return undefined;
@@ -268,6 +388,8 @@ export function display(value:unknown, options:InspectOptions):string {
       return title+(entries.length ? " {\n  "+entries.join(",\n  ")+"\n}" : " {}");
     }
   }
+  const buffer = displayBuffer(value,options);
+  if (buffer !== undefined) return buffer;
   const expanded = displayExpanded(value,options);
   if (expanded!==undefined) return expanded;
   const special = inspectSpecial(value,options);
@@ -277,6 +399,10 @@ export function display(value:unknown, options:InspectOptions):string {
     const name=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)!.get!.call(value);
     return name+"(0) []";
   }
+  if (value instanceof Uint8Array && Object.getPrototypeOf(value) === Uint8Array.prototype &&
+      !options.showHidden && !options.colors && !options.sorted && (options.compact ?? 3) === 3 &&
+      (options.breakLength ?? 80) === 80 && (options.maxArrayLength === undefined || options.maxArrayLength === 100) &&
+      Reflect.ownKeys(value).length === value.length) return compactBytes(value);
   const typed = displayTypedArray(value,options);
   if (typed !== undefined) return typed;
   const getters = displayGetters(value,options);
@@ -292,7 +418,7 @@ export function display(value:unknown, options:InspectOptions):string {
       if (!d || !("value" in d) || d.value === value) break;
       elements.push(d.value);
     }
-    if (elements.length === value.length && Object.keys(value).length === value.length &&
+    if (elements.length === value.length && objectKeys(value).length === value.length &&
         elements.every(item=>item && typeof item === "object" && custom in item)) {
       const opts = {...options,depth:options.depth == null ? options.depth : options.depth-1};
       const fields = elements.map(item=>display(item,opts));
@@ -301,18 +427,21 @@ export function display(value:unknown, options:InspectOptions):string {
       return "[\n  " + fields.join(",\n").replaceAll("\n","\n  ") + "\n]";
     }
   }
-  if (typeof value==="symbol") return String(value);
+  if (typeof value==="symbol") {
+    const text = String(value);
+    return options.colors ? "\x1b[32m" + text + "\x1b[39m" : text;
+  }
   if (typeof value==="bigint" || typeof value==="number") {
     const text = numeric(value,options);
     return options.colors ? "\x1b[33m"+text+"\x1b[39m" : text;
   }
   if (options.compact === false && !options.showHidden && value && typeof value === "object" &&
-      Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length &&
-      Object.keys(value).every(key => {
+      Object.getPrototypeOf(value) === Object.prototype && objectKeys(value).length &&
+      objectKeys(value).every(key => {
         const d = Object.getOwnPropertyDescriptor(value,key);
         return d && "value" in d && (d.value === null || typeof d.value !== "object");
       })) return shallow(value,{...options,breakLength:0});
-  if(typeof value==="function" && !value.name && !options.showHidden && !Object.keys(value).length) return "[Function (anonymous)]";
+  if(typeof value==="function" && !value.name && !options.showHidden && !objectKeys(value).length) return "[Function (anonymous)]";
   if(value && typeof value==="object" && options.customInspect===false && Object.getOwnPropertySymbols(value).length &&
       Object.getPrototypeOf(value)===Object.prototype) return shallow(value,options);
   if (value && typeof value==="object" && options.customInspect!==false &&
@@ -393,7 +522,7 @@ function shallow(value:object,options:InspectOptions):string {
     }
     const item:unknown=d.value;
     const text=d.get ? (d.set?"[Getter/Setter]":"[Getter]") : d.set ? "[Setter]" :
-      item && typeof item==="object" && Object.keys(item).length ?
+      item && typeof item==="object" && objectKeys(item).length ?
       (Array.isArray(item) ? "[Array]" : "[Object]") : display(item,opts);
     fields.push(label+text);
   }

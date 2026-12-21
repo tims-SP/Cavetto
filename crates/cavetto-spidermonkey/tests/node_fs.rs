@@ -522,3 +522,67 @@ fn sandbox_paths_memory_database_addresses_and_codecs() {
     assert_eq!(core.scene(target).unwrap().text_content(1), "PASS");
     core.close(target).unwrap();
 }
+
+#[test]
+fn transferred_file_revocation() -> Result<(), String> {
+    let source = include_str!("../../../tools/node-compat/dist/worker-file-revoke.js");
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut core = Runtime::new(tmp.path().into(), Duration::from_secs(30))?;
+    let manifest = serde_json::json!({
+        "artifact_id": "node-fs-worker-revoke",
+        "artifact_digest": format!("{:x}", Sha256::digest(source.as_bytes()))
+    });
+    let bundle = Bundle::from_trusted_manifest(&manifest.to_string(), source.into())?;
+    let t = core.activate_node_compat(
+        bundle,
+        NodeConfig {
+            bootstrap: BOOT.into(),
+            endpoint: None,
+            ca_pem: String::new(),
+            env: BTreeMap::new(),
+            app_files: true,
+            dns_hosts: vec![],
+            listen: None,
+            entry: None,
+            commands: BTreeMap::new(),
+            dual_stack_loopback: false,
+            unix_listen: None,
+            unix_bindings: Vec::new(),
+            udp: None,
+            local_tls_aliases: Default::default(),
+            allow_thread_priority: false,
+            server_identity: None,
+        },
+    )?;
+    let observer = core.node_observer(t)?;
+    let start = Instant::now();
+    let mut revoked = false;
+    loop {
+        core.node_wait(t, Duration::from_millis(30))?;
+        let text = core.scene(t)?.text_content(1);
+        if text == "FILE_READY" && !revoked {
+            assert_eq!(observer.snapshot()["active_files"], 1);
+            core.revoke_node_capability(t, "storage.app.files")?;
+            core.message(t, &serde_json::json!({"revoked": true}))?;
+            revoked = true;
+        }
+        if text.starts_with("FAIL") {
+            return Err(text);
+        }
+        if text == "PASS" {
+            assert!(revoked);
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(15) {
+            return Err(format!(
+                "transferred file revocation timeout: {}",
+                observer.snapshot()
+            ));
+        }
+    }
+    let end = observer.snapshot();
+    assert_eq!(end["active_files"], 0);
+    assert_eq!(end["permission_handles"], 0);
+    core.close(t)?;
+    Ok(())
+}

@@ -21,6 +21,16 @@ for (const name of cases) {
   assert(start > 0 && source.slice(0, start).includes("!hasOpenSSL(3)"));
   const dir = mkdtempSync(join(tmpdir(), "cavetto-provider-"));
   try {
+    const upstreamFile = join(root, "parallel", "test-crypto-" + name + ".js");
+    const reference: SpawnSyncReturns<string> = spawnSync(process.execPath, [upstreamFile], {
+      cwd: resolve(checkout),
+      encoding: "utf8",
+      timeout: 20000,
+    });
+    assert.ifError(reference.error);
+    const referenceOutput=reference.stdout+reference.stderr;
+    assert.equal(reference.status,0,referenceOutput);
+    assert.doesNotMatch(referenceOutput, /(?:^|\s)#\s*skip(?:ped)?\b/im, "Reference skipped "+name);
     const outfile = join(dir, "case.js");
     const contents = `
       const harness = require("./official-common.cjs");

@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 "use strict";
-const {Worker}=require("node:worker_threads");
-const assert=require("node:assert/strict");
+const {Worker, SHARE_ENV} = require("node:worker_threads");
+process.env.CAVETTO_EXIT_TEST = "initial";
 function result(worker){
   return new Promise((resolve,reject)=>{
     const messages=[];
@@ -21,6 +21,10 @@ const success=new Worker(`
     }
   }
   if(getFips()!==0)throw Error("unexpected FIPS mode");
+  process.on("exit", code => {
+    parentPort.postMessage(code);
+    Promise.resolve().then(() => parentPort.postMessage("drained"));
+  });
   const value=Buffer.of(23);
   checkPrime(value,(error,yes)=>{
     if(error)throw error;
@@ -32,12 +36,37 @@ const early=new Worker(`
   const {parentPort}=require("worker_threads");
   process.on("exit",code=>parentPort.postMessage(code));
   require("crypto").generatePrime(256,()=>parentPort.postMessage("late"));
-  process.exit(17);
+  Promise.resolve().then(() => parentPort.postMessage("queued"));
+  try {
+    process.exit(17);
+  } catch {
+    parentPort.postMessage("caught");
+  }
   parentPort.postMessage("unreachable");
 `,{eval:true});
-Promise.all([result(success),result(early)]).then(rows=>{
-  assert.deepEqual(rows,[{code:0,messages:[true]},{code:17,messages:[17]}]);
-  const line=JSON.stringify({status:"PASS",rows});
+const duringJob = new Worker(`
+  const {parentPort} = require("worker_threads");
+  process.on("exit", code => parentPort.postMessage(code));
+  Promise.resolve().then(() => process.exit(23));
+  Promise.resolve().then(() => {
+    process.env.CAVETTO_EXIT_TEST = "changed";
+    parentPort.postMessage("queued after exit");
+  });
+`, {eval: true, env: SHARE_ENV});
+const nested = new Worker(`
+  const {parentPort} = require("worker_threads");
+  process.on("exit", code => {
+    parentPort.postMessage(code);
+    process.exit(19);
+    parentPort.postMessage("unreachable");
+  });
+`, {eval: true});
+function finish(outcome) {
+  const line = JSON.stringify(outcome);
   if(typeof cavettoEmit==="function")cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","",line],["insert",1,2,null]]));
   else console.log("result="+line);
-});
+}
+Promise.all([result(success), result(early), result(duringJob), result(nested)]).then(
+  rows => finish({status: "PASS", rows, shared: process.env.CAVETTO_EXIT_TEST}),
+  error => finish({status: "FAIL", message: String(error)}),
+);

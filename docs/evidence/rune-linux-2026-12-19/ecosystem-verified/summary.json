@@ -1,0 +1,1401 @@
+{
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "ime": null,
+  "target": "ecosystem",
+  "events": [
+    {
+      "event": "created",
+      "target": "native",
+      "release_sha256": "b69fb03c1e8e4e594e9cfcc2c3ae519b86b8d932495b8e7f43116a0581e66eaa"
+    },
+    {
+      "event": "access-control",
+      "target": "web",
+      "rejected": {
+        "bridge/source": 403,
+        "bridge/poll": 403,
+        "bridge/preview-inspector": 403,
+        "bridge/project/storage": 403,
+        "bridge/reload": 403,
+        "bridge/queue-cmd": 403,
+        "cavetto.json": 404,
+        "dist/app.debug.js": 404
+      }
+    },
+    {
+      "event": "startup-retried",
+      "target": "web",
+      "extra_tab_blocked": true
+    },
+    {
+      "event": "started",
+      "target": "web",
+      "watch": true,
+      "proof": {
+        "engine": "JavaScript-C153.9.0",
+        "instances": 1,
+        "nodes": 13,
+        "revision": 1
+      },
+      "renderer": "cpu",
+      "fallback": {
+        "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+        "stage": "init"
+      },
+      "generation": 1,
+      "frame": 3
+    },
+    {
+      "event": "started",
+      "target": "native",
+      "stage": "linux",
+      "scale": 1,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 22.58,
+      "bundle_sha256": "204a1714911c15defc01756ae9b1127f870b8e30c8816a79896a2e07eaa242c1"
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "note-input",
+      "revision": "rev-204a1714911c",
+      "file": "../src/main.tsx",
+      "line": 31,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "save-note",
+      "revision": "rev-204a1714911c",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-204a1714911c",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "save-note",
+      "revision": "rev-204a1714911c",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": true
+    },
+    {
+      "event": "shared-revision",
+      "target": "native",
+      "source_sha256": "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2",
+      "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+      "bundle_sha256": "204a1714911c15defc01756ae9b1127f870b8e30c8816a79896a2e07eaa242c1",
+      "revision": "rev-204a1714911c"
+    },
+    {
+      "event": "both-builds-rejected",
+      "target": "native"
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-024c5f5df9f4",
+      "file": "../src/main.tsx",
+      "line": 37,
+      "reverse": false
+    },
+    {
+      "event": "reloaded",
+      "target": "web",
+      "generation": 2
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-024c5f5df9f4",
+      "file": "../src/main.tsx",
+      "line": 37,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "save-note",
+      "revision": "rev-024c5f5df9f4",
+      "file": "../src/main.tsx",
+      "line": 37,
+      "reverse": true
+    },
+    {
+      "event": "shared-revision",
+      "target": "native",
+      "source_sha256": "288d61ad2dd96cd839411c9f5a37167ba1a32d427dbadb232b3306efc92fc1d2",
+      "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+      "bundle_sha256": "024c5f5df9f44f81513a6f1265fe6610b55f7a379c2a567ca100d7c74b753ca0",
+      "revision": "rev-024c5f5df9f4"
+    },
+    {
+      "event": "validated-both",
+      "target": "native",
+      "saved_in_native": true
+    },
+    {
+      "event": "closed",
+      "target": "native",
+      "stage": "linux"
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-024c5f5df9f4",
+      "file": "../src/main.tsx",
+      "line": 37,
+      "reverse": false
+    },
+    {
+      "event": "reloaded",
+      "target": "web",
+      "generation": 3
+    },
+    {
+      "event": "button-reloaded",
+      "target": "web",
+      "generation": 3
+    },
+    {
+      "event": "started",
+      "target": "native",
+      "stage": "linux-reopened",
+      "scale": 1,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 12.51,
+      "bundle_sha256": "024c5f5df9f44f81513a6f1265fe6610b55f7a379c2a567ca100d7c74b753ca0"
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "note-input",
+      "revision": "rev-024c5f5df9f4",
+      "file": "../src/main.tsx",
+      "line": 35,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "save-note",
+      "revision": "rev-024c5f5df9f4",
+      "file": "../src/main.tsx",
+      "line": 37,
+      "reverse": true
+    },
+    {
+      "event": "isolated-storage",
+      "target": "native",
+      "web_restart": "HUD reload",
+      "native_restart": "new process"
+    },
+    {
+      "event": "closed",
+      "target": "native",
+      "stage": "linux-reopened"
+    },
+    {
+      "event": "first-release",
+      "target": "registry",
+      "source_sha256": "288d61ad2dd96cd839411c9f5a37167ba1a32d427dbadb232b3306efc92fc1d2",
+      "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+      "bundle_sha256": "0980c4066fda538933f363e9febf6460ab9bc7a706978415e276e25e7d4713c1",
+      "revision": "rev-0980c4066fda"
+    },
+    {
+      "event": "provisioned",
+      "target": "registry",
+      "publisher": "19a28425b34883285be890175e588f77f973335e2a847682d0e066d654a14002"
+    },
+    {
+      "event": "published",
+      "target": "registry",
+      "version": 1,
+      "signed_sha256": "5bf13a2ad99abbc97fcf78429ae3ab7734a42a588c524d2da33a433ffb215485",
+      "source_sha256": "288d61ad2dd96cd839411c9f5a37167ba1a32d427dbadb232b3306efc92fc1d2",
+      "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+      "release_sha256": "0980c4066fda538933f363e9febf6460ab9bc7a706978415e276e25e7d4713c1",
+      "failing_trial": false
+    },
+    {
+      "event": "installed",
+      "target": "registry",
+      "version": 1,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "first.png",
+      "screenshot_sha256": "69405adf02cd36b46fa36b0baab06f342802dee1f0c41f639a46aa1144034f6e",
+      "expected": [
+        "release 1",
+        "no saved note",
+        "write a note"
+      ],
+      "observed": "cavetto sid notebook release 1 no saved note / cavetto sid notebook release 1 write a note no saved note"
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "first-typed.png",
+      "screenshot_sha256": "76c73e7217159b1704e884ea358baa7fc1edab662d8946f1820c421676053c2f",
+      "expected": [
+        "maple syrup",
+        "unsaved changes"
+      ],
+      "observed": "cavetto sid notebook release 1 maple syrup unsaved changes"
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "first-saved.png",
+      "screenshot_sha256": "03bc78c217300a3a4c4d9c89dd62ad45d458a6295a71b071a3dcb24183701bcd",
+      "expected": [
+        "maple syrup",
+        "saved locally"
+      ],
+      "observed": "cavetto sid notebook release 1 maple syrup saved locally"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "version": 1,
+      "highest": 1,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "reopened.png",
+      "screenshot_sha256": "82151310d4ed9e7cba18cb744ef6568336cb1b6221f40885db2c92af93e92132",
+      "expected": [
+        "release 1",
+        "restored",
+        "maple syrup"
+      ],
+      "observed": "cavetto sid notebook release 1 maple syrup restored locally"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "version": 1,
+      "highest": 1,
+      "previous": null
+    },
+    {
+      "event": "launch-rejected",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "reason": "disabled"
+    },
+    {
+      "event": "published",
+      "target": "registry",
+      "version": 2,
+      "signed_sha256": "50278fd80fd7e4313378a53805952afd26033c8585a010ef5ed0ca9b43988491",
+      "source_sha256": "533a12e9f7f64abbfbbde894b836c6cf0e9884157760870b2710db855d98b132",
+      "config_sha256": "b8e0f843caa6457a16e9f308f5394ddf7977200fe759dddb6b7e01241d6fe7fb",
+      "release_sha256": "a485221c2edcdbda66d1246afd5d66f40bdf5ada09eb57d2244d009ac5193e97",
+      "failing_trial": true
+    },
+    {
+      "event": "installed",
+      "target": "registry",
+      "version": 2,
+      "previous": 1
+    },
+    {
+      "event": "launch-rejected",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "reason": "Trial aborted after denied staged write"
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "recovered.png",
+      "screenshot_sha256": "82151310d4ed9e7cba18cb744ef6568336cb1b6221f40885db2c92af93e92132",
+      "expected": [
+        "release 1",
+        "restored",
+        "maple syrup"
+      ],
+      "observed": "cavetto sid notebook release 1 maple syrup restored locally"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "version": 1,
+      "highest": 2,
+      "previous": null
+    },
+    {
+      "event": "published",
+      "target": "registry",
+      "version": 3,
+      "signed_sha256": "44787867d83ea47315d6b4fc08d30bd86fdbd1a7d930a31c22deec39e2c7e62e",
+      "source_sha256": "288d61ad2dd96cd839411c9f5a37167ba1a32d427dbadb232b3306efc92fc1d2",
+      "config_sha256": "26c5f308a34abb3b5857434bd22f1272de19bcf250e29fc94ff070127325c9ee",
+      "release_sha256": "7b24ce040bc4d53d713e3a3c1878db8fb66c6e1b23f35d0c91e024197e9402a0",
+      "failing_trial": false
+    },
+    {
+      "event": "installed",
+      "target": "registry",
+      "version": 3,
+      "previous": 1
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "updated.png",
+      "screenshot_sha256": "bbaf13c65932356d9b1fa14bac886bff9b2c278807c3ee3b50e09ae22d553c2f",
+      "expected": [
+        "release 3",
+        "restored",
+        "maple syrup"
+      ],
+      "observed": "cavetto sid notebook release 3 maple syrup restored locally"
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "updated-typed.png",
+      "screenshot_sha256": "d34d15309f5c35e474dc4638f080e31d866b5b63dc4f586d658d756c9edc7fb2",
+      "expected": [
+        "mango cake",
+        "unsaved changes"
+      ],
+      "observed": "cavetto sid notebook release 3 unsaved changes / cavetto sid notebook release 3 mango cake unsaved changes"
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "updated-saved.png",
+      "screenshot_sha256": "1d2cb48e16be0f3fa4e0d56527b46fdf034f0ea4138724869872e80d00f1cfb9",
+      "expected": [
+        "mango cake",
+        "saved locally"
+      ],
+      "observed": "cavetto sid notebook release 3 saved locally / cavetto sid notebook release 3 mango cake saved locally"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "version": 3,
+      "highest": 3,
+      "previous": 1
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "updated-reopened.png",
+      "screenshot_sha256": "6db0201fa6eb3f12ab8d2382c68b34e2f4d91ffb014f86a5882631452808f45e",
+      "expected": [
+        "release 3",
+        "restored",
+        "mango cake"
+      ],
+      "observed": "cavetto sid notebook release 3 restored locally / cavetto sid notebook release 3 mango cake restored locally"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "version": 3,
+      "highest": 3,
+      "previous": 1
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "parallel-primary.png",
+      "screenshot_sha256": "6db0201fa6eb3f12ab8d2382c68b34e2f4d91ffb014f86a5882631452808f45e",
+      "expected": [
+        "release 3",
+        "restored",
+        "mango cake"
+      ],
+      "observed": "cavetto sid notebook release 3 restored locally / cavetto sid notebook release 3 mango cake restored locally"
+    },
+    {
+      "event": "launch-rejected",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "reason": "application busy"
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "parallel-journal.png",
+      "screenshot_sha256": "5b37589ec0cb5f780b35efb3446c1a81dd18060ddd4a1857f871d78617c31225",
+      "expected": [
+        "release 4",
+        "no saved note",
+        "write a note"
+      ],
+      "observed": "journal notebook release 4 write a note no saved note"
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "parallel-journal-typed.png",
+      "screenshot_sha256": "e3c29f555cea38d9e5e69366853253d30907bbd7473e197091bb33bb894eb54f",
+      "expected": [
+        "ginger tea",
+        "unsaved changes"
+      ],
+      "observed": "journal notebook release 4 unsaved changes / journal notebook release 4 ginger tea unsaved changes"
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "parallel-journal-saved.png",
+      "screenshot_sha256": "de06dc92e67e6fc444ec51d2768d1b90ecb7e1678959f156aebb3638d52e202e",
+      "expected": [
+        "ginger tea",
+        "saved locally"
+      ],
+      "observed": "journal notebook release 4 saved locally / journal notebook release 4 ginger tea saved locally"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.journal",
+      "version": 4,
+      "highest": 4,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "parallel-journal-reopened.png",
+      "screenshot_sha256": "2b66ac5ff719ca1d1c831060aaed111f073ea3b01e94ee10ddf9a41c445bc391",
+      "expected": [
+        "release 4",
+        "restored",
+        "ginger tea"
+      ],
+      "observed": "journal notebook release 4 restored locally / journal notebook release 4 ginger tea restored locally"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.journal",
+      "version": 4,
+      "highest": 4,
+      "previous": null
+    },
+    {
+      "event": "trial-timeout",
+      "target": "registry",
+      "app_id": "org.example.journal",
+      "elapsed_s": 30.652,
+      "screenshot_sha256": "d9bed9a24909818ee253daac4ab6bf5992bd749c0f454e9262905c091b0277ba"
+    },
+    {
+      "event": "launch-rejected",
+      "target": "registry",
+      "app_id": "org.example.journal",
+      "reason": "No usable frame"
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "parallel-journal-recovered.png",
+      "screenshot_sha256": "2b66ac5ff719ca1d1c831060aaed111f073ea3b01e94ee10ddf9a41c445bc391",
+      "expected": [
+        "release 4",
+        "restored",
+        "ginger tea"
+      ],
+      "observed": "journal notebook release 4 restored locally / journal notebook release 4 ginger tea restored locally"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.journal",
+      "version": 4,
+      "highest": 5,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "parallel-isolated.png",
+      "screenshot_sha256": "6db0201fa6eb3f12ab8d2382c68b34e2f4d91ffb014f86a5882631452808f45e",
+      "expected": [
+        "release 3",
+        "restored",
+        "mango cake"
+      ],
+      "observed": "cavetto sid notebook release 3 restored locally / cavetto sid notebook release 3 mango cake restored locally"
+    },
+    {
+      "event": "parallel",
+      "target": "registry",
+      "primary": "org.example.notes",
+      "removed": "org.example.journal",
+      "signed_sha256": "1ae78c0ff050f02d9130db2dc2ec8db858278ff246cc115628d33b3ba54e51e2"
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "rolled-back.png",
+      "screenshot_sha256": "a3cf2f1413ad7eb58919cffb7e5113067dfb0ac407b952ea07cfc6a00c07a4e7",
+      "expected": [
+        "release 1",
+        "restored",
+        "mango cake"
+      ],
+      "observed": "cavetto sid notebook release 1 restored locally / cavetto sid notebook release 1 mango cake restored locally"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "version": 1,
+      "highest": 3,
+      "previous": null
+    },
+    {
+      "event": "downgrade-rejected",
+      "target": "registry",
+      "version": 1
+    },
+    {
+      "event": "installed",
+      "target": "registry",
+      "version": 3,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "retained.png",
+      "screenshot_sha256": "6db0201fa6eb3f12ab8d2382c68b34e2f4d91ffb014f86a5882631452808f45e",
+      "expected": [
+        "release 3",
+        "restored",
+        "mango cake"
+      ],
+      "observed": "cavetto sid notebook release 3 restored locally / cavetto sid notebook release 3 mango cake restored locally"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "version": 3,
+      "highest": 3,
+      "previous": null
+    },
+    {
+      "event": "deleted",
+      "target": "registry",
+      "files": 4
+    },
+    {
+      "event": "installed",
+      "target": "registry",
+      "version": 3,
+      "previous": null
+    },
+    {
+      "event": "painted",
+      "target": "registry",
+      "image": "fresh.png",
+      "screenshot_sha256": "4886e9d19a1b17f673831c6594ef6dcd5100d3c01d8b4ace779202ed03275647",
+      "expected": [
+        "release 3",
+        "no saved note",
+        "write a note"
+      ],
+      "observed": "cavetto sid notebook release 3 no saved note / cavetto sid notebook release 3 write a note no saved note"
+    },
+    {
+      "event": "closed",
+      "target": "registry",
+      "app_id": "org.example.notes",
+      "version": 3,
+      "highest": 3,
+      "previous": null
+    },
+    {
+      "event": "deleted",
+      "target": "registry",
+      "files": 2
+    },
+    {
+      "event": "complete",
+      "target": "registry",
+      "last_release": 3,
+      "uninstalled": true
+    },
+    {
+      "event": "verified",
+      "target": "registry-manager",
+      "publisher_sha256": "19a28425b34883285be890175e588f77f973335e2a847682d0e066d654a14002",
+      "versions": [
+        1,
+        3
+      ],
+      "desktop_environment": "isolated-x11",
+      "rendering": "default"
+    },
+    {
+      "event": "download-verified",
+      "target": "registry-manager",
+      "version": 1,
+      "signed_sha256": "5bf13a2ad99abbc97fcf78429ae3ab7734a42a588c524d2da33a433ffb215485"
+    },
+    {
+      "event": "download-verified",
+      "target": "registry-manager",
+      "version": 3,
+      "signed_sha256": "44787867d83ea47315d6b4fc08d30bd86fdbd1a7d930a31c22deec39e2c7e62e"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-apps.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Apps",
+      "point": [
+        374,
+        28
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-manage-packages.png",
+      "sha256": "c0a6fad14551766d10e1d34bbad66be72da4a6e92e398035aa8b06024ee569c1"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Manage packages",
+      "point": [
+        875,
+        86
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-library.png",
+      "sha256": "2535f66c7419a20f14d62df697daffa83b9849d0fad5d08e600eeeb4896ee622"
+    },
+    {
+      "event": "empty",
+      "target": "registry-manager"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Install or update",
+      "point": [
+        91,
+        92
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-download-select.png",
+      "sha256": "5dd8bb68f3bd278a489f55cf8a0918eb15c7ec007d84be8d0adec477840b098a"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "registry-manager",
+      "selection": "Journal 1.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-download-chosen.png",
+      "sha256": "374177a98b328ea463d89b604973f4d76d2ca1280cfea855ad0c398fe86abf7e"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Choose public key",
+      "point": [
+        115,
+        314
+      ]
+    },
+    {
+      "event": "file",
+      "target": "registry-manager",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-download-files.png",
+      "sha256": "86860b11796bffd89503927461aa5dc71b30580243c6469c0e50369bbb0a20b5"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-download-title-first.png",
+      "sha256": "7e338ffcce4cfbfa383af900ca13878dced35cac071377f857c8bec4a1abf703"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-download-title-last.png",
+      "sha256": "7e338ffcce4cfbfa383af900ca13878dced35cac071377f857c8bec4a1abf703"
+    },
+    {
+      "event": "title-rendering",
+      "target": "registry-manager",
+      "version": 1,
+      "frames": 188,
+      "changed_ms": [],
+      "span_ms": 4022,
+      "first_gap_ms": 9,
+      "max_gap_ms": 49,
+      "first_widths": [
+        18,
+        19
+      ],
+      "last_widths": [
+        18,
+        19
+      ],
+      "invalid_at_ms": null
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-download-review.png",
+      "sha256": "77964ae2ebc9bc3de46f84a5162378795c9cf52d39bc9ced5956c7962ae8276f"
+    },
+    {
+      "event": "trusted-fingerprint",
+      "target": "registry-manager",
+      "version": 1,
+      "sha256": "19a28425b34883285be890175e588f77f973335e2a847682d0e066d654a14002"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Trust and install",
+      "point": [
+        174,
+        424
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-download-installed.png",
+      "sha256": "57b7c933dc25a1ef62dc7f44c1f3c8957b05601bedfaf84c649459308072476a"
+    },
+    {
+      "event": "selected",
+      "target": "registry-manager",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "registry-manager",
+      "id": "org.example.notes",
+      "version": 1,
+      "digest": "5bf13a2ad99abbc97fcf78429ae3ab7734a42a588c524d2da33a433ffb215485"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-first-opened.png",
+      "sha256": "69405adf02cd36b46fa36b0baab06f342802dee1f0c41f639a46aa1144034f6e"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-first-edited.png",
+      "sha256": "76c73e7217159b1704e884ea358baa7fc1edab662d8946f1820c421676053c2f"
+    },
+    {
+      "event": "edited",
+      "target": "registry-manager",
+      "characters": 11,
+      "blurred": true
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-first-saved.png",
+      "sha256": "03bc78c217300a3a4c4d9c89dd62ad45d458a6295a71b071a3dcb24183701bcd"
+    },
+    {
+      "event": "saved",
+      "target": "registry-manager",
+      "version": 1
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-1-first-closed.png",
+      "sha256": "14e7b478a66a3ffbe8c3cb50632ba2db305ece46daa0b41db9e96162398762e0"
+    },
+    {
+      "event": "selected",
+      "target": "registry-manager",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "desktop-closed",
+      "target": "registry-manager",
+      "session": "recipient-1",
+      "exit": 0
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-apps.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Apps",
+      "point": [
+        374,
+        28
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-manage-packages.png",
+      "sha256": "b79a99cd6eacbf88865f751870ab0d6e2cadf355ae947dc24ca5fca94ac08b07"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Manage packages",
+      "point": [
+        875,
+        86
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-library.png",
+      "sha256": "0232b4f73984104ef961eb37e761c0f6708e3be19ea2aaae3380ae9967287dd6"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Open",
+      "point": [
+        78,
+        222
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "registry-manager",
+      "id": "org.example.notes",
+      "version": 1,
+      "digest": "5bf13a2ad99abbc97fcf78429ae3ab7734a42a588c524d2da33a433ffb215485"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-restarted-opened.png",
+      "sha256": "82151310d4ed9e7cba18cb744ef6568336cb1b6221f40885db2c92af93e92132"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-restarted-closed.png",
+      "sha256": "14e7b478a66a3ffbe8c3cb50632ba2db305ece46daa0b41db9e96162398762e0"
+    },
+    {
+      "event": "selected",
+      "target": "registry-manager",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Install or update",
+      "point": [
+        91,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-update-select.png",
+      "sha256": "5dd8bb68f3bd278a489f55cf8a0918eb15c7ec007d84be8d0adec477840b098a"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "registry-manager",
+      "selection": "Journal 3.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-update-chosen.png",
+      "sha256": "124a1f158ac66d884f0ef525b14dcec4e8f9304bf92c4d2368b326156b9877a1"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Choose public key",
+      "point": [
+        115,
+        314
+      ]
+    },
+    {
+      "event": "file",
+      "target": "registry-manager",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-update-files.png",
+      "sha256": "b2fb6a9de2c7ce3be1900d9a5875bd1ee789d7f3cddd4852622d08f7d552dfd3"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-update-title-first.png",
+      "sha256": "7e338ffcce4cfbfa383af900ca13878dced35cac071377f857c8bec4a1abf703"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-update-title-last.png",
+      "sha256": "7e338ffcce4cfbfa383af900ca13878dced35cac071377f857c8bec4a1abf703"
+    },
+    {
+      "event": "title-rendering",
+      "target": "registry-manager",
+      "version": 3,
+      "frames": 183,
+      "changed_ms": [],
+      "span_ms": 4010,
+      "first_gap_ms": 16,
+      "max_gap_ms": 85,
+      "first_widths": [
+        18,
+        19
+      ],
+      "last_widths": [
+        18,
+        19
+      ],
+      "invalid_at_ms": null
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-update-review.png",
+      "sha256": "c5bb9aadb9523079f7fa292cd510049df81df119ba32e9a26286e03cfaf2d59b"
+    },
+    {
+      "event": "trusted-fingerprint",
+      "target": "registry-manager",
+      "version": 3,
+      "sha256": "19a28425b34883285be890175e588f77f973335e2a847682d0e066d654a14002"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Trust and update",
+      "point": [
+        178,
+        452
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-update-installed.png",
+      "sha256": "c15a6a81bf0d46b50fc571612898e35980f1a350515e8d796de759e9db12817a"
+    },
+    {
+      "event": "selected",
+      "target": "registry-manager",
+      "highest": 3,
+      "version": 3,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": 1
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "registry-manager",
+      "id": "org.example.notes",
+      "version": 3,
+      "digest": "44787867d83ea47315d6b4fc08d30bd86fdbd1a7d930a31c22deec39e2c7e62e"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-updated-opened.png",
+      "sha256": "bbaf13c65932356d9b1fa14bac886bff9b2c278807c3ee3b50e09ae22d553c2f"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-updated-edited.png",
+      "sha256": "05066fdd1440fe33c5df8aa45a90ac14853c6832faf86643f05e439a46482eb2"
+    },
+    {
+      "event": "edited",
+      "target": "registry-manager",
+      "characters": 10,
+      "blurred": true
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-updated-saved.png",
+      "sha256": "9e5c5f66bea058b330f3057e7e3d69cff434c011f76f6fca457f3a3b9519da3d"
+    },
+    {
+      "event": "saved",
+      "target": "registry-manager",
+      "version": 3
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-2-updated-closed.png",
+      "sha256": "93ba9ea2d7328056d41dbd050477b31b50778d695c9f415c3ba0c0612004a81a"
+    },
+    {
+      "event": "selected",
+      "target": "registry-manager",
+      "highest": 3,
+      "version": 3,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": 1
+    },
+    {
+      "event": "desktop-closed",
+      "target": "registry-manager",
+      "session": "recipient-2",
+      "exit": 0
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-3-apps.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Apps",
+      "point": [
+        374,
+        28
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-3-manage-packages.png",
+      "sha256": "62b16fbf038d6dd21fcd280b138441593f65599123ea5d0cef2f8bc449637361"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Manage packages",
+      "point": [
+        875,
+        86
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-3-library.png",
+      "sha256": "0f863db5765c265ff26c27965ef5c2198bd0ab0575df369a11f1038c7feaf903"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Open",
+      "point": [
+        78,
+        222
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "registry-manager",
+      "id": "org.example.notes",
+      "version": 3,
+      "digest": "44787867d83ea47315d6b4fc08d30bd86fdbd1a7d930a31c22deec39e2c7e62e"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-3-restarted-opened.png",
+      "sha256": "43039ee892a681f7486d0cebb25432258acac39f8e1475e1635258e050fc930c"
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-3-restarted-closed.png",
+      "sha256": "93ba9ea2d7328056d41dbd050477b31b50778d695c9f415c3ba0c0612004a81a"
+    },
+    {
+      "event": "selected",
+      "target": "registry-manager",
+      "highest": 3,
+      "version": 3,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": 1
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Manage",
+      "point": [
+        164,
+        256
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-3-delete-settings.png",
+      "sha256": "e6481dc3540d437a8eb236bb090c4c842c1be5058774e37dc8e8c8e174ae894f"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Uninstall and delete data",
+      "point": [
+        310,
+        397
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-3-delete-confirm.png",
+      "sha256": "7ba6872122085396b3c421d9dfcff211d291300169798bc3f55be05364adff56"
+    },
+    {
+      "event": "click",
+      "target": "registry-manager",
+      "button": "Uninstall and delete data",
+      "point": [
+        203,
+        417
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "registry-manager",
+      "image": "recipient-3-delete-result.png",
+      "sha256": "2dc842640281a5b7c5424ff99e399113bb1723dac1f45635f9779d02af3b2958"
+    },
+    {
+      "event": "selected",
+      "target": "registry-manager",
+      "highest": 3,
+      "version": null,
+      "installed": false,
+      "enabled": false,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "desktop-closed",
+      "target": "registry-manager",
+      "session": "recipient-3",
+      "exit": 0
+    },
+    {
+      "event": "downloaded-app-complete",
+      "target": "registry-manager",
+      "versions": [
+        1,
+        3
+      ],
+      "restarts": 2,
+      "app_removed": true,
+      "private_data_removed": true
+    },
+    {
+      "event": "ecosystem-complete",
+      "target": "registry",
+      "debug_revision": "rev-024c5f5df9f4",
+      "first_signed_sha256": "5bf13a2ad99abbc97fcf78429ae3ab7734a42a588c524d2da33a433ffb215485",
+      "recipients": [
+        "cli",
+        "desktop"
+      ],
+      "developer_captures": {
+        "linux": "6f870eb04eeaa561ec5d68d0642015a3aeec73648fc8716d6c3207091673388e",
+        "linux-saved": "ef44999a1e8d3c14aab9e2035c6b6d7ae0bae68a247c2aa989a9e441f73232db",
+        "linux-reopened": "af3d9b6df24292c54602a843c4c96e7befb815192a9245b37b2bde6f25258060",
+        "web-validation": "3364835065cf2b46da214fd92e2b40625e1557b4236b137d42756353a1f0a313",
+        "web-restored": "be32efaca3eb4bf2f73bbe112e6b6763790b5a878a6f6c8aee9fe1268d3dfe27"
+      }
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev-host": "78a26505c063fbabe3319419b37c2bb13b7cba11cb93bdb7d429b20d1d6f0f3e",
+    "bin/cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+    "cavetto-sdk-0.1.0.tgz": "79599cecf39a32e02b0698debcc91fc2f0a4f1a1685dddd2e07f5ab0d17c3655",
+    "bin/cavetto-web-bridge": "aed6f2a64fceead90b1bf540e5cba708f8833d210eddefccf474ea3f4ba34b68",
+    "pkg/cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+    "pkg/cavetto_rune_web_host_bg.wasm": "5f3907855a09344397393ab9bd401c8b103004ca5df018170984a6d1178d0453",
+    "pkg/cavetto_rune_web_host.js": "9d3c35c130b8bee2ace17e5fc6a2a59a868c2eae4cebd088adf8f35dd008ab1a",
+    "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "platforms/web/cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+    "platforms/web/cavetto-web-runtime.js": "4f7f20bed9739643046d13c591d845f8a8c4f2b2fce9596bbb11c96a92b53454",
+    "platforms/web/cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+    "platforms/web/cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495"
+  },
+  "desktop_sha256": "78672d6febca8ae9edbf4a0a48dc465bc03044dab16d7b465cab0159eef165cf",
+  "browser": "156.0.8078.79"
+}

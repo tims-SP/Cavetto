@@ -4,7 +4,7 @@
 use super::{
     node_io::Metrics,
     node_tasks::{
-        body, bounded, empty, ioerr, metadata_json, open_regular_mode, SyncMode, file_path, TaskResult,
+        body, bounded, empty, ioerr, stat_json, open_regular_mode, SyncMode, file_path, TaskResult,
         FS_CAPABILITY, MAX_BINARY,
     },
 };
@@ -28,6 +28,8 @@ static NEXT_DESCRIPTOR: AtomicU64 = AtomicU64::new(3);
 struct TrackedFile {
     file: File,
     append: bool,
+    #[cfg(target_os = "linux")]
+    wasi_nonblock: bool,
     metrics: Arc<Metrics>,
 }
 impl Drop for TrackedFile {
@@ -328,6 +330,15 @@ impl FileTable {
             // permission lifetime of a regular fd. Resolve it under the same
             // directory capability, without exposing an ambient OS fd.
             let file = if flag.as_u64() == Some(0) && root.metadata(&path).is_ok_and(|m| m.is_dir()) {
+                // cap-std directory capabilities may use O_PATH on Linux.
+                // fsync needs a readable directory fd, still scoped to root.
+                #[cfg(target_os = "linux")]
+                {
+                    use cap_std::fs::OpenOptionsExt;
+                    options.custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK);
+                    root.open_with(&path, &options).map_err(ioerr)?
+                }
+                #[cfg(not(target_os = "linux"))]
                 File::from_std(root.open_dir(&path).map_err(ioerr)?.into_std_file())
             } else {
                 open_regular_mode(root, &path, &mut options, synchronous)?
@@ -341,6 +352,8 @@ impl FileTable {
             *guard = Some(TrackedFile {
                 file,
                 append,
+                #[cfg(target_os = "linux")]
+                wasi_nonblock: false,
                 metrics: self.metrics.clone(),
             });
             Ok(())
@@ -407,6 +420,14 @@ impl FileTable {
                 let n = amount(&args[1])?;
                 let pos = position(&args[2])?;
                 let mut buf = vec![0; n];
+                // Positioned read avoids seek offset limits and preserves the cursor.
+                #[cfg(unix)]
+                let n = match pos {
+                    Some(offset) => cap_std::fs::FileExt::read_at(&f.file, &mut buf, offset),
+                    None => f.file.read(&mut buf),
+                }
+                .map_err(ioerr)?;
+                #[cfg(not(unix))]
                 let n = at_position(&mut f.file, pos, |file| file.read(&mut buf)).map_err(ioerr)?;
                 buf.truncate(n);
                 body(buf)
@@ -417,7 +438,12 @@ impl FileTable {
                 let n = at_position(&mut f.file, pos, |file| file.write(&input)).map_err(ioerr)?;
                 empty(json!(n))
             }
-            "fs.fd.readFile" => bounded(&mut f.file),
+            "fs.fd.readFile" => {
+                if f.file.metadata().map_err(ioerr)?.is_dir() {
+                    return Err("EISDIR: illegal operation on a directory".into());
+                }
+                bounded(&mut f.file)
+            }
             "fs.fd.writeFile" => {
                 check_write(f, None, input.len())?;
                 f.file.write_all(&input).map_err(ioerr)?;
@@ -425,7 +451,99 @@ impl FileTable {
             }
             #[cfg(unix)]
             "fs.fd.chmod" | "fs.fd.chown" | "fs.fd.utimes" => super::node_tasks::edit_metadata(&f.file, op, args),
-            "fs.fd.stat" => empty(metadata_json(f.file.metadata().map_err(ioerr)?)),
+            "fs.fd.stat" => empty(stat_json(
+                f.file.metadata().map_err(ioerr)?,
+                args[1].as_bool() == Some(true),
+            )),
+            #[cfg(target_os = "linux")]
+            "fs.fd.status" => {
+                if !f.file.metadata().map_err(ioerr)?.is_file() {
+                    return Err("EINVAL: status requires a regular file".into());
+                }
+                let host = rustix::fs::fcntl_getfl(&f.file).map_err(|e| ioerr(std::io::Error::from(e)))?;
+                // Linux uvwasi reports the low 16 bits of F_GETFL. The host
+                // forces NONBLOCK during open, independently of the guest flag.
+                let mut visible = 0x8000 | (host.bits() & 3);
+                if host.contains(rustix::fs::OFlags::DSYNC) {
+                    visible |= 4096;
+                }
+                if f.append {
+                    visible |= 1024;
+                }
+                if f.wasi_nonblock {
+                    visible |= 2048;
+                }
+                empty(json!(visible))
+            }
+            #[cfg(target_os = "linux")]
+            "fs.fd.setFlags" => {
+                if !f.file.metadata().map_err(ioerr)?.is_file() {
+                    return Err("EINVAL: setFlags requires a regular file".into());
+                }
+                let requested = args[1]
+                    .as_u64()
+                    .filter(|v| *v <= u16::MAX as u64)
+                    .ok_or("EINVAL: file flags")? as u16;
+                let mut flags = rustix::fs::fcntl_getfl(&f.file).map_err(|e| ioerr(std::io::Error::from(e)))?;
+                // Do not forward arbitrary WASI bits or remove mandatory host flags.
+                flags.set(rustix::fs::OFlags::APPEND, requested & 1 != 0);
+                rustix::fs::fcntl_setfl(&f.file, flags).map_err(|e| ioerr(std::io::Error::from(e)))?;
+                f.append = flags.contains(rustix::fs::OFlags::APPEND);
+                f.wasi_nonblock = requested & 4 != 0;
+                empty(Value::Null)
+            }
+            "fs.fd.allocate" => {
+                let offset = args[1]
+                    .as_u64()
+                    .filter(|x| *x <= MAX_OFFSET)
+                    .ok_or("EFBIG: allocate offset budget")?;
+                let length = args[2]
+                    .as_u64()
+                    .ok_or("EINVAL: allocate length")?;
+                let end = offset
+                    .checked_add(length)
+                    .filter(|n| *n <= MAX_OFFSET)
+                    .ok_or("EFBIG: allocate budget")?;
+                let meta = f.file.metadata().map_err(ioerr)?;
+                if !meta.is_file() {
+                    return Err("EINVAL: allocate requires a regular file".into());
+                }
+                // uvwasi extends the logical file and leaves its current position intact.
+                if end > meta.len() {
+                    #[cfg(unix)]
+                    {
+                        use cap_std::fs::MetadataExt;
+                        if meta.nlink() != 1 {
+                            return Err("EACCES: linked file".into());
+                        }
+                    }
+                    f.file.set_len(end).map_err(ioerr)?;
+                }
+                empty(Value::Null)
+            }
+            #[cfg(target_os = "linux")]
+            "fs.fd.advise" => {
+                let offset = args[1]
+                    .as_u64()
+                    .filter(|x| *x <= MAX_OFFSET)
+                    .ok_or("EINVAL: advise offset")?;
+                let length = args[2]
+                    .as_u64()
+                    .filter(|x| *x <= MAX_OFFSET)
+                    .ok_or("EINVAL: advise length")?;
+                let advice = match args[3].as_u64().ok_or("EINVAL: advise hint")? {
+                    0 => rustix::fs::Advice::Normal,
+                    1 => rustix::fs::Advice::Sequential,
+                    2 => rustix::fs::Advice::Random,
+                    3 => rustix::fs::Advice::WillNeed,
+                    4 => rustix::fs::Advice::DontNeed,
+                    5 => rustix::fs::Advice::NoReuse,
+                    _ => return Err("EINVAL: advise hint".into()),
+                };
+                rustix::fs::fadvise(&f.file, offset, std::num::NonZeroU64::new(length), advice)
+                    .map_err(|e| ioerr(std::io::Error::from(e)))?;
+                empty(Value::Null)
+            }
             "fs.fd.truncate" => {
                 let size = args[1]
                     .as_u64()
@@ -433,6 +551,23 @@ impl FileTable {
                     .ok_or("EFBIG: resize budget")?;
                 f.file.set_len(size).map_err(ioerr)?;
                 empty(Value::Null)
+            }
+            "fs.fd.seek" => {
+                let offset = args[1]
+                    .as_str()
+                    .ok_or("EINVAL: seek offset")?
+                    .parse::<i64>()
+                    .map_err(|_| "EINVAL: seek offset")?;
+                let whence = args[2].as_u64().ok_or("EINVAL: seek whence")?;
+                let target = match whence {
+                    0 if offset >= 0 => SeekFrom::Start(offset as u64),
+                    0 => return Err("EINVAL: negative seek offset".into()),
+                    1 => SeekFrom::Current(offset),
+                    2 => SeekFrom::End(offset),
+                    _ => return Err("EINVAL: seek whence".into()),
+                };
+                let actual_position = f.file.seek(target).map_err(ioerr)?;
+                empty(json!(actual_position.to_string()))
             }
             "fs.fd.sync" => {
                 f.file.sync_all().map_err(ioerr)?;

@@ -11,7 +11,7 @@ Move an item from this inbox into [`catalog.json`](catalog.json) when:
 
 ## Open Candidates
 
-Upper-layer candidates outside the Runtime eval contract: TypeScript compiler/analysis tooling, resource download/cache and file picker, application packaging/distribution. Scope and acceptance belong to their respective domains, not the eval boundary.
+Upper-layer candidates outside the Runtime eval contract: TypeScript compiler/analysis tooling, resource download/cache and file picker, public marketplace distribution. Scope and acceptance belong to their respective domains, not the eval boundary.
 
 ### Responsiveness architecture and validation (cross-domain)
 
@@ -51,9 +51,9 @@ Current Motion features and verification are tracked under FTR-SCN-005, FTR-DEV-
 
 ### In-Program Application Ecosystem (DOM-ECO)
 
-[Reading desk](features/FTR-ECO-001-reading-desk.md) covers a single local article transfer between trusted applications. [Foundation workspace](features/FTR-ECO-002-foundation-workspace.md) covers eight trusted applications with explicit exports, layout recovery and Three-Space persistence. The [SpiderMonkey article workflow](features/FTR-ECO-003-article-save.md) and [signed Foundation releases](features/FTR-ECO-004-signed-install.md) cover coordinated JavaScript bundles. The general contracts beyond these features remain candidates.
+[Reading desk](features/FTR-ECO-001-reading-desk.md) covers a single local article transfer between trusted applications. [Foundation workspace](features/FTR-ECO-002-foundation-workspace.md) covers eight trusted applications with explicit exports, layout recovery and Three-Space persistence. The [SpiderMonkey article workflow](features/FTR-ECO-003-article-save.md) and [signed Foundation releases](features/FTR-ECO-004-signed-install.md) cover coordinated JavaScript bundles. The [independent package lifecycle](features/FTR-ECO-005-independent-apps.md) covers one signed SDK application, operator-controlled local distribution, installation and recovery. The general contracts beyond these features remain candidates.
 
-See [Application Ecosystem Architecture](../rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Current scope and prerequisites are governed by that proposal. First-party capability sharing is the initial scope; broader third-party distribution is deferred pending isolation and capability contracts, not rejected. Candidate behaviors:
+See [Application Ecosystem Architecture](../rfcs/APPLICATION_ECOSYSTEM_ARCHITECTURE.md). Current scope and prerequisites are governed by that proposal. Public distribution beyond the controlled local registry still requires additional isolation, review and revocation contracts. Candidate behaviors:
 
 - *First-Party Feature Discovery & Bounded Invocation*: Feature Contract, Application API Broker, provider-owned Operations, Invocation Session, application-level authorization, and lifecycle.
 - *Application Data Model Contracts*: semantic Models, EntityRef, relationships, projections, query/cursors, Events, Drafts/Transactions, Context Bundles, and explicit Model Mapping.

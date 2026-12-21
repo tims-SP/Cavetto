@@ -60,6 +60,10 @@ fn socket(port: u16, tls: bool) -> Box<dyn TestIo> {
     if !tls {
         return Box::new(s);
     }
+    Box::new(tls_client(s))
+}
+
+fn tls_client<S: Read + Write>(s: S) -> rustls::StreamOwned<rustls::ClientConnection, S> {
     let mut roots = rustls::RootCertStore::empty();
     for c in rustls_pemfile::certs(&mut std::io::BufReader::new(
         include_bytes!("fixtures/node-tls/ca.pem").as_slice(),
@@ -79,7 +83,7 @@ fn socket(port: u16, tls: bool) -> Box<dyn TestIo> {
         rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap(),
     )
     .unwrap();
-    Box::new(rustls::StreamOwned::new(conn, s))
+    rustls::StreamOwned::new(conn, s)
 }
 fn headers(s: &mut impl Read) -> Vec<u8> {
     let mut b = vec![];
@@ -959,6 +963,125 @@ fn instance_local_udp_and_unreferenced_timers() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn listener_revocation_cancels_a_pending_tls_handshake_without_js(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let mut core = Runtime::new(root.path().into(), Duration::from_secs(10))?;
+    let mut cfg = config(true);
+    cfg.server_identity = Some((
+        include_str!("fixtures/node-tls/server.pem").into(),
+        include_str!("fixtures/node-tls/server-key.pem").into(),
+    ));
+    let app = bundle(
+        "pending-tls",
+        r#"
+        const {tls} = __cavettoNodeModules;
+        cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","","waiting"],["insert",1,2,null]]));
+        const server = tls.createServer({}, () => { throw Error("unverified connection"); });
+        server.listen(0, "127.0.0.1", () => {
+            const value = JSON.stringify({status: "LISTENING", port: server.address().port});
+            cavettoEmit(JSON.stringify([["text", 2, value]]));
+        });
+        "#,
+    );
+    let target = core.activate_node_compat(app, cfg)?;
+    let bound = port(&mut core, target)?;
+    let observer = core.node_observer(target)?;
+    // Connect TCP, but withhold ClientHello so TLS cannot complete on its own.
+    let mut peer = socket(bound, false);
+    let admitted = Instant::now() + Duration::from_secs(2);
+    while observer.snapshot()["active_sockets"] != 1 {
+        assert!(Instant::now() < admitted, "socket was never admitted");
+        thread::sleep(Duration::from_millis(2));
+    }
+    core.revoke_node_capability(target, "network.tcp.listen")?;
+    // Require cleanup before the independent five-second handshake timeout.
+    let released = Instant::now() + Duration::from_secs(2);
+    loop {
+        let metrics = observer.snapshot();
+        if [
+            "active_sockets",
+            "active_listeners",
+            "queued_bytes",
+            "permission_handles",
+        ]
+        .iter()
+        .all(|key| metrics[*key] == 0)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < released,
+            "pending TLS resources retained: {metrics}"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+    closed(&mut peer);
+    assert!(TcpStream::connect(("127.0.0.1", bound)).is_err());
+    core.close(target)?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unix_tls_reports_the_leaf_used_by_the_accepted_socket() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::{fd::AsRawFd, unix::net::UnixStream};
+    let root = tempfile::tempdir()?;
+    let mut core = Runtime::new(root.path().into(), Duration::from_secs(10))?;
+    let run = bundle(
+        "unix-tls",
+        r#"
+        const {fs, tls} = __cavettoNodeModules;
+        fs.mkdirSync("/run", {recursive: true});
+        const state = value => cavettoEmit(JSON.stringify([["text", 2, value]]));
+        cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","","waiting"],["insert",1,2,null]]));
+        const server = tls.createServer({}, socket => {
+            const leaf = socket.getX509Certificate();
+            socket.end(leaf.raw);
+            server.close(() => state("closed"));
+        });
+        server.listen({path: "/run/leaf.sock"}, () => state("ready"));
+        "#,
+    );
+    let dir = core.app_sandbox_dir(&run).join("storage/node-files/run");
+    let mut cfg = config(false);
+    cfg.app_files = true;
+    cfg.unix_listen = Some("/run/leaf.sock".into());
+    cfg.server_identity = Some((
+        include_str!("fixtures/node-tls/server.pem").into(),
+        include_str!("fixtures/node-tls/server-key.pem").into(),
+    ));
+    let target = core.activate_node_compat(run, cfg)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while core.scene(target)?.text_content(1) != "ready" {
+        assert!(Instant::now() < deadline, "TLS listener did not start");
+        core.node_wait(target, Duration::from_millis(20))?;
+    }
+    let directory = std::fs::File::open(&dir)?;
+    let path = format!("/proc/self/fd/{}/leaf.sock", directory.as_raw_fd());
+    let socket = UnixStream::connect(path)?;
+    socket.set_read_timeout(Some(Duration::from_secs(8)))?;
+    socket.set_write_timeout(Some(Duration::from_secs(8)))?;
+    let client = thread::spawn(move || {
+        let mut peer = tls_client(socket);
+        let mut leaf = Vec::new();
+        peer.read_to_end(&mut leaf).unwrap();
+        peer.conn.send_close_notify();
+        peer.flush().unwrap();
+        assert_eq!(leaf, peer.conn.peer_certificates().unwrap()[0].as_ref());
+    });
+    while core.scene(target)?.text_content(1) != "closed" {
+        assert!(Instant::now() < deadline, "TLS listener did not close");
+        core.node_wait(target, Duration::from_millis(20))?;
+    }
+    client.join().unwrap();
+    core.close(target)?;
+    assert!(!dir.join("leaf.sock").exists());
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn app_private_unix_socket_lifetime() -> Result<(), String> {
@@ -1141,6 +1264,148 @@ fn loopback_alias_keeps_sni_and_checks_the_host_identity() -> Result<(), String>
     }
     core.close(target)?;
     Ok(())
+}
+
+#[test]
+fn managed_http2_scoped_requests_and_revocation() {
+    const LISTENER: &str = r#"
+        const api = require("node:http2");
+        const server = process.env.TLS ? api.createSecureServer() : api.createServer();
+        server.on("stream", (stream, headers) => {
+            stream.on("error", ()=>{});
+            if (headers[":path"] === "/ok/hold") {
+                cavettoEmit(JSON.stringify([["text",2,"holding"]]));
+                return;
+            }
+            if (headers[":path"] !== "/ok" || headers[":method"] !== "GET") {
+                stream.respond({ ":status": 400 });
+                stream.end();
+                return;
+            }
+            stream.respond({ ":status": 200, "x-echo": headers[":path"] });
+            stream.end("ok");
+        });
+        server.listen(0, "127.0.0.1", () => {
+            const state = JSON.stringify({status:"LISTENING",port:server.address().port});
+            cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","",state],["insert",1,2,null]]));
+        });
+    "#;
+    const CLIENT: &str = r#"
+        const api = __cavettoNodeModules.http2;
+        const origin = process.env.ORIGIN;
+        const attempts = [
+            {name:"ok",input:{":method":"GET",":path":"/ok"}},
+            {name:"path",input:{":method":"GET",":path":"/other"}},
+            {name:"post",input:{":method":"POST",":path":"/ok"}},
+            {name:"authority",input:{":method":"GET",":path":"/ok",":authority":"evil.example"}},
+            {name:"scheme",input:{":method":"GET",":path":"/ok",":scheme":origin.startsWith("https:")?"http":"https"}},
+            {name:"host",input:{":method":"GET",":path":"/ok",host:"evil.example"}},
+        ];
+        cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","","pending"],["insert",1,2,null]]));
+        const state = value => cavettoEmit(JSON.stringify([["text",2,value]]));
+        const session = api.connect(origin);
+        session.on("error", error => {
+            if(error.code!=="EACCES") state("session-error:"+error);
+        });
+        async function run(){
+            const results=[];
+            for (const {name,input} of attempts) {
+                const code=await new Promise(resolve=>{
+                    const req=session.request(input);
+                    req.on("error", error=>resolve(error.code || error.message));
+                    req.on("response", headers=>resolve(headers[":status"]));
+                    req.resume();
+                    if(!req.writableEnded)req.end();
+                });
+                results.push([name,code]);
+            }
+            const pending=session.request({":path":"/ok/hold"});
+            pending.on("error",error=>state(JSON.stringify([results,error.code])));
+            pending.on("response",()=>state("unexpected response"));
+            if(origin.startsWith("https:")) session.close();
+        }
+        run().catch(error=>state("request-error:"+error));
+    "#;
+    let root = tempfile::tempdir().unwrap();
+    let mut core = Runtime::new(root.path().into(), Duration::from_secs(10)).unwrap();
+    for tls in [false, true] {
+        let mut listener = config(true);
+        if tls {
+            listener.env.insert("TLS".into(), "1".into());
+            listener.server_identity = Some((
+                include_str!("fixtures/node-tls/server.pem").into(),
+                include_str!("fixtures/node-tls/server-key.pem").into(),
+            ));
+        }
+        let server = core
+            .activate_node_compat(bundle("managed-h2-server", LISTENER), listener)
+            .unwrap();
+        let bound = port(&mut core, server).unwrap();
+        let scheme = if tls { "https" } else { "http" };
+        let origin = format!("{scheme}://127.0.0.1:{bound}");
+        let ca_pem = include_str!("fixtures/node-tls/ca.pem").to_string();
+        let endpoint = ([127, 0, 0, 1], bound).into();
+        let client_bundle = Bundle::from_trusted_manifest(
+            &serde_json::json!({
+                "artifact_id":"managed-h2-client",
+                "node_compat":true,
+                "artifact_digest":format!("{:x}", Sha256::digest(CLIENT.as_bytes())),
+            })
+            .to_string(),
+            CLIENT.into(),
+        )
+        .unwrap();
+        core.configure_node_apps_with_http(
+            move |_| {
+                let mut client = config(false);
+                client.endpoint = Some(endpoint);
+                client.ca_pem = ca_pem.clone();
+                client.env.insert("ORIGIN".into(), origin.clone());
+                let scope = cavetto_capability_gateway::network::HttpScope::new(
+                    "GET",
+                    &format!("{origin}/ok"),
+                )
+                .unwrap();
+                Some((client, vec![scope]))
+            },
+            |_| {},
+        );
+        let target = core.activate(client_bundle, &["network.http"]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut revoked = false;
+        while core.scene(target).unwrap().text_content(1) == "pending" {
+            let state = core.scene(server).unwrap().text_content(1);
+            assert!(
+                Instant::now() < deadline,
+                "HTTP/2 TLS={tls} stalled, listener={state}"
+            );
+            if !revoked && state == "holding" {
+                core.revoke_node_capability(target, "network.http").unwrap();
+                revoked = true;
+            }
+            for next in [target, server] {
+                core.node_wait(next, Duration::from_millis(10)).unwrap();
+            }
+        }
+        let text = core.scene(target).unwrap().text_content(1);
+        assert!(revoked, "{text}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            serde_json::json!([
+                [
+                    ["ok", 200],
+                    ["path", "EACCES"],
+                    ["post", "EACCES"],
+                    ["authority", "EACCES"],
+                    ["scheme", "EACCES"],
+                    ["host", "EACCES"]
+                ],
+                "EACCES"
+            ])
+        );
+        core.close(target).unwrap();
+        core.close(server).unwrap();
+    }
 }
 
 #[cfg(target_os = "linux")]

@@ -423,14 +423,16 @@
         "tools/node-compat/r6-context.cjs",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/events-interop.mts"
+        "tools/node-compat/events-interop.mts",
+        "tools/node-compat/async-stores-interop.mts"
       ],
       "tested_surfaces": [
         "AsyncLocalStorage/AsyncResource 原生上下文传播",
         "OpenTelemetry context manager 与 Express 异步上下文",
         "createHook 的 init、before、after、destroy 及 executionAsyncId、triggerAsyncId、executionAsyncResource",
         "名称读取与默认值、作用域恢复、资源绑定、构造参数检查、钩子重复启用与停用",
-        "asyncWrapProviders 沿用固定 Node 24 的 68 个资源标识，核验冻结与空原型。枚举记录资源名称，实际事件范围不变。"
+        "asyncWrapProviders 沿用固定 Node 24 的 68 个资源标识，核验冻结与空原型。枚举记录资源名称，实际事件范围不变。",
+        "await、回环 HTTP 和 zlib 异步完成前后的存储隔离"
       ],
       "note": ""
     },
@@ -462,6 +464,7 @@
         "tools/node-compat/buffer-concat.ts",
         "tools/node-compat/buffer-search.ts",
         "tools/node-compat/buffer-read.ts",
+        "tools/node-compat/buffer-fill.ts",
         "tools/node-compat/buffer-write.ts",
         "tools/node-compat/buffer-inspect.ts",
         "tools/node-compat/argument-errors.ts"
@@ -469,6 +472,9 @@
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/encoding-smoke.cjs",
+        "tools/node-compat/verify-encoding.cjs",
+        "docs/evidence/node-utf8-linux-2026-12-20.json",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/encoding-interop.mts",
@@ -476,10 +482,14 @@
         "tools/node-compat/buffer-concat-interop.mts",
         "tools/node-compat/buffer-search-interop.mts",
         "tools/node-compat/buffer-read-interop.mts",
+        "tools/node-compat/buffer-fill-interop.mts",
+        "tools/node-compat/buffer-copy-interop.mts",
         "tools/node-compat/buffer-write-interop.mts",
         "tools/node-compat/buffer-inspect-interop.mts"
       ],
       "tested_surfaces": [
+        "Linux 对照 Node 24.24.0 验证 UTF-8 的 Buffer.from、byteLength、toString 字节范围和 TextEncoder.encodeInto",
+        "Linux SpiderMonkey 文件流用例覆盖孤立代理项、截断序列和受限目标视图",
         "isUtf8、isAscii、Blob 不可变性和 stream",
         "大块 UTF-8 往返、BOM 保留、孤立代理项替换和字节区间解码",
         "Blob URL 注册、读取和撤销",
@@ -1035,36 +1045,55 @@
         "tools/node-compat/utf8-stream.ts",
         "tools/node-compat/file-queue.ts",
         "tools/node-compat/bridge.cjs",
-        "tools/node-compat/directory-interop.mts"
+        "tools/node-compat/directory-interop.mts",
+        "tools/node-compat/descriptor-interop.mts",
+        "tools/node-compat/readfile-buffer-interop.mts",
+        "tools/node-compat/readfile-path-interop.mts",
+        "tools/node-compat/readfile-flags-interop.mts",
+        "tools/node-compat/readv-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r4-final.json",
         "tools/node-compat/fs-handles-smoke.cjs",
+        "tools/node-compat/fs-arguments-smoke.cjs",
+        "docs/evidence/node-utf8-linux-2026-12-20.json",
         "crates/cavetto-spidermonkey/tests/node_fs.rs",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/official-cohorts.json",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/custom-promisifiers-interop.mts",
+        "tools/node-compat/fs-descriptors-interop.mts",
+        "tools/node-compat/fs-recursive-watch-interop.mts"
       ],
       "tested_surfaces": [
         "open/close/read/write/readv/writev/fstat/truncate/sync",
         "FileHandle 与范围读写流、描述符配额",
         "权限撤销、generation 隔离与资源归零",
         "graceful-fs 真实依赖",
+        "Linux 对照 Node 24.24.0 验证 FileHandle.close 单次通知、受限字符串长度读取与非法写入拒绝",
+        "readv、writev 与 readdir 的回调参数同步校验",
         "目录快照、递归枚举、复制、截断、临时目录、realpath 与删除",
         "快照 watch 变更与创建回调",
+        "Linux 递归 watch 的文件替换、符号链接目标、根删除和 FSEventWrap 引用计数、关闭时序与授权撤销",
         "close 和 rename 同步参数检查、数字打开标志、空文件读取、readdir 及 writev",
         "fs.watch 的十六进制、UTF-8 与 Buffer 文件名，以及同一应用在快照间执行 unlink 的目录通知",
         "虚拟打开标志、同步写入选项和三种 access 接口的只读、缺失文件及权限错误",
         "cp、glob 同步和回调、mkdtempDisposableSync 清理",
         "statfs 同步和回调、bigint、描述符 chmod 和时间戳、cp 保留文件时间",
+        "Linux lutimes 更新链接本身、目录描述符 fsync、cp 替换目标链接并保留其指向的文件或目录",
         "openAsBlob 文件修改检测与切片，watchFile 添加删除、引用状态与监听器管理",
         "验证应用掩码对同步写入、异步打开和目录创建的作用",
         "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
         "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
         "Utf8Stream 同步和异步写入、UTF-8 部分写、定时刷新、重试、fsync、重开和关闭",
         "目录句柄并发读取、关闭与异步迭代，目录只读描述符、延迟生成的文件时间、取消 stat、流的范围校验、文件句柄、回调替换、向量写入、自动关闭与刷盘",
-        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。"
+        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。",
+        "promisify(fs.exists) 对已存在和不存在路径返回布尔值",
+        "同步与回调写入参数、文件流描述符、无效路径、刷新与关闭顺序、BigInt 文件元数据和时间戳",
+        "自定义打开失败时的流销毁时序、监听过滤、递归删除的类型和弃用警告、奇数长度十六进制输入",
+        "文件 URL 与空字节验证、打开模式高位、目录创建参数、缺失监听路径和 BigIntStats 构造器",
+        "读写缓冲区范围与 EBADF、复制标志和双路径错误、目录项类型回退、realpath 与原生变体的错误路径"
       ],
       "note": ""
     },
@@ -1099,18 +1128,28 @@
         "tools/node-compat/fs-metadata.ts",
         "tools/node-compat/fs-handles.cjs",
         "crates/cavetto-spidermonkey/src/node_tasks/links.rs",
-        "tools/node-compat/directory-interop.mts"
+        "tools/node-compat/directory-interop.mts",
+        "tools/node-compat/descriptor-interop.mts",
+        "tools/node-compat/readfile-buffer-interop.mts",
+        "tools/node-compat/readfile-path-interop.mts",
+        "tools/node-compat/readfile-flags-interop.mts",
+        "tools/node-compat/readv-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r4-final.json",
+        "tools/node-compat/fs-arguments-smoke.cjs",
+        "docs/evidence/node-utf8-linux-2026-12-20.json",
         "crates/cavetto-spidermonkey/tests/node_fs.rs",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/official-cohorts.json",
         "tools/node-compat/fs-handles-smoke.cjs",
-        "tools/node-compat/official-extra.mts"
+        "tools/node-compat/official-extra.mts",
+        "tools/node-compat/fs-descriptors-interop.mts",
+        "tools/node-compat/file-handle-gc-interop.mts"
       ],
       "tested_surfaces": [
+        "Linux 对照 Node 24.24.0 验证 FileHandle.close 单次通知、受限字符串长度读取与非法写入拒绝",
         "目录快照、递归枚举、复制、截断、临时目录、realpath 与删除",
         "递归 watch 迭代及 AbortSignal 取消",
         "FileHandle 读取、写入与截断，mkdtempDisposable 临时目录清理",
@@ -1120,7 +1159,13 @@
         "硬链接、相对和虚拟绝对符号链接、目录链接、失效链接、读取目标和文件所有权参数",
         "Linux 的 chown、lchown、FileHandle.chown 和保留原有 UID/GID 的 -1 参数",
         "目录异步读取、迭代中止和关闭，FileHandle 关闭通知、读流取消与写入结束",
-        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。"
+        "目录按 bufferSize 分批递归读取。对照同步读取、异步迭代、目录记录类型及 Unix 非 UTF-8 文件名在 open、读写、readdir 和 unlink 的字节往返。",
+        "FileHandle 写入与统计、追加刷新、取消写入与 lstat 缺失路径错误",
+        "缺失路径 stat 与 lstat 的选项差异，以及 FileHandle.stat 接收者校验",
+        "watch 迭代器的延迟参数验证、取消原因和结束时序，mkdir 拒绝与 open 模式处理",
+        "copyFile 异常与目标路径、readdir 目录项名称及类型、realpath 的错误路径与系统调用",
+        "Linux lutimes 更新符号链接时间，cp 在关闭解引用时处理目标链接、过滤与禁止覆盖",
+        "丢失引用后关闭描述符、显式关闭注销和 DEP0137 单次警告"
       ],
       "note": ""
     },
@@ -1170,6 +1215,7 @@
         "tools/node-compat/http-validation.ts"
       ],
       "evidence": [
+        "tools/node-compat/http-accept-interop.mts",
         "tools/node-compat/http-diagnostics-interop.mts",
         "tools/node-compat/README.md",
         "docs/evidence/node-r5-ci-final.json",
@@ -1252,7 +1298,9 @@
         "crates/cavetto-spidermonkey/tests/node_server.rs",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/http2-interop.mts",
-        "crates/cavetto-spidermonkey/src/node_hpack/tests.rs"
+        "crates/cavetto-spidermonkey/src/node_hpack/tests.rs",
+        "tools/node-compat/http2-duplex-interop.mts",
+        "tools/node-compat/custom-promisifiers-interop.mts"
       ],
       "tested_surfaces": [
         "Linux 对照 HTTP/2 流诊断事件、服务端推送、混合编码写入及请求创建前后取消。客户端按当前宿主的提交批次报告正文，尚未覆盖所有写入调度方式。",
@@ -1263,7 +1311,8 @@
         "performServerHandshake、createConnection、手动 connection 事件、重复绑定、写入背压和双方关闭。对照 HTTP/2 前言和两次 POST 的流编号及正文长度",
         "respondWithFile、respondWithFD、FileHandle、范围读取、statCheck、取消、错误、推送和描述符释放。自定义双工流会话连续发送文件和处理 ENOENT，独立入口等待就绪事件且不强制对端结束未完成的响应",
         "双向敏感首部、重复字段与原始顺序、默认伪头、单值校验、1xx、sentHeaders、endAfterHeaders 和双向尾字段",
-        "空字段名、非法与已删除字段、响应状态码校验、priority 弃用警告，以及在并发流处理期间销毁服务端会话"
+        "空字段名、非法与已删除字段、响应状态码校验、priority 弃用警告，以及在并发流处理期间销毁服务端会话",
+        "promisify(connect) 的自定义双工会话请求、原始连接入口和协议错误拒绝"
       ],
       "note": ""
     },
@@ -2126,21 +2175,31 @@
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/stream-adapters.ts",
-        "tools/node-compat/stream-sources.cjs"
+        "tools/node-compat/stream-sources.cjs",
+        "tools/node-compat/web-readable.ts",
+        "tools/node-compat/stream-dispose.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/stream-state-interop.mts"
+        "tools/node-compat/stream-state-interop.mts",
+        "tools/node-compat/stream-web-bytes-interop.mts",
+        "tools/node-compat/stream-duplex-pair-interop.mts",
+        "tools/node-compat/stream-views-interop.mts",
+        "tools/node-compat/stream-eof-interop.mts",
+        "tools/node-compat/stream-helpers-interop.mts"
       ],
       "tested_surfaces": [
         "readable-stream 基础 Transform 管道",
         "可读、可写及双工流的事件键顺序、默认编码校验、暂停和恢复，以及管道写入抛错与重复结束回调",
         "官方样本中的 streaming 子集",
         "Readable.toWeb/fromWeb、Writable.toWeb",
-        "duplexPair 双向收发、结束、空写入和 cork"
+        "duplexPair 双向收发、结束、空写入和 cork",
+        "Readable.toWeb 和 Duplex.toWeb 共享字节流适配。对照 BYOB 分段读取、结束、取消、错误和旧别名 type。",
+        "Duplex.from 读写端错误传播、异步接收方提前返回、暂存写回调释放和异步销毁顺序。",
+        "视图的字节范围、对象模式、可写流回调参数、结束后设置编码、延迟订阅读取及组合流双工方向"
       ],
       "note": ""
     },
@@ -2156,14 +2215,17 @@
         "支持异步可迭代输入，消费结果在内存中聚合"
       ],
       "source_refs": [
-        "tools/node-compat/stream-consumers.ts"
+        "tools/node-compat/stream-consumers.ts",
+        "tools/node-compat/web-streams.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/stream-consumers-interop.mts"
       ],
       "tested_surfaces": [
-        "跨块 UTF-8 解码与 JSON 解析"
+        "跨块 UTF-8 解码与 JSON 解析",
+        "blob、arrayBuffer、bytes、buffer、text 和 json 的锁定流拒绝、对象块、迭代器异常与多字节边界"
       ],
       "note": ""
     },
@@ -2182,9 +2244,12 @@
         "tools/node-compat/builtin-registry.json"
       ],
       "evidence": [
-        "tools/node-compat/README.md"
+        "tools/node-compat/README.md",
+        "tools/node-compat/stream-helpers-interop.mts"
       ],
-      "tested_surfaces": [],
+      "tested_surfaces": [
+        "finished 的清理与无效参数、pipeline 和 finished 与 util.promisify 的函数身份"
+      ],
       "note": ""
     },
     "stream/web": {
@@ -2204,18 +2269,21 @@
         "tools/node-compat/package.json",
         "tools/node-compat/web-codec.ts",
         "crates/cavetto-spidermonkey/src/node_tasks/web_codec.rs",
-        "tools/node-compat/text-encoding.ts"
+        "tools/node-compat/text-encoding.ts",
+        "tools/node-compat/web-streams.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/encoding-interop.mts"
+        "tools/node-compat/encoding-interop.mts",
+        "tools/node-compat/stream-consumers-interop.mts"
       ],
       "tested_surfaces": [
         "ReadableStream 与普通 Readable 互转",
         "CompressionStream 和 DecompressionStream 的 gzip、deflate、deflate-raw 及 Brotli 往返、错误输入和尾随数据校验",
-        "文本编码流拆分代理对，解码流拆分 BOM 与多字节字符"
+        "文本编码流拆分代理对，解码流拆分 BOM 与多字节字符",
+        "Blob.stream 与 Readable.toWeb 共用构造器。读取锁、释放、选项求值顺序和迭代器覆盖见流消费对照"
       ],
       "note": ""
     },
@@ -2454,6 +2522,7 @@
         "tools/node-compat/tls-alpn-interop.mts",
         "tools/node-compat/tls-keycert-interop.mts",
         "tools/node-compat/tls-trace-interop.mts",
+        "tools/node-compat/tls-pending-read-interop.mts",
         "tools/node-compat/tls-constructor-interop.mts",
         "tools/node-compat/tls-wrap-interop.mts",
         "tools/node-compat/tls-handshake-write-interop.mts",
@@ -2484,7 +2553,7 @@
         "TLSSocket.getSharedSigalgs() 在原始原生 TCP 服务端返回与 Rustls 支持集合的交集，保持顺序且每次返回独立副本；实时客户端返回空数组，销毁后返回 null",
         "Linux 原生 TCP 的 ALPN 协商、协议列表快照、非法长度及未连接 TLSSocket 构造参数",
         "ALPNCallback 内的 setKeyCert 选择已安装身份，核对同一套接字、两种输入、默认身份恢复和并发连接隔离",
-        "enableTrace 的握手前开关、握手后重复调用、关闭后返回值及诊断输出范围",
+        "enableTrace 的握手前开关、握手后重复调用、连接前请求读取的顺序、关闭后返回值及诊断输出范围",
         "通过 TLSSocket 包装已接受的 TCP 连接，核对原始选项、SecureContext、ALPN、secure 事件顺序、身份拒绝和双端关闭",
         "ALPNCallback 内同步 write 与 end 延迟至握手完成后发送，核对数据顺序、异步回调、正常结束和连接身份",
         "原生 TCP 在 connection 事件后才开始 TLS 握手。对比端点、服务器归属、ALPN 和 secureConnection 顺序、提前关闭监听器及同步拒绝连接。",
@@ -2572,7 +2641,8 @@
         "tools/node-compat/url-helpers.ts",
         "tools/node-compat/url-pattern.cjs",
         "tools/node-compat/url-format.ts",
-        "tools/node-compat/legacy-url.ts"
+        "tools/node-compat/legacy-url.ts",
+        "tools/node-compat/url-domain.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2580,7 +2650,9 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/url-convert-interop.mts",
         "tools/node-compat/url-warning-interop.mts",
-        "tools/node-compat/url-invalid-interop.mts"
+        "tools/node-compat/url-invalid-interop.mts",
+        "tools/node-compat/url-domain-interop.mts",
+        "tools/node-compat/url-http-options-interop.mts"
       ],
       "tested_surfaces": [
         "域名转换、文件 URL 往返和编码分隔符拒绝、urlToHttpOptions",
@@ -2588,7 +2660,9 @@
         "旧式 URL 解析和相对解析、两种格式化、文件 URL 字节与路径、HTTP 选项、撤销对象 URL 缺参错误",
         "DEP0169 与 DEP0170 在应用入口首次调用及重复调用的警告内容、顺序和次数",
         "test-url-parse-deprecation.js 的应用警告和独立 node_modules 子进程不报警告。",
-        "以同一组非法类型、认证信息、空字符和 Unicode 域名对照旧式 parse。完整上游文件仍超时。"
+        "以同一组非法类型、认证信息、空字符和 Unicode 域名对照旧式 parse。完整上游文件仍超时。",
+        "domainToASCII 和 domainToUnicode 共享参数与主机名转换，对照端口、转义、无效 ASCII 标签、Unicode 和 IPv4 及 IPv6。",
+        "urlToHttpOptions 对照访问器顺序、空原型目标、符号属性、路径与认证字段。"
       ],
       "note": ""
     },
@@ -2626,7 +2700,8 @@
         "tools/node-compat/process-trace-sigint.ts",
         "crates/cavetto-spidermonkey/src/node_host/sigint.rs",
         "tools/node-compat/assert-error.ts",
-        "tools/node-compat/util-functions.ts"
+        "tools/node-compat/util-functions.ts",
+        "tools/node-compat/myers-diff.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2643,11 +2718,16 @@
         "tools/node-compat/inspect-getters-interop.mts",
         "tools/node-compat/inspect-typed-interop.mts",
         "tools/node-compat/inspect-expanded-interop.mts",
+        "tools/node-compat/inspect-buffers-interop.mts",
         "tools/node-compat/util-functions-interop.mts",
         "tools/node-compat/util-deprecate-interop.mts",
         "tools/node-compat/style-text-interop.mts",
         "tools/node-compat/util-vt-interop.mts",
-        "tools/node-compat/web.cjs"
+        "tools/node-compat/web.cjs",
+        "tools/node-compat/util-keys-interop.mts",
+        "tools/node-compat/diff-input-interop.mts",
+        "tools/node-compat/stream-helpers-interop.mts",
+        "tools/node-compat/custom-promisifiers-interop.mts"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
@@ -2665,7 +2745,11 @@
         "Assert 选项、match 与 doesNotMatch 参数校验、长字符串显示和 skipPrototype 数组差异",
         "自定义消息与正反断言的差异输出、循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息",
         "inherits、callbackify 回调时序、deprecate 去重及 styleText 颜色、嵌套与错误",
-        "stripVTControlCharacters 的参数错误、转义序列、颜色、超链接和不完整输入"
+        "stripVTControlCharacters 的参数错误、转义序列、颜色、超链接和不完整输入",
+        "替换 Object.keys 后的 inspect、format 和 formatWithOptions，含嵌套记录与自定义显示",
+        "ArrayBuffer 和 SharedArrayBuffer 的字节显示、截断、隐藏属性、颜色和空缓冲区，含 ArrayBuffer 转移后状态",
+        "diff 字符串、数组、重复项、空输入、非字符串校验及 Myers 长度上限",
+        "共享的 promisify.custom 符号与内置方法的自定义 Promise 函数名称"
       ],
       "note": ""
     },
@@ -2678,19 +2762,30 @@
       "reference_export_count": 43,
       "platform_limits": [],
       "restrictions": [
-        "使用 npm util.types，未验证所有类型判断",
+        "部分类型依赖 npm util.types。异步和生成器函数判定依赖函数源码前缀。括号形式的异步箭头函数若更改了函数原型，可能误判。模块命名空间判定仅覆盖当前加载器创建的对象。",
         "排除 V8 External 的特有表示和判定"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/builtin-registry.json"
+        "tools/node-compat/builtin-registry.json",
+        "tools/node-compat/util-types.ts",
+        "tools/node-compat/namespace-brand.ts",
+        "tools/node-compat/module-register.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "tools/node-compat/function-types.ts"
       ],
       "evidence": [
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/util-types-interop.mts",
+        "tools/node-compat/rejection-interop.mts",
+        "tools/node-compat/module-register-interop.mts"
       ],
       "tested_surfaces": [
-        "isUint8Array 识别 Buffer"
+        "isUint8Array 识别 Buffer",
+        "isProxy 识别可调用、嵌套和撤销的代理，isModuleNamespaceObject 识别已缓存的 JSON 模块和内置模块命名空间",
+        "内置类型、集合迭代器、Promise 和二进制视图的真实对象、伪造原型、标签和代理对照",
+        "异步函数、生成器函数、同步和异步生成器对象，覆盖函数绑定、代理、伪造标签、暂停与完成后的游标"
       ],
       "note": ""
     },
@@ -2742,18 +2837,22 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "接受已有实例与线性内存，不开放动态编译。预打开目录仅支持名称和长度查询。未实现的路径、套接字、轮询和文件操作返回 ENOSYS。"
+        "接受已有实例与线性内存，不开放动态编译。预打开目录仅支持名称和长度查询。定位、同步和元数据操作限应用传入的虚拟文件描述符。定位读写和调整长度受文件服务预算约束。未实现的路径、套接字、轮询和文件操作返回 ENOSYS。"
       ],
       "source_refs": [
-        "tools/node-compat/wasi.ts"
+        "tools/node-compat/wasi.ts",
+        "crates/cavetto-spidermonkey/src/node_files.rs"
       ],
       "evidence": [
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/wasi-descriptors-interop.mts",
+        "tools/node-compat/fs-handles-smoke.cjs"
       ],
       "tested_surfaces": [
         "选项校验、启动与初始化、参数和环境编码、内存增长、时钟、随机数、退出码",
-        "finalizeBindings 可显式绑定导入内存"
+        "finalizeBindings 可显式绑定导入内存",
+        "Linux 对照 preview1 和 unstable 的 fd_seek、fd_tell、fd_pread、fd_pwrite、fd_filestat_get、fd_filestat_set_size、fd_sync、fd_datasync、fd_allocate、fd_advise、fd_filestat_set_times、fd_renumber、fd_fdstat_get、fd_fdstat_set_flags、fd_fdstat_set_rights，验证只可收窄的实例权限、重编号、追加写和撤权后拒绝访问"
       ],
       "note": ""
     },
@@ -2768,6 +2867,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
+        "Worker 文件读操作仅限显式转移的 FileHandle。单帧 24 KiB，每线程 8 个并发读，readFile 上限 8 MiB。尚未提供按路径打开、写入及完整 fs 命名空间。",
         "Worker 仅运行预打包条目，支持构建期收集的字符串字面量和无插值模板。退出码可回传父线程。workerData 可携带共享缓冲区和非对称密钥。后续消息支持 JSON 和显式移交的 BoundSocket，尚未支持任意结构化克隆。",
         "排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义",
         "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
@@ -2778,6 +2878,10 @@
         "只支持线程栈，原生分配下限为 2 MiB，未实现 V8 堆和代码区选项。"
       ],
       "source_refs": [
+        "tools/node-compat/worker-files.ts",
+        "tools/node-compat/file-transfer.ts",
+        "tools/node-compat/thread-file-host.ts",
+        "tools/node-compat/thread-file-protocol.ts",
         "tools/node-compat/worker-threads.ts",
         "tools/node-compat/child-port.ts",
         "tools/node-compat/worker-exit.ts",
@@ -2813,6 +2917,10 @@
         "tools/node-compat/worker-stdio.ts"
       ],
       "evidence": [
+        "tools/node-compat/worker-file-fixture.cjs",
+        "tools/node-compat/worker-file-return-fixture.cjs",
+        "tools/node-compat/worker-file-revoke.cjs",
+        "crates/cavetto-spidermonkey/tests/node_fs.rs",
         "docs/specs/node-compat.md",
         "tools/node-compat/README.md",
         "tests/node/application.ts",
@@ -2833,6 +2941,7 @@
         "tools/node-compat/worker-limits-fixture.cjs"
       ],
       "tested_surfaces": [
+        "workerData 及 postMessage 双向移交 FileHandle，别名、游标、忙碌拒绝、分块流读取、关闭及在子线程读取前撤权",
         "Worker 构造时同步发布 worker_threads，下一轮 nextTick 派发 process 的 worker 事件。线程编号与其他资源句柄分开分配。",
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
         "线程名称、引用计数、消息端口构造、接收消息、标记不可克隆或转移的对象",

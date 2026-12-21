@@ -1,0 +1,261 @@
+{
+  "scope": "Chromium Web Preview, CPU, UI Kit debug, isolated local instrumentation only",
+  "interval": "elapsed in ms from host wait for revision 6 until corresponding frame notification. Concurrent CPU load, no inference about overall latency.",
+  "method": "Inter Regular, Medium and SemiBold all cover U+2304 and lack U+25BE. Count browser canvas measureText and putImageData. Only glyph and after runs count the literal U+25BE. measure and glyph precede the change.",
+  "samples": [
+    {
+      "series": "measure",
+      "trial": "0-verified",
+      "bundle": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+      "worker": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+      "renderer": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+      "action": {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-22",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-22"
+        },
+        "cliMs": 1289
+      },
+      "draw": {
+        "rev": 6,
+        "seq": 22,
+        "elapsed": 472.99499999918044,
+        "measureCount": 3,
+        "unique": 1,
+        "measureMs": 48.15499999932945,
+        "canvasMs": 5.905000001192093,
+        "canvasCount": 10,
+        "pixels": 1753088,
+        "resources": [
+          [
+            "Inter-Regular.ttf",
+            200,
+            292856
+          ],
+          [
+            "Inter-Medium.ttf",
+            200,
+            297888
+          ],
+          [
+            "Inter-SemiBold.ttf",
+            200,
+            297952
+          ]
+        ],
+        "fonts": [
+          "13px Inter, system-ui, sans-serif"
+        ]
+      },
+      "image": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+    },
+    {
+      "series": "measure",
+      "trial": "1-verified",
+      "bundle": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+      "worker": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+      "renderer": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+      "action": {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-18",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-18"
+        },
+        "cliMs": 1550
+      },
+      "draw": {
+        "rev": 6,
+        "seq": 18,
+        "elapsed": 714.734999999404,
+        "measureCount": 3,
+        "unique": 1,
+        "measureMs": 42.435000002384186,
+        "canvasMs": 57.44499999471009,
+        "canvasCount": 10,
+        "pixels": 1753088,
+        "resources": [
+          [
+            "Inter-Regular.ttf",
+            200,
+            292856
+          ],
+          [
+            "Inter-Medium.ttf",
+            200,
+            297888
+          ],
+          [
+            "Inter-SemiBold.ttf",
+            200,
+            297952
+          ]
+        ],
+        "fonts": [
+          "13px Inter, system-ui, sans-serif"
+        ]
+      },
+      "image": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+    },
+    {
+      "series": "glyph",
+      "trial": "0-verified",
+      "bundle": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+      "worker": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+      "renderer": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+      "action": {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-21",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-21"
+        },
+        "cliMs": 1663
+      },
+      "draw": {
+        "rev": 6,
+        "seq": 21,
+        "elapsed": 612.519999999553,
+        "chevron": 3,
+        "measureCount": 3,
+        "unique": 1,
+        "measureMs": 48.66000000014901,
+        "canvasMs": 4.860000001266599,
+        "canvasCount": 10,
+        "pixels": 1753088,
+        "resources": [
+          [
+            "Inter-Regular.ttf",
+            200,
+            292856
+          ],
+          [
+            "Inter-Medium.ttf",
+            200,
+            297888
+          ],
+          [
+            "Inter-SemiBold.ttf",
+            200,
+            297952
+          ]
+        ],
+        "fonts": [
+          "13px Inter, system-ui, sans-serif"
+        ]
+      },
+      "image": "53a4de588b48a984e9d2595220b95028b6239de247df6af54fc64ef13749e337"
+    },
+    {
+      "series": "after",
+      "trial": "0-verified",
+      "bundle": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a",
+      "worker": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+      "renderer": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+      "action": {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-19",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-19"
+        },
+        "cliMs": 3047
+      },
+      "draw": {
+        "rev": 6,
+        "seq": 19,
+        "elapsed": 953.1150000002235,
+        "chevron": 0,
+        "measureCount": 0,
+        "unique": 0,
+        "measureMs": 0,
+        "canvasMs": 2.0100000016391277,
+        "canvasCount": 10,
+        "pixels": 1753088,
+        "resources": [
+          [
+            "Inter-Regular.ttf",
+            200,
+            292856
+          ],
+          [
+            "Inter-Medium.ttf",
+            200,
+            297888
+          ],
+          [
+            "Inter-SemiBold.ttf",
+            200,
+            297952
+          ]
+        ],
+        "fonts": []
+      },
+      "image": "fe87a8dd1f3483bdb104dfa9ec69d2c5c5719cd5b3185f2001208f306510dcf8"
+    },
+    {
+      "series": "after",
+      "trial": "1-verified",
+      "bundle": "4b4755b213cbad1f1a4d23fce3092e4b89e64d04450e889e56bc268f672acd1a",
+      "worker": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+      "renderer": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+      "action": {
+        "routedPublicId": "tab-collections-btn",
+        "sceneRevision": 6,
+        "frameId": "web-frame-19",
+        "frameChanged": true,
+        "frameReceipt": {
+          "status": "complete",
+          "scene_revision": 6,
+          "frame_id": "web-frame-19"
+        },
+        "cliMs": 2727
+      },
+      "draw": {
+        "rev": 6,
+        "seq": 19,
+        "elapsed": 1100.0750000011176,
+        "chevron": 0,
+        "measureCount": 0,
+        "unique": 0,
+        "measureMs": 0,
+        "canvasMs": 11.634999999776483,
+        "canvasCount": 10,
+        "pixels": 1753088,
+        "resources": [
+          [
+            "Inter-Regular.ttf",
+            200,
+            292856
+          ],
+          [
+            "Inter-Medium.ttf",
+            200,
+            297888
+          ],
+          [
+            "Inter-SemiBold.ttf",
+            200,
+            297952
+          ]
+        ],
+        "fonts": []
+      },
+      "image": "fe87a8dd1f3483bdb104dfa9ec69d2c5c5719cd5b3185f2001208f306510dcf8"
+    }
+  ]
+}

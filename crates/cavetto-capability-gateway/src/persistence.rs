@@ -30,9 +30,7 @@ pub(crate) fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 // A fresh installation starts empty. A malformed or unreadable store must
 // never be overwritten by treating it as a new one.
-fn read_app_map<V: serde::de::DeserializeOwned>(
-    path: &std::path::Path,
-) -> Result<BTreeMap<String, V>, String> {
+fn read_app_map(path: &Path) -> Result<BTreeMap<String, Value>, String> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("parse app store: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
@@ -52,7 +50,7 @@ pub(crate) fn kv_app_storage(root: &Path, action: &str, args: &Value) -> Result<
             .truncate(false)
             .open(root.join("kv.lock"))
             .map_err(|e| e.to_string())?;
-        Some(crate::FileLock::acquire(lock)?)
+        Some(crate::FileLock::acquire(lock).map_err(|error| error.to_string())?)
     } else {
         None
     };
@@ -78,45 +76,5 @@ pub(crate) fn kv_app_storage(root: &Path, action: &str, args: &Value) -> Result<
             Ok(json!({ "ok": true, "key": key }))
         }
         _ => Err(format!("unknown storage.app action '{action}'")),
-    }
-}
-
-pub(crate) fn scoped_secrets(
-    secrets_file: &Path,
-    action: &str,
-    args: &Value,
-) -> Result<Value, String> {
-    if let Some(parent) = secrets_file.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let mut map: BTreeMap<String, String> = read_app_map(secrets_file)?;
-    match action {
-        "get" => {
-            let key = args
-                .get("key")
-                .and_then(Value::as_str)
-                .ok_or("missing key")?;
-            Ok(
-                json!({ "key": key, "present": map.contains_key(key), "value": map.get(key).cloned() }),
-            )
-        }
-        "set" => {
-            let key = args
-                .get("key")
-                .and_then(Value::as_str)
-                .ok_or("missing key")?;
-            let val = args
-                .get("value")
-                .and_then(Value::as_str)
-                .ok_or("missing value")?;
-            map.insert(key.to_string(), val.to_string());
-            publish(
-                secrets_file,
-                &serde_json::to_vec_pretty(&map).map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| format!("persist secure credentials: {e}"))?;
-            Ok(json!({ "ok": true, "key": key }))
-        }
-        _ => Err(format!("unknown credentials action '{action}'")),
     }
 }

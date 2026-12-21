@@ -1,0 +1,47 @@
+{
+  "build_utc": "2026-12-20 02:24 build batch",
+  "scope": [
+    "Linux x86_64, ordinary desktop entry point, debug ELF with embedded production JS. This does not establish release package acceptance.",
+    "Private Xvfb and xfwm4 with X11 XTEST input. The GTK portal was available for preflight. This upgrade check did not open a chooser or read a personal file.",
+    "One new profile reused across three launches. No developer control service or profile edits.",
+    "The driver ran under a read-only busctl observer. Its portal monitor retained message types and response codes but no selected paths.",
+    "The original report lists every client capture and SHA-256. See duplicate_frames for byte-identical files.",
+    "The current driver requires a fresh painted frame after approval. The restored frame shows both the new status and its approval notice.",
+    "The previous Reader kept a saved position on article two. A review cancellation left the old role in place. The explicit update retained that position and required separate approval for sharing. The final launch retained the updated Reader."
+  ],
+  "replay": "python3 tools/e2e/run-linux-feeds.py --desktop <0224>/cavetto --previous <0120>/cavetto --portal-prefix <xdg-root> --out <fresh-directory>",
+  "desktop_sha256": "9118dc79c47cf55548586f200378838c0c2d493546d7b1c393deb0f54b816194",
+  "previous_sha256": "a1900eb11ece385d38d350f72806bf5953cfdfce55c2d9bcc2e15197af0edf1a",
+  "dist_sha256": {
+    "dist/books.js": "346e1abdd664d355f60b5281fd42aec2b3a63c4dd01477a2598516c779c43977",
+    "dist/books.js.manifest.json": "f653cabf1133b8c8f55c44aa472218f7e34967aa1a36d698a329e846d63a5d70",
+    "dist/feed-reader.js": "2a3f5446f9ba3fc4225426daa5f9260677c15824aad5b7409248eaa4797261bf",
+    "dist/feed-reader.js.manifest.json": "579678059ff0f2c8911577d25c2921fe0a22d16c8a275005751dfb4c411d7775",
+    "dist/file-manager.js": "25c9e51715380074a1e369339be935a845b821b82e825abbe557ff34ad6a3df0",
+    "dist/file-manager.js.manifest.json": "944ca2e0aa274fecb9afb5a18fd4fca0b136ef7b4ca263038554968eb1b1be9c",
+    "dist/home.js": "16c6cbf5d6f23c069623893df16b3bc18fe0b0b2d854320996f7479093cd2175",
+    "dist/home.js.manifest.json": "941881154a2b9c605f0050a5643adf02bfe37a5abb53b7c46414b903e75e8692",
+    "dist/images.js": "b2ce82a3a61884bca01b87e97585fc5b5e76f353462c54edb17534d3677d9e80",
+    "dist/images.js.manifest.json": "27a2a113ebafb3aae8aa1dbe459ab96e762a32736dd56632c5c843a23d584360",
+    "dist/shell-deck.js": "d52fab5b418b0ca08fcc7df4cc55484ebc5e9f7b881ebf64655f39de89932ccc",
+    "dist/shell-deck.js.manifest.json": "e8eca21fa5948022acf9fdbdd7309e25c8197922f5449706dac9a03f2528530b",
+    "dist/shell.js": "4ef5fdaf06329b7b23ceb019d7c26dcfe18eb5c9d7bc2143eb8b2b1149d4d237",
+    "dist/shell.js.manifest.json": "8503779d364fde35b1b3872961d387fb4c39ecb10ff648ab4d7bfd517105ec68",
+    "dist/staging-board.js": "36c6528437d54c02673b8b0f9c50015de5ef530f2a854f343b3ce659fc5fc07d",
+    "dist/staging-board.js.manifest.json": "53ca641499b06a463adefdd8ede3af99b8da03e22032cbbe02b678d37eacb35a",
+    "dist/uikit-showcase.js": "8386e4093c53b54c11391c077cbf1ffa65feae754f54ccdf44f375fa0bce310f",
+    "dist/uikit-showcase.js.manifest.json": "973f9f6da6dad8989230e79bef8dbdfc5aa7b47b0861a8b9f3e809cb6563f0b0",
+    "dist/video.js": "9fd1fc2c725c6de5479651e7cd889779961ad5f64a6472cd8ddd0355f596af7a",
+    "dist/video.js.manifest.json": "a4f705e68178d901fe044b525ec8ae86c9a0dc850729df08f028e71465793f40"
+  },
+  "duplicate_frames": {
+    "upgrade-home.png": "previous-home.png",
+    "consent.png": "review.png",
+    "enabled-home.png": "previous-home.png",
+    "version-kept.png": "previous-role.png"
+  },
+  "original_report_sha256": "8efaee09e7dac967243e1e170bade22542f62d2c3a2a55b0d4ed90a2f65f38e4",
+  "scripts_sha256": {
+    "tools/e2e/run-linux-feeds.py": "4eb2bd960fc037bd08b5ecfd193e6672b5745cd887e6bb640f529e64b0824029"
+  }
+}

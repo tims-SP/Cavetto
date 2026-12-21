@@ -5,7 +5,6 @@ target/
 results/
 .ibex-source/
 .hermes-source/
-.zed-source/
 .cavetto/
 *.log
 .DS_Store

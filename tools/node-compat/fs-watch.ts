@@ -3,12 +3,49 @@
 import {EventEmitter} from "node:events";
 import {resolve} from "node:path";
 import {Buffer} from "node:buffer";
-import {taskAsync, taskSync} from "./bridge.cjs";
-import {setTimeout, clearTimeout} from "./timers.cjs";
+import {taskAsync, taskSync, watchResources, watchTimers} from "./bridge.cjs";
+import {setTimeout, clearTimeout, setImmediate} from "./timers.cjs";
 
-type Options = {recursive?: boolean, signal?: AbortSignal, encoding?: string, persistent?: boolean};
-type Entry = {size: number, mtimeMs: number, ino?: number, mode: number};
+import {matchesGlob} from "./path-glob.ts";
+import {received} from "./argument-errors.ts";
+
+function makeIgnore(input: unknown): (name: string) => boolean {
+  if (input === undefined || input === null) return () => false;
+  const list: unknown[] = Array.isArray(input) ? input : [input];
+  const matcher = matchesGlob(false);
+  const tests: ((name: string) => boolean)[] = [];
+  for (const item of list) {
+    if (typeof item === "function") {
+      tests.push(item as (name: string) => boolean);
+    } else if (item instanceof RegExp) {
+      const re = new RegExp(item.source, item.flags);
+      tests.push(name => { re.lastIndex=0; return re.test(name); });
+    } else if (typeof item === "string") {
+      if (item.length === 0) {
+        throw Object.assign(new TypeError("The \"ignore\" argument must not be empty string"), {
+          code: "ERR_INVALID_ARG_VALUE",
+        });
+      }
+      const scoped = item.includes("/");
+      tests.push(name => matcher(scoped ? name : name.slice(name.lastIndexOf("/")+1),item));
+    } else {
+      throw Object.assign(new TypeError(`The "ignore" argument must be a string or function. Received ${received(item)}`), {
+        code: "ERR_INVALID_ARG_TYPE",
+      });
+    }
+  }
+  if (tests.length === 0) return () => false;
+  return (name: string) => tests.some(test => test(name));
+}
+
+
+type Options = {ignore?:unknown, recursive?: boolean, signal?: AbortSignal, encoding?: string, persistent?: boolean, throwIfNoEntry?: boolean};
+type Entry = {size: number, mtimeMs: number, ino?: number, mode: number, file: boolean, directory: boolean, symlink: boolean, target?: Entry | null};
 type Snapshot = [string, Entry][];
+function unchanged(a?: Entry | null, b?: Entry | null) {
+  return a === b || !!a && !!b && a.ino === b.ino && a.size === b.size &&
+    a.mtimeMs === b.mtimeMs && a.mode === b.mode;
+}
 type Change = {eventType: "change" | "rename", filename: string | Buffer};
 type Listener = (eventType: Change["eventType"], filename: Change["filename"]) => void;
 // Same-app unlinks can happen entirely between two directory snapshots.
@@ -23,6 +60,22 @@ const interval = 150;
 const maxWatchers = 16;
 const maxPending = 256;
 
+// Closing stops delivery immediately. Node keeps referenced handles visible
+// through the close listener until the event loop processes the close.
+const closing = {};
+function releaseResources(watcher: FSWatcher) {
+  const count = watchResources.get(watcher);
+  if (!count) return;
+  watchResources.delete(watcher);
+  const pending = watchResources.get(closing) ?? 0;
+  watchResources.set(closing, pending + count);
+  if (!pending) {
+    const cleanup = setImmediate(() => watchResources.delete(closing));
+    watchTimers.add(cleanup);
+    cleanup.unref();
+  }
+}
+
 export class FSWatcher extends EventEmitter {
   #closed = false;
   #prefix: string;
@@ -34,6 +87,7 @@ export class FSWatcher extends EventEmitter {
   };
   #args: [string, boolean];
   #previous: Map<string, Entry>;
+  #ignore: (name:string)=>boolean;
   #options: Options;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #referenced: boolean;
@@ -45,22 +99,67 @@ export class FSWatcher extends EventEmitter {
     if (options.encoding && options.encoding !== "buffer" && !Buffer.isEncoding(options.encoding)) {
       throw Object.assign(new TypeError("Unknown encoding"), {code: "ERR_INVALID_ARG_VALUE"});
     }
+    if (options.recursive !== undefined && typeof options.recursive !== "boolean") {
+      throw Object.assign(new TypeError('The "options.recursive" property must be of type boolean. Received '+received(options.recursive)),{code:"ERR_INVALID_ARG_TYPE"});
+    }
+    if (options.recursive && options.throwIfNoEntry !== undefined && typeof options.throwIfNoEntry !== "boolean") {
+      throw Object.assign(new TypeError('The "options.throwIfNoEntry" property must be of type boolean. Received '+received(options.throwIfNoEntry)),{code:"ERR_INVALID_ARG_TYPE"});
+    }
+
+    this.#ignore=makeIgnore(options.ignore);
     this.#prefix = resolve("/", path).replace(/\/?$/, "/");
     this.#options = {...options};
     this.#args = [path, !!options.recursive];
     this.#referenced = options.persistent !== false;
     if (listener) this.on("change", listener);
-    this.#previous = new Map(taskSync("fs.watchSnapshot", this.#args) as Snapshot);
+    let snapshot: Snapshot;
+    try {
+      snapshot = taskSync("fs.watchSnapshot", this.#args) as Snapshot;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        if (options.throwIfNoEntry === false) {
+          this.#previous = new Map();
+          this.#closed = !options.recursive;
+          return;
+        }
+        const syscall = options.recursive ? "stat" : "watch";
+        const filename = options.recursive ? resolve(path) : path;
+        throw Object.assign(new Error(`ENOENT: no such file or directory, ${syscall} '${filename}'`), {
+          code: "ENOENT",
+          errno: -2,
+          syscall,
+          path: filename,
+          filename,
+        });
+      }
+      throw error;
+    }
+    this.#previous = new Map(snapshot);
     watchers.add(this.#note);
+    this.#setResources();
     if (options.signal?.aborted) { this.close(); return; }
     options.signal?.addEventListener("abort", this.#abort, {once: true});
     this.#schedule();
+  }
+  #setResources() {
+    if (this.#closed || !this.#referenced || !watchers.has(this.#note)) {
+      watchResources.delete(this);
+      return;
+    }
+    // One logical subscription for the root, plus recursive directory and link targets.
+    let count = 1;
+    if (this.#args[1]) {
+      for (const entry of this.#previous.values()) {
+        if (entry.directory || entry.symlink) count++;
+      }
+    }
+    watchResources.set(this, count);
   }
   #schedule() {
     if (this.#closed) return;
     this.#timer = setTimeout(() => {
       taskAsync("fs.watchSnapshot", this.#args).then(
-        entries => this.#diff(new Map(entries as Snapshot)),
+        snapshot => this.#diff(new Map(snapshot as Snapshot)),
         error => {
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#diff(new Map(), true);
@@ -71,38 +170,61 @@ export class FSWatcher extends EventEmitter {
         },
       );
     }, interval);
+    watchTimers.add(this.#timer);
     if (!this.#referenced) this.#timer.unref();
   }
   #diff(current: Map<string, Entry>, removed = false) {
     if (this.#closed) return;
     const unlinked = this.#unlinked;
     this.#unlinked = new Set();
-    for (const name of new Set([...current.keys(), ...this.#previous.keys(), ...unlinked])) {
+    const recursive = this.#args[1];
+    const rootRemoved = recursive && removed;
+    const names = rootRemoved ? [""] : new Set([...current.keys(), ...this.#previous.keys(), ...unlinked]);
+    for (const name of names) {
       const before = this.#previous.get(name), after = current.get(name);
+      let rename = true;
+      if (before && after && !unlinked.has(name)) {
+        if (recursive && before.directory && after.directory && before.ino === after.ino) continue;
+        if (recursive && before.symlink && after.symlink) {
+          if (unchanged(before, after) && unchanged(before.target, after.target)) continue;
+        } else {
+          if (unchanged(before, after)) continue;
+          rename = before.ino !== after.ino && !(recursive && before.file && after.file);
+        }
+      }
+      try {
+        if (this.#ignore(name)) continue;
+      } catch (error) {
+        this.close();
+        this.emit("error", error);
+        return;
+      }
+      if (this.#closed) return;
       const encoding = this.#options.encoding;
       const filename = !encoding || encoding === "utf8" ? name :
         encoding === "buffer" ? Buffer.from(name) : Buffer.from(name).toString(encoding as BufferEncoding);
-      if (unlinked.has(name) || !before || !after || before.ino !== after.ino) this.emit("change", "rename", filename);
-      else if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.mode !== after.mode) {
-        this.emit("change", "change", filename);
-      }
+      this.emit("change", rename ? "rename" : "change", filename);
       if (this.#closed) return;
     }
     this.#previous = current;
+    this.#setResources();
     if (removed) this.close();
     else this.#schedule();
   }
-  ref() { this.#referenced = true; this.#timer?.ref(); return this; }
-  unref() { this.#referenced = false; this.#timer?.unref(); return this; }
+  ref() { this.#referenced = true; this.#setResources(); this.#timer?.ref(); return this; }
+  unref() { this.#referenced = false; watchResources.delete(this); this.#timer?.unref(); return this; }
+
   close() {
     if (this.#closed) return;
     this.#closed = true;
     watchers.delete(this.#note);
+    releaseResources(this);
     this.#unlinked.clear();
     this.#previous.clear();
     this.#options.signal?.removeEventListener("abort", this.#abort);
     if (this.#timer) clearTimeout(this.#timer);
-    queueMicrotask(() => this.emit("close"));
+    if (this.#args[1]) this.emit("close");
+    else queueMicrotask(() => this.emit("close"));
   }
 }
 
@@ -111,13 +233,55 @@ export function watch(path: string, options: Options | Listener | string = {}, l
   return new FSWatcher(path, typeof options === "string" ? {encoding: options} : options, listener);
 }
 
-export function changes(path: string, options: Options = {}) {
+type ChangeOptions = Options & {maxQueue?:number, overflow?:"ignore"|"error"};
+export async function* changes(resolvePath: () => string, options: ChangeOptions = {}) {
+  const path=resolvePath();
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw Object.assign(new TypeError(`The "options" argument must be of type object. Received ${received(options)}`), {
+      code: "ERR_INVALID_ARG_TYPE",
+    });
+  }
+  if (options.persistent !== undefined && typeof options.persistent !== "boolean") {
+    throw Object.assign(new TypeError(`The "options.persistent" property must be of type boolean. Received ${received(options.persistent)}`), {
+      code: "ERR_INVALID_ARG_TYPE",
+    });
+  }
+  if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) {
+    throw Object.assign(new TypeError(`The "options.signal" property must be an instance of AbortSignal. Received ${received(options.signal)}`), {
+      code: "ERR_INVALID_ARG_TYPE",
+    });
+  }
+  if (options.encoding !== undefined && typeof options.encoding !== "string") {
+    throw Object.assign(new TypeError(`The "options.encoding" property must be of type string. Received ${received(options.encoding)}`), {
+      code: "ERR_INVALID_ARG_VALUE",
+    });
+  }
+  const limit=options.maxQueue ?? maxPending;
+  if (options.maxQueue !== undefined && typeof options.maxQueue !== "number") {
+    throw Object.assign(new TypeError('The "options.maxQueue" property must be of type number. Received '+received(options.maxQueue)),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  if (!Number.isSafeInteger(limit)) {
+    throw Object.assign(new RangeError('The value of "options.maxQueue" is out of range. Received '+limit),{code:"ERR_OUT_OF_RANGE"});
+  }
+  if (options.overflow !== undefined && options.overflow !== "error" && options.overflow !== "ignore") {
+    throw Object.assign(new TypeError(`The "options.overflow" property must be "error" or "ignore". Received ${received(options.overflow)}`), {
+      code: "ERR_INVALID_ARG_VALUE",
+    });
+  }
+  const {signal,overflow}=options;
+  const abortError=()=>Object.assign(new Error("The operation was aborted",{cause:signal?.reason}),{name:"AbortError",code:"ABORT_ERR"});
+  if (signal?.aborted) throw abortError();
   const queue: Change[] = [];
   let finished = false;
   let failed: unknown;
   let wake: (() => void) | undefined;
-  const watcher = new FSWatcher(path, options, (eventType, filename) => {
-    if (queue.length >= maxPending) {
+  const watcher = new FSWatcher(path, {...options,throwIfNoEntry:true}, (eventType, filename) => {
+    // User limits may lower the queue bound, never increase the host cap.
+    if (queue.length >= limit && overflow !== "error") {
+      process.emitWarning("fs.watch maxQueue exceeded", "Warning");
+      return;
+    }
+    if (queue.length >= maxPending || queue.length >= limit) {
       failed = Object.assign(Error("watch queue limit"), {code: "ERR_FS_WATCH_QUEUE_OVERFLOW"});
       watcher.close();
     } else queue.push({eventType, filename});
@@ -125,38 +289,28 @@ export function changes(path: string, options: Options = {}) {
   });
   watcher.once("error", error => { failed = error; wake?.(); });
   watcher.once("close", () => { finished = true; wake?.(); });
-  const iterator = async function*() {
-    try {
-      for (;;) {
-        if (options.signal?.aborted) throw Object.assign(Error("The operation was aborted"), {name: "AbortError", code: "ABORT_ERR"});
-        if (failed) throw failed;
-        const change = queue.shift();
-        if (change) yield change;
-        else if (finished) return;
-        else await new Promise<void>(resolve => { wake = resolve; });
-      }
-    } finally {
-      watcher.close();
+  try {
+    for (;;) {
+      if (signal?.aborted) throw abortError();
+      if (failed) throw failed;
+      const change=queue.shift();
+      if (change) yield change;
+      else if (finished) return;
+      else await new Promise<void>(resolve=>{wake=resolve});
     }
-  }();
-  return {
-    [Symbol.asyncIterator]() { return this; },
-    next: () => iterator.next(),
-    return() {
-      watcher.close();
-      return iterator.return(undefined);
-    },
-  };
+  } finally {
+    watcher.close();
+  }
 }
 
-type FileStat = import("node:fs").Stats;
+type FileStat = import("node:fs").Stats | import("node:fs").BigIntStats;
 type StatListener = (current: FileStat, previous: FileStat) => void;
 type WatchOptions = {interval?: number; persistent?: boolean; bigint?: boolean};
 type StatProvider = {
-  statSync(path: string,options: {throwIfNoEntry:false}): FileStat | undefined;
-  promises: {stat(path: string): Promise<FileStat>};
+  statSync(path: string,options: {throwIfNoEntry:false; bigint:boolean}): FileStat | undefined;
+  promises: {stat(path: string, options: {bigint:boolean}): Promise<FileStat>};
 };
-export function polling(fs: StatProvider, missing: () => FileStat) {
+export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat) {
   const files = new Map<string,StatWatcher>();
   class StatWatcher extends EventEmitter {
     #timer: ReturnType<typeof setTimeout> | undefined;
@@ -172,26 +326,22 @@ export function polling(fs: StatProvider, missing: () => FileStat) {
       this.#interval = Math.max(1,options.interval ?? 5007);
       this.#bigint = !!options.bigint;
       this.#referenced = options.persistent !== false;
-      this.#previous = fs.statSync(path,{throwIfNoEntry:false});
+      this.#previous = fs.statSync(path,{throwIfNoEntry:false,bigint:this.#bigint});
       if (!this.#previous) process.nextTick(() => {
         if (!this.#closed) this.emit("change",this.#copy(),this.#copy());
       });
       this.#schedule();
     }
     #copy(stat?: FileStat) {
-      const original = stat ?? missing();
-      const result = Object.assign(Object.create(Object.getPrototypeOf(original)),original) as FileStat;
-      if (this.#bigint) {
-        for (const [key,value] of Object.entries(original)) {
-          if (typeof value === "number") Reflect.set(result,key,BigInt(Math.trunc(value)));
-        }
-      }
-      return result;
+      const original = stat ?? missing(this.#bigint);
+      // Preserve the non-enumerable file type flags without allowing a
+      // listener to mutate the snapshot used for the next comparison.
+      return Object.create(Object.getPrototypeOf(original),Object.getOwnPropertyDescriptors(original)) as FileStat;
     }
     #schedule() {
       if (this.#closed) return;
       this.#timer = setTimeout(() => {
-        void fs.promises.stat(this.#path).then(value=>this.#update(value),error=>{
+        void fs.promises.stat(this.#path,{bigint:this.#bigint}).then(value=>this.#update(value),error=>{
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#update(undefined);
           else {this.stop(); this.emit("error",error);}

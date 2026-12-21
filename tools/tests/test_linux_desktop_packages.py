@@ -1,0 +1,799 @@
+"""Linux package checks reject stale bundles, private build paths and unsafe installer inputs."""
+import importlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+if sys.platform == "linux":
+    from PIL import Image, ImageDraw
+    tools = Path(__file__).resolve().parents[1]
+    with patch.object(sys, "path", [str(tools), str(tools / "e2e"), *sys.path]):
+        import linux_desktop as desktop
+        import linux_packages as packages
+        import video_window
+        from package_core import verified_bundle
+        installed = importlib.import_module("run-linux-desktop")
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux desktop packaging")
+class LinuxDesktopPackageTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def file(self, name, data):
+        path = self.root / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(data)
+        return path
+
+    def test_video_probe_rejects_clipping_icons_empty_interiors_and_wrong_window_size(self):
+        image = Image.new("RGB", (960, 680))
+        image.paste("blue", (44, 271, 684, 631))
+        self.assertEqual(video_window.surface(image, "blue"), (44, 271, 684, 631))
+        self.assertIsNone(video_window.surface(image, "red"))
+        image.paste("black", (44, 623, 684, 631))
+        self.assertIsNone(video_window.surface(image, "blue"))
+        image.paste("red", (6, 6, 24, 24))
+        self.assertIsNone(video_window.surface(image, "red"))
+        image = Image.new("RGB", image.size)
+        ImageDraw.Draw(image).rectangle((44, 271, 683, 630), outline="blue")
+        self.assertIsNone(video_window.surface(image, "blue"))
+        with self.assertRaisesRegex(AssertionError, "application size"):
+            video_window.surface(image.resize((1152, 1040)), "blue")
+
+    def test_default_window_capture_pair_rejects_changed_frames_and_restart(self):
+        archive = tools.parent / "docs/evidence/rune-linux-2026-12-19/media-0442"
+        web = shutil.copytree(archive / "web-window", self.root / "web")
+        linux = shutil.copytree(archive / "installed", self.root / "linux")
+        bundle = "2f28c1a8a5db5ea85c2313aba5bcebf313dc1d21948c2405893176a1f0a0b2c5"
+        report = json.loads((linux / "report.json").read_bytes())
+        self.assertEqual(video_window.compare(web, linux, bundle), report["desktop_sha256"])
+        for folder, name in ((web, "ready"), (linux, "ready"), (linux, "playing")):
+            path = folder / (name + ".png")
+            original = path.read_bytes()
+            path.write_bytes(original + b"changed")
+            with self.subTest(frame=path), self.assertRaisesRegex(AssertionError, "changed " + path.name):
+                video_window.compare(web, linux, bundle)
+            path.write_bytes(original)
+        path = web / "report.json"
+        source = json.loads(path.read_bytes())
+        for field, value in (("held", 3), ("held_seconds", 0), ("first", 0),
+                             ("first_elapsed", 4), ("advanced", 2), ("toolbar", {})):
+            path.write_text(json.dumps({**source, field: value}))
+            with self.subTest(field=field), self.assertRaises(AssertionError):
+                video_window.compare(web, linux, bundle)
+
+    def test_devkit_binaries_require_native_executable_files(self):
+        if platform.machine() not in desktop.ARCHITECTURES:
+            self.skipTest("unsupported Linux CPU")
+        # Real ELF fixtures exercise readelf, not host behaviour.
+        source = self.root / "debug"
+        source.mkdir()
+        names = ("cavetto-dev", "cavetto-dev-host", "cavetto-web-bridge")
+        for name in names:
+            shutil.copy("/bin/true", source / name)
+        arch = platform.machine()
+        stage = self.root / "kit"
+        desktop.stage_devkit_bins(source, stage, arch)
+        for name in names:
+            self.assertTrue(os.access(stage / "bin" / name, os.X_OK))
+            self.assertEqual((stage / "bin" / name).read_bytes(), (source / name).read_bytes())
+        with self.assertRaisesRegex(ValueError, "architecture mismatch"):
+            desktop.stage_devkit_bins(source, stage, "aarch64" if arch == "x86_64" else "x86_64")
+        bridge = source / names[-1]
+        bridge.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "executable development tool"):
+            desktop.stage_devkit_bins(source, stage, arch)
+        bridge.unlink()
+        with self.assertRaises(FileNotFoundError):
+            desktop.stage_devkit_bins(source, stage, arch)
+        bridge.symlink_to("/bin/true")
+        with self.assertRaisesRegex(ValueError, "executable development tool"):
+            desktop.stage_devkit_bins(source, stage, arch)
+
+    def test_devkit_staging_failure_keeps_previous_outputs(self):
+        def fail(_, root):
+            root.mkdir()
+            (root / "partial").touch()
+            raise ValueError("incomplete Web kit")
+
+        with patch.object(desktop.platform, "machine", return_value="x86_64"), \
+                patch.dict(os.environ, SOURCE_DATE_EPOCH="1"):
+            with self.assertRaisesRegex(ValueError, "incomplete Web kit"):
+                desktop.package_devkit(self.root, fail)
+            self.assertEqual(list(self.root.iterdir()), [])
+            previous = self.file("SHA256SUMS", b"previous")
+            with self.assertRaisesRegex(ValueError, "empty directory"):
+                desktop.package_devkit(self.root, fail)
+            self.assertEqual(previous.read_bytes(), b"previous")
+
+    def release_files(self):
+        self.file("apps/foundation/welcome.xml", b"<feed/>")
+        shared = self.file("node_modules/ui/node_modules/dep/index.js", b"export default 1")
+        for role in ("shell", "images"):
+            source = self.file(f"dist/{role}.js", b"bundled")
+            entry = self.file(f"apps/foundation/{role}.tsx", b"source")
+            manifest = {
+                "framework": role, "artifact_id": role + ":release", "build_profile": "release",
+                "artifact_format": "source_js", "artifact_digest": desktop.digest_file(source),
+                "modules": [{"module_id": p.relative_to(self.root).as_posix(), "digest": desktop.digest_file(p)}
+                            for p in (entry, shared)],
+            }
+            self.file(f"dist/{role}.js.manifest.json", json.dumps(manifest).encode())
+        return shared
+
+    def desktop_inputs(self):
+        with patch.object(desktop, "ROOT", self.root), patch.object(desktop, "ROLES", ("shell", "images")):
+            return desktop.verify_inputs(verified_bundle)
+
+    def test_desktop_rechecks_source_even_when_the_compiled_bundle_is_unchanged(self):
+        shared = self.release_files()
+        self.assertEqual(len(self.desktop_inputs()), 5)
+        shared.write_bytes(b"export default 2")
+        with self.assertRaisesRegex(ValueError, "Stale release module in shell"):
+            self.desktop_inputs()
+        shared.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing release input"):
+            self.desktop_inputs()
+
+    def test_every_role_requires_its_own_entry_and_agrees_on_shared_inputs(self):
+        self.release_files()
+        path = self.root / "dist/images.js.manifest.json"
+        manifest = json.loads(path.read_text())
+        entry, shared = manifest["modules"]
+        for modules in (None, [], [shared], [entry, entry], [entry, None],
+                        [entry, {"module_id": []}], [entry, {**shared, "digest": "0" * 64}]):
+            path.write_text(json.dumps({**manifest, "modules": modules}))
+            with self.subTest(modules=modules), self.assertRaises(ValueError):
+                self.desktop_inputs()
+
+    def test_desktop_rejects_path_aliases_and_linked_directories(self):
+        shared = self.release_files()
+        with patch.object(desktop, "ROOT", self.root):
+            for name in (str(shared), "C:/dist/shell.js", "./dist/shell.js", "dist//shell.js",
+                         "dist/../dist/shell.js", "dist\\shell.js", "dist", "dist/shell.js\0"):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    desktop.release_input(name)
+        for name in ("dist", "apps/foundation/welcome.xml", "node_modules/ui", "dist/shell.js.manifest.json"):
+            path = self.root / name
+            target = path.rename(path.with_name("original"))
+            path.symlink_to(target)
+            with self.subTest(link=name), self.assertRaisesRegex(ValueError, "Redirected release input"):
+                self.desktop_inputs()
+            path.unlink()
+            target.rename(path)
+
+    def cargo_artifact(self, project, target):
+        host = project / "crates/cavetto-dev-host"
+        source = host / "src/bin/cavetto.rs"
+        manifest = host / "Cargo.toml"
+        binary = target / "release/cavetto"
+        self.file(source, b"fn main() {}")
+        self.file(manifest, b'[package]\nname = "cavetto-dev-host"\nversion = "0.1.0"')
+        self.file(binary, b"test binary").chmod(0o755)
+        return {
+            "reason": "compiler-artifact", "package_id": "path+" + host.as_uri() + "#0.1.0",
+            "manifest_path": str(manifest), "features": ["bundled-desktop", "spidermonkey"],
+            "target": {"name": "cavetto", "kind": ["bin"], "crate_types": ["bin"], "test": True,
+                       "src_path": str(source), "required-features": ["bundled-desktop"]},
+            "profile": {"test": False, "debug_assertions": False, "opt_level": "3", "debuginfo": 0},
+            "filenames": [str(binary)], "executable": str(binary), "fresh": False,
+        }
+
+    def engine_artifact(self, project):
+        engine = project / "crates/cavetto-spidermonkey"
+        manifest = self.file(engine / "Cargo.toml", b'[package]\nname = "cavetto-spidermonkey"\nversion = "0.1.0"')
+        source = self.file(engine / "src/lib.rs", b"pub struct Runtime;")
+        return {
+            "reason": "compiler-artifact", "package_id": "path+" + engine.as_uri() + "#0.1.0",
+            "manifest_path": str(manifest), "features": [], "fresh": True,
+            "target": {"name": "cavetto_spidermonkey", "kind": ["lib"], "crate_types": ["lib"],
+                       "src_path": str(source)},
+        }
+
+    def video_artifacts(self, project, target):
+        crate = project / "crates/cavetto-host-video"
+        manifest = self.file(crate / "Cargo.toml", b'[package]\nname = "cavetto-host-video"\nversion = "0.1.0"')
+        source = self.file(crate / "src/lib.rs", b"mod player;")
+        out = target / "release/build/cavetto-host-video/abc/out"
+        self.file(out / "libcavetto_media.a", b"!<arch>\nmember")
+        package = "path+" + crate.as_uri() + "#0.1.0"
+        video = {"reason": "compiler-artifact", "package_id": package, "manifest_path": str(manifest),
+                 "target": {"name": "cavetto_host_video", "kind": ["lib"], "crate_types": ["lib"],
+                            "src_path": str(source)}}
+        links = {"reason": "build-script-executed", "package_id": package, "out_dir": str(out),
+                 "linked_libs": ["static=cavetto_media", "static=avformat", "static=avcodec",
+                                 "static=swresample", "static=swscale", "static=avutil", "dl", "m"]}
+        return video, links
+
+    def test_cargo_media_link_requires_local_crate_and_static_artifacts(self):
+        target = self.root / "target"
+        artifact = self.cargo_artifact(self.root, target)
+        engine = self.engine_artifact(self.root)
+        video, links = self.video_artifacts(self.root, target)
+        done = {"reason": "build-finished", "success": True}
+
+        def check(*components):
+            rows = (engine, *components, artifact, done)
+            return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
+
+        with patch.object(desktop, "ROOT", self.root):
+            self.assertEqual(check(links, video), target / "release/cavetto")
+            for pair in ((links,), (video,), (video, video, links), (video, links, links),
+                         ({**video, "manifest_path": engine["manifest_path"]}, links),
+                         (video, {**links, "package_id": "other#0.1.0"}),
+                         (video, {**links, "out_dir": str(target / "debug/build/out")}),
+                         (video, {**links, "linked_libs": [*links["linked_libs"], "dylib=avutil"]}),
+                         (video, {**links, "linked_libs": None})):
+                with self.subTest(unexpected=pair), self.assertRaises(ValueError):
+                    check(*pair)
+            for index in range(6):
+                altered = links["linked_libs"].copy()
+                altered[index] = altered[index].replace("static=", "dylib=")
+                with self.assertRaisesRegex(ValueError, "static media"):
+                    check(video, {**links, "linked_libs": altered})
+            path = Path(links["out_dir"]) / "libcavetto_media.a"
+            for data in (b"", b"wrong archive", b"!<arch>\n"):
+                path.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, "static media"):
+                    check(video, links)
+            path.unlink()
+            path.symlink_to(self.file("other.a", b"!<arch>\nmember"))
+            with self.assertRaisesRegex(ValueError, "redirected"):
+                check(video, links)
+
+    def test_media_freshness_includes_external_script_headers_and_sources(self):
+        native = "crates/cavetto-host-video/"
+        names = ["tools/build_media.py", native + "Cargo.toml", native + "build.rs"]
+        names.extend(native + "native/" + name for name in
+                     ("audio.c", "audio.h", "convert.c", "decoder.c", "decoder.h", "internal.h", "future.h"))
+        sources = [self.file(name, b"source") for name in names]
+        with patch.object(desktop, "ROOT", self.root):
+            expected = desktop.media_sources()
+            self.assertEqual(set(expected), set(names))
+            for path in sources:
+                path.write_bytes(b"modified")
+                with self.subTest(name=path.name), self.assertRaisesRegex(ValueError, "Media sources changed"):
+                    desktop._assemble(self.root, False, None, "x86_64", self.root / "release/cavetto", media=expected)
+                path.write_bytes(b"source")
+            sources[-1].unlink()
+            sources[-1].symlink_to(sources[0])
+            with self.assertRaisesRegex(ValueError, "Redirected"):
+                desktop.media_sources()
+
+    def test_dynamic_media_and_malformed_needed_are_rejected(self):
+        def entry(soname):
+            return f" 0x0000000000000001 (NEEDED)    Shared library: [{soname}]\n"
+
+        valid = entry("libc.so.6") + entry("libavif.so.16") + entry("libstdc++.so.6")
+        desktop.verify_dynamic(valid)
+        for soname in ("libavcodec.so.62", "libavutil.so", "libswscale.so.8.1.100", "libswresample.so",
+                       "libavformat.so.62", "libavfilter.so", "libmpv.so.2", "libminiaudio.so",
+                       "libAVDevice.so.1", "libpostproc-custom.so", "libcavetto_media.so",
+                       "libasound.so.2", "libpulse.so.0", "libpulse-simple.so.0"):
+            with self.subTest(soname=soname), self.assertRaisesRegex(ValueError, "shared media"):
+                desktop.verify_dynamic(valid + entry(soname))
+        for text in ("", "No dynamic section", valid + "(NEEDED) Shared library: [broken",
+                     valid + entry(""), valid + entry("lib codec.so"), valid + "( needed ) malformed"):
+            with self.assertRaises(ValueError):
+                desktop.verify_dynamic(text)
+
+    def test_portable_guide_preserves_notices_and_rejects_changed_sections(self):
+        guide = self.file("archive/README.txt", b"Cavetto\n")
+        originals = {name: b"\n" + token + b"\r\nraw" for name, token in desktop.MEDIA_NOTICES.items()}
+
+        def emit(*args):
+            self.assertIn("--offline", args)
+            self.assertEqual(args[1], desktop.ROOT / "tools/build_media.py")
+            for name, data in originals.items():
+                (Path(args[-1]) / name).write_bytes(data)
+
+        with patch.object(desktop, "run", side_effect=emit):
+            desktop.append_notices(guide)
+        self.assertEqual(desktop.read_notices(guide), originals)
+        data = guide.read_bytes()
+        for altered in (data[:-8], data + data, data.replace(b"MIT No Attribution", b""),
+                        data.replace(b"tools/build_media.py", b""), data.replace(b"FFmpeg.LICENSE", b"else")):
+            guide.write_bytes(altered)
+            with self.assertRaises(ValueError):
+                desktop.read_notices(guide)
+
+    def debian_fixture(self, arch):
+        root = self.root / "portable"
+        archive = self.root / "fixture.deb"
+        for name, data in (("cavetto", b"fixture"), ("cavetto.svg", b"<svg/>"),
+                           ("cavetto.desktop.in", b"[Desktop Entry]\nType=Application\nName=Test\nExec=@EXEC@\n")):
+            self.file(root / name, data)
+        guide = self.file(root / "README.txt", b"Cavetto\n")
+        for name, token in desktop.MEDIA_NOTICES.items():
+            with guide.open("ab") as stream:
+                stream.write(f"\n===== BEGIN {name} =====\n".encode() + token + f"\n===== END {name} =====\n".encode())
+
+        def run(*args, **kwargs):
+            if args[0] == "desktop-file-validate":
+                return ""
+            return subprocess.check_output(args, text=True, cwd=kwargs.get("cwd"), env=kwargs.get("env")).strip()
+
+        with (patch.object(desktop, "deb_dependencies", return_value="libc6"),
+              patch.object(desktop, "verify_binary"), patch.object(desktop, "run", side_effect=run)):
+            desktop.write_deb(root, archive, arch, "1.0.0", "local1", 1700000000)
+        return root, archive
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian package parser required")
+    def test_real_debian_archive_recommends_alsa_and_matches_portable_licenses(self):
+        root, archive = self.debian_fixture("x86_64")
+        guide = root / "README.txt"
+        packages.check_deb(archive, os.environ)
+        recommends = desktop.run("dpkg-deb", "-f", archive, "Recommends").split(", ")
+        self.assertIn("libasound2t64 | libasound2", recommends)
+        self.assertNotIn("mpv", recommends)
+        extracted = self.root / "unpacked"
+        desktop.run("dpkg-deb", "-x", archive, extracted)
+        docs = extracted / "usr/share/doc/cavetto"
+        self.assertEqual((docs / "README").read_bytes(), guide.read_bytes())
+        for name, text in desktop.read_notices(guide).items():
+            self.assertEqual((docs / name).read_bytes(), text)
+            self.assertIn(text, (docs / "copyright").read_bytes())
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("dpkg", "dpkg-deb", "desktop-file-validate")),
+                         "Debian installation tools required")
+    def test_private_dpkg_keeps_relinking_terms_when_generic_docs_are_excluded(self):
+        arch = platform.machine()
+        system = Path("/var/lib/dpkg/status")
+        if os.geteuid() == 0 or arch not in desktop.ARCHITECTURES or not system.is_file():
+            self.skipTest("Use an unprivileged user on a supported Debian host")
+        if b"\nPackage: cavetto\n" in b"\n" + system.read_bytes():
+            self.skipTest("The private inventory requires a host without a Cavetto installation")
+        root, archive = self.debian_fixture(arch)
+        env = {"HOME": str(self.root), "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+        _, arguments = packages.dpkg(archive, root, self.root, env)
+        packages.remove_deb(arguments, self.root, env)
+        packages.command([*arguments, "--path-exclude=/usr/share/doc/*", "--path-include=/usr/share/doc/*/copyright",
+                          "--install", archive], self.root, env)
+        docs = self.root / "dpkg-root/usr/share/doc/cavetto"
+        self.assertEqual({p.name for p in docs.iterdir()}, {"copyright"})
+        combined = (docs / "copyright").read_bytes()
+        for content in desktop.read_notices(root / "README.txt").values():
+            self.assertIn(content, combined)
+        packages.remove_deb(arguments, self.root, env)
+
+    def test_target_directory_uses_cargo_working_directory(self):
+        project = self.root / "nested" / "源码 100%\u2028测试"
+        library = {"reason": "compiler-artifact", "target": {"name": "cavetto", "kind": ["lib"]}}
+        other = {"reason": "compiler-artifact", "target": {"name": "other", "kind": ["bin"]}}
+        done = {"reason": "build-finished", "success": True}
+        for configured in (None, "cache/build", str(self.root / "outside")):
+            env = {"CARGO_TARGET_DIR": configured} if configured else {}
+            target = project / (configured or "target") / "desktop-v1"
+            artifact = self.cargo_artifact(project, target)
+            artifact["fresh"] = configured is None
+            events = "\n".join(json.dumps(e, ensure_ascii=False)
+                               for e in (library, self.engine_artifact(project), artifact, other,
+                                         *self.video_artifacts(project, target), done))
+            with (self.subTest(target=configured), patch.dict(os.environ, env, clear=True),
+                  patch.object(desktop, "ROOT", project), patch.object(desktop, "verify_inputs"),
+                  patch.object(desktop.mozjs, "load_manifest", return_value={"targets": {}}),
+                  patch.object(subprocess, "run") as run):
+                run.return_value.stdout = events
+                binary = desktop.build("x86_64", verified_bundle)
+                self.assertEqual(run.call_args.kwargs["cwd"], project)
+                self.assertEqual(run.call_args.kwargs["env"]["CARGO_TARGET_DIR"], str(target))
+                self.assertIn("--message-format=json-render-diagnostics", run.call_args.args[0])
+                self.assertEqual(binary, target / "release/cavetto")
+
+    def test_success_exit_does_not_substitute_for_complete_cargo_metadata(self):
+        target = self.root / "target"
+        artifact = self.cargo_artifact(self.root, target)
+        engine = self.engine_artifact(self.root)
+        done = {"reason": "build-finished", "success": True}
+        with patch.object(desktop, "ROOT", self.root):
+            for messages in ([], [done], [artifact], [artifact, {"reason": "build-finished"}],
+                             [artifact, {**done, "success": False}], [artifact, artifact, done],
+                             [done, artifact], [artifact, done, done], [None, done]):
+                with self.subTest(events=messages), self.assertRaises(ValueError):
+                    desktop.cargo_release("\n".join(map(json.dumps, [engine, *messages])), target)
+            with self.assertRaises(ValueError):
+                desktop.cargo_release("not-json\n" + json.dumps(done), target)
+
+    def test_dependency_features_are_checked_even_when_the_desktop_flags_are_correct(self):
+        target = self.root / "target"
+        artifact = self.cargo_artifact(self.root, target)
+        engine = self.engine_artifact(self.root)
+        done = {"reason": "build-finished", "success": True}
+        with patch.object(desktop, "ROOT", self.root):
+            def check(*dependencies):
+                rows = (*dependencies, *self.video_artifacts(self.root, target), artifact, done)
+                return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
+
+            for fresh in (True, False):
+                self.assertEqual(check({**engine, "fresh": fresh}), target / "release/cavetto")
+                for features in (["devtools"], ["node-compat"], None, ""):
+                    with self.subTest(features=features, fresh=fresh), self.assertRaisesRegex(ValueError, "features"):
+                        check({**engine, "fresh": fresh, "features": features})
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                check()
+            with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                check(engine, engine)
+            with self.assertRaisesRegex(ValueError, "source"):
+                check({**engine, "manifest_path": artifact["manifest_path"]})
+            with self.assertRaisesRegex(ValueError, "source"):
+                check({**engine, "target": {**engine["target"], "src_path": artifact["target"]["src_path"]}})
+            with self.assertRaisesRegex(ValueError, "control server"):
+                check(engine, {"reason": "compiler-artifact", "target": {"name": "cavetto_dev_mcp"}})
+
+    def test_release_metadata_binds_executable_to_profile_features_and_entry(self):
+        target = self.root / "target"
+        artifact = self.cargo_artifact(self.root, target)
+        engine = self.engine_artifact(self.root)
+        done = {"reason": "build-finished", "success": True}
+
+        def check(**overrides):
+            rows = (engine, {**artifact, **overrides}, done)
+            return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
+
+        with patch.object(desktop, "ROOT", self.root):
+            for key in ("package_id", "manifest_path", "target", "features", "profile", "executable", "filenames"):
+                with self.subTest(missing=key), self.assertRaises(ValueError):
+                    check(**{key: None})
+            for key, bad in (("src_path", str(self.root / "other.rs")), ("required-features", []),
+                             ("name", "cavetto-dev-host"), ("kind", ["lib"]), ("crate_types", ["rlib"])):
+                with self.subTest(target_field=key), self.assertRaises(ValueError):
+                    check(target={**artifact["target"], key: bad})
+            for key, bad in (("test", True), ("debug_assertions", True), ("test", 0),
+                             ("opt_level", "0"), ("opt_level", 3), ("opt_level", None)):
+                with self.subTest(profile_field=key, value=bad), self.assertRaisesRegex(ValueError, "optimized"):
+                    check(profile={**artifact["profile"], key: bad})
+            for features in (["bundled-desktop"], ["bundled-desktop", "control-server"],
+                             [*artifact["features"], "default"], [*artifact["features"], "spidermonkey"]):
+                with self.subTest(features=features), self.assertRaisesRegex(ValueError, "features"):
+                    check(features=features)
+            with self.assertRaisesRegex(ValueError, "source"):
+                check(package_id=artifact["package_id"].replace("#0.1.0", "#0.2.0"))
+            with self.assertRaisesRegex(ValueError, "executable"):
+                check(executable=str(target / "debug/cavetto"))
+            binary = Path(artifact["executable"])
+            binary.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "executable"):
+                check()
+            binary.unlink()
+            with self.assertRaisesRegex(ValueError, "executable"):
+                check()
+            stub = self.file("target/debug/cavetto", b"debug")
+            stub.chmod(0o755)
+            binary.symlink_to(stub)
+            with self.assertRaisesRegex(ValueError, "executable"):
+                check()
+
+    def test_a_changed_staging_copy_is_rejected_before_stripping(self):
+        binary = self.file("release/cavetto", b"release")
+
+        def changed(source, target, mode):
+            target.write_bytes(b"unrelated")
+
+        with patch.object(desktop, "copy", side_effect=changed), patch.object(desktop, "run") as run:
+            with self.assertRaisesRegex(ValueError, "changed while staging"):
+                desktop.stage(self.root / "output", binary, strip=True)
+            run.assert_not_called()
+
+    def test_release_rejects_build_paths_even_in_stripped_payloads(self):
+        home = self.root / "build user"
+        project = home / "代码"
+        cache = self.root / "media"
+        cargo = self.root / "cargo"
+        target = self.root / "target"
+        env = dict(HOME=str(home), RUSTUP_HOME=str(home / ".rustup"),
+                   CARGO_HOME=str(cargo), CAVETTO_MEDIA_CACHE=str(cache),
+                   CARGO_TARGET_DIR=str(target))
+        binary = self.file("release/cavetto", b"cavetto/cargo/git/lib.rs\0/usr/share/fonts/")
+        with patch.dict(os.environ, env), patch.object(desktop, "ROOT", project):
+            desktop.verify_embedded(binary, [])
+            for path in (home / ".rustup", project, cargo, cache, target):
+                with self.subTest(path=path):
+                    binary.write_bytes(b"\x7fELF\0" + os.fsencode(path / "file") + b"\0")
+                    with self.assertRaisesRegex(ValueError, "build path") as error:
+                        desktop.verify_embedded(binary, [])
+                    self.assertNotIn(str(home), str(error.exception))
+
+    def test_prebuilt_dependency_can_share_ci_home_but_not_current_build_roots(self):
+        home = Path("/home/runner")
+        project = home / "work/Cavetto/Cavetto"
+        external = b"/home/runner/work/mozjs/mozjs/target/debug/build/include/fmt/format.h\0"
+        binary = self.file("release/cavetto", external)
+        with patch.dict(os.environ, HOME=str(home), clear=True), patch.object(desktop, "ROOT", project):
+            desktop.verify_embedded(binary, [])
+            for local in (project / "lib.rs", home / ".cargo/registry/source.rs"):
+                binary.write_bytes(external + os.fsencode(local))
+                with self.assertRaisesRegex(ValueError, "build path"):
+                    desktop.verify_embedded(binary, [])
+
+    def test_release_preserves_compiler_flags_and_maps_specific_roots_last(self):
+        project = self.root / "代码 and 'quotes' $HOME"
+        prior = self.file("existing wrapper", b'#!/bin/sh\nprintf "%s\\0" "$@"\n')
+        prior.chmod(0o700)
+        with patch.object(desktop, "ROOT", project), patch.dict(
+                os.environ, HOME=str(self.root), CARGO_HOME="local cache", RUSTC_WRAPPER=str(prior)):
+            env = os.environ.copy()
+            desktop.remap_build_paths(env, self.root)
+            args = ["rustc", "-C", "link-arg=a b", "--cfg", "from_target"]
+            raw = subprocess.check_output([env["RUSTC_WRAPPER"], *args])
+            actual = os.fsdecode(raw).rstrip("\0").split("\0")
+            self.assertEqual(actual[:len(args)], args)
+            prefixes = [s.split("=", 1)[1].rsplit("=", 1)[0] for s in actual[len(args):]]
+            self.assertLess(prefixes.index(str(self.root)), prefixes.index(str(project)))
+            self.assertLess(prefixes.index(str(project)), prefixes.index(str(project / "local cache")))
+
+    @unittest.skipUnless(shutil.which("cargo"), "Cargo path mapping probe")
+    def test_release_remaps_absolute_source_after_cargo_resolves_flags(self):
+        array = 'rustflags=["--cfg", "chosen", "--check-cfg=cfg(chosen)"]'
+        settings = ['[build]\nrustflags="--cfg chosen --check-cfg=cfg(chosen)"',
+                    '[build]\n' + array, """[target.'cfg(target_os = "linux")']\n""" + array]
+        for i, config in enumerate(settings):
+            project = self.root / f"项目 {i}"
+            self.file(project / ".cargo/config.toml", config.encode())
+            self.file(project / "Cargo.toml", b'[package]\nname="probe"\nversion="0.1.0"\nedition="2021"\n')
+            self.file(project / "src/main.rs", b'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/payload.rs"));')
+            self.file(project / "payload.rs", b'fn main(){println!("{} {}", file!(), cfg!(chosen));}')
+            with self.subTest(config=config), patch.object(desktop, "ROOT", project):
+                env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME",
+                                                                   "RUSTUP_TOOLCHAIN", "LD_LIBRARY_PATH")}
+                desktop.remap_build_paths(env, project)
+                output = desktop.run("cargo", "run", "--quiet", "--offline", cwd=project, env=env)
+                self.assertEqual(output, "cavetto/source/payload.rs true")
+
+    def test_packaged_binary_matches_both_script_and_manifest(self):
+        script = self.file("shell.js", b"export default 1")
+        manifest = self.file("shell.js.manifest.json", b'{"build_profile":"release"}')
+        binary = self.file("cavetto", b"ELF\0" + script.read_bytes() + b"\0" + manifest.read_bytes())
+        desktop.verify_embedded(binary, [script, manifest])
+        original = binary.read_bytes()
+        for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit"):
+            binary.write_bytes(original + b"\x00" + marker)
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "debugger"):
+                desktop.verify_embedded(binary, [script, manifest])
+        binary.write_bytes(original)
+        manifest.write_bytes(b'{"build_profile":"debug"}')
+        with self.assertRaisesRegex(ValueError, "shell.js.manifest.json"):
+            desktop.verify_embedded(binary, [script, manifest])
+        script.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "shell.js"):
+            desktop.verify_embedded(binary, [script])
+
+    def test_rejects_non_release_input_to_packaging(self):
+        for name in ("debug/cavetto", "release/cavetto-dev-host"):
+            with self.assertRaisesRegex(ValueError, "Cargo release"):
+                desktop._assemble(self.root, True, None, "x86_64", self.root / name)
+
+    def test_no_private_library_path_or_missing_desktop_command(self):
+        binary = self.file("cavetto", b"ELF")
+        binary.chmod(0o755)
+        with patch.object(desktop, "inspect_elf", return_value="x86_64"):
+            for path in ("(RUNPATH) Library runpath: [/build/lib]",
+                         "(RPATH) Library rpath: [$ORIGIN/lib]",
+                         "(NEEDED) Shared library: [/tmp/lib.so]"):
+                with self.subTest(dynamic=path), patch.object(desktop, "run", return_value=path):
+                    with self.assertRaisesRegex(ValueError, "library path"):
+                        desktop.verify_binary(binary, "x86_64", "1", self.root)
+            flags = "--app --apps --feed --check --install --publisher-key"
+            for options in (flags.replace("--app ", ""), flags + " --framework", flags + " --token"):
+                outputs = ["(NEEDED) Shared library: [libc.so.6]", "cavetto 1", options]
+                with self.subTest(help=options), patch.object(desktop, "run", side_effect=outputs):
+                    with self.assertRaisesRegex(ValueError, "Missing desktop|Developer control"):
+                        desktop.verify_binary(binary, "x86_64", "1", self.root)
+
+    def test_runtime_dependencies_cover_dlopen_and_do_not_require_gpu_drivers(self):
+        with patch.object(desktop, "run", return_value="shlibs:Depends=libc6 (>= 2.38), zlib1g"):
+            deps = desktop.deb_dependencies(self.root, Path("bin/cavetto")).split(", ")
+        for name in ("libxkbcommon-x11-0", "libxkbcommon0", "libx11-6", "libxcb1",
+                     "libwayland-client0", "libfontconfig1", "libfreetype6"):
+            self.assertIn(name, deps)
+        self.assertNotIn("libvulkan1", deps)
+
+    def test_exact_pair_from_current_manifest_only(self):
+        names = ["Cavetto-0.1.0-linux-x86_64.tar.gz", "cavetto_0.1.0+local1.0000000000_amd64.deb"]
+        for name in names:
+            self.file(name, name.encode())
+        self.file("old.deb", b"stale")
+        sums = self.file("SHA256SUMS", desktop.sums(self.root, names).encode())
+        files = packages.checksums(self.root)
+        self.assertEqual(set(files), set(names))
+        with patch.object(packages.platform, "machine", return_value="x86_64"):
+            with self.assertRaisesRegex(AssertionError, "different builds"):
+                packages.artifacts(self.root, self.root, files)
+        original = sums.read_text()
+        for bad in (original + original, original.replace(names[1], "../package.deb"),
+                    original.replace(names[0], names[1]), original.splitlines()[0]):
+            sums.write_text(bad)
+            with self.assertRaises(AssertionError):
+                packages.checksums(self.root)
+        sums.write_text(original)
+        (self.root / names[1]).write_bytes(b"truncated")
+        with self.assertRaisesRegex(AssertionError, "checksum"):
+            packages.checksums(self.root)
+
+    @unittest.skipUnless(shutil.which("dpkg-query"), "dpkg metadata client required")
+    def test_dpkg_inventory_supports_both_multiarched_and_legacy_lists(self):
+        arch = desktop.ARCHITECTURES[packages.platform.machine()]
+        status = ("Package: libc6\nStatus: install ok installed\nPriority: required\nSection: libs\n"
+                  f"Architecture: {arch}\nVersion: 2.36\nMaintainer: Fixture\nDescription: test\n")
+        for label, multi in (("multi", True), ("legacy", False)):
+            with self.subTest(mode=label):
+                src = self.root / label
+                db = self.root / "private" / label
+                info = src / "info"
+                info.mkdir(parents=True)
+                (src / "status").write_text(status + ("Multi-Arch: same\n" if multi else "") + "\n")
+                name = f"libc6:{arch}" if multi else "libc6"
+                (info / (name + ".list")).write_text("/usr/lib/libc.so.6\n")
+                (info / (name + ".postinst")).write_text("not an inventory file")
+                (src / "lock").touch()
+                if multi:
+                    (src / "arch-native").write_text(arch + "\n")
+                    (info / "format").write_text("1\n")
+                packages.copy_dpkg_inventory(src, db)
+                self.assertEqual((db / "info/format").exists(), multi)
+                self.assertEqual((db / "arch-native").exists(), multi)
+                self.assertFalse((db / "lock").exists())
+                self.assertFalse(any(db.rglob("*.postinst")))
+                packages.verify_dpkg_inventory(db, {"PATH": "/usr/bin:/bin"})
+                (db / "info" / (name + ".list")).unlink()
+                with self.assertRaisesRegex(AssertionError, "Incomplete dpkg inventory"):
+                    packages.verify_dpkg_inventory(db, {"PATH": "/usr/bin:/bin"})
+                self.assertTrue((info / (name + ".list")).is_file())
+
+    def test_inventory_rejects_redirected_metadata_and_partial_dpkg_searches(self):
+        src = self.root / "host"
+        info = src / "info"
+        info.mkdir(parents=True)
+        (src / "status").touch()
+        (info / "format").symlink_to(src / "status")
+        with self.assertRaisesRegex(AssertionError, "Invalid dpkg metadata"):
+            packages.copy_dpkg_inventory(src, self.root / "private")
+        for owners, warnings in [("libc6: /lib/libc.so.6", "missing list for another package"),
+                                 ("other: /lib/libc.so.6", ""), ("libc6: /lib/libc.so.5", "")]:
+            response = subprocess.CompletedProcess([], 0, stdout=owners, stderr=warnings)
+            with self.subTest(owners=owners), patch.object(subprocess, "run", return_value=response):
+                with self.assertRaisesRegex(AssertionError, "Incomplete dpkg inventory"):
+                    packages.verify_dpkg_inventory(src, {})
+
+    def test_private_desktop_filters_dev_auth_and_loader_environment(self):
+        keys = ("HOME", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+                "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                "XDG_CACHE_HOME", "WINIT_X11_SCALE_FACTOR")
+        isolated = packages.user_env(dict(dict.fromkeys(keys, "test"), PATH="/source/bin",
+                                          CAVETTO_DEV_RUNTIME_TOKEN="private", LD_LIBRARY_PATH="/source"))
+        self.assertEqual(isolated["PATH"], "/usr/bin:/bin")
+        self.assertNotIn("LD_LIBRARY_PATH", isolated)
+        self.assertNotIn("CAVETTO_DEV_RUNTIME_TOKEN", isolated)
+
+    def test_launcher_reads_peer_buttons_instead_of_matching_the_board_description(self):
+        for size, width, n, y, height in (((1024, 768), 207, 3, 117, 86),
+                                           ((960, 680), 193, 3, 117, 86),
+                                           ((960, 680), 92, 6, 105, 43)):
+            image = Image.new("RGB", size, "#0B0B0D")
+            draw = ImageDraw.Draw(image)
+            draw.rounded_rectangle((710, 141, 948, 185), 6, fill="#202022")
+            draw.text((715, 158), "Use Add to board in Reader. Files", fill="white")
+            with patch.object(installed, "ocr", return_value="Reader") as recognize:
+                self.assertIsNone(installed.button(image, "Reader", {}))
+                recognize.assert_not_called()
+            for i in range(n):
+                x = 22 + i * (width + 8)
+                draw.rounded_rectangle((x, y, x + width - 1, y + height - 1), 10, fill="#202022")
+            for index, label in ((0, "Reader"), (2, "Files")):
+                with (patch.object(installed, "ocr", side_effect=["Reader", "Board", "Files"]),
+                      patch.object(installed, "button_text", wraps=installed.button_text) as crop):
+                    point = installed.button(image, label, {})
+                self.assertEqual(point, (22 + index * (width + 8) + width // 2, y + height // 2))
+                self.assertEqual(crop.call_args.args[1][1], y + (height // 2 if n == 3 else 0))
+
+    def test_installed_manager_requires_matching_build_releases_and_frames(self):
+        target = "linux-manager-compact"
+        versions = {"bin/cavetto-dev": "cli", "cavetto-sdk.tgz": "sdk"}
+        summary = self.root / "summary.json"
+        events = [dict(event="signed", version=v, sha256=f"signed-{v}") for v in (1, 2)]
+        events.append(dict(event="verified", versions=[1], publisher_sha256="publisher",
+                           desktop_environment="isolated-x11", rendering="default"))
+        for _ in range(2):
+            events.append(dict(event="trusted-fingerprint", version=1, sha256="publisher"))
+            events.append(dict(event="opened-selection", version=1, digest="signed-1"))
+        for label in ("initial-application-saved", "initial-purge-cancel", "reinstall-application-opened"):
+            image = self.file(label + ".png", label.encode())
+            events.append(dict(event="frame", image=image.name, sha256=installed.sha256(image)))
+        events.append(dict(event="complete", desktop_exit=0, app_removed=True, private_data_removed=True))
+
+        def verify(**overrides):
+            data = dict(target=target, versions=versions, desktop_sha256="installed",
+                        events=[dict(item, target=target) for item in events])
+            data.update(overrides)
+            summary.write_text(json.dumps(data))
+            return installed.manager_evidence(self.root, target, "installed", versions)
+
+        self.assertEqual(verify()["summary_sha256"], installed.sha256(summary))
+        for override in (dict(versions={"bin/cavetto-dev": "previous"}), dict(desktop_sha256="other"),
+                         dict(target="linux-manager"), dict(events=[])):
+            with self.assertRaises(AssertionError):
+                verify(**override)
+        for row, field, value in ((2, "rendering", "diagnostic"), (3, "sha256", "untrusted"),
+                                  (4, "digest", "signed-2"), (-1, "private_data_removed", False),
+                                  (-2, "image", str(image)), (-2, "image", "../outside.png")):
+            with patch.dict(events[row], {field: value}), self.assertRaises(AssertionError):
+                verify()
+        image.write_bytes(b"changed")
+        with self.assertRaisesRegex(AssertionError, "screenshot"):
+            verify()
+
+    def test_manager_invocations_use_the_installed_binary_and_separate_evidence(self):
+        tools = self.file("kit/bin/cavetto-dev", b"cli")
+        sdk = self.file("kit/cavetto-sdk.tgz", b"SDK")
+        binary = self.file("installed/bin/cavetto", b"ELF")
+        options = SimpleNamespace(dev_home=tools.parents[1], sdk=sdk, portal_prefix=self.root, offline=True)
+        report = {"elf_sha256": installed.sha256(binary)}
+        with (patch.object(installed.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run,
+              patch.object(installed, "manager_evidence", return_value={}) as evidence):
+            installed.installed_managers(binary, self.root, self.root, report, options)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(evidence.call_count, 2)
+        for index, target in enumerate(("linux-manager", "linux-manager-compact")):
+            args = run.call_args_list[index].args[0]
+            self.assertEqual(args[args.index("--desktop") + 1], binary)
+            self.assertEqual(args[args.index("--out") + 1], self.root / target)
+            self.assertIn("--offline", args)
+            self.assertEqual("--compact" in args, bool(index))
+            self.assertEqual(report["managers"][target]["status"], "passed")
+        with patch.object(installed.subprocess, "run", return_value=SimpleNamespace(returncode=1)):
+            with self.assertRaisesRegex(AssertionError, "linux-manager failed"):
+                installed.installed_managers(binary, self.root, self.root, report, options)
+        self.assertEqual(report["managers"]["linux-manager"]["status"], "failed")
+
+    def test_manager_options_require_both_a_cli_kit_and_an_sdk(self):
+        for option in (["--sdk", "sdk.tgz"], ["--dev-home", "kit"], ["--offline"], ["--portal-prefix", "/usr"]):
+            argv = ["desktop", "--packages", "release", "--out", "reports", *option]
+            with (patch.object(sys, "argv", argv), patch.object(sys, "stderr", io.StringIO()) as err,
+                  self.assertRaises(SystemExit)):
+                installed.main()
+            self.assertIn("--dev-home and --sdk", err.getvalue())
+
+    def test_archive_rejects_different_directory_and_escaping_link(self):
+        archive = self.root / "sample.tar.gz"
+        name = "Cavetto-0.1.0-linux-x86_64"
+        with tarfile.open(archive, "w:gz") as tar:
+            parent = tarfile.TarInfo(name)
+            parent.type = tarfile.DIRTYPE
+            tar.addfile(parent)
+            for entry in (*desktop.installer.PAYLOAD, desktop.installer.SUMS):
+                info = tarfile.TarInfo(f"{name}/{entry}")
+                if entry == "cavetto":
+                    info.type, info.linkname = tarfile.SYMTYPE, "../elsewhere"
+                tar.addfile(info, io.BytesIO(b""))
+        for candidate in (name, "../" + name):
+            with self.assertRaisesRegex(ValueError, "desktop archive"):
+                desktop.extract_archive(archive, candidate, self.root)
+        self.assertFalse((self.root / name).exists())
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian package parser required")
+    def test_debian_artifact_rejects_maintainer_scripts_and_unexpected_payload(self):
+        self.file("staging/DEBIAN/control", b"Package: cavetto\nVersion: 1\nArchitecture: all\n"
+                  b"Maintainer: Test <noreply@example.org>\nDescription: test fixture\n")
+        meta = self.root / "staging/DEBIAN"
+        meta.chmod(0o755)
+        script = self.file("staging/DEBIAN/postinst", b"#!/bin/sh\nexit 0\n")
+        script.chmod(0o755)
+        self.file("staging/usr/bin/unexpected", b"unexpected")
+        for label, message in (("script", "control files"), ("payload", "payload")):
+            archive = self.root / (label + ".deb")
+            subprocess.run(["dpkg-deb", "--build", meta.parent, archive], check=True, capture_output=True)
+            with self.assertRaisesRegex(AssertionError, message):
+                packages.check_deb(archive, os.environ)
+            script.unlink(missing_ok=True)

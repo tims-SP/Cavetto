@@ -18,11 +18,12 @@ SPEC.loader.exec_module(MOD)
 
 def make_cell(platform="linux", arch="x86_64", framework="solid", mode="full", p50=2500, ops=120, t4=None):
     return {
-        "schema": "cavetto-standard-suite/v1",
+        "schema": "cavetto-standard-suite/v2",
         "mode": mode,
         "platform": platform,
         "arch": arch,
-        "backend": f"zed-v1.30.2-gpui_{platform}",
+        "backend": "rune",
+        "execution_mode": "web-wasi-worker" if platform == "web" else "native-window",
         "framework": framework,
         "db5_backend": "native_sqlite_wal",
         "sdk_action_rtt_us": {"samples": 5, "p50_us": p50, "p95_us": p50 + 500},
@@ -41,6 +42,182 @@ def make_cell(platform="linux", arch="x86_64", framework="solid", mode="full", p
 
 
 class TestCollectStandardBaseline(unittest.TestCase):
+    def collect(self, *docs, expected=(), strict=False):
+        with tempfile.TemporaryDirectory() as td:
+            for i, doc in enumerate(docs):
+                (Path(td) / f"{i}.json").write_text(json.dumps(doc))
+            return MOD.collect(Path(td), None, None, list(expected), "a" * 40, "200", ci_gate=strict)
+
+    def unsupported(self, **changes):
+        return {
+            "schema": MOD.SUITE_SCHEMA, "platform": "web", "arch": "wasm32",
+            "backend": "rune", "mode": "full", "browser": "webkit",
+            "framework": "solid", "status": "unsupported", "unsupported_reason": "no_worker",
+            "t4_gpu_present_latency_ms": None, **changes,
+        }
+
+    def test_reports_unsupported_separately_and_never_uses_it_for_coverage(self):
+        solid = make_cell("web", "wasm32")
+        uikit = make_cell("web", "wasm32", "uikit")
+        skip = self.unsupported()
+        report = self.collect(solid, uikit, skip, expected=["web"])
+        self.assertEqual([solid, uikit], report["cells"])
+        self.assertEqual([skip], report["unsupported"])
+        self.assertIn("no_worker", MOD.render_markdown(report))
+        with self.assertRaisesRegex(ValueError, "required full"):
+            self.collect(skip, self.unsupported(framework="uikit"), expected=["web"])
+        for key, value in (("t4_gpu_present_latency_ms", 20), ("unsupported_reason", " "), ("platform", ""),
+                           ("os_smoke", {"first_frame_ms": 12}), ("host_benchmark", solid["host_benchmark"])):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.collect(dict(skip, **{key: value}))
+
+    def test_coverage_requires_same_target_browser_and_mode(self):
+        linux = make_cell(framework="uikit")
+        for alternate in (make_cell(mode="bench"), make_cell(arch="aarch64")):
+            with self.subTest(alternate=alternate), self.assertRaisesRegex(ValueError, "required full"):
+                self.collect(linux, alternate, expected=["linux"])
+        for changes in ({"browser": "firefox"}, {"coop_coep": False}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "required full"):
+                self.collect(make_cell("web", "wasm32", "uikit"), dict(make_cell("web", "wasm32"), **changes),
+                             expected=["web"])
+
+    def test_rejects_failed_unknown_or_unmeasured_cells(self):
+        solid = make_cell()
+        for changes in (
+            {"execution_mode": "native-headless"}, {"status": "failed"}, {"mode": "other"}, {"backend": "different"},
+            {"first_frame_ms": float("nan")}, {"t4_gpu_present_latency_ms": 12},
+            {"sdk_action_rtt_us": None}, {"host_benchmark": None},
+            {"sdk_action_rtt_us": {"samples": False, "p50_us": 1, "p95_us": 1}},
+            {"host_benchmark": dict(solid["host_benchmark"], p95_us=0)},
+            {"host_benchmark": dict(solid["host_benchmark"], dropped_or_overwritten=1)},
+            {"host_benchmark": dict(solid["host_benchmark"], t4_gpu_present_latency_ms=1)},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.collect(dict(solid, **changes))
+        for key in ("mode", "execution_mode", "t4_gpu_present_latency_ms"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.collect({k: v for k, v in solid.items() if k != key})
+
+    def test_sdk_fallback_must_have_actual_rtt_samples(self):
+        cell = make_cell("web", "wasm32")
+        frames = [dict(event_sequence=i, store_sequence=2*i, scene_revision=i+6,
+                       frame_id=f"web-frame-{i}", rtt_us=22) for i in range(1, 6)]
+        cell["host_benchmark"] = {"mode": "sdk_host_input_fallback", "steps": 5, "framework": "solid",
+                                  "confirmed_frames": frames, "dropped_or_overwritten": 0,
+                                  "t4_gpu_present_latency_ms": None}
+        self.assertEqual([cell], self.collect(cell)["cells"])
+        kit = dict(cell, framework="uikit", host_benchmark=dict(cell["host_benchmark"], framework="uikit",
+                                                               mode="sdk_ui_act_fallback"))
+        self.assertEqual([kit], self.collect(kit)["cells"])
+        for changes in ({"confirmed_frames": None}, {"confirmed_frames": frames[:-1]},
+                        {"mode": "sdk_host_input_fallback"}, {"framework": "solid"}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "SDK"):
+                self.collect(dict(kit, host_benchmark={**kit["host_benchmark"], **changes}))
+        for field in ("event_sequence", "store_sequence", "scene_revision", "frame_id", "rtt_us"):
+            for value in (None, False, 0 if field == "rtt_us" else frames[0][field]):
+                invalid = [*frames[:-1], {**frames[-1], field: value}]
+                with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "SDK frame"):
+                    self.collect(dict(kit, host_benchmark=dict(kit["host_benchmark"], confirmed_frames=invalid)))
+        cell["host_benchmark"]["steps"] = 6
+        with self.assertRaisesRegex(ValueError, "too few"):
+            self.collect(cell)
+
+    def test_source_identity_is_checked_per_cell_and_parity_document(self):
+        meta = {"commit_sha": "a" * 40, "ci_run_id": "200"}
+        solid = dict(make_cell(), first_frame_ms=1, scenario_replay={"replays": 20, "total_ms": 10, "events_recorded": 20}, **meta)
+        parity = {"schema": MOD.PARITY_SCHEMA, "frameworks": ["solid"], "uikit_components": 81,
+                  "t4_gpu_present_latency_ms": None, **meta}
+        self.assertTrue(self.collect(solid, parity, strict=True)["source_matched"])
+        self.assertFalse(self.collect(make_cell())["source_matched"])
+        with self.assertRaisesRegex(ValueError, "commit_sha"):
+            self.collect(make_cell(), strict=True)
+        with self.assertRaisesRegex(ValueError, "commit_sha"):
+            self.collect(dict(solid, commit_sha="b" * 40))
+        with self.assertRaisesRegex(ValueError, "ci_run_id"):
+            self.collect(solid, dict(parity, ci_run_id="201"), strict=True)
+        with self.assertRaisesRegex(ValueError, "duplicate parity"):
+            self.collect(solid, parity, parity)
+        with self.assertRaisesRegex(ValueError, "Duplicate cell"):
+            self.collect(solid, solid)
+
+    def test_ci_gate_requires_workflow_cells_and_replay_proof(self):
+        identity = {"commit_sha": "a" * 40, "ci_run_id": "200"}
+        measured = dict(identity, first_frame_ms=1)
+        parity = {"schema": MOD.PARITY_SCHEMA, "frameworks": ["solid"], "uikit_components": 81,
+                  "t4_gpu_present_latency_ms": None, **identity}
+        replay = {"replays": 20, "total_ms": 10, "events_recorded": 20}
+        solid = dict(make_cell(), scenario_replay=replay, **measured)
+        uikit = dict(make_cell(framework="uikit"), **measured)
+        bench = dict(make_cell(mode="bench"), sdk_action_rtt_us={"samples": 0}, **measured)
+        self.collect(parity, solid, uikit, bench, strict=True, expected=["linux"])
+        with self.assertRaisesRegex(ValueError, "required full"):
+            self.collect(parity, solid, uikit, strict=True, expected=["linux"])
+        with self.assertRaisesRegex(ValueError, "Missing .*parity"):
+            self.collect(solid, uikit, bench, strict=True, expected=["linux"])
+        with self.assertRaisesRegex(ValueError, "recorded replays"):
+            self.collect(parity, dict(solid, scenario_replay=None), uikit, bench, strict=True, expected=["linux"])
+        with self.assertRaisesRegex(ValueError, "first_frame_ms"):
+            self.collect(parity, solid, uikit, dict(bench, first_frame_ms=None), strict=True, expected=["linux"])
+
+        web = dict(measured, browser="chromium", coop_coep=True)
+        cells = [dict(make_cell("web", "wasm32", fw), **web) for fw in ("solid", "uikit", "redux")]
+        cells[0]["scenario_replay"] = dict(replay, replays=5)
+        self.collect(*cells, strict=True, expected=["web"])
+        with self.assertRaisesRegex(ValueError, "required full"):
+            self.collect(*cells[:2], strict=True, expected=["web"])
+        with self.assertRaisesRegex(ValueError, "required full"):
+            self.collect(*cells[:2], dict(cells[2], browser="firefox"), strict=True, expected=["web"])
+
+    def test_android_ci_separates_release_launch_from_debug_control(self):
+        sample = {"width": 1920, "height": 1200, "max_stddev": 11.5, "sha256": "c" * 64}
+        release = {"apk_variant": "release", "library_sha256": "b" * 64, "pid": 321, "focused": True,
+                   "run_as_denied": True, "draw": True, "screenshot": sample}
+        smoke = {"apk_variant": "debug", "library_sha256": "b" * 64, "release_smoke": release,
+                 "real_input_tap": [150, 80], "screenshot": sample}
+        cell = dict(make_cell("android", framework="uikit"), db5_backend="mobile_sandbox_sqlite",
+                    commit_sha="a" * 40, ci_run_id="200", first_frame_ms=33.2)
+        self.collect(dict(cell, os_smoke=smoke), strict=True)
+        for bad in (None, {}, dict(smoke, apk_variant="release"), dict(smoke, library_sha256="d" * 64),
+                    dict(smoke, release_smoke=dict(release, run_as_denied=False)),
+                    dict(smoke, release_smoke=dict(release, focused=1)),
+                    dict(smoke, release_smoke=dict(release, draw=False)),
+                    dict(smoke, release_smoke=dict(release, screenshot=dict(sample, max_stddev=0))),
+                    dict(smoke, screenshot=dict(sample, sha256="missing")),
+                    dict(smoke, real_input_tap=[1920, 50]), dict(smoke, real_input_tap=[1, -1])):
+            with self.subTest(smoke=bad), self.assertRaises(ValueError):
+                self.collect(dict(cell, os_smoke=bad), strict=True)
+        # Earlier reports remain available for historical comparisons.
+        self.collect(cell, strict=False)
+
+    def test_historical_measurements_never_pass_the_current_regression_gate(self):
+        baseline = ROOT / "benchmarks/results/standard-baseline.json"
+        raw = json.loads(baseline.read_text())
+        with self.assertRaisesRegex(ValueError, "incompatible suite schema"):
+            self.collect(make_cell(), raw["cells"][0])
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "current.json").write_text(json.dumps(make_cell()))
+            with self.assertRaisesRegex(ValueError, "invalid standard baseline"):
+                MOD.collect(Path(td), None, baseline, [], "local", "0")
+            candidate = MOD.collect(Path(td), None, Path(td) / "missing.json", [], "local", "0")
+        self.assertEqual(candidate["comparison_status"], "unverified")
+        self.assertIn("unverified", MOD.render_markdown(candidate))
+
+    def test_ci_rejects_untraceable_and_self_comparisons(self):
+        cell = dict(make_cell(framework="uikit"), commit_sha="a" * 40, ci_run_id="3", first_frame_ms=50)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)
+            (path / "current.json").write_text(json.dumps(cell))
+            baseline = path / "reference.json"
+            for matched, run, recorded in ((False, "1", "1"), (True, "3", "3"), (True, "1", "2")):
+                baseline.write_text(json.dumps(dict(schema=MOD.BASELINE_SCHEMA, cells=[dict(cell, ci_run_id=recorded)],
+                                                    source_matched=matched, ci_run_id=run, commit_sha="a" * 40)))
+                with self.assertRaisesRegex(ValueError, "independently recorded CI baseline"):
+                    MOD.collect(path, None, baseline, [], "a" * 40, "3", ci_gate=True)
+            baseline.write_text(json.dumps(dict(schema=MOD.BASELINE_SCHEMA, cells=[dict(cell, ci_run_id="1")],
+                                                source_matched=True, ci_run_id="1", commit_sha="a" * 40)))
+            report = MOD.collect(path, None, baseline, [], "a" * 40, "3", ci_gate=True)
+            self.assertEqual(report["comparison_status"], "compared")
+
     def test_rejects_non_null_t4(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "cell.json"
@@ -60,7 +237,7 @@ class TestCollectStandardBaseline(unittest.TestCase):
             base_dir = td_path / "base"
             base_dir.mkdir()
             base_doc = {
-                "schema": "cavetto-standard-baseline/v1",
+                "schema": "cavetto-standard-baseline/v2",
                 "cells": [
                     make_cell(framework="solid", p50=25_000, ops=100),
                     make_cell(framework="uikit", p50=25_000, ops=100),

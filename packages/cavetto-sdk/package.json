@@ -1,0 +1,79 @@
+{
+  "name": "@cavetto/sdk",
+  "version": "0.1.0",
+  "description": "Solid 2 application SDK, UI Kit and project compiler for Cavetto",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "files": [
+    "dist"
+  ],
+  "bin": {
+    "cavetto-app": "dist/cli.mjs"
+  },
+  "scripts": {
+    "prepack": "node ../../tools/package-sdk.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/types/packages/cavetto-sdk/src/index.d.ts",
+      "development": "./dist/debug/index.js",
+      "default": "./dist/release/index.js"
+    },
+    "./comptime": {
+      "types": "./dist/types/tools/define-macro.d.ts",
+      "default": "./dist/define-macro.ts"
+    },
+    "./ui": {
+      "types": "./dist/types/packages/ui-kit/solid/index.d.ts",
+      "development": "./dist/debug/ui.js",
+      "default": "./dist/release/ui.js"
+    },
+    "./tokens": {
+      "types": "./dist/types/packages/ui-kit/tokens.d.ts",
+      "development": "./dist/debug/tokens.js",
+      "default": "./dist/release/tokens.js"
+    },
+    "./jsx-runtime": {
+      "types": "./dist/types/jsx-runtime.d.ts",
+      "development": "./dist/debug/renderer.js",
+      "default": "./dist/release/renderer.js"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./dist/types/jsx-runtime.d.ts",
+      "development": "./dist/debug/renderer.js",
+      "default": "./dist/release/renderer.js"
+    }
+  },
+  "dependencies": {
+    "@babel/core": "7.28.5",
+    "@babel/plugin-transform-typescript": "7.28.5",
+    "@solidjs/babel-plugin": "2.0.4",
+    "@solidjs/universal": "2.0.5",
+    "esbuild": "0.25.12",
+    "solid-js": "2.0.5",
+    "typescript": "7.0.2"
+  },
+  "cavetto": {
+    "layer": "L3-core",
+    "owner_domain": "DOM-FRM",
+    "component": "CMP-SOLID-ADAPTER",
+    "role": "第三方应用 SDK、Solid 入口及应用私有存储",
+    "specs": [
+      "docs/specs/scene-and-host.md",
+      "docs/specs/runtime-and-core.md",
+      "docs/specs/capability-and-platform.md",
+      "docs/ui-kit/README.md"
+    ],
+    "contracts": [
+      "CTR-HOST-CONTRACT-0.1",
+      "CTR-SPIDERMONKEY-RUNTIME",
+      "CTR-UIK-ARCH-0.1"
+    ],
+    "concepts": [
+      "CON-SOLID-RENDERER",
+      "CON-UI-KIT"
+    ]
+  }
+}

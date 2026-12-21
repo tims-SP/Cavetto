@@ -1,10 +1,14 @@
 # B4 and T5.6 on the GPUI Host
 
-The [runner](../../../tools/bench/run_motion_host.py) captures one complete
+## Historical scope
+
+The results and reproduction commands below apply to the [original checkout](https://github.com/tims-SP/Cavetto/tree/2c7a219d27e72f261bbbc8a8215b8d1b99f1c790). Use the [current procedure](#current-measurement-procedure) for a fresh [Rune](../../../docs/specs/rune-backend.md) run. Keep all previously recorded samples and hashes separate.
+
+The [runner](https://github.com/tims-SP/Cavetto/blob/2c7a219d27e72f261bbbc8a8215b8d1b99f1c790/tools/bench/run_motion_host.py) captures one complete
 sequence from each browser workload under Chromium requestAnimationFrame.
 It serves the original modules through local Playwright routing. Each native
 run applies the same sequence of batches to a fresh Rust Scene in a real
-[GPUI window](../../../crates/cavetto-gpui-host-renderer/examples/motion_host.rs).
+[GPUI window](https://github.com/tims-SP/Cavetto/blob/2c7a219d27e72f261bbbc8a8215b8d1b99f1c790/crates/cavetto-gpui-host-renderer/examples/motion_host.rs).
 The Host samples its own live clock. JS and GPUI run in separate processes
 and at different times. This isolates the native leg and excludes any timing
 claim for IPC, the engine bridge, or end-to-end application response.
@@ -26,7 +30,7 @@ Across 1,260 native updates, all 42 injected clicks reached the expected B4
 target and no Host Motion command gaps were detected. T5.6 exceeded the
 diagnostic trace capacity. The raw paint records remain available independently.
 
-## Reproduction on Linux
+## Historical reproduction on Linux
 
 Prepare the repository's pinned GPUI checkout as for other desktop runs.
 Use a working Vulkan driver and install Chromium, Python Playwright, Xvfb,
@@ -81,8 +85,8 @@ and has no preceding paint interval.
 
 ## Recovery and continuity checks
 
-The [Scene tests](../../../crates/cavetto-scene-mutation/tests/motion_gap.rs)
-and [Host tests](../../../crates/cavetto-gpui-host-renderer/tests/motion_resync.rs)
+The [Scene tests](https://github.com/tims-SP/Cavetto/blob/2c7a219d27e72f261bbbc8a8215b8d1b99f1c790/crates/cavetto-scene-mutation/tests/motion_gap.rs)
+and [Host tests](https://github.com/tims-SP/Cavetto/blob/2c7a219d27e72f261bbbc8a8215b8d1b99f1c790/crates/cavetto-gpui-host-renderer/tests/motion_resync.rs)
 exercise the 1,000 → 4,097 lagging-reader case. The first available command
 is 2,050. The Host refuses the whole dependent suffix, cancels ongoing
 presentation once, exposes MOTION_SEQUENCE_GAP, restores accessibility policy
@@ -91,7 +95,7 @@ arrive, logical Scene attributes control presentation. Lost animation
 trajectories cannot be reconstructed. A second up-to-date mount continues
 independently.
 
-The [Motion tests](../../../crates/cavetto-motion/tests/continuity.rs) sample
+The [Motion tests](https://github.com/tims-SP/Cavetto/blob/2c7a219d27e72f261bbbc8a8215b8d1b99f1c790/crates/cavetto-motion/tests/continuity.rs) sample
 size-only progress, reversal velocity, resize handoff, identity reuse,
 reduced motion, idle scheduling and missing layouts. A shared transition
 gets one layout opportunity to obtain its participants. If either is still
@@ -102,3 +106,16 @@ use deterministic state and are separate from live paint timings.
 cargo test --locked -p cavetto-motion -p cavetto-scene-mutation -p cavetto-gpui-host-renderer \
   --lib --test continuity --test motion_gap --test motion_resync
 ```
+
+## Current measurement procedure
+
+Build the [current example](../../../crates/cavetto-rune-host-renderer/examples/motion_host.rs) and start the [runner](../../../tools/bench/run_motion_host.py) on a fresh Xvfb display. Set `CAVETTO_DISPLAY` to the actual screen configuration and renderer observed for the run. Install Chromium, Playwright for Python, Xvfb, xauth and xdotool.
+
+```sh
+cargo build --locked --profile bench-release -p cavetto-rune-host-renderer --example motion_host
+xvfb-run -a -s '-screen 0 1280x900x24' python3 tools/bench/run_motion_host.py \
+  --binary target/bench-release/examples/motion_host --out "$(mktemp -d)" \
+  --display "$CAVETTO_DISPLAY" --clicks 6
+```
+
+These commands define a new run. This report contains no measured Rune baseline.

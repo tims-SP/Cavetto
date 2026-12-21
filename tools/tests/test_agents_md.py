@@ -63,7 +63,7 @@ class TestAgentsMd(unittest.TestCase):
 
     def test_macro_architecture_present(self):
         text = AGENTS_MD.read_text(encoding="utf-8")
-        for marker in ("L1", "L2", "L3", "L4", "L5", "L6", "EX-GPUI-UPSTREAM"):
+        for marker in ("L1", "L2", "L3", "L4", "L5", "L6", "Rune"):
             self.assertIn(marker, text, f"missing required architectural marker: {marker}")
 
 

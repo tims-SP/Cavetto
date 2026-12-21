@@ -1,0 +1,45 @@
+{
+  "current": {
+    "sha256": "bb7a89d2ca2c4b07f486437ff96e6f613eb48084f16dcb603f834b39086c1803",
+    "file": "effects-scroll.json"
+  },
+  "browser": "156.0.8078.79",
+  "inputs_match_current_except_recorded_fields": true,
+  "checks": {
+    "legacy_page": {
+      "result": "legacy_wheel_rejection_verified",
+      "wheel": {
+        "scrollRejection": "UNSUPPORTED_CAPABILITY",
+        "unmoved": true,
+        "subsequentActivation": "tab-compositor-btn"
+      },
+      "requested": "legacy_wheel_rejection",
+      "captures": {
+        "compositor.png": "1dc66c89594142db0dc0061ffbc549e4e50fe1962ae38c61ca3174d77d62efdb",
+        "hud.png": "df5eefc4356e5df7f7e7cdc192d0ec62b835b181956a242903f7815cab44c6f0"
+      },
+      "changed_inputs": {
+        "cavetto-web-runtime.js": "2c47b5c680d099fea4a043197eb0c371078883bd18f0c5912dade9eccb69c825"
+      },
+      "raw_report_sha256": "d345adba8bb402ee49456c71573ad0d2dd7e18d7835c09a26f4ae6f47653ea9d"
+    },
+    "legacy_wasm": {
+      "result": "legacy_wheel_rejection_verified",
+      "wheel": {
+        "scrollRejection": "UNSUPPORTED_CAPABILITY",
+        "unmoved": true,
+        "subsequentActivation": "tab-compositor-btn"
+      },
+      "requested": "legacy_wheel_rejection",
+      "captures": {
+        "compositor.png": "04ed1484fe04f95e53e1fd86b21f43a7a0331277fd6aba494b210e52593871e5",
+        "hud.png": "c11528646a5b48d98839667c3f97a60e75ec1045f7227a40178fab8b4ac84feb"
+      },
+      "changed_inputs": {
+        "cavetto_rune_web_host_bg.wasm": "390beef4a3d85182b260f640a1c01855cae30d66ed4d6f2f710e646646eb7ba8",
+        "cavetto_rune_web_host.js": "dcf4514c29b8ed153f7f4d0d392934380415039f846f83be3b1d42a1c88d17e8"
+      },
+      "raw_report_sha256": "2a141600742479709edc3dc567c54d22577aea22e6f0f4532828ebdfce99a768"
+    }
+  }
+}

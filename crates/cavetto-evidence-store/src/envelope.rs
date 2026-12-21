@@ -1,4 +1,4 @@
-//! Typed Evidence Record Envelope & Execution Context matching schemas/evidence/0.1/.
+//! Typed Evidence Record Envelope & Execution Context matching schemas/evidence/0.2/.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,13 @@ use std::sync::{
     OnceLock,
 };
 use std::time::Instant;
+
+/// The schema generation applies to persisted records, recordings and diagnostics.
+pub const ENVELOPE_VERSION: u32 = 2;
+/// Distribution version of the evidence schema and diagnostic bundle.
+pub const EVIDENCE_VERSION: &str = "0.2";
+/// Stable event name for successful Host input dispatch on any backend.
+pub const HOST_INPUT_DISPATCHED: &str = "host.input.dispatched";
 
 static MONOTONIC_EPOCH: OnceLock<Instant> = OnceLock::new();
 static MONOTONIC_HIGH_WATER: AtomicU64 = AtomicU64::new(0);
@@ -57,8 +64,9 @@ pub enum CaptureLevel {
 #[serde(rename_all = "snake_case")]
 pub enum ProducerKind {
     Runtime,
-    Gpui,
-    Hermes,
+    Host,
+    #[serde(rename = "spidermonkey")]
+    SpiderMonkey,
     Framework,
     ApplicationProvider,
     TestControl,
@@ -80,7 +88,7 @@ pub enum OriginActor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OriginChannel {
-    GpuiUi,
+    HostUi,
     Cli,
     Mcp,
     TestSdk,
@@ -180,7 +188,7 @@ pub struct CaptureInfo {
 }
 
 /// Canonical Runtime ExecutionContext propagated explicitly across async tasks,
-/// Hermes owner-thread commands, framework callbacks, hooks, and dependency calls.
+/// SpiderMonkey owner-thread commands, framework callbacks, hooks, and dependency calls.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutionContext {
     pub runtime_process_instance_id: String,
@@ -236,7 +244,7 @@ pub struct EvidenceRecordEnvelope {
 
 impl EvidenceRecordEnvelope {
     pub fn validate(&self) -> Result<(), String> {
-        if self.envelope_version != 1 {
+        if self.envelope_version != ENVELOPE_VERSION {
             return Err(format!("unsupported envelope_version {}", self.envelope_version));
         }
         if self.record_id.is_empty() {
@@ -295,12 +303,45 @@ impl EvidenceRecordEnvelope {
                 }
             }
             RecordKind::Event => {
+                if self.event_name == HOST_INPUT_DISPATCHED && !self.valid_host_input() {
+                    return Err("invalid host.input.dispatched payload or origin".into());
+                }
                 if !is_known_event_name(&self.event_name) {
                     return Err(format!("unknown closed event_name {}", self.event_name));
                 }
             }
         }
         Ok(())
+    }
+}
+
+impl EvidenceRecordEnvelope {
+    // Reject raw input values, keys and arbitrary metadata at the persistence
+    // boundary. A dispatch does not by itself prove that a frame was drawn.
+    fn valid_host_input(&self) -> bool {
+        let p = &self.payload;
+        let field = |key: &str| p.get(key).and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+        let backend = p["backend"].as_str().unwrap_or_default();
+        if self.payload_version != 1
+            || self.producer.kind != ProducerKind::Host
+            || self.producer.scope.as_deref().is_none_or(str::is_empty)
+            || self.context.session_id.as_deref().is_none_or(str::is_empty)
+            || self.context.generation_id.as_deref().is_none_or(str::is_empty)
+            || self.context.runtime_process_instance_id.as_deref().is_none_or(str::is_empty)
+            || backend.len() > 64
+            || !backend.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            || !backend.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
+            || !field("host_event_id")
+            || !field("input_kind")
+            || p["scene_revision"].as_u64().is_none()
+            || p.get("target_element_id").is_some() && !field("target_element_id")
+            || p.as_object().is_none_or(|obj| obj.keys().any(|key| !matches!(
+                key.as_str(), "backend" | "host_event_id" | "input_kind" | "target_element_id" | "scene_revision"
+            )))
+        {
+            return false;
+        }
+        true
     }
 }
 
@@ -322,10 +363,11 @@ pub fn is_known_event_name(name: &str) -> bool {
             | "network.gateway.request"
             | "operation.accepted"
             | "operation.stage.completed"
+            | "operation.stage.not_required"
             | "operation.stage.failed"
             | "operation.stage.timed_out"
             | "operation.stage.unsupported"
-            | "gpui.input.dispatched"
+            | HOST_INPUT_DISPATCHED
             | "scene.committed"
             | "frame.completed"
             | "framework.flush.completed"

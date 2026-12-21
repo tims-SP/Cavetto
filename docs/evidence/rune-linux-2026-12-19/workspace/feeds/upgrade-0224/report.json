@@ -1,0 +1,310 @@
+{
+  "flow": "upgrade",
+  "launches": [
+    {
+      "phase": "previous",
+      "executable": "a1900eb11ece385d38d350f72806bf5953cfdfce55c2d9bcc2e15197af0edf1a",
+      "override": false,
+      "exit": 0
+    },
+    {
+      "phase": "upgrade",
+      "executable": "9118dc79c47cf55548586f200378838c0c2d493546d7b1c393deb0f54b816194",
+      "override": false,
+      "exit": 0
+    },
+    {
+      "phase": "enabled",
+      "executable": "9118dc79c47cf55548586f200378838c0c2d493546d7b1c393deb0f54b816194",
+      "override": false,
+      "exit": 0
+    }
+  ],
+  "frames": [
+    {
+      "name": "previous-home",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568",
+      "visible": [
+        "Cavetto",
+        "Canvas"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Reader",
+        "at": [
+          118,
+          175
+        ]
+      }
+    },
+    {
+      "name": "first-article",
+      "sha256": "abf690062ebd3bd0813d68a422d360690e4e9ebf8b4fb01982ad8fd45024080d",
+      "visible": [
+        "Save a story for later",
+        "Feed reader"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Next",
+        "at": [
+          172,
+          184
+        ]
+      }
+    },
+    {
+      "name": "previous-position",
+      "sha256": "3c6ed8449b32483fc32851779b32402652ac93419b25296813a2261041288c93",
+      "visible": [
+        "Bring your own reading list"
+      ],
+      "absent": []
+    },
+    {
+      "name": "upgrade-home",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568",
+      "visible": [
+        "Cavetto",
+        "Canvas"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Reader",
+        "at": [
+          118,
+          175
+        ]
+      }
+    },
+    {
+      "name": "previous-role",
+      "sha256": "2b63c9a3a81709449a413fef515f08295238d0e4fe8b45b4b3c57759170f52f3",
+      "visible": [
+        "Save a story for later",
+        "Continue reading"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Source",
+        "at": [
+          481,
+          139
+        ]
+      }
+    },
+    {
+      "name": "old-permissions",
+      "sha256": "59de5a4e6bec8a71db58a7182b0df09bdf4a0e80ef7846708838d49b8c6b2020",
+      "visible": [
+        "Welcome feed",
+        "Reader update"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Enable local feeds",
+        "at": [
+          480,
+          244
+        ]
+      }
+    },
+    {
+      "name": "review",
+      "sha256": "5fdea4d8929c2123e79193645c580a00fa59fe26f57b0b2921697edfdbc363ac",
+      "visible": [
+        "one file at a time",
+        "sharing with Board"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Cancel",
+        "at": [
+          59,
+          287
+        ]
+      }
+    },
+    {
+      "name": "cancel-update",
+      "sha256": "617641ad33e692430b967ac46c10fb9480bcd9030acd6c4bcd2ef17f05ffe136",
+      "visible": [
+        "reading list is unchanged"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Enable local feeds",
+        "at": [
+          480,
+          244
+        ]
+      }
+    },
+    {
+      "name": "consent",
+      "sha256": "5fdea4d8929c2123e79193645c580a00fa59fe26f57b0b2921697edfdbc363ac",
+      "visible": [
+        "one file at a time",
+        "sharing with Board"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Update Reader",
+        "at": [
+          147,
+          287
+        ]
+      }
+    },
+    {
+      "name": "updated",
+      "sha256": "0cf687f80e36d4b05853fad01309c539c18f7075bc51eb8df61786724623da8c",
+      "visible": [
+        "Reader updated",
+        "Open feed",
+        "sharing is off"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Apps",
+        "at": [
+          374,
+          29
+        ]
+      }
+    },
+    {
+      "name": "permission-lost",
+      "sha256": "42268d1ebe7983328642ac8bf515f67cc7a52b1cb654d5ce94abaaf4731b021c",
+      "visible": [
+        "Not allowed"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Review access",
+        "at": [
+          873,
+          187
+        ]
+      }
+    },
+    {
+      "name": "allow",
+      "sha256": "d695322684aa8d681831f7c6633ccdf840057bcc52eb067a21bf32ec1262bab2",
+      "visible": [
+        "Allow Board to read"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Allow sharing",
+        "at": [
+          173,
+          298
+        ]
+      }
+    },
+    {
+      "name": "restored",
+      "sha256": "18344f1df6f3aa277728ee63992ba8567a8bbbb790cc8f103de4bd9dd59401fa",
+      "visible": [
+        "Revoke",
+        "Access allowed for the current installation"
+      ],
+      "absent": [
+        "Review access",
+        "Allow sharing"
+      ],
+      "click": {
+        "label": "Home",
+        "at": [
+          268,
+          28
+        ]
+      }
+    },
+    {
+      "name": "return",
+      "sha256": "53a42a16ae4d54763b037380415c9accc4463e80e42f2673c7e3f9cda62d4391",
+      "visible": [
+        "Canvas"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Reader",
+        "at": [
+          118,
+          175
+        ]
+      }
+    },
+    {
+      "name": "resume",
+      "sha256": "959f30611b6407a7572fb1e02a47145358314b8985590a68c6da5919ac5bb8f6",
+      "visible": [
+        "Save a story for later"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Continue reading",
+        "at": [
+          872,
+          139
+        ]
+      }
+    },
+    {
+      "name": "same-position",
+      "sha256": "a0e52fafe443500cb6c426b83ff06474aac8b2f1a47a1cab48789ed297cb5b6e",
+      "visible": [
+        "Bring your own reading list",
+        "Add to board"
+      ],
+      "absent": [
+        "Article sharing is off"
+      ]
+    },
+    {
+      "name": "enabled-home",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568",
+      "visible": [
+        "Cavetto",
+        "Canvas"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Reader",
+        "at": [
+          118,
+          175
+        ]
+      }
+    },
+    {
+      "name": "version-kept",
+      "sha256": "2b63c9a3a81709449a413fef515f08295238d0e4fe8b45b4b3c57759170f52f3",
+      "visible": [
+        "Save a story for later"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Source",
+        "at": [
+          481,
+          139
+        ]
+      }
+    },
+    {
+      "name": "new-permissions",
+      "sha256": "9383abc29aba000720d9fb1b26b36a086434e47d6ffb5de435bdc606092c1d18",
+      "visible": [
+        "Open feed",
+        "Welcome feed"
+      ],
+      "absent": [
+        "Enable local feeds"
+      ]
+    }
+  ],
+  "passed": true
+}

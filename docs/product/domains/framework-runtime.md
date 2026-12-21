@@ -1,38 +1,19 @@
 # DOM-FRM — Framework Runtime
 
-> **Accepted target:** [SpiderMonkey Runtime Design](../../specs/runtime-and-core.md) and [migration plan](../../specs/runtime-and-core.md), FTR-FRM-010. The descriptions of Hermes, HBC and JSI below describe the currently implemented baseline. Do not extend Hermes as the long-term engine or claim [SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) has inherited its verification.
+[Catalog](../catalog.json) · [Runtime and Core](../../specs/runtime-and-core.md) · [Scene and Host](../../specs/scene-and-host.md)
 
-- **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-FRM`)
+## Current path
 
-## 1. Domain Boundary & Responsibilities
+- [FTR-FRM-004](../feature-catalog.md#ftr-frm-004) owns the [Solid 2 renderer](../../../renderers/solid.ts::render). Reactive code produces typed Scene mutations. It does not depend on a browser DOM, a specific native widget or a drawing API.
+- [FTR-FRM-010](../feature-catalog.md#ftr-frm-010) owns SpiderMonkey execution, generation-scoped application state, native and WASI builds, local [Stencil](../../../crates/cavetto-spidermonkey/src/stencil.rs) caching and the bridge to Rust. Application bundles carry JavaScript. A cache miss or invalidated local compilation must be recoverable from that source.
+- The native execution owner and [Web Worker](../../../crates/cavetto-spidermonkey/src/lib.rs::run_worker) serialize calls into the VM. Development operations use authorized runtime controls. [Debugger availability](development-runtime.md) varies by execution environment. Always confirm capabilities on the running target.
 
-Owns JavaScript VM lifecycle ([SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) Native & WASI Worker + Stencil cache), the [SolidJS](../../specs/scene-and-host.md) 2.0 custom universal renderer, and the forward JS-to-Rust mutation emission sink into Rust [`Scene`](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene).
+## Adjacent responsibilities
 
-## 2. Explicit Non-Goals
+[DOM-SCN](scene-rendering.md) validates complete mutation batches, publishes [Scene](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene) snapshots and maps them to the [Rune Host](../../specs/rune-backend.md). [DOM-INP](input-events.md) routes normalized events to live listeners. [DOM-CAP](platform-capabilities.md) enforces application authority. Creating a JS realm or running a Worker grants no filesystem, network or cross-application access by itself.
 
-- Does **not** interpret [GPUI](../../specs/gpui-backend.md) layout/paint primitives or render UI elements ([`DOM-SCN`](scene-rendering.md)).
-- Does **not** own GPUI host input hit-testing or reverse host-to-SpiderMonkey event routing ([`DOM-INP`](input-events.md)).
-- Does **not** normalize framework reactive internals into one synthetic state engine; [Solid 2](../../specs/scene-and-host.md) keeps native reactivity ([DevTools control plane](../../specs/dev-runtime-control-plane.md)).
+Exercise a bundle through real input, callback, framework flush, commit and drawing on each target. Test failed evaluation, replacement, stale callbacks, storage and cache failures, worker shutdown and generation changes separately. A successful native run does not establish browser or mobile acceptance.
 
-## 3. Capabilities
+## Historical scope
 
-### Selected runtime migration
-- [`FTR-FRM-010`](../feature-catalog.md#ftr-frm-010): SpiderMonkey six-platform target, device-local [Stencil](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) compilation/cache, isolated application Runtime/Realm, Rust Capability bridge, engine-level debugging and replacement of the existing Hermes execution chain. See the target design and migration plan above.
-
-### VM & Bytecode Execution
-- [`FTR-FRM-001`](../features/FTR-FRM-001-lean-hermes-vm-lifecycle.md): Thread-affine Full Hermes VM (`cavetto-hermes-sys` full archive) and Emscripten Full WASM runtime lifecycle (`eval_hbc` + isolated `eval_source`).
-- [`FTR-FRM-002`](../feature-catalog.md#ftr-frm-002): Deterministic HBC `v99` bundle compilation from `HEAD` via `hermesc` and Node/esbuild build pipeline.
-
-### Framework Adapters
-- [`FTR-FRM-004`](../feature-catalog.md#ftr-frm-004): SolidJS 2.0.5 universal renderer (`apps/solid`, `renderers/solid.js`) — sole authoritative UI framework; the migration plan is historical (superseding deprecated [`FTR-FRM-003`](../feature-catalog.md#ftr-frm-003), [`FTR-FRM-005`](../feature-catalog.md#ftr-frm-005), [`FTR-FRM-006`](../feature-catalog.md#ftr-frm-006)).
-
-### JS-to-Rust Bridge
-- [`FTR-FRM-007`](../feature-catalog.md#ftr-frm-007): In-process JSI `cavettoEmit` host function and Web WASM bridge delivering serialized mutation batches to Rust.
-
-## 4. Authoritative Contracts & References
-
-- [`ARCHITECTURE_DECISION.md`](../../archive/ARCHITECTURE_DECISION.md)
-- [`CAVETTO_RUNTIME_EVAL_DESIGN.md`](../../archive/CAVETTO_RUNTIME_EVAL_DESIGN.md)
-- [`FRAMEWORK_HOST_CONTRACT.md`](../../specs/scene-and-host.md)
-- [`DEVTOOLS_ARCHITECTURE.md`](../../specs/dev-runtime-control-plane.md)
-- [`DEVTOOLS_IMPLEMENTATION_PLAN.md`](../../specs/dev-runtime-control-plane.md) (`P0`, `P4`)
+The [former VM lifecycle](../features/FTR-FRM-001-lean-hermes-vm-lifecycle.md), [former engine conformance plan](../features/FTR-FRM-009-hermes-six-platform-conformance.md), earlier bridges and alternative framework experiments describe historical work. Their original IDs and evidence remain available for tracing. Current deployment and verification use the contracts above.

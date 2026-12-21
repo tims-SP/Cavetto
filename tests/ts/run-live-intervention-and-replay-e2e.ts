@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Debug-First Live Development, Runtime Intervention, HMR/Update, Recording & Fresh-VM Replay E2E
- * driving a live `settings-redux` host (Native GPUI `cavetto-dev-host` or Web `cavetto-web-bridge`)
+ * driving a live `settings-redux` host (native `cavetto-dev-host` or Web `cavetto-web-bridge`)
  * via `CavettoTestSdkClient`.
  */
 import assert from "node:assert/strict";
@@ -18,16 +18,23 @@ async function main() {
   const argv = process.argv.slice(2);
   const endpoint = getArg(argv, "--endpoint");
   if (!endpoint) {
-    throw new Error("Usage: run-ts.mjs tests/ts/run-live-intervention-and-replay-e2e.ts --endpoint <url> [--token <tok>] [--bundle <path>] [--out <path>]");
+    throw new Error("Usage: run-ts.mjs tests/ts/run-live-intervention-and-replay-e2e.ts --endpoint <url> [--token <tok>] [--principal <id>] [--bundle <path>] [--out <path>]");
   }
-  const token = getArg(argv, "--token", "local-dev-token")!;
+  const principal = getArg(argv, "--principal");
+  if (argv.includes("--principal") && (!principal || principal.startsWith("--"))) {
+    throw new Error("Missing --principal value");
+  }
+  const token = getArg(argv, "--token");
+  if (argv.includes("--token") && (!token || token.startsWith("--"))) {
+    throw new Error("Missing --token value. Prefer CAVETTO_DEV_RUNTIME_TOKEN");
+  }
   const bundlePath = getArg(argv, "--bundle", "dist/settings-redux.debug.js")!;
   const outPath = getArg(argv, "--out");
 
   const client = new CavettoTestSdkClient({
     endpoint,
-    token,
-    principalId: "live-e2e-sdk",
+    ...(token === null ? {} : { token }),
+    principalId: principal ?? "live-e2e-sdk",
     allowSelfSignedLoopback: true,
   });
   await client.acquireController(600, "controller");
@@ -162,14 +169,20 @@ async function main() {
         });
         assert.equal(d1.ok, true, `toggleTheme dispatch failed: ${JSON.stringify(d1)}`);
 
+        await client.waitForId("trigger-race-btn", 6000);
         const act1 = await client.act("trigger-race-btn", "click");
         assert.equal(act1.ok, true, `trigger-race-btn failed: ${JSON.stringify(act1)}`);
 
+        assert.ok(act1.data);
+        const dispatch = await client.traceHostInput(act1.data);
+        assert.equal(dispatch.backend, "rune");
+        assert.equal(dispatch.targetId, "trigger-race-btn");
         const recStop = await client.recordStop();
         assert.equal(recStop.ok, true, `record.stop failed: ${JSON.stringify(recStop)}`);
 
         const recInsp = await client.recordInspect(recordingId);
         assert.equal(recInsp.ok, true, `record.inspect failed: ${JSON.stringify(recInsp)}`);
+        assert.equal((recInsp.data as { recording?: { format_version?: number } })?.recording?.format_version, 2);
         assert.ok(((recInsp.data as { entries?: unknown[] } | undefined)?.entries?.length ?? 0) >= 2);
 
         const repOpen = await client.replayOpen(recordingId);
@@ -223,10 +236,21 @@ async function main() {
   );
 
   assert.equal(report.ok, true);
+  const { run, attempts, steps } = report.data as {
+    run: { run_id: string; status: string };
+    attempts: { attempt_id: string; attempt_index: number; status: string }[];
+    steps: { attempt_id: string; status: string }[];
+  };
+  assert.equal(run.status, "passed");
+  assert.equal(attempts.length, 1, "a normal run must not create an implicit retry");
+  const [attempt] = attempts;
+  assert(attempt && attempt.attempt_index === 1 && attempt.status === "passed");
+  assert(steps.length > 0);
+  assert(steps.every(step => step.attempt_id === attempt.attempt_id && step.status === "passed"));
   const summary = {
     ok: true,
     suite: "pr20-pr21-live-e2e",
-    testRunId: (report.data as { run?: { run_id?: string } } | undefined)?.run?.run_id,
+    testRunId: run.run_id,
     recordingId,
     replayId,
     forkReplayId,

@@ -17,6 +17,146 @@ class TestDocsCatalog(unittest.TestCase):
     def _load_repo_catalog(self) -> dict:
         return json.loads((REPO_ROOT / "docs" / "product" / "catalog.json").read_text(encoding="utf-8"))
 
+    def test_delivery_queue_prioritizes_unblocked_work_and_keeps_evidence(self):
+        catalog = self._load_repo_catalog()
+        template = catalog["delivery"]["tasks"][0]
+        def task(key, state, priority, dependencies=()):
+            return dict(template, id=key, status=state, priority=priority, dependencies=list(dependencies),
+                        limits="requires an external device", evidence=["tested revision"])
+
+        catalog["delivery"]["tasks"] = [
+            task("M2-DEVICE", "已阻塞", "P0"),
+            task("M2-RUN", "待验证", "P0", ["M1-INSTALL"]),
+            task("M1-INSTALL", "开发中", "P1", ["M1-BUILD"]),
+            task("M1-BUILD", "已验证", "P0"),
+            task("M1-REPAIR", "验收失败", "P0"),
+        ]
+        before = copy.deepcopy(catalog["delivery"])
+        queue = docs_catalog.delivery_queue(catalog)["tasks"]
+        self.assertEqual([t["id"] for t in queue], ["M1-REPAIR", "M1-INSTALL", "M2-DEVICE", "M2-RUN"])
+        self.assertEqual(queue[1]["waiting_for"], [])
+        self.assertEqual(queue[-1]["waiting_for"], ["M1-INSTALL"])
+        self.assertEqual(catalog["delivery"], before)
+
+    def test_delivery_propagates_priority_across_shared_prerequisites_and_preserves_ties(self):
+        catalog = self._load_repo_catalog()
+        template = catalog["delivery"]["tasks"][0]
+
+        def task(key, priority, *dependencies):
+            return dict(template, id=key, status="待开发", priority=priority, dependencies=list(dependencies))
+
+        catalog["delivery"]["tasks"] = [
+            task("M1-ZERO", "P5"), task("M1-ALPHA", "P5"),
+            task("M1-OTHER", "P1"),
+            task("M1-HOST", "P3", "M1-ZERO", "M1-ALPHA"),
+            task("M1-BENCH", "P2", "M1-ZERO"),
+            task("M1-RELEASE", "P0", "M1-HOST"),
+        ]
+        before = copy.deepcopy(catalog["delivery"])
+        queue = docs_catalog.delivery_queue(catalog)["tasks"]
+        self.assertEqual([(t["rank"], t["id"], t["priority"], t["effective_priority"]) for t in queue], [
+            (1, "M1-ZERO", "P5", "P0"), (2, "M1-ALPHA", "P5", "P0"), (3, "M1-OTHER", "P1", "P1"),
+            (4, "M1-RELEASE", "P0", "P0"), (5, "M1-HOST", "P3", "P0"), (6, "M1-BENCH", "P2", "P2"),
+        ])
+        self.assertEqual(queue[4]["waiting_for"], ["M1-ZERO", "M1-ALPHA"])
+        self.assertEqual(catalog["delivery"], before)
+
+    def test_delivery_rejects_verified_task_with_an_unverified_prerequisite(self):
+        catalog = self._load_repo_catalog()
+        template = catalog["delivery"]["tasks"][0]
+        for state in ("部分完成", "待验证", "验收失败", "已阻塞", "已被替代", "已废弃"):
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "M1-RUN: unverified dependency M1-BUILD"):
+                catalog["delivery"]["tasks"] = [
+                    dict(template, id="M1-BUILD", status=state, dependencies=[], limits="needs a build", evidence=["old"]),
+                    dict(template, id="M1-RUN", status="已验证", dependencies=["M1-BUILD"], evidence=["test"]),
+                ]
+                docs_catalog.delivery_queue(catalog)
+
+    def test_delivery_rejects_untraceable_work_and_false_completion(self):
+        catalog = self._load_repo_catalog()
+        template = catalog["delivery"]["tasks"][0]
+        for change, message in [
+            ({"status": "已验证", "evidence": []}, "evidence"),
+            ({"status": "已阻塞", "limits": ""}, "blocker"),
+            ({"feature": "FTR-XXX-000"}, "unknown feature"),
+            ({"dependencies": ["M1-UNKNOWN"]}, "unknown delivery"),
+            ({"dependencies": [template["id"]]}, "dependency cycle"),
+            ({"priority": "P9"}, "priority"),
+            ({"decisions": []}, "decisions"),
+            ({"decisions": ["video", "video"]}, "duplicate delivery decision"),
+            ({"decisions": ["unknown"]}, "unknown or duplicate"),
+        ]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
+                catalog["delivery"]["tasks"] = [{**template, **change}]
+                docs_catalog.delivery_queue(catalog)
+        catalog["delivery"]["tasks"] = [template, template]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            docs_catalog.delivery_queue(catalog)
+
+    def test_decision_requires_every_host_and_scoped_evidence(self):
+        catalog = self._load_repo_catalog()
+        targets = catalog["delivery"]["decisions"]["video"]["targets"]
+        original = copy.deepcopy(targets)
+        for target in docs_catalog.DELIVERY_TARGETS:
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "one route per"):
+                del targets[target]
+                try:
+                    docs_catalog.delivery_queue(catalog)
+                finally:
+                    targets[target] = copy.deepcopy(original[target])
+        for key in ("path", "adapter", "remaining"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                targets["Linux"] = {**original["Linux"], key: " "}
+                docs_catalog.delivery_queue(catalog)
+        targets.update(copy.deepcopy(original))
+        proof = targets["Linux"]["verification"]
+        for where, change, error in [
+            ("Windows", {}, "different platform"),
+            ("Web", {"scope": "Web Preview", "level": "production"}, "preview"),
+            ("Linux", {"level": "production"}, "outstanding checks"),
+            ("Linux", {"evidence": ["docs/evidence/missing-proof"]}, "missing verification"),
+            ("Linux", {"evidence": ["docs/evidence/../../README.md"]}, "missing verification"),
+            ("Linux", {"evidence": []}, "evidence"),
+            ("Linux", {"evidence": proof["evidence"] * 2}, "duplicate verification"),
+        ]:
+            targets.update(copy.deepcopy(original))
+            with self.subTest(where=where, error=error), self.assertRaisesRegex(ValueError, error):
+                targets[where]["verification"] = {**proof, **change}
+                if where == "Web":
+                    targets[where]["remaining"] = ""
+                docs_catalog.delivery_queue(catalog, REPO_ROOT)
+
+    def test_product_and_six_platform_gates_do_not_inherit_linux_or_preview(self):
+        catalog = self._load_repo_catalog()
+        delivery = catalog["delivery"]
+        gates = {t["id"]: t for t in delivery["tasks"]}
+        for key in ("M7-RELEASE", "M9-FINAL", "M4-VIDEO"):
+            gates[key].update(status="已验证", evidence=["test fixture"], dependencies=[])
+        for decision in delivery["decisions"].values():
+            route = decision["targets"]["Linux"]
+            route.update(remaining="", verification=dict(scope="Linux", level="production",
+                         result="test fixture", evidence=["docs/evidence/test-fixture.json"]))
+        delivery["tasks"] = [gates["M7-RELEASE"]]
+        self.assertEqual(docs_catalog.delivery_queue(catalog)["tasks"], [])
+        delivery["tasks"] = [gates["M9-FINAL"]]
+        with self.assertRaisesRegex(ValueError, "production verification missing"):
+            docs_catalog.delivery_queue(catalog)
+        delivery["tasks"][0]["decisions"].remove("video")
+        with self.assertRaisesRegex(ValueError, "missing product decisions.*video"):
+            docs_catalog.delivery_queue(catalog)
+        delivery["tasks"] = [gates["M4-VIDEO"]]
+        for platform, route in delivery["decisions"]["video"]["targets"].items():
+            if platform == "Web":
+                route.update(remaining="product", verification=dict(scope="Web Preview", level="runtime",
+                             result="test fixture", evidence=["docs/evidence/test-fixture.json"]))
+            else:
+                route.update(remaining="more tests", verification=dict(scope=platform, level="runtime",
+                             result="test fixture", evidence=["docs/evidence/test-fixture.json"]))
+        with self.assertRaisesRegex(ValueError, "platform verification missing for video/Web"):
+            docs_catalog.delivery_queue(catalog)
+        delivery["decisions"]["video"]["targets"]["Web"]["verification"]["scope"] = "Web"
+        self.assertEqual(docs_catalog.delivery_queue(catalog)["tasks"], [])
+
     def test_repo_catalog_and_markdown_links_are_valid_and_fresh(self):
         exit_code = docs_catalog.main(["--repo-root", str(REPO_ROOT), "--check"])
         self.assertEqual(exit_code, 0)
@@ -69,6 +209,14 @@ class TestDocsCatalog(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "relations.enables is missing"):
             docs_catalog.validate_catalog(cat, REPO_ROOT)
 
+    def test_rejects_active_dependency_on_a_retired_feature(self):
+        cat = self._load_repo_catalog()
+        by_id = {f["id"]: f for f in cat["features"]}
+        by_id["FTR-FRM-010"]["relations"]["depends_on"].append("FTR-FRM-001")
+        by_id["FTR-FRM-001"]["relations"]["enables"].append("FTR-FRM-010")
+        with self.assertRaisesRegex(ValueError, "depends on deprecated feature"):
+            docs_catalog.validate_catalog(cat, REPO_ROOT)
+
     def test_rejects_dependency_cycle(self):
         cat = self._load_repo_catalog()
         by_id = {f["id"]: f for f in cat["features"]}
@@ -102,7 +250,7 @@ class TestDocsCatalog(unittest.TestCase):
         cat = self._load_repo_catalog()
         for cmp_obj in cat["components"]:
             if cmp_obj["id"] == "CMP-PLATFORM-WEB":
-                cmp_obj["name"] = "Web/WASM Hermes & gpui_web Runner"
+                cmp_obj["name"] = "Web/WASM Hermes & rune_web Runner"
         with self.assertRaisesRegex(ValueError, "retired engine"):
             docs_catalog.validate_catalog(cat, REPO_ROOT)
 
@@ -253,14 +401,11 @@ class TestDocsCatalog(unittest.TestCase):
     def _copy_arch_fixture(self, tmp_root: Path) -> dict:
         import shutil
 
-        for rel in ("Cargo.toml", "docs/architecture-policy.json", "docs/ARCHITECTURE_MAP.zh-CN.md", "tools/upstream/gpui.toml"):
+        for rel in ("Cargo.toml", "docs/architecture-policy.json", "docs/ARCHITECTURE_MAP.zh-CN.md"):
             dst = tmp_root / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / rel, dst)
-        for p in (REPO_ROOT / "tools").glob("patch_zed_*.py"):
-            dst = tmp_root / "tools" / p.name
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(p, dst)
+        (tmp_root / "tools").mkdir()
         for pat in (
             "crates/*/Cargo.toml", "apps/*/Cargo.toml",
             "apps/*/package.json", "packages/*/package.json",
@@ -294,11 +439,11 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
-            self._insert_dep(manifest, 'gpui = "0.1"')
+            self._insert_dep(manifest, 'rune = "0.1"')
             with self.assertRaisesRegex(ValueError, "architecture external dependency violation"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
-    def test_arch_policy_rejects_unregistered_rust_gpui_app_ui(self):
+    def test_arch_policy_rejects_unregistered_rust_rune_app_ui(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
@@ -307,12 +452,12 @@ class TestDocsCatalog(unittest.TestCase):
             policy["retiring_ui"] = []
             for layer_cfg in policy["layers"].values():
                 layer_cfg["forbidden_external_deps"] = [
-                    dep for dep in layer_cfg["forbidden_external_deps"] if dep != "gpui*"
+                    dep for dep in layer_cfg["forbidden_external_deps"] if dep != "rune*"
                 ]
             policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
-            self._insert_dep(manifest, 'gpui = "0.1"')
-            with self.assertRaisesRegex(ValueError, "new Rust/GPUI application UI is prohibited by I5"):
+            self._insert_dep(manifest, 'rune = "0.1"')
+            with self.assertRaisesRegex(ValueError, "new Rust/Rune application UI is prohibited by I5"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_stale_retiring_ui_entry(self):
@@ -357,17 +502,20 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             (tmp_root / "tools" / "patch_zed_extra.py").write_text("# forbidden\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "patch script set is frozen"):
+            with self.assertRaisesRegex(ValueError, "retired UI build path"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
-    def test_arch_policy_rejects_modified_zed_patch_script(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_root = Path(tmp)
-            cat = self._copy_arch_fixture(tmp_root)
-            script = tmp_root / "tools" / "patch_zed_compositor.py"
-            script.write_text(script.read_text(encoding="utf-8") + "\n# expanded patch\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "content changed"):
-                docs_catalog.validate_architecture_policy(tmp_root, cat)
+    def test_arch_policy_rejects_retired_engine_even_under_an_alias(self):
+        for dep in ('ui = { package = "gpui_platform", version = "0.1" }',
+                    'ui = { path = "../../.zed-source/crates/ui" }',
+                    'ui = { git = "https://github.com/zed-industries/zed.git" }'):
+            with self.subTest(dep=dep), tempfile.TemporaryDirectory() as tmp:
+                tmp_root = Path(tmp)
+                cat = self._copy_arch_fixture(tmp_root)
+                manifest = tmp_root / "crates" / "cavetto-rune-host-renderer" / "Cargo.toml"
+                self._insert_dep(manifest, dep)
+                with self.assertRaisesRegex(ValueError, "retired UI dependency"):
+                    docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_stale_architecture_map(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -453,7 +601,7 @@ class TestDocsCatalog(unittest.TestCase):
             manifest.write_text(
                 manifest.read_text(encoding="utf-8")
                 + '\n[target.\'cfg(target_os = "android")\'.dependencies]\n'
-                + 'cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }\n',
+                + 'cavetto-rune-host-renderer = { path = "../cavetto-rune-host-renderer" }\n',
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, r"android-aarch64/default.*cavetto-core/Cargo.toml"):
@@ -463,11 +611,9 @@ class TestDocsCatalog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
-            root = tmp_root / "Cargo.toml"
-            root.write_text(root.read_text(encoding="utf-8") + '\n[workspace.dependencies]\ngpui = "0.1"\n', encoding="utf-8")
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
-            self._insert_dep(manifest, "gpui = { workspace = true }")
-            with self.assertRaisesRegex(ValueError, r"architecture external dependency violation: cavetto-foundation .* -> gpui"):
+            self._insert_dep(manifest, "rune = { workspace = true }")
+            with self.assertRaisesRegex(ValueError, r"architecture external dependency violation: cavetto-foundation .* -> rune"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_workspace_dependency_without_root_entry(self):
@@ -475,7 +621,7 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
-            self._insert_dep(manifest, "gpui = { workspace = true }")
+            self._insert_dep(manifest, "undeclared_ui = { workspace = true }")
             with self.assertRaisesRegex(ValueError, "workspace=true but \\[workspace.dependencies\\] has no entry"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
@@ -484,12 +630,12 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
-            self._insert_dep(manifest, 'gpui = { path = "../../.zed-source/crates/gpui", optional = true }')
+            self._insert_dep(manifest, 'rune = { version = "0.1", optional = true }')
             manifest.write_text(
-                manifest.read_text(encoding="utf-8") + '\n[features]\nleak = ["dep:gpui"]\n',
+                manifest.read_text(encoding="utf-8") + '\n[features]\nleak = ["dep:rune"]\n',
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(ValueError, r"external dependency violation: cavetto-core .*?gpui \[normal \[linux-x86_64/all\]\]"):
+            with self.assertRaisesRegex(ValueError, r"external dependency violation: cavetto-core .*?rune \[normal \[linux-x86_64/all\]\]"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_build_dependency_layer_violation(self):
@@ -499,10 +645,10 @@ class TestDocsCatalog(unittest.TestCase):
             manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
             manifest.write_text(
                 manifest.read_text(encoding="utf-8")
-                + '\n[build-dependencies]\ncavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer" }\n',
+                + '\n[build-dependencies]\ncavetto-rune-host-renderer = { path = "../cavetto-rune-host-renderer" }\n',
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> cavetto-gpui-host-renderer \(L4-adapter\) \[build"):
+            with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> cavetto-rune-host-renderer \(L4-adapter\) \[build"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_production_closure_reaching_devtools(self):
@@ -518,16 +664,16 @@ class TestDocsCatalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"production assembly closure violation: cavetto-foundation-host \(L6-prod-composition\) reaches L5 devtools cavetto-dev-mcp via cavetto-foundation-host -> cavetto-dev-mcp \[linux-x86_64\]"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
-    def test_arch_policy_rejects_gpui_wildcard_external_dependency(self):
+    def test_arch_policy_rejects_rune_wildcard_external_dependency(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             manifest = tmp_root / "crates" / "cavetto-core" / "Cargo.toml"
-            self._insert_dep(manifest, 'gpui_wgpu = "0.1"')
-            with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> gpui_wgpu \[normal"):
+            self._insert_dep(manifest, 'rune_wgpu = "0.1"')
+            with self.assertRaisesRegex(ValueError, r"cavetto-core \(L3-core\) -> rune_wgpu \[normal"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
-    def _add_policy_fixture_violation(self, tmp_root: Path, policy: dict, target: str = "gpui", violation_id: str = "EX-TEST", add_dep: bool = True) -> None:
+    def _add_policy_fixture_violation(self, tmp_root: Path, policy: dict, target: str = "rune", violation_id: str = "EX-TEST", add_dep: bool = True) -> None:
         if add_dep:
             manifest = tmp_root / "apps" / "foundation" / "Cargo.toml"
             self._insert_dep(manifest, f'{target} = "0.1"')
@@ -583,20 +729,21 @@ class TestDocsCatalog(unittest.TestCase):
                 policy = json.loads((REPO_ROOT / "docs" / "architecture-policy.json").read_text(encoding="utf-8"))
                 self._add_policy_fixture_violation(case_root, policy)
                 if "duplicate" in regex:
-                    self._add_policy_fixture_violation(case_root, policy, target="gpui", add_dep=False)
+                    self._add_policy_fixture_violation(case_root, policy, target="rune", add_dep=False)
                 mutate(policy)
                 (case_root / "docs" / "architecture-policy.json").write_text(json.dumps(policy, ensure_ascii=False, indent=2), encoding="utf-8")
                 with self.subTest(regex=regex), self.assertRaisesRegex(ValueError, regex):
                     docs_catalog.validate_architecture_policy(case_root, cat)
 
-    def test_arch_policy_rejects_modified_gpui_manifest(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_root = Path(tmp)
-            cat = self._copy_arch_fixture(tmp_root)
-            manifest = tmp_root / "tools" / "upstream" / "gpui.toml"
-            manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "GPUI upstream manifest .* changed"):
-                docs_catalog.validate_architecture_policy(tmp_root, cat)
+    def test_arch_policy_requires_the_official_workspace_rune_pin(self):
+        for old, new in (("rev =", "tag ="), ("anomalyco/rune", "example/fork")):
+            with self.subTest(change=new), tempfile.TemporaryDirectory() as tmp:
+                tmp_root = Path(tmp)
+                cat = self._copy_arch_fixture(tmp_root)
+                manifest = tmp_root / "Cargo.toml"
+                manifest.write_text(manifest.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "workspace Rune must pin"):
+                    docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_undeclared_js_unit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -625,11 +772,80 @@ class TestDocsCatalog(unittest.TestCase):
             pkg = root / "pkg"
             pkg.mkdir(exist_ok=True)
             for suffix in (".js", ".d.ts", "_bg.wasm.d.ts"):
-                (pkg / f"cavetto_gpui_web_host{suffix}").touch()
+                (pkg / f"cavetto_rune_web_host{suffix}").touch()
+            snippet = pkg / "snippets" / "rune-web-01234567" / "inline0.js"
+            snippet.parent.mkdir(parents=True)
+            snippet.write_text("export const ready = true;")
+            (pkg / "cavetto_rune_web_host.js").write_text(
+                "import {ready} from './snippets/rune-web-01234567/inline0.js';"
+            )
             docs_catalog.validate_architecture_policy(root, catalog)
+            with self.assertRaisesRegex(ValueError, "unscanned JS/TS source file: pkg/snippets"):
+                snippet.with_name("unrelated.js").touch()
+                docs_catalog.validate_architecture_policy(root, catalog)
+            snippet.with_name("unrelated.js").unlink()
             (pkg / "loose.js").touch()
             with self.assertRaisesRegex(ValueError, r"unscanned JS/TS source file: pkg/loose\.js"):
                 docs_catalog.validate_architecture_policy(root, catalog)
+
+    def test_web_publication_validates_each_generation_separately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = self._copy_arch_fixture(root)
+            for index, directory in enumerate(("pkg", ".cavetto/web-build-123abc/pkg",
+                                               ".cavetto/web-build-123abc/retired",
+                                               ".cavetto/web-binding-previous")):
+                output = root / directory
+                snippet = output / "snippets" / f"generation-{index}.js"
+                snippet.parent.mkdir(parents=True, exist_ok=True)
+                snippet.write_text("export {};")
+                (output / "cavetto_rune_web_host.d.ts").touch()
+                (output / "cavetto_rune_web_host.js").write_text(f"import './snippets/{snippet.name}';")
+            docs_catalog.validate_architecture_policy(root, catalog)
+            binding = root / ".cavetto/web-build-123abc/pkg/cavetto_rune_web_host.js"
+            with binding.open("a") as module:
+                module.write("\n/* import './snippets/generation-0.js'; */\n")
+                module.write("const fake = `import './snippets/generation-0.js';`;\n")
+            for stray in ("web-build-123abc/pkg/snippets/generation-0.js",
+                          "web-build-123abc/pkg/extra.js", "web-binding-previous/extra.js",
+                          "web-build-123abc/unrelated/cavetto_rune_web_host.js"):
+                file = root / ".cavetto" / stray
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("export {};")
+                with self.assertRaisesRegex(ValueError, "unscanned JS/TS source file: .cavetto/"):
+                    docs_catalog.validate_architecture_policy(root, catalog)
+                file.unlink()
+
+    def test_unreachable_wasm_bindgen_module_requires_a_pinned_imported_sibling(self):
+        import hashlib
+        from unittest.mock import patch
+        from tools import architecture_check as arch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sibling = Path("snippets/rune-0123456789abcdef/src/platform/web/bridge.js")
+            worker = sibling.with_name("wasm_worker.js")
+            (root / worker.parent).mkdir(parents=True)
+            (root / sibling).write_bytes(b"export {}")
+            data = b"export const foo = 1"
+            (root / worker).write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            key = "rune/src/platform/web/wasm_worker.js"
+            self.assertIn(key, arch.RUNE_UNUSED_MODULES)
+            revision = arch.RUNE_UNUSED_REVISION
+            matches = arch.generated_module
+            with patch.dict(arch.RUNE_UNUSED_MODULES, {key: digest}):
+                self.assertTrue(matches(root, worker, {sibling}, revision))
+                self.assertFalse(matches(root, worker, set(), revision))
+                self.assertFalse(matches(root, worker, {sibling}, "0" * 40))
+                self.assertFalse(matches(root, worker, {Path("snippets/rune-fedcba9876543210/bridge.js")}, revision))
+                for forged in ("rune-malformed", "rune-extra-0123456789abcdef", "rune-image-0123456789abcdef"):
+                    path = Path("snippets", forged, *worker.parts[2:])
+                    (root / path.parent).mkdir(parents=True)
+                    (root / path).write_bytes(data)
+                    self.assertFalse(matches(root, path, {path.with_name("bridge.js")}, revision))
+                (root / worker).write_bytes(data + b"; alert(1)")
+                self.assertFalse(matches(root, worker, {sibling}, revision))
 
     def test_arch_policy_rejects_js_public_entry_bypass(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -672,8 +888,8 @@ class TestDocsCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             cat = self._copy_arch_fixture(tmp_root)
             target = tmp_root / "apps" / "solid" / "App.tsx"
-            target.write_text(target.read_text(encoding="utf-8") + '\nimport "gpui";\n', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, r"architecture external dependency violation \(JS\): @cavetto/app-solid \(app\) -> gpui"):
+            target.write_text(target.read_text(encoding="utf-8") + '\nimport "rune";\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"architecture external dependency violation \(JS\): @cavetto/app-solid \(app\) -> rune"):
                 docs_catalog.validate_architecture_policy(tmp_root, cat)
 
     def test_arch_policy_rejects_js_import_cycle(self):
@@ -707,6 +923,23 @@ class TestDocsCatalog(unittest.TestCase):
         files = docs_catalog.collect_repo_markdown_files(REPO_ROOT)
         count = docs_catalog.check_mermaid_blocks(REPO_ROOT, files)
         self.assertGreaterEqual(count, 4)
+
+    def test_repeated_code_links_recheck_the_path_and_current_source_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "entry.py"
+            source.write_text("def read(): pass\n", encoding="utf-8")
+            doc = root / "README.md"
+            doc.write_text("[a](entry.py::read) [b](entry.py#read)\n", encoding="utf-8")
+            verified = set()
+            docs_catalog.check_markdown_links(root, [doc], verified=verified)
+            self.assertEqual(len(verified), 1)
+            source.write_text("def edit(): pass\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing Python symbol 'read'"):
+                docs_catalog.check_markdown_links(root, [doc], verified=verified)
+            source.unlink()
+            with self.assertRaisesRegex(ValueError, "broken link"):
+                docs_catalog.check_markdown_links(root, [doc], verified=verified)
 
     def test_verify_code_ref_validates_symbols_and_json_pointers(self):
         docs_catalog.verify_code_ref(REPO_ROOT, "crates/cavetto-core/src/storage.rs::StorageSpaces", context="test")

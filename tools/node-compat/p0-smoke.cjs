@@ -21,13 +21,13 @@ async function main(){
  const asyncPacked=await new Promise((resolve,reject)=>zlib.gzip(data,(e,v)=>e?reject(e):resolve(v)));assert(zlib.gunzipSync(asyncPacked).equals(data));
  const url=(cfg.BENCH_TLS==='1'?'https':'http')+'://127.0.0.1:'+cfg.BENCH_PORT;
  const hstart=performance.now(),count=Number(cfg.BENCH_CONNECTIONS||32);
- const results=await Promise.all(Array.from({length:count},async()=>{const res=await fetch(url+'/gzip');assert.strictEqual(res.status,200);const body=await res.json();assert.strictEqual(body.value,42);return body.value}));
+ const results=await Promise.all(Array.from({length:count},async()=>{const res=await fetch(url+'/gzip');assert.strictEqual(res.status,200);const body=await res.json();assert.deepStrictEqual(body,{value:42,kind:'real-node-http'});return body.value}));
  assert.strictEqual(results.length,count);
  const http_ms=performance.now()-hstart;
  const globalResponse=await globalThis.fetch(url+'/gzip');
  assert(globalResponse instanceof Response);
  assert.strictEqual(globalResponse.headers.get('content-type'),'application/json');
- assert.deepStrictEqual(await globalResponse.json(),{value:42});
+ assert.deepStrictEqual(await globalResponse.json(),{value:42,kind:'real-node-http'});
  await assert.rejects(globalThis.fetch(url.replace(':'+cfg.BENCH_PORT,':1')+'/gzip'),e=>e.code==='EACCES'||String(e).includes('EACCES'));
  // A request to another port must be denied without entering the reactor.
  await assert.rejects(fetch(url.replace(':'+cfg.BENCH_PORT,':1')+'/gzip'),e=>e.code==='EACCES'||String(e).includes('EACCES'));

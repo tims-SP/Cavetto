@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "outDir": "./dist/types"
+  },
+  "include": [
+    "src/index.ts",
+    "../../tools/define-macro.ts",
+    "../../shared/comptime.d.ts",
+    "../ui-kit/solid/index.js",
+    "../../renderers/jsx-runtime.d.ts",
+    "../../shared/scene.d.ts"
+  ]
+}

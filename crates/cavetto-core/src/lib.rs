@@ -3,8 +3,10 @@
 //!
 //! Only the composition root owns Core. Bind a Subject when creating an execution
 //! context. Never resolve a caller from application-supplied names or JSON.
+pub mod app;
 pub mod exchange;
 pub mod execution;
+pub mod file_import;
 pub mod install;
 pub mod migration;
 pub mod package;
@@ -306,10 +308,14 @@ impl Core {
     ) -> Result<Subject, String> {
         let (subject, lifetime) =
             Subject::bind(release.app, release.installation, instance, release.version);
-        let gateway = Arc::new(AppGateway::open_scoped(
+        let gateway = Arc::new(AppGateway::open_declared(
             &self.store.data_dir(subject.app())?,
             subject.installation(),
             subject.generation(),
+            manifest
+                .as_ref()
+                .map(|m| m.capabilities.as_slice())
+                .unwrap_or_default(),
         )?);
         let owner = execution::Owner::start(
             subject.clone(),
@@ -367,6 +373,25 @@ impl Core {
         name: &str,
         bytes: Vec<u8>,
     ) -> Result<tasks::TaskId, String> {
+        let directory = self.authorize_save(caller, provider, root, name)?;
+        self.tasks.save(caller, provider, &directory, name, bytes)
+    }
+
+    /// Check a single Host-confirmed selection and return its canonical
+    /// directory. Use it immediately for the named save. This does not transfer
+    /// resource ownership or grant future access. For borrowed content the Host
+    /// must also consume the owner's delegation through `Exchange::accept_save`.
+    ///
+    /// # Errors
+    /// Rejects retired participants, missing dependencies, declarations or
+    /// grants, invalid paths, and a denied or mismatched picker result.
+    pub fn authorize_save(
+        &self,
+        caller: &Subject,
+        provider: &Subject,
+        root: &Path,
+        name: &str,
+    ) -> Result<PathBuf, String> {
         self.gateway(caller)?;
         self.gateway(provider)?;
         if self.running[caller.app()].manifest.is_some()
@@ -389,7 +414,7 @@ impl Core {
         let directory = root.canonicalize().map_err(|e| e.to_string())?;
         self.gateway(provider)?
             .picked_file(provider.generation(), &directory.join(name))?;
-        self.tasks.save(caller, provider, &directory, name, bytes)
+        Ok(directory)
     }
 
     pub fn app_sandbox_dir(&self, app: &str) -> Result<PathBuf, String> {
@@ -460,65 +485,40 @@ impl Core {
         let mut reclaimed_bytes = 0u64;
         let mut reclaimed_files = 0u64;
         let mut cleared_paths = Vec::new();
-        let scope_label: String;
-
-        match scope {
-            CleanupScope::SystemCaches => {
-                scope_label = "system_caches".to_string();
-                let sys_cache = self.spaces().system_cache_dir();
-                let (b, f) = clear_directory_contents(&sys_cache)?;
-                reclaimed_bytes = reclaimed_bytes.saturating_add(b);
-                reclaimed_files = reclaimed_files.saturating_add(f);
-                if b > 0 || f > 0 {
-                    cleared_paths.push(sys_cache.to_string_lossy().into_owned());
-                }
-            }
-            CleanupScope::AppCaches { app } => {
-                scope_label = match &app {
-                    Some(id) => format!("app_caches:{id}"),
-                    None => "app_caches:all".to_string(),
-                };
-                for (app_id, sandbox_dir) in self.store.app_sandbox_dirs()? {
-                    if app.as_deref().is_some_and(|target| target != app_id) {
-                        continue;
-                    }
-                    let cache_dir = sandbox_dir.join("cache");
-                    let (b, f) = clear_directory_contents(&cache_dir)?;
-                    reclaimed_bytes = reclaimed_bytes.saturating_add(b);
-                    reclaimed_files = reclaimed_files.saturating_add(f);
-                    if b > 0 || f > 0 {
-                        cleared_paths.push(cache_dir.to_string_lossy().into_owned());
-                    }
-                }
-            }
+        let (scope_label, directories) = match scope {
+            CleanupScope::SystemCaches => (
+                "system_caches".to_string(),
+                vec![self.spaces().system_cache_dir()],
+            ),
+            CleanupScope::AppCaches { app } => (
+                format!("app_caches:{}", app.as_deref().unwrap_or("all")),
+                self.store
+                    .idle_cache_dirs(app.as_deref())
+                    .map_err(install::err)?,
+            ),
             CleanupScope::AllCaches => {
-                scope_label = "all_caches".to_string();
-                let sys_cache = self.spaces().system_cache_dir();
-                let (b, f) = clear_directory_contents(&sys_cache)?;
-                reclaimed_bytes = reclaimed_bytes.saturating_add(b);
-                reclaimed_files = reclaimed_files.saturating_add(f);
-                if b > 0 || f > 0 {
-                    cleared_paths.push(sys_cache.to_string_lossy().into_owned());
-                }
-                for (_app_id, sandbox_dir) in self.store.app_sandbox_dirs()? {
-                    let cache_dir = sandbox_dir.join("cache");
-                    let (b, f) = clear_directory_contents(&cache_dir)?;
-                    reclaimed_bytes = reclaimed_bytes.saturating_add(b);
-                    reclaimed_files = reclaimed_files.saturating_add(f);
-                    if b > 0 || f > 0 {
-                        cleared_paths.push(cache_dir.to_string_lossy().into_owned());
-                    }
-                }
+                let mut directories = self.store.idle_cache_dirs(None).map_err(install::err)?;
+                directories.push(self.spaces().system_cache_dir());
+                ("all_caches".to_string(), directories)
             }
             CleanupScope::RetainedAppSandbox { app } => {
-                scope_label = format!("retained_app_sandbox:{app}");
-                self.close(&app);
+                // Closing here would retire a live subject and its mounts
+                // before the store rejected the attempted purge.
                 let (b, f, path) = self.store.purge_retained_sandbox(&app)?;
                 reclaimed_bytes = b;
                 reclaimed_files = f;
                 if b > 0 || f > 0 {
                     cleared_paths.push(path);
                 }
+                (format!("retained_app_sandbox:{app}"), Vec::new())
+            }
+        };
+        for dir in directories {
+            let (b, f) = clear_directory_contents(&dir)?;
+            reclaimed_bytes = reclaimed_bytes.saturating_add(b);
+            reclaimed_files = reclaimed_files.saturating_add(f);
+            if b > 0 || f > 0 {
+                cleared_paths.push(dir.to_string_lossy().into_owned());
             }
         }
 

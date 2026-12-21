@@ -5,12 +5,21 @@ on:
     paths:
       - 'benchmarks/**'
       - 'crates/cavetto-bench-core/**'
+      - 'tools/verify-web-abi.mjs'
+      - 'crates/cavetto-motion/**'
       - 'crates/cavetto-bench-runner/**'
       - 'crates/cavetto-bench-android/**'
       - 'crates/cavetto-bench-web/**'
       - 'platforms/mobile/cavetto-bench/**'
+      - 'crates/cavetto-rune-host-renderer/**'
+      - 'crates/cavetto-scene-mutation/**'
+      - 'tools/matrix_spec.json'
+      - 'Cargo.*'
       - 'platforms/web/bench-index.html'
       - 'tools/bench/**'
+      - 'tools/e2e/project_x11.py'
+      - 'tools/e2e/x11_supervisor.py'
+      - 'tools/rune_web_assets.py'
       - 'tools/build_bench.mjs'
       - 'tools/collect_perf_baseline.py'
       - 'tools/tests/test_collect_perf_baseline.py'
@@ -22,11 +31,13 @@ on:
     paths:
       - 'benchmarks/**'
       - 'crates/cavetto-bench-core/**'
+      - 'tools/verify-web-abi.mjs'
+      - 'crates/cavetto-motion/**'
       - 'crates/cavetto-bench-runner/**'
       - 'crates/cavetto-bench-android/**'
       - 'crates/cavetto-bench-web/**'
       - 'crates/cavetto-scene-mutation/**'
-      - 'crates/cavetto-gpui-host-renderer/**'
+      - 'crates/cavetto-rune-host-renderer/**'
       - 'crates/cavetto-spidermonkey/**'
       - 'platforms/mobile/cavetto-bench/**'
       - 'platforms/web/bench-index.html'
@@ -34,6 +45,9 @@ on:
       - 'renderers/**'
       - 'shared/**'
       - 'tools/bench/**'
+      - 'tools/e2e/project_x11.py'
+      - 'tools/e2e/x11_supervisor.py'
+      - 'tools/rune_web_assets.py'
       - 'tools/matrix_spec.json'
       - 'tools/prepare_android_ndk.py'
       - 'tools/build_bench.mjs'
@@ -64,7 +78,9 @@ jobs:
   linux-and-web-perf:
     name: perf-linux-xvfb-and-web-chrome (2 pkgs)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Include both cold Rune release builds. Per-workload deadlines are
+    # enforced by the runners and do not include compilation.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -79,7 +95,7 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: cavetto-perf-linux-v1
+          prefix-key: cavetto-perf-linux-rune-v2
           cache-on-failure: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
@@ -91,14 +107,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+            libwayland-dev libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth \
+            x11-utils xfwm4 xdotool dbus-daemon libglib2.0-bin \
             imagemagick python3-pil curl
-      - name: Build & run 4 Linux Release binaries + 4 Web WASM/JS packages
+      - name: Build & run Linux Release and Web WASM/JS packages
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          python3 tools/prepare_gpui_source.py --fetch --profile android
           python3 -m unittest discover -s tools/tests -v
           node tools/build_bench.mjs --all
           python3 tools/bench/run-desktop-bench.py --profile bench-release --out-dir results/perf-suite --skip-js
@@ -140,14 +156,13 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: cavetto-perf-macos-v1
+          prefix-key: cavetto-perf-macos-rune-v2
           cache-on-failure: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build & run 4 macOS Release binaries + 4 iOS Simulator .app + 4 iOS Device TrollStore .ipa packages
+      - name: Build & run macOS and iOS Simulator, package iOS device build separately
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          python3 tools/prepare_gpui_source.py --fetch --profile macos-ci
           bench_venv="$RUNNER_TEMP/cavetto-macos-bench-venv"
           python3 -m venv "$bench_venv"
           "$bench_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
@@ -174,7 +189,7 @@ jobs:
           retention-days: 30
 
   windows-perf:
-    name: perf-windows-dx11 (1 pkg)
+    name: perf-windows-rune (1 pkg)
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix != false) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
     runs-on: windows-latest
     timeout-minutes: 60
@@ -191,15 +206,14 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: cavetto-perf-windows-v1
+          prefix-key: cavetto-perf-windows-rune-v2
           cache-on-failure: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build & run 4 Windows Release binaries
+      - name: Build & run Windows Release binary
         shell: bash
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          python3 tools/prepare_gpui_source.py --fetch --profile base
           win_venv="$RUNNER_TEMP/cavetto-win-bench-venv"
           python3 -m venv "$win_venv"
           "$win_venv/Scripts/python.exe" -m pip install --disable-pip-version-check --quiet Pillow
@@ -255,7 +269,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake ninja-build \
             libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+            libwayland-dev libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev \
             libpulse0 libpcre2-16-0 curl unzip
           set +o pipefail; yes | sdkmanager --licenses; set -o pipefail
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
@@ -281,11 +295,10 @@ jobs:
           python3 -m venv "$android_venv"
           "$android_venv/bin/python" -m pip install --disable-pip-version-check --quiet Pillow
           echo "CAVETTO_ANDROID_PYTHON=$android_venv/bin/python" >> "$GITHUB_ENV"
-      - name: Build & run 4 Dual-ABI Release Android flavor APKs on KVM AVD
+      - name: Build and run dual-ABI Android Release APK on KVM AVD
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          python3 tools/prepare_gpui_source.py --fetch --profile android
           node tools/build_bench.mjs --all
 
           mkdir -p "$ANDROID_AVD_HOME" results/android-bench results/perf-suite deliverables/android-perf-apks
@@ -333,7 +346,7 @@ jobs:
           path: deliverables/android-perf-apks/
           retention-days: 30
 
-  collect-24pkg-perf-baseline:
+  collect-perf-baseline:
     name: collect-perf-baseline-and-gate
     needs:
       - linux-and-web-perf
@@ -357,12 +370,16 @@ jobs:
       - name: Collect 6-platform Solid 2.0 baseline report & enforce regression gate
         run: |
           set -euo pipefail
+          status=0
           python3 tools/collect_perf_baseline.py \
             downloaded-perf-suite \
             --expected-platforms linux,web,macos,ios,windows,android \
             --out-json results/perf-baseline-report.json \
-            --out-md results/PERFORMANCE_REPORT.md
-          cat results/PERFORMANCE_REPORT.md >> "$GITHUB_STEP_SUMMARY"
+            --out-md results/PERFORMANCE_REPORT.md || status=$?
+          if test -f results/PERFORMANCE_REPORT.md; then
+            cat results/PERFORMANCE_REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

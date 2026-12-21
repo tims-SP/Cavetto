@@ -1,0 +1,640 @@
+{
+  "bundleProfile": "release",
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "width": 1152,
+  "height": 1050,
+  "inputs": {
+    "cavetto-dev-host": "e82df489a23e404ba6a89f0ba87bf6753e7d49431e38ee92c768f415fd425a98",
+    "cavetto-dev": "804430ec6878469ed3160f14cbd4333911667d7fe88c9f65d24fada0dae10130",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "shell.js": "3bbff893670d7b61b2051e704f81b97a7ccd3f3c9852b107a54d3cf2b4021266",
+    "shell-deck.js": "d72f3ffe895e8a0c5be5ff967a8e30bcb4a07033567149ea2d7b159e224c0d28",
+    "feed-reader.js": "f6a62443511606435a299ff4b6e4f26e60c6d596cfa023789ae33382c17a685b",
+    "staging-board.js": "98e1f4a8742c9ed109c0abf1dd41bed942cf33c6fd55dd36017f9bc40bfba8ea",
+    "file-manager.js": "2b14e350c1ffa0e507057461ac58395062ed95334ed00f9b4374a0b1de83856f",
+    "home.js": "d225d214753530be59453df7b495c940c310eea2a85083143be566daf4b6bd90",
+    "images.js": "ca43392b37d73fa5f1dc74a82a61ed06d5ee01c9fc2f0bb5a9041781168f460e",
+    "books.js": "8928fe93640945a8d75ce694198a55d12a2d1591d1363be673d50cda08f7efbe",
+    "video.js": "fad98e543dd1268125bd8db275e547f7d419e6244ccc438d6c5079d496e58bcb"
+  },
+  "captures": {
+    "original": "b9aceda1a58e3ce7cac4f7c36b48edbef45529496ee2954957fa9b9540618746",
+    "edited": "eb178d8ff0bedb1f7b563e6d12e2eb2ec67820e39c2619f1c68ff8695808a3ab",
+    "book": "552395b083595ca754586ca2d086fb49a9eb395cb779a317ce788375d48d72b1",
+    "frame-0": "a4da1c9104a52c3dc0df39986e00e41f77f6d9ceb34fe8a16cc9df336a19fa7b",
+    "frame-1": "62a6c96782d645c1aed26ff24cab950369a1afb1ddfd9fa9d4b1ea7c67f159e3",
+    "playlist": "3eb1b58cbaa03048bc67eaa15e6ae040a452a23326f1ddba756cce4db96aa1de",
+    "restored": "e1e28aae643cfa98df1ec66a6093564e28cbf9408444d4ddb2cf9977c04aeeaf",
+    "restored-playlist": "e1d5207f5fa8f9dad0979325aa7149393bf0d2e2813238d39ef8f3f09e52fd83"
+  },
+  "clicks": [
+    {
+      "id": "nav-images",
+      "point": [
+        444,
+        126
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "image-candidate"
+    },
+    {
+      "id": "image-file-next",
+      "point": [
+        985,
+        171
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "image-candidate"
+    },
+    {
+      "id": "image-import",
+      "point": [
+        1077,
+        172
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "image-name"
+    },
+    {
+      "id": "image-import",
+      "point": [
+        1077,
+        172
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "image-name"
+    },
+    {
+      "id": "image-prev",
+      "point": [
+        75,
+        540
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "image-name"
+    },
+    {
+      "id": "image-rotate",
+      "point": [
+        934,
+        339
+      ],
+      "before": 8,
+      "committed": 9,
+      "observed": "image-status"
+    },
+    {
+      "id": "image-mirror",
+      "point": [
+        999,
+        339
+      ],
+      "before": 9,
+      "committed": 10,
+      "observed": "image-mirror"
+    },
+    {
+      "id": "image-mono",
+      "point": [
+        932,
+        381
+      ],
+      "before": 10,
+      "committed": 11,
+      "observed": "image-mono"
+    },
+    {
+      "id": "image-brighter",
+      "point": [
+        934,
+        295
+      ],
+      "before": 11,
+      "committed": 12,
+      "observed": "image-brightness"
+    },
+    {
+      "id": "image-export",
+      "point": [
+        824,
+        220
+      ],
+      "before": 12,
+      "committed": 13,
+      "observed": "image-status"
+    },
+    {
+      "id": "image-export",
+      "point": [
+        824,
+        238
+      ],
+      "before": 13,
+      "committed": 14,
+      "observed": "image-status"
+    },
+    {
+      "id": "image-remove",
+      "point": [
+        961,
+        500
+      ],
+      "before": 14,
+      "committed": 15,
+      "observed": "image-remove-confirm"
+    },
+    {
+      "id": "image-remove-confirm",
+      "point": [
+        978,
+        614
+      ],
+      "before": 15,
+      "committed": 16,
+      "observed": "image-name"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294,
+        64
+      ],
+      "before": 16,
+      "committed": 17,
+      "observed": "book-candidate"
+    },
+    {
+      "id": "book-file-next",
+      "point": [
+        992,
+        171
+      ],
+      "before": 17,
+      "committed": 18,
+      "observed": "book-candidate"
+    },
+    {
+      "id": "book-import",
+      "point": [
+        1081,
+        172
+      ],
+      "before": 18,
+      "committed": 19,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-page-next",
+      "point": [
+        324,
+        406
+      ],
+      "before": 19,
+      "committed": 20,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-bookmark",
+      "point": [
+        1081,
+        244
+      ],
+      "before": 20,
+      "committed": 21,
+      "observed": "book-bookmark"
+    },
+    {
+      "id": "book-excerpt",
+      "point": [
+        547,
+        406
+      ],
+      "before": 21,
+      "committed": 22,
+      "observed": "book-excerpts"
+    },
+    {
+      "id": "book-page-next",
+      "point": [
+        444,
+        406
+      ],
+      "before": 22,
+      "committed": 23,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-bookmark-prev",
+      "point": [
+        346,
+        454
+      ],
+      "before": 23,
+      "committed": 24,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-page-prev",
+      "point": [
+        337,
+        406
+      ],
+      "before": 24,
+      "committed": 25,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-bookmark-next",
+      "point": [
+        334,
+        454
+      ],
+      "before": 25,
+      "committed": 26,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-page-next",
+      "point": [
+        444,
+        406
+      ],
+      "before": 26,
+      "committed": 27,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-excerpt-return",
+      "point": [
+        345,
+        616
+      ],
+      "before": 27,
+      "committed": 28,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-import",
+      "point": [
+        1081,
+        172
+      ],
+      "before": 28,
+      "committed": 29,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-excerpt",
+      "point": [
+        427,
+        388
+      ],
+      "before": 29,
+      "committed": 30,
+      "observed": "book-excerpts"
+    },
+    {
+      "id": "book-excerpt-prev",
+      "point": [
+        352,
+        554
+      ],
+      "before": 30,
+      "committed": 31,
+      "observed": "book-excerpt-text"
+    },
+    {
+      "id": "book-export",
+      "point": [
+        564,
+        554
+      ],
+      "before": 31,
+      "committed": 32,
+      "observed": "book-status"
+    },
+    {
+      "id": "book-prev",
+      "point": [
+        83,
+        412
+      ],
+      "before": 32,
+      "committed": 33,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-select",
+      "point": [
+        139,
+        516
+      ],
+      "before": 33,
+      "committed": 34,
+      "observed": "book-bookmark"
+    },
+    {
+      "id": "book-excerpt-next",
+      "point": [
+        461,
+        572
+      ],
+      "before": 34,
+      "committed": 35,
+      "observed": "book-excerpt-text"
+    },
+    {
+      "id": "book-excerpt",
+      "point": [
+        547,
+        406
+      ],
+      "before": 35,
+      "committed": 36,
+      "observed": "book-excerpt-text"
+    },
+    {
+      "id": "book-export",
+      "point": [
+        564,
+        572
+      ],
+      "before": 36,
+      "committed": 37,
+      "observed": "book-status"
+    },
+    {
+      "id": "book-next",
+      "point": [
+        176,
+        412
+      ],
+      "before": 37,
+      "committed": 38,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-remove",
+      "point": [
+        105,
+        563
+      ],
+      "before": 38,
+      "committed": 39,
+      "observed": "book-remove-confirm"
+    },
+    {
+      "id": "book-remove-confirm",
+      "point": [
+        108,
+        694
+      ],
+      "before": 39,
+      "committed": 40,
+      "observed": "book-count"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        357,
+        64
+      ],
+      "before": 40,
+      "committed": 41,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-file-next",
+      "point": [
+        1005,
+        171
+      ],
+      "before": 41,
+      "committed": 42,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087,
+        172
+      ],
+      "before": 42,
+      "committed": 43,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087,
+        172
+      ],
+      "before": 43,
+      "committed": 44,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        77,
+        481
+      ],
+      "before": 44,
+      "committed": 45,
+      "observed": "video-subtitle-state"
+    },
+    {
+      "id": "video-clear-subtitle",
+      "point": [
+        217,
+        481
+      ],
+      "before": 45,
+      "committed": 46,
+      "observed": "video-status"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        77,
+        481
+      ],
+      "before": 46,
+      "committed": 47,
+      "observed": "video-subtitle-state"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        337
+      ],
+      "before": 47,
+      "committed": 49,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        337
+      ],
+      "before": 52,
+      "committed": 55,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-forward",
+      "point": [
+        223,
+        337
+      ],
+      "before": 55,
+      "committed": 56,
+      "observed": "video-status"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294,
+        64
+      ],
+      "before": 56,
+      "committed": 57,
+      "observed": "book-bookmark"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        357,
+        64
+      ],
+      "before": 57,
+      "committed": 58,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-playlist-previous",
+      "point": [
+        339,
+        337
+      ],
+      "before": 58,
+      "committed": 59,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-select",
+      "point": [
+        1010,
+        470
+      ],
+      "before": 59,
+      "committed": 60,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-prev",
+      "point": [
+        951,
+        396
+      ],
+      "before": 60,
+      "committed": 61,
+      "observed": "video-title"
+    },
+    {
+      "id": "video-remove",
+      "point": [
+        982,
+        518
+      ],
+      "before": 61,
+      "committed": 62,
+      "observed": "video-remove-confirm"
+    },
+    {
+      "id": "video-remove-confirm",
+      "point": [
+        978,
+        632
+      ],
+      "before": 62,
+      "committed": 63,
+      "observed": "video-count"
+    },
+    {
+      "id": "nav-images",
+      "point": [
+        444,
+        126
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "image-name"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294,
+        64
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "book-passage"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        357,
+        64
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "video-position"
+    }
+  ],
+  "exits": [
+    0,
+    0
+  ],
+  "player": "mpv v0.40.0 Copyright \u00a9 2000-2025 mpv/MPlayer/mplayer2 projects",
+  "frames": [
+    "68e7dcf3e32aba2040793c8b9de03354b9129a76a675d3f37967451f24d2c7c9",
+    "e4bd6e87c81f6a72d12f03e60f93817bc2da659f2cc12f7cbf8ce33d63bbed79"
+  ],
+  "clientSizes": [
+    [
+      1152,
+      1050
+    ],
+    [
+      1152,
+      1050
+    ]
+  ],
+  "engine": "spidermonkey",
+  "engineVersion": "JavaScript-C153.9.0",
+  "host": "native-window",
+  "image-receipt": {
+    "bytes": 77,
+    "file": "Documents/images/image-9bc31d2e387be486.png",
+    "sha256": "01fe2575645f0e2eb26dbb08edcabc90fefe2c7d0cd03e033bd16edd4848776a",
+    "status": "saved"
+  },
+  "book-receipt": {
+    "bytes": 54,
+    "file": "Documents/books/excerpt-f759d5b61190.md",
+    "sha256": "f759d5b611908ddbd81285a30e7ed04678e06e8bb3bda645b4d5ce840c84dcdb",
+    "status": "saved"
+  },
+  "seek": 15.7,
+  "playerReleased": true,
+  "restored": 15.7
+}

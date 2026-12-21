@@ -1,0 +1,164 @@
+{
+  "status": "passed",
+  "isolation": {
+    "uid": 1000,
+    "gid": 1000,
+    "cap_eff": 0,
+    "no_new_privs": 1,
+    "readonly_installation": true,
+    "nested_userns_denied": true
+  },
+  "packages": {
+    "Cavetto-0.1.0-linux-x86_64.tar.gz": "c4f72cb95b8baf7ad7e80f718ccdb9f2a9a821924a07e0ce131cc77845b388ab",
+    "cavetto_0.1.0+local1797736210.c4f72cb95b_amd64.deb": "558d8e07271d82b34d6f67bc7263ed7a7920210b46225c2c9e7dddc0010ac1ac"
+  },
+  "display": "Xvfb + xfwm4",
+  "input": "XTEST",
+  "frames": [
+    {
+      "image": "home.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568",
+      "click": "Reader",
+      "point": [
+        118,
+        160
+      ]
+    },
+    {
+      "image": "reader.png",
+      "sha256": "1dc2435c1c6bdf8b2a5bb5e4015f4d6f23fd74ea21c2878abe128d2c39d1a5d9",
+      "click": "Add to board",
+      "point": [
+        892,
+        218
+      ]
+    },
+    {
+      "image": "board.png",
+      "sha256": "8fd3f0e54dab98c7b8c50a3339a1cec7240681e9903e34c5059bd8f52a561c2f",
+      "click": "Save as",
+      "point": [
+        65,
+        224
+      ]
+    },
+    {
+      "image": "picker.png",
+      "sha256": "bf6e8cd86b9b4d08817cc5aae5c0da12585beba1cf667b57106caab58bd58dc8",
+      "click": "Documents",
+      "point": [
+        80,
+        223
+      ]
+    },
+    {
+      "image": "saved.png",
+      "sha256": "bed4044fe563a664cbb85cc7a792104b294e80053950a9856692bf35c877d3de"
+    },
+    {
+      "image": "portable-restart-home.png",
+      "sha256": "0d0153f334435615f2d8fc74fbc6bc1db9181d567d15d478553e2791f2b10778",
+      "click": "Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "image": "portable-restart-files.png",
+      "sha256": "9be3d80d1d27d6e744229642cfaff7e37f902b85e7208b23c4937ced41da0de9"
+    },
+    {
+      "image": "dpkg-private-root-home.png",
+      "sha256": "0d0153f334435615f2d8fc74fbc6bc1db9181d567d15d478553e2791f2b10778",
+      "click": "Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "image": "dpkg-private-root-files.png",
+      "sha256": "9be3d80d1d27d6e744229642cfaff7e37f902b85e7208b23c4937ced41da0de9"
+    },
+    {
+      "image": "dpkg-x11-fallback-home.png",
+      "sha256": "0d0153f334435615f2d8fc74fbc6bc1db9181d567d15d478553e2791f2b10778",
+      "click": "Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "image": "dpkg-x11-fallback-files.png",
+      "sha256": "aedfc65fb9a9d39188325711c1cdf98c89a9cb80679f42c68736523a4d332e8a"
+    }
+  ],
+  "launches": [
+    {
+      "entry": "gio-launch",
+      "cpu_first": "only",
+      "vulkan_driver_files": "/dev/null",
+      "visible_ms": 835.7,
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "entry": "portable-restart",
+      "cpu_first": "default",
+      "vulkan_driver_files": "/dev/null",
+      "visible_ms": 1029.1,
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "entry": "dpkg-private-root",
+      "cpu_first": "default",
+      "vulkan_driver_files": "/dev/null",
+      "visible_ms": 1486.8,
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "entry": "dpkg-x11-fallback",
+      "cpu_first": "default",
+      "vulkan_driver_files": "/dev/null",
+      "wayland": "unavailable",
+      "visible_ms": 722.2,
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    }
+  ],
+  "retained": [
+    {
+      "after": "portable uninstall",
+      "file": "article-568220dc3deb9ba8.txt",
+      "bytes": 193,
+      "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+    },
+    {
+      "after": "dpkg remove",
+      "file": "article-568220dc3deb9ba8.txt",
+      "bytes": 193,
+      "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+    }
+  ],
+  "platform": "Debian GNU/Linux 13 (trixie)",
+  "kernel": "6.18.64",
+  "arch": "x86_64",
+  "elf_sha256": "738fe216fb3cb866328f899a0210ee0b75b67ca349f59ce48f3bd0c46a301c42",
+  "export": {
+    "file": "article-568220dc3deb9ba8.txt",
+    "bytes": 193,
+    "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+  },
+  "wayland": {
+    "summary": "wayland/summary.json",
+    "sha256": "7e02800bf62883b38bea962621ec782f82ab5a82f9d54e479b43694397b836f4"
+  }
+}

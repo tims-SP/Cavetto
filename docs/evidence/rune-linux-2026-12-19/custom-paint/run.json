@@ -1,0 +1,582 @@
+{
+  "actions": [
+    {
+      "requestedTarget": "showcase-slider-inc",
+      "route": "host_input",
+      "resolvedPoint": [
+        227.0,
+        527.5
+      ],
+      "routedPublicId": "showcase-slider-inc",
+      "listenerInvoked": true,
+      "sceneRevision": 2,
+      "frameId": "frame-10"
+    },
+    {
+      "requestedTarget": "showcase-input",
+      "route": "host_input",
+      "resolvedPoint": [
+        94.2109375,
+        321.25
+      ],
+      "routedPublicId": "showcase-input",
+      "listenerInvoked": true,
+      "sceneRevision": 3,
+      "frameId": "frame-12"
+    },
+    {
+      "requestedTarget": "showcase-checkbox",
+      "route": "host_input",
+      "resolvedPoint": [
+        87.515625,
+        483.375
+      ],
+      "routedPublicId": "showcase-checkbox",
+      "listenerInvoked": true,
+      "sceneRevision": 4,
+      "frameId": "frame-19"
+    },
+    {
+      "requestedTarget": "showcase-switch",
+      "route": "host_input",
+      "resolvedPoint": [
+        217.359375,
+        483.375
+      ],
+      "routedPublicId": "showcase-switch",
+      "listenerInvoked": true,
+      "sceneRevision": 5,
+      "frameId": "frame-22"
+    },
+    {
+      "requestedTarget": "tab-collections-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        75.5703125,
+        76.875
+      ],
+      "routedPublicId": "tab-collections-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 6,
+      "frameId": "frame-29"
+    },
+    {
+      "requestedTarget": "tab-overlays-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        139.703125,
+        76.875
+      ],
+      "routedPublicId": "tab-overlays-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 7,
+      "frameId": "frame-51"
+    },
+    {
+      "requestedTarget": "showcase-open-dialog-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        59.375,
+        223.375
+      ],
+      "routedPublicId": "showcase-open-dialog-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 8,
+      "frameId": "frame-54"
+    },
+    {
+      "requestedTarget": "showcase-open-dialog-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        59.375,
+        223.375
+      ],
+      "routedPublicId": "showcase-open-dialog-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 10,
+      "frameId": "frame-58"
+    },
+    {
+      "requestedTarget": "showcase-close-dialog-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        640.0,
+        379.5
+      ],
+      "routedPublicId": "showcase-close-dialog-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 11,
+      "frameId": "frame-60"
+    },
+    {
+      "requestedTarget": "showcase-open-dialog-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        59.375,
+        223.375
+      ],
+      "routedPublicId": "showcase-open-dialog-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 12,
+      "frameId": "frame-62"
+    },
+    {
+      "requestedTarget": null,
+      "route": "host_input",
+      "resolvedPoint": [
+        5.0,
+        5.0
+      ],
+      "routedPublicId": "showcase-dialog",
+      "listenerInvoked": true,
+      "sceneRevision": 13,
+      "frameId": "frame-64"
+    },
+    {
+      "requestedTarget": "showcase-open-alert-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        140.6484375,
+        223.375
+      ],
+      "routedPublicId": "showcase-open-alert-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 14,
+      "frameId": "frame-67"
+    },
+    {
+      "requestedTarget": "showcase-alert-confirm-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        575.6953125,
+        379.5
+      ],
+      "routedPublicId": "showcase-alert-confirm-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 15,
+      "frameId": "frame-69"
+    },
+    {
+      "requestedTarget": "showcase-open-popover-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        228.078125,
+        223.375
+      ],
+      "routedPublicId": "showcase-open-popover-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 16,
+      "frameId": "frame-73"
+    },
+    {
+      "requestedTarget": "showcase-close-popover-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        282.5703125,
+        281.875
+      ],
+      "routedPublicId": "showcase-close-popover-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 17,
+      "frameId": "frame-75"
+    },
+    {
+      "requestedTarget": "showcase-open-tooltip-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        302.4453125,
+        223.375
+      ],
+      "routedPublicId": "showcase-open-tooltip-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 18,
+      "frameId": "frame-78"
+    },
+    {
+      "requestedTarget": "showcase-open-tooltip-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        302.4453125,
+        223.375
+      ],
+      "routedPublicId": "showcase-open-tooltip-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 19,
+      "frameId": "frame-80"
+    },
+    {
+      "requestedTarget": "showcase-open-hovercard-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        384.3671875,
+        223.375
+      ],
+      "routedPublicId": "showcase-open-hovercard-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 20,
+      "frameId": "frame-84"
+    },
+    {
+      "requestedTarget": "showcase-close-hovercard-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        415.1328125,
+        279.875
+      ],
+      "routedPublicId": "showcase-close-hovercard-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 21,
+      "frameId": "frame-86"
+    },
+    {
+      "requestedTarget": "showcase-open-dropdown-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        89.171875,
+        271.625
+      ],
+      "routedPublicId": "showcase-open-dropdown-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 22,
+      "frameId": "frame-89"
+    }
+  ],
+  "scrolls": [
+    {
+      "id": "showcase-inputs-card",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": -310,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 34.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 613.25
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 344.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 303.25
+      }
+    },
+    {
+      "id": "showcase-inputs-card",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": -310,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 344.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 303.25
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 468.25,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 179.75
+      }
+    },
+    {
+      "id": "showcase-inputs-card",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": 621,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 468.25,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 179.75
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 34.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 613.25
+      }
+    },
+    {
+      "id": "showcase-data-card",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": -310,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 88.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 559.25
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 398.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 249.25
+      }
+    },
+    {
+      "id": "showcase-data-card",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": -310,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 398.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 249.25
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 516.0,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 132.0
+      }
+    },
+    {
+      "id": "showcase-chart",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": -310,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 93.5,
+        "scaleFactor": 1.0,
+        "width": 1220.0,
+        "x": 30.0,
+        "y": 554.5
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 160.0,
+        "scaleFactor": 1.0,
+        "width": 1220.0,
+        "x": 30.0,
+        "y": 388.75
+      }
+    },
+    {
+      "id": "showcase-data-card",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": 931,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 516.0,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 132.0
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 88.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 559.25
+      }
+    },
+    {
+      "id": "showcase-data-card",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": -285,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 88.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 559.25
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 373.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 274.25
+      }
+    },
+    {
+      "id": "showcase-data-card",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": -285,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 373.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 274.25
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 516.0,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 132.0
+      }
+    },
+    {
+      "id": "showcase-chart",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": -285,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 43.5,
+        "scaleFactor": 1.0,
+        "width": 1220.0,
+        "x": 30.0,
+        "y": 604.5
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 160.0,
+        "scaleFactor": 1.0,
+        "width": 1220.0,
+        "x": 30.0,
+        "y": 388.75
+      }
+    },
+    {
+      "id": "showcase-data-card",
+      "point": [
+        15.0,
+        389.75
+      ],
+      "dy": 856,
+      "before": {
+        "coordinateSpace": "window-logical",
+        "height": 516.0,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 132.0
+      },
+      "after": {
+        "coordinateSpace": "window-logical",
+        "height": 88.75,
+        "scaleFactor": 1.0,
+        "width": 1252.0,
+        "x": 14.0,
+        "y": 559.25
+      }
+    }
+  ],
+  "viewport": {
+    "coordinateSpace": "window-logical",
+    "height": 516.5,
+    "scaleFactor": 1.0,
+    "width": 1252.0,
+    "x": 14.0,
+    "y": 131.5
+  },
+  "target": {
+    "arch": "x86_64",
+    "backend": "rune",
+    "buildProfile": "debug",
+    "engine": "spidermonkey",
+    "executionMode": "native-window",
+    "framework": "uikit",
+    "freshVmReplay": true,
+    "gpuRenderer": "unknown",
+    "l0_l4_tiers": {
+      "L0_observation_trace": true,
+      "L1_typed_intervention": true,
+      "L2_eval_hooks_fakes": true,
+      "L3_breakpoint_pause": true,
+      "L4_paused_frame_eval": true
+    },
+    "os": "linux",
+    "sourceReload": false,
+    "t4_gpu_present_latency_ms": null
+  },
+  "sha256": {
+    "cavetto-dev": "de1e92c439905e81c05a5d633edb5ea0b728774863321889fd146ad680dac17e",
+    "cavetto-dev-host": "f78caec9bc458448fdc3c957cdc969c19bad3c653cb5f3c791a5fd617bf3b1c0",
+    "uikit-showcase.debug.js": "9d1e5832f80b706ebaf614b9240c08b1c67902cda3c4e85a3cfb70532a2e1040",
+    "uikit-showcase.debug.js.manifest.json": "bf947cb30e1bc7bd97cc60e5a8c97fbd485656d3321dc8e97ec3f8f31b46a047",
+    "uikit-showcase.debug.js.map": "fa1ded0df85f0c7717fa180ad7de7575f500bb6c037e135ece7d2d61d1f8e3fb",
+    "00-separator.png": "3e797572bf6678f570fd2162652159bcb00d8b5c1777120652281ad7be4b5589",
+    "02-collections-data.png": "526f53bd050b89e15705135339c237d466ef3936d8532fb31bb38eb4845907fb"
+  },
+  "chart": {
+    "color": [
+      130,
+      157,
+      137
+    ],
+    "bars": [
+      [
+        103,
+        130
+      ],
+      [
+        67,
+        130
+      ],
+      [
+        83,
+        130
+      ],
+      [
+        43,
+        130
+      ],
+      [
+        59,
+        130
+      ]
+    ]
+  },
+  "result": "partial",
+  "failed_action": {
+    "id": "showcase-open-dropdown-btn",
+    "action": "close",
+    "error": "HOST_ACTION_FAILED"
+  }
+}

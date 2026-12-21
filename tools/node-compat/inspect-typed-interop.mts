@@ -22,6 +22,9 @@ function run(){
   const buf=Buffer.from([1,2,3,255]);
   state.buffer=inspect(buf,opts);
 
+  state.compactBytes=[0,1,2,6,7,10,26,100,101,120].map(n=>
+    inspect(Uint8Array.from({length:n},(_,i)=>(i*89)%256)));
+
   // Uint8Array
   state.u8=inspect(new Uint8Array([1,2,3,255]),opts);
 

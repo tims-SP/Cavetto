@@ -7,8 +7,66 @@ const p='/fds';
 const zlib=require('zlib');
 const closeTask=(fd)=>new Promise((res,rej)=>graceful.close(fd,e=>e?rej(e):res()));
 async function main(){
+ require('./encoding-smoke.cjs');
  const start=performance.now();
  await fsp.mkdir(p,{recursive:true});
+ await require('./fs-arguments-smoke.cjs')(p);
+ // Non-wrapping quotas are stricter than Node's signed int32 conversion.
+ const guard=await fsp.open(p+'/read-quota','w+');
+ try {
+   await assert.rejects(guard.read(Buffer.alloc(1),0,'4294967297',0),{code:'ERR_OUT_OF_RANGE'});
+ } finally { await guard.close() }
+ // Descriptor writes must be registered before a following flush or close,
+ // even while another file is supplying the data.
+ for (const method of ["writeFile", "appendFile"]) {
+   const path = p + "/" + method;
+   const fd = fs.openSync(path, "w");
+   const write = new Promise((resolve, reject) => {
+     fs[method](fd, Buffer.from(method), error => error ? reject(error) : resolve());
+   });
+   await Promise.all([write, closeTask(fd)]);
+   assert.strictEqual(fs.readFileSync(path, "utf8"), method);
+   fs.unlinkSync(path);
+ }
+ const delayedPath = p + "/delayed-write";
+ const delayed = await fsp.open(delayedPath, "w");
+ async function* delayedChunks() {
+   await fsp.writeFile(p + "/independent", "payload");
+   yield await fsp.readFile(p + "/independent");
+ }
+ const order = [];
+ const writing = delayed.writeFile(delayedChunks()).then(() => order.push("write"));
+ const flushing = delayed.datasync().then(() => order.push("flush"));
+ await Promise.all([writing, flushing]);
+ assert.deepStrictEqual(order, ["write", "flush"]);
+ async function* broken() {
+   throw Error("input failed");
+ }
+ await Promise.all([
+   assert.rejects(delayed.appendFile(broken()), /input failed/),
+   delayed.sync(),
+ ]);
+ await delayed.close();
+ assert.strictEqual(fs.readFileSync(delayedPath, "utf8"), "payload");
+ fs.unlinkSync(delayedPath);
+ fs.unlinkSync(p + "/independent");
+ // Cancellation before native dispatch must leave the file unchanged and
+ // release the following flush and close, even with every slot occupied.
+ const cancelPath = p + "/cancel-write";
+ const cancelled = await fsp.open(cancelPath, "w");
+ const controller = new AbortController();
+ const busy = Array.from({length: 8}, () => cancelled.stat());
+ const pendingWrite = cancelled.writeFile("not written", {signal: controller.signal});
+ const syncAfterCancel = cancelled.sync();
+ controller.abort();
+ await Promise.all([
+   ...busy,
+   assert.rejects(pendingWrite, {code: "ABORT_ERR"}),
+   syncAfterCancel,
+   cancelled.close(),
+ ]);
+ assert.strictEqual(fs.readFileSync(cancelPath, "utf8"), "");
+ fs.unlinkSync(cancelPath);
  // Utf8Stream.destroy() flushes and closes before the write callback
  // necessarily runs. A native close must not invalidate a submitted write.
  await Promise.all(Array.from({length:16},async (_,index)=>{
@@ -177,18 +235,45 @@ async function main(){
  assert.strictEqual(new Set(held.map(h=>h.fd)).size,128);
  for(const h of held.slice(8))await h.close();
  await held[7].close();held[7]=await fsp.open(p+'/large','r');
+ const {WASI}=process.getBuiltinModule('wasi');
+ const wasi=new WASI({version:'preview1',stdin:held[0].fd});
+ const memory=new WebAssembly.Memory({initial:1});
+ wasi.initialize({exports:{memory}});
+ const api=wasi.wasiImport;
+ const view=new DataView(memory.buffer);
+ view.setUint32(0,96,true);view.setUint32(4,1,true);
+ assert.strictEqual(api.fd_pread(0,0,1,0n,8),0);
+ assert.strictEqual(api.fd_tell(0,16),0);
+ assert.strictEqual(view.getBigUint64(16,true),0n);
  const privateBuffer=Buffer.alloc(8*1024*1024);
  // The actual OS request may finish before revoke, but this result has not
  // been delivered to JS. Revocation must suppress it even in that case.
+ const watch=fs.watch(p,{recursive:true});
+ const changes=[];
+ watch.on('change',(kind,name)=>changes.push([kind,name]));
+ const watchError=new Promise(resolve=>watch.once('error',resolve));
  const pending=held[7].read(privateBuffer,0,privateBuffer.length,0).then(v=>({ok:v}),e=>({error:e}));
 
  const proceed=new Promise(resolve=>{globalThis.__cavettoReceive=()=>{resolve();return JSON.stringify({accepted:true})}});
  state({status:'FD_READY_REVOKE',held:8,fd:held[0].fd});await proceed;
  const late=await pending;assert(late.error&&(late.error.code==='EACCES'||late.error.code==='EBADF'));
  assert.strictEqual(privateBuffer[65536],0,'revoked pending result mutated guest buffer');
+ const prior=new Uint8Array(memory.buffer,0,128).slice();
+ for(const status of [api.fd_seek(0,1n,0,16),api.fd_tell(0,16),api.fd_filestat_get(0,32),
+   api.fd_pread(0,0,1,0n,8),api.fd_pwrite(0,0,1,0n,8),api.fd_filestat_set_size(0,1n),
+   api.fd_sync(0),api.fd_datasync(0),api.fd_allocate(0,0n,1n),api.fd_advise(0,0n,1n,0),
+   api.fd_filestat_set_times(0,1n,1n,5),api.fd_fdstat_get(0,32),api.fd_fdstat_set_flags(0,1),
+   api.fd_fdstat_set_rights(0,0n,0n)]){
+   assert(status===2||status===8,'expected EACCES or EBADF from revoked WASI descriptor, got '+status);
+ }
+ assert.deepStrictEqual(new Uint8Array(memory.buffer,0,128),prior);
 
  for(const h of held.slice(0,8)){await assert.rejects(h.read(Buffer.alloc(1)),e=>e.code==='EACCES'||e.code==='EBADF');try{await h.close()}catch(e){assert.strictEqual(e.code,'EBADF')}}
  await assert.rejects(fsp.open(p+'/small','r'),e=>e.code==='EACCES');
+ assert.strictEqual((await watchError).code,'EACCES');
+ assert.deepStrictEqual(changes,[]);
+ await new Promise(resolve=>setTimeout(resolve,40));
+ assert(!process.getActiveResourcesInfo().includes('FSEventWrap'));
  state({status:'PASS',bytes:total,range:6,descriptor_cap:128,revoked:8,pending_result_denied:true,codec_budget:true,elapsed_ms:performance.now()-start});
 }
 main().catch(e=>state({status:'FAIL',error:String(e),stack:e.stack}));

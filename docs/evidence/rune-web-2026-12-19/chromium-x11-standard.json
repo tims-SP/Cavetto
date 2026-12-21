@@ -1,0 +1,481 @@
+[
+  {
+    "framework": "solid",
+    "report_sha256": "40c40c6ff5c063aa7f8dba15134603dd7a04d3bfaf614a67530e3b7182eddc35",
+    "inputs": {
+      "cavetto_rune_web_host_bg.wasm": "2904d8ff8b9645fc45379abafc79f0858c4408f9a0b61f086df91373472975ca",
+      "cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+      "cavetto_rune_web_host.js": "9b87c3c2e901e7e1168ba318123119fb843ffbc8a92092393787769a1e31f78f",
+      "cavetto-foundation.js": "00af06f20669d2692e5ba63b859fecd23c67098337f6f2962eb3ef393d112e14",
+      "cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495",
+      "cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+      "cavetto-wasi.js": "9e3aa7175d32e1dc1bc581bbb3e84fd26c55234373a4c55c375b6bb3d7db029c",
+      "cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+      "cavetto-web-runtime.js": "fe496fd63465f0ec1ed13d224f955cafa0f91e31f75accbfd36f2a89e9d2192d",
+      "cavetto-web-bridge": "3928e680830b6088a2ee47704caa3aae2131a8c9963fd09c26342ae363228638",
+      "cavetto-dev": "5a2914472219abc88c39221c1cf60c0e6fc314e9f109dfb6e4d2dff7604b0285",
+      "settings-solid.debug.js": "ae92c46de0d356c4c4b925e34b83e736208865dc129ec7e632a20bc92bda2fe7"
+    },
+    "schema": "cavetto-standard-suite/v2",
+    "mode": "full",
+    "platform": "web",
+    "arch": "wasm32",
+    "backend": "rune",
+    "execution_mode": "web-wasi-worker",
+    "frame_capture_ok": true,
+    "post_reload_generation": "gen-3",
+    "first_frame_ms": 19512.98,
+    "browser_tree_rss_kib": 771068,
+    "ua_memory_bytes": null,
+    "sdk_action_rtt_us": {
+      "samples": 14,
+      "min_us": 394415,
+      "p50_us": 878425,
+      "p90_us": 1282928,
+      "p95_us": 1282928,
+      "p99_us": 1308657,
+      "max_us": 1308657,
+      "mean_us": 836933.6,
+      "stddev_us": 287563.7
+    },
+    "host_benchmark": {
+      "mode": "sdk_host_input_fallback",
+      "framework": "solid",
+      "steps": 10,
+      "confirmed_frames": [
+        {
+          "event_sequence": 8,
+          "store_sequence": 98,
+          "scene_revision": 2,
+          "frame_id": "web-frame-35",
+          "rtt_us": 590523
+        },
+        {
+          "event_sequence": 9,
+          "store_sequence": 108,
+          "scene_revision": 3,
+          "frame_id": "web-frame-37",
+          "rtt_us": 878425
+        },
+        {
+          "event_sequence": 10,
+          "store_sequence": 118,
+          "scene_revision": 4,
+          "frame_id": "web-frame-39",
+          "rtt_us": 565091
+        },
+        {
+          "event_sequence": 11,
+          "store_sequence": 128,
+          "scene_revision": 5,
+          "frame_id": "web-frame-41",
+          "rtt_us": 668943
+        },
+        {
+          "event_sequence": 12,
+          "store_sequence": 138,
+          "scene_revision": 6,
+          "frame_id": "web-frame-43",
+          "rtt_us": 1308657
+        },
+        {
+          "event_sequence": 13,
+          "store_sequence": 148,
+          "scene_revision": 7,
+          "frame_id": "web-frame-45",
+          "rtt_us": 650429
+        },
+        {
+          "event_sequence": 14,
+          "store_sequence": 158,
+          "scene_revision": 8,
+          "frame_id": "web-frame-47",
+          "rtt_us": 792306
+        },
+        {
+          "event_sequence": 15,
+          "store_sequence": 168,
+          "scene_revision": 9,
+          "frame_id": "web-frame-49",
+          "rtt_us": 1209252
+        },
+        {
+          "event_sequence": 16,
+          "store_sequence": 178,
+          "scene_revision": 10,
+          "frame_id": "web-frame-51",
+          "rtt_us": 472909
+        },
+        {
+          "event_sequence": 17,
+          "store_sequence": 188,
+          "scene_revision": 11,
+          "frame_id": "web-frame-53",
+          "rtt_us": 394415
+        }
+      ],
+      "dropped_or_overwritten": 0,
+      "t4_gpu_present_latency_ms": null
+    },
+    "renderer": "cpu",
+    "browser": "chromium",
+    "canvas": {
+      "region": [
+        8,
+        128,
+        1272,
+        792
+      ],
+      "max_stddev": 23.3,
+      "rgb_sha256": "7f823768884c678125ae2d6618245226df7372e1d2bde29d7289066281252397"
+    },
+    "engine": "spidermonkey-worker",
+    "coop_coep": true,
+    "xdotool_clicks": 3,
+    "browser_db5_backend": "web_opfs_worker",
+    "ua_memory_unavailable": "pending_timeout",
+    "fetch_gateway_verified": true,
+    "db5_reload_persisted": true
+  },
+  {
+    "framework": "redux",
+    "report_sha256": "c5ba643114087c707bf748e6c3179d24cd47bb12cd8058db53433b4ea9229098",
+    "inputs": {
+      "cavetto_rune_web_host_bg.wasm": "2904d8ff8b9645fc45379abafc79f0858c4408f9a0b61f086df91373472975ca",
+      "cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+      "cavetto_rune_web_host.js": "9b87c3c2e901e7e1168ba318123119fb843ffbc8a92092393787769a1e31f78f",
+      "cavetto-foundation.js": "00af06f20669d2692e5ba63b859fecd23c67098337f6f2962eb3ef393d112e14",
+      "cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495",
+      "cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+      "cavetto-wasi.js": "9e3aa7175d32e1dc1bc581bbb3e84fd26c55234373a4c55c375b6bb3d7db029c",
+      "cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+      "cavetto-web-runtime.js": "fe496fd63465f0ec1ed13d224f955cafa0f91e31f75accbfd36f2a89e9d2192d",
+      "cavetto-web-bridge": "3928e680830b6088a2ee47704caa3aae2131a8c9963fd09c26342ae363228638",
+      "cavetto-dev": "5a2914472219abc88c39221c1cf60c0e6fc314e9f109dfb6e4d2dff7604b0285",
+      "settings-redux.debug.js": "42bc8de12d8a2acd20e436c3380ed0e5c504d85bbfc2b5af5bcd954f8ab9988a"
+    },
+    "schema": "cavetto-standard-suite/v2",
+    "mode": "full",
+    "platform": "web",
+    "arch": "wasm32",
+    "backend": "rune",
+    "execution_mode": "web-wasi-worker",
+    "frame_capture_ok": true,
+    "post_reload_generation": "gen-3",
+    "first_frame_ms": 10752,
+    "browser_tree_rss_kib": 785172,
+    "ua_memory_bytes": null,
+    "sdk_action_rtt_us": {
+      "samples": 14,
+      "min_us": 380146,
+      "p50_us": 547417,
+      "p90_us": 760116,
+      "p95_us": 760116,
+      "p99_us": 791914,
+      "max_us": 791914,
+      "mean_us": 583493.6,
+      "stddev_us": 124119.3
+    },
+    "host_benchmark": {
+      "mode": "sdk_host_input_fallback",
+      "framework": "redux",
+      "steps": 10,
+      "confirmed_frames": [
+        {
+          "event_sequence": 8,
+          "store_sequence": 148,
+          "scene_revision": 2,
+          "frame_id": "web-frame-40",
+          "rtt_us": 552170
+        },
+        {
+          "event_sequence": 9,
+          "store_sequence": 158,
+          "scene_revision": 3,
+          "frame_id": "web-frame-42",
+          "rtt_us": 684851
+        },
+        {
+          "event_sequence": 10,
+          "store_sequence": 168,
+          "scene_revision": 4,
+          "frame_id": "web-frame-44",
+          "rtt_us": 474679
+        },
+        {
+          "event_sequence": 11,
+          "store_sequence": 178,
+          "scene_revision": 5,
+          "frame_id": "web-frame-46",
+          "rtt_us": 742894
+        },
+        {
+          "event_sequence": 12,
+          "store_sequence": 188,
+          "scene_revision": 6,
+          "frame_id": "web-frame-48",
+          "rtt_us": 538864
+        },
+        {
+          "event_sequence": 13,
+          "store_sequence": 198,
+          "scene_revision": 7,
+          "frame_id": "web-frame-50",
+          "rtt_us": 461118
+        },
+        {
+          "event_sequence": 14,
+          "store_sequence": 208,
+          "scene_revision": 8,
+          "frame_id": "web-frame-52",
+          "rtt_us": 709544
+        },
+        {
+          "event_sequence": 15,
+          "store_sequence": 218,
+          "scene_revision": 9,
+          "frame_id": "web-frame-54",
+          "rtt_us": 499675
+        },
+        {
+          "event_sequence": 16,
+          "store_sequence": 228,
+          "scene_revision": 10,
+          "frame_id": "web-frame-56",
+          "rtt_us": 547417
+        },
+        {
+          "event_sequence": 17,
+          "store_sequence": 238,
+          "scene_revision": 11,
+          "frame_id": "web-frame-58",
+          "rtt_us": 513285
+        }
+      ],
+      "dropped_or_overwritten": 0,
+      "t4_gpu_present_latency_ms": null
+    },
+    "renderer": "cpu",
+    "browser": "chromium",
+    "canvas": {
+      "region": [
+        8,
+        128,
+        1272,
+        792
+      ],
+      "max_stddev": 106.97,
+      "rgb_sha256": "fc250cfd36ef3e6ce47a650fe545223ed93cc32fc7c76716a2226c1c8a2f807c"
+    },
+    "engine": "spidermonkey-worker",
+    "coop_coep": true,
+    "xdotool_clicks": 3,
+    "browser_db5_backend": "web_opfs_worker",
+    "ua_memory_unavailable": "pending_timeout",
+    "live_intervention_and_replay": true
+  },
+  {
+    "framework": "uikit",
+    "report_sha256": "7796de3dcd513a7f456b02794d4826ae7350df73036aa977eb07f8edba3d00b0",
+    "inputs": {
+      "cavetto_rune_web_host_bg.wasm": "3bfe254d2f028729ab03b4c6d27d8471fa6bc03ef0918de1852b7b0d05c1c9d3",
+      "cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+      "cavetto_rune_web_host.js": "51c915b2a76aff7d9ad18a8b000d66b1ccee9d753e0d9db0ddf6a89eac6b636b",
+      "cavetto-foundation.js": "00af06f20669d2692e5ba63b859fecd23c67098337f6f2962eb3ef393d112e14",
+      "cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495",
+      "cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+      "cavetto-wasi.js": "9e3aa7175d32e1dc1bc581bbb3e84fd26c55234373a4c55c375b6bb3d7db029c",
+      "cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+      "cavetto-web-runtime.js": "4f7f20bed9739643046d13c591d845f8a8c4f2b2fce9596bbb11c96a92b53454",
+      "cavetto-web-bridge": "a167752a4af7921d7c6d811e65ff41712fc5760c283c9e51375bf8887f81f62c",
+      "cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+      "uikit-showcase.debug.js": "912146349318df9f8520b8c0b0f8b42f21d3063a80aad2cccab01544ff843b19"
+    },
+    "schema": "cavetto-standard-suite/v2",
+    "mode": "full",
+    "platform": "web",
+    "arch": "wasm32",
+    "backend": "rune",
+    "execution_mode": "web-wasi-worker",
+    "frame_capture_ok": true,
+    "post_reload_generation": null,
+    "first_frame_ms": 20835,
+    "browser_tree_rss_kib": 793780,
+    "ua_memory_bytes": null,
+    "sdk_action_rtt_us": {
+      "samples": 15,
+      "min_us": 488075,
+      "p50_us": 712903,
+      "p90_us": 1318945,
+      "p95_us": 1318945,
+      "p99_us": 1455446,
+      "max_us": 1455446,
+      "mean_us": 802226.2,
+      "stddev_us": 287015.3
+    },
+    "host_benchmark": {
+      "mode": "sdk_ui_act_fallback",
+      "framework": "uikit",
+      "steps": 10,
+      "confirmed_frames": [
+        {
+          "event_sequence": 6,
+          "store_sequence": 112,
+          "scene_revision": 14,
+          "frame_id": "web-frame-88",
+          "rtt_us": 496137
+        },
+        {
+          "event_sequence": 7,
+          "store_sequence": 122,
+          "scene_revision": 15,
+          "frame_id": "web-frame-94",
+          "rtt_us": 803612
+        },
+        {
+          "event_sequence": 8,
+          "store_sequence": 132,
+          "scene_revision": 16,
+          "frame_id": "web-frame-105",
+          "rtt_us": 1318945
+        },
+        {
+          "event_sequence": 9,
+          "store_sequence": 142,
+          "scene_revision": 17,
+          "frame_id": "web-frame-110",
+          "rtt_us": 932880
+        },
+        {
+          "event_sequence": 10,
+          "store_sequence": 152,
+          "scene_revision": 18,
+          "frame_id": "web-frame-120",
+          "rtt_us": 604059
+        },
+        {
+          "event_sequence": 11,
+          "store_sequence": 162,
+          "scene_revision": 19,
+          "frame_id": "web-frame-127",
+          "rtt_us": 712903
+        },
+        {
+          "event_sequence": 12,
+          "store_sequence": 172,
+          "scene_revision": 20,
+          "frame_id": "web-frame-137",
+          "rtt_us": 626471
+        },
+        {
+          "event_sequence": 13,
+          "store_sequence": 182,
+          "scene_revision": 21,
+          "frame_id": "web-frame-145",
+          "rtt_us": 665208
+        },
+        {
+          "event_sequence": 14,
+          "store_sequence": 192,
+          "scene_revision": 22,
+          "frame_id": "web-frame-161",
+          "rtt_us": 1162034
+        },
+        {
+          "event_sequence": 15,
+          "store_sequence": 202,
+          "scene_revision": 23,
+          "frame_id": "web-frame-166",
+          "rtt_us": 1455446
+        }
+      ],
+      "dropped_or_overwritten": 0,
+      "t4_gpu_present_latency_ms": null
+    },
+    "renderer": "cpu",
+    "browser": "chromium",
+    "canvas": {
+      "region": [
+        8,
+        128,
+        1272,
+        792
+      ],
+      "max_stddev": 21.51,
+      "rgb_sha256": "9efd65046a48d2d67df713cdd334ab102e8300184f96cc289a294b8c7b38be5e"
+    },
+    "engine": "spidermonkey-worker",
+    "coop_coep": true,
+    "xdotool_clicks": 6,
+    "browser_db5_backend": "web_opfs_worker",
+    "ua_memory_unavailable": "pending_timeout",
+    "effects_frame": {
+      "backend": "rune",
+      "drawn_backdrop_blur_nodes": 1,
+      "drawn_content_blur_nodes": 1,
+      "drawn_frames": 72,
+      "drawn_group_opacity_nodes": 3,
+      "generation": 1,
+      "memory": null,
+      "ok": true,
+      "presentedAt": null,
+      "render_path": {
+        "adapted_transforms": 0,
+        "cpu_content_blurs": 1,
+        "drawn_live_proxies": 0,
+        "omitted_content_blurs": 0,
+        "renderer": "cpu",
+        "tier": "SoftwareCpu"
+      },
+      "revision": 12,
+      "visible_scene_nodes": 69
+    },
+    "compositor_pixels": {
+      "reference_edge": 224.0,
+      "filtered_edges": {
+        "content-blur-auto": {
+          "near": 78.67,
+          "far": 224.0
+        },
+        "backdrop-stage": {
+          "near": 94.33,
+          "far": 223.0
+        }
+      },
+      "rotation": {
+        "background": [
+          27,
+          28,
+          26
+        ],
+        "original": [
+          27,
+          28,
+          26
+        ],
+        "transformed": [
+          130,
+          157,
+          137
+        ]
+      },
+      "group_opacity": {
+        "red": [
+          146.0,
+          20.0,
+          19.0
+        ],
+        "overlap": [
+          19.0,
+          20.0,
+          146.0
+        ],
+        "blue": [
+          19.0,
+          20.0,
+          146.0
+        ]
+      }
+    }
+  }
+]

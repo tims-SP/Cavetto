@@ -1,20 +1,25 @@
-//! Spec: docs/specs/runtime-and-core.md, docs/specs/scene-and-host.md, docs/specs/gpui-backend.md (CON-PRESENTATION-MOUNT, CON-SCENE-MUTATION, CON-GCP-SEMANTICS, CTR-APP-ECOSYSTEM-ARCH, CTR-HOST-CONTRACT-0.1)
-//! Strongly-typed host scene mutation protocol shared across Hermes/JSI and Web bridges.
+//! Spec: docs/specs/runtime-and-core.md, docs/specs/scene-and-host.md, docs/specs/rune-backend.md (CON-PRESENTATION-MOUNT, CON-SCENE-MUTATION, CON-GCP-SEMANTICS, CTR-APP-ECOSYSTEM-ARCH, CTR-HOST-CONTRACT-0.1)
+//! Strongly-typed host scene mutation protocol shared across native and Web bridges.
 //! Decodes both the compact positional JSON array wire format used by `shared/scene.js`
 //! (`["create", id, kind, name, data]`, ...) and strict tagged JSON objects
 //! (`{"op":"create", ...}`) into [`Mutation`] before applying batches transactionally.
 pub mod contract;
+mod edit;
+mod motion;
 mod surface;
+mod text;
 pub mod ui_backend;
 pub use surface::WebSurfaces;
 
+#[cfg(test)]
+use contract::parse_layout_and_visual;
 use contract::{
-    extract_public_id, parse_layout_and_visual, BoundsRect, DiagnosticCode, DiagnosticSeverity,
+    extract_public_id, BoundsRect, DiagnosticCode, DiagnosticSeverity,
     EventPhase, GcpElement, GcpStates, HostDiagnostic, ListenerRegistration, MotionOp,
     NodeCategory,
 };
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// A trimmed prefix makes even the surviving commands unsafe to replay.
@@ -307,8 +312,23 @@ pub struct Scene {
     data: Arc<SceneData>,
 }
 
+/// A host-local producer identity. Retaining this token keeps no scene nodes,
+/// listeners or motion history alive when a mounted application is hidden.
+#[derive(Clone, Debug)]
+pub struct SceneProducer(Arc<()>);
+
+impl SceneProducer {
+    pub fn owns(&self, scene: &Scene) -> bool {
+        Arc::ptr_eq(&self.0, &scene.data.producer)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct SceneData {
+    // Host-private identity survives immutable revisions and surface projection
+    // but never crosses serialization or a fresh producer/listener registration.
+    producer: Arc<()>,
+    input_bindings: BTreeMap<u64, Arc<()>>,
     nodes: BTreeMap<u64, Arc<SceneNode>>,
     root: Option<u64>,
     operations: usize,
@@ -319,7 +339,9 @@ struct SceneData {
     motion_policy: Option<cavetto_motion::ReduceMotionPolicy>,
     motion_log: Vec<(u64, Option<u64>, Arc<MotionOp>)>,
     motion_tracks: BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)>,
-    motion_elements: BTreeSet<String>,
+    // Explicit numeric owner, or a public-name reference from a global command.
+    motion_elements: BTreeMap<String, Option<u64>>,
+    motion_groups: motion::GroupOwners,
     diagnostics: Vec<HostDiagnostic>,
 }
 
@@ -348,9 +370,12 @@ impl Scene {
                 Mutation::Attribute { key, .. }
                     if matches!(
                         key.as_str(),
-                        "id" | "testId" | "test_id" | "publicId" | "color" | "background" | "borderColor"
+                        "id" | "testId" | "test_id" | "publicId" | "color" | "background" | "borderColor" | "selectable"
                     ) =>
                 {
+                    needs_diag_recompute = true;
+                }
+                _ if !needs_diag_recompute && candidate.changes_text_context(mutation) => {
                     needs_diag_recompute = true;
                 }
                 _ => {}
@@ -360,6 +385,8 @@ impl Scene {
             }
             candidate.apply(mutation)?;
         }
+        let mut detached_names = BTreeMap::new();
+        let mut pruned = false;
         for id in removed_candidates {
             if candidate
                 .nodes
@@ -367,8 +394,12 @@ impl Scene {
                 .is_some_and(|n| n.parent.is_none() && Some(n.id) != candidate.root)
             {
                 needs_diag_recompute = true;
-                candidate.prune_detached_subtree(id);
+                candidate.prune_detached_subtree(id, &mut detached_names);
+                pruned = true;
             }
+        }
+        if pruned {
+            candidate.prune_motion(&detached_names);
         }
         candidate.revision += 1;
         if needs_diag_recompute {
@@ -376,6 +407,16 @@ impl Scene {
         }
         self.data = Arc::new(candidate);
         Ok(())
+    }
+
+    /// Immutable revisions and surface projections of the same root share
+    /// a producer. A new VM starts an independent command sequence.
+    pub fn producer(&self) -> SceneProducer {
+        SceneProducer(self.data.producer.clone())
+    }
+
+    pub fn same_producer(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data.producer, &other.data.producer)
     }
 
     /// The revision number alone is local to one producer. Different roots
@@ -386,6 +427,10 @@ impl Scene {
 }
 
 impl SceneData {
+    fn same_surface(&self, first: u64, second: u64) -> bool {
+        self.mounted_motion.is_empty() || first >> 32 == second >> 32
+    }
+
     fn push_motion_log(&mut self, node_id: Option<u64>, op: MotionOp) -> u64 {
         // Root-only commands must never enter a provider's presentation.
         // Remember this even when the original command leaves the bounded log.
@@ -405,36 +450,23 @@ impl SceneData {
         seq
     }
 
-    fn prune_detached_subtree(&mut self, root_id: u64) {
+    fn prune_detached_subtree(&mut self, root_id: u64, detached: &mut BTreeMap<String, u64>) {
         let mut stack = vec![root_id];
         while let Some(id) = stack.pop() {
             if let Some(node) = self.nodes.remove(&id) {
+                self.input_bindings.remove(&id);
+                if let Some(group_id) = self.motion_groups.unbind(id) {
+                    self.push_motion_log(Some(id), MotionOp::RetireGroup { group_id });
+                }
                 for &child in &node.children {
                     if self.nodes.get(&child).is_some_and(|c| c.parent == Some(id)) {
                         stack.push(child);
                     }
                 }
-                if !self.motion_tracks.is_empty() {
-                    let track_keys: Vec<String> = self
-                        .motion_tracks
-                        .iter()
-                        .filter(|(_, (nid, _))| *nid == Some(id))
-                        .map(|(k, _)| k.clone())
-                        .collect();
-                    for k in track_keys {
-                        self.motion_tracks.remove(&k);
-                    }
-                }
                 if !self.motion_elements.is_empty() {
-                    if let Some(pid) = extract_public_id(&node.attrs) {
-                        if self.motion_elements.remove(&pid) {
-                            self.push_motion_log(
-                                Some(id),
-                                MotionOp::EvictElement {
-                                    element_id: pid,
-                                    reason: "node detached from scene".into(),
-                                },
-                            );
+                    if let Some(name) = extract_public_id(&node.attrs) {
+                        if self.motion_elements.get(&name) == Some(&None) {
+                            detached.insert(name, id);
                         }
                     }
                 }
@@ -447,6 +479,28 @@ impl SceneData {
     }
 
     fn apply(&mut self, mutation: &Mutation) -> Result<(), String> {
+        match mutation {
+            Mutation::Event { id, event, enabled }
+            | Mutation::EventV2 { id, event, enabled, .. }
+                if event == "input"
+                    || (event == "click" && self.nodes.get(id).is_some_and(|node| {
+                        contract::NodeCategory::from_node(&node.kind, &node.name)
+                            == contract::NodeCategory::Button
+                    })) =>
+            {
+                if *enabled {
+                    self.input_bindings.insert(*id, Arc::new(()));
+                } else {
+                    self.input_bindings.remove(id);
+                }
+            }
+            Mutation::Remove { id, .. } | Mutation::Insert { id, .. } => {
+                if let Some(binding) = self.input_bindings.get_mut(id) {
+                    *binding = Arc::new(());
+                }
+            }
+            _ => {}
+        }
         match mutation {
             Mutation::Create {
                 id,
@@ -548,6 +602,14 @@ impl SceneData {
                 node.data = value.clone();
             }
             Mutation::Attribute { id, key, value } => {
+                if matches!(key.as_str(), "id" | "testId" | "testid" | "sharedId")
+                    && value
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .is_some_and(surface::reserved)
+                {
+                    return Err("the @surface/ prefix is reserved for host identifiers".into());
+                }
                 let target = *id;
                 let attrs = &mut self
                     .node_mut(target)
@@ -607,46 +669,7 @@ impl SceneData {
                     node.listeners.remove(event);
                 }
             }
-            Mutation::Motion { id, command } => {
-                if let Some(nid) = id {
-                    if matches!(
-                        command,
-                        MotionOp::RegisterIdentity { .. } | MotionOp::SubmitTrack { .. }
-                    ) && !self.nodes.contains_key(nid)
-                    {
-                        return Err(format!("motion target missing {nid}"));
-                    }
-                }
-                match command {
-                    MotionOp::UpdateEnvironment { reduce_motion: Some(policy) } => {
-                        self.motion_policy = Some(*policy);
-                    }
-                    MotionOp::RegisterIdentity { identity, .. } => {
-                        self.motion_elements.insert(identity.element_id.clone());
-                    }
-                    MotionOp::SubmitTrack { track } => {
-                        self.motion_elements.insert(track.identity.element_id.clone());
-                        self.motion_tracks
-                            .insert(track.track_id.clone(), (*id, track.clone()));
-                    }
-                    MotionOp::SharedTransition {
-                        source_element_id,
-                        target_element_id,
-                        ..
-                    } => {
-                        self.motion_elements.insert(source_element_id.clone());
-                        self.motion_elements.insert(target_element_id.clone());
-                    }
-                    MotionOp::ControlTrack {
-                        track_id,
-                        action: cavetto_motion::TrackControlOp::Cancel,
-                    } => {
-                        self.motion_tracks.remove(track_id);
-                    }
-                    _ => {}
-                }
-                self.push_motion_log(*id, command.clone());
-            }
+            Mutation::Motion { id, command } => self.apply_motion(*id, command)?,
         }
         self.operations += 1;
         Ok(())
@@ -693,7 +716,7 @@ impl SceneData {
                     explanation: "image element missing required 'src' attribute".into(),
                 });
             }
-            let _ = parse_layout_and_visual(node.id, public_id.as_deref(), &node.attrs, &mut diags);
+            let _ = self.parse_node_layout(node, public_id.as_deref(), &mut diags);
         }
         self.diagnostics = diags;
     }
@@ -765,6 +788,56 @@ impl Scene {
             .get(&id)
             .and_then(|n| n.listeners.get(event))
             .is_some_and(|reg| reg.enabled)
+    }
+
+    /// Only composition assigns the high bits of a node id to an owner.
+    /// A standalone application's ids do not carry that convention.
+    /// This only compares ownership. Callers must also check that both nodes
+    /// exist and are attached in the active generation before using them.
+    pub fn same_surface(&self, first: u64, second: u64) -> bool {
+        self.data.same_surface(first, second)
+    }
+
+    /// Is a *logical* input target attached and enabled, with the listener
+    /// on its active path? A layout or hit test is a separate requirement.
+    pub fn input_path(&self, target: u64, listener: u64) -> bool {
+        if !self.same_surface(target, listener) {
+            return false;
+        }
+        let mut cursor = Some(target);
+        let mut found = false;
+        while let Some(id) = cursor {
+            let Some(node) = self.node(id) else { return false };
+            if ["hidden", "disabled"].iter().any(|name| {
+                node.attrs.get(*name).is_some_and(|v| v == true || v == "true")
+            }) || node.attrs.get("display").is_some_and(|v| v == "none")
+                || node.attrs.get("open").is_some_and(|v| v == false)
+            {
+                return false;
+            }
+            found |= id == listener;
+            if self.root_id() == Some(id) {
+                return found;
+            }
+            cursor = node.parent;
+        }
+        false
+    }
+
+    /// Validate at the final owner before serializing a host callback.
+    /// Older packets without origin metadata retain their listener semantics.
+    pub fn accepts_host_event(&self, event: &contract::HostEvent) -> bool {
+        event.scene_revision == self.revision()
+            && self.has_listener(event.target_node_id, &event.event_type)
+            && event.public_id.as_ref().is_none_or(|public_id| {
+                self.node(event.target_node_id)
+                    .and_then(|node| contract::extract_public_id(&node.attrs))
+                    .as_ref() == Some(public_id)
+            })
+            && event.origin_node_id.is_none_or(|origin| {
+                event.phase == contract::EventPhase::Bubble && origin != event.target_node_id
+            })
+            && self.input_path(event.origin_node_id.unwrap_or(event.target_node_id), event.target_node_id)
     }
 
     pub fn text_content(&self, id: u64) -> String {
@@ -1005,7 +1078,7 @@ pub fn matched_control_init() -> Vec<Mutation> {
 }
 
 /// Emits an identical 4-op typed mutation batch (Attribute + Text + Remove + Insert)
-/// per iteration so host `Scene` and GPUI `Render` costs can be compared fairly at
+/// per iteration so host `Scene` and Host rendering costs can be compared fairly at
 /// equal mutation volume.
 pub fn matched_control_batch(iteration: usize) -> Vec<Mutation> {
     let theme = if iteration % 2 == 1 { "dark" } else { "light" };
@@ -1443,6 +1516,29 @@ mod tests {
     }
 
     #[test]
+    fn aspect_ratio_tracks_only_finite_positive_layout_values() {
+        let mut scene = Scene::default();
+        scene.apply_batch(&[json!(["create", 1, "element", "panel", ""])]).unwrap();
+        for (value, expected) in [
+            (json!(16.0 / 9.0), Some(16.0 / 9.0)),
+            (json!(0.5), Some(0.5)),
+            (json!(0), None),
+            (json!(-1), None),
+            (json!(1e-100), None),
+            (json!(1e100), None),
+            (json!("1.5"), None),
+            (json!(true), None),
+            (json!(2), Some(2.0)),
+            (json!(null), None),
+        ] {
+            scene.apply_batch(&[json!(["attr", 1, "aspectRatio", value])]).unwrap();
+            let attrs = &scene.node(1).unwrap().attrs;
+            let (layout, ..) = parse_layout_and_visual(1, None, attrs, &mut Vec::new());
+            assert_eq!(layout.aspect_ratio, expected, "input {value}");
+        }
+    }
+
+    #[test]
     fn rendering_p0_gradient_shadow_path_spring_and_focus_props_parse_cleanly() {
         let mut scene = Scene::default();
         scene
@@ -1597,13 +1693,13 @@ mod tests {
                     }],
                     ["attr", 2, "transformOrigin", [0.25, 0.75]],
                     ["attr", 2, "contentBlur", 6.0],
-                    ["attr", 2, "blurAlgorithm", "dual_kawase"],
                     ["attr", 2, "backdropBlur", 14.0],
                     ["attr", 2, "backdropTint", "rgba(39, 41, 38, 0.45)"],
                     ["insert", 1, 2, null],
                     ["create", 3, "element", "panel", ""],
                     ["attr", 3, "id", "unsupported-transforms"],
                     ["attr", 3, "transform", "rotate(45deg)"],
+                    ["attr", 3, "blurAlgorithm", "gaussian"],
                     ["attr", 3, "transform3d", {"rotateX": 30.0, "perspective": 600.0}],
                     ["insert", 1, 3, null]
                 ])
@@ -1620,10 +1716,6 @@ mod tests {
         assert_eq!(visual2.group_opacity, Some(0.5));
         assert_eq!(visual2.blend_mode, Some(contract::BlendModeProp::Multiply));
         assert_eq!(visual2.content_blur, Some(6.0));
-        assert_eq!(
-            visual2.blur_algorithm,
-            Some(contract::BlurAlgorithmProp::DualKawase)
-        );
         assert_eq!(visual2.backdrop_blur, Some(14.0));
         assert!(visual2.backdrop_tint.is_some());
         let tf = visual2.transform_2d.expect("transform_2d parsed");
@@ -1640,7 +1732,8 @@ mod tests {
         let n3 = scene.node(3).unwrap();
         let mut diags3 = Vec::new();
         let _ = parse_layout_and_visual(3, Some("unsupported-transforms"), &n3.attrs, &mut diags3);
-        assert_eq!(diags3.len(), 2, "expected 2 unsupported diagnostics: {diags3:?}");
+        assert_eq!(diags3.len(), 3, "expected 3 unsupported diagnostics: {diags3:?}");
+        assert!(diags3.iter().any(|d| d.target == "blurAlgorithm"));
         assert!(diags3
             .iter()
             .all(|d| d.code == contract::DiagnosticCode::UnsupportedProperty));

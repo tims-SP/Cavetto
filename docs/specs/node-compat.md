@@ -17,6 +17,9 @@
 - **目标**：支撑 npm 生态所需 Node.js API（对照 Node.js `v24.24.0`），按应用可观察的行为对齐。Node-API/N-API 原生插件 ABI 属于独立的二进制扩展边界。
 - **严格 CSP 不变量**：全局 `APPLICATION_POLICY` 持续禁止 `eval`、`new Function` 与运行期 `WebAssembly.compile`（Fastify 5.6 因 `find-my-way` 无条件调用 `new Function` 记为 CSP 受限；Express/Koa/ws/pg/mysql2/redis/jose/jsonwebtoken 可在严格 CSP 下运行）。
 - **权限不降级**：所有文件/网络/DNS 访问均走 `AppGateway` 与动态作用域；DNS 解析不自动扩张 TCP 权限；TLS 证书必须校验。
+- **托管应用的 HTTP 客户端**。原生 `node_compat: true` 应用需声明 `network.http`，宿主通过 `Runtime::configure_node_apps_with_http` 配置每代的 `HttpScope`。普通 `configure_node_apps` 不提供 HTTP 范围。每条范围匹配方法、协议、主机、有效端口和按路径段划分的前缀。DNS、TCP 和 TLS 仍分别校验，HTTP 权限不授予原始套接字，原始 TCP 授权也不会生成 HTTP 范围。不要给只需受限 HTTP 的不可信应用授权任意原始 TCP。
+- [HTTP 客户端](../../tools/node-compat/http.cjs) 在解析地址前、获得连接并发出请求头前分别调用 [AppGateway](../../crates/cavetto-capability-gateway/src/app_gateway.rs) 复查。HTTP 与 HTTPS 共享这一路径，返回 3xx 时不自动跟随。托管路径拒绝无法核对目标的代理、自定义 lookup、createConnection 和 Unix socketPath。显式独立兼容测试宿主使用原有端点策略。HTTP/1 在写出请求头前绑定套接字，撤销 `network.http` 会关闭这些连接，不影响独立的 TCP 授权。已传输的数据和远端已执行的操作无法撤回。见 [原生权限测试](../../crates/cavetto-spidermonkey/tests/node_application.rs) 和 [Node 对照](../../tools/node-compat/http-scopes-interop.mts)。
+- [HTTP/2](../../tools/node-compat/http2.ts) 在 DNS 查询前检查来源，原生端在建连时复核协议、主机、端口与 TLS 名称。每条流在提交时独立校验方法、URL、`Host` 和伪首部。托管客户端拒绝自定义传输和 CONNECT。撤权会关闭绑定的 HTTP/2 会话，包括等待关闭的会话和仍在途的流。见 [明文与 TLS 权限测试](../../crates/cavetto-spidermonkey/tests/node_server.rs) 和 [并行请求对照](../../tools/node-compat/http2-concurrent-interop.mts)。以上不覆盖原始套接字协议内容、Web Fetch 或持久化审计。
 
 ---
 
@@ -48,7 +51,7 @@
 
 ### 原生实例退出
 
-`process.exitCode` 只记录状态。显式 `process.exit([code])` 在当前 JS 实例同步触发一次 `exit`，终止脚本和后续任务，释放本实例资源并注销该代权限。`process.reallyExit([code])` 立即终止当前 JS 实例并释放本实例资源，不触发 `beforeExit` 或 `exit`，不等待后续任务，也不终止宿主进程或其他应用实例。宿主通过 `Runtime::node_exit_code(target)` 读取退出码，最终场景保留到关闭或重载。退出后不再投递消息，其他应用实例和宿主进程继续运行。嵌入式实例由宿主驱动，暂未模拟 Node 命令行在事件循环空闲时自动退出。
+`process.exitCode` 只记录状态。显式 `process.exit([code])` 在当前 JS 实例同步触发一次 `exit`，终止脚本和后续任务，释放本实例资源并注销该代权限。`process.reallyExit([code])` 立即终止当前 JS 实例并释放本实例资源，不触发 `beforeExit` 或 `exit`，不等待后续任务，也不终止宿主进程或其他应用实例。宿主通过 `Runtime::node_exit_code(target)` 读取退出码，最终场景保留到关闭或重载。原生重载候选在启动时退出，不能顶替原实例，即使原实例已退出。Foundation 只挂载存活的提供方，恢复失败时回滚安装或启用状态，可选皮肤退出时回退到标准外壳。退出后不再投递消息，其他应用实例和宿主进程继续运行。嵌入式实例由宿主驱动，暂未模拟 Node 命令行在事件循环空闲时自动退出。
 
 [异常终止对照](../../tools/node-compat/process-abort-interop.mts) 验证 Linux 下的 `process.abort()`。原生主线程只标记并终止当前应用实例，跳过退出监听器、异常捕获和后续任务。宿主通过 `NodeObserver::aborted()` 区分中止与普通退出码 134。只有以 `NodeEntry::Child` 启动的独立测试进程向自身发送 SIGABRT。父进程依次收到 exit 和 close，两个事件的退出码均为 null，信号均为 SIGABRT。
 
@@ -68,11 +71,15 @@ npm run preview:web -- --node-compat=feed-reader
 npm run test:node:engine
 ```
 
+- **开发入口**。Linux 和 Web Preview 在同一次构建中仅为所选目标写入 `node_compat`，保留现有源码映射和模块摘要。重复选项、空目标、SDK 项目模式与签名安装模式下的 Node 参数会报错。原生开发入口把所选应用传给宿主。独立包即使只传 `--node-compat`，也会在构建宿主前锁定所读应用名。原生宿主按实际加载的完整产物身份和构建配置核对选择，未选择时默认拒绝。重载以首次通过验证的产物身份为上限，不能从新清单扩大权限。
+- **双端开发验收**。用 `--profile=debug --node-compat=feed-reader` 构建 Foundation 后，将相同参数传给 [Foundation 验收脚本](../../tools/e2e/run-foundation-cli.py)。桌面用 `--host`，Web Preview 用 `--web-bridge`。脚本只转交显式列出的应用，重启沿用原选择。安装场景单独使用未请求 Node 的发布包。
+- **分发限制**。Foundation v1 签名格式无法保存 Node 运行要求。打包器拒绝带此要求的应用和皮肤。开发宿主的选项不会赋予已安装的包额外权限。
 - **构建与加载**。可用逗号列出多个应用，单独传 `--node-compat` 会为全部选中目标启用。构建器将静态 npm 依赖打包进应用，`import` 与 `require` 共用每个实例的内建模块表。`createRequire` 可加载内建模块和应用私有文件系统中的 JSON。JavaScript 代码仍由构建器提前打包。`node:sqlite`、`node:test` 和 `node:test/reporters` 须带前缀。
 - **宿主与权限**。manifest 的 `node_compat` 只表示申请。原生宿主须编译 `node-compat` 并调用 `Runtime::configure_node_apps`，由受信任的宿主按应用选择 `NodeConfig`。开发宿主使用 `NodeConfig::sandboxed`，只授予应用私有文件，[Foundation](../../apps/foundation/app.tsx) 使用 Core 安装分配的沙箱。网络目标、监听、DNS、UDP、服务端证书及外部命令须由宿主另外配置。就绪通知按应用和代次投递，宿主调用 `pump_node_ready` 处理完成事件，关闭或替换后的通知失效。
 - **Worker**。使用 `npm run dev -- --node-compat=feed-reader --node-worker=./workers/index.ts` 为一个目标预打包入口，应用通过 `new Worker("./workers/index.ts")` 使用相同路径。入口受应用摘要保护，独立 SpiderMonkey 上下文提供子线程消息接口、原生密码接口和可打包的纯 JS 依赖。启动时 workerData 可嵌套普通数据、二进制缓冲区、共享内存和非对称密钥句柄，后续消息支持 JSON 和显式移交的 BoundSocket，不接受运行时脚本。可运行的例子见 [应用](../../tests/node/application.ts) 和 [Worker](../../tests/node/calculator.ts)。
 - **HTTP 连接复用**。HTTP/1.1 Agent 按目标维护请求队列和空闲连接，支持 FIFO、LIFO、每个目标的连接数和总连接数限制。HTTPS 连接名称还区分 TLS 选项。代理路径不使用该池。使用 [HTTP 对照脚本](../../tools/node-compat/http-interop.mts) 在同一连接上执行两次 POST，验证异步上下文隔离、102 临时响应、请求和响应尾字段以及连接复用。
 - **HTTP 已知差异**。HTTP/1.1 分块响应可发送未预先声明的尾字段，最多 100 个、16 KiB。原生连接连续请求的首部和尾字段在采集结果与 Hyper 解析结果一致时保留原始拼写和顺序。HTTP/1 响应保留应用指定的字段名拼写，响应字段顺序仍由 Hyper 决定。默认严格校验，显式 relaxed 模式只放宽普通字段值，尚未覆盖 llhttp 的全部宽松选项。应用通过 connection 事件交给服务器的 Duplex 支持单个普通请求，正文上限 1 MiB，不支持升级和请求流水线。HTTPS 监听身份由宿主提供，测试使用上游固定的 agent1 密钥和证书及 ca1 根证书。
+- **HTTP/1 连接顺序**。明文监听器在接收连接后、调度请求处理前按顺序登记连接。TLS 仍在握手后登记，HTTP/2 保留独立会话流程。[双连接时序对照](../../tools/node-compat/http-accept-interop.mts) 保持首个请求未完成，在第二个请求进入处理器时核对连接事件数。
 - **HTTP 连接关闭**。server.close 停止接受连接，等已有连接关闭后发出 close。保留服务器标识以便在此期间调用 closeAllConnections。原生 HTTP/1.1 在请求进行中读到对端写半关闭时为已排队的响应保留最多 100 毫秒，随后通知客户端断开。此时限有别于长期保留半关闭连接。响应完成时由 Writable 统一通知关闭，写入失败时回调收到原始错误。
 - **回环连接**。宿主将 `listen` 和 `endpoint` 同时设为同一回环地址的端口 0 时，应用可连接自己当前代次仍在监听的端口。其他应用、其他代次和任意本机端口仍需单独授权。普通 HTTP 关闭允许正在发送的响应完成，撤权会中止连接。请求支持 AbortSignal。写满声明的 Content-Length 后可在调用 end() 前收到响应，连接仍限单个请求。服务端按检查间隔处理已解析请求的套接字空闲超时，异步关闭后释放定时器。底层读写仍受宿主期限约束。HTTPS 只协商 HTTP/1.1，证书和密钥必须匹配宿主配置，客户端验证证书链和主机名。TLS 由 rustls 提供。Linux 自有监听器的服务端身份和宿主信任配置为同一张自签名证书时，客户端精确匹配证书，校验自签名、用途、有效期和服务名称，握手验证私钥持有证明。其他连接使用 CA 链验证。即使传入 `rejectUnauthorized: false` 也会校验证书。此时 Linux 当前代自有回环服务可以使用宿主在 `NodeConfig.local_tls_aliases` 配置的精确名称映射。原始 SNI 保持不变，同时验证宿主指定的叶证书、证书链与映射后的名称。应用仍看到 `authorized === false` 和原始名称不匹配错误。
 - **流式请求与本地套接字**。分块上传可在写入结束前接收响应，服务端按读取需求接收数据，总量上限 8 MiB。普通请求体缓冲上限 1 MiB。回环连接可绑定同族回环源地址。Linux 宿主可同时授予应用文件访问和 `NodeConfig.unix_listen` 指定的套接字路径。监听器固定父目录与套接字，应用只能连接当前代次拥有的监听器。关闭时检查文件身份，保留被替换的同名文件。
@@ -81,6 +88,14 @@ npm run test:node:engine
 - **跨线程移交**。通过 Worker 启动参数的 transferList、Worker.postMessage 或 parentPort.postMessage 显式移交尚未使用的 BoundSocket。每次移交成功后发送端失效。子线程可返还或关闭句柄，也可用它启动服务器。宿主按线程管理预留句柄、监听器和连接，使用原有的 Rust 网络实现。收发按需分块，每块最多 24 KiB，半关闭由子线程的双工流处理。线程退出时宿主释放剩余资源。子线程尚不能自行绑定端口或拨号。
 
 - **预绑定套接字**。Linux 上 `process.platform` 和 `os.platform()` 返回 `linux`。`net.BoundSocket` 在构造时绑定端口或 Unix 地址，`server.listen(bound)` 和 `new net.Socket({handle:bound})` 移交原套接字。移交或关闭后再次取地址、取描述符或关闭会抛出 `ERR_SOCKET_HANDLE_ADOPTED`。宿主以 `NodeConfig.unix_bindings` 指定额外的应用内路径或以 NUL 开头的 Linux 抽象名称。抽象名称使用 Linux 网络命名空间。TCP 通配地址映射到已授权的回环地址。端口 0 授权只允许重用本代预留或近期释放的端口。撤销权限后，未移交的描述符可在应用不再执行 JS 时释放。
+- [Buffer.copy 对照](../../tools/node-compat/buffer-copy-interop.mts) 覆盖复制范围、重叠视图、整段元素转换和部分字节复制。
+- [readFile 标志对照](../../tools/node-compat/readfile-flags-interop.mts) 检查追加模式创建文件、排他打开、截断、权限和非法标志。非默认访问模式走既有的受限文件描述符服务。
+- [readv 对照](../../tools/node-compat/readv-interop.mts) 检查向量与描述符错误的同步抛出、分段读取和失败回调中的原数组。
+- [readFile 路径对照](../../tools/node-compat/readfile-path-interop.mts) 核对同步、回调、Promise 三种入口的字节路径、空路径、非法参数及预取消时序。路径仍受应用目录权限约束。[字节数组显示](../../tools/node-compat/inspect-typed-interop.mts) 单验默认列宽与截断。
+- **缓冲区填充**。[Buffer.fill 对照](../../tools/node-compat/buffer-fill-interop.mts) 比较编码、范围、返回对象和重叠视图。字符串沿用现有编码器，视图使用底层字节。写入前按真实视图边界检查范围，即使实例覆盖了 length、byteLength 或 buffer，越界写入仍抛出 ERR_BUFFER_OUT_OF_BOUNDS。原生和 Web 共用实现。
+- **目录和文件末尾**。[目录读取和 EOF 对照](../../tools/node-compat/readfile-directory-interop.mts) 覆盖 Linux 路径、描述符和 FileHandle。只读打开目录后，读取以 EISDIR 失败，缓冲区工厂收到的大小为零。以 r+ 打开目录时错误发生在 open。普通文件到达末尾后，重复读取返回空缓冲区或空字符串。沿用原有目录能力和描述符权限检查。
+- **读取目标缓冲区**。[readFile 对照](../../tools/node-compat/readfile-buffer-interop.mts) 覆盖同步、回调、Promise 和文件句柄。传入视图或工厂时，在同一虚拟描述符上获取文件大小和读取内容，返回视图共享目标内存并保留未写入的字节。官方测试通过同一描述符的 fstat 完成回调注入零长度元数据，校验未知大小文件的实际读取和容量错误。读取仍受应用权限和原生文件服务字节预算约束。Web 未注册文件系统。
+- **文件描述符**。[对照用例](../../tools/node-compat/descriptor-interop.mts) 检验关闭后各操作的错误、重复释放、编码检查、回调时序及向量读写的返回字段。Unix 上用定位读取保持文件游标。传给原生文件服务的位置仍限于 JavaScript 安全整数范围。官方测试需要第二个可读文件时，测试驱动在应用沙盒的虚拟执行路径写入当前 JS 引导程序，宿主可执行文件不对应用开放。
 - **文件路径**。原生 `process.chdir` 只改变应用内的虚拟工作目录。Unix 的 `chmod` 可设置私有子目录和单链接普通文件的所有者权限。`access` 在应用根内按实际文件权限检查。Linux 使用对应的 `O_DSYNC` 和 `O_SYNC`。`fs.promises.mkdtempDisposable` 清理时使用创建时的绝对路径。
 - **密码接口**。摘要支持 SHA-3、Whirlpool 和可变长度 SHAKE。HKDF、PBKDF2 接受固定输出摘要。AES-XTS 限单次更新。GCM 支持 12–16 字节标签，短标签要求 12 或 16 字节 IV。WebCrypto 支持 ChaCha20-Poly1305、32/64/128 位 AES-CTR 计数器和部分对称密钥 JWK，拒绝重复的 `key_ops`。ECDSA 支持 P-256、P-384、P-521 和 secp256k1 的 SHA-2 及 SHA-3 256/384/512 位摘要，支持 DER 和 IEEE P1363 签名。Linux 支持生成带有 SHA-2、同摘要 MGF1 和盐长度约束的 RSA-PSS 密钥，SPKI 与 PKCS#8 回读时保留参数。导入的 RSA-PSS 密钥可通过纯 Rust 的 superboring 指定独立的 SHA-2 MGF1 摘要。负数或过大的盐长度仅允许查看公钥元数据。受限密钥的隐式盐长度验签支持参数声明的最小值及默认签名长度。Linux 通过 ed448-goldilocks-plus 支持 Ed448 签验和 X448 密钥协商，Ed448 不支持非空 context。普通 RSA 密钥的 PKCS#1 v1.5、PSS 和 OAEP 支持 SHA3-256、SHA3-384、SHA3-512，使用这些摘要时导出 JWK 省略 alg。WebCrypto 的 PSS 操作要求提供 saltLength，超出密钥和摘要允许的长度时签名报 OperationError，验签返回 false。RSA-OAEP 可单独指定 MGF1 摘要，RSA 生成和运算限制在 2048–4096 位。WebCrypto 可导入导出 1024 位 RSA 密钥。RustCrypto bp256 支持 brainpoolP256r1 密钥生成和 SPKI、PKCS#8、SEC1 格式转换，签验和协商尚未接入。密钥导出及 `KeyObject.from` 要求可提取。共享缓冲区作为输入时读取快照。
 - **签名和验签**。流式参数校验失败保留已写入的数据。Ed25519 和 Ed448 要求一次性签验，流式调用报错后仍可换用合适的密钥。X25519 和 X448 用于密钥协商，尝试用它们完成签验会报错并释放流状态。一次性 `sign` 和 `verify` 使用这两类密钥时，同步调用抛错，异步调用只向回调传递一个错误对象。
@@ -93,6 +108,8 @@ npm run test:node:engine
 - **套接字生命周期**。Tokio 将本地端点随连接事件传给应用。TCP 关闭后保留对端和已读写字节数，重连时重置。大块写入按 1 MiB 分批发送，最后一次确认后调用写回调。bufferSize 仅统计尚未交给宿主的 JavaScript 缓冲数据。原生端 [套接字对照](../../tools/node-compat/socket-interop.mts) 校验 TCP 状态、地址、计数、UDP 事件、缓冲区大小以及 TTY 原型方法。应用未连接真实终端。
 - **UDP 同步接口**。bindSync 立即返回本地地址，connectSync 立即设置远端，listening 与 connect 事件在 nextTick 分发。通配地址只覆盖本实例的回环端点。宿主为本实例配置相同的 127.0.0.1:0 收发端点并显式开启 dual_stack_loopback 时，增加独立的 [::1]:0 范围。固定对端不扩展。发送时同时匹配同代实例、地址和端口。每个本地 UDP 接收端最多保留 32 条已发送但尚未交付的记录，内容计入队列字节配额。发送端关闭后仍按来源和内容匹配，每次接收只消费一条记录。socket2 提供收发缓冲区、TTL、广播与组播选项，成员管理限回环接口，加入组播组不扩大允许收发的地址范围。IPv4 已对照指定来源及普通成员的加入与退出。IPv6 指定来源成员操作返回 ENOTSUP。
 - **网络拦截**。TCP 客户端和服务端、UDP 连接、发送与接收分别应用地址规则。宿主授权检查仍然独立。对端没有发送数据便关闭连接时，在空读缓冲区推进 EOF，保留尚未读取的数据。
+- **事件对象**。[Event 和 CustomEvent 对照](../../tools/node-compat/custom-event-interop.mts) 检查构造参数、伪造接收对象、派发顺序、取消和不同展开深度的检查输出。官方用例使用宿主已有的事件构造器，未暴露私有模块给应用。
+- **事件取消和异步迭代**。[清理时序对照](../../tools/node-compat/event-cleanup-interop.mts) 检查重复注册、分发期间移除、一次性监听器与取消信号。EventTarget 在每次带信号注册时安装独立的弱引用回调，移除监听器不提前清除信号上的回调。events.on 的迭代器在 return、throw 和取消时清理资源，throw 同步校验错误，下一次或已等待的 next 接收错误。测试适配层只对指定的上游文件提供私有监听器视图。
 - **事件监听器**。[listenerCount 对照](../../tools/node-compat/listener-count-interop.mts) 覆盖同一函数重复注册、一次性包装函数、符号事件及移除后的计数。[监听上限对照](../../tools/node-compat/event-limits-interop.mts) 检查原生 EventTarget 在创建时保存默认值、AbortSignal 的初值 0、多目标更新、导出符号和参数错误。[超限警告对照](../../tools/node-compat/event-warning-interop.mts) 核对 Linux 上进程异步收到的 11 条警告。EventEmitter 按事件的监听器数组去重，原生 EventTarget 按对象去重，重设上限可再次触发。AbortSignal 的 abort 事件默认不限，显式设置后检查注册数量。
 - [取消监听对照](../../tools/node-compat/events-abort-interop.mts) 验证 `addAbortListener` 的注册、释放和微任务时序。普通监听器或 `onabort` 阻止传播时，受保护的监听器仍收到同一事件。
 - **事件等待**。[events.once 对照](../../tools/node-compat/events-once-interop.mts) 覆盖事件参数、错误与取消后的监听器释放、无效目标和选项的 Promise 拒绝、已取消信号及原生 EventTarget。先注册的普通取消监听器调用 stopImmediatePropagation 后仍须取消等待。test-events-once.js 原先出现未处理的 Promise 拒绝，修复后单独双端通过。
@@ -100,6 +117,9 @@ npm run test:node:engine
 - **监听器快照**。[getEventListeners 对照](../../tools/node-compat/get-listeners-interop.mts) 核对原生 EventTarget 去重、捕获标志、对象身份、一次性监听器、数组副本、AbortSignal 和非法目标。官方 test-events-static-geteventlisteners.js、test-events-on-async-iterator.js、test-events-customevent.js 依赖未提供的 internal/event_target 私有符号，无法打包，未计为通过。
 - **诊断通道**。[同步追踪对照](../../tools/node-compat/tracing-channel-interop.mts) 核对通道参数、绑定替换、嵌套存储顺序、无订阅时的直接调用、订阅后的结果和异常。转换函数抛错时保留原上下文并把异常交给下一次 nextTick。单独运行 9 个官方文件，不改变固定组和扩展组分母。
 - **输入分行**。[readline 对照](../../tools/node-compat/readline-lines-interop.mts) 验证非终端和 xterm 按 U+2028 和 U+2029 分行，TERM=dumb 的终端保留字符。用例包含跨块 UTF-8、相邻分隔符、U+0085 和尾行。[终端流](../../tools/node-compat/readline-terminal-interop.mts) 在接口重开后保留未解码的 UTF-8 字节。原始模式只调用应用输入流提供的方法。[显示与补全](../../tools/node-compat/readline-display-interop.mts) 对照宽字符、组合字符、未指定列数的列表和异步结果。[光标对照](../../tools/node-compat/readline-cursor-interop.mts) 验证错误优先级、背压和空流回调。
+- [字节流对照](../../tools/node-compat/stream-web-bytes-interop.mts) 核对 Readable.toWeb 与 Duplex.toWeb 的 BYOB 读取、剩余字节、结束、取消和源错误。Duplex 的 readableType 与旧别名 type 共用适配器。
+- [双工流生命周期对照](../../tools/node-compat/stream-duplex-pair-interop.mts) 核对读写端错误传播、提前结束、销毁时待处理的写回调，以及异步释放期间的异常和事件顺序。
+- [流消费](../../tools/node-compat/stream-consumers-interop.mts) 对照六个消费入口的锁定流拒绝、读取器释放与迭代器覆盖。Blob.stream() 和 Readable.toWeb() 使用与 stream/web 相同的可读流构造器。
 - [流状态](../../tools/node-compat/stream-state-interop.mts) 对照可读、可写及双工流的事件顺序与默认编码。暂停状态使用普通空函数验证。调用动态函数构造器的上游用例仍受宿主策略限制。构建时只调整固定依赖中唯一匹配的代码，匹配失败即终止构建。
 - [剪切与撤销](../../tools/node-compat/readline-kill-interop.mts) 对照两个入口的按行删除、Ctrl+Y 粘贴、Meta+Y 轮换、撤销、重做与光标位置。另以官方终端测试对照分组补全和提问中断。测试打包器只向相应用例提供控制序列和宽度工具，应用加载器不暴露内部模块。
 - **行编辑与历史**。两个入口共享编辑器和历史记录。[按键与导航](../../tools/node-compat/readline-navigation-interop.mts) 区分原始字符串和解码按键，[按词操作](../../tools/node-compat/readline-words-interop.mts) 核对 Ctrl 和 Meta、空格、标点与代理对。[历史对照](../../tools/node-compat/readline-history-interop.mts) 验证限长、去重、数组引用与事件顺序。[写入队列](../../tools/node-compat/readline-actions-interop.mts) 覆盖自动提交、回滚、写回调与同步异常。[提问](../../tools/node-compat/readline-question-interop.mts) 覆盖回答、重叠调用、取消及输入结束时的回调与 Promise 状态。[提示符](../../tools/node-compat/readline-prompt-interop.mts) 核对应用输出流写入和光标位置。[清行对照](../../tools/node-compat/readline-clear-interop.mts) 核对清空半行、空历史导航与换行两侧的空写入。多行重绘、撤销重做与复杂表情仍待验证。
@@ -122,6 +142,7 @@ npm run test:node:engine
 - [TCP 诊断对照](../../tools/node-compat/net-diagnostics-interop.mts) 和 [HTTP/1 诊断对照](../../tools/node-compat/http-diagnostics-interop.mts) 在 Linux 上分别检查客户端、服务端的事件顺序、实例和退订。HTTP 请求套接字继承 net.Socket，连接与传输仍由 Hyper 管理。另跑官方 diagnostics-channel-net、diagnostics-channel-http-server-start 和 diagnostics-channel-http，最后一项在参考端需要解析无效域名，可能超时。
 - [HTTP/2 诊断对照](../../tools/node-compat/http2-diagnostics-interop.mts) 验证 Linux 回环请求的事件顺序、原始流对象、正文编码和关闭状态，也核对已取消请求在创建时的状态与错误原因。另跑 18 个官方诊断文件，覆盖推送流、错误和批量写入。测试仅为这些指定的文件开启现有的回环监听权限，应用权限不变。
 - **HTTP/2 双工流验证**。关闭监听和外部连接权限，在 Node.js 24 和 SpiderMonkey 上比较协议前言、两个 POST 请求的流编号、20,000 和 40,000 字节正文、响应和双方关闭。另测 `test-http2-sensitive-headers.js` 未通过，原始首部数组及 sentHeaders、敏感字段标记仍有差异，未计入扩展组。
+- **HTTP/2 双工流验证**。关闭监听和外部连接权限，在 Node.js 24 和 SpiderMonkey 上比较协议前言、四个 POST 请求的流编号、20,000、40,000 和 60,000 字节完整正文、192 KiB 上传的提前拒绝、响应和双方关闭。第三个请求在服务端接收完整正文前结束响应。第四个请求未读取正文即返回 400，客户端保留拒绝响应。已开始读取的请求继续按需接收，直至正文结束、取消、撤权或上传总时限到期。另测 `test-http2-sensitive-headers.js` 未通过，原始首部数组及 sentHeaders、敏感字段标记仍有差异，未计入扩展组。
 - **诊断报告**。Linux 的 process.report 支持配置、快照和应用私有目录写入。报告通过既有 Rust 资源接口读取 CPU 和内存，列出应用侧的套接字、监听器与定时器。excludeEnv 隐藏应用环境，excludeNetwork 移除网络接口列表。宿主进程环境、V8 堆、原生堆栈和共享库清单不在报告内。信号触发仅限应用事件，未捕获异常仅覆盖宿主事件回调与 nextTick。reportOnFatalError 仅保存配置。上游配置用例的启动参数由测试入口映射到相应公开属性，未验证 Node CLI。
 - **客户端上传**。无显式 Content-Length 的非空请求体使用分块传输。套接字保留写入视图并按最多 1 MiB 一片的方式交给 Rust。首个响应提前结束时，仍有积压写入的连接不会被复用。固定长度的客户端请求仍有限额，服务端的接收限额不变。
 - **进程身份**。Linux 仅允许独占一个进程的宿主显式选择 `NodeEntry::IsolatedCredentials`。此时 `setuid`、`seteuid`、`setgid`、`setegid`、`setgroups` 和 `initgroups` 经 Rust nix 改变整个进程的身份，包括 I/O 线程。不能与其他应用共享进程，也不继承子进程启动授权。普通宿主对有效的修改请求返回 `EACCES`，Worker 不提供这些修改入口。测试程序只在外层设置 `BENCH_CREDENTIALS=1` 时选择独占模式，使用独立进程对照本机身份、名称查询、非法参数和权限错误。Node 24.24.0 在 Linux 对 `initgroups(-0, 0)` 触发内部断言，宿主把负零按零处理，不复现进程崩溃。
@@ -132,6 +153,8 @@ npm run test:node:engine
 - **固定子程序**。Linux 宿主可显式选择 `NodeEntry::Programs`，用完整参数数组匹配预打包程序，沿用已有子进程协议、权限、撤销和输出限制。它不给子进程或 Worker 授予再启动权限。[打包工具](../../tools/node-compat/precompiled-programs.cjs) 接受宿主预先指定的 `-e` 或 `--eval` 字面量，可指定 CommonJS 或 ESM。[打印命令对照](../../tools/node-compat/child-print-interop.mts) 覆盖固定 CommonJS 的 `-pe` 表达式。打包器也识别 `-p` 和 `--print`，需要最后一条语句是表达式。只解析已注册内置依赖，运行时不编译传入文本。未覆盖通用 Node CLI、异步顶层 await 和任意脚本。
 - **应用子进程**。原生 `process.execPath` 为虚拟路径 `/cavetto`。Linux 专用宿主可用 `NodeEntry::Parent` 指定打包源和完整参数，允许 `spawnSync`、`spawn` 和 `child_process.fork` 启动独立的 SpiderMonkey 进程。默认关闭。宿主必须实现 `--node-compat-child` 启动协议。子进程使用独立临时目录，不继承启动权限和网络授权。标准输出先写入临时文件，经大小和权限检查后再交付到应用文件描述符。输出在进程结束后交付。普通应用重入不支持共享文件偏移、任意脚本路径或 IPC。
 - **工作线程启动应用子进程**。Linux 上的预打包 Worker 允许通过 spawnSync 和 execFileSync 启动宿主指定的应用入口，参数必须与授权一致。主线程和工作线程共用四个进程名额。每轮仅单独计算已启动子进程的原生等待时间，累计最多五秒，JavaScript 执行预算不变。工作线程仍不能启动外部程序或异步子进程。专用宿主需在启动应用前读取并移除临时目录下可选的 environment.json，将字符串键值对填入 NodeConfig.env。操作系统环境保持清空。
+
+- **Linux 应用子进程引导**。仅为宿主授权的应用重入复用 Node 引导脚本的 Stencil。父代在私有临时目录生成缓存，启动时将缓存链接到本次子进程的独立目录，始终传递宿主提供的源码。专用宿主必须使用该私有目录作为子进程状态根，不能从应用可写目录加载引导缓存。引导与应用分别校验，遵守[运行时的缓存与执行边界](runtime-and-core.md)。临时目录创建或链接失败时仍可从源码启动。宿主从 NodeObserver 的 entry_bootstrap 读取引导命中、编译和失效次数，以及本次引导的解码尝试次数 `last_decodes` 和脱敏缓存失败记录 `last_cache_failures`，从 entry_cache_error 读取首次创建或传递失败的操作和错误类别。撤权后不交付在途子进程的输出。
 
 - **进程和线程**。子进程与预打包 Worker 的 ref 和 unref 会更新宿主活动任务计数。同步执行只阻塞调用线程，Tokio 继续处理超时、管道与撤权。工作线程的逻辑名称通过启动数据传入。
 - **原生 Web 接口**。全局 fetch、Headers、Request、Response 复用 node-fetch 2 和应用的网络授权，response.body 仍为 Node 流。DOMException 的顶层结构化克隆保留消息、名称、代码及堆栈。不可克隆标记检查数据属性，未覆盖访问器动态返回的嵌套对象。标记不可转移的对象会拒绝转移，一般转移列表仍未实现。
@@ -179,15 +202,15 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - 新增的 [510 个上游用例](../../tools/node-compat/official-extra.mts) 与 142 项固定样例分开执行，涵盖 Worker 线程 CPU 统计、TLS 发送分片、48 个 HTTP/2 兼容层文件和 20 个握手、背压与文件响应用例、13 个 HTTP/2 首部及尾字段用例、9 个字段与状态校验、会话销毁和优先级弃用用例、诊断报告配置、HTTP 与 HTTPS Agent、HTTP 请求和响应、断言、转码、Buffer、File、增量解码、Web 文本编码、取消信号转移、异常捕获、目录句柄、文件状态、文件读写流、模块搜索路径、Source Map 配置、地址规则、异步资源、TCP 重连与计数、流量类别、连接重置及监听器与套接字引用、UDP 同步接口、引用计数、套接字选项和组播成员、域、Web 压缩流、文件 Blob、文件系统、网络、URL、MIME、环境变量、进程资源、系统信息、控制台、差异比较、主进程配置、TLS 主机名检查、ALPN、会话超时与选项校验、Worker 线程名、共享环境、子进程环境继承、跨线程移交预绑定套接字、消息端口、DOMException、Base64、终端输入、REPL 命令和编辑补全、WASI 参数校验、资源计时、直方图、函数计时、进程内测试运行器、广播、定向消息、锁诊断、WebSocket 导出、HTTP 转发、文件链接、所有权、Utf8Stream、SQLite 事务、列元数据、参数绑定、自定义函数、聚合、授权与配置等。测试适配器提供公共断言辅助函数和虚拟路径，上游用例源码保持原样。仅测试适配器把 _http_agent、_http_common 和 internal/http 映射到运行时使用的 Agent、校验标志及 kOutHeaders，不注册为公开内置模块。
 - [子进程信号对照](../../tools/node-compat/process-kill-interop.mts) 使用隔离的入口子进程核对 `process.kill` 的默认信号、数字信号、存活查询、错误以及退出与关闭顺序。原生端只按当前应用发起的活动启动编号转发 SIGTERM、SIGKILL、SIGINT 和 SIGHUP。信号 0 查询该编号是否仍登记，完成事件先清理登记再通知应用。未开放宿主 PID 或进程组。
 - [reallyExit 对照](../../tools/node-compat/really-exit-interop.mts) 在 Node 24 与原生应用上比较静态启动脚本的 `process.reallyExit` 退出码与 `process.exit` 基线，覆盖省略参数、整数、字符串转换、小数、负数、零、回绕和监听器改写退出码；核对 `exit`、`beforeExit`、Promise 任务及调用后的代码未执行，并确认零退出场景的 PASS 结果在终止前已写入。
-- [进程对照](../../tools/node-compat/process-interop.mts) 核对 `process.allowedNodeEnvironmentFlags` 的 287 个不同名称、包含重复别名的 291 次枚举和 1732 个输入。该集合描述 Node 24 的参数，实际宿主仍只识别已接入的选项。`config` 以冻结对象提供宿主信息，`mainModule` 描述预打包入口，`moduleLoadList` 记录预加载的公开模块。原版与应用的 `test-process-config.js` 均因缺少 config.gypi 跳过，单独检查了只读属性和目标架构。
-- `process.finalization` 使用按实例隔离的弱引用，支持单次注销、按对象注销和退出回调。独立脚本在宿主确认空闲后触发 beforeExit，监听器可以继续安排工作。常驻应用空闲时保持运行。新增 5 个官方用例，另在两端运行 4 个未修改的退出脚本及 Worker 隔离检查。依赖强制垃圾回收的脚本尚未验证。
+- [进程对照](../../tools/node-compat/process-interop.mts) 核对 `process.allowedNodeEnvironmentFlags` 的 287 个不同名称、包含重复别名的 291 次枚举和 1732 个输入。集合的 keys、values 和默认迭代器指向同一函数。与 Node 不同，keys 和默认迭代器是实例自有属性，集合类的原型未冻结。该集合描述 Node 24 的参数，实际宿主仍只识别已接入的选项。`config` 以冻结对象提供宿主信息，`mainModule` 描述预打包入口，`moduleLoadList` 记录预加载的公开模块。原版与应用的 `test-process-config.js` 均因缺少 config.gypi 跳过，单独检查了只读属性和目标架构。
+- `process.finalization` 使用按实例隔离的弱引用，支持单次注销、按对象注销和退出回调。独立脚本在宿主确认空闲后触发 beforeExit，监听器可以继续安排工作。Worker 在 beforeExit 触发后运行微任务，再检查端口监听和待办服务，确认空闲后才触发 exit。常驻应用空闲时保持运行。新增 5 个官方用例，另在两端运行 4 个未修改的退出脚本及 Worker 隔离检查。依赖强制垃圾回收的脚本尚未验证。
 - [提供方对照](../../tools/node-compat/crypto-provider-interop.mts) 核验非 FIPS 模式、参数类型、属性描述符和 DEP0093。Rust 构建不提供 FIPS 模式或 OpenSSL 自定义引擎。启用请求返回 ERR_CRYPTO_FIPS_UNAVAILABLE，Worker 设置模式返回 ERR_WORKER_UNSUPPORTED_OPERATION，加载外部引擎返回 ERR_CRYPTO_CUSTOM_ENGINE_NOT_SUPPORTED。与启用了相应提供方的 Node 构建存在能力差异。
 - [PKCS#12 对照](../../tools/node-compat/pkcs12-interop.mts) 检查 Node 官方 11 份 PFX 文件，包括私钥及证书的 DER 摘要、证书链顺序、错误口令、内容篡改与无私钥容器。普通容器使用 p12-keystore，PBMAC1 的 PBKDF2-HMAC-SHA256 和 32 字节认证密钥组合由 ring 验证，再用 RustCrypto 读取 PBES2 数据。返回第一把私钥的 Rust 句柄并用公钥匹配证书。该能力不代表 FIPS 认证。未覆盖其他 PBMAC1 组合或非 UTF-8 口令。
 - [素数对照](../../tools/node-compat/prime-interop.mts) 覆盖同步及回调、bigint 和二进制输入、安全素数、默认和显式余数。RustCrypto 负责素性检查。长任务在候选或检查批次之间核对 30 秒预算，二进制输入沿用宿主 8 MiB 总量限制。
 - [Worker 栈大小对照](../../tools/node-compat/worker-limits-interop.mts) 在 Linux 验证父子线程的 `resourceLimits.stackSizeMb`、默认 4 MiB、显式 6 MiB、忽略非数字、快照隔离与退出后清空。线程按配置分配原生栈，保留 SpiderMonkey 所需的 2 MiB 系统栈下限，属性报告请求值。V8 堆和代码区参数不适用。
 - [Worker 线程 CPU 对照](../../tools/node-compat/worker-cpu-interop.mts) 在 Linux 的工作线程内调用 `getrusage(RUSAGE_THREAD)`，按微秒返回用户态和内核态累计时间或相对差值。通过内部服务通道采样，单个 Worker 最多挂起 64 次查询。退出时拒绝未完成的查询。已核对同步参数错误、负载下的读数增长、并发查询与退出错误。
-- [Worker 标准流对照](../../tools/node-compat/worker-stdio-interop.mts) 使用同一预打包入口比较二进制往返、默认输出、80,000 字节写入背压、输入结束与退出后的输出。`Worker.stdin` 仅按选项启用，两个输出流默认转发到应用内的标准流。三个流共用线程内部服务帧，每帧原始数据至多 24 KiB，每路发送队列至多 1 MiB。未验证任意尺寸连续写入。
-- [Worker 对照](../../tools/node-compat/worker-services-interop.mts) 验证预打包的固定源码入口、退出码和待执行密码任务的取消。构建时由 Babel 解析字面量，使用原有 Worker 表与独立上下文。运行时只能查表。动态源码和插值模板未支持。
+- [Worker 标准流对照](../../tools/node-compat/worker-stdio-interop.mts) 使用同一预打包入口比较二进制往返、默认输出、80,000 字节写入、连续 18 次 64 KiB 写入、短消息突发、输入结束和退出监听器的输出。`Worker.stdin` 仅按选项启用，两个输出流默认转发到应用内的标准流。三个流共用线程内部服务帧，每帧原始数据至多 24 KiB，每路同时只发送一帧。接收流能继续读取时确认，写入完成后由 Writable 推进下一次写入。自然退出时，宿主在 beforeExit 和 exit 后各给微任务一次执行机会，等待最后的输出确认，再由父端结束输出流。旧版预打包 Worker 的布尔检查点只接受一次。断开时以 EPIPE 结束未完成的输入。调用方仍须遵守写入背压。
+- [Worker 对照](../../tools/node-compat/worker-services-interop.mts) 验证预打包的固定源码入口、退出码和待执行密码任务的取消。显式退出在同步通知 exit 监听器后终止当前 Worker，即使从 Promise 中退出，后续任务也不能继续投递消息或修改共享环境。自然退出仍排空监听器加入的微任务。监听器中显式退出可更改退出码，不能重复通知。对照工具在构建时用 Babel 解析字面量，使用原有 Worker 表与独立上下文。运行时只能查表。动态源码和插值模板未支持。
 - [ECDH 对照](../../tools/node-compat/ecdh-interop.mts) 验证五条已注册曲线的三种点编码、密钥对导入、转换与协商。错误的混合点奇偶位会被拒绝，之前的密钥仍可继续使用。
 - [MAC 对照](../../tools/node-compat/mac-interop.mts) 逐一验证 11 个名称，比较一次输入和分段输入、原始密钥和 KeyObject。WebCrypto KMAC 复用 Rust 任务和密钥权限，校验只返回布尔值。CMAC 使用 AES-CBC，GMAC 使用 AES-GCM 及现有的附加数据缓冲预算。6 个上游文件的测试适配器按 MAC 能力判断可用性，保留原始断言。
 - [SPKAC 对照](../../tools/node-compat/certificate-interop.mts) 对比新生成的 RSA、P-256、P-384、Ed25519 请求、公钥导出及篡改后的验证结果。旧算法的验证仅用于 SPKAC，TLS 信任和签名策略保持原样。宿主未配置专用安全堆，secureHeapUsed 返回 Node 默认统计，未实现安全堆命令行选项。
@@ -195,6 +218,8 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [ALPN 对照](../../tools/node-compat/tls-alpn-interop.mts) 在原生 TCP 上检查协议列表快照、长度、握手结果与回调顺序。[未连接套接字对照](../../tools/node-compat/tls-constructor-interop.mts) 检查空底层套接字、第二参数、错误与销毁时序。[服务端升级对照](../../tools/node-compat/tls-wrap-interop.mts) 在首次读取前将已接受的原生 TCP 连接交给 rustls。保留原有授权和撤销句柄，使用与宿主默认身份匹配的原始选项或 SecureContext，检查身份拒绝后原连接仍然可用、ALPN、异步 secure 事件和双端关闭。此路径暂不支持 ALPNCallback、客户端证书请求和已开始读取的套接字。
 - [Punycode 对照](../../tools/node-compat/punycode-interop.mts) 以 2.3.1 软件包适配 Node 的 2.1.0 内置接口。编码、解码、邮件域名及错误消息使用同一组输入。两个导入名称共享对象和每个应用上下文的首次警告状态。内部域名转换不触发该警告。只验证入口路径的包识别。
 - [访问器对照](../../tools/node-compat/inspect-getters-interop.mts) 验证 util 与 sys 共享的 inspect 在指定 getters 选项时如何访问实例、隐藏原型属性、遮蔽属性、异常与循环引用。未选择的 getter 不执行。清空实例原型后恢复旧类名的上游格式化断言仍未通过。
+- [域名转换对照](../../tools/node-compat/url-domain-interop.mts) 核对 domainToASCII 和 domainToUnicode 的参数转换、端口、IPv4 与 IPv6、国际化域名和无效编码。TLS 的主机名检查仍走严格解析。
+- [HTTP 选项对照](../../tools/node-compat/url-http-options-interop.mts) 核对 urlToHttpOptions 复制可枚举属性的顺序、访问器异常、凭证解码和空原型结果。
 - [URL 转换对照](../../tools/node-compat/url-convert-interop.mts) 验证文件 URL 的字符串和原始字节路径、UNC、非法转义、空选项和 HTTP 参数。相对路径对照使用与虚拟根相同的工作目录。纯转换不授予文件访问权限。
 - [诊断频道时序对照](../../tools/node-compat/diagnostics-early-interop.mts) 验证无订阅时 tracePromise 原样返回、traceCallback 直接传递回调，以及随后订阅不会收到旧调用的事件。官方 `test-diagnostics-channel-tracing-channel-promise-unhandled.js` 还验证原始拒绝原因。
 - [资源创建对照](../../tools/node-compat/diagnostics-resource-interop.mts) 验证 UDP 的构造顺序、实例身份、非法类型及退订。Linux 官方用例 `diagnostics-channel-udp`、`diagnostics-channel-worker-threads` 和 `worker-event` 验证创建通知。Worker 使用独立的线程编号，父子线程和消息路由共享同一编号。
@@ -207,6 +232,11 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [数值写入](../../tools/node-compat/buffer-write-interop.mts) 与 [读取](../../tools/node-compat/buffer-read-interop.mts) 共用偏移及长度校验。整数、浮点数、BigInt 的两种字节序按视图边界操作，Uint 与 UInt 别名指向同一函数。另验 [字节搜索](../../tools/node-compat/buffer-search-interop.mts)、[拼接](../../tools/node-compat/buffer-concat-interop.mts) 和 [显示及容量](../../tools/node-compat/buffer-inspect-interop.mts)。SlowBuffer 的报错包含各自运行时的实际容量上限。
 - [终端输出](../../tools/node-compat/tty-output-interop.mts) 只在 Linux 显式选择 `NodeEntry::TerminalOutput` 且标准错误连接真实终端时开放 fd 2。默认启动、存储和输入权限不变。回调和 Promise 接口共用 [暂停与关闭流程](../../tools/node-compat/readline-pause-interop.mts)，关闭后排空队列不会恢复输入。
 - [路径参数](../../tools/node-compat/path-arguments-interop.mts) 对照 POSIX 和 win32 的参数错误，保留虚拟工作目录。[旧式 URL 错误](../../tools/node-compat/url-invalid-interop.mts) 将同一批 Unicode 域名送入两个引擎，完整上游枚举仍有超时。
+- [模块注册对照](../../tools/node-compat/module-register-interop.mts) 验证 isModuleNamespaceObject 只识别加载器创建的命名空间。缓存命中保留身份，默认导出、伪造标签和包裹命名空间的代理返回 false。isProxy 查询 SpiderMonkey 的脚本代理类，不调用代理陷阱。
+- [生成器和异步函数](../../tools/node-compat/util-types-interop.mts) 对照普通、异步、生成器方法和函数，以及暂停和完成后的生成器对象。对象判定读取原生类且不推进迭代器。函数判定读取内建函数源码，区分 async 关键字、同名方法与参数。括号形式的异步箭头函数还依赖其原型。
+- [属性枚举](../../tools/node-compat/util-keys-interop.mts) 验证应用替换 Object.keys 后的对象显示、数组、嵌套多行输出与自定义检查函数，保留应用设置。
+- [差异输入](../../tools/node-compat/diff-input-interop.mts) 补充字符串、数组、空输入、重复项和错误字段。util.diff 与内部断言适配层共享 Myers 算法，在创建编辑路径前检查总长度。内部入口仅供显式开启内部测试接口的官方用例使用。
+- [类型判定](../../tools/node-compat/util-types-interop.mts) 对照真实对象、伪造原型和标签、抛出异常的标签访问器及已撤销的代理。显式启用 Node 后，类型判定通过 SpiderMonkey 的内置类查询、弱集合及视图的内建方法完成。判定保留迭代器位置，不把 Promise 标记为已处理，后者由[拒绝事件时序](../../tools/node-compat/rejection-interop.mts)验证。
 - [工具函数](../../tools/node-compat/util-functions-interop.mts) 核对继承及回调时序，另验 [弃用告警](../../tools/node-compat/util-deprecate-interop.mts) 和 [终端样式](../../tools/node-compat/style-text-interop.mts)。
 - [Buffer 与 ArrayBuffer 对照](../../tools/node-compat/buffer-arraybuffer-interop.mts) 覆盖 `Buffer.from`、旧式调用和构造器的共享视图、偏移与长度转换、无效输入和伪造原型。旧式调用的弃用警告另行跟踪。Linux 官方文件 `assert-checktag` 和 `assert-deep-with-error` 对照内建对象标记以及错误原因缺失、显式 undefined 和嵌套错误的比较与差异输出。
 - [事件水位与逐行读取对照](../../tools/node-compat/event-watermarks-interop.mts) 验证 `events.on` 的高低水位、选项别名、等待中的读取和关闭后排空。`readline` 在同一个接口上复用异步迭代器，排队超过 1024 行时暂停输入，排空时恢复。Linux 官方文件另测嵌套迭代、空行、跨块回车和提前退出。这里只验证 `escapeCodeTimeout` 属性与参数校验，完整终端编辑仍待验证。
@@ -234,24 +264,26 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [原生连接对照](../../tools/node-compat/tls-connection-interop.mts) 在原生 TCP 接受连接后、rustls 开始读取前触发 connection。该套接字提供端点、服务器归属和销毁控制，应用数据由握手后的独立加密套接字收发。关闭监听器不取消已接受的连接。同步销毁原始套接字会阻止 ALPNCallback 和 secureConnection，客户端在 end 后收到 ECONNRESET。握手前等待应用确认的上限为 5 秒。
 - [握手身份对照](../../tools/node-compat/tls-keycert-interop.mts) 用两个独立信任链核对 ALPNCallback 中的 TLSSocket.setKeyCert。Rust 暂停当前 ClientHello，向应用传递服务器名、协议列表和请求编号。应用选择已安装身份后，宿主校验指纹并只为该次握手配置解析器。分别验证原始选项和 SecureContext 输入、后续默认连接与并行连接。额外官方用例所用 agent2 是 X.509 v1 证书，当前 rustls 路径拒绝该身份。
 - [握手期间写入对照](../../tools/node-compat/tls-handshake-write-interop.mts) 核对 ALPNCallback 内的 write 和 end。握手期间复用现有套接字的等待机制，继续由 Writable 控制背压。待宿主安装连接编号后按原顺序发送。单独检查无正文关闭、分次写入、回调异步执行和服务端套接字身份。未覆盖 newSession 回调延迟的情形。
+- [TLS 客户端预先读取](../../tools/node-compat/tls-pending-read-interop.mts) 使用独立线程中的回环服务端，在握手结束后立即发送正文。发起连接的客户端在握手前调用 read(0) 时保留读取请求，等 secureConnect 监听器执行后才允许原生端读取应用数据。回调中启用跟踪仍能看到后续接收记录。测试只授权指定的回环端口。
 - [记录跟踪对照](../../tools/node-compat/tls-trace-interop.mts) 在原生 TCP 上核对 enableTrace 选项、握手后开关和关闭后返回值。读写方向分别按实际传输长度解析记录头。仅输出方向、版本、类型、长度及首个明文 ClientHello 或 ServerHello 名称，队列紧张时放弃诊断。跟踪不复制记录内容，输出格式和信息量与 Node 有差异。
 - [TLS 服务端上下文对照](../../tools/node-compat/tls-sni-interop.mts) 在 Linux 使用两条独立证书链，比对 Server.addContext、Server.setSecureContext 的监听前注册、覆盖顺序、已有连接、握手选中的本地和对端证书以及空名称错误。原生 TCP 仅允许选择宿主启动时安装的身份，每个监听器最多 64 个命名上下文。单标签通配匹配另有 Rust 单测。未实现完整的 TLS 参数热切换，Unix 套接字不支持选择其他身份。
 - `TLSSocket.getSharedSigalgs()` 在使用 rustls 的原生 TCP 监听器上按服务端固定偏好顺序返回客户端 ClientHello 请求且提供方支持的公开签名算法名称，连接销毁后返回 `null`，未请求的客户端和未连接套接字返回空数组。[握手对照](../../tools/node-compat/tls-sigalgs-interop.mts) 在 TLS 1.2 和 1.3 下分别反转客户端的算法顺序，检查返回值和副本隔离。其他监听类型未支持。
 - [TLS 导出对照](../../tools/node-compat/tls-export-interop.mts) 在 Linux 对真实连接两端调用 rustls 的公开导出接口。核对标签、上下文、视图、长度、握手前与关闭后的错误，记录布尔结果，导出字节仅在夹具内比较。宿主请求上限为 1 MiB，标签最多 249 字节、上下文最多 65535 字节，实际输出还受协商的协议和提供方约束。
 - [TLS 分片对照](../../tools/node-compat/tls-fragment-interop.mts) 在两次回环连接核对 `TLSSocket.setMaxSendFragment` 的参数、边界、重复设置及写回调。按连接限制每次交给 rustls 的明文字节数。读端一次消费一个缓冲片段，避免合并多个 TLS 记录。收到 EOF 后在 `end` 内销毁的空闲 TLS 连接先回送关闭通知。两条连接各传输并逐字节核对 10,000 字节。
-- [TLS 连接控制对照](../../tools/node-compat/tls-control-interop.mts) 使用实际证书链验证握手前设置服务器名、服务端拒绝修改、传输正文和 TLS 1.3 重协商回调时序。直接构造的 `TLSSocket` 和 `tls.connect` 共用宿主证书及主机名验证。rustls 始终禁用传统重协商，重复禁用不改变状态。TLS 1.2 的成功重协商未实现。
-- [证书回环对照](../../tools/node-compat/tls-peer-interop.mts) 比较握手前后和关闭后的套件、临时密钥、服务端本地证书和客户端对端证书。X509 对象保留传入的中间证书，旧式详细结果还会尝试从宿主提供的 extra 补全根证书。两个上游用例另测重复 OU 和改写公开原型后的证书行为。另用 848 个输入组合对照 checkHost、checkEmail 和 checkIP 的返回值和错误码，覆盖 DNS、邮件地址、IPv4、IPv6、主题回退和选项校验。通配符证书另测整标签、部分标签、多级匹配和子域名。原生层仍由 Rustls 验证路径和主机名。
+- [TLS 连接控制对照](../../tools/node-compat/tls-control-interop.mts) 使用实际证书链验证握手前设置服务器名、服务端拒绝修改、传输正文和 TLS 1.3 重协商回调时序。全新的 `TLSSocket` 和 `tls.connect` 共用宿主证书及主机名验证。正在连接、已连接或已关闭的套接字均拒绝重拨。rustls 始终禁用传统重协商，重复禁用不改变状态。TLS 1.2 的成功重协商未实现。
+- [证书回环对照](../../tools/node-compat/tls-peer-interop.mts) 比较握手前后和关闭后的套件、临时密钥、服务端本地证书和客户端对端证书。X509 对象保留传入的中间证书，旧式详细结果还会尝试从宿主提供的 extra 补全根证书。两个上游用例另测重复 OU 和改写公开原型后的证书行为。另用 848 个输入组合对照 checkHost、checkEmail 和 checkIP 的返回值和错误码，覆盖 DNS、邮件地址、IPv4、IPv6、主题回退和选项校验。通配符证书另测整标签、部分标签、多级匹配和子域名。原生层仍由 Rustls 验证路径和主机名。服务端本地证书仅随已获准的连接提供。原生写端关闭最多等待 5 秒。
 - `tls.getCACertificates()` 按来源缓存冻结数组，`tls.setDefaultCACertificates()` 支持 PEM 字符串与字节视图，解析失败保留旧配置。9 个上游用例覆盖读写和错误处理。[HTTPS 回环对照](../../tools/node-compat/tls-ca-interop.mts) 检查新连接是否使用更新后的根证书、显式覆盖和回滚。内置 Mozilla 根来自 Rust 的 `webpki-root-certs`，版本可能与 Node 不同。宿主提供的根列入 extra，system 为空，缺省清单合并 bundled 与 extra。实际可用的根始终限于宿主授权范围。使用 X.509 v1 叶证书 agent8 的 4 个 HTTPS 上游用例在 Rustls 加载服务端身份时失败，单独记录，未计入 474 项。
 - Linux 上通过 Rust 的 `socket2` 设置 TCP 选项，`resetAndDestroy()` 使用零延迟关闭。套接字与监听器的 `unref()` 只影响事件循环是否等待，连接仍占用配额。HTTP/2 服务端销毁会话时会取消活动流，并拒绝在对端收到 GOAWAY 之前已经发出的后续请求。
 - `console.table` 支持数组、对象、集合和 Map。SpiderMonkey 缺少非消耗式迭代器预览，表格会推进传入的 Map 或 Set 迭代器，二元数组值也可能被当成条目。控制台的 TTY 清屏和颜色在自定义输出流上验证。
 - `util.diff` 使用线性工作空间计算字符串或字符串数组的最短编辑路径。对由 `a` 和 `b` 组成的长度 0 至 6 的字符串两两比较，16,129 组输出与参考端相同。`util.aborted` 覆盖正常中止、已中止和参数错误，尚未验证强制回收场景。
+- [缓冲区显示对照](../../tools/node-compat/inspect-buffers-interop.mts) 比较普通及共享缓冲区的字节、空值、截断、颜色、隐藏属性、转移后的分离状态和 Symbol 着色。嵌套自定义属性和完整代理显示仍有差异。
 - [格式化对照](../../tools/node-compat/format-interop.mts) 比较 util.format、inspect 的稀疏数组尾部空位、额外属性、数组子类、类实例、无原型对象及参数校验。原型被显式置空后，SpiderMonkey 不再提供原始构造器名称，官方 test-util-format.js 在该断言仍失败。
 - [模块对照](../../tools/node-compat/module-interop.mts) 分别在开启和关闭 Source Map 时比对 22 种路径输入、配置状态、入口映射、调用位置及搜索路径。原生端读取宿主显式传入的 `NODE_OPTIONS=--enable-source-maps`，入口脚本只解析内联数据或应用私有文件。SpiderMonkey 保留原有堆栈格式。生成代码开关记录在配置中，未加载运行时生成的脚本。
 - 单独运行的 `test-find-package-json.js` 仍在动态加载嵌套 CJS 文件时失败。前面的参数校验和文件 URL 断言通过，后续 ESM、子进程、加载钩子等分支未完整验证。
 - 另行运行的 `test-util-format.js` 未通过，不计入 510 个回归用例。将实例原型设为 null 后，参考端打印原类名 Foo，SpiderMonkey 只能获取 Object。后续断言尚未全部验证。
-- Linux 原生端通过 Rust 标准库、nix 和 rustix 提供转码、系统信息、文件系统统计和时间戳。文件访问仍由宿主授权。目录复制只处理普通文件和目录，不跟随符号链接。文件权限保留应用私有语义。
+- Linux 原生端通过 Rust 标准库、nix 和 rustix 提供转码、系统信息、文件系统统计和时间戳。文件访问仍由宿主授权。复制普通文件到已有符号链接时，默认替换链接本身，保留所指向的文件或目录。源链接和开启解引用时的目标链接仍不支持。Linux 通过已打开的链接描述符设置链接时间，依赖内核对 utimensat 空路径的支持。只读目录描述符支持 fsync。[文件系统对照](../../tools/node-compat/fs-descriptors-interop.mts) 覆盖悬空链接、禁止覆盖、时间戳和回调时序。文件权限保留应用私有语义。
 - 原生 `fs` 和 `fs/promises` 在应用目录内支持硬链接、符号链接及读取链接目标。路径限 UTF-8。虚拟绝对链接在磁盘上使用相对目标，跨目录层级移动后可能失效。Linux 通过 rustix 执行 `chown`、`fchown`、`lchown` 及 `FileHandle.chown`，遵循系统权限。多硬链接普通文件不允许修改所有权。与 Node 24 Linux 一致，`fs.lchmod`、`fs.lchmodSync` 的值为 `undefined`，Promise 版本拒绝并报告 `ERR_METHOD_NOT_IMPLEMENTED`。
-- 原生 `fs.Utf8Stream` 保留 Node.js v24.24.0 的 [MIT 许可流实现](../../tools/node-compat/vendor/node/UPSTREAM.md)。构建时注入参数校验、计时器和应用内的 `fs`。Rust 继续管理文件描述符和刷新，同步重试等待 100 ms。每个应用同时提交最多 8 项异步文件操作，等待队列另限 256 项和 8 MiB。[调度测试](../../tools/node-compat/file-queue.test.mts) 检查异步刷新和关闭会等待同一描述符先前提交的写入，其他文件可以继续执行。扩展测试覆盖部分写入、重试、重新打开、定时刷新和子进程输出。
+- 原生 `fs.Utf8Stream` 保留 Node.js v24.24.0 的 [MIT 许可流实现](../../tools/node-compat/vendor/node/UPSTREAM.md)。构建时注入参数校验、计时器和应用内的 `fs`。Rust 继续管理文件描述符和刷新，同步重试等待 100 ms。每个应用同时提交最多 8 项异步文件操作，等待队列另限 256 项和 8 MiB。[调度测试](../../tools/node-compat/file-queue.test.mts) 检查异步刷新和关闭会等待同一描述符先前提交的写入，其他文件可以继续执行。对描述符调用异步 `writeFile` 和 `appendFile` 时，未传取消信号的字符串和字节视图立即提交。带信号的写入在向原生派发前检查取消状态，已经派发的写入不保证撤销。可迭代输入在收集前登记，计入 256 项等待上限，不占用 8 个原生执行槽位。输入失败或宿主拒绝提交时解除等待。扩展测试覆盖部分写入、重试、重新打开、定时刷新和子进程输出。
 - Linux 的进程和线程 CPU 时间按微秒返回。内存与进程用量包含宿主开销，`memoryUsage()` 仅提供 RSS。`getActiveResourcesInfo()` 统计已接入的计时器、文件请求、TCP 等资源，尚未覆盖全部句柄。
 - `process.env`、`title`、`umask` 只更改当前应用，文件创建仍受宿主掩码约束。`os.userInfo()` 返回当前 Linux 账户信息，应用主目录路径保持虚拟化。优先级读写仅面向当前运行线程。共享宿主默认不授权修改优先级，独占运行线程可通过 `NodeConfig.allow_thread_priority` 开启。
 - 文件 Blob 按块读取并核对元数据，watchFile 使用轮询。压缩流在关闭时统一向 Rust 任务提交数据，输入与输出各限 8 MiB，尚未实现增量处理。
@@ -270,7 +302,13 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - 原生 `node:wasi` 提供 preview1 和 unstable 导入表，支持为已有实例绑定线性内存、初始化、运行、参数与环境编码、时钟、随机数、标准流与退出码。预打开目录通过应用文件系统校验，目前只提供目录名称和长度。尚未实现的文件操作、路径、轮询和套接字调用返回 ENOSYS。应用 CSP 保持不变。
 - 应用标准输出和错误输出连接到日志，标准输入无交互终端。行编辑、进程间通信、网络地址族并发回退和动态模块装载仍需完善。显式传入的数据可用于 SourceMap 位置查询。
 
-### Linux 固定样例复测
+### 文件句柄生命周期与异步上下文复测
+
+[文件句柄对照](../../tools/node-compat/file-handle-gc-interop.mts) 验证两个丢失引用的句柄在回收后不可用，各自报告关闭警告，每个应用环境只报告一次 DEP0137。显式关闭会注销回收处理，仍持有的其他句柄保持可用。原生测试驱动只在显式启用时接收回收请求，在两次事件循环之间调用 SpiderMonkey 回收接口。普通应用没有新增全局 GC 函数。上游 `test-fs-promises-file-handle-close.js` 通过原有警告断言。
+
+[异步存储对照](../../tools/node-compat/async-stores-interop.mts) 分别验证 await、回环 HTTP 和 zlib 的上下文传播与退出后的存储状态。跨 VM 上下文、V8 对象查询和私有 HTTP 解析器池仍未覆盖。两项依赖 OpenSSL 版本的用例继续记录为跳过，独立检查先在 Node 24.24.0 执行完整原例，再在 SpiderMonkey 执行原断言。
+
+### Linux 固定样例复测（文件句柄回收修正前）
 
 使用 Node.js v24.24.0、SpiderMonkey 153.9.0 和同一份 142 项清单，每项限时 4 秒。上游源码版本为 `5ce7963b998f5e944b6f18def1dbe23e7e2e164d`。切换到 Rust 密码库后，原生端通过 123 项，14 项运行失败，3 项打包失败，2 项由上游跳过。参考端通过 140 项，两项 DNS 默认地址顺序测试超时。两端均通过 121 项。
 

@@ -12,11 +12,15 @@ from __future__ import annotations
 
 import datetime
 import fnmatch
-import hashlib
 import json
 import re
 import tomllib
 from pathlib import Path
+
+if __package__:
+    from .rune_web_assets import RUNE_UNUSED_MODULES, RUNE_UNUSED_REVISION, binding_directory, generated_module, snippets
+else:
+    from rune_web_assets import RUNE_UNUSED_MODULES, RUNE_UNUSED_REVISION, binding_directory, generated_module, snippets
 
 ARCH_POLICY_REL = Path("docs/architecture-policy.json")
 ARCH_BEGIN_MARKER = "<!-- BEGIN GENERATED: ARCH_MODEL -->"
@@ -74,7 +78,7 @@ JS_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
 JS_INDEX_FILES = tuple("index" + s for s in JS_SUFFIXES)
 JS_SCAN_PRUNE = {
     "node_modules", ".git", "target", "dist", "build", "coverage",
-    ".zed-source", ".ibex-source", ".gpui-mobile",
+    ".ibex-source",
 }
 DEFAULT_JS_ROOTS = ("apps", "packages", "renderers", "shared")
 MAX_CLOSURE_PATH = 12
@@ -243,6 +247,38 @@ def _validate_unit_meta(meta: object, ctx: str, layers: dict, domain_ids: set[st
     }
 
 
+RUNE_UPSTREAM = "https://github.com/anomalyco/rune"
+
+
+def reject_retired_engine(value: str, ctx: str) -> None:
+    """Catch renamed dependencies, local source paths and retired Git URLs."""
+    normalized = value.lower().replace("\\", "/")
+    if re.search(
+        r"(?:^|[/@:+])(?:cavetto[-_])?gpui|(?:^|/)\.zed-source(?:/|$)|"
+        r"zed-industries/zed(?:\.git)?(?:[/?#]|$)", normalized
+    ):
+        raise ValueError(f"{ctx}: retired UI dependency {value!r}")
+
+
+def rune_revision(root_data: dict) -> str:
+    deps = root_data.get("workspace", {}).get("dependencies", {})
+    spec = deps.get("rune")
+    if (not isinstance(spec, dict) or spec.get("git") != RUNE_UPSTREAM
+            or spec.get("package", "rune") != "rune"
+            or {"path", "branch", "tag"}.intersection(spec)
+            or not re.fullmatch("[0-9a-f]{40}", str(spec.get("rev", "")))):
+        raise ValueError("Cargo.toml: workspace Rune must pin a full upstream Git revision")
+    for name, dependency in deps.items():
+        package = dependency.get("package", name) if isinstance(dependency, dict) else name
+        if not (name.startswith("rune-") or str(package).startswith("rune-")):
+            continue
+        if (not isinstance(dependency, dict) or dependency.get("git") != RUNE_UPSTREAM
+                or dependency.get("rev") != spec["rev"] or package != name
+                or {"path", "branch", "tag"}.intersection(dependency)):
+            raise ValueError(f"Cargo.toml: {name} must use the same upstream revision as Rune")
+    return spec["rev"]
+
+
 def _parse_dep_table(
     table: object, dep_kind: str, cfg: str | None,
     ws_deps: dict, ctx: str,
@@ -272,6 +308,9 @@ def _parse_dep_table(
         target_name = spec.get("package", key)
         if not isinstance(target_name, str) or not target_name.strip():
             raise ValueError(f"{ctx}: dependency {key!r} has invalid package name")
+        for value in (key, target_name, spec.get("git"), spec.get("path")):
+            if isinstance(value, str):
+                reject_retired_engine(value, ctx)
         edges.append({
             "key": key,
             "target": target_name,
@@ -520,7 +559,7 @@ def _owning_unit(rel_file: str, units_by_dir: dict[str, dict]) -> dict | None:
 
 
 def _collect_js_imports(repo_root: Path, js_units: list[dict], all_units_by_dir: dict[str, dict],
-                        policy: dict) -> None:
+                        policy: dict, revision: str) -> None:
     js_by_dir = {u["dir"]: u for u in js_units}
     js_by_pkg = {u["name"]: u for u in js_units}
     js_by_dir_sorted = dict(sorted(js_by_dir.items(), key=lambda kv: -len(kv[0])))
@@ -540,6 +579,7 @@ def _collect_js_imports(repo_root: Path, js_units: list[dict], all_units_by_dir:
         u["internal_deps"] = set()
         u["external_deps"] = set()
 
+    generated_snippets: dict[Path, set[Path]] = {}
     for dirpath, dirnames, filenames in __import__("os").walk(repo_root):
         dirnames[:] = sorted(d for d in dirnames if d not in JS_SCAN_PRUNE)
         for fname in sorted(filenames):
@@ -549,7 +589,20 @@ def _collect_js_imports(repo_root: Path, js_units: list[dict], all_units_by_dir:
             rel = path.relative_to(repo_root).as_posix()
             owner = _owning_unit(rel, js_by_dir_sorted)
             if owner is None:
-                if any(rel == e["prefix"] or (e["prefix"].endswith("/") and rel.startswith(e["prefix"])) for e in exempt):
+                # Both sides of atomic Web publication are generated from
+                # different bindings. Never share a snippet graph between them.
+                binding = binding_directory(path.relative_to(repo_root))
+                check = rel
+                if binding is not None:
+                    output = repo_root / binding
+                    module = path.relative_to(output)
+                    check = (Path("pkg") / module).as_posix()
+                    if check.startswith("pkg/snippets/"):
+                        if output not in generated_snippets:
+                            generated_snippets[output] = snippets(output)
+                        if generated_module(output, module, generated_snippets[output], revision):
+                            continue
+                if any(check == e["prefix"] or (e["prefix"].endswith("/") and check.startswith(e["prefix"])) for e in exempt):
                     # Allowed non-unit JS: if the file belongs to another (Rust) unit
                     # directory it is still exempt; it is not treated as a JS unit.
                     continue
@@ -564,6 +617,7 @@ def _collect_js_imports(repo_root: Path, js_units: list[dict], all_units_by_dir:
                     continue
                 if kind == "external":
                     pkg = _external_package_name(value)
+                    reject_retired_engine(pkg, f"{rel}:{line}")
                     if pkg in js_by_pkg:
                         target = js_by_pkg[pkg]
                         if value == pkg:
@@ -863,6 +917,15 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
     root_data = tomllib.loads(root_cargo.read_text(encoding="utf-8")) if root_cargo.is_file() else {}
     root_ws_deps = ((root_data.get("workspace") or {}).get("dependencies")) or {}
 
+    revision = rune_revision(root_data)
+    _parse_dep_table(root_ws_deps, "normal", None, {}, "Cargo.toml [workspace.dependencies]")
+    if "gpui_exception" in policy:
+        raise ValueError("retired UI patch exception cannot be restored")
+    for pattern in ("tools/upstream/gpui.toml", "tools/prepare_gpui_source.py",
+                    "tools/patch_zed_*.py", "platforms/mobile/vendor/gpui-pre-wgpu-*"):
+        for old in repo_root.glob(pattern):
+            raise ValueError(f"retired UI build path: {old.relative_to(repo_root)}")
+
     for manifest in sorted(list((repo_root / "crates").glob("*/Cargo.toml")) + list((repo_root / "apps").glob("*/Cargo.toml"))):
         unit, _data = _parse_cargo_manifest(repo_root, manifest, root_ws_deps)
         rel_manifest = unit["manifest"]
@@ -968,7 +1031,7 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
     if undeclared_js:
         raise ValueError(f"JS/TS package.json present but not declared in js_unit_dirs: {undeclared_js}")
 
-    _collect_js_imports(repo_root, js_units, units_by_dir, policy)
+    _collect_js_imports(repo_root, js_units, units_by_dir, policy, revision)
 
     # Resolve Rust edges and feature sets per (profile, mode)
     _resolve_active_edges(rust_units_by_pkg, "default")
@@ -1024,7 +1087,7 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
                         deps_union.add(e["target"])
         unit["internal_normal_deps"] = sorted(deps_union)
 
-    # I5 transition freeze: application UI must be TSX, not new Rust/GPUI views.
+    # I5 transition freeze: application UI must be TSX, not new Rust/Rune views.
     retiring_ui = policy.get("retiring_ui", [])
     if not isinstance(retiring_ui, list):
         raise ValueError("architecture policy 'retiring_ui' must be a list")
@@ -1052,18 +1115,18 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
         component = component_map[unit["component"]]
         if component.get("kind") != "app" or unit["layer"] == "L4-adapter":
             continue
-        uses_gpui = any(
-            target.startswith("gpui")
+        uses_rune = any(
+            target.startswith("rune")
             for mode_key, edges in unit["_active"].items()
             for target in {e["target"] for e in edges}
         )
-        if not uses_gpui:
+        if not uses_rune:
             continue
         entry = retiring_by_unit.get(unit["name"])
         if entry is None:
             raise ValueError(
-                f"new Rust/GPUI application UI is prohibited by I5: {unit['name']} "
-                f"({unit['component']}) depends on gpui; implement upper-layer UI in SolidJS TSX"
+                f"new Rust/Rune application UI is prohibited by I5: {unit['name']} "
+                f"({unit['component']}) depends on rune; implement upper-layer UI in SolidJS TSX"
             )
         if entry["component"] != unit["component"]:
             raise ValueError(
@@ -1174,48 +1237,9 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
     if stale_keys:
         raise ValueError(f"stale known_violations in {ctx}: {stale_keys}")
 
-    # GPUI patch-set exception (content hashes, not just filenames)
-    exception = policy.get("gpui_exception")
-    if not isinstance(exception, dict):
-        raise ValueError("architecture policy must define 'gpui_exception'")
-    for field in ("id", "scope", "upstream", "maintenance", "review_rule", "exit_criteria"):
-        _require_non_empty_str(exception, field, "gpui_exception")
-    manifest_rel = _require_non_empty_str(exception, "manifest", "gpui_exception")
-    manifest_file = repo_root / manifest_rel
-    if not manifest_file.is_file():
-        raise ValueError(f"missing GPUI upstream manifest: {manifest_rel}")
-    actual_sha = hashlib.sha256(manifest_file.read_bytes()).hexdigest()
-    expected_sha = _require_non_empty_str(exception, "manifest_sha256", "gpui_exception")
-    if actual_sha != expected_sha:
-        raise ValueError(
-            f"GPUI upstream manifest {manifest_rel} changed (sha256={actual_sha}, expected={expected_sha}); "
-            "per I2/A13, update gpui_exception in architecture policy only through explicit architecture review"
-        )
-    allowed_scripts = sorted(_require_str_list(exception, "allowed_patch_scripts", "gpui_exception"))
-    actual_scripts = sorted(p.relative_to(repo_root).as_posix() for p in (repo_root / "tools").glob("patch_zed_*.py"))
-    if actual_scripts != allowed_scripts:
-        raise ValueError(
-            f"GPUI patch script set is frozen (actual={actual_scripts}, policy={allowed_scripts}); "
-            "per I2/A13, update gpui_exception only through explicit architecture review"
-        )
-    script_hashes = exception.get("patch_script_sha256")
-    if not isinstance(script_hashes, dict) or sorted(script_hashes) != allowed_scripts:
-        raise ValueError("gpui_exception.patch_script_sha256 must cover exactly allowed_patch_scripts")
-    for script in allowed_scripts:
-        expected_script_sha = _require_non_empty_str(script_hashes, script, "gpui_exception.patch_script_sha256")
-        script_path = repo_root / script
-        if not script_path.is_file():
-            raise ValueError(f"missing GPUI patch script: {script}")
-        actual_script_sha = hashlib.sha256(script_path.read_bytes()).hexdigest()
-        if actual_script_sha != expected_script_sha:
-            raise ValueError(
-                f"GPUI patch script {script} content changed (sha256={actual_script_sha}, "
-                f"expected={expected_script_sha}); update gpui_exception in {ctx} "
-                "through explicit architecture review"
-            )
-
     return {
         "policy": policy,
+        "rune_revision": revision,
         "units": units,
         "unit_exceptions": unit_exceptions,
     }
@@ -1307,19 +1331,12 @@ def render_architecture_model_block(arch: dict, catalog: dict | None = None) -> 
         )
 
     sec = "3.4" if catalog is not None else "3.3"
-    exception = policy["gpui_exception"]
     lines.extend([
         "",
-        f"### {sec} 唯一获批的 GPUI 上游补丁例外（I2 / A13，自动生成）",
+        f"### {sec} UI 引擎来源（I2 / A13，自动生成）",
         "",
-        f"- 例外 ID：`{exception['id']}`；范围：{exception['scope']}",
-        f"- 上游基线：{exception['upstream']}；维护方式：{exception['maintenance']}",
-        f"- 受控清单：[`{exception['manifest']}`](../{exception['manifest']}) (`sha256:{exception['manifest_sha256'][:12]}…`)",
-        "- 受控补丁脚本（内容哈希已锁定，禁止静默变更）：" + "、".join(
-            f"[`{Path(s).name}`](../{s})" for s in exception["allowed_patch_scripts"]
-        ),
-        f"- 评审规则：{exception['review_rule']}",
-        f"- 退出条件：{exception['exit_criteria']}",
+        f"- 通过 [工作区依赖](../Cargo.toml) 绑定 [Rune 上游提交](https://github.com/anomalyco/rune/commit/{arch['rune_revision']})。",
+        "- 在干净检出上运行 `python3 tools/verify_rune_dependencies.py`，核验锁定后的完整依赖图和渲染器接线。",
         "",
         ARCH_END_MARKER,
     ])

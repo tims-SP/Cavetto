@@ -1,0 +1,345 @@
+//! Real Rune layout, scrolling and CPU readback. No native-window evidence.
+use super::*;
+use crate::{capture, frame_drawn, view, RuneView};
+use cavetto_scene_mutation::ui_backend::UiHostState;
+use parking_lot::{Condvar, Mutex};
+use rune::{Env, FramePixels, Runtime};
+use serde_json::json;
+
+fn row_source(index: usize, side: u32) -> String {
+    let image = FramePixels {
+        width: side,
+        height: side,
+        scale: 1.,
+        rgba: [234, 18, index as u8, 255]
+            .repeat((side * side) as usize)
+            .into(),
+    };
+    format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(image.to_png().unwrap())
+    )
+}
+
+fn gallery(rows: usize, side: u32) -> Scene {
+    let mut batch = vec![
+        json!(["create", 1, "fragment", "", ""]),
+        json!(["create", 2, "element", "virtual_list", ""]),
+        json!(["attr", 2, "itemCount", rows]),
+        json!(["attr", 2, "itemHeight", 24]),
+        json!(["attr", 2, "width", 120]),
+        json!(["attr", 2, "height", 96]),
+        json!(["insert", 1, 2, null]),
+    ];
+    for i in 0..rows {
+        let id = i + 3;
+        batch.extend([
+            json!(["create", id, "element", "image", ""]),
+            json!(["attr", id, "src", row_source(i, side)]),
+            json!(["attr", id, "fit", "fill"]),
+            json!(["attr", id, "width", 24]),
+            json!(["attr", id, "height", 24]),
+            json!(["insert", 2, id, null]),
+        ]);
+    }
+    let mut scene = Scene::default();
+    scene.apply_batch(&batch).unwrap();
+    scene
+}
+
+fn runtime(scene: Scene) -> Runtime<RuneView> {
+    let host = UiHostState {
+        scene,
+        generation: 1,
+        ..UiHostState::default()
+    };
+    let shared = Arc::new((Mutex::new(host), Condvar::new()));
+    let state = RuneView::new(shared, Arc::new(capture::ReadOnly));
+    let mut rt = Runtime::new(state, view, (160., 112.), Env::new(false, 1.));
+    rt.set_wheel_glide(false);
+    rt
+}
+
+fn pixel(bytes: &[u8]) -> &[u8] {
+    let start = (12 * 160 + 12) * 4;
+    &bytes[start..start + 4]
+}
+
+fn settle(rt: &mut Runtime<RuneView>) {
+    for _ in 0..4 {
+        rt.frame(0.);
+        frame_drawn(rt);
+        let images = &mut rt.state.images;
+        images.settle_offscreen();
+        if !images.completed() {
+            return;
+        }
+        rt.update(|state, tx| {
+            state.refresh(true);
+            tx.instant();
+        });
+    }
+    panic!("the settled viewport kept scheduling redraws");
+}
+
+#[test]
+fn virtual_rows_are_decoded_before_snapshot_readback() {
+    let png = capture::render(&gallery(1, 1024), 160, 112, 1.).unwrap();
+    let (_, _, pixels) =
+        futures_lite::future::block_on(rune::image::decode_rgba_scaled(png, 160, LIMITS)).unwrap();
+    assert_eq!(pixel(&pixels), &[234, 18, 0, 255]);
+}
+
+#[test]
+fn scrolling_past_the_cache_limit_and_back_still_paints_each_row() {
+    let mut rt = runtime(gallery(160, 2));
+    settle(&mut rt);
+    for row in (0..=156).step_by(4).chain([152, 8, 0]) {
+        let top = rt.state.virtual_list_stats()[0]["visible"]["start"]
+            .as_u64()
+            .unwrap() as i32;
+        rt.wheel(12., 12., ((top - row) * 24) as f32);
+        settle(&mut rt);
+        let first = &rt.state.virtual_list_stats()[0]["visible"]["start"];
+        assert_eq!(first, &json!(row));
+        let frame = rt.capture_subtree_pixels("cavetto-surface").unwrap();
+        assert_eq!(
+            pixel(&frame.rgba()),
+            &[234, 18, row as u8, 255],
+            "row {row}"
+        );
+        let entries = rt.state.images.entries.borrow();
+        assert!(entries.len() <= MAX_IMAGES);
+        assert!(entries.values().map(|entry| entry.bytes).sum::<usize>() <= MAX_BYTES * 2);
+        assert!(entries.values().map(|entry| entry.pixels).sum::<u64>() <= MAX_PIXELS * 2);
+    }
+}
+
+#[test]
+fn a_new_leading_row_never_displaces_a_visible_trailing_row() {
+    let scene = gallery(MAX_IMAGES + 2, 2);
+    let mut images = Images::new(Arc::new(|| {}));
+    let first = 3;
+    let next = first + MAX_IMAGES as u64;
+    let row = |id| scene.node(id).unwrap();
+    for id in first..next {
+        assert!(images.get(&scene, row(id)).is_some());
+    }
+    images.settle_offscreen();
+    assert!(images.completed());
+    assert!(images.get(&scene, row(next)).is_none());
+    // All residents are still visible. Repainting forever cannot help.
+    images.drawn(&scene, std::iter::once(next).chain(first..next));
+    assert!(!images.completed());
+
+    // Only row first has left. An overscan row must not steal its released slot.
+    images.drawn(&scene, std::iter::once(next).chain(first + 1..next));
+    assert!(images.completed());
+    assert!(!images.completed());
+    assert!(!images.entries.borrow().contains_key(&first));
+    assert!(images.entries.borrow().contains_key(&(next - 1)));
+    assert!(images.get(&scene, row(next + 1)).is_none());
+    assert!(images.get(&scene, row(next)).is_some());
+    images.drawn(&scene, first + 1..=next);
+    assert!(images.priority.borrow().is_empty());
+
+    // A producer change must discard both work and stale slot reservations.
+    assert!(images.get(&scene, row(first)).is_none());
+    images.drawn(&scene, first..next);
+    assert!(images.retry.get());
+    images.sync(&scene, true);
+    assert!(!images.constrained.get());
+    assert!(!images.completed());
+    assert!(images.priority.borrow().is_empty());
+    assert!(images.entries.borrow().is_empty());
+}
+
+#[test]
+fn invalid_sources_cannot_exhaust_the_raster_slots() {
+    let mut scene = gallery(MAX_IMAGES + 1, 2);
+    let next = 3 + MAX_IMAGES as u64;
+    let changes = (3..next)
+        .map(|id| json!(["attr", id, "src", "data:image/png;base64,AA=="]))
+        .collect::<Vec<_>>();
+    scene.apply_batch(&changes).unwrap();
+    let images = Images::new(Arc::new(|| {}));
+    for id in 3..next {
+        assert!(images.get(&scene, scene.node(id).unwrap()).is_none());
+    }
+    assert!(images.get(&scene, scene.node(next).unwrap()).is_some());
+    assert!(images.entries.borrow().len() <= MAX_IMAGES);
+}
+
+#[test]
+fn pixel_pressure_reclaims_only_the_hidden_reservation() {
+    let side = 512;
+    let count = (MAX_PIXELS * 2) / (u64::from(side) * u64::from(side));
+    assert!(count < MAX_IMAGES as u64);
+    let next = 3 + count;
+    let uri = row_source(0, side);
+    let mut scene = gallery(count as usize + 1, 2);
+    let changes = (3..=next)
+        .map(|id| json!(["attr", id, "src", uri]))
+        .collect::<Vec<_>>();
+    scene.apply_batch(&changes).unwrap();
+    let mut images = Images::new(Arc::new(|| {}));
+    for id in 3..next {
+        assert!(images.get(&scene, scene.node(id).unwrap()).is_some());
+    }
+    images.settle_offscreen();
+    assert!(images.completed());
+    assert!(images.get(&scene, scene.node(next).unwrap()).is_none());
+    images.drawn(&scene, 4..=next);
+    assert!(images.completed());
+    assert!(images.get(&scene, scene.node(next).unwrap()).is_some());
+    assert_eq!(
+        images
+            .entries
+            .borrow()
+            .values()
+            .map(|e| e.pixels)
+            .sum::<u64>(),
+        MAX_PIXELS * 2
+    );
+}
+
+#[test]
+fn clipped_siblings_do_not_starve_a_visible_snapshot() {
+    let mut batch = vec![
+        json!(["create", 1, "fragment", "", ""]),
+        json!(["create", 2, "element", "panel", ""]),
+        json!(["attr", 2, "width", 160]),
+        json!(["attr", 2, "height", 112]),
+        json!(["insert", 1, 2, null]),
+    ];
+    let uri = row_source(0, 2);
+    for i in 0..=MAX_IMAGES {
+        let id = i + 3;
+        let left = if i == MAX_IMAGES { 0 } else { 170 };
+        batch.extend([
+            json!(["create", id, "element", "image", ""]),
+            json!(["attr", id, "src", uri]),
+            json!(["attr", id, "position", "absolute"]),
+            json!(["attr", id, "top", 0]),
+            json!(["attr", id, "left", left]),
+            json!(["attr", id, "height", 24]),
+            json!(["attr", id, "width", 24]),
+            json!(["insert", 2, id, null]),
+        ]);
+    }
+    let mut scene = Scene::default();
+    scene.apply_batch(&batch).unwrap();
+    let mut rt = runtime(scene.clone());
+    settle(&mut rt);
+    let state = rt.state.shared.0.lock();
+    assert!(!state.painted_bounds.contains_key(&3));
+    assert_eq!(state.local_bounds_by_node[&3].x, 170.);
+    assert!(state.painted_bounds.contains_key(&(3 + MAX_IMAGES as u64)));
+    drop(state);
+    let frame = rt.capture_subtree_pixels("cavetto-surface").unwrap();
+    assert_eq!(pixel(&frame.rgba()), &[234, 18, 0, 255]);
+    let png = capture::render(&scene, 160, 112, 1.).unwrap();
+    let (_, _, pixels) =
+        futures_lite::future::block_on(rune::image::decode_rgba_scaled(png, 160, LIMITS)).unwrap();
+    assert_eq!(pixel(&pixels), &[234, 18, 0, 255]);
+}
+
+#[test]
+fn viewport_clips_only_drawn_geometry_and_preserves_reveal_targets() {
+    let mut scene = Scene::default();
+    let mut batch = vec![
+        json!(["create", 1, "fragment", "", ""]),
+        json!(["create", 2, "element", "panel", ""]),
+        json!(["attr", 2, "width", 160]),
+        json!(["attr", 2, "height", 112]),
+        json!(["insert", 1, 2, null]),
+    ];
+    for (id, x, y) in [(3, -10, -5), (4, 150, 104), (5, 160, 12), (6, 64, -24)] {
+        batch.extend([
+            json!(["create", id, "element", "button", ""]),
+            json!(["attr", id, "position", "absolute"]),
+            json!(["attr", id, "top", y]),
+            json!(["attr", id, "left", x]),
+            json!(["attr", id, "height", 24]),
+            json!(["attr", id, "width", 24]),
+            json!(["insert", 2, id, null]),
+        ]);
+    }
+    scene.apply_batch(&batch).unwrap();
+    let mut rt = runtime(scene);
+    settle(&mut rt);
+    {
+        let state = rt.state.shared.0.lock();
+        let first = &state.painted_bounds[&3];
+        assert_eq!(
+            [first.x, first.y, first.width, first.height],
+            [0., 0., 14., 19.]
+        );
+        let last = &state.painted_bounds[&4];
+        assert_eq!(
+            [last.x, last.y, last.width, last.height],
+            [150., 104., 10., 8.]
+        );
+        assert!(!state.painted_bounds.contains_key(&5));
+        assert!(!state.painted_bounds.contains_key(&6));
+        assert_eq!(state.local_bounds_by_node[&3].x, -10.);
+        assert_eq!(state.local_bounds_by_node[&5].x, 160.);
+    }
+    rt.set_viewport((200., 120.), 2.);
+    settle(&mut rt);
+    let state = rt.state.shared.0.lock();
+    assert_eq!(state.painted_bounds[&5].width, 24.);
+    assert_eq!(state.painted_bounds[&5].scale_factor, Some(2.));
+}
+
+#[test]
+fn rapidly_reversed_pressure_skips_the_abandoned_reservation() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut scene = gallery(MAX_IMAGES + 2, 2);
+    let wakeups = Arc::new(AtomicUsize::new(0));
+    let counter = wakeups.clone();
+    // Count only the retry requested by layout. Decoder wakes are asynchronous.
+    let mut images = Images::new(Arc::new(|| {}));
+    images.wake = Arc::new(move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+    });
+    // Saturate before a frame reverses direction twice. Only the latest
+    // requested image may borrow the single slot from the row that left.
+    let first = 3;
+    let next = first + MAX_IMAGES as u64;
+    for id in first..next {
+        assert!(images.get(&scene, scene.node(id).unwrap()).is_some());
+    }
+    images.settle_offscreen();
+    assert!(images.completed());
+    assert!(images.get(&scene, scene.node(next).unwrap()).is_none());
+    images.drawn(&scene, first + 1..=next);
+    images.drawn(&scene, (first + 1..next).chain([next + 1]));
+    images.drawn(&scene, (first + 1..next).chain([next + 1]));
+    assert_eq!(wakeups.load(Ordering::Relaxed), 1);
+    assert!(images.completed());
+    assert!(!images.completed());
+    assert!(images.get(&scene, scene.node(next).unwrap()).is_none());
+    assert!(images.get(&scene, scene.node(next + 1).unwrap()).is_some());
+    assert_eq!(images.entries.borrow().len(), MAX_IMAGES);
+
+    // Unmount a row before a decoder can publish it. The independent view
+    // and its same-numbered row must remain usable.
+    let mut other = Images::new(Arc::new(|| {}));
+    assert!(other.get(&scene, scene.node(next + 1).unwrap()).is_some());
+    scene
+        .apply_batch(&[json!(["remove", 2, next + 1])])
+        .unwrap();
+    images.sync(&scene, false);
+    assert!(!images.entries.borrow().contains_key(&(next + 1)));
+    assert_eq!(other.entries.borrow().len(), 1);
+    other.settle_offscreen();
+    assert!(other.completed());
+    assert!(other.entries.borrow()[&(next + 1)]
+        .raster
+        .as_ref()
+        .unwrap()
+        .0
+        .is_ready());
+}

@@ -105,14 +105,23 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build:node
           npx tsc -p tools/node-compat --noEmit
+          node tools/node-compat/verify-encoding.cjs
       - name: Native Core permissions and lifecycle (actual engine)
         run: |
           mkdir -p results/node-compat
           set -o pipefail
           cargo test --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test runtime
-          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_application --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
+          cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test startup --test node_application --test node_async --test node_p0 --test node_fs --test node_crypto --lib --test node_server --test runtime -- --nocapture 2>&1 | tee results/node-compat/core-test.log
           node tools/node-compat/r7-verify-node.cjs results/node-compat/core-test.log
           node tools/node-compat/r81-verify-node.cjs results/node-compat/core-test.log
+      - name: Rune host, application selection and signed package boundaries
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev
+          node --test tools/tests/test_dev_core.mjs tools/tests/test_dev_preview.mjs
+          cargo test --locked -p cavetto-install -p cavetto-foundation-host -p cavetto-dev-host --features cavetto-dev-host/node-compat --lib -- node_ storage_regrant storage_changes
+          cargo test --locked -p cavetto-dev-host --features node-compat --bin cavetto-web-bridge node_reload
       - name: Database and R5 HTTP/WS/TLS 1000-client workloads (Linux)
         if: matrix.platform == 'linux'
         env:
@@ -137,51 +146,80 @@ jobs:
             test/wasi
             test/common
             test/fixtures
+      - name: Isolate upstream tests from the repository module type
+        if: matrix.platform == 'linux'
+        # Match a standalone Node checkout without inheriting Cavetto's type=module.
+        shell: bash
+        run: |
+          if [ ! -f node-official/package.json ]; then printf '%s\n' '{}' > node-official/package.json; fi
+          node node-official/test/parallel/test-process-dlopen-undefined-exports.js
       - name: Official Node source baseline (stratified sample)
         if: matrix.platform == 'linux'
         run: |
           set -o pipefail
           node tools/node-compat/official-baseline.cjs node-official crates/cavetto-spidermonkey/target/release/examples/node_async results/node-compat/official | tee results/node-compat/official.log
+          python tools/node-compat/validate-evidence.py --check-current \
+            --official-report results/node-compat/official/report.json \
+            --runtime crates/cavetto-spidermonkey/target/release/examples/node_async \
+            | tee results/node-compat/official-regression.log
       - name: Public API inventory and supplemental Node checks
         if: matrix.platform == 'linux'
         run: |
           set -o pipefail
           exe=crates/cavetto-spidermonkey/target/release/examples/node_async
           node tools/node-compat/generate-constants.cjs --check
+          tools/node-compat/node_modules/.bin/esbuild tools/node-compat/file-queue.test.mts tools/node-compat/worker-stdio.test.mts --bundle --platform=node --outdir=tools/node-compat/dist --out-extension:.js=.cjs
+          node --test tools/node-compat/dist/file-queue.test.cjs tools/node-compat/dist/worker-stdio.test.cjs
           node tools/node-compat/runtime-gaps.mts "$exe" > results/node-compat/runtime-gaps.json
           node tools/node-compat/diff-interop.mts "$exe" > results/node-compat/diff-interop.json
           node tools/node-compat/histogram-interop.mts "$exe" > results/node-compat/histogram-interop.json
           node tools/node-compat/sqlite-interop.mts "$exe" > results/node-compat/sqlite-interop.json
+          node tools/node-compat/fs-recursive-watch-interop.mts "$exe" > results/node-compat/fs-recursive-watch-interop.json
           node tools/node-compat/encoding-interop.mts "$exe" > results/node-compat/encoding-interop.json
           node tools/node-compat/events-interop.mts "$exe" > results/node-compat/events-interop.json
           node tools/node-compat/socket-interop.mts "$exe" > results/node-compat/socket-interop.json
           node tools/node-compat/module-interop.mts "$exe" > results/node-compat/module-interop.json
+          node tools/node-compat/async-stores-interop.mts "$exe" > results/node-compat/async-stores.json
+          node tools/node-compat/file-handle-gc-interop.mts "$exe" > results/node-compat/file-handle-gc.json
+          node tools/node-compat/wasi-descriptors-interop.mts "$exe" > results/node-compat/wasi-descriptors-interop.json
+          node tools/node-compat/rsa-provider-cases.mts node-official "$exe" > results/node-compat/provider-assertions.jsonl
           node tools/node-compat/http-interop.mts "$exe" > results/node-compat/http-interop.json
           node tools/node-compat/http2-interop.mts "$exe" > results/node-compat/http2-interop.json
+          node tools/node-compat/http2-concurrent-interop.mts "$exe" > results/node-compat/http2-concurrent-interop.json
           node tools/node-compat/http2-diagnostics-interop.mts "$exe" > results/node-compat/http2-diagnostics-interop.json
           node tools/node-compat/net-diagnostics-interop.mts "$exe" > results/node-compat/net-diagnostics-interop.json
+          node tools/node-compat/http-accept-interop.mts "$exe" > results/node-compat/http-accept.json
           node tools/node-compat/http-diagnostics-interop.mts "$exe" > results/node-compat/http-diagnostics-interop.json
           node tools/node-compat/report-interop.mts "$exe" > results/node-compat/report-interop.json
           node tools/node-compat/fork-entry.mts "$exe" > results/node-compat/fork-entry.json
           node tools/node-compat/test-runner-interop.mts "$exe" > results/node-compat/test-runner-interop.json
+          node tools/node-compat/process-interop.mts "$exe" node-official > results/node-compat/process-interop.json
+          node tools/node-compat/tls-ca-interop.mts "$exe" > results/node-compat/tls-ca-interop.json
+          node tools/node-compat/tls-peer-interop.mts "$exe" node-official > results/node-compat/tls-peer-interop.json
           node tools/node-compat/worker-services-interop.mts "$exe" > results/node-compat/worker-services-interop.json
+          for probe in call-sites module-hooks module-resolution process-kill worker-stdio tls-control; do
+            node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
+          done
           node tools/node-compat/websocket-interop.mts "$exe" > results/node-compat/websocket-interop.json
           node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
           (ulimit -c 0 && node tools/node-compat/process-abort-interop.mts "$exe" node-official) > results/node-compat/process-abort-interop.json
           node tools/node-compat/assert-location-test.mts
-          for probe in util-functions util-deprecate style-text path-arguments tty-output \
+          for probe in util-keys diff-input util-types util-functions util-deprecate style-text path-arguments path-format tty-output \
               readline-pause readline-terminal readline-display readline-cursor \
               readline-construct readline-options readline-edit readline-navigation readline-history readline-words \
-              readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix buffer-search \
-              buffer-concat buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
+              readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state stream-consumers stream-web-bytes stream-duplex-pair stream-views stream-eof stream-helpers custom-promisifiers fs-descriptors readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix querystring-options buffer-search \
+              readfile-directory readfile-buffer readfile-path readfile-flags readv descriptor directory buffer-concat buffer-fill buffer-copy buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
               child-programs child-diagnostics module-import-trace; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
           done
-          for probe in assert-match assert-string assert-custom assert-negative inspect-expanded assert-cycle inspect-typed assert-failure assert-async buffer-arraybuffer event-watermarks timer-promises child-stdio punycode inspect-getters url-convert url-warning querystring tls-finished tls-finished-peer tls-ticket-value addon tls-session tls-session-state tls-ticket-keys tls-ticket-rotation module-register module-diagnostics cluster-fork process-execve trace-sigint process-credentials event-warning custom-event event-registration tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-trace events-once get-listeners tracing-channel diagnostics-early diagnostics-resource rejection listener-count event-limits readline-lines assert-ok strip-types run-main main-script main-trace main-build domain-stack tls-sni tls-sigalgs really-exit compile-cache format esm worker-limits tls-export module-hooks module-resolution process-kill worker-stdio worker-cpu tls-control tls-fragment; do
+          for probe in http-scopes assert-match assert-string assert-custom assert-negative inspect-expanded inspect-buffers assert-cycle inspect-typed assert-failure assert-async buffer-arraybuffer event-watermarks timer-promises child-stdio punycode inspect-getters url-convert url-domain url-http-options url-warning querystring tls-finished tls-finished-peer tls-ticket-value addon tls-session tls-session-state tls-ticket-keys tls-ticket-rotation module-register module-diagnostics cluster-fork process-execve trace-sigint process-credentials event-warning custom-event event-registration event-cleanup tls-alpn tls-connection tls-handshake-write tls-constructor tls-wrap tls-keycert tls-pending-read tls-trace events-once get-listeners tracing-channel diagnostics-early diagnostics-resource rejection listener-count event-limits readline-lines assert-ok strip-types run-main main-script main-trace main-build domain-stack tls-sni tls-sigalgs really-exit compile-cache format esm worker-limits tls-export module-hooks module-resolution process-kill worker-stdio worker-cpu tls-control tls-fragment; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
           done
+          node tools/node-compat/official-extra.mts node-official "$exe" assert-myers-diff util-debounce util-deprecate util-deprecate-invalid-code util-inherits util-isDeepStrictEqual util-isPartialDeepStrictEqual util-primordial-monkeypatching > results/node-compat/util-public.jsonl
+          # Both processes need a controlling terminal for the upstream color checks.
+          TERM=xterm exe="$exe" script -qec 'node tools/node-compat/official-extra.mts node-official "$exe" util-styletext util-styletext-hex' /dev/null > results/node-compat/util-terminal.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" process-dlopen-undefined-exports > results/node-compat/dlopen.jsonl
-          node tools/node-compat/official-extra.mts node-official "$exe" path-basename path-dirname path-extname path-isabsolute path-join path-makelong path-normalize path-parse-format path-posix-exists path-posix-relative-on-windows path-relative path-resolve path-win32-exists path-zero-length-strings > results/node-compat/path.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" path path-basename path-dirname path-extname path-isabsolute path-join path-makelong path-normalize path-parse-format path-posix-exists path-posix-relative-on-windows path-relative path-resolve path-win32-exists path-zero-length-strings > results/node-compat/path.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" url-domain-ascii-unicode url-format-invalid-input url-format-whatwg url-format url-invalid-file-url-path-input url-parse-deprecation url-parse-format url-parse-query url-pathtofileurl url-relative url-revokeobjecturl url-urltooptions > results/node-compat/url.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" punycode util-inspect-getters-accessing-this > results/node-compat/utility.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" string-decoder > results/node-compat/string-decoder.jsonl
@@ -212,8 +250,73 @@ jobs:
           node tools/node-compat/official-extra.mts node-official "$exe" domain-set-uncaught-exception-capture-after-load > results/node-compat/domain-capture.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" runner-assert > results/node-compat/runner-assert.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" tls-socket-constructor-alpn-options-parsing tls-alpn-callback-sync-write tls-alpn-callback-sync-end tls-server-connection-server > results/node-compat/tls-wrap.jsonl
-          node tools/node-compat/official-extra.mts node-official "$exe" events-once events-add-abort-listener events-listener-count-with-listener events-getmaxlisteners events-list readline-line-separators readline-input-onerror > results/node-compat/input-events.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" events-once events-add-abort-listener events-listener-count-with-listener events-getmaxlisteners events-list events-on-async-iterator events-static-geteventlisteners eventtarget-brandcheck events-customevent eventtarget-once-twice eventtarget-custom-inspect-does-not-throw readline-line-separators readline-input-onerror > results/node-compat/input-events.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-bind-store diagnostics-channel-udp diagnostics-channel-worker-threads worker-event diagnostics-channel-tracing-channel-promise-unhandled diagnostics-channel-symbol-named diagnostics-channel-tracing-channel-callback diagnostics-channel-tracing-channel-callback-early-exit diagnostics-channel-tracing-channel-promise-early-exit diagnostics-channel-tracing-channel-args-types diagnostics-channel-has-subscribers diagnostics-channel-tracing-channel-callback-default-context diagnostics-channel-tracing-channel-callback-error diagnostics-channel-tracing-channel-sync-run-stores diagnostics-channel-tracing-channel-sync-early-exit diagnostics-channel-tracing-channel-sync-error diagnostics-channel-tracing-channel-sync > results/node-compat/diagnostics-channel.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" \
+            fs-read-empty-buffer fs-read-file-assert-encoding fs-read-offset-null fs-read-optional-params \
+            fs-promises-exists fs-promises-file-handle-dispose fs-internal-assertencoding fs-makeStatsCallback \
+            fs-filehandle-use-after-close fs-empty-readStream buffer-set-inspect-max-bytes buffer-tojson \
+            buffer-fakes buffer-of-no-deprecation buffer-new fs-read-type fs-read-zero-length \
+            fs-readSync-optional-params fs-read-promises-optional-params fs-promises-file-handle-stat \
+            fs-promises-file-handle-read fs-promises-file-handle-read-worker > results/node-compat/descriptor-files.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" \
+            buffer-indexof buffer-iterator buffer-concat buffer-includes buffer-inheritance buffer-no-negative-allocation \
+            buffer-parent-property buffer-prototype-inspect buffer-resizable buffer-safe-unsafe \
+            buffer-slow buffer-fill fs-readfile-buffer-option fs-readfile-fd fs-promises-readfile-with-fd fs-readfile-flags fs-read-file-sync fs-readv fs-readv-promises fs-readv-promisify > results/node-compat/buffer-views.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" \
+            buffer-inspect buffer-read buffer-readdouble buffer-readfloat buffer-readint \
+            buffer-readuint buffer-writedouble buffer-writefloat buffer-writeint buffer-writeuint \
+            stream-await-drain-writers-in-synchronously-recursion-write stream-big-packet stream-big-push stream-end-of-streams stream-end-paused \
+            stream-error-once stream-events-prepend stream-inheritance stream-once-readable-pipe stream-passthrough-drain \
+            stream-pipe-after-end stream-pipe-await-drain stream-pipe-await-drain-manual-resume stream-pipe-await-drain-push-while-write stream-pipe-cleanup \
+            stream-pipe-cleanup-pause stream-pipe-deadlock stream-pipe-error-handling stream-pipe-error-unhandled stream-pipe-event \
+            stream-pipe-flow stream-pipe-flow-after-unpipe stream-pipe-manual-resume stream-pipe-multiple-pipes stream-pipe-needDrain \
+            stream-pipe-same-destination-twice stream-pipe-unpipe-streams stream-pipe-without-listenerCount stream-pipeline-async-iterator stream-pipeline-duplex \
+            stream-pipeline-listeners stream-pipeline-uncaught stream-pipeline-with-empty-string stream-preprocess stream-promises \
+            stream-push-order stream-push-strings stream-readable-add-chunk-during-data stream-readable-async-iter-half-open-duplex stream-readable-compose \
+            stream-readable-constructor-set-methods stream-readable-data stream-readable-didRead stream-readable-emit-readable-short-stream stream-readable-emittedReadable \
+            stream-readable-ended stream-readable-error-end stream-readable-event stream-readable-flow-recursion stream-readable-hwm-0 \
+            stream-readable-hwm-0-async stream-readable-hwm-0-no-flow-data stream-readable-infinite-read stream-readable-needReadable stream-readable-next-no-null \
+            stream-readable-no-unneeded-readable stream-readable-object-multi-push-async stream-readable-pause-and-resume stream-readable-readable stream-readable-readable-then-resume \
+            stream-readable-reading-readingMore stream-readable-resume-hwm stream-readable-resumeScheduled stream-readable-setEncoding-existing-buffers stream-readable-setEncoding-null \
+            stream-readable-unobserved-eof-readable stream-readable-unshift stream-readable-with-unimplemented-_read stream-readableListening-state stream-reduce \
+            stream-set-default-hwm stream-toArray stream-transform-callback-twice stream-transform-constructor-set-methods stream-transform-final \
+            stream-transform-final-sync stream-transform-flush-data stream-transform-hwm0 stream-transform-objectmode-falsey-value stream-transform-split-highwatermark \
+            stream-transform-split-objectmode stream-typedarray stream-uint8array stream-unpipe-event stream-unshift-empty-chunk \
+            stream-unshift-read-race stream-writable-aborted stream-writable-change-default-encoding stream-writable-clear-buffer stream-writable-constructor-set-methods \
+            stream-writable-decoded-encoding stream-writable-end-cb-error stream-writable-end-cb-uncaught stream-writable-end-multiple stream-writable-ended-state \
+            stream-writable-final-async stream-writable-final-throw stream-writable-finished stream-writable-finished-state stream-writable-invalid-chunk \
+            stream-writable-needdrain-state stream-writable-null stream-writable-properties stream-writable-samecb-singletick stream-writable-writable \
+            stream-writable-write-cb-error stream-writable-write-cb-twice stream-writable-write-error stream-writable-write-writev-finish stream-writableState-ending \
+            stream-writableState-uncorked-bufferedRequestCount stream-write-drain stream-write-final stream-writev util-promisify-custom-names > results/node-compat/stream-views-and-writes.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" \
+            fs-append-file fs-append-file-flush fs-append-file-sync fs-assert-encoding-error fs-buffer \
+            fs-buffertype-writesync fs-constants fs-exists fs-existssync-false fs-make-callback \
+            fs-mkdtemp fs-mkdtemp-prefix-check fs-mkdtempDisposableSync fs-non-number-arguments-throw fs-null-bytes \
+            fs-operations-with-surrogate-pairs fs-options-immutable fs-promises-appendfile fs-promises-file-handle-append-file fs-promises-file-handle-stream \
+            fs-promises-file-handle-sync fs-promises-file-handle-writeFile fs-promises-readfile-buffer-option fs-promises-write-optional-params fs-promisified \
+            fs-read fs-readdir-types fs-readfile-unlink fs-ready-event-stream fs-realpath-buffer-encoding \
+            fs-rmdir-type-check fs-stat-bigint fs-stream-construct-compat-error-write fs-stream-construct-compat-graceful-fs fs-stream-construct-compat-old-node \
+            fs-stream-destroy-emit-error fs-stream-double-close fs-stream-fs-options fs-stream-options fs-timestamp-parsing-error \
+            fs-truncate fs-truncate-clear-file-zero fs-truncate-sync fs-unlink-type-check fs-write-buffer \
+            fs-write-file fs-write-file-buffer fs-write-file-flush fs-write-file-typedarrays fs-write-negativeoffset \
+            fs-write-no-fd fs-write-optional-params fs-write-sync fs-write-sync-optional-params fs-writefile-with-fd \
+            fs-writestream-open-write fs-writesync-crash fs-writev-sync > results/node-compat/fs-descriptors-operations.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" \
+            fs-copyfile-respect-permissions fs-promises-watch-iterator fs-readfile-zero-byte-liar fs-rmdir-recursive fs-rmdir-recursive-sync-warns-not-found \
+            fs-rmdir-recursive-sync-warns-on-file fs-rmdir-recursive-throws-on-file fs-rmdir-recursive-warns-not-found fs-rmdir-recursive-warns-on-file fs-stream-construct-compat-error-read \
+            fs-watch-abort-signal fs-watch-close-when-destroyed fs-watch-ignore-function fs-watch-ignore-glob fs-watch-ignore-invalid \
+            fs-watch-ignore-mixed fs-watch-ignore-recursive-glob fs-watch-ignore-recursive-glob-subdirectories fs-watch-ignore-recursive-mixed fs-watch-ignore-recursive-regexp \
+            fs-watch-ignore-regexp fs-watch-recursive-add-file fs-watch-recursive-add-file-to-existing-subfolder fs-watch-recursive-add-file-to-new-folder fs-watch-recursive-add-file-with-url \
+            fs-watch-recursive-add-folder fs-watch-recursive-delete fs-watch-recursive-prefix-sibling fs-watch-recursive-symlink fs-watch-recursive-update-file \
+            fs-watch-recursive-linux-directory-watchers fs-watch-recursive-validate fs-watch-recursive-watch-file fs-watch-ref-unref fs-watch-stop-async fs-watch-stop-sync > results/node-compat/fs-watch-and-removal.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" \
+            fs-promises-watch fs-watch-recursive-promise fs-watch-recursive-sync-write fs-watchfile-bigint > results/node-compat/fs-watch-options-and-stats.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" \
+            fs-copyfile fs-error-messages fs-fmap fs-open-no-close fs-realpath-native \
+            fs-util-validateoffsetlength fs-utils-get-dirents fs-utimes fs-cp-sync-dereference > results/node-compat/fs-errors-copy-and-dirents.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" stream-decoder-objectmode stream-destroy stream-destroy-event-order stream-drop-take stream-duplex stream-duplex-destroy stream-duplex-end stream-duplex-from stream-duplex-props stream-duplex-readable-end stream-duplex-readable-writable stream-duplex-writable-finished stream-filter stream-flatMap stream-forEach stream-map stream-objectmode-undefined stream-pipeline-queued-end-in-destroy stream-readable-aborted stream-readable-destroy stream-readable-dispose stream-readable-end-destroyed stream-readable-from-web-termination stream-readable-invalid-chunk stream-readable-strategy-option stream-readable-to-web-byob stream-readable-to-web-termination stream-readable-to-web-termination-byob stream-transform-destroy stream-writable-destroy stream-writable-final-destroy stream-writable-finish-destroyed stream-write-destroy > results/node-compat/stream-lifecycle.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" stream-consumers stream-auto-destroy stream-backpressure stream-catch-rejections stream-compose stream-construct readline-interface-no-trailing-newline readline-interface-recursive-writes readline-keys readline-position readline-reopen readline-set-raw-mode readline-undefined-columns > results/node-compat/stream-consumers.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" stream-event-names stream-err-multiple-callback-construction stream-pipe-objectmode-to-non-objectmode stream-readable-default-encoding > results/node-compat/stream-state.jsonl
           TERM=xterm node tools/node-compat/official-extra.mts node-official "$exe" readline-csi readline-promises-csi readline-tab-complete readline-promises-tab-complete readline-interface readline-promises-interface > results/node-compat/readline-terminal.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" http2-generic-streams-sendfile > results/node-compat/http2-duplex-file.jsonl
@@ -360,7 +463,7 @@ jobs:
           node tools/node-compat/build.cjs
           python -m pip install playwright==1.62.0
           python -m playwright install chromium
-          curl -fLsS --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz -o "$RUNNER_TEMP/wasi.tar.gz"
+          curl -fLsS --retry 3 --retry-all-errors https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz -o "$RUNNER_TEMP/wasi.tar.gz"
           echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $RUNNER_TEMP/wasi.tar.gz" | sha256sum --check
           tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/wasi.tar.gz"
           echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"

@@ -1,0 +1,19 @@
+{
+  "platform": "Linux x86_64, Xvfb with xfwm4, Rune native window, SpiderMonkey",
+  "host_build": "Development ELF in the 00:30 UTC build batch on 2026-12-20",
+  "command": "python3 tools/e2e/run-linux-connections.py --out target/reports/connections",
+  "exit": 0,
+  "js_source": "b5301f0 with the two-link explanation from 6e75e04 in Staging Board. Exact hashes in report.json.",
+  "scripts_sha256": {
+    "tools/e2e/run-linux-connections.py": "08c5a6d22dd35cef95754b4f6d7255ced5edc845ca78c6a0abc8655be8fe277a",
+    "tools/e2e/foundation_x11.py": "e097b9132222d50b765779e835e995e6bb7b57f7faf94b7e4e526755541975a8",
+    "tools/e2e/run-foundation-cli.py": "f30b7d888c9a198d6b4ff08455bd1d0d5bd6859bada3c315836dbf9e033f9ff9",
+    "tools/e2e/project_x11.py": "aa561795107e7293269df0eccea8883263fdbbcc87d81969a36dc947ee565df4"
+  },
+  "scope": [
+    "One temporary profile and three separate processes. All connection changes used X11 XTEST input against window controls. The control client inspected state and geometry.",
+    "The 193-byte Documents export comes from apps/foundation/welcome.xml. The separate signed-native release upgrade exercise uses tests/fixtures/foundation.xml for 79 bytes.",
+    "The development Host exposes trusted connection review but has no access to the desktop installer. These frames predate the clarification of the unavailable-catalog message.",
+    "An initial attempt placed a log in the evidence directory and stopped before opening a window. This fresh run used an empty directory. No adjusted timeouts or disabled checks."
+  ]
+}

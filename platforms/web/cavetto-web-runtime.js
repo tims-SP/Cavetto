@@ -1,6 +1,10 @@
-import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
+import { prepareEngine, previewRequest, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
+import { fileGesture, trackFileGestures } from "./cavetto-local-file.js";
+import * as runeHost from "/pkg/cavetto_rune_web_host.js";
 import initWasm, {
   cavetto_web_start,
+  cavetto_web_capture_frame,
+  cavetto_web_validate_batches,
   cavetto_web_commit_batch,
   cavetto_web_reset_scene,
   cavetto_web_snapshot,
@@ -14,17 +18,26 @@ import initWasm, {
   cavetto_web_motion_evaluate,
   cavetto_web_motion_replay_trajectory,
   cavetto_web_render_stats,
-  cavetto_web_set_render_blur_override,
-} from "/pkg/cavetto_gpui_web_host.js";
+} from "/pkg/cavetto_rune_web_host.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Scene batches already synchronize the tree with the bridge. Geometry polls
+// must not walk and serialize every node, label and input value twice.
+const frameSnapshot = () => JSON.parse(cavetto_web_snapshot(false));
+
+// While Rune renders on the CPU, its upper, transparent canvas receives
+// input. The CPU underlay disappears when WebGPU takes over.
+const inputCanvas = () => document.querySelector("canvas[data-rune-canvas]");
+const cpuCanvas = () => document.querySelector("canvas[data-rune-cpu]");
+function activeRenderer() {
+  if (!latestPaintedRev || !inputCanvas()) return null;
+  return cpuCanvas() ? "cpu" : "webgpu";
+}
+
 const params = new URLSearchParams(window.location.search);
 const requestedBundle = params.get("bundle") || "";
-const bridgeEngine = (await (await fetch("/bridge/state")).json()).engine;
-if (bridgeEngine !== "spidermonkey-worker") {
-  throw new Error(`Unsupported Web runtime: ${bridgeEngine}`);
-}
+let bridgeEngine;
 const bundleUrl = requestedBundle || "/bundle.js";
 const sourceUrl = bundle => !bundle || bundle === "/bundle.js" ? "/bridge/source"
   : `/bridge/source?bundle=${encodeURIComponent(bundle)}`;
@@ -39,35 +52,37 @@ const OPFS_FILE = "cavetto-evidence-db5.json";
 function openIdb() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
+    let blocked = false;
+    req.onblocked = () => {
+      blocked = true;
+      reject(Error("Preview diagnostics database is in use"));
+    };
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      if (blocked) req.result.close();
+      else resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
   });
 }
 
-async function idbGet(key) {
+async function db5Transaction(mode, request) {
   const db = await openIdb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readonly");
-    const req = tx.objectStore(STORE_NAME).get(key);
-    req.onsuccess = () => resolve(req.result ?? null);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function idbSet(key, value) {
-  const db = await openIdb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    const req = tx.objectStore(STORE_NAME).put(value, key);
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error || req.error);
-  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, mode);
+      const req = request(tx.objectStore(STORE_NAME));
+      tx.oncomplete = () => resolve(req.result ?? null);
+      tx.onabort = () => reject(tx.error || Error("Preview diagnostics transaction aborted"));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 async function probeDb5Storage() {
@@ -95,7 +110,7 @@ async function probeDb5Storage() {
   }
   if (idbApiPresent) {
     try {
-      priorIdb = await idbGet("db5_state");
+      priorIdb = await db5Transaction("readonly", store => store.get("db5_state"));
     } catch (err) {
       priorIdb = { error: String(err) };
     }
@@ -125,7 +140,7 @@ async function writeDb5State(stateObj) {
   await writable.write(JSON.stringify(stateObj));
   await writable.close();
 
-  await idbSet("db5_state", stateObj);
+  await db5Transaction("readwrite", store => store.put(stateObj, "db5_state"));
   return { persisted: true, db5Backend: probe.db5Backend, state: stateObj };
 }
 
@@ -191,19 +206,17 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
   }
   if (capId === "device.nfc") {
     const supported = "NDEFReader" in window;
-    return supported
-      ? { status: "invoked", backend: "web-nfc" }
-      : { status: "unsupported", reason: "Web NFC unavailable on desktop Chrome" };
+    return { status: "unsupported", apiPresent: supported, reason: "No NFC reader attached to this preview" };
   }
   if (capId === "storage.app") {
     if (action === "set" && args?.key) {
       volatileKv.set(args.key, args.value);
-      return { status: "invoked", backend: window.crossOriginIsolated ? "web-opfs-or-storage" : "web-volatile" };
+      return { status: "invoked", backend: "web-volatile" };
     }
     if (action === "get" && args?.key) {
-      return { status: "invoked", value: volatileKv.get(args.key) ?? null };
+      return { status: "invoked", backend: "web-volatile", value: volatileKv.get(args.key) ?? null };
     }
-    return { status: "invoked" };
+    return { status: "unsupported", reason: "Unsupported storage probe" };
   }
   if (capId === "storage.sync") {
     return {
@@ -212,7 +225,7 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
     };
   }
   if (capId === "file.picker") {
-    return { status: "invoked", picked: "config-backup.json", backend: "web-file-picker-sim" };
+    return { status: "unsupported", reason: "This probe cannot open files. SDK projects require file.picker and a direct user gesture." };
   }
   if (capId === "os.health") {
     return {
@@ -246,6 +259,7 @@ const settledBridgeCmds = new Set();
 let bridgeBatchQueue = [];
 let pendingHostEvents = [];
 let pendingHostErrors = [];
+let pendingInspector = Object.create(null);
 let pendingDebuggerPause = null;
 let pendingDebuggerCleared = false;
 let latestActivePause = null;
@@ -254,11 +268,19 @@ let needSceneReset = false;
 let dirtyBrowserReports = false;
 let latestFrameSeq = 0;
 let latestPaintedRev = 0;
+let latestFrameAt = 0;
+const frameWaiters = new Set();
 let lastSentFrameSeq = -1;
 let telemetryTimer = null;
 let activeFlushPromise = null;
+let telemetrySequence = 0;
+let retryDelivery = null;
+let retryDelay = 0;
 let latestBrowserReports = {
-  runtimeBuild: "metrics-v3",
+  runtimeBuild: "metrics-v4",
+  backend: "rune",
+  webgpuApiPresent: Boolean(navigator.gpu),
+  crossOriginIsolated: Boolean(window.crossOriginIsolated),
   sharedArrayBuffer: typeof SharedArrayBuffer !== "undefined",
   crossOriginIsolatedAtBoot: Boolean(window.crossOriginIsolated),
 };
@@ -268,17 +290,32 @@ let activeBundlePath = bundleUrl;
 let inspectorOpen = false;
 let inspectorTab = "tree";
 let inspectorTimer = null;
+let inspectorRequest = null;
+let sourceRequest = null;
+const inspectorNodes = new Map();
 let latestInspectorData = null;
 let selectedNodeId = null;
 let hoveredNodeId = null;
 const collapsedNodeIds = new Set();
 
-function showHostErrorBanner(message) {
+function showHostErrorBanner(message, source = "host") {
   const banner = document.getElementById("cavetto-host-error-banner");
   const text = document.getElementById("cavetto-host-error-text");
   if (!banner || !text) return;
   text.textContent = `[Cavetto Web Preview Error] ${message}`;
+  banner.dataset.source = source;
   banner.classList.add("visible");
+}
+
+function recordHostError(error) {
+  // Keep the same bounded history as the bridge, even while it is offline.
+  for (const queue of [allHostErrors, pendingHostErrors]) {
+    queue.push(error);
+    if (queue.length > 50) queue.shift();
+  }
+  showHostErrorBanner(error.message || "Runtime Worker error");
+  updatePreviewHud();
+  flushTelemetrySoon();
 }
 
 function escapeHtml(str) {
@@ -295,22 +332,37 @@ async function sendBridgeCmdResult(cmdId, ok, data = {}, error = null) {
     const first = settledBridgeCmds.values().next().value;
     settledBridgeCmds.delete(first);
   }
-  await fetch("/bridge/cmd-result", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cmd_id: cmdId, ok, data, error }),
-  });
+  const body = JSON.stringify({ cmd_id: cmdId, ok, data, error });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await previewRequest("/bridge/cmd-result", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(2000),
+      });
+      return;
+    } catch (failure) {
+      // Resend the result only. Never execute a command twice if its HTTP
+      // response disappeared after a committed reload, input or file write.
+      if (attempt || !["TypeError", "TimeoutError"].includes(failure.name)) {
+        showHostErrorBanner("Command acknowledgement failed. " + failure.message);
+        throw failure;
+      }
+    }
+  }
 }
 
 function hasPendingTelemetry() {
   return (
+    retryDelivery !== null ||
     bridgeBatchQueue.length > 0 ||
-    pendingHostEvents.length > 0 ||
+    (pendingHostEvents.length > 0 && latestPaintedRev > 0) ||
     pendingHostErrors.length > 0 ||
     Boolean(pendingDebuggerPause) ||
     pendingDebuggerCleared ||
     dirtyBrowserReports ||
-    (!needSceneReset && Object.keys(window.__CAVETTO_PENDING_INSPECTOR__).length > 0) ||
+    (!needSceneReset && Object.keys(pendingInspector).length > 0) ||
     latestFrameSeq !== lastSentFrameSeq
   );
 }
@@ -319,16 +371,22 @@ function flushTelemetrySoon() {
   if (telemetryTimer) return;
   telemetryTimer = setTimeout(async () => {
     telemetryTimer = null;
-    await pushTelemetryNow();
-  }, 30);
+    try {
+      await pushTelemetryNow();
+    } catch (error) {
+      showHostErrorBanner("Web Preview could not synchronize with the host. " + error.message);
+    }
+  }, Math.max(30, retryDelay));
 }
 
-async function doPushTelemetryOnce() {
+function prepareTelemetry() {
+  const snap = frameSnapshot();
   const batches = bridgeBatchQueue.splice(0, bridgeBatchQueue.length);
-  const hostEvents = pendingHostEvents.splice(0, pendingHostEvents.length);
+  const hostEvents = latestPaintedRev > 0 && latestPaintedRev === snap.sceneRevision
+    ? pendingHostEvents.splice(0, pendingHostEvents.length) : [];
   const hostErrors = pendingHostErrors.splice(0, pendingHostErrors.length);
   dirtyBrowserReports = false;
-  const resetScene = needSceneReset && batches.length > 0;
+  const resetScene = telemetrySequence === 0 || (needSceneReset && batches.length > 0);
   if (resetScene) {
     needSceneReset = false;
   }
@@ -337,13 +395,11 @@ async function doPushTelemetryOnce() {
   const debuggerCleared = pendingDebuggerCleared;
   pendingDebuggerCleared = false;
 
-  const snapRaw = cavetto_web_snapshot();
-  const snap = JSON.parse(snapRaw);
   const frameSeqToSend = Number(snap.frameSeq || latestFrameSeq || 0);
-  lastSentFrameSeq = frameSeqToSend;
-  const canvas = document.querySelector("canvas");
+  const canvas = inputCanvas();
   const rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
 
+  latestBrowserReports.renderer = activeRenderer();
   latestBrowserReports.windowGeometry = {
     screenX: window.screenX,
     screenY: window.screenY,
@@ -358,17 +414,24 @@ async function doPushTelemetryOnce() {
   };
   latestBrowserReports.crossOriginIsolated = Boolean(window.crossOriginIsolated);
   latestBrowserReports.engine = bridgeEngine;
+  // This capability belongs to the current JS/WASM pair. An older page or
+  // binding can run the app, but cannot confirm a wheel command.
+  latestBrowserReports.scrollMeasurement = Array.isArray(snap.scrollViewports) ? {
+    version: 1,
+    frame: snap.frameSeq,
+    offsets: Object.fromEntries(snap.scrollViewports.map(v => [v.node, v.offset])),
+  } : null;
 
   // Redux publishes during store construction, before the first Scene.
   // A timer or unrelated frame can flush between these two Worker messages.
   // Deliver the new snapshot with resetScene, never to the retiring generation.
-  const insp = needSceneReset ? {} : window.__CAVETTO_PENDING_INSPECTOR__;
-  if (!needSceneReset) window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
+  const insp = needSceneReset ? {} : pendingInspector;
+  if (!needSceneReset) pendingInspector = Object.create(null);
 
-  await fetch("/bridge/telemetry", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  return {
+    frame:frameSeqToSend,
+    body:JSON.stringify({
+      telemetrySeq:++telemetrySequence,
       resetScene,
       batchOps: batches,
       hostEvents,
@@ -376,6 +439,7 @@ async function doPushTelemetryOnce() {
       debuggerPause,
       debuggerCleared,
       boundsByNode: snap.boundsByNode || {},
+      collapsedBounds: snap.collapsedBounds || {},
       focusedNode: snap.focusedNode ?? null,
       frameSeq: snap.frameSeq || latestFrameSeq,
       paintedRev: latestPaintedRev,
@@ -384,7 +448,27 @@ async function doPushTelemetryOnce() {
       inspectorUpdates: insp,
       browserReports: latestBrowserReports,
     }),
+  };
+}
+
+async function deliverTelemetry() {
+  // Retain the exact bytes until acknowledgement. A dropped HTTP response
+  // can otherwise either lose a mutation or apply it twice on retry.
+  retryDelivery ??= prepareTelemetry();
+  await previewRequest("/bridge/telemetry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: retryDelivery.body,
+    signal:AbortSignal.timeout(3000),
   });
+  lastSentFrameSeq = retryDelivery.frame;
+  retryDelivery = null;
+  retryDelay = 0;
+}
+
+async function doPushTelemetryOnce() {
+  if (retryDelivery) await deliverTelemetry();
+  await deliverTelemetry();
   if (inspectorOpen) {
     refreshPreviewInspector().catch(() => {});
   }
@@ -400,7 +484,10 @@ async function pushTelemetryNow() {
     if (!hasPendingTelemetry()) return;
   }
   const run = doPushTelemetryOnce()
-    .catch((err) => console.error("pushTelemetryNow failed:", err))
+    .catch(error => {
+      retryDelay = Math.min(3000, Math.max(250, 2 * retryDelay));
+      throw error;
+    })
     .finally(() => {
       activeFlushPromise = null;
       if (hasPendingTelemetry()) flushTelemetrySoon();
@@ -410,55 +497,126 @@ async function pushTelemetryNow() {
 }
 
 let activeWebInputCapture = null;
+trackFileGestures();
 
-window.__cavettoWebHostOnEvents = function (eventsJson) {
+window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
   const cap = activeWebInputCapture;
+  const inputFrame = latestFrameSeq;
   let evsList = [];
   try {
     const evs = JSON.parse(eventsJson);
     evsList = Array.isArray(evs) ? evs : evs ? [evs] : [];
   } catch (err) {
+    localInput?.free();
     console.error("__cavettoWebHostOnEvents parse error:", err);
     return;
   }
   if (cap && evsList.length > 0) {
+    // Synthetic CLI input always keeps the revision of its locator.
+    localInput?.free();
     const first = evsList[0];
     if ((cap.routedNodeId === null || cap.routedNodeId === undefined) && first?.target_node_id !== null && first?.target_node_id !== undefined) {
       cap.routedNodeId = Number(first.target_node_id);
       cap.routedPublicId = first.public_id ?? null;
     }
     cap.listenerInvoked = true;
+    // The Runtime already records the originating CLI operation. Do not
+    // misclassify that synthetic input as an independent user action.
     cap.events.push(...evsList);
-    pendingHostEvents.push(...evsList);
     return;
   }
+  // Only this branch originates at Rune's DOM input sink. CLI dispatch and
+  // replay never get a one-shot picker claim, even just after a real click.
+  const gesture = localInput && fileGesture(evsList);
   const p = Promise.resolve()
     .then(async () => {
-      if (evsList.length > 0) {
-        pendingHostEvents.push(...evsList);
-      }
       if (runtimeWorker && workerReady && evsList.length > 0) {
-        await callWorker("dispatch_events", { events: evsList }, 10000);
+        // The trusted in-page coordinator resolves this handle only when
+        // preceding keys have finished. The VM receives plain events.
+        const resolveInput = localInput && (() => {
+          evsList = JSON.parse(localInput.resolve());
+          return evsList;
+        });
+        await callWorker("dispatch_events", { events: evsList, resolveInput, gesture }, 10000);
+        // Keep text, values, key names and pointer coordinates out of evidence.
+        for (const { event_id, event_type, public_id, scene_revision } of evsList) {
+          pendingHostEvents.push({ event_id, event_type, public_id, scene_revision, inputFrame });
+        }
       }
       flushTelemetrySoon();
     })
     .catch((err) => {
-      console.error("__cavettoWebHostOnEvents error:", err);
-    });
+      recordHostError({source:"host-input", message:String(err), timestampMs:Date.now()});
+    })
+    .finally(() => localInput?.free());
   if (cap) {
     cap.promises.push(p);
   }
 };
 
+// Reading complete render statistics may also sample GPU memory. Only do it
+// when the developer opens the panel, outside Rune's frame callback.
+let renderInfoQueued = false;
+function updateRenderInfo() {
+  const panel = document.getElementById("cavetto-hud-panel");
+  if (renderInfoQueued || !panel?.classList.contains("open")) return;
+  renderInfoQueued = true;
+  queueMicrotask(() => {
+    renderInfoQueued = false;
+    const note = document.getElementById("cavetto-hud-render-info");
+    if (!note || !panel.classList.contains("open")) return;
+    const messages = [];
+    if (activeRenderer() === "cpu") {
+      if (latestBrowserReports.gpuFallback) messages.push("WebGPU is unavailable. This preview uses the CPU.");
+      try {
+        const stats = JSON.parse(cavetto_web_render_stats());
+        const path = stats.render_path;
+        if (stats.drawn_frames === latestFrameSeq && stats.revision === latestPaintedRev && path?.renderer === "cpu") {
+          const blur = path.omitted_content_blurs;
+          const transforms = path.adapted_transforms;
+          if (blur > 0) messages.push(`Content blur was skipped on ${blur} ${blur === 1 ? "layer" : "layers"}.`);
+          if (transforms > 0) messages.push(`The CPU adapted ${transforms} ${transforms === 1 ? "transform" : "transforms"}.`);
+        }
+      } catch {
+        messages.push("Frame details are unavailable.");
+      }
+    }
+    const text = messages.join(" ");
+    if (note.textContent !== text) note.textContent = text;
+    note.hidden = !text;
+  });
+}
+
+// The watcher can reject a save while the running Worker is still healthy.
+// Keep its status separate from VM errors and the pause indicator.
+/** @param {unknown} stage */
+function updateWatchFeedback(stage) {
+  const badge = document.getElementById("cavetto-hud-watch");
+  const help = document.getElementById("cavetto-hud-watch-help");
+  if (!badge || !help) return;
+  const label = stage === "build" ? " · Build failed" : stage === "reload" ? " · Reload failed" : "";
+  if (badge.textContent === label) return;
+  badge.textContent = label;
+  badge.hidden = !label;
+  help.textContent = stage === "build"
+    ? "Still showing the previous build. Check the terminal, fix the error and save again."
+    : label ? "The last save could not reload automatically. Check the terminal and save again." : "";
+  help.hidden = !label;
+}
+
 function updatePreviewHud(snapOverride = null) {
   try {
-    const snap = snapOverride || JSON.parse(cavetto_web_snapshot());
+    const snap = snapOverride || frameSnapshot();
     const rev = snap.sceneRevision ?? 0;
     const frame = snap.frameSeq ?? latestFrameSeq;
     const gen = window.__CAVETTO_PREVIEW_GEN__ || "gen-1";
     const statusTag = allHostErrors.length > 0 ? "ERROR" : latestActivePause ? "PAUSED" : bridgeEngine;
-    const summaryEl = document.getElementById("cavetto-hud-summary");
-    if (summaryEl) summaryEl.textContent = `Cavetto Web Preview · ${statusTag} · ${gen} · rev ${rev} · f${frame}`;
+    const pathEl = document.getElementById("cavetto-hud-path");
+    const detailsEl = document.getElementById("cavetto-hud-details");
+    const renderer = activeRenderer();
+    const path = renderer === "cpu" ? " · CPU" : renderer === "webgpu" ? " · WebGPU" : "";
+    if (pathEl && pathEl.textContent !== path) pathEl.textContent = path;
+    if (detailsEl) detailsEl.textContent = ` · ${statusTag} · ${gen} · rev ${rev} · f${frame}`;
     const dotEl = document.getElementById("cavetto-hud-dot");
     if (dotEl) {
       dotEl.classList.toggle("paused", Boolean(latestActivePause));
@@ -466,6 +624,9 @@ function updatePreviewHud(snapOverride = null) {
     }
     const genEl = document.getElementById("cavetto-hud-gen");
     if (genEl) genEl.textContent = gen;
+    const rendererEl = document.getElementById("cavetto-hud-renderer");
+    if (rendererEl) rendererEl.textContent = renderer ? (renderer === "cpu" ? "Rune · CPU" : "Rune · WebGPU") : "Waiting for frame";
+    updateRenderInfo();
     const revEl = document.getElementById("cavetto-hud-rev");
     if (revEl) revEl.textContent = String(rev);
     const frameEl = document.getElementById("cavetto-hud-frame");
@@ -473,15 +634,78 @@ function updatePreviewHud(snapOverride = null) {
   } catch (_e) {}
 }
 
-function collectNodesMap(node, out = new Map()) {
-  if (!node || typeof node !== "object") return out;
-  if (node.scene_node_id !== null && node.scene_node_id !== undefined) {
-    out.set(Number(node.scene_node_id), node);
+// GCP id is the public name. Geometry is keyed by the numeric scene id in
+// the revision-scoped GCP instanceId, even for mounted provider surfaces.
+function inspectorNodeId(node, revision) {
+  const match = /^scene:(\d+):rev:(\d+)$/.exec(node?.instanceId);
+  if (!match || Number(match[2]) !== revision) return null;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+function collectNodes(node, revision) {
+  if (!node) return;
+  const id = inspectorNodeId(node, revision);
+  if (id !== null) inspectorNodes.set(id, node);
+  for (const child of node.children || []) collectNodes(child, revision);
+}
+
+function clearInspectorSource() {
+  sourceRequest?.abort();
+  sourceRequest = null;
+  const panel = document.getElementById("cavetto-insp-source");
+  if (!panel) return;
+  panel.hidden = true;
+  panel.replaceChildren();
+}
+
+/** Query the mounted owner on selection only. Polling the scene never needs a source query.
+ * @param {number} nodeId
+ * @param {{generationId: string, sceneRevision: number}} snapshot
+ */
+async function showInspectorSource(nodeId, {generationId, sceneRevision}) {
+  const panel = document.getElementById("cavetto-insp-source");
+  if (!panel) return;
+  const request = sourceRequest = new AbortController();
+  panel.textContent = "Locating source…";
+  panel.hidden = false;
+  try {
+    const response = await previewRequest("/bridge/project/inspect-source", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({nodeId, generationId, sceneRevision, pageBootId: latestBrowserReports.pageBootId}),
+      signal: request.signal,
+    });
+    if (!response.ok) throw new Error(`Source HTTP ${response.status}`);
+    const data = await response.json();
+    if (sourceRequest !== request) return;
+    const frame = frameSnapshot();
+    if (generationId !== `gen-${frame.generation}` || sceneRevision !== frame.sceneRevision ||
+        sceneRevision !== latestPaintedRev) {
+      clearInspectorSource();
+      return;
+    }
+    if (data.status !== "resolved") {
+      panel.textContent = data.status === "stale" ? "Scene changed. Select the node again." : "Source unavailable";
+      return;
+    }
+    panel.textContent = `Source · ${data.revision}`;
+    const location = document.createElement("code");
+    location.textContent = `${data.path}:${data.line}`;
+    panel.appendChild(location);
+  } catch (error) {
+    if (sourceRequest === request) panel.textContent = "Source lookup failed. Select the node again.";
+  } finally {
+    if (sourceRequest === request) sourceRequest = null;
   }
-  if (Array.isArray(node.children)) {
-    for (const c of node.children) collectNodesMap(c, out);
-  }
-  return out;
+}
+
+function clearInspector() {
+  clearInspectorSource();
+  hoveredNodeId = selectedNodeId = latestInspectorData = null;
+  collapsedNodeIds.clear();
+  inspectorNodes.clear();
+  updateBoundsOverlay();
 }
 
 function updateBoundsOverlay() {
@@ -495,7 +719,7 @@ function updateBoundsOverlay() {
   }
   const rectMap = latestInspectorData.boundsByNode || {};
   const b = rectMap[String(targetId)];
-  const canvas = document.querySelector("canvas");
+  const canvas = inputCanvas();
   if (!b || !canvas) {
     overlay.style.display = "none";
     return;
@@ -508,21 +732,25 @@ function updateBoundsOverlay() {
   overlay.style.width = `${Math.max(2, Number(b.width || 0))}px`;
   overlay.style.height = `${Math.max(2, Number(b.height || 0))}px`;
 
-  const nodeMap = collectNodesMap(latestInspectorData.gcp?.root);
-  const node = nodeMap.get(Number(targetId));
+  const node = inspectorNodes.get(targetId);
   const idTag = node?.id ? `#${node.id}` : `node:${targetId}`;
   const roleTag = node?.role || node?.kind || "node";
   label.textContent = `${idTag} · ${roleTag} · [${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}×${Math.round(b.height)}]`;
 }
 
-function renderInspectorTreeNode(node, depth, container, nodeMap) {
+function renderInspectorTreeNode(node, depth, container) {
   if (!node) return;
-  const sid = Number(node.scene_node_id);
+  const sid = inspectorNodeId(node, latestInspectorData.sceneRevision);
+  if (sid === null) return;
   const children = Array.isArray(node.children) ? node.children : [];
   const collapsed = collapsedNodeIds.has(sid);
 
-  const row = document.createElement("div");
+  const row = document.createElement("button");
+  row.type = "button";
+  row.dataset.nodeId = String(sid);
   row.className = "cavetto-tree-row";
+  row.setAttribute("aria-pressed", String(selectedNodeId === sid));
+  if (children.length) row.setAttribute("aria-expanded", String(!collapsed));
   if (selectedNodeId === sid) row.classList.add("selected");
   row.style.paddingLeft = `${depth * 12 + 4}px`;
 
@@ -547,7 +775,7 @@ function renderInspectorTreeNode(node, depth, container, nodeMap) {
       if (collapsed) collapsedNodeIds.delete(sid);
       else collapsedNodeIds.add(sid);
     }
-    selectedNodeId = sid;
+    selectedNodeId = !children.length && selectedNodeId === sid ? null : sid;
     updateBoundsOverlay();
     renderInspectorBody();
   });
@@ -555,15 +783,18 @@ function renderInspectorTreeNode(node, depth, container, nodeMap) {
 
   if (!collapsed) {
     for (const c of children) {
-      renderInspectorTreeNode(c, depth + 1, container, nodeMap);
+      renderInspectorTreeNode(c, depth + 1, container);
     }
   }
 }
 
 function renderInspectorBody() {
+  clearInspectorSource();
   const body = document.getElementById("cavetto-insp-body");
   if (!body) return;
-  body.innerHTML = "";
+  const focusedId = body.contains(document.activeElement) ? document.activeElement.dataset.nodeId : null;
+  const scroll = body.scrollTop;
+  body.replaceChildren();
   const data = latestInspectorData;
   if (!data) {
     const empty = document.createElement("div");
@@ -583,17 +814,17 @@ function renderInspectorBody() {
       return;
     }
     const treeWrap = document.createElement("div");
-    const nodeMap = collectNodesMap(root);
-    renderInspectorTreeNode(root, 0, treeWrap, nodeMap);
+    renderInspectorTreeNode(root, 0, treeWrap);
     body.appendChild(treeWrap);
 
-    if (selectedNodeId !== null && selectedNodeId !== undefined && nodeMap.has(selectedNodeId)) {
-      const sel = nodeMap.get(selectedNodeId);
+    if (selectedNodeId !== null && selectedNodeId !== undefined && inspectorNodes.has(selectedNodeId)) {
+      if (data.projectSource) void showInspectorSource(selectedNodeId, data);
+      const sel = inspectorNodes.get(selectedNodeId);
       const card = document.createElement("div");
       card.className = "cavetto-insp-card";
       card.textContent = JSON.stringify(
         {
-          scene_node_id: sel.scene_node_id,
+          scene_node_id: selectedNodeId,
           id: sel.id,
           role: sel.role,
           name: sel.name,
@@ -606,6 +837,10 @@ function renderInspectorBody() {
         2
       );
       body.appendChild(card);
+    }
+    body.scrollTop = scroll;
+    if (focusedId) {
+      treeWrap.querySelector(`[data-node-id="${focusedId}"]`)?.focus({preventScroll:true});
     }
     return;
   }
@@ -736,15 +971,30 @@ function renderInspectorBody() {
 }
 
 async function refreshPreviewInspector() {
-  const r = await fetch("/bridge/preview-inspector");
-  if (!r.ok) return;
-  latestInspectorData = await r.json();
-  if (Array.isArray(latestInspectorData.hostErrors) && latestInspectorData.hostErrors.length > 0) {
-    allHostErrors = latestInspectorData.hostErrors;
-  }
-  updateBoundsOverlay();
-  if (inspectorOpen) {
-    renderInspectorBody();
+  if (!inspectorOpen || inspectorRequest) return;
+  const request = inspectorRequest = new AbortController();
+  try {
+    const response = await previewRequest("/bridge/preview-inspector", {signal:request.signal,cache:"no-store"});
+    if (!response.ok) throw new Error(`Inspector HTTP ${response.status}`);
+    const data = await response.json();
+    if (!inspectorOpen || request.signal.aborted) return;
+    const changed = data.generationId !== latestInspectorData?.generationId ||
+                    data.sceneRevision !== latestInspectorData?.sceneRevision;
+    if (changed) {
+      clearInspector();
+      collectNodes(data.gcp?.root, data.sceneRevision);
+    }
+    latestInspectorData = data;
+    if (Array.isArray(data.hostErrors)) allHostErrors = data.hostErrors;
+    updateBoundsOverlay();
+    if (changed || inspectorTab !== "tree") renderInspectorBody();
+  } catch (error) {
+    if (!request.signal.aborted) {
+      clearInspector();
+      document.getElementById("cavetto-insp-body").textContent = `Inspector unavailable. Retrying… ${error.message}`;
+    }
+  } finally {
+    if (inspectorRequest === request) inspectorRequest = null;
   }
 }
 
@@ -793,14 +1043,22 @@ function initPreviewHud() {
     errDismiss.addEventListener("click", () => errBanner.classList.remove("visible"));
   }
   if (pill && panel) {
-    pill.addEventListener("click", () => panel.classList.toggle("open"));
+    pill.addEventListener("click", () => {
+      const visible = panel.classList.toggle("open");
+      pill.setAttribute("aria-expanded", String(visible));
+      if (visible && inspectorOpen) inspBtn?.click();
+      if (visible) updateRenderInfo();
+    });
   }
   if (inspBtn && drawer) {
     inspBtn.addEventListener("click", () => {
       inspectorOpen = !inspectorOpen;
+      inspBtn.setAttribute("aria-expanded", String(inspectorOpen));
+      if (inspectorOpen && panel?.classList.contains("open")) pill?.click();
       drawer.classList.toggle("open", inspectorOpen);
       inspBtn.classList.toggle("active", inspectorOpen);
       if (inspectorOpen) {
+        renderInspectorBody();
         refreshPreviewInspector().catch(() => {});
         if (!inspectorTimer) {
           inspectorTimer = setInterval(() => {
@@ -808,17 +1066,31 @@ function initPreviewHud() {
           }, 450);
         }
       } else {
-        hoveredNodeId = null;
-        selectedNodeId = null;
-        updateBoundsOverlay();
+        clearInterval(inspectorTimer);
+        inspectorTimer = null;
+        inspectorRequest?.abort();
+        inspectorRequest = null;
+        clearInspector();
+        document.getElementById("cavetto-insp-body").replaceChildren();
       }
     });
   }
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    const control = panel?.classList.contains("open") ? pill : inspectorOpen ? inspBtn : null;
+    if (control) {
+      event.preventDefault();
+      event.stopPropagation();
+      control.click();
+      control.focus();
+    }
+  }, {capture:true});
   document.querySelectorAll(".cavetto-insp-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       inspectorTab = btn.getAttribute("data-tab") || "tree";
       document.querySelectorAll(".cavetto-insp-tab").forEach((b) => {
         b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-pressed", String(b === btn));
       });
       renderInspectorBody();
     });
@@ -834,31 +1106,51 @@ function initPreviewHud() {
   }
   if (reloadBtn) {
     reloadBtn.addEventListener("click", async () => {
-      await fetch("/bridge/queue-cmd", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cmd_type: "hot_reload", payload: {} }),
-      });
+      reloadBtn.disabled = true;
+      try {
+        const response = await previewRequest("/bridge/reload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const result = await response.json();
+        if (result.error?.code === "LEASE_CONFLICT") {
+          throw Error("Another controller holds the lease. Wait for it to expire and try Reload again.");
+        }
+        if (!result.ok) throw Error(result.error?.message || result.message || "Reload failed");
+      } catch (error) {
+        showHostErrorBanner(String(error), "reload");
+      } finally {
+        reloadBtn.disabled = false;
+      }
     });
   }
   if (capBtn) {
     capBtn.addEventListener("click", async () => {
-      const b64 = await captureCanvasPngBase64();
-      const a = document.createElement("a");
-      a.href = `data:image/png;base64,${b64}`;
-      a.download = `cavetto-web-frame-${latestFrameSeq}.png`;
-      a.click();
+      capBtn.disabled = true;
+      try {
+        const b64 = await captureCanvasPngBase64();
+        const a = document.createElement("a");
+        a.href = `data:image/png;base64,${b64}`;
+        a.download = `cavetto-web-frame-${latestFrameSeq}.png`;
+        a.click();
+      } catch (error) {
+        showHostErrorBanner(String(error));
+      } finally {
+        capBtn.disabled = false;
+      }
     });
   }
 
   // Passive canvas hover hit-testing for BoundsRect overlay (does not intercept clicks)
   document.addEventListener("mousemove", (ev) => {
     if (!inspectorOpen || (selectedNodeId !== null && selectedNodeId !== undefined) || !latestInspectorData?.boundsByNode) return;
-    const canvas = document.querySelector("canvas");
+    const canvas = inputCanvas();
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const x = ev.clientX - rect.left;
     const y = ev.clientY - rect.top;
+    if (ev.target !== canvas) return;
     if (x < 0 || y < 0 || x > rect.width || y > rect.height) {
       if (hoveredNodeId !== null && hoveredNodeId !== undefined) {
         hoveredNodeId = null;
@@ -888,32 +1180,95 @@ function initPreviewHud() {
   });
 }
 
-async function captureCanvasPngBase64() {
-  const canvas = document.querySelector("canvas");
-  if (!canvas) throw new Error("CanvasCaptureUnsupported: no <canvas> present");
+let captureSequence = 0;
+let capturePending = null;
+
+// Rune returns the real CPU or WebGPU frame. The borrowed WASM slice only
+// survives this callback. Copy it once and encode after Rune regains control.
+window.__cavettoWebHostOnCapture = function (id, width, height, scale, rgba, error) {
+  const current = capturePending;
+  if (!current || current.id !== id) return;
   try {
-    cavetto_web_commit_batch("[]");
-  } catch (_e) {}
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  const dataUrl = canvas.toDataURL("image/png");
-  const prefix = "data:image/png;base64,";
-  if (!dataUrl.startsWith(prefix)) {
-    throw new Error("CanvasCaptureUnsupported: unexpected toDataURL format");
+    if (error) throw Error(error);
+    if (!width || !height || width * height > 16_777_216 || rgba.length !== width * height * 4 ||
+        !Number.isFinite(scale) || scale <= 0) throw Error("Invalid or excessive Rune capture size");
+    const options = current.options;
+    if ((options.width != null && Math.round(options.width * scale) !== width) ||
+        (options.height != null && Math.round(options.height * scale) !== height) ||
+        (options.scaleFactor != null && Math.abs(options.scaleFactor - scale) > 1e-5)) {
+      throw Error("UNSUPPORTED_CAPABILITY: Web capture reads the live canvas at its current size and scale");
+    }
+    current.resolve(new ImageData(new Uint8ClampedArray(rgba), width, height));
+  } catch (cause) {
+    current.reject(cause);
   }
-  return dataUrl.slice(prefix.length);
+};
+
+async function captureCanvasPngBase64(options = {}) {
+  if (capturePending) throw Error("A frame capture is already in progress");
+  const canvas = inputCanvas();
+  if (!canvas?.width || !canvas?.height || canvas.width * canvas.height > 16_777_216) {
+    throw Error("Missing or excessive Rune canvas size");
+  }
+  const id = captureSequence = (captureSequence + 1) >>> 0;
+  let timeout;
+  try {
+    const pixels = await new Promise((resolve, reject) => {
+      capturePending = {id, options, resolve, reject};
+      timeout = setTimeout(() => reject(Error("Timed out reading the Rune frame")), 3800);
+      cavetto_web_capture_frame(id);
+    });
+    const copy = document.createElement("canvas");
+    copy.width = pixels.width;
+    copy.height = pixels.height;
+    const ctx = copy.getContext("2d");
+    if (!ctx) throw Error("PNG encoding is unavailable");
+    ctx.putImageData(pixels, 0, 0);
+    const url = copy.toDataURL("image/png");
+    const prefix = "data:image/png;base64,";
+    if (!url.startsWith(prefix)) throw Error("PNG encoding failed");
+    if (url.length >= 31 * 1024 * 1024) throw Error("PNG exceeds the Preview bridge size limit");
+    return url.slice(prefix.length);
+  } finally {
+    clearTimeout(timeout);
+    capturePending = null;
+  }
 }
 
-window.__cavettoWebHostOnFrame = function (frameSeq, rev) {
+const startupPanel = document.getElementById("cavetto-startup");
+const startupStatus = document.getElementById("cavetto-startup-status");
+const previewHud = document.getElementById("cavetto-preview-hud");
+let startupFailed = false;
+
+window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
+  if (startupFailed) return;
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
+  if (inspectorOpen && latestInspectorData && latestInspectorData.sceneRevision !== latestPaintedRev) {
+    clearInspector();
+    renderInspectorBody();
+  }
+  latestFrameAt = performance.now();
+  // A media plane needs the same revision and clip as the painted canvas.
+  // Run after Rune releases the drawing borrow, before the browser composes.
+  if (runtimeWorker) queueMicrotask(() => runtimeWorker.mediaFrame());
+  // Leave Rune's draw callback before reading its snapshot. Resolve in the
+  // same event-loop turn, ahead of background throttling and slow timers.
+  if (frameWaiters.size) queueMicrotask(() => {
+    for (const inspect of frameWaiters) inspect();
+  });
   // Cold-start frame timing: performance.now() is measured from navigationStart,
   // so this covers wasm fetch, SpiderMonkey worker boot and the first painted frame.
-  if (latestBrowserReports.firstFrameMs == null && latestFrameSeq >= 1) {
+  if (latestBrowserReports.firstFrameMs == null && visible && latestPaintedRev >= 1 && latestFrameSeq >= 1) {
+    startupPanel.hidden = true;
     latestBrowserReports.firstFrameMs = Math.round(performance.now() * 1000) / 1000;
     latestBrowserReports.firstFrameAtIso = new Date().toISOString();
+    latestBrowserReports.firstContentFrame = {
+      frameSeq:latestFrameSeq, revision:latestPaintedRev, renderer:activeRenderer(),
+    };
   }
   latestBrowserReports.framesPainted = (latestBrowserReports.framesPainted || 0) + 1;
-  updatePreviewHud();
+  updatePreviewHud({sceneRevision:latestPaintedRev, frameSeq:latestFrameSeq});
   flushTelemetrySoon();
 };
 
@@ -929,7 +1284,7 @@ function callWorker(type, payload = {}, timeoutMs = 10000) {
       reject(new Error(`Timed out waiting for Runtime Worker '${type}'`));
     }, timeoutMs);
     workerWaiters.set(id, { resolve, reject, timer });
-    runtimeWorker.postMessage({ type, id, ...payload });
+    runtimeWorker.postMessage({ type, id, ...payload, expiresAt:performance.now() + timeoutMs });
   });
 }
 
@@ -968,17 +1323,25 @@ function bootWorker(bundleUrl) {
   sharedBuffer = new SharedArrayBuffer(65536);
   ctrlI32 = new Int32Array(sharedBuffer, 0, 8);
   sharedU8 = new Uint8Array(sharedBuffer);
-  runtimeWorker = new SpiderMonkeyWorker();
+  runtimeWorker = new SpiderMonkeyWorker((batches, reset) => {
+    cavetto_web_validate_batches(JSON.stringify(batches), reset);
+  }, {
+    supported:Array.isArray(frameSnapshot().mediaSlots),
+    captions:runeHost.CavettoCaptions,
+    report(info) {
+      latestBrowserReports.videoPlayback = info;
+      dirtyBrowserReports = true;
+    },
+    frame:() => ({snapshot:frameSnapshot(), canvas:inputCanvas()?.getBoundingClientRect()}),
+  });
 
   return new Promise((resolveReady, rejectReady) => {
     let settledReady = false;
     runtimeWorker.onerror = (err) => {
-      const msg = err?.message || "Runtime Worker crashed";
-      allHostErrors.push({ source: "worker-onerror", message: msg, timestampMs: Date.now() });
-      pendingHostErrors.push({ source: "worker-onerror", message: msg, timestampMs: Date.now() });
-      showHostErrorBanner(msg);
-      updatePreviewHud();
-      flushTelemetrySoon();
+      const msg = err?.message || (settledReady
+        ? "Runtime Worker crashed"
+        : "Could not start the SpiderMonkey Worker. Check the Web Preview kit and try again.");
+      recordHostError({source:"worker-onerror", message:msg, timestampMs:Date.now()});
       if (!settledReady) {
         settledReady = true;
         rejectReady(new Error(msg));
@@ -996,39 +1359,26 @@ function bootWorker(bundleUrl) {
         return;
       }
 
-      if (msg.type === "emit") {
-        const rawStr = typeof msg.batchJson === "string" ? msg.batchJson : JSON.stringify(msg.batchJson);
-        const arr = JSON.parse(rawStr);
-        bridgeBatchQueue.push(arr);
-        try {
-          cavetto_web_commit_batch(rawStr);
-        } catch (e) {
-          console.error("cavetto_web_commit_batch error:", e);
-        }
-        requestAnimationFrame(() => flushTelemetrySoon());
-        return;
-      }
-
-      if (msg.type === "emit_binary") {
-        const rawStr = textDecoder.decode(new Uint8Array(msg.bytes || []));
-        const arr = JSON.parse(rawStr);
-        bridgeBatchQueue.push(arr);
-        try {
-          cavetto_web_commit_batch(rawStr);
-        } catch (e) {
-          console.error("cavetto_web_commit_batch error:", e);
-        }
+      if (msg.type === "emit" || msg.type === "emit_binary") {
+        const rawStr = msg.type === "emit_binary"
+          ? textDecoder.decode(new Uint8Array(msg.bytes || []))
+          : typeof msg.batchJson === "string" ? msg.batchJson : JSON.stringify(msg.batchJson);
+        // Mirror only a successful Rune commit. A rejected candidate must
+        // not advance the CLI's revision or produce a successful receipt.
+        cavetto_web_commit_batch(rawStr);
+        bridgeBatchQueue.push(JSON.parse(rawStr));
         requestAnimationFrame(() => flushTelemetrySoon());
         return;
       }
 
       if (msg.type === "reset_scene") {
+        cavetto_web_reset_scene();
+        delete latestBrowserReports.videoPlayback;
+        latestPaintedRev = 0;
         needSceneReset = true;
-        window.__CAVETTO_PENDING_INSPECTOR__ = Object.create(null);
+        pendingInspector = Object.create(null);
         bridgeBatchQueue = [];
-        try {
-          cavetto_web_reset_scene();
-        } catch (_e) {}
+        pendingHostEvents = [];
         return;
       }
 
@@ -1036,9 +1386,9 @@ function bootWorker(bundleUrl) {
         try {
           const parsed = JSON.parse(msg.payloadJson || "{}");
           if (parsed && parsed.moduleId !== undefined) {
-            window.__CAVETTO_PENDING_INSPECTOR__[parsed.moduleId] = parsed.value;
+            pendingInspector[parsed.moduleId] = parsed.value;
           } else if (parsed && typeof parsed === "object") {
-            Object.assign(window.__CAVETTO_PENDING_INSPECTOR__, parsed);
+            Object.assign(pendingInspector, parsed);
           }
           flushTelemetrySoon();
         } catch (_e) {}
@@ -1046,18 +1396,14 @@ function bootWorker(bundleUrl) {
       }
 
       if (msg.type === "console") {
-        const fn = console[msg.level] || console.log;
+        const fn = ["log", "info", "warn", "error", "debug"].includes(msg.level)
+          ? console[msg.level] : console.log;
         fn.call(console, `[${bridgeEngine}] ${msg.message}`);
         return;
       }
 
       if (msg.type === "host_error") {
-        const errObj = msg.error || { source: bridgeEngine, message: "Unknown error" };
-        allHostErrors.push(errObj);
-        pendingHostErrors.push(errObj);
-        showHostErrorBanner(errObj.message || "Runtime Worker error");
-        updatePreviewHud();
-        flushTelemetrySoon();
+        recordHostError(msg.error || {source:bridgeEngine, message:"Unknown error"});
         return;
       }
 
@@ -1193,17 +1539,6 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
   const storageSet = window.__cavettoCapabilityCall("storage.app", "set", { key: "k1", value: "v1" });
   const storageGet = window.__cavettoCapabilityCall("storage.app", "get", { key: "k1" });
 
-  const canvas = document.querySelector("canvas");
-  let webglRenderer = "unknown";
-  if (canvas) {
-    const probeCanvas = document.createElement("canvas");
-    const gl = probeCanvas.getContext("webgl2");
-    if (gl) {
-      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-      webglRenderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
-    }
-  }
-
   const report = {
     db5Probe,
     fetchGateway: {
@@ -1222,7 +1557,7 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
       nfcProbe,
       storageSet,
       storageGet,
-      webglRenderer,
+      renderer: activeRenderer(),
     },
   };
   latestBrowserReports = { ...latestBrowserReports, ...report };
@@ -1230,47 +1565,196 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
   return report;
 }
 
-async function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0) {
+function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0, generation, accept) {
   const deadline = performance.now() + timeoutMs;
-  while (performance.now() < deadline) {
-    try {
-      const snap = JSON.parse(cavetto_web_snapshot());
-      const f = Number(snap.frameSeq ?? latestFrameSeq);
-      const revOk = latestPaintedRev >= minRev && Number(snap.sceneRevision ?? 0) >= minRev;
-      const hasBounds = !requireBounds || (snap.boundsByNode && Object.keys(snap.boundsByNode).length > 0);
-      if (f > minFrameSeq && revOk && hasBounds) {
-        return snap;
+  return new Promise((resolve, reject) => {
+    let reason = "no new frame";
+    function inspect() {
+      if (latestFrameSeq <= minFrameSeq) return;
+      if (latestPaintedRev < minRev) {
+        reason = "older revision";
+        return;
       }
-    } catch (_e) {}
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (latestFrameAt > deadline) {
+        reason = "frame late by " + Math.ceil(latestFrameAt - deadline) + "ms";
+        return;
+      }
+      try {
+        const snap = frameSnapshot();
+        if (generation != null && snap.generation !== generation) throw Error("Stale Web render generation");
+        if (snap.frameSeq <= minFrameSeq || snap.sceneRevision < minRev) {
+          reason = "older snapshot";
+          return;
+        }
+        if (requireBounds && (!snap.boundsByNode || !Object.keys(snap.boundsByNode).length)) {
+          reason = "missing current bounds";
+          return;
+        }
+        if (accept && !accept(snap)) {
+          reason = "viewport offset unchanged";
+          return;
+        }
+        resolve(snap);
+      } catch (error) {
+        reject(error);
+      }
+      clearTimeout(timer);
+      frameWaiters.delete(inspect);
+    }
+    const timer = setTimeout(() => {
+      frameWaiters.delete(inspect);
+      const unchanged = accept && (reason === "no new frame" || reason === "viewport offset unchanged");
+      reject(Error((unchanged ? "NODE_NOT_ACTIONABLE: wheel did not move a visible viewport. " : "") +
+        "Timed out waiting for Rune to paint revision " + minRev +
+        " (" + reason + ", budget " + timeoutMs + "ms, last painted " + latestPaintedRev +
+        ", frame " + latestFrameSeq + ", previous " + minFrameSeq + ")"));
+    }, timeoutMs);
+    frameWaiters.add(inspect);
+    // The draw can precede the Worker response that supplies its revision.
+    inspect();
+  });
+}
+
+// Check once before generating DOM events and again on the serialized VM
+// turn. A page, VM or layout can change while a command is waiting.
+function checkedInputScene(payload, geometry = false) {
+  const snapshot = frameSnapshot();
+  const {origin, dispatchUntilMs} = payload;
+  if (!Number.isFinite(dispatchUntilMs) || dispatchUntilMs <= Date.now() ||
+      origin?.pageBootId !== latestBrowserReports.pageBootId ||
+      origin.generation !== snapshot.generation ||
+      origin.sceneRevision !== snapshot.sceneRevision) {
+    throw Error("Stale Web input command");
   }
+  if (geometry && payload.geometry) {
+    const {node, bounds} = payload.geometry;
+    const current = snapshot.boundsByNode?.[node];
+    if (!current || ["x", "y", "width", "height"].some(key => current[key] !== bounds[key])) {
+      throw Error("Stale Web input geometry");
+    }
+  }
+  return snapshot;
+}
+
+function dispatchControlEvents(payload, events) {
+  return callWorker("dispatch_events", {
+    events,
+    resolveInput() {
+      checkedInputScene(payload);
+      return events;
+    },
+  }, 10000);
+}
+
+// A wheel can be handled by Rune without changing any application state.
+// Its receipt needs two drawn offsets from the same generation and viewport.
+function wheelRequest(payload, before) {
+  if (payload.scrollDelta != null && payload.value != null) {
+    throw Error("INVALID_ARGUMENT: provide one scroll delta");
+  }
+  const amount = payload.scrollDelta ?? payload.value ?? [0, -40];
+  const delta = typeof amount === "number" ? [0, amount] : amount;
+  if (!Array.isArray(delta) || delta.length !== 2 || !delta.every(Number.isFinite)
+      || delta.every(value => value === 0)) {
+    throw Error("INVALID_ARGUMENT: expected a nonzero finite scroll delta");
+  }
+  if (!Array.isArray(before.scrollViewports)) {
+    throw Error("UNSUPPORTED_CAPABILITY: rebuild the Web host to measure scroll offsets");
+  }
+  const point = payload.resolvedPoint;
+  if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite)) {
+    throw Error("NODE_NOT_ACTIONABLE: scroll requires a visible viewport or point");
+  }
+  const [x, y] = point;
+  const candidates = before.scrollViewports.filter(({node, publicId}) => {
+    if (payload.requestedTarget != null &&
+        (node !== payload.geometry?.node || payload.requestedTarget !== publicId)) return false;
+    const b = before.boundsByNode?.[node];
+    return b && x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
+  });
+  if (!candidates.length) throw Error("NODE_NOT_ACTIONABLE: no matching scroll viewport");
+  return {delta, candidates, beforeFrame: before.frameSeq};
+}
+
+function confirmWheel(request, after, capture) {
+  for (const {node, publicId, offset} of request.candidates) {
+    const next = after.scrollViewports?.find(item => item.node === node && item.publicId === publicId);
+    if (!next || !request.delta.some((d, axis) => (offset[axis] - next.offset[axis]) * d > 0)) continue;
+    capture.routedNodeId = node;
+    capture.routedPublicId = publicId;
+    capture.scrollReceipt = {
+      version: 1, beforeFrame: request.beforeFrame, before: offset, after: next.offset,
+    };
+    capture.listenerInvoked = capture.events.some(event =>
+      event.event_type === "scroll" && event.target_node_id === node);
+    return true;
+  }
+  return false;
+}
+
+// Rune accepts text through its own browser editor. Dispatch a single paste
+// with an in-memory payload, without reading or altering the system clipboard.
+// Synthetic keydown alone does not insert printable text into a DOM field.
+const composingFields = new WeakSet();
+document.addEventListener("compositionstart", event => composingFields.add(event.target), true);
+for (const type of ["compositionend", "blur"]) {
+  document.addEventListener(type, event => composingFields.delete(event.target), true);
+}
+
+async function insertEditorText(payload, capture) {
+  const id = payload.editorNode;
+  const deadline = Math.min(payload.dispatchUntilMs, Date.now() + 1500);
+  // The DOM focus event may precede the frame that confirms Rune focus.
+  // Release capture while waiting so real user input keeps its own identity.
+  activeWebInputCapture = null;
+  let current = checkedInputScene(payload, true);
+  while (current.focusedNode !== id && Date.now() < deadline) {
+    await sleep(12);
+    current = checkedInputScene(payload, true);
+  }
+  const field = document.activeElement;
+  if (Date.now() >= deadline || current.focusedNode !== id || !field?.matches("input,textarea") ||
+      field.tabIndex !== -1 || field.disabled || field.readOnly || field.inert ||
+      composingFields.has(field)) {
+    throw Error("NODE_NOT_ACTIONABLE: Rune did not confirm a writable editor");
+  }
+  if (typeof DataTransfer !== "function" || typeof ClipboardEvent !== "function") {
+    throw Error("UNSUPPORTED_CAPABILITY: this browser cannot deliver editor input");
+  }
+  const data = new DataTransfer();
+  data.setData("text/plain", payload.value);
+  const paste = new ClipboardEvent("paste", {clipboardData:data, bubbles:true, cancelable:true});
+  const previous = capture.events.length;
+  activeWebInputCapture = capture;
   try {
-    return JSON.parse(cavetto_web_snapshot());
-  } catch (_e) {
-    return {};
+    field.dispatchEvent(paste);
+  } finally {
+    activeWebInputCapture = null;
   }
+  const edit = capture.events.slice(previous).find(event =>
+    event.event_type === "input" && event.target_node_id === id && event.phase === "target");
+  if (!edit) throw Error("NODE_NOT_ACTIONABLE: no Rune editor callback for this input");
+  capture.routedNodeId = id;
+  capture.routedPublicId = edit.public_id ?? null;
 }
 
 async function handleBridgeCommand(cmd) {
   const { cmd_id, cmd_type, payload } = cmd;
+  let committed = false;
   try {
     let data = {};
     if (cmd_type === "host_input") {
       const preInputFrame = latestFrameSeq;
-      let preInputRev = 0;
-      try {
-        preInputRev = Number(JSON.parse(cavetto_web_snapshot()).sceneRevision ?? 0);
-      } catch (_e) {}
-      if (latestPaintedRev < preInputRev) {
-        await waitForPaintedFrame(preInputFrame, true, 1500, preInputRev);
-        if (latestPaintedRev !== preInputRev) throw Error("Host layout is no longer current");
-      }
-      const canvas = document.querySelector("canvas");
+      const before = checkedInputScene(payload, true);
+      const preInputRev = before.sceneRevision;
+      if (latestPaintedRev !== preInputRev) throw Error("Host layout is no longer current");
+      const canvas = inputCanvas();
       if (!canvas) {
         throw new Error("HostInputUnavailable: no <canvas> present");
       }
       const crect = canvas.getBoundingClientRect();
       const action = String(payload?.action || "click");
+      const wheel = action === "scroll" ? wheelRequest(payload, before) : null;
       const pt = Array.isArray(payload?.resolvedPoint) ? payload.resolvedPoint : null;
       const clientX = pt ? crect.left + Number(pt[0]) : crect.left + crect.width * 0.5;
       const clientY = pt ? crect.top + Number(pt[1]) : crect.top + crect.height * 0.5;
@@ -1309,10 +1793,10 @@ async function handleBridgeCommand(cmd) {
         );
       };
       const dispatchKeyName = (keyName) => {
-        const target =
-          document.activeElement && document.activeElement !== document.body
-            ? document.activeElement
-            : canvas;
+        // Rune mirrors text fields to native editing controls. Never route
+        // application automation to the Preview toolbar or Inspector.
+        const active = document.activeElement;
+        const target = active?.matches("input,textarea") ? active : canvas;
         const init = {
           bubbles: true,
           cancelable: true,
@@ -1356,16 +1840,19 @@ async function handleBridgeCommand(cmd) {
         } else if (action === "pointer_up") {
           dispatchPointer("pointerup", "mouseup", 0, 1);
         } else if (action === "type" || action === "input") {
-          if (pt) {
+          if (!Number.isSafeInteger(payload.editorNode) || typeof payload.value !== "string") {
+            throw Error("INVALID_ARGUMENT: type requires a resolved editor and text");
+          }
+          if (composingFields.has(document.activeElement)) {
+            throw Error("NODE_NOT_ACTIONABLE: finish the active input method composition first");
+          }
+          if (pt && frameSnapshot().focusedNode !== payload.editorNode) {
             dispatchPointer("pointermove", "mousemove", 0, 0);
             dispatchPointer("pointerdown", "mousedown", 1, 1);
             dispatchPointer("pointerup", "mouseup", 0, 1);
             canvas.dispatchEvent(new MouseEvent("click", { ...evInitBase, button: 0, buttons: 0, detail: 1 }));
           }
-          const txt = typeof payload?.value === "string" ? payload.value : "";
-          for (const ch of txt) {
-            dispatchKeyName(ch === "\n" || ch === "\r" ? "Enter" : ch);
-          }
+          await insertEditorText(payload, cap);
         } else if (action === "key_down") {
           dispatchKeyName(typeof payload?.value === "string" ? payload.value : "Enter");
         } else if (action === "dismiss") {
@@ -1376,13 +1863,15 @@ async function handleBridgeCommand(cmd) {
           } else {
             dispatchKeyName("Escape");
           }
-        } else if (action === "scroll") {
-          const [dx, dy] = Array.isArray(payload?.scrollDelta) ? payload.scrollDelta : [0, -40];
+        } else if (wheel) {
+          // rune-window sends the wheel delta at the *last pointer position*.
+          // It negates DOM pixel deltas to obtain Rune's direction convention.
+          dispatchPointer("pointermove", "mousemove", 0, 0);
           canvas.dispatchEvent(
             new WheelEvent("wheel", {
               ...evInitBase,
-              deltaX: Number(dx),
-              deltaY: Number(dy),
+              deltaX: -wheel.delta[0],
+              deltaY: -wheel.delta[1],
               deltaMode: 0,
             })
           );
@@ -1394,7 +1883,18 @@ async function handleBridgeCommand(cmd) {
       }
 
       if (cap.events.length) {
-        cap.promises.push(callWorker("dispatch_events", {events: cap.events}, 10000));
+        if (action === "click" || action === "toggle" || action === "change") {
+          // A press may dismiss another overlay or blur a field before it
+          // activates a control. Report the actual activation and still
+          // deliver every callback to the app in its original order.
+          const activation = cap.events.find(event => event.phase === "target" &&
+            (event.event_type === "click" || event.event_type === "change"));
+          if (activation) {
+            cap.routedNodeId = activation.target_node_id;
+            cap.routedPublicId = activation.public_id ?? null;
+          }
+        }
+        cap.promises.push(dispatchControlEvents(payload, cap.events));
       }
       if (cap.promises.length > 0) {
         inFlightDispatchCmdId = cmd_id;
@@ -1408,13 +1908,15 @@ async function handleBridgeCommand(cmd) {
       }
       let snap = {};
       try {
-        snap = JSON.parse(cavetto_web_snapshot());
+        snap = frameSnapshot();
       } catch (_e) {}
       const committedRev = Number(snap.sceneRevision ?? 0);
-      if (committedRev > preInputRev) {
-        snap = await waitForPaintedFrame(preInputFrame, true, 1200, committedRev);
+      if (wheel || committedRev > preInputRev) {
+        snap = await waitForPaintedFrame(preInputFrame, true, 1200, Math.max(preInputRev, committedRev),
+          before.generation, wheel ? frame => confirmWheel(wheel, frame, cap) : null);
       } else {
         await sleep(20);
+        snap = frameSnapshot();
       }
       await pushTelemetryNow();
       data = {
@@ -1423,18 +1925,16 @@ async function handleBridgeCommand(cmd) {
         routedPublicId: cap.routedPublicId,
         listenerInvoked: cap.listenerInvoked,
         focusNodeId: snap.focusedNode ?? null,
-        frameSeq: latestFrameSeq,
+        frameSeq: wheel ? snap.frameSeq : latestFrameSeq,
+        scrollReceipt: cap.scrollReceipt,
       };
     } else if (cmd_type === "dispatch_events") {
       const preDispatchFrame = latestFrameSeq;
-      let preDispatchRev = 0;
-      try {
-        preDispatchRev = Number(JSON.parse(cavetto_web_snapshot()).sceneRevision ?? 0);
-      } catch (_e) {}
+      const preDispatchRev = checkedInputScene(payload).sceneRevision;
       const evs = payload?.events || [];
       inFlightDispatchCmdId = cmd_id;
       try {
-        await callWorker("dispatch_events", { events: evs }, 10000);
+        await dispatchControlEvents(payload, evs);
       } finally {
         if (inFlightDispatchCmdId === cmd_id) {
           inFlightDispatchCmdId = null;
@@ -1442,7 +1942,7 @@ async function handleBridgeCommand(cmd) {
       }
       let snap = {};
       try {
-        snap = JSON.parse(cavetto_web_snapshot());
+        snap = frameSnapshot();
       } catch (_e) {}
       const committedDispatchRev = Number(snap.sceneRevision ?? 0);
       if (committedDispatchRev > preDispatchRev) {
@@ -1455,12 +1955,24 @@ async function handleBridgeCommand(cmd) {
     } else if (cmd_type === "hot_reload") {
       const preReloadFrame = latestFrameSeq;
       const target = payload?.bundle || activeBundlePath;
-      const reloadRes = await callWorker("hot_reload", { sourceUrl: sourceUrl(target) }, 32000);
-      const snap = await waitForPaintedFrame(preReloadFrame, true, 2000);
+      const reloadRes = await callWorker("hot_reload", {
+        sourceUrl: sourceUrl(target), candidate:payload?.candidate, prepareUntilMs:payload?.prepareUntilMs,
+      }, 33000);
+      committed = true;
+      if (inspectorOpen) {
+        inspectorRequest?.abort();
+        clearInspector();
+        renderInspectorBody();
+      }
+      latestBrowserReports.spiderMonkeyProof = reloadRes.proof;
+      dirtyBrowserReports = true;
       if (payload?.generation) {
         window.__CAVETTO_PREVIEW_GEN__ = `gen-${payload.generation}`;
       }
+      const snap = await waitForPaintedFrame(preReloadFrame, true, 2000, reloadRes.proof.revision, payload?.generation);
       await pushTelemetryNow();
+      // Clear only the previous reload notice after the new frame was acknowledged.
+      document.querySelector('#cavetto-host-error-banner[data-source="reload"]')?.classList.remove("visible");
       updatePreviewHud(snap);
       data = { sceneRevision: snap.sceneRevision, generation: payload?.generation, proof: reloadRes.proof || null };
     } else if (cmd_type === "debug_set_breakpoint") {
@@ -1531,7 +2043,7 @@ async function handleBridgeCommand(cmd) {
         paused: pausedSnap,
       };
     } else if (cmd_type === "capture_canvas") {
-      const pngBase64 = await captureCanvasPngBase64();
+      const pngBase64 = await captureCanvasPngBase64(payload);
       data = { pngBase64, frameSeq: latestFrameSeq };
     } else if (cmd_type === "run_gateway_suite") {
       data = await runGatewayAndCapabilityChecks(payload || {});
@@ -1577,13 +2089,9 @@ async function handleBridgeCommand(cmd) {
       await pushTelemetryNow();
     } else if (cmd_type === "render_stats") {
       data = JSON.parse(cavetto_web_render_stats());
-    } else if (cmd_type === "render_set_blur_override") {
-      data = JSON.parse(cavetto_web_set_render_blur_override(String(payload?.algorithm || "auto")));
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await pushTelemetryNow();
     } else if (cmd_type === "eval_source") {
       const preEvalFrame = latestFrameSeq;
-      const preEvalRev = Number(JSON.parse(cavetto_web_snapshot())?.sceneRevision ?? 0);
+      const preEvalRev = Number(frameSnapshot()?.sceneRevision ?? 0);
       const evalRes = await callWorker(
         "eval_source",
         {
@@ -1592,7 +2100,7 @@ async function handleBridgeCommand(cmd) {
         },
         10000
       );
-      const postEvalSnap = JSON.parse(cavetto_web_snapshot());
+      const postEvalSnap = frameSnapshot();
       if (Number(postEvalSnap?.sceneRevision ?? 0) > preEvalRev) {
         await waitForPaintedFrame(preEvalFrame, true, 1200);
       }
@@ -1610,7 +2118,7 @@ async function handleBridgeCommand(cmd) {
       );
       await sleep(50);
       await pushTelemetryNow();
-      const snap = JSON.parse(cavetto_web_snapshot());
+      const snap = frameSnapshot();
       updatePreviewHud(snap);
       data = { result: hmrRes?.value ?? hmrRes?.result ?? "hmr applied", sceneRevision: snap.sceneRevision };
     } else if (cmd_type === "read_providers") {
@@ -1637,38 +2145,31 @@ async function handleBridgeCommand(cmd) {
       await pushTelemetryNow();
     } else if (cmd_type === "install_host_override") {
       const cfg = payload?.config && typeof payload.config === "object" ? { ...payload.config, kind: payload.kind } : payload || {};
+      data = await callWorker("install_host_override", { config: cfg }, 6000);
       if (typeof window !== "undefined") {
         window.__CAVETTO_HOST_OVERRIDES__ = window.__CAVETTO_HOST_OVERRIDES__ || {};
         const key = String(cfg.override_id || cfg.overrideId || cfg.fixtureId || cfg.port_id || cfg.portId || cfg.kind || "override");
         window.__CAVETTO_HOST_OVERRIDES__[key] = cfg;
       }
-      try {
-        data = await callWorker("install_host_override", { config: cfg }, 6000);
-      } catch (_e) {
-        data = { applied: true, hostOnly: true };
-      }
     } else if (cmd_type === "remove_host_override") {
       const oid = String(payload?.id || "");
+      data = await callWorker("remove_host_override", { overrideId: oid }, 6000);
       if (typeof window !== "undefined" && window.__CAVETTO_HOST_OVERRIDES__) {
         delete window.__CAVETTO_HOST_OVERRIDES__[oid];
-      }
-      try {
-        data = await callWorker("remove_host_override", { overrideId: oid }, 6000);
-      } catch (_e) {
-        data = { removed: true };
       }
     } else if (cmd_type === "storage_usage") {
       data = await callWorker("storage_usage", {}, 8000);
     } else if (cmd_type === "storage_cleanup") {
-      data = await callWorker("storage_cleanup", { scope: payload?.scope || "all_caches", app: payload?.app ?? null }, 8000);
+      data = await callWorker("storage_cleanup", { scope: payload?.scope, app: payload?.app }, 8000);
       await sleep(50);
       await pushTelemetryNow();
-    } else if (cmd_type === "storage_uninstall") {
-      data = await callWorker("storage_uninstall", { app: payload?.app || "foundation", level: payload?.level || "retain" }, 8000);
+    } else {
+      throw Error("Unsupported Web Preview command " + cmd_type);
     }
     await sendBridgeCmdResult(cmd_id, true, data);
   } catch (err) {
-    await sendBridgeCmdResult(cmd_id, false, {}, String(err));
+    if (cmd_type === "hot_reload") showHostErrorBanner(String(err), "reload");
+    await sendBridgeCmdResult(cmd_id, false, {committed}, String(err));
   }
 }
 
@@ -1682,7 +2183,12 @@ function startMemoryReporting() {
     latestBrowserReports.uaMemoryUnavailable = "cross_origin_isolation_missing";
     return;
   }
+  // UA measurements may wait for a future garbage collection. Never start
+  // a second request while the previous one is still outstanding.
+  let measuring = false;
   const sample = () => {
+    if (measuring || document.hidden) return;
+    measuring = true;
     latestBrowserReports.uaMemoryRequestedAtMs = Math.round(performance.now());
     // Chrome-only synchronous fallback: covers the JS heap but not the wasm heap,
     // so it is reported separately from `uaMemoryBytes`.
@@ -1708,10 +2214,14 @@ function startMemoryReporting() {
         .catch((e) => {
           latestBrowserReports.uaMemoryUnavailable = String((e && e.message) || e);
           dirtyBrowserReports = true;
-        });
+          flushTelemetrySoon();
+        })
+        .finally(() => { measuring = false; });
     } catch (e) {
+      measuring = false;
       latestBrowserReports.uaMemoryUnavailable = `throw:${String((e && e.message) || e)}`;
       dirtyBrowserReports = true;
+      flushTelemetrySoon();
     }
   };
   sample();
@@ -1719,48 +2229,146 @@ function startMemoryReporting() {
 }
 
 async function main() {
-  latestBrowserReports.pageBootId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const connecting = performance.now();
+  startupStatus.textContent = "Connecting to the local preview host…";
+  const initialState = await (await previewRequest("/bridge/state", {
+    cache:"no-store", signal:AbortSignal.timeout(10000),
+  })).json();
+  bridgeEngine = initialState.engine;
+  if (bridgeEngine !== "spidermonkey-worker") throw Error(`Unsupported Web runtime: ${bridgeEngine}`);
+  window.__CAVETTO_PREVIEW_GEN__ = "gen-" + initialState.generation;
+  latestBrowserReports.pageBootId = crypto.randomUUID();
   latestBrowserReports.workerBooted = false;
+  if (!latestBrowserReports.crossOriginIsolated || !latestBrowserReports.sharedArrayBuffer) {
+    throw Error("Cross-origin isolation and SharedArrayBuffer are required for Web Preview.");
+  }
+  startupStatus.textContent = "Preparing Rune, SpiderMonkey and browser storage…";
   const started = performance.now();
-  await Promise.all([initWasm(), prepareEngine()]);
-  const modulesReady = performance.now();
-  cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800);
+  // The diagnostics database is separate from the application's storage.
+  // Compile both modules while the browser opens it, before booting Workers.
+  const [modulesReady, storage] = await Promise.all([
+    Promise.all([
+      initWasm().catch(cause => {
+        throw Error("Could not initialize Rune WebAssembly. Check the Web Preview kit and try again.", {cause});
+      }),
+      prepareEngine().catch(cause => {
+        throw Error("Could not compile SpiderMonkey WebAssembly. Check the Web Preview kit and try again.", {cause});
+      }),
+    ]).then(() => performance.now()),
+    probeDb5Storage().then(probe => ({probe, ready:performance.now()})),
+  ]);
+  latestBrowserReports.db5Probe = storage.probe;
+  document.addEventListener("runegpufallback", ({detail}) => {
+    latestBrowserReports.gpuFallback = {stage:detail?.stage, reason:detail?.reason};
+    updateRenderInfo();
+    dirtyBrowserReports = true;
+    flushTelemetrySoon();
+  });
+  window.addEventListener("runepanic", ({detail}) => {
+    const message = "Rune failed during " + (detail?.phase || "render") + ". " + (detail?.message || "");
+    recordHostError({source:"rune", message, timestampMs:Date.now()});
+  });
+  // Linux WebKit can present the previous CPU frame after a WebGL2 upload.
+  // Its user agent can claim macOS. Keep Rune's 2D uploader on this platform
+  // unless the host selected an uploader explicitly. WebGPU is independent.
+  if (navigator.platform.startsWith("Linux") && navigator.vendor === "Apple Computer, Inc.") {
+    globalThis.RUNE_CPU_GL ??= false;
+  }
+  cavetto_web_start(window.innerWidth || 1280, window.innerHeight || 800, BigInt(initialState.generation));
 
-  latestBrowserReports.db5Probe = await probeDb5Storage();
   initPreviewHud();
 
+  startupStatus.textContent = "Opening application workers…";
+  const opening = performance.now();
   const readyMsg = await bootWorker(bundleUrl);
+  const workersReady = performance.now();
   latestBrowserReports.spiderMonkeyProof = readyMsg.proof || null;
   latestBrowserReports.debuggerSupported = Boolean(readyMsg.debuggerSupported);
   latestBrowserReports.spiderMonkeyBoot = {
+    connectMs: started - connecting,
     modulesMs: modulesReady - started,
-    hostAndAppsMs: performance.now() - modulesReady,
+    hostAndAppsMs: workersReady - modulesReady,
+    storageCheckMs: storage.ready - started,
+    workerBootMs: workersReady - opening,
   };
 
-  await sleep(150);
+  startupStatus.textContent = "Drawing the first frame…";
+  await waitForPaintedFrame(0, true, 10000, readyMsg.proof.revision);
+  latestBrowserReports.spiderMonkeyBoot.waitForPaintMs = performance.now() - workersReady;
+  previewHud.inert = false;
   latestBrowserReports.workerBooted = true;
+  latestBrowserReports.firstInteractiveMs = Math.round(performance.now() * 1000) / 1000;
   startMemoryReporting();
   dirtyBrowserReports = true;
   updatePreviewHud();
-  await pushTelemetryNow();
+  try {
+    await pushTelemetryNow();
+  } catch (error) {
+    // The pending delivery owns a retry. Keep polling and surface the fault.
+    showHostErrorBanner("Initial frame was not acknowledged. " + error.message);
+  }
 
   // Non-blocking poll loop: debug commands (pause, stack, step, continue) arrive
   // and settle even while another Worker command is blocked at a breakpoint.
+  let pollFailures = 0;
   while (true) {
     try {
-      const r = await fetch("/bridge/poll");
+      const r = await previewRequest("/bridge/poll", {signal:AbortSignal.timeout(5000)});
+      pollFailures = 0;
       if (r.ok) {
         const msg = await r.json();
+        updateWatchFeedback(msg?.watchFailure);
         if (msg && msg.command) {
           void handleBridgeCommand(msg.command);
         }
       }
-    } catch (_e) {}
-    await sleep(50);
+    } catch (error) {
+      pollFailures++;
+      if ([401,403,410].includes(error.status)) runtimeWorker.revokeMedia();
+      if (pollFailures === 3) showHostErrorBanner("Web Preview lost its host. " + error.message);
+    }
+    await sleep(Math.min(2000, 50 * 2 ** Math.min(pollFailures, 6)));
   }
 }
 
-main().catch((err) => {
-  console.error("cavetto-web-runtime fatal error:", err);
-  showHostErrorBanner(err?.message || String(err));
-});
+async function launchPreview() {
+  try {
+    await main();
+  } catch (error) {
+    const detail = String(error?.message || error).slice(0, 1024);
+    const message = latestBrowserReports.pageBootId
+      ? detail
+      : "Check that the local preview host is running. " + detail;
+    // Only the page holding the controller lock may report a failed boot.
+    // Before WASM is ready there is no Scene to poll or frame to acknowledge.
+    if (latestBrowserReports.pageBootId && !telemetrySequence && !latestFrameSeq) {
+      await previewRequest("/bridge/telemetry", {
+        method:"POST", headers:{"Content-Type":"application/json"}, signal:AbortSignal.timeout(2000),
+        body:JSON.stringify({
+          browserReports:latestBrowserReports, telemetrySeq:1, resetScene:true,
+          boundsByNode:{}, focusedNode:null, batchOps:[], sceneRev:0, frameSeq:0, paintedRev:0,
+          hostErrors:[{source:"startup", message, timestampMs:Date.now()}],
+        }),
+      }).catch(() => {});
+    } else if (latestFrameSeq && !allHostErrors.some(item => item.message === message)) {
+      recordHostError({source:"startup", message, timestampMs:Date.now()});
+      await pushTelemetryNow().catch(() => {});
+    }
+    throw Error(message, {cause:error});
+  }
+}
+
+// One controller loop per origin. Otherwise two tabs can consume each
+// other's input or reload a generation that the other tab still displays.
+export async function startPreview() {
+  try {
+    if (!navigator.locks) return await launchPreview();
+    await navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
+      if (!lock) throw Error("Web Preview is already active in another tab. Close it and refresh this page.");
+      return launchPreview();
+    });
+  } catch (error) {
+    startupFailed = true;
+    throw error;
+  }
+}

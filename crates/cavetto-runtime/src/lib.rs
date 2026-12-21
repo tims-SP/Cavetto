@@ -1,7 +1,11 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md, docs/specs/evidence-replay-and-testing.md (CON-DEV-RUNTIME, CON-SESSION-LEASE, CON-SCOPE-DEBUGGER, CTR-DEV-RUNTIME-DESIGN, CTR-AGENT-OP-0.2)
+mod capture;
 pub mod coverage;
 pub mod debugger;
 pub mod diagnostics;
+mod fixtures;
+mod golden;
+mod host_input;
 pub mod inspector;
 pub mod intervention;
 pub mod jobs;
@@ -11,11 +15,13 @@ pub mod recording;
 pub mod scenario;
 pub mod session;
 pub mod sourcemap;
+mod storage_args;
 pub mod stress_replay;
 pub mod test_control;
 pub mod test_run;
 pub mod update;
 pub use cavetto_evidence_store::visual;
+pub use cavetto_control::{write_private_record, ControlPublication};
 
 pub use coverage::{CoverageLedger, CoverageState};
 pub use debugger::{
@@ -35,6 +41,7 @@ pub use diagnostics::{
     inspect_hit_test,
     inspect_node_detail,
 };
+pub use host_input::HostInputObserver;
 pub use inspector::{
     ChangeRecord,
     DebugValue,
@@ -252,6 +259,7 @@ struct CachedObservation {
 // operations default to requiring control, including batches and async jobs.
 fn minimum_role(request: &RuntimeRequest) -> LeaseRole {
     match request.method.as_str() {
+        "capture.annotated" if !request.params["basePngPath"].is_null() => LeaseRole::Controller,
         "session.lease.acquire" => LeaseRole::requested(&request.params).unwrap_or(LeaseRole::Owner),
         "session.status" | "debug.status" | "app.status" | "session.capabilities"
         | "ui.observe" | "ui.query" | "ui.diff" | "ui.wait" | "ui.capture_frame"
@@ -292,8 +300,20 @@ impl RuntimeServices {
         ) -> Result<Arc<dyn CapabilityBackend>, String>,
     ) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir).map_err(|e| format!("create {}: {e}", data_dir.display()))?;
+        // Preserve earlier archives in place. No migration, replay or mixed
+        // writes across envelope generations, even on a reused user profile.
+        let mut evidence_dir = data_dir.to_path_buf();
+        for name in ["system", "evidence-v2"] {
+            evidence_dir.push(name);
+            match std::fs::create_dir(&evidence_dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && evidence_dir.symlink_metadata().is_ok_and(|meta| meta.is_dir()) => {}
+                Err(e) => return Err(format!("open private evidence directory: {e}")),
+            }
+        }
         let evidence = Arc::new(cavetto_evidence_store::SqliteEvidenceStore::open(
-            data_dir.join("evidence.sqlite"), data_dir.join("artifacts"),
+            evidence_dir.join("evidence.sqlite"), evidence_dir.join("artifacts"),
         ).map_err(|e| format!("open evidence: {e}"))?);
         let grants = grants_path.unwrap_or_else(|| data_dir.join("grants.json"));
         let permissions = Arc::new(DynamicPermissionEngine::new(Some(grants), Some(evidence.clone()))
@@ -330,6 +350,9 @@ pub struct CavettoRuntime {
     self_weak: std::sync::Weak<CavettoRuntime>,
     host: Arc<dyn HostDriver>,
     code_change: Mutex<()>,
+    debug_commands: Mutex<()>,
+    golden_commands: Mutex<()>,
+    files: fixtures::Files,
     event_seq: Mutex<u64>,
     observations: Mutex<VecDeque<CachedObservation>>,
 }
@@ -391,7 +414,11 @@ impl CavettoRuntime {
         ));
         let recording = Arc::new(RecordingReplayEngine::new(Arc::clone(&evidence)));
         let coverage = Arc::new(CoverageLedger::new(Arc::clone(&evidence)));
+        if let Some(artifact) = host.active_artifact() {
+            update_manager.bind_host_artifact(artifact);
+        }
         let sources = Arc::new(SourceLookupRegistry::new());
+        sources.replace_for_generation(host.take_source_map());
         let jobs = Arc::new(JobManager::new(Arc::clone(&evidence)));
         let cursors = Arc::new(CursorManager::new(Arc::clone(&evidence)));
         let diagnostics = Arc::new(DiagnosticsAndPerfEngine::new());
@@ -416,6 +443,9 @@ impl CavettoRuntime {
             self_weak: weak.clone(),
             host,
             code_change: Mutex::new(()),
+            debug_commands: Mutex::new(()),
+            golden_commands: Mutex::new(()),
+            files: fixtures::Files::default(),
             event_seq: Mutex::new(0),
             observations: Mutex::new(VecDeque::with_capacity(32)),
         })
@@ -423,6 +453,12 @@ impl CavettoRuntime {
 
     pub fn session_snapshot(&self) -> SessionState {
         self.session.lock().clone()
+    }
+
+    fn observed_target(&self) -> Value {
+        let mut descriptor = json!(self.host.target_descriptor());
+        descriptor["backend"] = json!(self.host.ui_backend_name());
+        descriptor
     }
 
     pub fn engine_name(&self) -> &'static str {
@@ -439,6 +475,35 @@ impl CavettoRuntime {
             return Some(self.debugger.record_paused(&ctx, &reason, frames, 120));
         }
         None
+    }
+
+    fn validate_debug_frame(
+        &self,
+        pause_id: &str,
+        generation_id: &str,
+        frame_index: u32,
+    ) -> Result<(), (&'static str, String, bool)> {
+        // A target without scope debugging cannot issue a valid pause ID.
+        // Callers check the controller lease and requested revision first.
+        if !self.host.target_descriptor().scope_debug_supported {
+            return Err((
+                "UNSUPPORTED_CAPABILITY",
+                "target does not support paused frame operations".into(),
+                false,
+            ));
+        }
+        let snapshot = self
+            .debugger
+            .validate_active_pause(pause_id, generation_id)
+            .map_err(|err| ("STALE_PAUSE", err, false))?;
+        if frame_index as usize >= snapshot.frames.len() {
+            return Err((
+                "INVALID_ARGUMENT",
+                format!("frameIndex {frame_index} out of bounds"),
+                false,
+            ));
+        }
+        Ok(())
     }
 
     fn sync_expired_interventions(&self, ctx: &cavetto_evidence_store::ExecutionContext) {
@@ -483,9 +548,42 @@ impl CavettoRuntime {
         self.inspector.teardown_generation(&old);
         self.debugger.teardown_generation(&old);
         self.permissions.teardown_generation(&old);
-        self.sources.clear_sourcemap();
+        if let Some(artifact) = self.host.active_artifact() {
+            self.update_manager.bind_host_artifact(artifact);
+        }
+        self.sources.replace_for_generation(self.host.take_source_map());
         self.observations.lock().clear();
         Ok((new, self.test_control.clear_hooks(ctx)))
+    }
+
+    fn sync_source_ownership(
+        &self,
+        revision: &str,
+        snapshot: &CoherentHostSnapshot,
+    ) -> Result<(), (&'static str, String, bool)> {
+        let scene = &snapshot.rendered_scene;
+        if !self.sources.needs_ownership(revision, scene) {
+            return Ok(());
+        }
+        if !scene.same_snapshot(&snapshot.logical_scene) {
+            return Err(("STALE_SCENE", "the current component tree has not been painted".into(), true));
+        }
+        if self.debugger.has_active_pause() {
+            return Err(("DEBUG_BUSY", "resume the target to refresh component ownership".into(), true));
+        }
+        // One query per changed scene. No JS call while the registry is
+        // locked, and no mixing ownership data with a later UI revision.
+        let raw = self.host.eval_source_in_scene(
+            "typeof globalThis.__cavettoReadDevOwnership === 'function' ? globalThis.__cavettoReadDevOwnership() : '[]'",
+            "cavetto://read-ownership.js",
+        ).map_err(|e| ("SOURCE_OWNERSHIP_UNAVAILABLE", e, true))?;
+        if !self.host.snapshot_scene().same_snapshot(scene) {
+            return Err(("STALE_SCENE", "component tree changed during source lookup".into(), true));
+        }
+        let entries = serde_json::from_str::<Vec<ComponentOwnershipEntry>>(&raw)
+            .map_err(|e| ("SOURCE_OWNERSHIP_INVALID", e.to_string(), false))?;
+        self.sources.sync_observed(revision, scene, entries);
+        Ok(())
     }
 
     pub fn handle_request(&self, req: RuntimeRequest) -> Value {
@@ -548,11 +646,24 @@ impl CavettoRuntime {
         req: &RuntimeRequest,
     ) -> Result<(String, Value, Vec<Value>), (&'static str, String, bool)> {
         let p = &req.params;
+        // A stop has one consumer. In particular, do not let a poll publish
+        // new pause IDs while a controller is acknowledging the same stop.
+        let _debug = if req.method.starts_with("debug.") {
+            let guard = self.debug_commands.try_lock().ok_or((
+                "DEBUG_BUSY", "a debugger command is still in progress".into(), true
+            ))?;
+            if self.host.take_debugger_expiry() {
+                self.retire_debugger("pause_expired");
+            }
+            Some(guard)
+        } else {
+            None
+        };
         match req.method.as_str() {
             // ── Session & Leases ─────────────────────────────────────────
             "session.status" | "debug.status" | "app.status" => {
                 let s = self.session.lock().clone();
-                let desc = self.host.target_descriptor();
+                let desc = self.observed_target();
                 let telemetry = self.host.host_telemetry();
                 Ok((
                     format!("session {} gen {}", s.session_id, s.generation_id),
@@ -582,12 +693,22 @@ impl CavettoRuntime {
                 let role_str = p.get("role").and_then(Value::as_str).unwrap_or("controller");
                 let ttl = p.get("ttlSecs").and_then(Value::as_i64).unwrap_or(600);
                 let mut s = self.session.lock();
+                let replaced = s.controller_principal.as_deref().is_some_and(|old|
+                    old != req.principal_id || s.is_lease_expired());
                 let epoch = s
                     .acquire_lease(&req.principal_id, role, ttl, Some(&self.evidence))
                     .map_err(|e| ("LEASE_CONFLICT", e, false))?;
+                let snapshot = s.clone();
+                drop(s);
+                if role >= LeaseRole::Controller {
+                    if replaced {
+                        self.disconnect_debugger();
+                    }
+                    self.refresh_debugger_lease(&snapshot);
+                }
                 Ok((
                     format!("acquired {role_str} lease at epoch {epoch}"),
-                    json!({ "lease_epoch": epoch, "role": role_str, "principal_id": req.principal_id, "generation_id": s.generation_id }),
+                    json!({ "lease_epoch": epoch, "role": role_str, "principal_id": req.principal_id, "generation_id": snapshot.generation_id }),
                     vec![],
                 ))
             }
@@ -599,8 +720,8 @@ impl CavettoRuntime {
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     s.clone()
                 };
-                let payload_bytes = extract_bundle_bytes(p)
-                    .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
+                let payload_bytes = self.files.bundle(p)
+                    .map_err(|e| fixtures::failure("ARTIFACT_INVALID", e))?;
                 let bytes_digest = payload_bytes
                     .as_deref()
                     .map(ArtifactManifest::compute_digest);
@@ -668,7 +789,7 @@ impl CavettoRuntime {
                     }
                 }
                 // Re-running the same source resets the generation, not its content identity.
-                let manifest = manifest.or_else(|| {
+                let manifest = self.host.active_artifact().or(manifest).or_else(|| {
                     self.update_manager.status(self.host.hmr_supported()).active_artifact
                 });
                 let reason = if reload.is_err() {
@@ -1059,6 +1180,8 @@ impl CavettoRuntime {
                     .host
                     .capture_frame_png()
                     .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
+                let (width, height) = capture::dimensions(&bytes)?;
+                let source = capture::frame_source(&self.host.target_descriptor());
                 let s = self.session.lock().clone();
                 let art = self
                     .evidence
@@ -1073,18 +1196,18 @@ impl CavettoRuntime {
                     .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
                 Ok((
                     format!("captured {} bytes frame artifact {}", bytes.len(), art.artifact_id),
-                    json!({ "artifact": art }),
+                    json!({ "artifact": art, "width": width, "height": height, "captureSource": source }),
                     vec![],
                 ))
             }
             "capture.render" => {
-                let width = p.get("width").and_then(Value::as_u64).map(|v| v as u32);
-                let height = p.get("height").and_then(Value::as_u64).map(|v| v as u32);
-                let scale_factor = p.get("scaleFactor").or_else(|| p.get("scale_factor")).and_then(Value::as_f64).map(|v| v as f32);
-                let bytes = self
-                    .host
-                    .capture_render_png(width, height, scale_factor)
+                let geo = capture::Geometry::parse(p)?;
+                let bytes = self.host
+                    .capture_render_png(geo.width, geo.height, geo.scale_factor)
                     .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
+                let (width, height) = capture::dimensions(&bytes)?;
+                let web = self.host.target_descriptor().is_web();
+                let source = capture::render_source(web);
                 let s = self.session.lock().clone();
                 let art = self
                     .evidence
@@ -1097,264 +1220,20 @@ impl CavettoRuntime {
                         Some(op_id),
                     )
                     .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
-                let dims = image::load_from_memory(&bytes).ok().map(|im| (im.width(), im.height()));
                 Ok((
-                    format!("rendered {} bytes offscreen PNG artifact {}", bytes.len(), art.artifact_id),
+                    format!("captured {} bytes {source} PNG artifact {}", bytes.len(), art.artifact_id),
                     json!({
                         "artifact": art,
-                        "width": dims.map(|d| d.0).or(width),
-                        "height": dims.map(|d| d.1).or(height),
-                        "scaleFactor": scale_factor.unwrap_or(1.0),
-                        "gpuRenderer": self.host.gpu_renderer_name(),
+                        "captureSource": source,
+                        "width": width,
+                        "height": height,
+                        "scaleFactor": if web { geo.scale_factor } else { Some(geo.scale_factor.unwrap_or(1.0)) },
+                        "gpuRenderer": self.host.render_capture_renderer_name(),
                     }),
                     vec![],
                 ))
             }
-            "golden.compare" => {
-                let manifest_path = p.get("manifestPath").and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing manifestPath".into(), false))?;
-                let entry_name = p.get("entryName").and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing entryName".into(), false))?;
-                let raw_manifest = std::fs::read_to_string(manifest_path)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("read manifest '{manifest_path}': {e}"), false))?;
-                let manifest: GoldenManifest = serde_json::from_str(&raw_manifest)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("parse manifest '{manifest_path}': {e}"), false))?;
-                let entry = manifest
-                    .entries
-                    .iter()
-                    .find(|e| e.name == entry_name)
-                    .ok_or(("NOT_FOUND", format!("golden entry '{entry_name}' not found in '{manifest_path}'"), false))?;
-                let expected_profile = entry.profile.as_ref().unwrap_or(&manifest.profile);
-
-                let actual_bytes = extract_png_bytes(
-                    p,
-                    "actualPngBase64",
-                    "actualPath",
-                    || {
-                        self.host.capture_render_png(
-                            Some(expected_profile.width),
-                            Some(expected_profile.height),
-                            Some(expected_profile.scale_factor),
-                        )
-                    },
-                )
-                .map_err(|e| ("GOLDEN_ERROR", e, false))?;
-
-                let actual_img = image::load_from_memory(&actual_bytes)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("decode actual PNG: {e}"), false))?;
-                let actual_profile = if let Some(prof_val) = p.get("profile") {
-                    serde_json::from_value::<VisualProfile>(prof_val.clone())
-                        .map_err(|e| ("INVALID_ARGUMENT", format!("invalid profile: {e}"), false))?
-                } else {
-                    VisualProfile {
-                        os: std::env::consts::OS.to_string(),
-                        gpu_renderer: Some(self.host.gpu_renderer_name()),
-                        width: actual_img.width(),
-                        height: actual_img.height(),
-                        scale_factor: p
-                            .get("scaleFactor")
-                            .or_else(|| p.get("scale_factor"))
-                            .and_then(Value::as_f64)
-                            .unwrap_or(expected_profile.scale_factor as f64)
-                            as f32,
-                    }
-                };
-                verify_visual_profile(expected_profile, &actual_profile)
-                    .map_err(|e| ("PROFILE_MISMATCH", e, false))?;
-
-                let manifest_dir = Path::new(manifest_path).parent().unwrap_or_else(|| Path::new("."));
-                let golden_path = manifest_dir.join(&entry.png_file);
-                let expected_bytes = std::fs::read(&golden_path)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("read golden PNG '{}': {e}", golden_path.display()), false))?;
-
-                let outcome = compare_png_bytes(
-                    &expected_bytes,
-                    &actual_bytes,
-                    entry.max_channel_diff,
-                    entry.max_mismatch_ratio,
-                )
-                .map_err(|e| ("GOLDEN_ERROR", e, false))?;
-
-                let s = self.session.lock().clone();
-                let persist_all = p.get("persistArtifacts").and_then(Value::as_bool).unwrap_or(false) || !outcome.matched;
-                let (actual_art, diff_art) = if persist_all {
-                    let act = self
-                        .evidence
-                        .write_artifact(
-                            "golden_actual_png",
-                            "image/png",
-                            &actual_bytes,
-                            Some(&s.session_id),
-                            Some(&s.generation_id),
-                            Some(op_id),
-                        )
-                        .ok();
-                    let diff = self
-                        .evidence
-                        .write_artifact(
-                            "golden_diff_png",
-                            "image/png",
-                            &outcome.diff_png_bytes,
-                            Some(&s.session_id),
-                            Some(&s.generation_id),
-                            Some(op_id),
-                        )
-                        .ok();
-                    (act, diff)
-                } else {
-                    (None, None)
-                };
-
-                let allow_mismatch = p.get("allowMismatch").and_then(Value::as_bool).unwrap_or(false);
-                if !outcome.matched && !allow_mismatch {
-                    return Err((
-                        "VISUAL_REGRESSION",
-                        format!(
-                            "{} | actualArtifact={:?} diffArtifact={:?}",
-                            outcome.reason.clone().unwrap_or_else(|| "visual mismatch".into()),
-                            actual_art.as_ref().map(|a| &a.relative_key),
-                            diff_art.as_ref().map(|a| &a.relative_key),
-                        ),
-                        false,
-                    ));
-                }
-
-                Ok((
-                    format!(
-                        "golden compare '{}' matched={} ratio={:.6}",
-                        entry_name, outcome.matched, outcome.mismatch_ratio
-                    ),
-                    json!({
-                        "entryName": entry_name,
-                        "goldenPath": golden_path,
-                        "profile": actual_profile,
-                        "outcome": outcome,
-                        "actualArtifact": actual_art,
-                        "diffArtifact": diff_art,
-                    }),
-                    vec![],
-                ))
-            }
-            "golden.diff" => {
-                let expected_bytes = extract_png_bytes(
-                    p,
-                    "expectedPngBase64",
-                    "expectedPath",
-                    || Err("missing expectedPath or expectedPngBase64".into()),
-                )
-                .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
-                let actual_bytes = extract_png_bytes(
-                    p,
-                    "actualPngBase64",
-                    "actualPath",
-                    || self.host.capture_render_png(None, None, None),
-                )
-                .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
-                let max_ch = p.get("maxChannelDiff").and_then(Value::as_u64).unwrap_or(0) as u8;
-                let max_ratio = p.get("maxMismatchRatio").and_then(Value::as_f64).unwrap_or(0.0);
-                let outcome = compare_png_bytes(&expected_bytes, &actual_bytes, max_ch, max_ratio)
-                    .map_err(|e| ("GOLDEN_ERROR", e, false))?;
-                let s = self.session.lock().clone();
-                let diff_art = self
-                    .evidence
-                    .write_artifact(
-                        "golden_diff_png",
-                        "image/png",
-                        &outcome.diff_png_bytes,
-                        Some(&s.session_id),
-                        Some(&s.generation_id),
-                        Some(op_id),
-                    )
-                    .map_err(|e| ("ARTIFACT_WRITE_FAILED", e, true))?;
-                Ok((
-                    format!("golden diff matched={} ratio={:.6}", outcome.matched, outcome.mismatch_ratio),
-                    json!({ "outcome": outcome, "diffArtifact": diff_art }),
-                    vec![],
-                ))
-            }
-            "golden.update" => {
-                let s = {
-                    let g = self.session.lock();
-                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
-                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
-                    g.clone()
-                };
-                let manifest_path = p.get("manifestPath").and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing manifestPath".into(), false))?;
-                let entry_name = p.get("entryName").and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing entryName".into(), false))?;
-                let raw_manifest = std::fs::read_to_string(manifest_path)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("read manifest '{manifest_path}': {e}"), false))?;
-                let mut manifest: GoldenManifest = serde_json::from_str(&raw_manifest)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("parse manifest '{manifest_path}': {e}"), false))?;
-                let png_rel = manifest
-                    .entries
-                    .iter()
-                    .find(|e| e.name == entry_name)
-                    .map(|e| e.png_file.clone())
-                    .unwrap_or_else(|| format!("{entry_name}.png"));
-                let actual_bytes = extract_png_bytes(
-                    p,
-                    "actualPngBase64",
-                    "actualPath",
-                    || {
-                        self.host.capture_render_png(
-                            Some(manifest.profile.width),
-                            Some(manifest.profile.height),
-                            Some(manifest.profile.scale_factor),
-                        )
-                    },
-                )
-                .map_err(|e| ("GOLDEN_ERROR", e, false))?;
-                let decoded = image::load_from_memory(&actual_bytes)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("decode actual PNG: {e}"), false))?;
-                let manifest_dir = Path::new(manifest_path).parent().unwrap_or_else(|| Path::new("."));
-                std::fs::create_dir_all(manifest_dir)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("create golden dir: {e}"), false))?;
-                let target_png_path = manifest_dir.join(&png_rel);
-                std::fs::write(&target_png_path, &actual_bytes)
-                    .map_err(|e| ("GOLDEN_ERROR", format!("write golden PNG: {e}"), false))?;
-                if !manifest.entries.iter().any(|e| e.name == entry_name) {
-                    manifest.entries.push(GoldenManifestEntry {
-                        name: entry_name.to_string(),
-                        png_file: png_rel.clone(),
-                        max_channel_diff: 0,
-                        max_mismatch_ratio: 0.0,
-                        profile: Some(VisualProfile {
-                            os: std::env::consts::OS.to_string(),
-                            gpu_renderer: Some(self.host.gpu_renderer_name()),
-                            width: decoded.width(),
-                            height: decoded.height(),
-                            scale_factor: p
-                                .get("scaleFactor")
-                                .and_then(Value::as_f64)
-                                .unwrap_or(manifest.profile.scale_factor as f64)
-                                as f32,
-                        }),
-                    });
-                    std::fs::write(
-                        manifest_path,
-                        serde_json::to_string_pretty(&manifest).unwrap() + "\n",
-                    )
-                    .map_err(|e| ("GOLDEN_ERROR", format!("update manifest: {e}"), false))?;
-                }
-                let art = self
-                    .evidence
-                    .write_artifact(
-                        "golden_updated_png",
-                        "image/png",
-                        &actual_bytes,
-                        Some(&s.session_id),
-                        Some(&s.generation_id),
-                        Some(op_id),
-                    )
-                    .ok();
-                Ok((
-                    format!("updated golden '{}' at {}", entry_name, target_png_path.display()),
-                    json!({ "entryName": entry_name, "goldenPath": target_png_path, "artifact": art }),
-                    vec![],
-                ))
-            }
+            "golden.compare" | "golden.diff" | "golden.update" => self.golden(op_id, req),
             "host.input" => {
                 let s_snapshot = {
                     let s = self.session.lock();
@@ -1408,62 +1287,40 @@ impl CavettoRuntime {
                 .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
 
                 tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, None, None, None);
-                let outcome = self.host.dispatch_host_input(&input_req).map_err(|e| {
-                    let st = if e.starts_with("UNSUPPORTED") {
-                        StageStatus::Unsupported
-                    } else {
-                        StageStatus::Failed
-                    };
-                    tracker.record_stage(OperationStage::HostDispatchComplete, st, None, None, Some(&e));
-                    let code = if e.starts_with("UNSUPPORTED") {
-                        "UNSUPPORTED_CAPABILITY"
-                    } else if e.starts_with("AMBIGUOUS_LOCATOR") {
-                        "AMBIGUOUS_LOCATOR"
-                    } else if e.starts_with("ELEMENT_NOT_LAID_OUT") {
-                        "ELEMENT_NOT_LAID_OUT"
-                    } else {
-                        "HOST_ACTION_FAILED"
-                    };
-                    (code, e, false)
-                })?;
-
-                let rev_opt = Some(outcome.scene_revision);
-                let frame_opt = outcome.frame_id.as_deref();
-                tracker.record_stage(
-                    OperationStage::HostDispatchComplete,
-                    if outcome.event_dispatched { StageStatus::Complete } else { StageStatus::Failed },
-                    rev_opt,
-                    frame_opt,
-                    None,
-                );
-                tracker.record_stage(
-                    OperationStage::FrameworkFlushComplete,
-                    if outcome.framework_flushed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    if outcome.framework_flushed { None } else { Some("no listener invoked") },
-                );
-                tracker.record_stage(
-                    OperationStage::SceneCommitComplete,
-                    if outcome.scene_committed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    if outcome.scene_committed { None } else { Some("scene unchanged") },
-                );
-                tracker.record_stage(
-                    OperationStage::LayoutComplete,
-                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    if outcome.frame_changed { None } else { Some("no layout/frame invalidation") },
-                );
-                tracker.record_stage(
-                    OperationStage::FrameComplete,
-                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    if outcome.frame_changed { None } else { Some("no new frame produced") },
-                );
+                let outcome = match self.host.dispatch_host_input(&input_req) {
+                    Ok(outcome) if outcome.event_dispatched && outcome.route == "host_input" => outcome,
+                    rejected => {
+                        let message = rejected.err().unwrap_or_else(|| "host did not dispatch input".into());
+                        use cavetto_scene_mutation::ui_backend::UiInputPermit;
+                        let (status, code) = if message == UiInputPermit::EXPIRED {
+                            (StageStatus::TimedOut, "HOST_ACTION_EXPIRED")
+                        } else if message == UiInputPermit::UNKNOWN {
+                            (StageStatus::TimedOut, "HOST_ACTION_RESULT_UNKNOWN")
+                        } else if message.starts_with("UNSUPPORTED") {
+                            (StageStatus::Unsupported, "UNSUPPORTED_CAPABILITY")
+                        } else if message.starts_with("AMBIGUOUS_LOCATOR") {
+                            (StageStatus::Failed, "AMBIGUOUS_LOCATOR")
+                        } else if message.starts_with("ELEMENT_NOT_LAID_OUT") {
+                            (StageStatus::Failed, "ELEMENT_NOT_LAID_OUT")
+                        } else {
+                            (StageStatus::Failed, "HOST_ACTION_FAILED")
+                        };
+                        tracker.record_stage(OperationStage::HostDispatchComplete, status, None, None, Some(code));
+                        tracker.finish(false, json!({"error_code":code}))
+                            .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
+                        return Err((code, message, false));
+                    }
+                };
+                if let Err(error) = tracker.host_input_dispatched(
+                    self.host.ui_backend_name(), &outcome.sequence.to_string(), &input_req.action,
+                    outcome.routed_public_id.as_deref(), outcome.scene_revision,
+                ) {
+                    // The application already received the input. Retrying it
+                    // automatically could duplicate an irreversible action.
+                    let _ = tracker.finish(false, json!({"error_code":"EVIDENCE_ERROR"}));
+                    return Err(("EVIDENCE_ERROR", error.to_string(), false));
+                }
+                tracker.record_outcome(&outcome);
 
                 let receipt = tracker
                     .finish(true, json!({
@@ -1474,7 +1331,7 @@ impl CavettoRuntime {
                         "scene_revision": outcome.scene_revision,
                         "frame_id": outcome.frame_id,
                     }))
-                    .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
+                    .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
                 if self.recording.is_recording() {
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
                     let _ = self.recording.append_entry(
@@ -1560,47 +1417,22 @@ impl CavettoRuntime {
                     StageStatus::NotRequired,
                     None,
                     None,
-                    Some("direct framework.invoke bypassed GPUI Host input"),
+                    Some("direct framework.invoke bypassed Host input"),
                 );
 
-                let outcome = self
-                    .host
-                    .invoke_framework_action(target_id, action, value)
-                    .map_err(|e| {
-                        tracker.record_stage(OperationStage::FrameworkFlushComplete, StageStatus::Failed, None, None, Some(&e));
-                        ("FRAMEWORK_INVOKE_FAILED", e, false)
-                    })?;
-
-                let rev_opt = Some(outcome.scene_revision);
-                let frame_opt = outcome.frame_id.as_deref();
-                tracker.record_stage(
-                    OperationStage::FrameworkFlushComplete,
-                    if outcome.framework_flushed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    None,
-                );
-                tracker.record_stage(
-                    OperationStage::SceneCommitComplete,
-                    if outcome.scene_committed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    None,
-                );
-                tracker.record_stage(
-                    OperationStage::LayoutComplete,
-                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    None,
-                );
-                tracker.record_stage(
-                    OperationStage::FrameComplete,
-                    if outcome.frame_changed { StageStatus::Complete } else { StageStatus::NotRequired },
-                    rev_opt,
-                    frame_opt,
-                    None,
-                );
+                let outcome = match self.host.invoke_framework_action(target_id, action, value) {
+                    Ok(outcome) => outcome,
+                    Err(message) => {
+                        tracker.record_stage(
+                            OperationStage::FrameworkFlushComplete, StageStatus::Failed,
+                            None, None, Some("FRAMEWORK_INVOKE_FAILED"),
+                        );
+                        tracker.finish(false, json!({"error_code":"FRAMEWORK_INVOKE_FAILED"}))
+                            .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
+                        return Err(("FRAMEWORK_INVOKE_FAILED", message, false));
+                    }
+                };
+                tracker.record_outcome(&outcome);
 
                 let receipt = tracker
                     .finish(true, json!({
@@ -1610,7 +1442,7 @@ impl CavettoRuntime {
                         "scene_revision": outcome.scene_revision,
                         "frame_id": outcome.frame_id,
                     }))
-                    .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
+                    .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
                 if self.recording.is_recording() {
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
                     let _ = self.recording.append_entry(
@@ -1648,13 +1480,20 @@ impl CavettoRuntime {
             "ui.wait" => {
                 let cond: WaitCondition = serde_json::from_value(p.clone())
                     .map_err(|e| ("INVALID_ARGUMENT", format!("invalid ui.wait params: {e}"), false))?;
+                if !matches!(cond.state.as_deref(), None | Some("exists" | "absent" | "enabled" | "disabled"))
+                    || (cond.id.is_none() && (cond.text.is_some() || cond.state.is_some()))
+                    || (cond.state.as_deref() == Some("absent") && cond.text.is_some())
+                {
+                    return Err(("INVALID_ARGUMENT", "invalid UI target or wait state".into(), false));
+                }
                 let timeout_ms = cond.timeout_ms.unwrap_or(8_000).clamp(1, 120_000);
                 let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
                 let start = std::time::Instant::now();
                 loop {
-                    let scene = self.host.snapshot_scene();
-                    let bounds = self.host.layout_bounds();
-                    let frame_id = self.host.frame_id();
+                    let snapshot = self.host.coherent_observation();
+                    let scene = &snapshot.logical_scene;
+                    let bounds = &snapshot.bounds;
+                    let frame_id = &snapshot.frame_id;
                     let rev = scene.revision();
                     let node_count = scene.node_count();
 
@@ -1666,17 +1505,10 @@ impl CavettoRuntime {
                             ok = false;
                         }
                     }
-                    if let Some(after_f) = cond.after_frame_seq {
-                        let fnum = frame_id
-                            .as_deref()
-                            .and_then(|s| s.rsplit('-').next())
-                            .and_then(|n| n.parse::<u64>().ok())
-                            .unwrap_or(0);
-                        if fnum <= after_f {
-                            ok = false;
-                        }
+                    if cond.after_frame_seq.is_some_and(|after| snapshot.frame_seq <= after) {
+                        ok = false;
                     }
-                    if cond.ready && (rev < 1 || node_count < 1) {
+                    if cond.ready && (rev < 1 || node_count < 1 || !snapshot.bounds_consistent) {
                         ok = false;
                     }
                     if let Some(ref target_id) = cond.id {
@@ -1693,7 +1525,8 @@ impl CavettoRuntime {
                                     if cond.ready {
                                         let has_bounds = bounds
                                             .get(&nid)
-                                            .is_some_and(|b| b.width > 0.0 && b.height > 0.0);
+                                            .is_some_and(|b| b.width.is_finite() && b.width > 0.0
+                                                && b.height.is_finite() && b.height > 0.0);
                                         if !has_bounds {
                                             ok = false;
                                         }
@@ -1701,8 +1534,8 @@ impl CavettoRuntime {
                                     match scene.to_gcp_element(
                                         nid,
                                         None,
-                                        &bounds,
-                                        self.host.focused_node(),
+                                        bounds,
+                                        snapshot.focused_node,
                                     ) {
                                         Ok(el) => {
                                             let is_enabled = el.states.enabled.unwrap_or(true);
@@ -1751,6 +1584,7 @@ impl CavettoRuntime {
                             json!({
                                 "matched": matched_el,
                                 "ready": true,
+                                "boundsConsistent": snapshot.bounds_consistent,
                                 "satisfied": true,
                                 "sceneRevision": rev,
                                 "nodeCount": node_count,
@@ -1775,7 +1609,13 @@ impl CavettoRuntime {
                         ));
                     }
                     let rem = deadline.saturating_duration_since(now);
-                    self.host.wait_for_host_change(rem);
+                    // Evidence can advance without a UI publication.
+                    let wait = if cond.operation_id.is_some() {
+                        rem.min(std::time::Duration::from_millis(100))
+                    } else {
+                        rem
+                    };
+                    self.host.wait_for_host_change(&snapshot, wait);
                 }
             }
 
@@ -1809,7 +1649,7 @@ impl CavettoRuntime {
             // ── Scope Debugger (D0/D8/RD0-RD5) ───────────────────
             "debug.targets.list" => {
                 self.sync_host_debugger_pause();
-                let desc = self.host.target_descriptor();
+                let desc = self.observed_target();
                 Ok(("1 reachable debug target".into(), json!({ "targets": [desc] }), vec![]))
             }
             "debug.pause" => {
@@ -1822,6 +1662,14 @@ impl CavettoRuntime {
                 };
                 let desc = self.host.target_descriptor();
                 let ctx = s.execution_context(Some(op_id.to_string()));
+                if let Some(snap) = self.debugger.active_for(&s.generation_id) {
+                    return Ok((
+                        format!("paused at {}", snap.pause_id),
+                        json!({ "status": "paused", "pause": snap }),
+                        vec![],
+                    ));
+                }
+                self.refresh_debugger_lease(&s);
                 let outcome = self.debugger.request_pause(&ctx, desc.scope_debug_supported);
                 if outcome == PauseRequestOutcome::Unsupported {
                     return Ok((
@@ -1840,6 +1688,15 @@ impl CavettoRuntime {
                 }
                 Ok(("pause interrupt queued (accepted_pending)".into(), json!({ "status": "accepted_pending" }), vec![]))
             }
+            "debug.detach" => {
+                self.session.lock().require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                    .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                if !self.host.disconnect_debugger(false) {
+                    return Err(("UNSUPPORTED_CAPABILITY", "target does not support debugger detach".into(), false));
+                }
+                self.retire_debugger("controller_detached");
+                Ok(("debugger detached".into(), json!({"detached": true}), vec![]))
+            }
             "debug.stack" | "debug.scopes" | "debug.variables" => {
                 self.sync_host_debugger_pause();
                 let pid = p.get("pauseId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
@@ -1855,15 +1712,21 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let pid = p.get("pauseId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
-                let cmd_seq = p.get("commandSeq").and_then(Value::as_u64).unwrap_or(1);
+                let cmd_seq = match p.get("commandSeq") {
+                    None => 1,
+                    Some(seq) => seq.as_u64().filter(|n| *n > 0)
+                        .ok_or(("INVALID_ARGUMENT", "commandSeq must be a positive integer".into(), false))?,
+                };
                 let action = req.method.strip_prefix("debug.").unwrap_or("continue");
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 self.debugger
-                    .resume_or_step(&ctx, pid, cmd_seq, action)
+                    .validate_resume(&ctx, pid, cmd_seq)
                     .map_err(|e| ("STALE_PAUSE", e, false))?;
                 self.host
                     .step_or_continue_debugger(action)
                     .map_err(|e| ("DEBUG_ERROR", e, false))?;
+                self.debugger.resume_or_step(&ctx, pid, cmd_seq, action)
+                    .map_err(|e| ("EVIDENCE_WRITE_FAILED", e, false))?;
                 let next_pause = self.sync_host_debugger_pause();
                 Ok((
                     format!("debugger {action} completed"),
@@ -1879,7 +1742,10 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let file = p.get("file").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing file".into(), false))?;
-                let line = p.get("line").and_then(Value::as_u64).ok_or(("INVALID_ARGUMENT", "missing line".into(), false))? as u32;
+                let line = p.get("line").and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0)
+                    .ok_or(("INVALID_ARGUMENT", "expected a positive line number".into(), false))?;
+                self.refresh_debugger_lease(&s);
                 self.host.set_breakpoint(file, line).map_err(|e| {
                     if e.contains("UNSUPPORTED_CAPABILITY") {
                         ("UNSUPPORTED_CAPABILITY", e, false)
@@ -2021,46 +1887,95 @@ impl CavettoRuntime {
                     .into_iter()
                     .map(|(d, sup, state)| json!({"descriptor": d, "support": sup, "permission_state": state}))
                     .collect();
-                Ok((format!("{} registered capabilities", caps.len()), json!({ "capabilities": caps }), vec![]))
+                Ok((
+                    format!("{} registered capabilities", caps.len()),
+                    json!({
+                        "capabilities": caps,
+                        "permission_target": "runtime",
+                        "project": self.host.active_project_capabilities(),
+                        "file_dialog": self.capability_backend.file_dialog_report(),
+                    }),
+                    vec![],
+                ))
             }
-            "capability.grant" => {
+            "capability.grant" | "capability.revoke" => {
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                     g.clone()
                 };
-                let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing capabilityId".into(), false))?;
-                let scope: GrantScope = p
-                    .get("scope")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or(GrantScope::Session);
+                let grant = req.method == "capability.grant";
+                let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or((
+                    "INVALID_ARGUMENT", "missing capabilityId".into(), false,
+                ))?;
+                if grant && p.get("picked_path").is_some() {
+                    return Err(("CAPABILITY_DENIED_OR_UNSUPPORTED", "Only the trusted host can confirm a file selection.".into(), false));
+                }
+                // MCP forwards leaseEpoch alongside the operation arguments. Never
+                // silently apply an app-targeted change to the runtime registry.
+                if let Some(epoch) = p.get("leaseEpoch") {
+                    if epoch.as_u64() != Some(s.lease_epoch) {
+                        return Err(("INVALID_ARGUMENT", "invalid controller lease epoch".into(), false));
+                    }
+                }
+                let option = if grant { "scope" } else { "osRevoke" };
+                if p.as_object().is_some_and(|args| {
+                    args.keys().any(|key| key != "capabilityId" && key != "leaseEpoch" && key != option)
+                }) {
+                    return Err(("INVALID_ARGUMENT", "Unsupported option for a runtime permission change. Application targets are unavailable.".into(), false));
+                }
+                // A revoke may retire an unsupported capability, but a typo
+                // must never persist a denial for an unregistered capability.
+                if !grant && !self.permissions.list_capabilities().iter().any(|(d, _, _)| d.id == cap_id) {
+                    return Err(("INVALID_ARGUMENT", "unknown runtime capability, check capability.list".into(), false));
+                }
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                self.permissions
-                    .grant(&ctx, cap_id, scope)
-                    .map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
-                Ok((format!("granted capability '{cap_id}'"), json!({ "ok": true }), vec![]))
-            }
-            "capability.revoke" => {
-                let s = {
-                    let g = self.session.lock();
-                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
-                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
-                    g.clone()
+                let change = if grant {
+                    let scope = p.get("scope")
+                        .map(|v| serde_json::from_value::<GrantScope>(v.clone()))
+                        .transpose()
+                        .map_err(|_| ("INVALID_ARGUMENT", "invalid capability scope".into(), false))?
+                        .unwrap_or(GrantScope::Session);
+                    if matches!(scope, GrantScope::UserPickedPath { .. }) {
+                        return Err(("CAPABILITY_DENIED_OR_UNSUPPORTED", "Only the trusted host can confirm a file selection.".into(), false));
+                    }
+                    // Serde ignores extra fields on unit variants such as session.
+                    if p.get("scope").is_some_and(|value| value != &json!(scope)) {
+                        return Err(("INVALID_ARGUMENT", "unexpected capability scope fields".into(), false));
+                    }
+                    self.permissions.grant(&ctx, cap_id, scope)
+                } else {
+                    let os_rev = match p.get("osRevoke") {
+                        None => false,
+                        Some(Value::Bool(value)) => *value,
+                        Some(_) => return Err(("INVALID_ARGUMENT", "osRevoke must be boolean".into(), false)),
+                    };
+                    self.permissions.deny_or_revoke(&ctx, cap_id, os_rev, "revoked via runtime control")
                 };
-                let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing capabilityId".into(), false))?;
-                let os_rev = p.get("osRevoke").and_then(Value::as_bool).unwrap_or(false);
-                let ctx = s.execution_context(Some(op_id.to_string()));
-                self.permissions
-                    .deny_or_revoke(&ctx, cap_id, os_rev, "revoked via runtime control")
-                    .map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
-                Ok((format!("revoked capability '{cap_id}'"), json!({ "ok": true }), vec![]))
+                change.map_err(|error| ("CAPABILITY_ERROR", error.to_string(), false))?;
+                let verb = if grant { "granted" } else { "revoked" };
+                Ok((
+                    format!("{verb} runtime capability '{cap_id}'"),
+                    json!({"ok": true, "permission_target": "runtime"}),
+                    vec![],
+                ))
             }
             "capability.invoke" => {
-                let s = self.session.lock().clone();
+                let s = {
+                    let session = self.session.lock();
+                    session.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    session.clone()
+                };
                 let cap_id = p.get("capabilityId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing capabilityId".into(), false))?;
                 let action = p.get("action").and_then(Value::as_str).unwrap_or("invoke");
                 let args = p.get("args").cloned().unwrap_or_else(|| json!({}));
+                // Only the OS adapter can attest user selection. Reject before
+                // permission evaluation, diagnostics or recording of arguments.
+                if cap_id == "file.picker" || p.get("picked_path").is_some() || args.get("picked_path").is_some() {
+                    return Err(("CAPABILITY_DENIED_OR_UNSUPPORTED", "Use a file chooser in the active window.".into(), false));
+                }
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let out = self
                     .capability_backend
@@ -2127,7 +2042,11 @@ impl CavettoRuntime {
                 let reports = self.capability_backend.runtime_reports();
                 Ok((
                     format!("{} platform domain providers on '{platform}'", reports.len()),
-                    json!({ "platform": platform, "providers": reports }),
+                    json!({
+                        "platform": platform,
+                        "providers": reports,
+                        "file_dialog": self.capability_backend.file_dialog_report(),
+                    }),
                     vec![],
                 ))
             }
@@ -2425,6 +2344,7 @@ impl CavettoRuntime {
                 let target_desc = self.host.target_descriptor();
                 let inv = TargetCapabilityInventory::build(
                     target_desc.platform(),
+                    self.host.ui_backend_name(),
                     target_desc,
                     self.host.hmr_supported(),
                     self.host.live_capabilities(),
@@ -3002,7 +2922,8 @@ impl CavettoRuntime {
                 };
                 let pause_id = p.get("pauseId").or_else(|| p.get("pause_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
-                let frame_index = p.get("frameIndex").or_else(|| p.get("frame_index")).and_then(Value::as_u64).unwrap_or(0) as u32;
+                let frame_index = crate::debugger::frame_index(p)
+                    .ok_or(("INVALID_ARGUMENT", "expected one nonnegative frame index".into(), false))?;
                 let name = p.get("name").and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing name".into(), false))?;
                 if name.is_empty() || name.len() > 512 {
@@ -3019,11 +2940,7 @@ impl CavettoRuntime {
                         ));
                     }
                 }
-                let snap = self.debugger.validate_active_pause(pause_id, &s.generation_id)
-                    .map_err(|e| ("STALE_PAUSE", e, false))?;
-                if (frame_index as usize) >= snap.frames.len() {
-                    return Err(("INVALID_ARGUMENT", format!("frameIndex {frame_index} out of bounds"), false));
-                }
+                self.validate_debug_frame(pause_id, &s.generation_id, frame_index)?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let res = self.host.debugger_set_variable_in_frame(frame_index, name, value)
                     .map_err(|e| {
@@ -3033,7 +2950,7 @@ impl CavettoRuntime {
                             ("DEBUG_SET_VARIABLE_UNSUPPORTED", e, false)
                         }
                     })?;
-                let updated_frames = res.get("snapshot").and_then(|sn| sn.get("frames")).and_then(Value::as_array).cloned();
+                let updated_frames = self.frames_after_edit(&res);
                 self.debugger.update_pause_frames_after_eval(&ctx, pause_id, frame_index, updated_frames);
                 let iv = self.intervention.record_scoped_intervention(
                     &ctx,
@@ -3069,7 +2986,8 @@ impl CavettoRuntime {
                 };
                 let pause_id = p.get("pauseId").or_else(|| p.get("pause_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing pauseId".into(), false))?;
-                let frame_index = p.get("frameIndex").or_else(|| p.get("frame_index")).and_then(Value::as_u64).unwrap_or(0) as u32;
+                let frame_index = crate::debugger::frame_index(p)
+                    .ok_or(("INVALID_ARGUMENT", "expected one nonnegative frame index".into(), false))?;
                 let expr = p.get("expression").or_else(|| p.get("expr")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing expression".into(), false))?;
                 if expr.is_empty() || expr.len() > 4096 {
@@ -3085,11 +3003,7 @@ impl CavettoRuntime {
                         ));
                     }
                 }
-                let snap = self.debugger.validate_active_pause(pause_id, &s.generation_id)
-                    .map_err(|e| ("STALE_PAUSE", e, false))?;
-                if (frame_index as usize) >= snap.frames.len() {
-                    return Err(("INVALID_ARGUMENT", format!("frameIndex {frame_index} out of bounds"), false));
-                }
+                self.validate_debug_frame(pause_id, &s.generation_id, frame_index)?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let res = self.host.debugger_eval_in_frame(frame_index, expr)
                     .map_err(|e| {
@@ -3099,7 +3013,7 @@ impl CavettoRuntime {
                             ("DEBUG_EVAL_UNSUPPORTED", e, false)
                         }
                     })?;
-                let updated_frames = res.get("snapshot").and_then(|sn| sn.get("frames")).and_then(Value::as_array).cloned();
+                let updated_frames = self.frames_after_edit(&res);
                 self.debugger.update_pause_frames_after_eval(&ctx, pause_id, frame_index, updated_frames);
                 let iv = self.intervention.record_scoped_intervention(
                     &ctx,
@@ -3461,46 +3375,53 @@ impl CavettoRuntime {
                 Ok((format!("removed dev fake '{target}'"), json!({ "removed": removed, "target": target }), vec![]))
             }
             "debug.sourcemap.load" => {
-                let raw_map = if let Some(raw) = p.get("mapJson").and_then(Value::as_str) {
-                    raw.to_string()
-                } else if let Some(path) = p.get("mapPath").and_then(Value::as_str) {
-                    std::fs::read_to_string(path)
-                        .map_err(|e| ("SOURCEMAP_ERROR", format!("read '{path}': {e}"), false))?
-                } else {
-                    return Err(("INVALID_ARGUMENT", "missing mapJson or mapPath".into(), false));
-                };
-                let active_rev = self.update_manager.active_code_revision();
-                let code_rev = p
-                    .get("codeRevision")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&active_rev);
-                let digest = p
-                    .get("artifactDigest")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                let summary = self
-                    .sources
-                    .load_sourcemap(&raw_map, code_rev, digest)
-                    .map_err(|e| ("SOURCEMAP_ERROR", e, false))?;
-                if let Some(arr) = p.get("ownership").and_then(Value::as_array) {
-                    if let Ok(entries) = serde_json::from_value::<Vec<ComponentOwnershipEntry>>(Value::Array(arr.clone())) {
-                        self.sources.sync_ownership(code_rev, entries);
+                let _code_change = self.code_change.lock();
+                self.session.lock()
+                    .require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                    .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                if p.get("mapPath").is_some() {
+                    return Err(("INVALID_ARGUMENT", "Send mapJson. Source map paths belong to the client".into(), false));
+                }
+                let raw_map = p.get("mapJson").and_then(Value::as_str)
+                    .ok_or(("INVALID_ARGUMENT", "missing mapJson".into(), false))?;
+                let state = self.update_manager.status(self.host.hmr_supported());
+                let code_rev = &state.active_code_revision;
+                if p.get("codeRevision").is_some_and(|v| v.as_str() != Some(code_rev)) {
+                    return Err(("STALE_SOURCE_MAP", "code revision differs from the active application".into(), false));
+                }
+                let digest = if let Some(artifact) = state.active_artifact {
+                    let supplied = p.get("artifactDigest");
+                    if supplied.is_some_and(|v| v.as_str().map(|s| s.strip_prefix("sha256:").unwrap_or(s)) != Some(artifact.normalized_digest())) {
+                        return Err(("STALE_SOURCE_MAP", "artifact digest differs from the active application".into(), false));
                     }
-                } else if let Ok(raw_own) = self.host.eval_source_in_scene(
-                    "typeof globalThis.__cavettoReadDevOwnership === 'function' ? globalThis.__cavettoReadDevOwnership() : '[]'",
-                    "cavetto://read-ownership.js",
-                ) {
-                    if let Ok(entries) = serde_json::from_str::<Vec<ComponentOwnershipEntry>>(&raw_own) {
-                        if !entries.is_empty() {
-                            self.sources.sync_ownership(code_rev, entries);
+                    if let Some(hash) = &artifact.sourcemap_digest {
+                        if ArtifactManifest::compute_digest(raw_map.as_bytes()) != hash.strip_prefix("sha256:").unwrap_or(hash) {
+                            return Err(("STALE_SOURCE_MAP", "map digest differs from the active build".into(), false));
                         }
                     }
+                    Some(artifact.artifact_digest)
+                } else if p.get("artifactDigest").is_some() {
+                    return Err(("STALE_SOURCE_MAP", "target has no active artifact digest".into(), false));
+                } else {
+                    None
+                };
+                let ownership = p.get("ownership")
+                    .map(|v| serde_json::from_value::<Vec<ComponentOwnershipEntry>>(v.clone()))
+                    .transpose().map_err(|e| ("INVALID_ARGUMENT", format!("invalid ownership: {e}"), false))?;
+                let summary = self.sources.load_sourcemap(raw_map, code_rev, digest)
+                    .map_err(|e| ("SOURCEMAP_ERROR", e, false))?;
+                if let Some(entries) = ownership {
+                    self.sources.sync_ownership(code_rev, entries);
                 }
-                Ok(("loaded sourcemap and component ownership".into(), summary, vec![]))
+                Ok(("loaded sourcemap".into(), summary, vec![]))
             }
             "source.lookup" => {
-                let snap = self.host.coherent_observation();
+                // Browser mounts can finish asynchronously. Resolve ownership
+                // only once a map is active and the scene can be observed.
+                let _code_change = self.code_change.lock();
                 let active_rev = self.update_manager.active_code_revision();
+                let snap = self.host.coherent_observation();
+                self.sync_source_ownership(&active_rev, &snap)?;
                 if let Some(node_id) = p.get("nodeId").and_then(Value::as_u64) {
                     let res = self.sources.lookup_by_node(
                         &active_rev,
@@ -3545,8 +3466,8 @@ impl CavettoRuntime {
                     s.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                 }
-                let payload_bytes = extract_bundle_bytes(p)
-                    .map_err(|e| ("ARTIFACT_INVALID", e, false))?;
+                let payload_bytes = self.files.bundle(p)
+                    .map_err(|e| fixtures::failure("ARTIFACT_INVALID", e))?;
                 let manifest: ArtifactManifest = serde_json::from_value(p.get("manifest").cloned().unwrap_or_else(|| p.clone()))
                     .map_err(|e| ("ARTIFACT_INVALID", format!("invalid artifact manifest: {e}"), false))?;
                 let validated = self
@@ -3665,17 +3586,18 @@ impl CavettoRuntime {
                 let seg_max = p.get("segmentMaxEntries").and_then(Value::as_u64).unwrap_or(64) as usize;
                 let td = self.host.target_descriptor();
                 let mut meta = p.get("manifest").cloned().unwrap_or_else(|| json!({}));
-                if let Some(obj) = meta.as_object_mut() {
-                    obj.entry("framework").or_insert(json!(td.framework));
-                    obj.entry("build_profile").or_insert(json!(td.build_profile));
-                    for key in ["engine", "engine_version", "execution_mode"] {
-                        obj.remove(key);
-                    }
-                    if let Value::Object(identity) = json!(td.engine) {
-                        obj.extend(identity);
-                    }
-                    obj.entry("active_interventions").or_insert(json!(self.intervention.active_intervention_ids(&s.session_id)));
+                let obj = meta.as_object_mut().ok_or((
+                    "INVALID_ARGUMENT", "recording manifest must be an object".into(), false,
+                ))?;
+                // The connected host owns target identity. A client may add
+                // notes, but must not forge the recorded execution environment.
+                obj.insert("framework".into(), json!(td.framework));
+                obj.insert("build_profile".into(), json!(td.build_profile));
+                obj.insert("backend".into(), json!(self.host.ui_backend_name()));
+                if let Value::Object(identity) = json!(td.engine) {
+                    obj.extend(identity);
                 }
+                obj.insert("active_interventions".into(), json!(self.intervention.active_intervention_ids(&s.session_id)));
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let rec = self.recording.start_recording(
                     &ctx,
@@ -3906,29 +3828,11 @@ impl CavettoRuntime {
                 Ok((format!("coverage explanation for '{target}'"), exp, vec![]))
             }
 
-            // ── Compositor & Blur Introspection / Override (FTR-SCN-006) ──
+            // ── Frame and effect observations (FTR-SCN-006) ──
             "render.stats" => {
                 let stats = self.host.render_stats().map_err(|e| ("RENDER_ERROR", e, false))?;
                 Ok(("compositor telemetry stats".into(), stats, vec![]))
             }
-            "render.set_blur_override" => {
-                {
-                    let g = self.session.lock();
-                    g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
-                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
-                }
-                let algorithm = p
-                    .get("algorithm")
-                    .or_else(|| p.get("mode"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("auto");
-                let out = self
-                    .host
-                    .set_render_blur_override(algorithm)
-                    .map_err(|e| ("RENDER_ERROR", e, false))?;
-                Ok((format!("set blur algorithm override -> '{algorithm}'"), out, vec![]))
-            }
-
             // ── R3 & DT5.1–5.2: Budgets, Batch Sequences, Long Jobs & Cursors ──
             "runtime.budgets.get" => {
                 Ok(("current development budgets".into(), serde_json::to_value(self.jobs.budgets()).unwrap(), vec![]))
@@ -4233,12 +4137,16 @@ impl CavettoRuntime {
 
             // ── R5 & DT4/DT5: Deep UI Inspector, Hit-Test, Annotated Capture, Diagnostics, Perf & Flight ──
             "ui.inspect_node" => {
+                let _code_change = self.code_change.lock();
                 let snap = self.host.coherent_observation();
                 let motion_snap = self.host.motion_snapshot().ok();
                 let active_rev = self.update_manager.active_code_revision();
                 let nid = p.get("nodeId").and_then(Value::as_u64);
                 let pid = p.get("publicId").or_else(|| p.get("id")).and_then(Value::as_str);
-                let res = inspect_node_detail(
+                // The first inspection after a mount must see the same owners as
+                // source.lookup. Keep geometry available even when paused.
+                let ownership = self.sync_source_ownership(&active_rev, &snap);
+                let mut res = inspect_node_detail(
                     &snap.rendered_scene,
                     &snap.bounds,
                     snap.focused_node,
@@ -4249,6 +4157,13 @@ impl CavettoRuntime {
                     pid,
                 )
                 .map_err(|e| ("NOT_FOUND", e, false))?;
+                if let Err((code, _, retryable)) = ownership {
+                    res["source"] = json!({
+                        "status":"unavailable", "reason":code, "retryable":retryable,
+                        "activeCodeRevision":active_rev, "matches":[],
+                    });
+                }
+                res["sceneRevision"] = json!(snap.rendered_scene.revision());
                 Ok((
                     format!("inspected node {}", res["identity"]["nodeId"]),
                     res,
@@ -4270,15 +4185,22 @@ impl CavettoRuntime {
                 ))
             }
             "capture.annotated" => {
-                let width = p.get("width").and_then(Value::as_u64).map(|v| v as u32);
-                let height = p.get("height").and_then(Value::as_u64).map(|v| v as u32);
-                let scale_factor = p.get("scaleFactor").and_then(Value::as_f64).map(|v| v as f32);
-                let raw_png = extract_png_bytes(p, "basePngBase64", "basePngPath", || {
-                    self.host
-                        .capture_render_png(width, height, scale_factor)
-                        .or_else(|_| self.host.capture_frame_png())
-                })
+                let geo = capture::Geometry::parse(p)?;
+                let mut source = "provided_png";
+                let base = self.files.png(p, "basePngPath", "basePngBase64")
+                    .map_err(|error| fixtures::failure("INVALID_ARGUMENT", error))?;
+                let raw_png = base.map_or_else(|| {
+                    let target = self.host.target_descriptor();
+                    source = capture::render_source(target.is_web());
+                    let bytes = self.host.capture_render_png(geo.width, geo.height, geo.scale_factor);
+                    if bytes.is_err() && !geo.is_explicit() && !target.is_web() {
+                        source = capture::frame_source(&target);
+                        return self.host.capture_frame_png();
+                    }
+                    bytes
+                }, Ok)
                 .map_err(|e| ("FRAME_CAPTURE_UNSUPPORTED", e, false))?;
+                let (width, height) = capture::dimensions(&raw_png)?;
                 let coh = self.host.coherent_observation();
                 let hl_id = p.get("highlightId").or_else(|| p.get("id")).and_then(Value::as_str);
                 let pt = match (p.get("x").and_then(Value::as_f64), p.get("y").and_then(Value::as_f64)) {
@@ -4304,6 +4226,9 @@ impl CavettoRuntime {
                     json!({
                         "artifact": art,
                         "captureClass": "annotated_debug_overlay",
+                        "captureSource": source,
+                        "width": width,
+                        "height": height,
                         "goldenModified": false,
                         "boundsCount": coh.bounds.len(),
                         "highlightId": hl_id,
@@ -4324,13 +4249,8 @@ impl CavettoRuntime {
                     .map_err(|e| ("STORE_ERROR", e, true))?;
                 let snap = self.host.coherent_observation();
                 let mut scene_diags = Vec::new();
-                for (&nid, node) in snap.rendered_scene.nodes() {
-                    let _ = cavetto_scene_mutation::contract::parse_layout_and_visual(
-                        nid,
-                        None,
-                        &node.attrs,
-                        &mut scene_diags,
-                    );
+                for node in snap.rendered_scene.nodes().values() {
+                    let _ = snap.rendered_scene.parse_node_layout(node, &mut scene_diags);
                 }
                 let active_ivs = self.evidence.list_interventions(Some(sid), Some("active"), 100).unwrap_or_default();
                 let active_hooks = self.test_control.list_hooks();
@@ -4565,7 +4485,7 @@ impl CavettoRuntime {
                 if spec.kind == "pinch" || spec.kind == "multitouch" {
                     return Err((
                         "UNSUPPORTED_CAPABILITY",
-                        format!("gesture '{}' multitouch is unsupported on current desktop/headless GPUI target", spec.kind),
+                        format!("gesture '{}' multitouch is unsupported on current host", spec.kind),
                         false,
                     ));
                 }
@@ -4772,6 +4692,8 @@ impl CavettoRuntime {
                         "os": platform,
                         "arch": if desc.is_web() { "wasm32" } else { std::env::consts::ARCH },
                         "engine": desc.engine.name(),
+                        "executionMode": desc.engine.execution_mode(),
+                        "backend": self.host.ui_backend_name(),
                         "framework": desc.framework,
                         "buildProfile": desc.build_profile,
                         "sourceReload": live.source_reload,
@@ -4806,11 +4728,7 @@ impl CavettoRuntime {
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                 }
-                let scope = p
-                    .get("scope")
-                    .and_then(Value::as_str)
-                    .unwrap_or("all_caches");
-                let app = p.get("app").and_then(Value::as_str);
+                let storage_args::Cleanup { scope, app } = storage_args::cleanup(p)?;
                 let data = self
                     .host
                     .storage_cleanup(scope, app)
@@ -4823,20 +4741,7 @@ impl CavettoRuntime {
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                 }
-                let dest_dir = p
-                    .get("destDir")
-                    .or_else(|| p.get("dest_dir"))
-                    .and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing destDir parameter".into(), false))?;
-                let paths: Option<Vec<String>> = p
-                    .get("paths")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    });
+                let storage_args::Export { dest_dir, paths } = storage_args::export(p)?;
                 let data = self
                     .host
                     .storage_export_home(dest_dir, paths.as_deref())
@@ -4849,14 +4754,7 @@ impl CavettoRuntime {
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
                         .map_err(|e| ("PERMISSION_DENIED", e, false))?;
                 }
-                let app = p
-                    .get("app")
-                    .and_then(Value::as_str)
-                    .ok_or(("INVALID_ARGUMENT", "missing app parameter".into(), false))?;
-                let level = p
-                    .get("level")
-                    .and_then(Value::as_str)
-                    .unwrap_or("retain");
+                let storage_args::Uninstall { app, level } = storage_args::uninstall(p)?;
                 let data = self
                     .host
                     .storage_uninstall(app, level)
@@ -5452,43 +5350,6 @@ fn crit_has_filter(c: &QueryCriteria) -> bool {
     c.id.is_some() || c.role.is_some() || c.name.is_some() || c.text.is_some() || c.test_id.is_some()
 }
 
-fn extract_bundle_bytes(p: &Value) -> Result<Option<Vec<u8>>, String> {
-    use base64::Engine as _;
-    if let Some(b64) = p
-        .get("bundleBytesBase64")
-        .or_else(|| p.get("bundleBase64"))
-        .and_then(Value::as_str)
-    {
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(b64)
-            .map_err(|e| format!("invalid bundleBytesBase64: {e}"))?;
-        return Ok(Some(decoded));
-    }
-    if let Some(path) = p.get("bundlePath").and_then(Value::as_str) {
-        let bytes = std::fs::read(path).map_err(|e| format!("read bundlePath '{path}': {e}"))?;
-        return Ok(Some(bytes));
-    }
-    Ok(None)
-}
-
-fn extract_png_bytes(
-    p: &Value,
-    b64_key: &str,
-    path_key: &str,
-    fallback_render: impl FnOnce() -> Result<Vec<u8>, String>,
-) -> Result<Vec<u8>, String> {
-    use base64::Engine as _;
-    if let Some(b64) = p.get(b64_key).and_then(Value::as_str) {
-        return base64::engine::general_purpose::STANDARD
-            .decode(b64)
-            .map_err(|e| format!("invalid {b64_key}: {e}"));
-    }
-    if let Some(path) = p.get(path_key).and_then(Value::as_str) {
-        return std::fs::read(path).map_err(|e| format!("read {path_key} '{path}': {e}"));
-    }
-    fallback_render()
-}
-
 pub fn export_bundle_to_dir(
     store: &cavetto_evidence_store::SqliteEvidenceStore,
     dir: impl AsRef<Path>,
@@ -5508,6 +5369,7 @@ mod tests {
 
     struct MockHost {
         scene: Mutex<Scene>,
+        ownership: Mutex<std::collections::VecDeque<Value>>,
         motion: Mutex<cavetto_motion::MotionDomain>,
         clicks: Mutex<u64>,
         supports_debug: bool,
@@ -5539,6 +5401,7 @@ mod tests {
                 .unwrap();
             Self {
                 scene: Mutex::new(scene),
+                ownership: Mutex::default(),
                 motion: Mutex::new(cavetto_motion::MotionDomain::default()),
                 clicks: Mutex::new(0),
                 supports_debug,
@@ -5549,6 +5412,9 @@ mod tests {
     }
 
     impl HostDriver for MockHost {
+        fn ui_backend_name(&self) -> &str {
+            "test"
+        }
         fn snapshot_scene(&self) -> Scene {
             self.scene.lock().clone()
         }
@@ -5572,9 +5438,15 @@ mod tests {
             Some("frame-1".into())
         }
         fn capture_frame_png(&self) -> Result<Vec<u8>, String> {
-            Ok(vec![0x89, 0x50, 0x4E, 0x47])
+            crate::visual::encode_rgba_png(&image::RgbaImage::new(1, 1))
         }
         fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+            use cavetto_scene_mutation::ui_backend::UiInputPermit;
+            match req.target_id.as_deref() {
+                Some("expired") => return Err(UiInputPermit::EXPIRED.into()),
+                Some("unconfirmed") => return Err(UiInputPermit::UNKNOWN.into()),
+                _ => {}
+            }
             let mut sc = self.scene.lock();
             let bounds = self.layout_bounds();
             let (resolved_point, hit_nid) = if let Some(ref tid) = req.target_id {
@@ -5724,13 +5596,20 @@ mod tests {
         fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> {
             Ok(Some(vec![json!({"func": "saveHandler", "locals": {"x": 42}})]))
         }
+        fn disconnect_debugger(&self, _closing: bool) -> bool {
+            self.supports_debug
+        }
         fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
             Ok(())
         }
         fn hmr_supported(&self) -> bool {
             true
         }
-        fn eval_source_in_scene(&self, source: &str, _source_url: &str) -> Result<String, String> {
+        fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
+            if source_url == "cavetto://read-ownership.js" {
+                assert!(source.contains("__cavettoReadDevOwnership"));
+                return Ok(self.ownership.lock().pop_front().expect("unexpected ownership query").to_string());
+            }
             if source.contains("SYNTAX_ERROR") {
                 return Ok(json!({ "ok": false, "error": "SyntaxError in HMR module" }).to_string());
             }
@@ -5861,7 +5740,69 @@ mod tests {
         }
     }
 
-    fn make_runtime(supports_debug: bool) -> (TempDir, Arc<CavettoRuntime>) {
+    #[test]
+    fn source_lookup_refreshes_mounted_owners_per_snapshot_and_honors_manual_override() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "source-probe".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        let map = json!({"version":3, "sources":["App.tsx"], "mappings":"AAAA"}).to_string();
+        assert_eq!(call("session.lease.acquire", json!({}))["ok"], true);
+        assert_eq!(call("debug.sourcemap.load", json!({"mapJson":map}))["ok"], true);
+        let owner = |name: &str, node: u64| json!([{
+            "component_name":name, "instance_id":name, "node_ids":[node], "generated_line":1
+        }]);
+        let lookup = |id: &str| {
+            let result = call("source.lookup", json!({"id":id}));
+            assert_eq!(result["ok"], true, "{result}");
+            result["data"]["matches"][0]["components"].clone()
+        };
+        host.ownership.lock().push_back(owner("Initial", 2));
+        assert_eq!(call("debug.pause", json!({}))["ok"], true);
+        let paused = call("ui.inspect_node", json!({"publicId":"save-btn"}));
+        assert_eq!(paused["data"]["identity"]["nodeId"], 2);
+        assert!(paused["data"]["boxModel"].is_object());
+        assert_eq!(paused["data"]["source"]["reason"], "DEBUG_BUSY");
+        assert_eq!(call("debug.detach", json!({}))["data"]["detached"], true);
+        let first = call("ui.inspect_node", json!({"publicId":"save-btn"}));
+        assert_eq!(first["data"]["source"]["matches"][0]["components"][0]["component_name"], "Initial");
+        assert_eq!(lookup("save-btn")[0]["component_name"], "Initial");
+        assert_eq!(lookup("save-btn")[0]["component_name"], "Initial");
+        let before = host.snapshot_scene();
+        host.scene.lock().apply_batch(&[
+            json!(["create", 6, "element", "button", ""]),
+            json!(["attr", 6, "id", "option"]),
+            json!(["insert", 1, 6, null]),
+        ]).unwrap();
+        host.ownership.lock().push_back(owner("SelectOption", 6));
+        assert_eq!(lookup("option")[0]["component_name"], "SelectOption");
+        let reverse = call("source.lookup", json!({"file":"App.tsx"}));
+        assert_eq!(reverse["data"]["sceneNodes"][0]["publicId"], "option");
+        // Another branch of the same producer can share the revision number.
+        let mut alternate = before;
+        alternate.apply_batch(&[json!(["attr",2,"label","Changed"])]).unwrap();
+        assert!(alternate.same_producer(&host.snapshot_scene()));
+        assert_eq!(alternate.revision(), host.snapshot_scene().revision());
+        *host.scene.lock() = alternate;
+        host.ownership.lock().push_back(json!([]));
+        assert_eq!(lookup("save-btn"), json!([]));
+        assert_eq!(lookup("save-btn"), json!([]));
+        let reverse = call("source.lookup", json!({"file":"App.tsx"}));
+        assert_eq!(reverse["data"]["instances"], json!([]));
+        // An explicit caller-supplied table stays authoritative across edits.
+        let supplied = call("debug.sourcemap.load", json!({"mapJson":map, "ownership":owner("Manual",2)}));
+        assert_eq!(supplied["ok"], true, "{supplied}");
+        *host.scene.lock() = MockHost::new(true).snapshot_scene();
+        assert_eq!(lookup("save-btn")[0]["component_name"], "Manual");
+        assert!(host.ownership.lock().is_empty());
+    }
+
+    pub(super) fn make_runtime(supports_debug: bool) -> (TempDir, Arc<CavettoRuntime>) {
         make_runtime_with_host(Arc::new(MockHost::new(supports_debug)))
     }
 
@@ -5877,6 +5818,55 @@ mod tests {
         let sess = SessionState::new("cavetto", "linux-x64", "settings-demo", "solid", "debug");
         let rt = CavettoRuntime::new(sess, store, perms, net, cap_be, host);
         (dir, rt)
+    }
+
+    #[test]
+    fn a_debugger_stop_has_one_id_and_a_finished_step_retires_it() {
+        let (_dir, rt) = make_runtime_with_host(Arc::new(MockHost::new(true)));
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "debugger".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        assert_eq!(call("session.lease.acquire", json!({"ttlSecs":i64::MAX}))["ok"], false);
+        assert_eq!(rt.session_snapshot().lease_epoch, 0);
+        assert_eq!(call("session.lease.acquire", json!({}))["ok"], true);
+        let pause = call("debug.pause", json!({}));
+        let pid = &pause["data"]["pause"]["pause_id"];
+        assert!(pid.is_string());
+        assert_eq!(&call("debug.pause", json!({}))["data"]["pause"]["pause_id"], pid);
+        let params = json!({"pauseId":pid});
+        assert_eq!(call("debug.stack", params.clone())["ok"], true);
+        for frame in [json!(-1), json!(4_294_967_296u64), json!("0")] {
+            let target = json!({"pauseId":pid, "frameIndex":frame, "expression":"x=1"});
+            assert_eq!(call("debug.eval_frame", target)["error"]["code"], "INVALID_ARGUMENT");
+        }
+        for seq in [json!(0), json!(-1), json!("invalid")] {
+            let res = call("debug.step_over", json!({"pauseId":pid, "commandSeq":seq}));
+            assert_eq!(res["error"]["code"], "INVALID_ARGUMENT");
+        }
+        let step = call("debug.step_over", params.clone());
+        assert_eq!(step["ok"], true);
+        assert!(step["data"]["pause"].is_null());
+        assert_eq!(call("debug.stack", params.clone())["error"]["code"], "STALE_PAUSE");
+        assert_eq!(call("debug.continue", params)["error"]["code"], "STALE_PAUSE");
+        let bad_line = json!({"file":"app.js", "line":4_294_967_297u64});
+        assert_eq!(call("debug.breakpoints.set", bad_line)["error"]["code"], "INVALID_ARGUMENT");
+        let fresh = call("debug.pause", json!({}));
+        assert_eq!(fresh["ok"], true);
+        let observer = rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "observer".into(),
+            lease_epoch: None,
+            method: "debug.detach".into(),
+            params: json!({}),
+        });
+        assert_eq!(observer["error"]["code"], "PERMISSION_DENIED");
+        assert!(rt.debugger.has_active_pause());
+        assert_eq!(call("debug.detach", json!({}))["data"]["detached"], true);
+        assert!(!rt.debugger.has_active_pause());
     }
 
     #[test]
@@ -5937,6 +5927,8 @@ mod tests {
         let matrix = call("platform.matrix", json!({}));
         let active = &matrix["data"]["activeTarget"];
         assert_eq!(active["engine"], "spidermonkey");
+        assert_eq!(active["backend"], target["backend"]);
+        assert_eq!(active["executionMode"], target["execution_mode"]);
         assert_eq!(active["freshVmReplay"], true);
         assert_eq!(active["l0_l4_tiers"]["L2_eval_hooks_fakes"], true);
         assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
@@ -6073,7 +6065,23 @@ mod tests {
             params: json!({ "relativeKey": rel_key }),
         });
         assert_eq!(art_read["ok"], true);
-        assert_eq!(art_read["data"]["byteSize"], 4);
+        let frame = crate::visual::encode_rgba_png(&image::RgbaImage::new(1, 1)).unwrap();
+        assert_eq!(cap["data"]["width"], 1);
+        assert_eq!(cap["data"]["height"], 1);
+        assert_eq!(cap["data"]["captureSource"], "host_frame");
+        assert_eq!(art_read["data"]["byteSize"], frame.len());
+        assert_eq!(
+            art_read["data"]["bytesBase64"],
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &frame)
+        );
+        let annotated = rt.handle_request(RuntimeRequest {
+            request_id: "req-cap-explicit".into(),
+            principal_id: "cli-agent".into(),
+            lease_epoch: None,
+            method: "capture.annotated".into(),
+            params: json!({"width": 37, "height": 19}),
+        });
+        assert_eq!(annotated["error"]["code"], "FRAME_CAPTURE_UNSUPPORTED");
 
         // 5. D4 Fault once -> retry succeeds; D6 20x replay gate
         let ctx = rt.session_snapshot().execution_context(None);
@@ -6600,9 +6608,16 @@ mod tests {
             principal_id: "rec-agent".into(),
             lease_epoch: Some(epoch),
             method: "record.start".into(),
-            params: json!({ "appId": "settings-redux", "artifactDigest": "rev-rec-1" }),
+            params: json!({ "appId": "settings-redux", "artifactDigest": "rev-rec-1",
+                "manifest": { "backend": "forged", "execution_mode": "forged", "framework": "forged" }
+            }),
         });
         assert_eq!(started["ok"], true);
+        let meta = &started["data"]["recording"]["manifest"];
+        let observed = rt.observed_target();
+        for field in ["backend", "execution_mode", "framework", "engine", "build_profile"] {
+            assert_eq!(meta[field], observed[field]);
+        }
         let rec_id = started["data"]["recording"]["recording_id"].as_str().unwrap().to_string();
 
         // Capture multiple boundary families: HostInput, LogicalClock, TestControl, AsyncCompletion
@@ -6812,6 +6827,105 @@ mod tests {
     }
 
     #[test]
+    fn controller_cannot_issue_or_record_picker_consent() {
+        let (_dir, rt) = make_runtime(true);
+        let call = |epoch, method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "picker-controller".into(),
+            lease_epoch: epoch,
+            method: method.into(),
+            params,
+        });
+        let health = json!({"capabilityId":"os.health","action":"probe"});
+        assert_eq!(call(None, "capability.invoke", health.clone())["error"]["code"], "PERMISSION_DENIED");
+        let lease = call(None, "session.lease.acquire", json!({"role":"controller"}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        assert_eq!(
+            call(Some(epoch + 1), "capability.invoke", health)["error"]["code"],
+            "PERMISSION_DENIED"
+        );
+        let invoke = |method, params| call(Some(epoch), method, params);
+        let start = invoke("record.start", json!({"appId":"settings-redux","artifactDigest":"rev-picker"}));
+        assert_eq!(start["ok"], true);
+        let reject = |method, params, code: &str| {
+            let response = invoke(method, params);
+            assert_eq!(response["error"]["code"], code);
+            assert!(!response.to_string().contains("private-feed.xml"));
+        };
+        let denied = "CAPABILITY_DENIED_OR_UNSUPPORTED";
+        let selected = json!({"picked_path":"/private-feed.xml"});
+        reject("capability.invoke", json!({"capabilityId":"file.picker","args":selected}), denied);
+        reject("capability.invoke", json!({"capabilityId":"os.health","args":selected}), denied);
+        reject("capability.invoke", json!({"capabilityId":"os.health","picked_path":"/private-feed.xml"}), denied);
+        reject("capability.grant", json!({
+            "capabilityId":"file.picker","scope":{"kind":"user_picked_path","paths":["/private-feed.xml"]}
+        }), denied);
+        reject("capability.grant", json!({
+            "capabilityId":"file.picker","scope":{"kind":"user_picked_path","paths":"/private-feed.xml"}
+        }), "INVALID_ARGUMENT");
+        // General authorization still cannot substitute for a particular selection.
+        let cap = json!({"capabilityId":"file.picker"});
+        assert_eq!(invoke("capability.grant", cap.clone())["ok"], true);
+        reject("capability.invoke", cap, denied);
+        reject("capability.invoke", json!({"capabilityId":"file.picker","args":selected}), denied);
+        // Nested application data is not the provider protocol's reserved argument.
+        assert_eq!(invoke("capability.invoke", json!({
+            "capabilityId":"os.health","action":"probe","args":{"metadata":{"picked_path":"example-value"}}
+        }))["ok"], true);
+        assert_eq!(invoke("record.stop", json!({}))["ok"], true);
+        let inspected = invoke("record.inspect", json!({"recordingId":start["data"]["recording"]["recording_id"]}));
+        assert_eq!(inspected["ok"], true);
+        let entries = inspected["data"]["entries"].to_string();
+        assert!(!entries.contains("private-feed.xml"));
+        assert!(!entries.contains("file.picker"));
+        assert!(entries.contains("example-value"));
+    }
+
+    #[test]
+    fn capability_changes_never_silently_retarget_an_application_request() {
+        let (_dir, rt) = make_runtime(true);
+        let call = |epoch, method: &str, params: Value| {
+            rt.handle_request(RuntimeRequest {
+                request_id: String::new(),
+                principal_id: "storage-controller".into(),
+                lease_epoch: epoch,
+                method: method.into(),
+                params,
+            })
+        };
+        let lease = call(None, "session.lease.acquire", json!({"role":"controller"}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let request = |method, params| call(Some(epoch), method, params);
+        let cap = json!({"capabilityId":"storage.app"});
+        let list = || request("capability.list", json!({}))["data"].clone();
+        let before = list();
+        for (method, params) in [
+            ("capability.revoke", json!({"appId":"board"})),
+            ("capability.revoke", json!({"leaseEpoch":"invalid"})),
+            ("capability.revoke", json!({"osRevoke":"false"})),
+            ("capability.grant", json!({"scope":{"kind":"session","app_id":"board"}})),
+            ("capability.grant", json!({"project":"board"})),
+        ] {
+            let mut invalid = params;
+            invalid["capabilityId"] = cap["capabilityId"].clone();
+            assert_eq!(request(method, invalid)["error"]["code"], "INVALID_ARGUMENT");
+            assert_eq!(list(), before);
+        }
+        for id in ["", "storage.ap"] {
+            let reply = request("capability.revoke", json!({"capabilityId":id}));
+            assert_eq!(reply["error"]["code"], "INVALID_ARGUMENT");
+        }
+        assert_eq!(before["permission_target"], "runtime");
+        for method in ["capability.revoke", "capability.grant"] {
+            let mut params = cap.clone();
+            params["leaseEpoch"] = json!(epoch);
+            let result = request(method, params);
+            assert_eq!(result["data"]["permission_target"], "runtime");
+            assert_eq!(result["data"]["ok"], true);
+        }
+    }
+
+    #[test]
     fn platform_providers_environment_and_permission_sync_rpc() {
         let (_dir, rt) = make_runtime(true);
         let lease = rt.handle_request(RuntimeRequest {
@@ -6833,6 +6947,18 @@ mod tests {
         assert_eq!(provs["ok"], true);
         assert_eq!(provs["data"]["platform"], "linux");
         assert!(provs["data"]["providers"].as_array().unwrap().len() >= 10);
+        let capabilities = rt.handle_request(RuntimeRequest {
+            request_id: "plat-cap-list".into(),
+            principal_id: "plat-observer".into(),
+            lease_epoch: None,
+            method: "capability.list".into(),
+            params: json!({}),
+        });
+        let routes = serde_json::to_value(rt.capability_backend.file_dialog_report()).unwrap();
+        assert!(routes["support"]["status"].is_string());
+        assert_eq!(provs["data"]["file_dialog"], routes);
+        assert_eq!(capabilities["data"]["file_dialog"], routes);
+        assert_eq!(capabilities["data"].get("project"), Some(&Value::Null));
 
         let inv = rt.handle_request(RuntimeRequest {
             request_id: "plat-health".into(),
@@ -6922,6 +7048,8 @@ mod tests {
             assert_eq!(inventory["target_os"], platform);
             assert_eq!(active["os"], platform);
             assert_eq!(active["engine"], inventory["engine"]);
+            assert_eq!(active["backend"], inventory["backend"]);
+            assert_eq!(active["executionMode"], inventory["execution_mode"]);
             assert_eq!(active["buildProfile"], inventory["build_profile"]);
             assert_eq!(active["arch"], if web { "wasm32" } else { std::env::consts::ARCH });
             assert_eq!(active["l0_l4_tiers"]["L1_typed_intervention"], false);
@@ -7012,6 +7140,31 @@ mod tests {
             });
             assert_eq!(bp_res["ok"], false, "{bp_res}");
             assert_eq!(bp_res["error"]["code"], "UNSUPPORTED_CAPABILITY", "{bp_res}");
+            for (method, params) in [
+                (
+                    "debug.eval_frame",
+                    json!({"pauseId": "absent", "frameIndex": 0, "expression": "x"}),
+                ),
+                (
+                    "debug.set_variable",
+                    json!({"pauseId": "absent", "frameIndex": 0, "name": "x", "value": 1}),
+                ),
+            ] {
+                for (principal, expected) in [
+                    ("observer", "PERMISSION_DENIED"),
+                    ("min-agent", "UNSUPPORTED_CAPABILITY"),
+                ] {
+                    let reply = rt_web.handle_request(RuntimeRequest {
+                        request_id: format!("min-{method}-{expected}"),
+                        principal_id: principal.into(),
+                        lease_epoch: Some(ep_web),
+                        method: method.into(),
+                        params: params.clone(),
+                    });
+                    assert_eq!(reply["ok"], false, "{reply}");
+                    assert_eq!(reply["error"]["code"], expected, "{reply}");
+                }
+            }
         }
 
         // Full runtime for R1.1, R1.2, DT0.7, R1.3, R1.4
@@ -7199,6 +7352,54 @@ mod tests {
         assert_eq!(inv["data"]["receipt"]["stages"]["FrameworkFlushComplete"]["status"], "complete");
         assert_eq!(inv["data"]["receipt"]["stages"]["FrameComplete"]["status"], "complete");
 
+        // Only real host input gets a dispatch event. A text value, failed
+        // route or direct framework intervention must not be presented as one.
+        let action = |id: &str, target: &str| rt.handle_request(RuntimeRequest {
+            request_id: id.into(), principal_id: "s2-agent".into(), lease_epoch: Some(epoch),
+            method: "host.input".into(),
+            params: json!({"targetId": target, "action":"type","value":"PRIVATE_INPUT"}),
+        });
+        let failed = action("s2-missing", "missing");
+        assert_eq!(failed["ok"], false);
+        for (target, code) in [
+            ("expired", "HOST_ACTION_EXPIRED"),
+            ("unconfirmed", "HOST_ACTION_RESULT_UNKNOWN"),
+        ] {
+            let failed = action(&format!("s2-{target}"), target);
+            assert_eq!(failed["error"]["code"], code, "{failed}");
+            assert_eq!(failed["error"]["retryable"], false);
+            let events = rt.evidence.query_events(
+                None, None, Some("operation.stage.timed_out"), 10,
+            ).unwrap();
+            assert!(events.iter().any(|event| event.envelope.payload["reason"] == code));
+        }
+        let typed = action("s2-input", "save-btn");
+        assert_eq!(typed["ok"], true, "{typed}");
+        let trace = rt.handle_request(RuntimeRequest {
+            request_id: "s2-trace".into(), principal_id: "s2-agent".into(), lease_epoch: None,
+            method: "trace.query".into(), params: json!({"eventName":"host.input.dispatched"}),
+        });
+        let inputs = trace["data"]["events"].as_array().unwrap();
+        assert_eq!(inputs.len(), 2);
+        assert_eq!(inputs[0]["envelope"]["payload"]["input_kind"], "click");
+        let input = &inputs[1]["envelope"];
+        assert_eq!(input["producer"]["kind"], "host");
+        assert_eq!(input["payload"]["backend"], "test");
+        assert_eq!(input["payload"]["input_kind"], "type");
+        assert_eq!(input["payload"]["target_element_id"], "save-btn");
+        assert_eq!(input["payload"]["scene_revision"], typed["data"]["sceneRevision"]);
+        assert_eq!(input["context"]["operation_id"], typed["data"]["receipt"]["operation_id"]);
+        assert_eq!(input["context"]["trace"]["trace_id"], typed["data"]["receipt"]["trace_id"]);
+        assert!(!trace.to_string().contains("PRIVATE_INPUT"));
+        let skipped = rt.evidence.query_events(
+            None, inv["data"]["receipt"]["operation_id"].as_str(),
+            Some("operation.stage.not_required"), 10,
+        ).unwrap();
+        assert!(skipped.iter().any(|entry| entry.envelope.payload["stage"] == "HostDispatchComplete"));
+        let spans = rt.evidence.query_spans(None, None, 50).unwrap();
+        assert!(spans.iter().any(|span| span.name == "host.input" && span.status == "error"));
+        assert!(!spans.iter().any(|span| span.name == "host.input" && span.end_store_sequence.is_none()));
+
         // 5. ui.wait barrier: satisfied immediately when target exists + laid out, and times out cleanly when unreachable
         let w_ok = rt.handle_request(RuntimeRequest {
             request_id: "s2-w-ok".into(),
@@ -7380,6 +7581,22 @@ mod tests {
             params: json!({}),
         });
         assert_eq!(obs_lag["data"]["observation"]["bounds_consistent"], false);
+        let wait_ready = |params| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "s3-agent".into(),
+            lease_epoch: None,
+            method: "ui.wait".into(),
+            params,
+        });
+        for params in [
+            json!({"id":"btn-a", "ready":true, "timeoutMs":5}),
+            json!({"id":"btn-b", "state":"absent", "ready":true, "timeoutMs":5}),
+            json!({"ready":true, "timeoutMs":5}),
+        ] {
+            assert_eq!(wait_ready(params)["error"]["code"], "WAIT_TIMEOUT");
+        }
+        assert_eq!(wait_ready(json!({"id":"btn-a","ready":false}))["ok"], true);
+        assert_eq!(wait_ready(json!({"id":"btn-a","state":"typo"}))["error"]["code"], "INVALID_ARGUMENT");
         assert!(obs_lag["data"]["observation"]["logical_scene_revision"].as_u64().unwrap() > obs_lag["data"]["observation"]["rendered_scene_revision"].as_u64().unwrap());
 
         // Now paint catches up with updated bounds for btn-a (moved) and lbl-c (added), btn-b (removed)
@@ -7401,6 +7618,7 @@ mod tests {
         });
         assert_eq!(obs2["ok"], true);
         assert_eq!(obs2["data"]["observation"]["bounds_consistent"], true);
+        assert_eq!(wait_ready(json!({"id":"btn-a","ready":true,"timeoutMs":5}))["data"]["boundsConsistent"], true);
         assert_eq!(obs2["data"]["observation"]["truncated"], true);
         let mono2 = obs2["data"]["observation"]["monotonic_ns"].as_u64().unwrap();
         assert!(mono2 > mono1, "monotonic_ns must strictly advance cleanly");
@@ -7870,6 +8088,9 @@ mod tests {
                 Ok(self.png.lock().unwrap().clone())
             }
             fn gpu_renderer_name(&self) -> String {
+                "mock-window-adapter".into()
+            }
+            fn render_capture_renderer_name(&self) -> String {
                 "mock-wgpu-headless".into()
             }
             fn trigger_hot_reload(&self) -> Result<u64, String> {
@@ -7920,9 +8141,32 @@ mod tests {
         assert_eq!(cap["data"]["width"], 32);
         assert_eq!(cap["data"]["height"], 32);
         assert_eq!(cap["data"]["gpuRenderer"], "mock-wgpu-headless");
+        assert_eq!(cap["data"]["captureSource"], "offscreen_scene");
+        let oversized = rt.handle_request(RuntimeRequest {
+            request_id: "s5-oversized".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "capture.render".into(),
+            params: json!({"width": 4_294_967_297u64}),
+        });
+        assert_eq!(oversized["error"]["code"], "INVALID_ARGUMENT");
+        *host.png.lock().unwrap() = expected_png[..33].to_vec();
+        for method in ["ui.capture_frame", "capture.render", "capture.annotated"] {
+            let broken = rt.handle_request(RuntimeRequest {
+                request_id: format!("s5-truncated-{method}"),
+                principal_id: "s5-agent".into(),
+                lease_epoch: None,
+                method: method.into(),
+                params: json!({}),
+            });
+            assert_eq!(broken["error"]["code"], "INVALID_FRAME", "{broken}");
+            assert!(broken["artifacts"].as_array().unwrap().is_empty());
+        }
+        *host.png.lock().unwrap() = expected_png.clone();
 
         // 2. golden.compare passes on identical PNG
-        let gdir = dir.path().join("golden");
+        let selected = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let gdir = selected.path().join("golden");
         std::fs::create_dir_all(&gdir).unwrap();
         std::fs::write(gdir.join("card.png"), &expected_png).unwrap();
         let manifest_path = gdir.join("manifest.json");
@@ -7958,6 +8202,23 @@ mod tests {
         });
         assert_eq!(cmp_ok["ok"], true);
         assert_eq!(cmp_ok["data"]["outcome"]["matched"], true);
+        assert_eq!(cmp_ok["data"]["captureSource"], "offscreen_scene");
+        assert_eq!(cmp_ok["data"]["profileSource"], "capture");
+        let false_profile = rt.handle_request(RuntimeRequest {
+            request_id: "s5-cmp-wrong-renderer".into(),
+            principal_id: "s5-agent".into(),
+            lease_epoch: None,
+            method: "golden.compare".into(),
+            params: json!({
+                "manifestPath": manifest_path,
+                "entryName": "card",
+                "profile": {
+                    "os": std::env::consts::OS, "width": 32, "height": 32,
+                    "gpu_renderer":"not-the-capture-renderer"
+                }
+            }),
+        });
+        assert_eq!(false_profile["error"]["code"], "PROFILE_MISMATCH");
 
         // 3. golden.compare detects VISUAL_REGRESSION and saves actual + diff artifacts
         *host.png.lock().unwrap() = broken_png.clone();
@@ -8151,16 +8412,34 @@ mod tests {
         });
         assert_eq!(fk_rm["ok"], true);
 
+        let map = json!({"version": 3, "sources": ["main.tsx"], "mappings": "AAAA"}).to_string();
+        for (index, (epoch, params, code)) in [
+            (None, json!({"mapJson": map}), "PERMISSION_DENIED"),
+            (Some(epoch), json!({"mapPath": "arbitrary.map"}), "INVALID_ARGUMENT"),
+            (Some(epoch), json!({"mapJson": map, "ownership": [{}]}), "INVALID_ARGUMENT"),
+            (Some(epoch), json!({"mapJson": map, "codeRevision": "other"}), "STALE_SOURCE_MAP"),
+            (Some(epoch), json!({"mapJson": map, "artifactDigest": "other"}), "STALE_SOURCE_MAP"),
+        ].into_iter().enumerate() {
+            let rejected = rt.handle_request(RuntimeRequest {
+                request_id: format!("s6-map-reject-{index}"),
+                principal_id: if epoch.is_some() { "s6-agent" } else { "s6-observer" }.into(),
+                lease_epoch: epoch,
+                method: "debug.sourcemap.load".into(),
+                params,
+            });
+            assert_eq!(rejected["error"]["code"], code, "{rejected}");
+        }
+
         // 5. Real Babel->esbuild chained sourcemap (.jsx) & bidirectional lookup
         let dist_map = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/settings-solid.debug.js.map");
         if dist_map.exists() {
             let load_map = rt.handle_request(RuntimeRequest {
                 request_id: "s6-map".into(),
                 principal_id: "s6-agent".into(),
-                lease_epoch: None,
+                lease_epoch: Some(epoch),
                 method: "debug.sourcemap.load".into(),
                 params: json!({
-                    "mapPath": dist_map,
+                    "mapJson": std::fs::read_to_string(dist_map).unwrap(),
                     "ownership": [{
                         "instance_id": "c-1",
                         "component_name": "SettingsApp",
@@ -8498,6 +8777,9 @@ mod tests {
         assert_eq!(ann["ok"], true, "capture.annotated failed: {ann:?}");
         assert_eq!(ann["data"]["goldenModified"], false);
         assert_eq!(ann["data"]["captureClass"], "annotated_debug_overlay");
+        assert_eq!(ann["data"]["captureSource"], "provided_png");
+        assert_eq!(ann["data"]["width"], 320);
+        assert_eq!(ann["data"]["height"], 240);
 
         // 4. Unified diagnostics.query
         let diag = rt.handle_request(RuntimeRequest {
@@ -8698,6 +8980,41 @@ mod tests {
         assert_eq!(rows.iter().filter(|row| row["active"] == true).count(), 1);
         assert!(rows.iter().filter(|row| row["active"] == false)
             .all(|row| row["l4Eval"].is_null() && row["windowCapture"].is_null()));
+    }
+
+    #[test]
+    fn storage_rpc_never_widens_malformed_selections() {
+        let (_dir, rt) = make_runtime(true);
+        let call = |method: &str, params: Value, lease_epoch| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "storage-agent".into(),
+            lease_epoch,
+            method: method.into(),
+            params,
+        });
+        let lease = call("session.lease.acquire", json!({"role":"controller"}), None);
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        for (method, params) in [
+            ("storage.cleanup", json!([])),
+            ("storage.cleanup", json!({"scope":false})),
+            ("storage.cleanup", json!({"scope":null})),
+            ("storage.cleanup", json!({"scpoe":"apps"})),
+            ("storage.cleanup", json!({"scope":"apps","app":42})),
+            ("storage.cleanup", json!({"scope":"system","app":"other"})),
+            ("storage.cleanup", json!({"scope":"retained"})),
+            ("storage.cleanup", json!({"app":"one"})),
+            ("storage.export", json!({"destDir":"out", "paths":"a.txt"})),
+            ("storage.export", json!({"destDir":"out", "paths":["a.txt", 1]})),
+            ("storage.export", json!({"destDir":"out", "dest_dir":"out-2"})),
+            ("storage.export", json!({"destDir":"out", "path":["one"]})),
+            ("storage.uninstall", json!({"app":"  "})),
+            ("storage.uninstall", json!({"app":"x", "level":false})),
+            ("storage.uninstall", json!({"app":"x", "level":"unknown"})),
+        ] {
+            let response = call(method, params.clone(), Some(epoch));
+            assert_eq!(response["error"]["code"], "INVALID_ARGUMENT", "{method}: {params}");
+            assert!(response["error"]["message"].as_str().is_some_and(|s| !s.contains("UNSUPPORTED_CAPABILITY")));
+        }
     }
 
     #[test]

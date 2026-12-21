@@ -278,6 +278,10 @@ fn main() -> Result<std::process::ExitCode, String> {
     let mut final_result = None;
     let mut pre_blocked = None;
     let mut official_quiet = 0;
+    // Only the standalone test runner accepts requests for manual GC.
+    // Run JS_GC through Core between turns, outside guest/native callbacks.
+    let expose_gc = !child && env::var("BENCH_EXPOSE_GC").as_deref() == Ok("1");
+    let mut gc_sequence = 0;
     let report_listening = env::var("BENCH_REPORT_LISTEN").as_deref() == Ok("1");
     let mut listening_reported = false;
     let mut official =
@@ -356,6 +360,15 @@ fn main() -> Result<std::process::ExitCode, String> {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
             if v["status"] == "OFFICIAL_BODY_DONE" {
                 official = true;
+                if expose_gc {
+                    let request = v["gcSequence"].as_u64().unwrap_or(0);
+                    if request > gc_sequence {
+                        gc_sequence = request;
+                        core.collect_node_garbage(target)?;
+                        official_quiet = 0;
+                        continue;
+                    }
+                }
                 let snap = observer.snapshot();
                 if !advanced && idle(&snap) {
                     official_quiet += 1;
@@ -381,6 +394,17 @@ fn main() -> Result<std::process::ExitCode, String> {
             if report_listening && !listening_reported && v["status"] == "LISTENING" {
                 listening_reported = true;
                 report!("listening={}", v["port"].as_u64().ok_or("port required")?);
+            }
+            #[cfg(target_os = "linux")]
+            if v["status"] == "PROCESS_REVOKE" && !revoked && !child {
+                let snapshot = observer.snapshot();
+                if snapshot["permission_handles"] != 1 || snapshot["active_tasks"] != 1 {
+                    return Err("expected one active application child".into());
+                }
+                report!("before_revoke={snapshot}");
+                core.revoke_node_capability(target, "process.exec.fixed")?;
+                revoked = true;
+                report!("process_revoked=true");
             }
             if v["status"] == "P0_READY_REVOKE" && !revoked {
                 core.revoke_node_capability(target, "storage.app.files")?;

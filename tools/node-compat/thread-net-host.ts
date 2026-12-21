@@ -1,6 +1,8 @@
 // Spec: docs/specs/node-compat.md
 // Keep all OS operations on the host-backed net implementation. A worker
 // can only act on its own transferred reservations and resulting sockets.
+import {attachFile,returningFile,detachFile} from "./thread-file-host.ts";
+import {moveFile,transferFd} from "./file-transfer.ts";
 import {Buffer} from "node:buffer";
 import type {Server,Socket} from "node:net";
 import {createServer} from "./net.cjs";
@@ -22,6 +24,7 @@ const owners=new Map<number,Owner>();
 export function prepareBindings(value:unknown,list:readonly unknown[]) {
   checkTransfer(list);
   const handles=list.map(item=>{
+    if(item && typeof item==="object" && transferFd(item)!==undefined) return item;
     if(!(item instanceof BoundSocket) || !reserved(item))
       throw new DomError("Expected an unadopted BoundSocket","DataCloneError");
     return item;
@@ -31,6 +34,11 @@ export function prepareBindings(value:unknown,list:readonly unknown[]) {
   const binary=buffers.slice(handles.length);
   // A getter traversed during packing could itself consume a handle.
   const tickets=handles.map(handle=>{
+    if(!(handle instanceof BoundSocket)) {
+      const fd=transferFd(handle);
+      if(fd===undefined || fd<0) throw new DomError("FileHandle is not transferable","DataCloneError");
+      return {file:true as const,id:nextId(),fd};
+    }
     const binding=reserved(handle);
     if(!binding) throw new DomError("Socket already adopted","DataCloneError");
     return {id:nextId(),address:binding.address,fd:binding.fd};
@@ -38,12 +46,21 @@ export function prepareBindings(value:unknown,list:readonly unknown[]) {
   const frame:Transfer={kind:"bindings",tickets,data};
   function validate() {
     checkTransfer(handles);
-    if(handles.some(handle=>!reserved(handle))) throw new DomError("Socket already adopted","DataCloneError");
+    for(const [i,handle] of handles.entries()) {
+      const ticket=tickets[i]!;
+      const valid="file" in ticket ? transferFd(handle)===ticket.fd :
+        handle instanceof BoundSocket && !!reserved(handle);
+      if(!valid) throw new DomError("Handle no longer transferable","DataCloneError");
+    }
   }
   function commit(to:number) {
     const owner:Owner=owners.get(to)??{held:new Map(),servers:new Map(),sockets:new Map()};
     owners.set(to,owner);
-    tickets.forEach(({id},index)=>owner.held.set(id,handoff(handles[index]!)));
+    tickets.forEach((ticket,index)=>{
+      const handle=handles[index]!;
+      if("file" in ticket) attachFile(to,ticket.id,moveFile(handle));
+      else owner.held.set(ticket.id,handoff(handle as BoundSocket));
+    });
   }
   return {frame,data,buffers:binary,ids,validate,commit};
 }
@@ -61,12 +78,12 @@ export function restore(thread:number,frame:Returned) {
   if(!owner || new Set(frame.ids).size!==frame.ids.length)
     throw new DomError("Invalid transfer","DataCloneError");
   const handles=frame.ids.map(id=>{
-    const handle=owner.held.get(id);
+    const handle=owner.held.get(id) ?? returningFile(thread,id);
     if(!handle) throw new DomError("Socket already adopted","DataCloneError");
     return handle;
   });
   const value=unpackWorkerData(frame.data,handles,[]);
-  for(const id of frame.ids) owner.held.delete(id);
+  for(const id of frame.ids) if(!owner.held.delete(id)) detachFile(thread,id);
   return value;
 }
 

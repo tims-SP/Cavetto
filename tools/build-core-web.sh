@@ -9,8 +9,11 @@ lib="$WASI_SDK_PATH/share/wasi-sysroot/lib/wasm32-wasip1"
 # Cargo ignores target-specific rustflags when the runner supplies RUSTFLAGS.
 # Pass the final linker's SDK search path directly to the requested example.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/crates/cavetto-spidermonkey/target}"
-mkdir -p pkg
 example="${1:-web}"
+if [ "$#" -gt 2 ] || { [ "$#" -eq 2 ] && [ "$2" != --compile-only ]; }; then
+  echo "Usage: $0 [example [--compile-only]]" >&2
+  exit 2
+fi
 features=()
 cargo_config=()
 if [ "$example" = web ] && [ "${CAVETTO_WEB_DEVTOOLS:-1}" = 1 ]; then
@@ -32,6 +35,19 @@ fi
 cargo "${cargo_config[@]}" rustc "${feature_args[@]}" --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --target wasm32-wasip1 \
   --example "$example" -- -L "native=$lib" -C link-arg=-zstack-size=4194304 \
   -L "native=$lib/noeh" -l static=c++ -l static=c++abi -C link-arg=--strip-debug
-if [ "$example" = web ]; then
-  cp "$CARGO_TARGET_DIR/wasm32-wasip1/debug/examples/web.wasm" pkg/cavetto_spidermonkey.wasm
+if [ "$example" = web ] && [ "${2:-}" != --compile-only ]; then
+  # The standalone build also serves CI. A failed copy must not truncate a
+  # previously usable Worker, or follow an unexpected output link.
+  destination=pkg/cavetto_spidermonkey.wasm
+  if [ -L pkg ] || [ -L "$destination" ] || { [ -e "$destination" ] && [ ! -f "$destination" ]; }; then
+    echo "Expected a regular WASI output in a real pkg directory" >&2
+    exit 1
+  fi
+  mkdir -p pkg
+  temporary="$(mktemp pkg/.cavetto-worker.XXXXXXXX)"
+  trap 'if [ -f "$temporary" ]; then unlink "$temporary"; fi' EXIT
+  cp "$CARGO_TARGET_DIR/wasm32-wasip1/debug/examples/web.wasm" "$temporary"
+  test -s "$temporary"
+  chmod 644 "$temporary"
+  mv "$temporary" "$destination"
 fi

@@ -342,6 +342,11 @@ async fn serve_unix(
         let tls = tls.clone();
         let metrics = guard.metrics.clone();
         let events = guard.events.clone();
+        let accepted = if tls.is_none() && acceptor.is_none() {
+            super::register_http(&events, sid, None, None, false, None)
+        } else {
+            None
+        };
         tokio::spawn(async move {
             if !grant.valid() {
                 return;
@@ -358,6 +363,9 @@ async fn serve_unix(
                     }
                 };
                 metrics.tls_handshakes.fetch_add(1, Ordering::Relaxed);
+                if !grant.valid() {
+                    return;
+                }
                 let name = stream.get_ref().1.server_name().map(str::to_owned);
                 if let Some((raw, guard)) = acceptor {
                     let mut info =
@@ -367,8 +375,9 @@ async fn serve_unix(
                     raw.serve(guard, id(), stream, UNIX_LISTEN, &grant.scope, lease, info)
                         .await;
                 } else {
+                    let accepted = super::register_http(&events, sid, None, None, true, name);
                     super::serve(
-                        stream, false, sid, None, None, true, name, grant, events, metrics, lease,
+                        stream, false, sid, None, None, true, accepted, grant, events, metrics, lease,
                         timeout,
                     )
                     .await;
@@ -379,7 +388,7 @@ async fn serve_unix(
                     .await;
             } else {
                 super::serve(
-                    stream, false, sid, None, None, false, None, grant, events, metrics, lease,
+                    stream, false, sid, None, None, false, accepted, grant, events, metrics, lease,
                     timeout,
                 )
                 .await;

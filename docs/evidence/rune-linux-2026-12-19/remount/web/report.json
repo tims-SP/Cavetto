@@ -1,0 +1,541 @@
+{
+  "schema": "cavetto-uikit-remount/v1",
+  "bundle_sha256": "3c424875d98b4db37a061fc264f7184e4b71bdb7c4055fd80e3edc3bbbc1e7f9",
+  "host": "web",
+  "display": "Xvfb",
+  "engine": "spidermonkey",
+  "backend": "rune",
+  "executionMode": "web-wasi-worker",
+  "worker_proof": {
+    "engine": "JavaScript-C153.9.0",
+    "instances": 1,
+    "nodes": 184,
+    "revision": 1
+  },
+  "lease_epoch": 1,
+  "routed_inputs": [
+    {
+      "requestedTarget": "tab-motion-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        98.9765625,
+        148.625
+      ],
+      "routedPublicId": "tab-motion-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 2,
+      "frameId": "web-frame-11"
+    },
+    {
+      "requestedTarget": "showcase-animated-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        112.4921875,
+        227.125
+      ],
+      "routedPublicId": "showcase-animated-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 3,
+      "frameId": "web-frame-14"
+    },
+    {
+      "requestedTarget": "tab-overlays-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        139.703125,
+        116.875
+      ],
+      "routedPublicId": "tab-overlays-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 5,
+      "frameId": "web-frame-23"
+    },
+    {
+      "requestedTarget": "tab-motion-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        98.9765625,
+        148.625
+      ],
+      "routedPublicId": "tab-motion-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 8,
+      "frameId": "web-frame-36"
+    },
+    {
+      "requestedTarget": "showcase-animated-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        113.9453125,
+        227.125
+      ],
+      "routedPublicId": "showcase-animated-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 9,
+      "frameId": "web-frame-39"
+    },
+    {
+      "requestedTarget": "tab-overlays-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        139.703125,
+        116.875
+      ],
+      "routedPublicId": "tab-overlays-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 11,
+      "frameId": "web-frame-47"
+    },
+    {
+      "requestedTarget": "tab-motion-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        98.9765625,
+        148.625
+      ],
+      "routedPublicId": "tab-motion-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 14,
+      "frameId": "web-frame-61"
+    },
+    {
+      "requestedTarget": "showcase-animated-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        112.4921875,
+        227.125
+      ],
+      "routedPublicId": "showcase-animated-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 15,
+      "frameId": "web-frame-64"
+    },
+    {
+      "requestedTarget": "tab-overlays-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        139.703125,
+        116.875
+      ],
+      "routedPublicId": "tab-overlays-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 17,
+      "frameId": "web-frame-72"
+    }
+  ],
+  "permissions": {
+    "clipboard": "not_requested",
+    "credentials.secure": "unsupported",
+    "device.nfc": "unsupported",
+    "media.camera": "unsupported",
+    "network.http": "not_requested",
+    "os.health": "granted",
+    "storage.app": "granted",
+    "storage.sync": "unsupported"
+  },
+  "cycles": [
+    {
+      "captures": {
+        "hero": {
+          "file": "cycle-1-hero.png",
+          "sha256": "01112bd29b2e4573237350db578282210029ddca65fcd96c4663e6be3adf2f63"
+        },
+        "dialog": {
+          "file": "cycle-1-dialog.png",
+          "sha256": "c1e9fb3c5c9e8792b99b2d398c504fc61f5c3296e7727909ebdc293b78f6f9e3"
+        },
+        "closed": {
+          "file": "cycle-1-closed.png",
+          "sha256": "110b84346242db5e274978f4412af4cb5ce0a247a9110a34e5ac82a2e1df2abc"
+        }
+      },
+      "owner": {
+        "node": 251,
+        "source": "unavailable",
+        "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+      },
+      "mounted": {
+        "groups": [
+          "showcase-motion-group"
+        ],
+        "identities": [
+          "hero-detail",
+          "hero-thumb",
+          "showcase-animated-box",
+          "showcase-presence-card",
+          "showcase-transition-card"
+        ],
+        "tracks": [
+          "showcase-animated-box-width",
+          "showcase-presence-card-enter-opacity",
+          "showcase-transition-card-enter-opacity"
+        ]
+      },
+      "widths": [
+        120.0,
+        240.0
+      ],
+      "hero_click": [
+        648,
+        227
+      ],
+      "active": {
+        "capability": {
+          "status": "supported"
+        },
+        "eviction_reason": null,
+        "ownership": "shared_scene",
+        "progress": 0.17477469146251678,
+        "proxy_bounds": {
+          "height": 34.79639434814453,
+          "width": 129.2252197265625,
+          "x": 402.9729614257813,
+          "y": 253.25
+        },
+        "proxy_kind": "live_proxy",
+        "session_id": "showcase-hero-transition",
+        "shared_id": "showcase-hero",
+        "source_element_id": "hero-thumb",
+        "status": "active",
+        "target_element_id": "hero-detail"
+      },
+      "unmounted": {
+        "groups": [],
+        "identities": [],
+        "tracks": []
+      },
+      "evicted": {
+        "capability": null,
+        "eviction_reason": "SharedElement unmounted",
+        "ownership": "shared_scene",
+        "progress": 0.17477469146251678,
+        "proxy_bounds": null,
+        "proxy_kind": null,
+        "session_id": "showcase-hero-transition",
+        "shared_id": "showcase-hero",
+        "source_element_id": "hero-thumb",
+        "status": "evicted",
+        "target_element_id": "hero-detail"
+      },
+      "box_removed": "NODE_NOT_FOUND",
+      "rejected": [
+        {
+          "id": "showcase-animated-toggle-btn",
+          "code": "HOST_ACTION_FAILED",
+          "reason": "NODE_NOT_FOUND"
+        },
+        {
+          "id": "showcase-close-dialog-btn",
+          "code": "HOST_ACTION_FAILED",
+          "reason": "NODE_NOT_FOUND"
+        }
+      ],
+      "frames": [
+        15,
+        19,
+        24
+      ],
+      "open_click": [
+        59,
+        267
+      ],
+      "dialog_owner": {
+        "node": 366,
+        "source": "unavailable",
+        "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+      },
+      "dismiss": [
+        640,
+        850
+      ],
+      "dialog_removed": "NODE_NOT_FOUND",
+      "label": "dialog:closed",
+      "dialog_bounds": {
+        "coordinateSpace": "window-logical",
+        "height": 127.25,
+        "scaleFactor": 1.0,
+        "width": 250.96875,
+        "x": 514.515625,
+        "y": 756.375
+      },
+      "dialog_delta_pixels": 10669,
+      "revisions": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "client_tree_rss_kib": 869732
+    },
+    {
+      "captures": {
+        "hero": {
+          "file": "cycle-2-hero.png",
+          "sha256": "3532ee80fe872ba50891ce1603f97d9cedb4866b1f1772dc9325d90b8a4f9d24"
+        },
+        "dialog": {
+          "file": "cycle-2-dialog.png",
+          "sha256": "247c38017f11f4b3941af383a7c616105b44bb68e2be5f2d63fb84d8e85293d9"
+        },
+        "closed": {
+          "file": "cycle-2-closed.png",
+          "sha256": "bdb21c34c65b61d8119f5f317c4d7ed1aee871647fa898ea4033eab12981dd49"
+        }
+      },
+      "owner": {
+        "node": 407,
+        "source": "unavailable",
+        "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+      },
+      "mounted": {
+        "groups": [
+          "showcase-motion-group"
+        ],
+        "identities": [
+          "hero-detail",
+          "hero-thumb",
+          "showcase-animated-box",
+          "showcase-presence-card",
+          "showcase-transition-card"
+        ],
+        "tracks": [
+          "showcase-animated-box-width",
+          "showcase-presence-card-enter-opacity",
+          "showcase-transition-card-enter-opacity"
+        ]
+      },
+      "widths": [
+        240.0,
+        120.0
+      ],
+      "hero_click": [
+        641,
+        227
+      ],
+      "active": {
+        "capability": {
+          "status": "supported"
+        },
+        "eviction_reason": null,
+        "ownership": "shared_scene",
+        "progress": 0.17477469146251678,
+        "proxy_bounds": {
+          "height": 45.20360565185547,
+          "width": 200.7747802734375,
+          "x": 361.0270385742187,
+          "y": 253.25
+        },
+        "proxy_kind": "live_proxy",
+        "session_id": "showcase-hero-transition",
+        "shared_id": "showcase-hero",
+        "source_element_id": "hero-detail",
+        "status": "active",
+        "target_element_id": "hero-thumb"
+      },
+      "unmounted": {
+        "groups": [],
+        "identities": [],
+        "tracks": []
+      },
+      "evicted": {
+        "capability": null,
+        "eviction_reason": "SharedElement unmounted",
+        "ownership": "shared_scene",
+        "progress": 0.17477469146251678,
+        "proxy_bounds": null,
+        "proxy_kind": null,
+        "session_id": "showcase-hero-transition",
+        "shared_id": "showcase-hero",
+        "source_element_id": "hero-detail",
+        "status": "evicted",
+        "target_element_id": "hero-thumb"
+      },
+      "box_removed": "NODE_NOT_FOUND",
+      "rejected": [
+        {
+          "id": "showcase-animated-toggle-btn",
+          "code": "HOST_ACTION_FAILED",
+          "reason": "NODE_NOT_FOUND"
+        },
+        {
+          "id": "showcase-close-dialog-btn",
+          "code": "HOST_ACTION_FAILED",
+          "reason": "NODE_NOT_FOUND"
+        }
+      ],
+      "frames": [
+        40,
+        43,
+        48
+      ],
+      "open_click": [
+        59,
+        267
+      ],
+      "dialog_owner": {
+        "node": 522,
+        "source": "unavailable",
+        "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+      },
+      "dismiss": "Escape",
+      "dialog_removed": "NODE_NOT_FOUND",
+      "label": "dialog:false",
+      "dialog_bounds": {
+        "coordinateSpace": "window-logical",
+        "height": 127.25,
+        "scaleFactor": 1.0,
+        "width": 250.96875,
+        "x": 514.515625,
+        "y": 756.375
+      },
+      "dialog_delta_pixels": 10669,
+      "revisions": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      "client_tree_rss_kib": 895460
+    },
+    {
+      "captures": {
+        "hero": {
+          "file": "cycle-3-hero.png",
+          "sha256": "37f834ac8d0a75c8392569453be7bf743c88927d4a2c51949d005df8394225ab"
+        },
+        "dialog": {
+          "file": "cycle-3-dialog.png",
+          "sha256": "b93e8b4c22d9022a9892c16523b090d8679652aaaab60107abacc9f423b8bf32"
+        },
+        "closed": {
+          "file": "cycle-3-closed.png",
+          "sha256": "110b84346242db5e274978f4412af4cb5ce0a247a9110a34e5ac82a2e1df2abc"
+        }
+      },
+      "owner": {
+        "node": 563,
+        "source": "unavailable",
+        "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+      },
+      "mounted": {
+        "groups": [
+          "showcase-motion-group"
+        ],
+        "identities": [
+          "hero-detail",
+          "hero-thumb",
+          "showcase-animated-box",
+          "showcase-presence-card",
+          "showcase-transition-card"
+        ],
+        "tracks": [
+          "showcase-animated-box-width",
+          "showcase-presence-card-enter-opacity",
+          "showcase-transition-card-enter-opacity"
+        ]
+      },
+      "widths": [
+        120.0,
+        240.0
+      ],
+      "hero_click": [
+        648,
+        227
+      ],
+      "active": {
+        "capability": {
+          "status": "supported"
+        },
+        "eviction_reason": null,
+        "ownership": "shared_scene",
+        "progress": 0.17477469146251678,
+        "proxy_bounds": {
+          "height": 34.79639434814453,
+          "width": 129.2252197265625,
+          "x": 402.9729614257813,
+          "y": 253.25
+        },
+        "proxy_kind": "live_proxy",
+        "session_id": "showcase-hero-transition",
+        "shared_id": "showcase-hero",
+        "source_element_id": "hero-thumb",
+        "status": "active",
+        "target_element_id": "hero-detail"
+      },
+      "unmounted": {
+        "groups": [],
+        "identities": [],
+        "tracks": []
+      },
+      "evicted": {
+        "capability": null,
+        "eviction_reason": "SharedElement unmounted",
+        "ownership": "shared_scene",
+        "progress": 0.17477469146251678,
+        "proxy_bounds": null,
+        "proxy_kind": null,
+        "session_id": "showcase-hero-transition",
+        "shared_id": "showcase-hero",
+        "source_element_id": "hero-thumb",
+        "status": "evicted",
+        "target_element_id": "hero-detail"
+      },
+      "box_removed": "NODE_NOT_FOUND",
+      "rejected": [
+        {
+          "id": "showcase-animated-toggle-btn",
+          "code": "HOST_ACTION_FAILED",
+          "reason": "NODE_NOT_FOUND"
+        },
+        {
+          "id": "showcase-close-dialog-btn",
+          "code": "HOST_ACTION_FAILED",
+          "reason": "NODE_NOT_FOUND"
+        }
+      ],
+      "frames": [
+        65,
+        68,
+        73
+      ],
+      "open_click": [
+        59,
+        267
+      ],
+      "dialog_owner": {
+        "node": 678,
+        "source": "unavailable",
+        "reason": "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
+      },
+      "dismiss": [
+        640,
+        850
+      ],
+      "dialog_removed": "NODE_NOT_FOUND",
+      "label": "dialog:closed",
+      "dialog_bounds": {
+        "coordinateSpace": "window-logical",
+        "height": 127.25,
+        "scaleFactor": 1.0,
+        "width": 250.96875,
+        "x": 514.515625,
+        "y": 756.375
+      },
+      "dialog_delta_pixels": 10669,
+      "revisions": [
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "client_tree_rss_kib": 897320
+    }
+  ],
+  "reloaded": "gen-2"
+}

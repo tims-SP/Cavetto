@@ -6,6 +6,9 @@ import {LockHub} from "./web-locks.ts";
 import {rpc,workerEvents} from "./bridge.cjs";
 import {encodeMessage} from "./thread-message.ts";
 
+import {FileHub} from "./thread-file-host.ts";
+import type {FileRequest,FileReply} from "./thread-file-protocol.ts";
+import type {StdioFrame} from "./worker-stdio.ts";
 import {SocketHub} from "./thread-net-host.ts";
 import type {NetRequest,NetReply} from "./thread-net-protocol.ts";
 
@@ -34,8 +37,8 @@ function flush(to:number,queue:Backlog) {
   }
   backlog.delete(to);
 }
-function reply(to:number,frame:Reply|NetReply):boolean {
-  if (to===0) { if(frame.kind==="net")return false; deliver(frame);return true; }
+export function reply(to:number,frame:Reply|NetReply|FileReply|StdioFrame):boolean {
+  if (to===0) { if(frame.kind==="net" || frame.kind==="stdio" || frame.kind==="file")return false; deliver(frame);return true; }
   if (!workerEvents.has(to)) return false;
   let text:string;
   try { text=encodeMessage(frame); }
@@ -60,9 +63,11 @@ function reply(to:number,frame:Reply|NetReply):boolean {
 }
 const locks=new LockHub(reply);
 const sockets=new SocketHub(reply);
-export function service(from:number,frame:Request|NetRequest) {
+const files=new FileHub(reply);
+export function service(from:number,frame:Request|NetRequest|FileRequest) {
   switch(frame.kind) {
     case "net": return sockets.accept(from,frame);
+    case "file": return void files.accept(from,frame);
     case "join": {
       const channels=subscriptions.get(from)??new Map<number,string>();
       channels.set(frame.id,frame.name);
@@ -101,6 +106,7 @@ export function service(from:number,frame:Request|NetRequest) {
 }
 export function disconnect(id:number) {
   sockets.disconnect(id);
+  files.disconnect(id);
   subscriptions.delete(id);
   backlog.delete(id);
   locks.remove(id);

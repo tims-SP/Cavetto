@@ -1,0 +1,1421 @@
+{
+  "desktop_sha256": "de09da997f05a5e17a344a27c86f376cf0762f7bdb8d7ce20a6781a7b51eeb6a",
+  "display": "Linux Xvfb",
+  "chooser": "XDG GTK",
+  "target": "linux-registry",
+  "events": [
+    {
+      "event": "created",
+      "target": "linux-registry",
+      "release_sha256": "b69fb03c1e8e4e594e9cfcc2c3ae519b86b8d932495b8e7f43116a0581e66eaa"
+    },
+    {
+      "event": "provisioned",
+      "target": "linux-registry",
+      "publisher": "e162bf47c78047b3a9aa19b73982ebaf32db8d6c55e55bc8da016c0d9cc4fdc1"
+    },
+    {
+      "event": "published",
+      "target": "linux-registry",
+      "version": 1,
+      "signed_sha256": "ba2758668f3197fe27bd55a67fabb2127b4f69c8ee2e9034548ceaa2bb25a553",
+      "source_sha256": "fdd627fc37ef264b7d08b11c1f249a9c4de61f8e7c82b632a23cd850b2902340",
+      "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+      "release_sha256": "6b27b45fe006f0a5ce11b13e1051adebb8db3f5df63005b397c741d39d19bcdc",
+      "failing_trial": false
+    },
+    {
+      "event": "verified",
+      "target": "linux-registry",
+      "publisher_sha256": "e162bf47c78047b3a9aa19b73982ebaf32db8d6c55e55bc8da016c0d9cc4fdc1",
+      "versions": [
+        1
+      ],
+      "desktop_environment": "isolated-x11",
+      "rendering": "default"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-apps.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Apps",
+      "point": [
+        374,
+        28
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-manage-packages.png",
+      "sha256": "c0a6fad14551766d10e1d34bbad66be72da4a6e92e398035aa8b06024ee569c1"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Manage packages",
+      "point": [
+        875,
+        86
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-library.png",
+      "sha256": "91e1fcb4bdc48540edc0c37c7e0ec3c412861df811491b16579b9098c867baea"
+    },
+    {
+      "event": "empty",
+      "target": "linux-registry"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Browse registry",
+      "point": [
+        319,
+        92
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-preview-access.png",
+      "sha256": "db75a6c0843fc00afb47a395051a113fb5cdc141612b58ba15976937291e343f"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose access file",
+      "point": [
+        185,
+        145
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "cancelled"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-closed-picker.png",
+      "sha256": "404d2a2022b0a6cbc52fa2d9cbdbaffa807f0953994949d2ede72802ae4cb623"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose access file",
+      "point": [
+        185,
+        180
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "Cancel button"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-cancelled-picker.png",
+      "sha256": "db75a6c0843fc00afb47a395051a113fb5cdc141612b58ba15976937291e343f"
+    },
+    {
+      "event": "empty",
+      "target": "linux-registry"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose access file",
+      "point": [
+        185,
+        145
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "desktop.access"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-preview-connect.png",
+      "sha256": "6e06ede140acc8b9ec6af50d9b5be6642aac6a4fd22adfd75071d5c8f681ecdf"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Connect",
+      "point": [
+        312,
+        161
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-preview-listing.png",
+      "sha256": "2b8e1342899755c11ede46015a66681b10cdacf6507236e636896a1c776b7349"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose v1",
+      "point": [
+        88,
+        291
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-preview-selected.png",
+      "sha256": "c4bcee08dd347c06cb75d4992a362e97b9db1c7279c843a19b705893e9745c5c"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose public key",
+      "point": [
+        183,
+        287
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "other.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-wrong-key.png",
+      "sha256": "6e2308eb24f79cb16c02df7d25fd1b6e4ed9787573e6cef24532cc83c233217b"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Download and verify",
+      "point": [
+        348,
+        321
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-wrong-rejected.png",
+      "sha256": "81a214099655392d1040b9fe4e88160ce99055b94346be60538c0cce32f7ae1e"
+    },
+    {
+      "event": "empty",
+      "target": "linux-registry"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose public key",
+      "point": [
+        183,
+        356
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-preview-key.png",
+      "sha256": "6e2308eb24f79cb16c02df7d25fd1b6e4ed9787573e6cef24532cc83c233217b"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Download and verify",
+      "point": [
+        348,
+        321
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-preview-review.png",
+      "sha256": "51a3856375e5ff5be1503f26f1f6f8b6223e70d0e99c66f368462639d14669fd"
+    },
+    {
+      "event": "trusted-fingerprint",
+      "target": "linux-registry",
+      "version": 1,
+      "sha256": "e162bf47c78047b3a9aa19b73982ebaf32db8d6c55e55bc8da016c0d9cc4fdc1"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Cancel",
+      "point": [
+        62,
+        452
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-preview-cancel.png",
+      "sha256": "91e1fcb4bdc48540edc0c37c7e0ec3c412861df811491b16579b9098c867baea"
+    },
+    {
+      "event": "empty",
+      "target": "linux-registry"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Browse registry",
+      "point": [
+        319,
+        92
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-access.png",
+      "sha256": "db75a6c0843fc00afb47a395051a113fb5cdc141612b58ba15976937291e343f"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose access file",
+      "point": [
+        185,
+        145
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "desktop.access"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-connect.png",
+      "sha256": "6e06ede140acc8b9ec6af50d9b5be6642aac6a4fd22adfd75071d5c8f681ecdf"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Connect",
+      "point": [
+        312,
+        161
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-listing.png",
+      "sha256": "2b8e1342899755c11ede46015a66681b10cdacf6507236e636896a1c776b7349"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose v1",
+      "point": [
+        88,
+        291
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-selected.png",
+      "sha256": "c4bcee08dd347c06cb75d4992a362e97b9db1c7279c843a19b705893e9745c5c"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose public key",
+      "point": [
+        183,
+        287
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-key.png",
+      "sha256": "6e2308eb24f79cb16c02df7d25fd1b6e4ed9787573e6cef24532cc83c233217b"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Download and verify",
+      "point": [
+        348,
+        321
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-review.png",
+      "sha256": "51a3856375e5ff5be1503f26f1f6f8b6223e70d0e99c66f368462639d14669fd"
+    },
+    {
+      "event": "trusted-fingerprint",
+      "target": "linux-registry",
+      "version": 1,
+      "sha256": "e162bf47c78047b3a9aa19b73982ebaf32db8d6c55e55bc8da016c0d9cc4fdc1"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Trust and install",
+      "point": [
+        174,
+        452
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-installed.png",
+      "sha256": "3a9969de66be0be7c470d5e39ae5b9bd2130e483dc393036ab7a1217f50fc8a8"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-registry",
+      "id": "org.example.notes",
+      "version": 1,
+      "digest": "ba2758668f3197fe27bd55a67fabb2127b4f69c8ee2e9034548ceaa2bb25a553"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-opened.png",
+      "sha256": "69405adf02cd36b46fa36b0baab06f342802dee1f0c41f639a46aa1144034f6e"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-edited.png",
+      "sha256": "76c73e7217159b1704e884ea358baa7fc1edab662d8946f1820c421676053c2f"
+    },
+    {
+      "event": "edited",
+      "target": "linux-registry",
+      "characters": 11,
+      "blurred": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-saved.png",
+      "sha256": "03bc78c217300a3a4c4d9c89dd62ad45d458a6295a71b071a3dcb24183701bcd"
+    },
+    {
+      "event": "saved",
+      "target": "linux-registry",
+      "version": 1
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-first-closed.png",
+      "sha256": "474b4e5dd241c8c6f97e4fd6ccd9c15be67b521a0c9ca47f3b0326fdeffca898"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "published",
+      "target": "linux-registry",
+      "version": 2,
+      "signed_sha256": "3fe200d19296c88a51a1a7898b304a64956ca495636499a0d92b2c2e36436255",
+      "source_sha256": "0d41bda2207097dcc46367fce7586f6cfe3ae2104467b37e23ada5719e69d983",
+      "config_sha256": "b8e0f843caa6457a16e9f308f5394ddf7977200fe759dddb6b7e01241d6fe7fb",
+      "release_sha256": "60ac7d3e9f7add5e5a2075b36d138aca0d0c9d0731cf68c3399ef0bb656344cf",
+      "failing_trial": false
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Browse registry",
+      "point": [
+        319,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-interrupted-access.png",
+      "sha256": "db75a6c0843fc00afb47a395051a113fb5cdc141612b58ba15976937291e343f"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose access file",
+      "point": [
+        185,
+        145
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "desktop.access"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-interrupted-connect.png",
+      "sha256": "6e06ede140acc8b9ec6af50d9b5be6642aac6a4fd22adfd75071d5c8f681ecdf"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Connect",
+      "point": [
+        312,
+        161
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-interrupted-listing.png",
+      "sha256": "f209d6f6cc9088e9fb122e838f272ac82c67211c3201cd92a7aa7032e1db43ea"
+    },
+    {
+      "event": "visible-order",
+      "target": "linux-registry",
+      "versions": [
+        2,
+        1
+      ]
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose v2",
+      "point": [
+        89,
+        291
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-interrupted-selected.png",
+      "sha256": "bd8cd7a26a3b9193f78299a508629813268d403a8ec2c564d1d60b061a15b20a"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose public key",
+      "point": [
+        183,
+        287
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-interrupted-key.png",
+      "sha256": "be916574ed061a8c62e0011d0beb8a173357ec94f16491fd08a23d42040e1b59"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Download and verify",
+      "point": [
+        348,
+        321
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-offline.png",
+      "sha256": "229d5ce9aaae9986b462700e0ff4b46cd8473b000c9da2eb857bf2725b393de4"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Back",
+      "point": [
+        62,
+        356
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-offline-list.png",
+      "sha256": "f209d6f6cc9088e9fb122e838f272ac82c67211c3201cd92a7aa7032e1db43ea"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Back",
+      "point": [
+        62,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-offline-library.png",
+      "sha256": "b0378223e5bb1faee321507f90b7d02e275384d11e13435fc277206a9ea3e888"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Open",
+      "point": [
+        78,
+        222
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-registry",
+      "id": "org.example.notes",
+      "version": 1,
+      "digest": "ba2758668f3197fe27bd55a67fabb2127b4f69c8ee2e9034548ceaa2bb25a553"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-offline-opened.png",
+      "sha256": "03109b0f0da42a9e29b51c14b7aeceee6b119d225f6394801b3a42385e57e7ed"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "discovery-offline-closed.png",
+      "sha256": "474b4e5dd241c8c6f97e4fd6ccd9c15be67b521a0c9ca47f3b0326fdeffca898"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "offline-preserved",
+      "target": "linux-registry",
+      "version": 1
+    },
+    {
+      "event": "desktop-closed",
+      "target": "linux-registry",
+      "session": "discovery",
+      "exit": 0
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-apps.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Apps",
+      "point": [
+        374,
+        28
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-manage-packages.png",
+      "sha256": "b79a99cd6eacbf88865f751870ab0d6e2cadf355ae947dc24ca5fca94ac08b07"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Manage packages",
+      "point": [
+        875,
+        86
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-library.png",
+      "sha256": "b0378223e5bb1faee321507f90b7d02e275384d11e13435fc277206a9ea3e888"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Browse registry",
+      "point": [
+        319,
+        92
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-expired-access.png",
+      "sha256": "db75a6c0843fc00afb47a395051a113fb5cdc141612b58ba15976937291e343f"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose access file",
+      "point": [
+        185,
+        145
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "expired.access"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-expired-connect.png",
+      "sha256": "6e06ede140acc8b9ec6af50d9b5be6642aac6a4fd22adfd75071d5c8f681ecdf"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Connect",
+      "point": [
+        312,
+        161
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-expired-rejected.png",
+      "sha256": "2acfb60b3a482d17b9fa3dfd80b616d529ecf134e050f335666529e2f6ce157d"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Back",
+      "point": [
+        62,
+        196
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-fresh.png",
+      "sha256": "b0378223e5bb1faee321507f90b7d02e275384d11e13435fc277206a9ea3e888"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Browse registry",
+      "point": [
+        319,
+        92
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-access.png",
+      "sha256": "db75a6c0843fc00afb47a395051a113fb5cdc141612b58ba15976937291e343f"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose access file",
+      "point": [
+        185,
+        145
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "desktop.access"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-connect.png",
+      "sha256": "6e06ede140acc8b9ec6af50d9b5be6642aac6a4fd22adfd75071d5c8f681ecdf"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Connect",
+      "point": [
+        312,
+        161
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-listing.png",
+      "sha256": "f209d6f6cc9088e9fb122e838f272ac82c67211c3201cd92a7aa7032e1db43ea"
+    },
+    {
+      "event": "visible-order",
+      "target": "linux-registry",
+      "versions": [
+        2,
+        1
+      ]
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose v2",
+      "point": [
+        89,
+        291
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-selected.png",
+      "sha256": "bd8cd7a26a3b9193f78299a508629813268d403a8ec2c564d1d60b061a15b20a"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose public key",
+      "point": [
+        183,
+        287
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-key.png",
+      "sha256": "be916574ed061a8c62e0011d0beb8a173357ec94f16491fd08a23d42040e1b59"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Download and verify",
+      "point": [
+        348,
+        321
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-in-flight.png",
+      "sha256": "6d6f666fd1b88c49d354f874cbd68f874627b3ed2a871f516486cc0d5203ff1f"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Cancel",
+      "point": [
+        62,
+        162
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-cancelled-download.png",
+      "sha256": "be916574ed061a8c62e0011d0beb8a173357ec94f16491fd08a23d42040e1b59"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Download and verify",
+      "point": [
+        348,
+        321
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-review.png",
+      "sha256": "2c9fdc49d84fdb38609d0dafa4a7dbf11ed42f44994883ed8137bc1d7480a428"
+    },
+    {
+      "event": "trusted-fingerprint",
+      "target": "linux-registry",
+      "version": 2,
+      "sha256": "e162bf47c78047b3a9aa19b73982ebaf32db8d6c55e55bc8da016c0d9cc4fdc1"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Trust and update",
+      "point": [
+        178,
+        479
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-installed.png",
+      "sha256": "ac48050972e208e23b23d3236a6946ea0a4810ff5c5513a2a656d2ac2967d459"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": 1
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-registry",
+      "id": "org.example.notes",
+      "version": 2,
+      "digest": "3fe200d19296c88a51a1a7898b304a64956ca495636499a0d92b2c2e36436255"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-opened.png",
+      "sha256": "5f0261eef495246accdb5353f19ebb7fb80d51fd1e638ac473a20c48ecdc1490"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-edited.png",
+      "sha256": "746c97dbc246288a2e4a1d4659b8a86eb2fc9eb58fd0f7bc8777f620229188f2"
+    },
+    {
+      "event": "edited",
+      "target": "linux-registry",
+      "characters": 10,
+      "blurred": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-saved.png",
+      "sha256": "bae10269a4afed88e973178f609d0944bef14288c82d6882ba53f94079c980bc"
+    },
+    {
+      "event": "saved",
+      "target": "linux-registry",
+      "version": 2
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-updated-closed.png",
+      "sha256": "7d5166a92f66d685b669d1a631c490f338028492392c0de918ad854f81264f8d"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": 1
+    },
+    {
+      "event": "published",
+      "target": "linux-registry",
+      "version": 9,
+      "signed_sha256": "d03322e9a5c97dba25a42950c218bdf4296b9b84e35e934722a662da69a05144",
+      "source_sha256": "04be740ef011c26451b9a8f3f5f7a922ec6888d2775bc6aa059060c348de904e",
+      "config_sha256": "78235a7679604ffeb18dfd30814f86a386a491077a6076d15c47e26dfe4f72ed",
+      "release_sha256": "afa690c1b96908fd138c7b71d49ef7d6c8dd2f7d1112bac7557771a05aeef5a8",
+      "failing_trial": false
+    },
+    {
+      "event": "published",
+      "target": "linux-registry",
+      "version": 10,
+      "signed_sha256": "7e60c1819cf771dec3c0ae05bee7811854ab8751ee1b77106fba18a7d956dbcf",
+      "source_sha256": "efc74972a204b6609987b8e52ee4aeaacf6724b2771219733de8662c2107129d",
+      "config_sha256": "8c994d476a25f5921294a2365ab3d819c26afb9c36e64deb00d3fb39a684c0df",
+      "release_sha256": "a691fd1623857aef53265e78ffe208badeff67172e9ae8b2de2b1e3c860c0908",
+      "failing_trial": false
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Browse registry",
+      "point": [
+        319,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-pages-access.png",
+      "sha256": "db75a6c0843fc00afb47a395051a113fb5cdc141612b58ba15976937291e343f"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose access file",
+      "point": [
+        185,
+        145
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "desktop.access"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-pages-connect.png",
+      "sha256": "63af321801a09208718749b2b246d4d8581cc115d593e12e62836efa2160bcb7"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Connect",
+      "point": [
+        312,
+        161
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-latest.png",
+      "sha256": "c7430db537e115d9dff0f670553a2df2a5b48ec45401cef0e3bf42d623bb3626"
+    },
+    {
+      "event": "visible-order",
+      "target": "linux-registry",
+      "versions": [
+        10,
+        9,
+        2
+      ]
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Next",
+      "point": [
+        62,
+        215
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-older.png",
+      "sha256": "20238a3b9309fc116d2d461383b04de0cfc4a32ff7e386d095aa9f31755607f2"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose v1",
+      "point": [
+        88,
+        345
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-older-selected.png",
+      "sha256": "2cf16094d378cf083390d733747e2ee5272deca35ecb4b5398def2fed3d15826"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Choose public key",
+      "point": [
+        183,
+        287
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-registry",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-older-key.png",
+      "sha256": "d3f14798a6f102248545c54b900aee4800b157f49a667f011ee79c4aef16758d"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Download and verify",
+      "point": [
+        348,
+        321
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-downgrade-blocked.png",
+      "sha256": "394406d9cfe8222d407465ef7ba4e3a44bae6d0ed66a552f7863ae1f0e91a303"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": 1
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Back",
+      "point": [
+        62,
+        356
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-older-again.png",
+      "sha256": "47e58c99588a6b421b33d7692a6903199233285e81596ac55e20e25a2bae2a1d"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Previous",
+      "point": [
+        66,
+        215
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-latest-again.png",
+      "sha256": "65779db0640ab7a7370c1eb58b69d76ca7887bf7955b94184e5687ba18dd7085"
+    },
+    {
+      "event": "visible-order",
+      "target": "linux-registry",
+      "versions": [
+        10,
+        9,
+        2
+      ]
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Back",
+      "point": [
+        62,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-verified-library.png",
+      "sha256": "a8ddbd69986b262b035745266bc6b02af954ff8aff7e17c6bfc829c7283355df"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Manage",
+      "point": [
+        164,
+        222
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-rollback-settings.png",
+      "sha256": "5fc8b09a5fb919db051fc842763d7da542babeca2daba7a8246ff34d11116ab2"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Restore previous version",
+      "point": [
+        288,
+        343
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-rollback-confirm.png",
+      "sha256": "dc4bd353d5d688f72c9d196f9b919fe5ef7e766f8f7f76bfd53b22eae15ac43f"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Restore previous version",
+      "point": [
+        204,
+        417
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-rollback-result.png",
+      "sha256": "90028a7d4038e7e69d3e5aa5eb3b2cae929d9326e631cfba72698e8a2cf2f8c6"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 2,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-registry",
+      "id": "org.example.notes",
+      "version": 1,
+      "digest": "ba2758668f3197fe27bd55a67fabb2127b4f69c8ee2e9034548ceaa2bb25a553"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-rolled-back-opened.png",
+      "sha256": "6b4c511e351fa1bd8011e7343cf2ba7a8dd5ba90cc023c86aed6a3c52e017f60"
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-rolled-back-closed.png",
+      "sha256": "474b4e5dd241c8c6f97e4fd6ccd9c15be67b521a0c9ca47f3b0326fdeffca898"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 2,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Manage",
+      "point": [
+        164,
+        256
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-delete-settings.png",
+      "sha256": "a593144dc7c134e67d1fa0ca1f9b753a6bb7f492dc1c3cd0a8943db2288bcfb6"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Uninstall and delete data",
+      "point": [
+        310,
+        397
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-delete-confirm.png",
+      "sha256": "5e431ff93200e3e719361a53e4dd72fdae2f30cede710d7e3564956e541e71c8"
+    },
+    {
+      "event": "click",
+      "target": "linux-registry",
+      "button": "Uninstall and delete data",
+      "point": [
+        203,
+        417
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-registry",
+      "image": "retry-delete-result.png",
+      "sha256": "7e6e89a371a84ac1aab0e24d1be9941c1c9448588f0d3cc79777b66c32465101"
+    },
+    {
+      "event": "selected",
+      "target": "linux-registry",
+      "highest": 2,
+      "version": null,
+      "installed": false,
+      "enabled": false,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "desktop-closed",
+      "target": "linux-registry",
+      "session": "retry",
+      "exit": 0
+    },
+    {
+      "event": "complete",
+      "target": "linux-registry",
+      "desktop_exit": 0,
+      "app_removed": true,
+      "private_data_removed": true
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev": "1db48de60229f700133a7cc01f6b31fca64f6f1f66252be8086be07c396fc090",
+    "cavetto-sdk-0.1.0.tgz": "79599cecf39a32e02b0698debcc91fc2f0a4f1a1685dddd2e07f5ab0d17c3655"
+  }
+}

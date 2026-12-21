@@ -1,5 +1,10 @@
 // Platform adapter for the eight trusted providers. Only this coordinator can
 // select a destination or access origin-private storage. No JS VM gets a path.
+import {
+  CAPTION_EXTENSIONS, CAPTION_LIMIT, VIDEO_EXTENSIONS, VIDEO_LIMIT,
+  createBrowserPlayer,
+} from "./cavetto-video.js";
+
 const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"];
 const NAMESPACE = 2 ** 32;
 const FOLDERS = {documents: "Documents", archive: "Archive"};
@@ -55,20 +60,181 @@ async function existingDirectory(dir, name) {
   }
 }
 
+async function* homeFiles(dir, prefix = "") {
+  for await (const [name, handle] of dir.entries()) {
+    const path = prefix + name;
+    if (handle.kind === "file") yield {path, handle};
+    else if (handle.kind === "directory") yield* homeFiles(handle, path + "/");
+  }
+}
+
 async function files(root) {
   const names = [];
-  for (const folder of Object.values(FOLDERS)) {
-    const dir = await root.getDirectoryHandle(folder, {create:true});
-    for await (const [name, handle] of dir.entries()) {
-      if (handle.kind === "file") names.push(folder + "/" + name);
-    }
-  }
+  for await (const {path} of homeFiles(root)) names.push(path);
   return names.sort();
 }
 
 async function digest(buffer) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)),
     byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// Use the same order as cavetto-host-images Edits::apply. The decoder applies
+// EXIF orientation before rotation, centered crop, mirror and color edits.
+const IMAGE_LIMIT = 48 * 1024 * 1024;
+const IMAGE_COUNT = 200;
+const IMAGE_EXT = ["jpg", "jpeg", "png", "gif", "bmp", "webp"];
+const PREVIEW_EDGE = 256;
+
+// The picker removes imported entries after scanning. A smaller image scan
+// would hide every remaining candidate once the first 100 were imported.
+function scanLimit(extensions) {
+  return extensions.every(ext => IMAGE_EXT.includes(ext)) ? IMAGE_COUNT : 100;
+}
+
+/** @param {ArrayBuffer} bytes @param {object} edits @param {"preview"|"export"} size */
+async function renderImage(bytes, edits, size) {
+  if (bytes.byteLength > IMAGE_LIMIT) throw new Error("Image larger than 48 MiB");
+  if (!globalThis.createImageBitmap || !globalThis.OffscreenCanvas) {
+    throw new Error("Image editing requires ImageBitmap and OffscreenCanvas");
+  }
+  const bitmap = await createImageBitmap(new Blob([bytes]));
+  try {
+    if (bitmap.width > 16384 || bitmap.height > 16384 || bitmap.width * bitmap.height > 32 * 1024 * 1024) {
+      throw new Error("Decoded image exceeds the display limit");
+    }
+    const turn = edits.rotation % 4;
+    const width = turn % 2 ? bitmap.height : bitmap.width;
+    const height = turn % 2 ? bitmap.width : bitmap.height;
+    const cropWidth = edits.square ? Math.min(width, height) : width;
+    const cropHeight = edits.square ? Math.min(width, height) : height;
+    const ratio = size === "preview" ? Math.min(1, PREVIEW_EDGE / Math.max(cropWidth, cropHeight)) : 1;
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(cropWidth * ratio)), Math.max(1, Math.round(cropHeight * ratio)));
+    const ctx = canvas.getContext("2d", {willReadFrequently:true});
+    if (!ctx) throw new Error("Image canvas unavailable");
+    ctx.scale(canvas.width / cropWidth, canvas.height / cropHeight);
+    if (edits.mirror) {
+      ctx.translate(cropWidth, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.translate(-Math.floor((width - cropWidth) / 2), -Math.floor((height - cropHeight) / 2));
+    if (turn === 1) ctx.transform(0, 1, -1, 0, width, 0);
+    if (turn === 2) ctx.transform(-1, 0, 0, -1, width, height);
+    if (turn === 3) ctx.transform(0, -1, 1, 0, 0, height);
+    ctx.drawImage(bitmap, 0, 0);
+    const brightness = Math.min(90, Math.max(-90, edits.brightness));
+    if (edits.monochrome || brightness) {
+      const rows = Math.max(1, Math.floor(524288 / canvas.width));
+      for (let y = 0; y < canvas.height; y += rows) {
+        if (y) await new Promise(resolve => setTimeout(resolve, 0));
+        const stripe = ctx.getImageData(0, y, canvas.width, Math.min(rows, canvas.height - y));
+        const pixels = stripe.data;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (edits.monochrome) {
+            const luma = Math.floor((2126 * pixels[i] + 7152 * pixels[i + 1] + 722 * pixels[i + 2]) / 10000);
+            pixels[i] = pixels[i + 1] = pixels[i + 2] = luma;
+          }
+          pixels[i] += brightness;
+          pixels[i + 1] += brightness;
+          pixels[i + 2] += brightness;
+        }
+        ctx.putImageData(stripe, 0, y);
+      }
+    }
+    const png = await canvas.convertToBlob({type:"image/png"});
+    if (png.type !== "image/png") throw new Error("PNG conversion unsupported");
+    if (size === "preview" && png.size > 288 * 1024) throw new Error("Preview exceeds display limit");
+    return png;
+  } finally {
+    bitmap.close();
+  }
+}
+
+function previewUri(png) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Cannot read preview"));
+    reader.onabort = () => reject(new Error("Preview cancelled"));
+    reader.readAsDataURL(png);
+  });
+}
+
+// Keep the full text. Earlier versions silently discarded everything after
+// 900 characters per line and after 2,000 lines. Preserve Unicode code points
+// at page breaks and reject oversized books before modifying the shelf.
+const BOOK_LIMIT = 32 * 1024 * 1024;
+const BOOK_INDEX_LIMIT = 64 * 1024 * 1024;
+function webBook(path, bytes) {
+  if (bytes.byteLength > BOOK_LIMIT) throw Error("Book larger than 32 MiB");
+  const text = new TextDecoder("utf-8", {fatal:true}).decode(bytes);
+  const passages = [], chapters = [];
+  let title = path;
+  let heading = title;
+  const label = value => [...value.slice(0, 240)].slice(0, 120).join("");
+  function push(passage) {
+    if (!passage.trim()) return;
+    if (passages.length >= 120000) throw Error("Too many passages");
+    if (chapters.at(-1)?.[1] !== heading) {
+      if (chapters.length >= 4096) throw Error("Too many chapters");
+      chapters.push([passages.length, heading]);
+    }
+    passages.push(passage);
+  }
+  function append(line) {
+    let size = 0, start = 0, end = 0;
+    for (const ch of line) {
+      const code = ch.codePointAt(0);
+      const length = code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+      if (size + length > 900) {
+        push(line.slice(start, end));
+        start = end;
+        size = 0;
+      }
+      end += ch.length;
+      size += length;
+    }
+    push(line.slice(start));
+  }
+  if (/\.html?$/i.test(path)) {
+    // Template contents remain inert. Never mount them into the document,
+    // load a linked resource, or interpret script and styling as book text.
+    const template = document.createElement("template");
+    template.innerHTML = text;
+    const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) {
+      const parent = node.parentElement;
+      if (parent?.closest("script,style,template,noscript,nav,svg,[hidden]")) continue;
+      const line = node.data.trim();
+      if (!line) continue;
+      if (parent?.matches("title")) {
+        title = heading = label(line);
+        continue;
+      }
+      if (parent?.closest("h1,h2,h3,h4,h5,h6")) heading = label(line);
+      append(line);
+    }
+    template.content.replaceChildren();
+  } else {
+    const markdown = /\.(md|markdown)$/i.test(path);
+    for (const [raw] of text.matchAll(/[^\r\n]+/g)) {
+      let line = raw.trim();
+      if (!line) continue;
+      if (markdown && /^#{1,6}\s/.test(line)) {
+        line = line.replace(/^#{1,6}\s+/, "");
+        heading = label(line);
+      } else if (/^(Chapter |CHAPTER )/.test(line) || (line.startsWith("第") && line.includes("章") && line.length < 240)) {
+        heading = label(line);
+      }
+      append(line);
+    }
+  }
+  if (!passages.length) throw Error("No readable text in this publication");
+  return {title, chapters, passages};
+}
+
+function chapterAt(record, position) {
+  return record.chapters?.findLast(([start]) => start <= position)?.[1] ?? "Section 1";
 }
 
 async function exportData(folder, record) {
@@ -83,7 +249,10 @@ async function exportData(folder, record) {
 const LAST_SAVE = "last-save.json";
 const STATE_PATHS = {
   "shell.json": ["system", "presentation", "shell.json"],
+  "workspace.json": ["system", "presentation", "workspace.json"],
   "board.json": ["sandboxes", "staging-board", "business", "board.json"],
+  "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
+  "reader-source.json": ["sandboxes", "feed-reader", "business", "reader-source.json"],
   "last-save.json": ["sandboxes", "file-manager", "business", "last-save.json"],
   "home.json": ["sandboxes", "home", "business", "home.json"],
   "home.previous.json": ["sandboxes", "home", "business", "home.previous.json"],
@@ -94,9 +263,10 @@ const STATE_PATHS = {
 const SANDBOX_AREAS = ["storage", "business", "cache"];
 
 function statePath(key) {
-  const path = STATE_PATHS[key];
-  if (!path) throw Error("Unknown Foundation state key: " + key);
-  return path;
+  if (typeof key !== "string" || !Object.hasOwn(STATE_PATHS, key)) {
+    throw Error("Unknown Foundation state key: " + key);
+  }
+  return STATE_PATHS[key];
 }
 
 async function directoryPath(start, segments, create) {
@@ -105,20 +275,25 @@ async function directoryPath(start, segments, create) {
   return dir;
 }
 
-async function readPath(root, segments, fallback) {
+async function readPath(root, segments, fallback, limit = Infinity) {
   try {
     const dir = await directoryPath(root, segments.slice(0, -1), false);
     const handle = await existing(dir, segments[segments.length - 1]);
-    return handle ? JSON.parse(await (await handle.getFile()).text()) : fallback;
+    if (!handle) return fallback;
+    const file = await handle.getFile();
+    if (file.size > limit) throw Error("Saved state exceeds the size limit");
+    return JSON.parse(await file.text());
   } catch (error) {
     if (error.name === "NotFoundError") return fallback;
     throw error;
   }
 }
 
-async function writePath(root, segments, value) {
+async function writePath(root, segments, value, limit = Infinity) {
+  const data = new Blob([JSON.stringify(value)], {type:"application/json"});
+  if (data.size > limit) throw Error("Saved state exceeds the size limit");
   const dir = await directoryPath(root, segments.slice(0, -1), true);
-  await write(dir, segments[segments.length - 1], JSON.stringify(value));
+  await write(dir, segments[segments.length - 1], data);
 }
 
 async function directoryStats(dir) {
@@ -173,10 +348,15 @@ async function migrateLegacyHome(root, home) {
     const target = await folderHandle(home, folder);
     for await (const [name, handle] of legacy.entries()) {
       if (handle.kind !== "file") continue;
-      if (!await existing(target, name)) {
-        await write(target, name, await (await handle.getFile()).arrayBuffer());
+      // A previous interrupted copy or a same-name user file can already
+      // exist. Only remove an old copy after verifying the destination.
+      const source = await handle.getFile();
+      let destination = await existing(target, name);
+      if (!destination) destination = await write(target, name, source);
+      const copy = await destination.getFile();
+      if (source.size === copy.size && await digest(await source.arrayBuffer()) === await digest(await copy.arrayBuffer())) {
+        await legacy.removeEntry(name);
       }
-      await legacy.removeEntry(name);
     }
     let remaining = false;
     for await (const _ of legacy.entries()) {
@@ -291,8 +471,162 @@ async function save(root, folder, {file, name, sha256, bytes}, verifying) {
   return {status:"unknown"};
 }
 
-async function openLibrary(installation) {
+// Resolve every deletion target before touching either backend. The eight
+// active built-ins have no retained or individually removable sandboxes.
+function cleanupPlan(scope, app) {
+  const system = [["system", "cache"]];
+  const apps = APPS.map(id => ["sandboxes", id, "cache"]);
+  if (scope === "app_caches" || scope === "apps") {
+    if (app == null) return {scope:"app_caches:all", paths:apps};
+    if (!APPS.includes(app)) throw Error("Unknown application cache");
+    return {scope:"app_caches:" + app, paths:[["sandboxes", app, "cache"]]};
+  }
+  if (scope === "retained" || scope === "retained_app_sandbox") {
+    throw Error("UNSUPPORTED_CAPABILITY: no retained Web Preview sandbox");
+  }
+  if (app != null) throw Error("Only app_caches accepts an application ID");
+  if (scope === "system_caches" || scope === "system") return {scope:"system_caches", paths:system};
+  if (scope === "all_caches" || scope === "caches") return {scope:"all_caches", paths:system.concat(apps)};
+  throw Error("Unknown cache cleanup scope");
+}
+
+function cleanupReceipt(plan, root, bytes, files) {
+  return {
+    scope:plan.scope,
+    reclaimed_bytes:bytes,
+    reclaimed_files:files,
+    cleared_paths:plan.paths.map(parts => root + "/" + parts.join("/")),
+    cavetto_home_untouched:true,
+  };
+}
+
+function relativeParts(relative) {
+  if (typeof relative !== "string" || !relative || /[\\\u0000-\u001f\u007f]/.test(relative) ||
+      relative.split("/").some(part => !part || part.startsWith("."))) {
+    throw Error("Choose a visible file inside the library");
+  }
+  return relative.split("/");
+}
+
+// A Files action may open the browser's own picker, but cannot choose a
+// source path or a destination. The file handle never leaves the coordinator.
+const IMPORT_LIMIT = 32 * 1024 * 1024;
+function plainImportName(name) {
+  return typeof name === "string" && name.length > 0 && !name.startsWith(".") && name === name.trim() &&
+    !/[/\\\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(name) &&
+    new TextEncoder().encode(name).length <= 255;
+}
+
+function supportedImport(name, extensions) {
+  return name.includes(".") && extensions.includes(name.split(".").pop().toLowerCase());
+}
+
+// Mirror the native Files provider. The storage inventory and media scans
+// have different scopes and must not be forwarded to the Files VM.
+function fileManagerNames(paths, extensions) {
+  const visible = [];
+  for (const path of paths) {
+    if (typeof path !== "string") continue;
+    const parts = path.split("/");
+    let allowed = false;
+    if (parts.length === 2) {
+      const [folder, name] = parts;
+      if (folder === "Imports") {
+        allowed = plainImportName(name) && supportedImport(name, extensions);
+      } else {
+        allowed = Object.values(FOLDERS).includes(folder) && /^article-[0-9a-f]{16}\.txt$/.test(name);
+      }
+    } else if (parts.length === 3) {
+      allowed = /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path) ||
+        /^Documents\/images\/image-[0-9a-f]{16}\.png$/.test(path);
+    }
+    if (!allowed) continue;
+    if (visible.length >= 4096) return null;
+    visible.push(path);
+  }
+  // Reserve 64 KiB in the 1 MiB Files Worker mailbox for the envelope,
+  // storage summary, save task and receipt. Never present a truncated list.
+  return new TextEncoder().encode(JSON.stringify(visible)).length <= 960 * 1024 ? visible : null;
+}
+
+async function importFile(library, extensions, file, cancelled) {
+  if (!file) return "Selection cancelled.";
+  const name = file.name;
+  if (!plainImportName(name)) {
+    return "Choose a visible file with a shorter, plain name.";
+  }
+  if (!supportedImport(name, extensions)) {
+    return "Unsupported format. Choose a photo, text or HTML book, or video.";
+  }
+  const caption = CAPTION_EXTENSIONS.includes(name.split(".").pop().toLowerCase());
+  if (caption && (!file.size || file.size > CAPTION_LIMIT)) return "Choose nonempty subtitles up to 512 KiB.";
+  if (!file.size || file.size > IMPORT_LIMIT) return "Choose a nonempty file up to 32 MiB.";
+  const destination = "Imports/" + name;
+  const bytes = await file.arrayBuffer();
+  if (bytes.byteLength !== file.size) return "The source changed during import. Try again.";
+  const hash = await digest(bytes);
+  if (cancelled()) return "Selection cancelled.";
+  try {
+    await library.writeHome(destination, bytes);
+  } catch (error) {
+    return error.message?.startsWith("conflict:") ? "Already exists. Existing file unchanged." :
+      "Could not write to Home. Check your available storage.";
+  }
+  try {
+    if (await digest(await library.readHome(destination, IMPORT_LIMIT)) === hash) {
+      return {message:"Imported · " + destination, destination};
+    }
+  } catch {
+    // A read failure after a committed write cannot establish a failed write.
+  }
+  return "Could not verify the copy. Check Files before retrying.";
+}
+
+function chooseImport(library, extensions, localFiles, gesture) {
+  let stopped = false;
+  const choice = localFiles.chooseLocalFile(gesture, extensions);
+  const result = choice.result.then(async ({file, code}) => {
+    if (code === "DENIED") return "Select Import a file directly in the browser to allow file access.";
+    if (code === "TIMEOUT") return "Selection timed out. Choose a file again.";
+    if (code === "BUSY") return "Finish choosing the other file first.";
+    try { return await importFile(library, extensions, file, () => stopped); }
+    catch { return "Could not read that file. Choose an accessible file."; }
+  });
+  return {cancel() { stopped = true; choice.cancel(); }, result};
+}
+
+// The page stores the parsed projection, never a filename or the original
+// XML. A restart only reads this private local copy and never resubmits it.
+const READER_SOURCE = "reader-source.json";
+const READER_LIMIT = 9 << 20; // 2 MiB feed, duplicated page/export text and JSON escaping
+async function checkedArticles(records) {
+  if (!Array.isArray(records) || !records.length || records.length > 64) {
+    throw Error("Invalid article count");
+  }
+  const result = new Map();
+  const encoder = new TextEncoder();
+  for (const item of records) {
+    const {reader, text} = item ?? {};
+    const {id, title, pages} = reader ?? {};
+    if (typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id) || result.has(id) ||
+        typeof title !== "string" || title.length > 2048 || Array.from(title).length > 1024 ||
+        typeof text !== "string" || !text.startsWith(title + "\n") ||
+        !Array.isArray(pages) || !pages.length || pages.length > Math.ceil((256 << 10) / 320) ||
+        !pages.every(page => typeof page === "string" && page.length <= 640 && Array.from(page).length <= 320) ||
+        !text.endsWith("\n\n" + pages.join("") + "\n")) throw Error("Invalid article");
+    const bytes = encoder.encode(text);
+    if (bytes.length > (256 << 10) || await digest(bytes) !== id) throw Error("Damaged article");
+    result.set(id, {reader:{id, title, pages}, text});
+  }
+  // Keep headroom for the state envelope in the 8 MiB Reader mailbox.
+  const payload = JSON.stringify(Array.from(result.values(), item => item.reader));
+  if (encoder.encode(payload).length > (7 << 20)) throw Error("Reader data is too large");
+  return result;
+}
+
+export async function openLibrary(installation) {
   const name = installation ? "cavetto-foundation-" + installation : "cavetto-foundation";
+  const lock = "cavetto-save/" + name;
   if (navigator.storage?.getDirectory && navigator.locks) {
     const root = await (await navigator.storage.getDirectory())
       .getDirectoryHandle(name, {create:true});
@@ -305,19 +639,17 @@ async function openLibrary(installation) {
         await directoryPath(sandboxes, [app, area], true);
       }
     }
-    await migrateLegacyHome(root, home);
-    const opfsSpaceReport = async () => {
+    await navigator.locks.request(lock, () => migrateLegacyHome(root, home));
+    const opfsSpaceReport = async (includeEntries = true) => {
       const homeEntries = [];
       let homeBytes = 0;
-      for (const folder of Object.values(FOLDERS)) {
-        const dir = await folderHandle(home, folder);
-        for await (const [fname, handle] of dir.entries()) {
-          if (handle.kind === "file") {
-            const f = await handle.getFile();
-            const buf = await f.arrayBuffer();
-            homeBytes += f.size;
-            homeEntries.push({ relative_path: `${folder}/${fname}`, bytes: f.size, sha256: await digest(buf) });
-          }
+      let homeCount = 0;
+      for await (const {path, handle} of homeFiles(home)) {
+        const file = await handle.getFile();
+        homeCount += 1;
+        homeBytes += file.size;
+        if (includeEntries) {
+          homeEntries.push({relative_path:path, bytes:file.size, sha256:await digest(await file.arrayBuffer())});
         }
       }
       homeEntries.sort((a, b) => a.relative_path.localeCompare(b.relative_path));
@@ -353,84 +685,52 @@ async function openLibrary(installation) {
         cavetto_home: {
           root: `OPFS:${name}/home`,
           total_bytes: homeBytes,
-          file_count: homeEntries.length,
-          entries: homeEntries,
+          file_count: homeCount,
+          ...(includeEntries ? {entries:homeEntries} : {}),
         },
         host_directory_sync_supported: false,
         host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web OPFS included)",
       };
     };
-    const cleanupOpfsCaches = async () => {
-      let reclaimedBytes = 0;
-      let reclaimedFiles = 0;
-      const cleared = [];
-      for (const app of APPS) {
-        const cacheDir = await directoryPath(sandboxes, [app, "cache"], true);
-        const stats = await clearDirectory(cacheDir);
-        reclaimedBytes += stats.bytes;
-        reclaimedFiles += stats.files;
-        cleared.push(`OPFS:${name}/sandboxes/${app}/cache`);
-      }
-      return {
-        scope: "all_caches",
-        reclaimed_bytes: reclaimedBytes,
-        reclaimed_files: reclaimedFiles,
-        cleared_paths: cleared,
-        cavetto_home_untouched: true,
-      };
-    };
-    const uninstallOpfs = async (app, level) => {
-      const requested = app || "foundation";
-      const targets = requested === "foundation" ? APPS : APPS.includes(requested) ? [requested] : [];
-      let reclaimedBytes = 0;
-      let reclaimedFiles = 0;
-      if (level === "delete_app_data" || level === "delete-app-data") {
-        for (const target of targets) {
-          const dir = await existingDirectory(sandboxes, target);
-          if (!dir) continue;
-          const stats = await directoryStats(dir);
-          reclaimedBytes += stats.bytes;
-          reclaimedFiles += stats.files;
-          await sandboxes.removeEntry(target, {recursive:true});
+    const cleanupOpfsCaches = async (scope, app) => {
+      const plan = cleanupPlan(scope, app);
+      return navigator.locks.request("cavetto-cache/" + name, async () => {
+        let bytes = 0;
+        let files = 0;
+        for (const path of plan.paths) {
+          const cacheDir = await directoryPath(root, path, true);
+          const stats = await clearDirectory(cacheDir);
+          bytes += stats.bytes;
+          files += stats.files;
         }
-      }
-      return {
-        app: requested,
-        level,
-        grants_revoked: true,
-        reclaimed_bytes: reclaimedBytes,
-        reclaimed_files: reclaimedFiles,
-        sandbox_retained: level === "retain",
-        cavetto_home_preserved: true,
-      };
+        return cleanupReceipt(plan, "OPFS:" + name, bytes, files);
+      });
     };
-    const relativeParts = relative => {
-      if (typeof relative !== "string" || !relative || relative.startsWith("/") ||
-          relative.includes("\\") || relative.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) {
-        throw Error("Choose a visible file inside the library");
-      }
-      return relative.split("/");
-    };
-    const readHome = async relative => {
+    const homeBlob = async (relative, limit = Infinity) => {
       const parts = relativeParts(relative);
       const dir = await directoryPath(home, parts.slice(0, -1), false);
       const handle = await existing(dir, parts[parts.length - 1]);
       if (!handle || handle.kind !== "file") throw Error("Library file not found");
-      return (await handle.getFile()).arrayBuffer();
+      const file = await handle.getFile();
+      if (file.size > limit) throw Error("Library file exceeds the size limit");
+      return file;
     };
     const writeHome = async (relative, bytes) => {
       const parts = relativeParts(relative);
-      const dir = await directoryPath(home, parts.slice(0, -1), true);
-      const leaf = parts[parts.length - 1];
-      if (await existing(dir, leaf)) throw Error("conflict: file already exists in Cavetto Home");
-      await write(dir, leaf, bytes);
+      await navigator.locks.request(lock, async () => {
+        const dir = await directoryPath(home, parts.slice(0, -1), true);
+        const leaf = parts[parts.length - 1];
+        if (await existing(dir, leaf)) throw Error("conflict: file already exists in Cavetto Home");
+        await write(dir, leaf, bytes);
+      });
     };
     const scanHome = async (extensions, limit) => {
       const found = [];
+      const count = scanLimit(extensions);
       const walk = async (dir, prefix, depth) => {
-        if (depth > 3 || found.length >= 100) return;
+        if (depth > 3 || found.length >= count) return;
         for await (const [entryName, handle] of dir.entries()) {
-          if (found.length >= 100) return;
+          if (found.length >= count) return;
           if (entryName.startsWith(".")) continue;
           const rel = prefix ? prefix + "/" + entryName : entryName;
           if (handle.kind === "directory") {
@@ -447,8 +747,9 @@ async function openLibrary(installation) {
     };
     return {
       backend:"OPFS",
-      lock:"cavetto-save/" + name,
-      readHome,
+      lock,
+      homeBlob,
+      async readHome(relative, limit) { return (await homeBlob(relative, limit)).arrayBuffer(); },
       writeHome,
       scanHome,
       async contents(key, size) {
@@ -457,13 +758,12 @@ async function openLibrary(installation) {
         const file = await (await dir.getFileHandle(filename)).getFile();
         return file.size === size ? file.arrayBuffer() : null;
       },
-      read:(key, fallback) => readPath(root, statePath(key), fallback),
-      store:(key, value) => writePath(root, statePath(key), value),
+      read:(key, fallback, limit) => readPath(root, statePath(key), fallback, limit),
+      store:(key, value, limit) => writePath(root, statePath(key), value, limit),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
       stats:opfsSpaceReport,
       cleanupCaches:cleanupOpfsCaches,
-      uninstallTiered:uninstallOpfs,
     };
   }
   // Some WebKit builds have Web Locks but no OPFS. Store real byte arrays
@@ -486,8 +786,9 @@ async function openLibrary(installation) {
   });
   const read = (store, key) => transaction(store, "readonly", t => t.get(key));
   const idbStateKey = key => statePath(key).join("/");
-  const encodedSize = value => new TextEncoder().encode(JSON.stringify(value ?? null)).length;
-  const idbSpaceReport = async () => {
+  const encodedSize = value => value instanceof ArrayBuffer || ArrayBuffer.isView(value)
+    ? value.byteLength : new TextEncoder().encode(JSON.stringify(value ?? null)).length;
+  const idbSpaceReport = async (includeEntries = true) => {
     const keys = await transaction("files", "readonly", t => t.getAllKeys());
     const homeEntries = [];
     let homeBytes = 0;
@@ -495,10 +796,11 @@ async function openLibrary(installation) {
       const buf = await read("files", k);
       const size = buf ? buf.byteLength : 0;
       homeBytes += size;
-      homeEntries.push({ relative_path: String(k), bytes: size, sha256: buf ? await digest(buf) : "" });
+      if (includeEntries) homeEntries.push({ relative_path:String(k), bytes:size, sha256:await digest(buf) });
     }
     const sKeys = await transaction("state", "readonly", t => t.getAllKeys());
     let systemBytes = 0;
+    let systemCache = 0;
     const sandboxes = new Map(APPS.map(app => [app, {business:0, storage:0, cache:0, files:0}]));
     for (const k of sKeys) {
       const val = await read("state", k);
@@ -506,21 +808,22 @@ async function openLibrary(installation) {
       const parts = String(k).split("/");
       if (parts[0] === "system") {
         systemBytes += size;
+        if (parts[1] === "cache") systemCache += size;
       } else if (parts[0] === "sandboxes" && parts.length >= 4) {
         const app = parts[1];
         const area = parts[2];
-        const entry = sandboxes.get(app) ?? {business:0, storage:0, cache:0, files:0};
+        const entry = sandboxes.get(app);
+        if (!entry) continue;
         if (area === "business" || area === "storage" || area === "cache") entry[area] += size;
         entry.files += 1;
-        sandboxes.set(app, entry);
       }
     }
     return {
       spaces: [`system:IndexedDB:${name}/system`, `app_sandbox:IndexedDB:${name}/sandboxes`, `cavetto_home:IndexedDB:${name}/home`],
       system: {
         root: `IndexedDB:${name}/system`,
-        metadata_bytes: systemBytes,
-        cache_bytes: 0,
+        metadata_bytes: systemBytes - systemCache,
+        cache_bytes: systemCache,
         total_bytes: systemBytes,
       },
       app_sandboxes: [...sandboxes.entries()].map(([app, entry]) => ({
@@ -536,78 +839,52 @@ async function openLibrary(installation) {
       cavetto_home: {
         root: `IndexedDB:${name}/home`,
         total_bytes: homeBytes,
-        file_count: homeEntries.length,
-        entries: homeEntries,
+        file_count: keys.length,
+        ...(includeEntries ? {entries:homeEntries} : {}),
       },
       host_directory_sync_supported: false,
       host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web IndexedDB included)",
     };
   };
-  const cleanupIdbCaches = async () => {
-    const sKeys = await transaction("state", "readonly", t => t.getAllKeys());
-    let reclaimedBytes = 0;
-    let reclaimedFiles = 0;
-    for (const k of sKeys) {
-      const parts = String(k).split("/");
-      if (parts[0] === "sandboxes" && parts[2] === "cache") {
-        const val = await read("state", k);
-        reclaimedBytes += encodedSize(val);
-        reclaimedFiles += 1;
-        await transaction("state", "readwrite", t => t.delete(k));
-      }
-    }
-    return {
-      scope: "all_caches",
-      reclaimed_bytes: reclaimedBytes,
-      reclaimed_files: reclaimedFiles,
-      cleared_paths: APPS.map(app => `IndexedDB:${name}/sandboxes/${app}/cache`),
-      cavetto_home_untouched: true,
-    };
-  };
-  const uninstallIdb = async (app, level) => {
-    const requested = app || "foundation";
-    const targets = requested === "foundation" ? APPS : APPS.includes(requested) ? [requested] : [];
-    let reclaimedBytes = 0;
-    let reclaimedFiles = 0;
-    if (level === "delete_app_data" || level === "delete-app-data") {
-      const sKeys = await transaction("state", "readonly", t => t.getAllKeys());
-      for (const k of sKeys) {
-        const parts = String(k).split("/");
-        if (parts[0] !== "sandboxes" || !targets.includes(parts[1])) continue;
-        const val = await read("state", k);
-        reclaimedBytes += encodedSize(val);
-        reclaimedFiles += 1;
-        await transaction("state", "readwrite", t => t.delete(k));
-      }
-    }
-    return {
-      app: requested,
-      level,
-      grants_revoked: true,
-      reclaimed_bytes: reclaimedBytes,
-      reclaimed_files: reclaimedFiles,
-      sandbox_retained: level === "retain",
-      cavetto_home_preserved: true,
-    };
-  };
-  const relativeParts = relative => {
-    if (typeof relative !== "string" || !relative || relative.startsWith("/") ||
-        relative.includes("\\") || relative.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) {
-      throw Error("Choose a visible file inside the library");
-    }
-    return relative;
+  const cleanupIdbCaches = async (scope, app) => {
+    const plan = cleanupPlan(scope, app);
+    const prefixes = plan.paths.map(parts => parts.join("/") + "/");
+    // Count and delete in one transaction. A failed delete rolls back all
+    // matching records and cannot leave a successful cleanup receipt.
+    return new Promise((resolve, reject) => {
+      let bytes = 0;
+      let files = 0;
+      const tx = db.transaction("state", "readwrite");
+      const request = tx.objectStore("state").openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        if (typeof cursor.key === "string" && prefixes.some(prefix => cursor.key.startsWith(prefix))) {
+          bytes += encodedSize(cursor.value);
+          files += 1;
+          cursor.delete();
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(cleanupReceipt(plan, "IndexedDB:" + name, bytes, files));
+      tx.onabort = () => reject(tx.error || Error("Library cleanup aborted"));
+    });
   };
   return {
     backend:"IndexedDB",
-    lock:"cavetto-save/" + name,
-    async readHome(relative) {
-      const key = relativeParts(relative);
+    lock,
+    async homeBlob(relative, limit) {
+      return new Blob([await this.readHome(relative, limit)]);
+    },
+    async readHome(relative, limit = Infinity) {
+      const key = relativeParts(relative).join("/");
       const data = await read("files", key);
       if (!data) throw Error("Library file not found");
+      if (data.byteLength > limit) throw Error("Library file exceeds the size limit");
       return data;
     },
     async writeHome(relative, bytes) {
-      const key = relativeParts(relative);
+      const key = relativeParts(relative).join("/");
       try {
         await transaction("files", "readwrite", t => t.add(bytes, key));
       } catch (error) {
@@ -617,26 +894,35 @@ async function openLibrary(installation) {
     },
     async scanHome(extensions, limit) {
       const keys = await transaction("files", "readonly", t => t.getAllKeys());
+      const count = scanLimit(extensions);
       const result = [];
       for (const key of keys.sort()) {
         const rel = String(key);
-        if (rel.split("/").some(part => part.startsWith("."))) continue;
+        const parts = rel.split("/");
+        if (parts.length > 4 || parts.some(part => part.startsWith("."))) continue;
         const ext = rel.split(".").pop().toLowerCase();
         if (!extensions.includes(ext)) continue;
         const data = await read("files", key);
         if (data && data.byteLength <= limit) result.push(rel);
-        if (result.length >= 100) break;
+        if (result.length >= count) break;
       }
       return result;
     },
     contents:key => read("files", key),
     close:() => db.close(),
-    read:async (key, fallback) => (await read("state", idbStateKey(key))) ?? fallback,
-    store:(key, value) => transaction("state", "readwrite", t => t.put(value, idbStateKey(key))),
+    async read(key, fallback, limit = Infinity) {
+      const value = await read("state", idbStateKey(key));
+      if (value === undefined) return fallback;
+      if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
+      return value;
+    },
+    async store(key, value, limit = Infinity) {
+      if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
+      return transaction("state", "readwrite", t => t.put(value, idbStateKey(key)));
+    },
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
     cleanupCaches:cleanupIdbCaches,
-    uninstallTiered:uninstallIdb,
     async save(folder, {bytes, sha256, file}, verifying) {
       try {
         await transaction("files", "readwrite", t => t.add(bytes.buffer, file));
@@ -657,26 +943,146 @@ async function openLibrary(installation) {
   };
 }
 
-export async function foundation(boot, open, wake) {
+// Read one provider at a time. A damaged or oversized index cannot make the
+// other seven applications unavailable, and must never be replaced by an
+// empty writable collection on the next import.
+const MEDIA_LIMITS = {
+  "images.json": 2 * 1024 * 1024,
+  "books.json": BOOK_INDEX_LIMIT,
+  "videos.json": 64 * 1024 * 1024,
+};
+const mediaString = value => typeof value === "string" && value.length <= 4096;
+const mediaMap = value => value && typeof value === "object" && !Array.isArray(value);
+function validMediaIndex(key, value) {
+  if (!mediaMap(value) || !mediaString(value.status)) return false;
+  if (value.receipt != null && (!mediaMap(value.receipt) ||
+      !["saved", "failed", "conflict"].includes(value.receipt.status))) return false;
+  const images = key === "images.json";
+  const books = key === "books.json";
+  const list = images ? value.items : books ? value.shelf : value.playlist;
+  const active = images ? value.selected : value.current;
+  if (!Array.isArray(list) || list.length > (images ? IMAGE_COUNT : 64)) return false;
+  const records = new Map();
+  for (const item of list) {
+    if (!mediaMap(item) || !mediaString(item.id) || !/^[0-9a-f]{16}$/.test(item.id) ||
+        records.has(item.id) || !mediaString(item.name)) return false;
+    records.set(item.id, item);
+    if (!books) {
+      if (!mediaString(item.path)) return false;
+      relativeParts(item.path);
+    }
+    if (images) {
+      const edit = item.edits;
+      if (!mediaMap(edit) || !mediaString(item.meta) || ![0, 1, 2, 3].includes(edit.rotation) ||
+          !Number.isInteger(edit.brightness) || Math.abs(edit.brightness) > 90 ||
+          ![edit.mirror,edit.monochrome,edit.square,item.favorite,item.hidden].every(x => typeof x === "boolean") ||
+          !Array.isArray(item.tags) || item.tags.length > 16 ||
+          !item.tags.every(tag => mediaString(tag) && tag.length <= 32)) return false;
+    } else if (!mediaString(item.title)) return false;
+    else if (books) {
+      if (!mediaString(item.revision) || !/^[0-9a-f]{64}$/.test(item.revision) ||
+          !item.revision.startsWith(item.id) || !Array.isArray(item.passages) ||
+          item.passages.length < 1 || item.passages.length > 120000 ||
+          !item.passages.every(line => mediaString(line) && line.length <= 900)) return false;
+      // The original text importer wrote books without chapter metadata.
+      if (item.chapters !== undefined && (!Array.isArray(item.chapters) || item.chapters.length > 4096 ||
+          !item.chapters.every(pair => Array.isArray(pair) && pair.length === 2 &&
+            Number.isSafeInteger(pair[0]) && pair[0] >= 0 && pair[0] < item.passages.length &&
+            mediaString(pair[1])))) return false;
+    }
+  }
+  if (active != null && !records.has(active)) return false;
+  if (images) return true;
+  const validPage = (id, page) => records.has(id) && Number.isSafeInteger(page) &&
+    page >= 0 && page < records.get(id).passages.length;
+  if (!mediaMap(value.positions) || !Object.entries(value.positions).every(([id, position]) =>
+    books ? validPage(id, position) : records.has(id) && Number.isFinite(position) && position >= 0 && position <= 86400)) {
+    return false;
+  }
+  if (books) {
+    return mediaMap(value.bookmarks) && Object.entries(value.bookmarks).every(([id, marks]) =>
+      records.has(id) && Array.isArray(marks) && marks.every(page => validPage(id, page))) &&
+      Array.isArray(value.excerpts) && value.excerpts.length <= 500 &&
+      value.excerpts.every(item => mediaMap(item) && mediaString(item.title) && mediaString(item.chapter) &&
+        mediaString(item.text) && Number.isSafeInteger(item.passage) && item.passage > 0 &&
+        mediaString(item.revision) && /^[0-9a-f]{64}$/.test(item.revision));
+  }
+  return mediaMap(value.subtitles) && Object.entries(value.subtitles).every(([id, text]) =>
+    records.has(id) && typeof text === "string" && text.length <= 512 * 1024);
+}
+
+export async function foundation(boot, open, wake, validate, request, localFiles, media) {
   const [name, profile] = JSON.parse(boot.manifest).artifact_id.split(":");
   if (name !== "shell" || !["dev", "debug", "release"].includes(profile)) {
     throw Error("Unexpected shell artifact");
   }
   const suffix = profile === "release" ? ".js" : "." + profile + ".js";
   const library = await openLibrary(boot.installation);
-  const entries = new Map(boot.feed.map(item => [item.reader.id, item]));
+  let entries = new Map(boot.feed.map(item => [item.reader.id, item]));
+  let feedTask = null, feedStatus = "", feedSource = boot.feedSource;
+  // A session-local marker. Reordering or cancelling a selection must not
+  // reset the current article, even when two feeds share article ids.
+  let feedRevision = 0;
+  const canOpenFeed = feedSource === "welcome" && !boot.installation && localFiles &&
+    ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname) &&
+    ["http:", "https:"].includes(location.protocol);
+  if (canOpenFeed) {
+    try {
+      const saved = await library.read(READER_SOURCE, undefined, READER_LIMIT);
+      if (saved !== undefined) {
+        if (saved?.version !== 1) throw Error("Unexpected saved feed format");
+        entries = await checkedArticles(saved.records);
+        feedSource = "local";
+      }
+    } catch {
+      feedStatus = "Could not read the saved feed. Open a valid file to replace it.";
+    }
+  }
   const vms = [];
   const changes = APPS.map(() => []);
   let task = null, snapshot = null, sequence = 0;
-  let closed = false;
+  let importTask = null, importStatus = "", importChanged = false, recentImport = null;
+  let closed = false, player;
   const close = () => {
     if (closed) return;
     closed = true;
     task?.stop(sequence);
+    importTask?.cancel();
+    feedTask?.cancel();
+    player?.close();
     vms.forEach(vm => vm.close());
     library.close?.();
   };
   let skin = "columns";
+  const sections = ["home", "apps", "activity", "control", "settings"];
+  let section = "home", theme = "dark", prefsError = false, workspace = false;
+  let manifests = [];
+  async function readTheme() {
+    const value = await library.read("workspace.json", {theme:"dark"}, 1024);
+    if (!value || Object.keys(value).length !== 1 || !["dark","light"].includes(value.theme)) {
+      throw Error("Invalid appearance preferences");
+    }
+    return value.theme;
+  }
+  async function appearance(next) {
+    if (!workspace || section !== "settings" || !["dark","light"].includes(next)) {
+      throw Error("Unexpected appearance request");
+    }
+    try {
+      if (await readTheme() !== theme) throw Error("Preferences changed");
+      await library.store("workspace.json", {theme:next}, 1024);
+    } catch {
+      prefsError = true;
+      status = "Appearance could not be saved. Check the browser profile.";
+      return;
+    }
+    prefsError = false;
+    theme = next;
+    status = "Appearance saved";
+    // Reader owns its current position. A visual change must not reset it
+    // or replay the source feed and a stale reading checkpoint.
+    await message(1, {type:"appearance", theme});
+  }
   const VALID_SKINS = new Set(["columns", "rows", "deck"]);
   try {
     const savedShell = await library.read("shell.json", null);
@@ -687,21 +1093,57 @@ export async function foundation(boot, open, wake) {
     }
   }
   catch (error) { if (!(error instanceof SyntaxError)) throw error; }
-  let rail = skin === "rows";
-  let board = await library.read("board.json", []);
-  if (!Array.isArray(board) || !board.every(value => typeof value === "string")) {
-    throw Error("Invalid board data");
+  // A signed installation may omit the optional independent skin. In that
+  // case the standard Shell itself provides both slots, just as on native.
+  const shellFor = layout => layout === "deck" && boot.hasDeck !== false ? "shell-deck" : "shell";
+  let currentShell = shellFor(skin);
+  const boardLimit = 4096;
+  let board = [];
+  let boardUnavailable = false;
+  async function restoreBoard() {
+    try {
+      const saved = await library.read("board.json", [], 512 * 1024);
+      if (!Array.isArray(saved) || saved.length > boardLimit || new Set(saved).size !== saved.length ||
+          !saved.every(id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id))) {
+        throw Error("Invalid board data");
+      }
+      board = saved;
+      boardUnavailable = false;
+    } catch {
+      // An unreadable index must never be treated as an empty writable board.
+      boardUnavailable = true;
+    }
+    return !boardUnavailable;
+  }
+  await restoreBoard();
+  function validProgress(progress) {
+    const article = entries.get(progress?.id)?.reader;
+    return Boolean(article && Number.isSafeInteger(progress.page) && progress.page >= 0 &&
+      progress.page < (article.pages?.length ?? 1));
+  }
+  let progress = null;
+  try {
+    const saved = await library.read("reader-progress.json", null, 4096);
+    if (validProgress(saved)) progress = {id:saved.id, page:saved.page};
+  } catch {
+    // Progress is optional and a damaged checkpoint cannot block reading.
   }
   let receipt = await lastSave(library);
+  // Dismissing a picker changes the Files result, but never starts a task.
+  // Preserve the last admitted save separately, without its path or stop ID.
+  let lastTask = receipt ? {phase:receipt.status, bytes:receipt.bytes} : null;
   let active = 1, picker = null, revision = 0;
+  // Session-only launcher history. Passive mounts and automatic transitions
+  // after collecting an article or saving a file do not count as launches.
+  let recent = [];
   let status = receipt?.status === "recovered" ? "Recovered file. Check Files." :
     receipt?.status === "unknown" ? "Save result unknown. Check Files." : "Ready";
-  let shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source}]]);
+  const shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source}]]);
 
   const NAMES = ["", "reader", "board", "files", "home", "images", "books", "video"];
-  const IMAGE_EXT = ["jpg", "jpeg", "png", "gif", "bmp", "webp"];
   const BOOK_EXT = ["txt", "md", "markdown", "htm", "html", "epub"];
-  const VIDEO_EXT = ["mp4", "webm", "mkv"];
+  const importExtensions = [...IMAGE_EXT, ...BOOK_EXT.filter(ext => ext !== "epub"),
+    ...VIDEO_EXTENSIONS, ...CAPTION_EXTENSIONS];
   function defaultHome() {
     return {
       version:1, next_id:3,
@@ -739,18 +1181,134 @@ export async function foundation(boot, open, wake) {
     if (!(error instanceof SyntaxError)) throw error;
     homeNotice = "Could not load this layout. Showing the built-in layout.";
   }
-  const normalizeImages = value => value && Array.isArray(value.items) ? value :
-    {items:[], selected:null, status:"", receipt:null};
-  const normalizeBooks = value => value && Array.isArray(value.shelf) && value.positions ? value :
-    {shelf:[], current:null, positions:{}, bookmarks:{}, excerpts:[], status:"", receipt:null};
-  const normalizeVideos = value => value && Array.isArray(value.playlist) && value.positions ? value :
-    {playlist:[], current:null, positions:{}, playing:false, subtitles:{}, status:"", receipt:null};
-  let images = normalizeImages(await library.read("images.json", null));
-  let books = normalizeBooks(await library.read("books.json", null));
-  let videos = normalizeVideos(await library.read("videos.json", null));
+  const unavailable = new Set();
+  const indexes = {images:"images.json", books:"books.json", video:"videos.json"};
+  async function loadMedia(key) {
+    const empty = key === "images.json" ? {items:[], selected:null, status:"", receipt:null} :
+      key === "books.json" ? {shelf:[], current:null, positions:{}, bookmarks:{}, excerpts:[], status:"", receipt:null} :
+      {playlist:[], current:null, positions:{}, playing:false, subtitles:{}, status:"", receipt:null};
+    try {
+      const value = await library.read(key, undefined, MEDIA_LIMITS[key]);
+      if (value === undefined || validMediaIndex(key, value)) {
+        unavailable.delete(key);
+        if (key === "videos.json" && value) {
+          value.playing = false;
+          if (value.status === "Playing") value.status = "Paused";
+        }
+        return value ?? empty;
+      }
+    } catch {
+      // Keep both unreadable and structurally invalid indexes on disk.
+    }
+    unavailable.add(key);
+    return {...empty, status:"Could not open the saved library. Restore the index and reload."};
+  }
+  async function persistMedia(key, previous, next) {
+    try {
+      await library.store(key, next, MEDIA_LIMITS[key]);
+      return next;
+    } catch {
+      // A Home export is an independent commit. Report it without claiming
+      // that the index was updated or attempting to delete a user file.
+      const exported = next.receipt?.status === "saved";
+      return {...previous, receipt:exported ? next.receipt : null,
+        status:exported ? "Export saved. Could not update the library index." :
+          "Could not save changes. Check available storage and try again."};
+    }
+  }
+  async function updateMedia(key, previous, apply, request) {
+    if (unavailable.has(key)) return previous;
+    try {
+      return await apply(previous, request);
+    } catch (error) {
+      const message = error?.name === "Error" ? error.message : "Could not read the selected file.";
+      return {...previous, status:message, receipt:null};
+    }
+  }
+  let images = await loadMedia(indexes.images);
+  let books = await loadMedia(indexes.books);
+  let videos = await loadMedia(indexes.video);
+  let videoCatalog, playbackChanged = false;
+  player = createBrowserPlayer({media, engine:boot.videoEngine, owner:7, wake, async open(item) {
+    const extension = item.path.split(".").pop().toLowerCase();
+    if (!VIDEO_EXTENSIONS.includes(extension) || relativeParts(item.path).length > 4 ||
+        (await digest(new TextEncoder().encode(item.path))).slice(0, 16) !== item.id) {
+      throw Error("Choose a video in Home");
+    }
+    // Use the OPFS File as a bounded, seekable Blob. No full movie copy is
+    // needed on the main thread. The fallback wraps the stored IDB value.
+    return library.homeBlob(item.path, VIDEO_LIMIT);
+  }});
 
-  function companionFor(primary) {
-    if (skin !== "deck") return null;
+  // Older records only needed an arrow in the text. A malformed legacy
+  // track remains available to clear or replace, but must not block the
+  // movie or invalidate unrelated records. Validate the selected track once.
+  let checkedTrack;
+  function invalidTrack(state, id) {
+    const text = state.subtitles[id];
+    if (!player.captions || text === undefined) {
+      checkedTrack = null;
+      return false;
+    }
+    if (checkedTrack?.text !== text) {
+      try {
+        player.checkedCaptions(text);
+        checkedTrack = {text, invalid:false};
+      } catch {
+        checkedTrack = {text, invalid:true};
+      }
+    }
+    return checkedTrack.invalid;
+  }
+
+  async function consumePlayback(previous) {
+    const sample = player.take();
+    if (!sample || sample.id !== previous.current) return previous;
+    const next = {...previous, receipt:null, status:sample.status,
+      positions:{...previous.positions, [sample.id]:sample.position}};
+    if (sample.save) {
+      try {
+        await library.store(indexes.video, player.active ? {...next, status:"Paused"} : next,
+          MEDIA_LIMITS[indexes.video]);
+      } catch {
+        next.status = "Could not save the viewing position. Check the browser’s storage.";
+      }
+    }
+    return next;
+  }
+
+  async function checkpointVideo() {
+    player.checkpoint();
+    videos = await consumePlayback(videos);
+  }
+
+  // One ephemeral preview. Do not serialize it into the application index.
+  let cachedPreview;
+  async function readImage(item) {
+    const bytes = await library.readHome(item.path, IMAGE_LIMIT);
+    if (bytes.byteLength > IMAGE_LIMIT || (await digest(bytes)).slice(0, 16) !== item.id) {
+      throw new Error("Image changed since import. Remove the entry and import it again.");
+    }
+    return bytes;
+  }
+  async function previewImage(item, source) {
+    const key = JSON.stringify([item.id, item.edits]);
+    if (cachedPreview?.key !== key) {
+      const png = await renderImage(source ?? await readImage(item), item.edits, "preview");
+      cachedPreview = {key, uri:await previewUri(png)};
+    }
+    return cachedPreview.uri;
+  }
+  async function chooseFile(path, extensions, limit) {
+    if (!(await library.scanHome(extensions, limit)).includes(path)) {
+      throw new Error("Choose an available file in Home");
+    }
+  }
+
+  function companionFor(primary, layout = skin) {
+    if (section !== "home") return null;
+    if (workspace && primary === 4) return 2;
+    if (layout !== "deck") return null;
     if (primary === 1) return 2;
     if (primary === 2) return 3;
     if (primary === 3) return 2;
@@ -770,12 +1328,79 @@ export async function foundation(boot, open, wake) {
   async function message(index, message) {
     return collect(index, await vms[index].dispatch({message}));
   }
-  const state = (index, value) => message(index, {type:"state", value});
-  async function loadShellBundle(skinId) {
-    const targetApp = skinId === "deck" ? "shell-deck" : "shell";
+  const state = (index, value) => message(index, {type:"state", value:workspace ? {...value, theme} : value});
+  function updateReader(openArticle) {
+    const value = {articles:Array.from(entries.values(), item => item.reader), trackProgress:true, progress};
+    if (openArticle) value.openArticle = openArticle;
+    if (feedSource) {
+      const notice = feedSource === "override" ? "This session uses the specified feed. Saved articles are unchanged." :
+        canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
+        boot.installation ? "Local feed selection is not granted to this installed package." :
+        "Open a local Web Preview on this computer to choose files.";
+      value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), pending:Boolean(feedTask), status:feedStatus, notice};
+    }
+    return state(1, value);
+  }
+  async function readSelection(selection) {
+    const {file, code} = await selection.result;
+    if (!file) return {code};
+    const source = await localFiles.readLocalFeed(file);
+    if (!source.ok) return {code:source.code};
+    if (closed || selection !== feedTask) return {code:"CANCELLED"};
+    const response = await request("/bridge/feed/parse", {
+      method:"POST", headers:{"Content-Type":"application/xml"}, body:source.text,
+      credentials:"omit", cache:"no-store", signal:AbortSignal.timeout(6500),
+    });
+    return {records:await checkedArticles(await response.json())};
+  }
+  function selectFeed(gesture) {
+    if (feedTask || !canOpenFeed) return;
+    const selection = localFiles.chooseLocalFile(gesture);
+    feedTask = selection;
+    feedStatus = "";
+    readSelection(selection).catch(() => ({code:"INVALID_FILE"})).then(outcome => {
+      if (closed || selection !== feedTask) return;
+      selection.outcome = outcome;
+      wake();
+    });
+    return updateReader();
+  }
+  async function poll() {
+    const videoChanged = playbackChanged || player.pending;
+    playbackChanged = false;
+    if (videoChanged) videos = await consumePlayback(videos);
+    if (!feedTask?.outcome) return observe() || (videoChanged && section === "home" && active === 7)
+      ? publish() : null;
+    const {records, code} = feedTask.outcome;
+    if (records) {
+      try {
+        await library.store(READER_SOURCE, {version:1, records:[...records.values()]}, READER_LIMIT);
+        entries = records;
+        feedSource = "local";
+        feedRevision++;
+        if (!validProgress(progress)) progress = null;
+        feedStatus = "Local feed saved.";
+      } catch {
+        feedStatus = "Could not save the new feed. Check browser storage and try again.";
+      }
+    } else {
+      feedStatus = {
+        CANCELLED:"Selection cancelled.", TIMEOUT:"Selection timed out. Choose a file again.",
+        DENIED:"Select Open feed directly in the browser to allow file access.",
+        BUSY:"Finish choosing the other file first.", IO_ERROR:"Could not read that file.",
+        TOO_LARGE:"Choose a feed up to 2 MiB.",
+      }[code] ?? "Could not load that file. Choose a UTF-8 RSS or Atom feed with 1–64 articles.";
+    }
+    feedTask = null;
+    await updateReader();
+    return publish();
+  }
+  async function loadShellBundle(targetApp) {
     if (shellBundleCache.has(targetApp)) return shellBundleCache.get(targetApp);
-    const response = await fetch("/bridge/source?bundle=dist/" + targetApp + suffix, {cache:"no-store"});
-    if (!response.ok) return null;
+    const response = await request("/bridge/source?bundle=dist/" + targetApp + suffix, {
+      cache:"no-store", signal:AbortSignal.timeout(vms.length ? 3000 : 15000),
+    });
+    if (!response.ok) throw Error("Missing shell skin package " + targetApp);
     const bundle = await response.json();
     if (bundle.installation !== boot.installation) throw Error("Mixed installation");
     if (JSON.parse(bundle.manifest).artifact_id !== targetApp + ":" + profile) {
@@ -784,68 +1409,85 @@ export async function foundation(boot, open, wake) {
     shellBundleCache.set(targetApp, bundle);
     return bundle;
   }
-  async function switchSkin(requestedSkin) {
-    const nextSkin = typeof requestedSkin === "string" && requestedSkin
-      ? requestedSkin.toLowerCase()
-      : (skin === "columns" ? "rows" : "columns");
-    const nextRail = nextSkin === "rows";
-    const wantApp = nextSkin === "deck" ? "shell-deck" : "shell";
-    const currentApp = JSON.parse(vms[0].initial.manifest || boot.manifest)?.artifact_id?.split(":")[0] || "shell";
-    let candidate = null;
-    if (wantApp !== currentApp) {
-      const bundle = await loadShellBundle(nextSkin);
-      if (bundle) {
-        candidate = await open(bundle);
-        try {
-          const aux = nextSkin === "deck" ? companionFor(active) || 2 : null;
-          await candidate.dispatch({
-            message:{type:"state", value:{rail:nextRail, skin:nextSkin, selected:NAMES[active], status}},
-          });
-        } catch (err) {
-          candidate.close();
-          throw err;
-        }
-      }
-    }
-    await library.store("shell.json", {skin:nextSkin});
-    if (candidate) {
-      const previous = vms[0];
-      vms[0] = candidate;
-      changes[0] = [];
-      collect(0, candidate.initial);
-      previous.close();
-    }
-    skin = nextSkin;
-    rail = nextRail;
-    status = "Skin · " + skin;
-  }
   function observe() {
-    if (!task || task.snapshot === snapshot) return false;
+    const changed = importChanged;
+    importChanged = false;
+    if (changed) videoCatalog = null;
+    if (!task || task.snapshot === snapshot) return changed;
     snapshot = task.snapshot;
     if (task.result) {
       receipt = task.result;
+      lastTask = {phase:receipt.status, bytes:receipt.bytes};
       task = null;
-      status = receipt.status === "saved" ? "Saved · " + receipt.file :
+      status = receipt.status === "saved" ? "Saved. Open Files for the receipt." :
         receipt.status === "conflict" ? "Already exists. Existing file unchanged." :
         receipt.status === "cancelled" ? "Save cancelled" :
         receipt.status === "unknown" ? "Save result unknown. Check Files." : "Save failed";
       return true;
     }
-    return active === 3 || companionFor(active) === 3;
+    return showsSaves() || (section === "home" && (active === 3 || companionFor(active) === 3));
   }
-  async function homePayload() {
+  function failedProviders() {
+    return Object.keys(indexes).filter(name => unavailable.has(indexes[name]));
+  }
+  function showsSaves() {
+    return section === "activity" || (workspace && section === "home" && active === 4);
+  }
+  function activity() {
+    // Files keeps the full receipt. Browser storage only retains the latest save.
+    if (!showsSaves()) return [];
+    if (task) {
+      const { phase, totalBytes, preparedBytes } = task.snapshot;
+      return [{id:"current", phase, bytes:totalBytes, prepared:preparedBytes}];
+    }
+    return lastTask ? [{id:"latest", ...lastTask}] : [];
+  }
+  function projection(mounted, shell, shellManifest) {
+    const apps = vms.map((vm, index) => {
+      const manifest = index === 0 ? shellManifest : manifests[index];
+      return {
+        name:index === 0 ? shell : NAMES[index],
+        version:Number.isSafeInteger(manifest.version) ? manifest.version : 0,
+        codeRevision:manifest.code_revision, running:Boolean(vm), visible:index === 0 || mounted.includes(index),
+      };
+    });
+    return {
+      section, platform:"web", theme, prefsError, revision:revision + 1,
+      managerAvailable:false, installed:[], controlAvailable:boot.controlAvailable === true,
+      engine:vms[0].initial.engine, apps, tasks:activity(),
+      latestSave:section === "activity" && !task && receipt
+        ? {status:receipt.status, bytes:receipt.bytes} : null,
+    };
+  }
+  function homePayload(layout) {
+    const primary = workspace && active === 4;
     return {placements:home.placements, next_id:home.next_id, status:homeNotice || (status.startsWith("Home") ? status : ""),
+      primary, ...(primary ? {skin:layout, recent} : {}), unavailable:[], disabled:[], failed:failedProviders(),
       notice:homeNotice, providers:["news","files"]};
   }
   async function imagePayload() {
+    if (unavailable.has("images.json")) return {...images, available:[]};
+    const chosen = images.items.find(item => item.id === images.selected);
+    let preview = null;
+    let status = images.status;
+    if (chosen) {
+      try {
+        preview = await previewImage(chosen);
+      } catch (error) {
+        status = error?.name === "Error" ? "Preview unavailable · " + error.message : "Preview unavailable";
+      }
+    } else {
+      cachedPreview = undefined;
+    }
     return {
       items:images.items.map(item => ({
         id:item.id, name:item.name, meta:item.meta, edits:item.edits,
+        preview:item === chosen ? preview : null,
         favorite:item.favorite, hidden:item.hidden, tags:item.tags,
         labels:[item.favorite && "Favorite", item.hidden && "Hidden", ...item.tags.map(t => "Tag · " + t)].filter(Boolean).join("    "),
       })),
-      available:await library.scanHome(IMAGE_EXT, 48 * 1024 * 1024),
-      selected:images.selected, status:images.status, receipt:images.receipt,
+      available:await library.scanHome(IMAGE_EXT, IMAGE_LIMIT),
+      selected:images.selected, status, receipt:images.receipt,
     };
   }
   function bookPayload() {
@@ -855,95 +1497,226 @@ export async function foundation(boot, open, wake) {
       const position = Math.min(books.positions[record.id] || 0, record.passages.length - 1);
       const marks = books.bookmarks[record.id] || [];
       current = {
-        id:record.id, title:record.title, author:record.author || "", chapter:"Section 1",
+        id:record.id, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
         position, passages:record.passages.length, text:record.passages[position] || "",
         bookmarked:marks.includes(position), bookmarks:marks,
       };
     }
     return {
       shelf:books.shelf.map(book => ({id:book.id, name:book.name, title:book.title, author:book.author || "", passages:book.passages.length})),
-      available:[], current, excerpts:books.excerpts.map((e, index) => ({index, ...e})),
+      available:[], current, excerpts:books.excerpts.map((e, index) => ({...e, index})),
       status:books.status, receipt:books.receipt,
     };
   }
   async function bookStatePayload() {
-    return {...bookPayload(), available:await library.scanHome(BOOK_EXT, 32 * 1024 * 1024)};
+    if (unavailable.has("books.json")) return bookPayload();
+    return {...bookPayload(), available:await library.scanHome(BOOK_EXT, BOOK_LIMIT)};
   }
   async function videoPayload() {
+    if (unavailable.has("videos.json")) return {...videos, available:[], position:0, playback:"unsupported"};
     const current = videos.current;
+    // A playback update should not re-read the entire IndexedDB library.
+    // Refresh when returning from Files, and validate each selected file.
+    videoCatalog ??= {
+      available:await library.scanHome(VIDEO_EXTENSIONS, VIDEO_LIMIT),
+      subtitle_files:player.captions ? await library.scanHome(CAPTION_EXTENSIONS, CAPTION_LIMIT) : [],
+    };
     return {
       playlist:videos.playlist.map(item => ({id:item.id, name:item.name, title:item.title})),
-      available:await library.scanHome(VIDEO_EXT, 512 * 1024 * 1024),
-      current, position:videos.positions[current] || 0, playing:videos.playing,
-      subtitle_loaded:Boolean(current && videos.subtitles[current]), status:videos.status, receipt:videos.receipt,
+      ...videoCatalog, current, position:videos.positions[current] || 0, ...player.state,
+      playback:player.supported ? "browser" : "unsupported", surface:player.supported,
+      subtitle_capable:player.captions,
+      subtitle_loaded:Boolean(current && Object.hasOwn(videos.subtitles, current)),
+      subtitle_invalid:invalidTrack(videos, current), status:videos.status, receipt:videos.receipt,
     };
   }
-  async function providerPayload(index) {
+  async function providerPayload(index, layout) {
     if (index === 2) {
-      const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
+      if (boardUnavailable) return {items:[], unavailable:true};
+      const items = board.map(id => ({
+        id,
+        canRead:entries.has(id),
+        title:entries.get(id)?.reader.title ?? "Article unavailable",
+      }));
       return {items};
     }
     if (index === 3) {
-      return {files:await library.list(), picker:picker?.title, task:snapshot, receipt, backend:library.backend, storage:await library.stats()};
+      const data = {files:[], picker:picker?.title, task:snapshot, receipt, backend:library.backend,
+        canImportFiles:!importTask && !task && !picker, canOpenHome:false, importStatus};
+      try {
+        const names = fileManagerNames(await library.list(), importExtensions);
+        if (names) data.files = names;
+        else data.listError = "The file list is too large to display. Your files are still saved.";
+      } catch { data.listError = "Could not list library files. Try opening Files again."; }
+      // A UI refresh needs sizes and counts only. Hash files on explicit usage requests.
+      try { data.storage = await library.stats(false); }
+      catch { data.storageError = "Storage summary unavailable."; }
+      return data;
     }
-    if (index === 4) return homePayload();
-    if (index === 5) return imagePayload();
-    if (index === 6) return bookStatePayload();
-    if (index === 7) return videoPayload();
-    return null;
+    if (index === 4) return homePayload(layout);
+    const media = index === 5 ? await imagePayload() : index === 6 ? await bookStatePayload()
+      : index === 7 ? await videoPayload() : null;
+    // A verified copy is a hint only within this provider's own scan.
+    if (recentImport && media?.available.includes(recentImport)) media.recentImport = recentImport;
+    return media;
   }
   async function saveHome(next) {
     if (home.placements.every(p => p.contract === 1)) await library.store("home.previous.json", home);
     await library.store("home.json", next);
     home = next;
   }
-  async function publish() {
+  async function publish(layout = skin) {
     observe();
-    const aux = companionFor(active);
-    const pending = [state(0, {rail, skin, selected:NAMES[active], status})];
-    const mounted = [0, active];
-    for (const idx of (aux && aux !== active ? [active, aux] : [active])) {
-      const payload = await providerPayload(idx);
-      if (payload) pending.push(state(idx, payload));
-      if (!mounted.includes(idx)) mounted.push(idx);
+    if (!VALID_SKINS.has(layout)) throw Error("Unknown shell layout");
+    const nextStatus = layout === skin ? status : "Skin · " + layout;
+    const aux = companionFor(active, layout);
+    const shellOnly = section !== "home";
+    const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
+    if (!mounted.includes(7)) {
+      videoCatalog = null;
+      player.stop();
+      if (player.pending) videos = await consumePlayback(videos);
     }
-    const results = await Promise.allSettled(pending);
-    const failure = results.find(result => result.status === "rejected");
-    if (failure) throw failure.reason;
-    const surfaces = changes.map(batches => batches.splice(0));
-    const mounts = [{slot:"app-surface", surface:active}];
-    if (aux && aux !== active) mounts.push({slot:"aux-surface", surface:aux});
-    const nodeTotal = mounted.reduce((acc, idx) => acc + vms[idx].nodes, 0) - mounts.length;
-    return {batches:[{active, mounts, surfaces}], revision:++revision, engine:vms[0].initial.engine,
-      nodes:nodeTotal, instances:vms.length, storage:library.backend};
+    const mounts = shellOnly ? [] : [{slot:"app-surface", surface:active}];
+    if (mounted.length === 2) mounts.push({slot:"aux-surface", surface:aux});
+    const failed = failedProviders();
+    recent = recent.filter(name => !failed.includes(name));
+    const providerStates = await Promise.all(mounted.map(index => providerPayload(index, layout)));
+    const nextShell = shellFor(layout);
+    const bundle = layout === skin ? null : await loadShellBundle(nextShell);
+    const candidate = bundle ? await open(bundle) : null;
+    try {
+      const manifest = bundle ? JSON.parse(bundle.manifest) : manifests[0];
+      const shellState = {rail:layout === "rows", skin:layout, selected:NAMES[active],
+        status:nextStatus, failed};
+      if (candidate && Boolean(hasButton(candidate, "nav-apps")) !== workspace) {
+        throw Error("Incompatible workspace skin");
+      }
+      if (workspace) {
+        shellState.workspace = projection(mounted, nextShell, manifest);
+      }
+      const pending = [candidate
+        ? candidate.dispatch({message:{type:"state", value:shellState}})
+        : state(0, shellState)];
+      for (const [i, payload] of providerStates.entries()) {
+        if (payload) pending.push(state(mounted[i], payload));
+      }
+      const results = await Promise.allSettled(pending);
+      const failure = results.find(result => result.status === "rejected");
+      if (failure) throw failure.reason;
+      const surfaces = changes.map(batches => [...batches]);
+      const packet = shellOnly ? {shellOnly:true, active:0, mounts, surfaces} : {active, mounts, surfaces};
+      if (candidate) {
+        // The new VM starts local node numbering from one. Both its initial
+        // render and the first host state must reach a fresh private root.
+        const first = results[0].value;
+        surfaces[0] = [...candidate.initial.batches, ...first.batches];
+        candidate.revision = first.revision;
+        candidate.nodes = first.nodes;
+        packet.replaceShell = true;
+      }
+      if (layout !== skin) {
+        validate([packet], false);
+        await library.store("shell.json", {skin:layout});
+        if (candidate) {
+          const previous = vms[0];
+          vms[0] = candidate;
+          manifests[0] = manifest;
+          currentShell = nextShell;
+          previous.close();
+        }
+        skin = layout;
+        status = nextStatus;
+      }
+      for (const batches of changes) batches.length = 0;
+      const nodeTotal = mounted.reduce((sum, idx) => sum + vms[idx].nodes, vms[0].nodes) - mounts.length;
+      return {batches:[packet], revision:++revision, engine:vms[0].initial.engine,
+        nodes:nodeTotal, instances:vms.length, storage:library.backend};
+    } catch (error) {
+      candidate?.close();
+      throw error;
+    }
   }
   function cancel() {
     picker = null;
     receipt = {status:"cancelled"};
     status = "Save cancelled";
   }
-  async function apply(owner, request) {
-    const {action, id, skin: requestedSkin, path, edit, tag, delta, index, position, text, provider} = request;
-    if (owner === 0 && action === "switch_skin") {
-      await switchSkin(requestedSkin);
+  async function apply(owner, request, gesture) {
+    const {action, id, edit, provider} = request;
+    if (owner === 0 && workspace && action === "workspace" && sections.includes(request.section)) {
+      if (picker) cancel();
+      section = request.section;
+      if (section === "home") active = 4;
+    } else if (owner === 0 && action === "appearance") {
+      await appearance(request.theme);
+    } else if (owner === 4 && workspace && active === 4 && section === "home" &&
+        action === "open_workspace_app" && NAMES.includes(request.app) && request.app && request.app !== "home") {
+      if (failedProviders().includes(request.app)) section = "apps";
+      else {
+        active = NAMES.indexOf(request.app);
+        return request.app;
+      }
+    } else if (owner === 0 && action === "retry_bundled" && Object.hasOwn(indexes, request.app) &&
+        unavailable.has(indexes[request.app])) {
+      const key = indexes[request.app];
+      const value = await loadMedia(key);
+      if (request.app === "images") images = value;
+      if (request.app === "books") books = value;
+      if (request.app === "video") videos = value;
+      if (unavailable.has(key)) {
+        status = "Could not open the saved library. Restore the index and retry.";
+      } else {
+        if (picker) cancel();
+        section = "home";
+        active = NAMES.indexOf(request.app);
+        status = "Library recovered.";
+      }
     } else if (owner === 0 && NAMES.includes(action) && action) {
       if (picker) cancel();
+      section = "home";
       active = NAMES.indexOf(action);
+      if (action !== "home") return action;
+    } else if (owner === 1 && action === "open_feed") {
+      await selectFeed(gesture);
+    } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
+      try {
+        await library.store("reader-progress.json", {id, page:request.page}, 4096);
+        progress = {id, page:request.page};
+      } catch {
+        status = "Could not save the reading position.";
+      }
+    } else if (owner === 2 && action === "retry_board") {
+      status = await restoreBoard() ? "Board recovered" : "Board unavailable. Check the saved collection.";
+    } else if (boardUnavailable && ((owner === 1 && action === "collect") || owner === 2)) {
+      active = 2;
+      status = "Board unavailable. Check the saved collection and retry.";
+    } else if (owner === 2 && action === "read_collected"
+      && board.includes(id) && entries.has(id)) {
+      await updateReader(id);
+      if (picker) cancel();
+      section = "home";
+      active = 1;
+      return "reader";
     } else if (owner === 1 && action === "collect" && entries.has(id)) {
+      if (board.length >= boardLimit && !board.includes(id)) {
+        status = "The board is full. Remove an article and try again.";
+        return;
+      }
       const next = [id, ...board.filter(item => item !== id)];
-      await library.store("board.json", next);
+      await library.store("board.json", next, 512 * 1024);
       board = next;
       status = "Added to board";
       if (skin !== "deck") active = 2;
     } else if (owner === 2 && action === "remove" && board.includes(id)) {
       const next = board.filter(item => item !== id);
-      await library.store("board.json", next);
+      await library.store("board.json", next, 512 * 1024);
       board = next;
       status = "Removed from board";
     } else if (owner === 2 && action === "save_as" && board.includes(id)) {
-      if (task) {
+      if (task || importTask) {
         active = 3;
-        status = "Save already in progress";
+        status = importTask ? "Import already in progress" : "Save already in progress";
         return;
       }
       const source = entries.get(id);
@@ -956,6 +1729,22 @@ export async function foundation(boot, open, wake) {
       snapshot = null;
       active = 3;
       status = "Choose a destination";
+    } else if (owner === 3 && action === "import_files" && !task && !picker) {
+      if (importTask) return;
+      // Keep the VM and host event loop live while the user decides. Only
+      // the active generation can deliver the resulting Files update.
+      const selection = chooseImport(library, importExtensions, localFiles, gesture);
+      recentImport = null;
+      importTask = selection;
+      importStatus = "Choose a file to copy to Home.";
+      selection.result.then(result => {
+        if (closed || importTask !== selection) return;
+        importTask = null;
+        importStatus = typeof result === "string" ? result : result.message;
+        recentImport = typeof result === "string" ? null : result.destination;
+        importChanged = true;
+        wake();
+      });
     } else if (owner === 3 && picker && action === "cancel") {
       cancel();
       active = 2;
@@ -973,7 +1762,7 @@ export async function foundation(boot, open, wake) {
       task = startSave(library, FOLDERS[action], source, ++sequence, wake);
       status = "Saving…";
     } else if (owner === 3 && !task && action === "cleanup_caches") {
-      const c = await library.cleanupCaches();
+      const c = await library.cleanupCaches("all_caches");
       status = `Cleaned ${c.reclaimed_bytes} B caches · Home preserved`;
     } else if (owner === 4 && action === "home_add") {
       if (!["news","files"].includes(provider)) throw Error("unknown Home provider");
@@ -1005,9 +1794,23 @@ export async function foundation(boot, open, wake) {
       await saveHome(defaultHome());
       homeNotice = "";
       status = "Home · Layout reset";
-    } else if (owner === 5 && action === "images_import") {
-      if (!path) throw Error("choose a visible image in the library");
-      const bytes = await library.readHome(path);
+    } else if (owner === 5) {
+      images = await updateMedia("images.json", images, applyImages, request);
+    } else if (owner === 6) {
+      books = await updateMedia("books.json", books, applyBooks, request);
+    } else if (owner === 7) {
+      videos = await updateMedia("videos.json", videos, applyVideos, {...request, gesture});
+    } else {
+      throw Error("Operation denied for this provider or task state");
+    }
+  }
+
+  async function applyImages(previous, {action, path, id, edit, tag}) {
+    const images = {...previous, items:previous.items.map(item => ({...item, edits:{...item.edits}})), receipt:null};
+    if (action === "images_import") {
+      if (images.items.length >= IMAGE_COUNT) throw new Error("Image library supports up to 200 images");
+      await chooseFile(path, IMAGE_EXT, IMAGE_LIMIT);
+      const bytes = await library.readHome(path, IMAGE_LIMIT);
       const id = (await digest(bytes)).slice(0, 16);
       if (images.items.some(item => item.id === id)) {
         images.receipt = {status:"conflict", reason:"image already imported"};
@@ -1016,16 +1819,17 @@ export async function foundation(boot, open, wake) {
         images.items.push({id, name:path, meta:`${bytes.byteLength} bytes`, path,
           edits:{rotation:0, mirror:false, monochrome:false, brightness:0, square:false},
           favorite:false, hidden:false, tags:[]});
+        await previewImage(images.items[images.items.length - 1], bytes);
         images.selected = id;
         images.status = "Image imported";
         images.receipt = null;
       }
-      await library.store("images.json", images);
-    } else if (owner === 5 && action === "images_select") {
+    } else if (action === "images_select") {
       if (!images.items.some(item => item.id === id)) throw Error("image unavailable");
-      images.selected = id; images.status = "Image selected";
-      await library.store("images.json", images);
-    } else if (owner === 5 && action === "images_edit") {
+      cachedPreview = undefined;
+      images.selected = id;
+      images.status = "Image selected";
+    } else if (action === "images_edit") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
       if (edit === "rotate") item.edits.rotation = (item.edits.rotation + 1) % 4;
@@ -1037,190 +1841,271 @@ export async function foundation(boot, open, wake) {
       else if (edit === "brightness_up") item.edits.brightness = Math.min(90, item.edits.brightness + 15);
       else if (edit === "brightness_down") item.edits.brightness = Math.max(-90, item.edits.brightness - 15);
       else throw Error("unsupported image edit");
+      images.selected = id;
+      if (edit === "hidden") images.selected = images.items.find(entry => entry.hidden !== item.hidden)?.id ?? id;
+      if (edit !== "hidden" && edit !== "favorite") await previewImage(item);
       images.status = "Image updated";
-      await library.store("images.json", images);
-    } else if (owner === 5 && action === "images_tag") {
+    } else if (action === "images_tag") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
-      if (typeof tag !== "string" || !tag.trim() || tag.length > 32) throw Error("tag must be 1-32 visible characters");
+      if (typeof tag !== "string" || !tag.trim() || /\p{Cc}/u.test(tag) ||
+          new TextEncoder().encode(tag.trim()).byteLength > 32) throw Error("tag must be 1-32 visible UTF-8 bytes");
       const trimmed = tag.trim();
-      item.tags = item.tags.includes(trimmed) ? item.tags.filter(t => t !== trimmed) : [...item.tags, trimmed].slice(0, 16);
+      if (!item.tags.includes(trimmed) && item.tags.length >= 16) throw new Error("Image supports up to 16 tags");
+      item.tags = item.tags.includes(trimmed) ? item.tags.filter(t => t !== trimmed) : [...item.tags, trimmed];
       images.status = "Image tags updated";
-      await library.store("images.json", images);
-    } else if (owner === 5 && action === "images_export") {
+    } else if (action === "images_export") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
-      const bytes = await library.readHome(item.path);
       try {
-        await library.writeHome(`Documents/images/image-${item.id}.png`, bytes);
-        images.receipt = {status:"saved", file:`Documents/images/image-${item.id}.png`, bytes:bytes.byteLength};
+        const png = await renderImage(await readImage(item), item.edits, "export");
+        const bytes = await png.arrayBuffer();
+        const file = "Documents/images/image-" + item.id + ".png";
+        await library.writeHome(file, bytes);
+        images.receipt = {status:"saved", file, bytes:bytes.byteLength, sha256:await digest(bytes)};
         images.status = "Exported · " + item.name;
       } catch (error) {
-        images.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:String(error.message || error)};
+        images.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:"The destination could not be written."};
         images.status = images.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
       }
-      await library.store("images.json", images);
-    } else if (owner === 5 && action === "images_remove") {
+    } else if (action === "images_remove") {
       const idx = images.items.findIndex(item => item.id === id);
       if (idx < 0) throw Error("image unavailable");
       images.items.splice(idx, 1);
       if (images.selected === id) images.selected = images.items[0]?.id ?? null;
       images.status = "Image removed";
-      await library.store("images.json", images);
-    } else if (owner === 6 && action === "books_import") {
-      if (!path) throw Error("choose a visible book in the library");
-      const bytes = await library.readHome(path);
-      const id = (await digest(bytes)).slice(0, 16);
+    } else {
+      throw new Error("Operation denied for this provider");
+    }
+    return persistMedia("images.json", previous, images);
+  }
+
+  async function applyBooks(previous, {action, path, id, delta, index}) {
+    const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, excerpts:[...previous.excerpts], receipt:null};
+    if (action === "books_import") {
+      if (books.shelf.length >= 64) throw new Error("Bookshelf supports up to 64 books");
+      await chooseFile(path, BOOK_EXT, BOOK_LIMIT);
+      if (/\.epub$/i.test(path)) throw new Error("EPUB import is unavailable in Web Preview");
+      const bytes = await library.readHome(path, BOOK_LIMIT);
+      const revision = await digest(bytes);
+      const id = revision.slice(0, 16);
       if (books.shelf.some(book => book.id === id)) {
         books.receipt = {status:"conflict", reason:"book already imported"};
         books.status = "Book already imported";
       } else {
-        const text = new TextDecoder().decode(bytes);
-        const passages = text.split(/\n\s*\n|\n/).map(line => line.trim().slice(0, 900)).filter(Boolean).slice(0, 2000);
-        if (!passages.length) throw Error("No readable text in this publication");
-        const title = passages[0].slice(0, 120);
-        books.shelf.push({id, name:path, title, author:"", revision:await digest(bytes), passages});
+        const book = webBook(path, bytes);
+        books.shelf.push({id, name:path, ...book, author:"", revision});
         books.current = id;
         books.positions[id] = 0;
         books.status = "Book imported";
         books.receipt = null;
       }
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_select") {
+    } else if (action === "books_select") {
       const record = books.shelf.find(book => book.id === id);
       if (!record) throw Error("book unavailable");
       books.current = id;
       books.positions[id] = Math.min(books.positions[id] || 0, record.passages.length - 1);
       books.status = "Book opened";
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_page") {
+    } else if (action === "books_page") {
       const record = books.shelf.find(book => book.id === books.current);
       if (!record) throw Error("select a book first");
-      const next = Math.max(0, Math.min(record.passages.length - 1, (books.positions[record.id] || 0) + Number(delta || 0)));
+      if (!Number.isSafeInteger(delta)) throw Error("Page step must be an integer");
+      const next = Math.max(0, Math.min(record.passages.length - 1, (books.positions[record.id] || 0) + delta));
       books.positions[record.id] = next;
       books.status = "Passage " + (next + 1);
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_bookmark") {
+    } else if (action === "books_bookmark") {
       const idc = books.current;
       if (!idc) throw Error("select a book first");
       const positionNow = books.positions[idc] || 0;
       const marks = books.bookmarks[idc] || [];
       books.bookmarks[idc] = marks.includes(positionNow) ? marks.filter(m => m !== positionNow) : [...marks, positionNow].sort((a,b) => a-b);
       books.status = "Bookmark updated";
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_excerpt") {
+    } else if (action === "books_excerpt") {
       const record = books.shelf.find(book => book.id === books.current);
       if (!record) throw Error("select a book first");
       const positionNow = Math.min(books.positions[record.id] || 0, record.passages.length - 1);
       if (!books.excerpts.some(e => e.revision === record.revision && e.passage === positionNow + 1)) {
-        books.excerpts.push({title:record.title, chapter:"Section 1", passage:positionNow + 1, text:record.passages[positionNow], revision:record.revision});
-        if (books.excerpts.length > 500) books.excerpts.shift();
+        books.excerpts.push({title:record.title, chapter:chapterAt(record, positionNow), passage:positionNow + 1, text:record.passages[positionNow], revision:record.revision});
+        if (books.excerpts.length > 500) throw new Error("Excerpt collection is full");
       }
       books.status = "Excerpt saved";
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_export") {
-      const excerpt = books.excerpts[Number(index || 0)];
+    } else if (action === "books_export") {
+      if (!Number.isInteger(index) || index < 0) throw new Error("Invalid excerpt index");
+      const excerpt = books.excerpts[index];
       if (!excerpt) throw Error("excerpt unavailable");
       const excerptText = `${excerpt.text}\n\n— ${excerpt.title} · ${excerpt.chapter} · passage ${excerpt.passage}\n`;
-      const name = `Documents/books/excerpt-${(await digest(new TextEncoder().encode(excerptText))).slice(0, 12)}.md`;
+      const bytes = new TextEncoder().encode(excerptText);
+      const sha256 = await digest(bytes);
+      const name = `Documents/books/excerpt-${sha256.slice(0, 12)}.md`;
       try {
-        await library.writeHome(name, new TextEncoder().encode(excerptText));
-        books.receipt = {status:"saved", file:name, bytes:new TextEncoder().encode(excerptText).byteLength};
+        await library.writeHome(name, bytes);
+        books.receipt = {status:"saved", file:name, bytes:bytes.byteLength, sha256};
         books.status = "Excerpt exported";
       } catch (error) {
-        books.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:String(error.message || error)};
+        books.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:"The destination could not be written."};
         books.status = books.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
       }
-      await library.store("books.json", books);
-    } else if (owner === 6 && action === "books_remove") {
+    } else if (action === "books_remove") {
       const idx = books.shelf.findIndex(book => book.id === id);
       if (idx < 0) throw Error("book unavailable");
       books.shelf.splice(idx, 1);
       delete books.positions[id]; delete books.bookmarks[id];
       if (books.current === id) books.current = books.shelf[0]?.id ?? null;
       books.status = "Book removed";
-      await library.store("books.json", books);
-    } else if (owner === 7 && action === "video_import") {
-      if (!path || !VIDEO_EXT.includes(path.split(".").pop().toLowerCase())) throw Error("unsupported media type");
+    } else {
+      throw new Error("Operation denied for this provider");
+    }
+    return persistMedia("books.json", previous, books);
+  }
+
+  async function applyVideos(previous, {action, path, id, position, text, gesture}) {
+    const current = previous.playlist.find(item => item.id === previous.current);
+    if (action === "video_play") {
+      if (!current) throw Error("Select a video first.");
+      const subtitles = invalidTrack(previous, current.id) ? null : previous.subtitles[current.id];
+      player.start(current, previous.positions[current.id] || 0, subtitles, gesture);
+      return consumePlayback(previous);
+    }
+    if (action === "video_pause") {
+      player.pause();
+      return consumePlayback(previous);
+    }
+    if (action === "video_import") {
+      if (previous.playlist.length >= 64) throw Error("Playlist supports up to 64 videos");
+      await chooseFile(path, VIDEO_EXTENSIONS, VIDEO_LIMIT);
+      if (previous.playlist.some(item => item.path === path)) {
+        return {...previous, status:"Video already in playlist"};
+      }
+    }
+    if (action === "video_select" && !previous.playlist.some(item => item.id === id)) {
+      throw Error("Video unavailable");
+    }
+    if (action === "video_select" && id === previous.current) return previous;
+    if (["video_import", "video_select", "video_next", "video_previous"].includes(action) ||
+        (action === "video_remove" && current?.id === id)) {
+      player.stop();
+      previous = await consumePlayback(previous);
+    }
+    const videos = {...previous, playlist:[...previous.playlist], positions:{...previous.positions}, subtitles:{...previous.subtitles}, playing:false, receipt:null};
+    if (action === "video_import") {
       const idv = (await digest(new TextEncoder().encode(path))).slice(0, 16);
       if (!videos.playlist.some(item => item.id === idv)) {
         videos.playlist.push({id:idv, name:path, path, title:path.split("/").pop()});
         videos.current = idv; videos.positions[idv] = 0; videos.playing = false;
         videos.status = "Video added";
       } else videos.status = "Video already in playlist";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_select") {
-      if (!videos.playlist.some(item => item.id === id)) throw Error("video unavailable");
+    } else if (action === "video_select") {
       videos.current = id; videos.positions[id] ??= 0; videos.playing = false;
       videos.status = "Video selected";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_play") {
-      if (!videos.current) throw Error("select a video first");
-      videos.playing = true; videos.status = "Playing";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_pause") {
-      if (!videos.current) throw Error("select a video first");
-      videos.playing = false; videos.status = "Paused";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_seek") {
+    } else if (action === "video_seek") {
       if (!videos.current) throw Error("select a video first");
       if (typeof position !== "number" || !Number.isFinite(position) || position < 0 || position > 86400) throw Error("seek position must be a finite non-negative number");
+      if (player.seek(position)) return previous;
       videos.positions[videos.current] = position; videos.status = `Seek ${position.toFixed(1)}s`;
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && ["video_next","video_previous"].includes(action)) {
+    } else if (["video_next","video_previous"].includes(action)) {
       if (!videos.current) throw Error("select a video first");
       const idx = videos.playlist.findIndex(item => item.id === videos.current);
       const step = action === "video_next" ? 1 : -1;
       const next = (idx + step + videos.playlist.length) % videos.playlist.length;
       videos.current = videos.playlist[next].id;
       videos.positions[videos.current] ??= 0; videos.playing = false; videos.status = "Video selected";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_subtitle") {
-      if (!videos.current) throw Error("select a video first");
-      if (typeof text !== "string" || text.length > 512 * 1024 || !text.includes("-->")) throw Error("Use text subtitles up to 512 KiB");
-      videos.subtitles[videos.current] = text; videos.status = "Subtitles loaded";
-      await library.store("videos.json", videos);
-    } else if (owner === 7 && action === "video_remove") {
+    } else if (["video_subtitle", "video_subtitle_file", "video_subtitle_clear"].includes(action)) {
+      if (!current) throw Error("Select a video first.");
+      if (!player.captions) throw Error("UNSUPPORTED_CAPABILITY · Subtitles are unavailable.");
+      if (action === "video_subtitle_clear") {
+        delete videos.subtitles[current.id];
+        videos.status = "Subtitles cleared";
+      } else {
+        if (action === "video_subtitle_file") {
+          await chooseFile(path, CAPTION_EXTENSIONS, CAPTION_LIMIT);
+          text = await library.readHome(path, CAPTION_LIMIT);
+        }
+        videos.subtitles[current.id] = player.checkedCaptions(text);
+        videos.status = "Subtitles loaded";
+      }
+      const saved = await persistMedia("videos.json", previous, videos);
+      if (saved === videos) player.setCaptions(videos.subtitles[current.id]);
+      return saved;
+    } else if (action === "video_remove") {
       const idx = videos.playlist.findIndex(item => item.id === id);
       if (idx < 0) throw Error("video unavailable");
       videos.playlist.splice(idx, 1);
       delete videos.positions[id]; delete videos.subtitles[id];
       if (videos.current === id) { videos.current = videos.playlist[0]?.id ?? null; videos.playing = false; }
       videos.status = "Video removed";
-      await library.store("videos.json", videos);
     } else {
-      throw Error("Operation denied for this provider or task state");
+      throw new Error("Operation denied for this provider");
     }
+    return persistMedia("videos.json", previous, videos);
   }
-  async function dispatch(events) {
+
+  async function dispatch(events, gesture) {
     if (closed) throw Error("Retired workspace");
     const owner = Math.floor(events[0].target_node_id / NAMESPACE);
     const aux = companionFor(active);
-    if (owner !== 0 && owner !== active && owner !== aux) throw Error("Inactive surface");
+    if (owner !== 0 && (section !== "home" || (owner !== active && owner !== aux))) {
+      throw Error("Inactive surface");
+    }
     const local = events.map(event => {
-      if (event.scene_revision !== revision || Math.floor(event.target_node_id / NAMESPACE) !== owner) {
+      const origin = event.origin_node_id;
+      if (event.scene_revision !== revision || !Number.isSafeInteger(event.target_node_id) ||
+          Math.floor(event.target_node_id / NAMESPACE) !== owner ||
+          (origin != null && (!Number.isSafeInteger(origin) || Math.floor(origin / NAMESPACE) !== owner))) {
         throw Error("Stale or mixed surface input");
       }
-      return {...event, target_node_id:event.target_node_id % NAMESPACE, scene_revision:vms[owner].revision};
+      return {...event, target_node_id:event.target_node_id % NAMESPACE,
+        origin_node_id:origin == null ? undefined : origin % NAMESPACE, scene_revision:vms[owner].revision};
     });
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
     if (closed) throw Error("Retired workspace");
-    if (action) await apply(owner, action);
-    return publish();
+    if (owner === 0 && action?.action === "switch_skin") {
+      const layout = action.skin === undefined ? (skin === "columns" ? "rows" : "columns") : action.skin;
+      return publish(layout);
+    }
+    if (action?.action === "import_files" || action?.action === "open_feed") {
+      const reader = action.action === "open_feed";
+      const first = events[0];
+      if (owner !== (reader ? 1 : 3) || events.length !== 1 ||
+          first.phase !== "target" || first.origin_node_id != null || first.event_type !== "click" ||
+          first.public_id !== (reader ? "reader-open-feed" : "files-import")) {
+        throw Error("File selection requires a direct action on the file button");
+      }
+    }
+    if (action?.action === "video_play" && (owner !== 7 || events.length !== 1 ||
+        events[0].phase !== "target" || events[0].origin_node_id != null ||
+        events[0].event_type !== "click" || events[0].public_id !== "video-play")) {
+      gesture = undefined;
+    }
+    const opened = action && await apply(owner, action, gesture);
+    const turn = await publish();
+    if (workspace && opened && !failedProviders().includes(opened)) {
+      recent = [opened, ...recent.filter(name => name !== opened)].slice(0, 3);
+    }
+    return turn;
   }
 
+  // Previously signed packages keep their Reader entry. Decide from the
+  // actual click bindings emitted by the two VMs, never a filename alone.
+  function hasButton(vm, name) {
+    const ops = vm.initial.batches.flat();
+    const attr = ops.find(op => op[0] === "attr" && op[2] === "id" && op[3] === name);
+    return attr && ops.some(op => op[0] === "event" && op[1] === attr[1] && op[2] === "click" && op[3] === true);
+  }
   try {
     const bundles = await Promise.all(APPS.map(async (app, index) => {
-      if (index === 0) return {manifest:boot.manifest, source:boot.source};
-      const response = await fetch("/bridge/source?bundle=dist/" + app + suffix, {cache:"no-store"});
+      if (index === 0) return loadShellBundle(currentShell);
+      const response = await request("/bridge/source?bundle=dist/" + app + suffix, {
+        cache:"no-store", signal:AbortSignal.timeout(15000),
+      });
       if (!response.ok) throw Error("Missing application " + app);
       const bundle = await response.json();
       if (bundle.installation !== boot.installation) throw Error("Mixed installation");
       return bundle;
     }));
-    for (const [index, bundle] of bundles.entries()) {
-      if (JSON.parse(bundle.manifest).artifact_id !== APPS[index] + ":" + profile) {
+    manifests = bundles.map(bundle => JSON.parse(bundle.manifest));
+    for (const [index, manifest] of manifests.entries()) {
+      if (manifest.artifact_id !== (index === 0 ? currentShell : APPS[index]) + ":" + profile) {
         throw Error("Unexpected application package");
       }
     }
@@ -1233,18 +2118,29 @@ export async function foundation(boot, open, wake) {
     const failed = results.find(result => result.status === "rejected");
     if (failed) throw failed.reason;
     vms.forEach((vm, index) => collect(index, vm.initial));
-    await state(1, {articles:boot.feed.map(item => item.reader)});
+    workspace = Boolean(hasButton(vms[0], "nav-apps"));
+    if (workspace) {
+      if (!["nav-reader", "nav-files", "nav-board"].every(id => hasButton(vms[4], id))) {
+        throw Error("The Home package does not provide the workspace launchers");
+      }
+      active = 4;
+      try { theme = await readTheme(); }
+      catch { prefsError = true; }
+    }
+    await updateReader();
     return {
       initial:await publish(), close, dispatch,
-      saving:() => Boolean(task),
-      poll:() => observe() ? publish() : null,
+      checkpoint:checkpointVideo,
+      mediaFrame:() => { if (player.active) player.place(); },
+      revokeMedia:() => { playbackChanged = true; player.revoke(); },
+      saving:() => Boolean(task || importTask || feedTask),
+      poll,
       storageUsage:() => library.stats(),
-      storageCleanup:async () => {
-        const res = await library.cleanupCaches();
+      storageCleanup:async (scope, app) => {
+        const res = await library.cleanupCaches(scope, app);
         const refreshed = await publish();
         return { receipt: res, turn: refreshed };
       },
-      storageUninstall:(app, level) => library.uninstallTiered(app, level),
     };
   } catch (error) {
     close();

@@ -1,0 +1,406 @@
+{
+  "profile": "release",
+  "browser": "156.0.8078.79",
+  "boots": [
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 153,
+      "revision": 1,
+      "storage": "IndexedDB",
+      "startup": {
+        "connectMs": 55.26500000059605,
+        "hostAndAppsMs": 5578.190000001341,
+        "modulesMs": 2939.765000000596,
+        "storageCheckMs": 2313.980000000447,
+        "waitForPaintMs": 825.5399999991059,
+        "workerBootMs": 5432.390000000596
+      },
+      "toHostFrameMs": 11925
+    },
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 153,
+      "revision": 1,
+      "storage": "IndexedDB",
+      "startup": {
+        "connectMs": 21.87999999895692,
+        "hostAndAppsMs": 5019.710000000894,
+        "modulesMs": 888.7250000014901,
+        "storageCheckMs": 43.80499999970198,
+        "waitForPaintMs": 892.7199999988079,
+        "workerBootMs": 4918.535000000149
+      },
+      "toHostFrameMs": 7899
+    }
+  ],
+  "clicks": [
+    {
+      "id": "nav-files",
+      "point": [
+        625.7734375,
+        199.75
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "files-import"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 2,
+      "committed": 4,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 4,
+      "committed": 6,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 6,
+      "committed": 8,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        356.90625,
+        115.75
+      ],
+      "before": 8,
+      "committed": 9,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-file-next",
+      "point": [
+        1005.34375,
+        223.0
+      ],
+      "before": 9,
+      "committed": 10,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087.4296875,
+        223.0
+      ],
+      "before": 10,
+      "committed": 11,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087.4296875,
+        223.0
+      ],
+      "before": 11,
+      "committed": 12,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        77.28125,
+        689.25
+      ],
+      "before": 12,
+      "committed": 13,
+      "observed": "video-clear-subtitle"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        58.9296875,
+        545.0
+      ],
+      "before": 14,
+      "committed": 15,
+      "observed": "video-output"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        58.9296875,
+        545.0
+      ],
+      "before": 16,
+      "committed": 18,
+      "observed": "video-pause"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65.3203125,
+        576.5
+      ],
+      "before": 22,
+      "committed": 23,
+      "observed": "video-play"
+    },
+    {
+      "id": "workspace-find",
+      "point": [
+        980.84375,
+        1017.875
+      ],
+      "before": 23,
+      "committed": 24,
+      "observed": "find-close"
+    },
+    {
+      "id": "find-close",
+      "point": [
+        676.5546875,
+        388.5
+      ],
+      "before": 24,
+      "committed": 25,
+      "observed": "workspace-find"
+    },
+    {
+      "id": "video-forward",
+      "point": [
+        223.5625,
+        576.5
+      ],
+      "before": 25,
+      "committed": 26,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-clear-subtitle",
+      "point": [
+        216.984375,
+        720.75
+      ],
+      "before": 27,
+      "committed": 28,
+      "observed": "video-subtitle"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        58.9296875,
+        576.5
+      ],
+      "before": 28,
+      "committed": 30,
+      "observed": "video-pause"
+    },
+    {
+      "id": "video-playlist-previous",
+      "point": [
+        351.2421875,
+        576.5
+      ],
+      "before": 30,
+      "committed": 31,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-select",
+      "point": [
+        1009.796875,
+        521.5
+      ],
+      "before": 31,
+      "committed": 32,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-prev",
+      "point": [
+        951.1015625,
+        448.125
+      ],
+      "before": 32,
+      "committed": 33,
+      "observed": "video-title"
+    },
+    {
+      "id": "video-remove",
+      "point": [
+        981.6796875,
+        569.0
+      ],
+      "before": 33,
+      "committed": 34,
+      "observed": "video-remove-confirm"
+    },
+    {
+      "id": "video-remove-confirm",
+      "point": [
+        977.4921875,
+        683.0
+      ],
+      "before": 34,
+      "committed": 35,
+      "observed": "video-count"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        625.7734375,
+        293.75
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        58.9296875,
+        563.0
+      ],
+      "before": 2,
+      "committed": 4,
+      "observed": "video-pause"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        58.9296875,
+        563.0
+      ],
+      "before": 5,
+      "committed": 7,
+      "observed": "video-pause"
+    }
+  ],
+  "captures": {
+    "movie-page": "d26cae615c99a5849408420c7bbcb4d481791b6a04346a0d3d5bc75eb096b7c1",
+    "browser-movie": "a11c758c18e9889969cbbddacd18bb2f3fbb1d1d997ac16bc0300e9148ab9766",
+    "movie-modal": "3888bf66f5177aff27b8133449c17f58e4ef57e3538785d7aba96cb1756c1db2",
+    "movie-clipped": "5564bb32a1c3fc6a1cfd14a83003216c59c21e37dd0c44eee55e861eafc56556",
+    "playlist": "a7c9297c5a29bfc77773d3d80f769f539aee4dab57dc730ad3faae4485d1f9b9"
+  },
+  "inputs": {
+    "cavetto-web-bridge": "db5a665d284879969af4ab4135c9dcb7c9f6e5d7ee7b2012ae1bd67e94c978f4",
+    "cavetto-dev": "ac6ef34df99c596c05fac47753617153cd48d5c03db30826b94f61a8d2fac2a7",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "cavetto_video.LICENSE.txt": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+    "cavetto_video.RELINK.txt": "7b4dd788e8d7c96d7d7c5cd0b9b5234963115ba8691b844544155aa162871520",
+    "cavetto_video.wasm": "f69f6b055a8481c3fbbeb663ad3a30b7f5706f6a2e56704ae6636de1c3bfdc70",
+    "cavetto-foundation.js": "7b0ea904df7292f548b6b13ecbfb653afe8dc89f85f7e5853be7fc14fb57bf9e",
+    "cavetto-local-file.js": "f25184be4d0a859a4febd7deeafb7f5ef7e6e49bbfdff8f1819ace2ad38c8774",
+    "cavetto-spidermonkey-worker.js": "cc1294d259032e0029397d4f5f44dc6f3aa12af1b850a7d948c12554cd25f061",
+    "cavetto-spidermonkey.js": "0efd587a59f3aaf5b5b9c9f90db249778bf0e7a9ee08c8987c3f8812e1aca1f4",
+    "cavetto-video-static.js": "8d77989a797fa8e7f10f66bba359b22e9f2bc3e30f3ff7bc7b649545163b2c34",
+    "cavetto-video-worker.js": "17accb0e4cf371ec8383c8654c1a61ea239fc6b95ff3760f6e9c3c24a27d4916",
+    "cavetto-video.js": "6bdecb7dbdee87f4620859b27902e5217fb5fbd27445f7435ab4511017a02cf0",
+    "cavetto-wasi.js": "d39ecc48b9a81fc6a7527fe9851671f00ed1a55885e7674aeb00fc86f2de45e5",
+    "cavetto-web-runtime.html": "37b4a64e2221b228ab290d6590e702f0b38aea91e70772f80f98e471e8c18738",
+    "cavetto-web-runtime.js": "f6362ec52666c9f69865004f6f9e6d2d48e79e7bf1e59c9820324a83cb232474",
+    "Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "cavetto_spidermonkey.wasm": "398753e8b17e20c07d74873b631ed9536eef2147f2d38b40d6723256cf48bdc7",
+    "cavetto_rune_web_host.js": "2b53ff48c10afce5f439f03af68468ad88040ab606859f1ca4f833c1c22493f0",
+    "cavetto_rune_web_host_bg.wasm": "d4bcd2f51624584168ba8fa62720a7ad03e0c14e05affcaecce27efb9052b258",
+    "shell.js": "4ef5fdaf06329b7b23ceb019d7c26dcfe18eb5c9d7bc2143eb8b2b1149d4d237",
+    "feed-reader.js": "2a3f5446f9ba3fc4225426daa5f9260677c15824aad5b7409248eaa4797261bf",
+    "staging-board.js": "36c6528437d54c02673b8b0f9c50015de5ef530f2a854f343b3ce659fc5fc07d",
+    "file-manager.js": "25c9e51715380074a1e369339be935a845b821b82e825abbe557ff34ad6a3df0",
+    "home.js": "16c6cbf5d6f23c069623893df16b3bc18fe0b0b2d854320996f7479093cd2175",
+    "images.js": "b2ce82a3a61884bca01b87e97585fc5b5e76f353462c54edb17534d3677d9e80",
+    "books.js": "346e1abdd664d355f60b5281fd42aec2b3a63c4dd01477a2598516c779c43977",
+    "video.js": "e6c756afd4a26db72a6556f60e3e593e74bd38f2ae7b51f284f1f7c062c3164e",
+    "shell-deck.js": "d52fab5b418b0ca08fcc7df4cc55484ebc5e9f7b881ebf64655f39de89932ccc"
+  },
+  "faults": [
+    "AudioContext unavailable"
+  ],
+  "deniedReplay": true,
+  "rejectedIncompatibleReactor": true,
+  "playback": {
+    "audioMissing": true,
+    "decoded": 18,
+    "dropped": 2,
+    "engine": "static",
+    "hasAudio": true,
+    "peak": 0,
+    "phase": "playing",
+    "position": 1,
+    "presented": 9,
+    "samples": 0,
+    "cue": "Cavetto · 字幕",
+    "width": 160,
+    "height": 90,
+    "adapter": "static",
+    "muted": null,
+    "volume": null,
+    "inline": null,
+    "saturatedPixels": 34429,
+    "plane": {
+      "initial": {
+        "x": 22,
+        "y": 292.75,
+        "width": 849.59375,
+        "height": 172
+      },
+      "compact": {
+        "x": 22,
+        "y": 292.75,
+        "width": 664,
+        "height": 172
+      },
+      "scrolled": {
+        "x": 22,
+        "y": 74.75,
+        "width": 664,
+        "height": 172
+      },
+      "clip": "inset(73.25px 0px 0px)",
+      "coveredByDialog": true
+    },
+    "paused": 5.2,
+    "saved": 15.7,
+    "releasedOnSwitch": true,
+    "resumed": true,
+    "background": true,
+    "injectedRevocation": true
+  },
+  "originals": {
+    "Imports/a.srt": "5b5b64cba9f3d1557be72ee078474a63db76e4403dc3e01183f2eb77692f6ced",
+    "Imports/a.mp4": "fb09d304538888cfb03189cdc7207d5131140bb55f63742dc8df48a724a40dcb",
+    "Imports/b.mp4": "fb09d304538888cfb03189cdc7207d5131140bb55f63742dc8df48a724a40dcb"
+  }
+}

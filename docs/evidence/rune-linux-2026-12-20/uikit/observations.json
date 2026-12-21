@@ -1,0 +1,33 @@
+{
+  "scope": "Linux Xvfb / Chromium Web Preview, CPU, local debug. No production distribution, physical present or clean CI claim.",
+  "inputs": {
+    "dist/uikit-showcase.debug.js": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "dist/uikit-showcase.debug.js.manifest.json": "a75a4536fab14c4efb19830640fa9b9ee74c6af44eae967339e96a3252379be4",
+    "target/debug/cavetto-dev": "a889a3613129e36800afa6d41a556113c1b3ecf45985898a39b6eeac47efbf6a"
+  },
+  "path_normalization": "Removed temporary output directory prefix from UI Kit savedPath and path. PNG bytes unchanged.",
+  "linux": {
+    "harness": "bae4cb89",
+    "status": "passed",
+    "inputs": {
+      "target/debug/cavetto-dev-host": "5cdeeaff79f363a03a60dd65c593ac2f82833afa1bc7d9e272b8bc05125cf2d2"
+    },
+    "legacy_run": "Second run rejected. Dialog dismissal committed revision 17 with frame-78 after revision 16 with frame-78. No later paint recorded in v2."
+  },
+  "web-debug": {
+    "harness": "a2e08eb1",
+    "status": "failed",
+    "inputs": {
+      "target/debug/cavetto-web-bridge": "107aca94b4c45067cdbf6a9d2e3a4ce62abd316ff545beaffe8aa8da18aba5bd",
+      "pkg/cavetto_rune_web_host_bg.wasm": "c15983a5fcc0cd4765edc06a812935ff7b93a86a08b2da7bb5e0ed42ff5e2ed5",
+      "pkg/cavetto_spidermonkey.wasm": "5130491657cbb80b1c1d0282cd5cb4cbf58b14f9926534b3ae695944809d24ae"
+    },
+    "action": "tab-collections-btn",
+    "failure": "RuntimeError: cavetto-dev act failed (exit 2, HOST_ACTION_FAILED, Rune paint timeout, late frame)"
+  },
+  "calendar": {
+    "status": "passed",
+    "cmd": "tools/e2e/run-project-calendar.py --offline --executable /usr/bin/chromium",
+    "devkit_archive_sha256": "1f3c5a1d71a0ac82ae379db00a747b66c04a5c8b5581e0bf4cd722c4ccaf8c38"
+  }
+}

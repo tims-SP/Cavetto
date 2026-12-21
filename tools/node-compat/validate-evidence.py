@@ -12,6 +12,7 @@ reference verdict and the Cavetto Core verdict remain separate fields.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -42,7 +43,8 @@ def _nonneg_int(value: object) -> bool:
 
 def validate_envelope(data: dict) -> None:
     _require(isinstance(data, dict), "evidence must be a JSON object")
-    _require(data.get("schema") == "cavetto.node-evidence.v1", "schema must be cavetto.node-evidence.v1")
+    version2 = data.get("schema") == "cavetto.node-evidence.v2"
+    _require(version2 or data.get("schema") == "cavetto.node-evidence.v1", "unknown Node evidence schema")
     _require(_nonempty_str(data.get("stage")), "stage must be a non-empty string")
     _require(_nonempty_str(data.get("scope")), "scope must be a non-empty string")
 
@@ -97,8 +99,13 @@ def validate_envelope(data: dict) -> None:
 
     copies = data.get("copy_accounting")
     _require(isinstance(copies, dict), "copy_accounting must be an object")
+    if version2:
+        _require(isinstance(copies.get("measured"), bool), "copy_accounting.measured must be boolean")
     for key in ("copied_reads", "copied_bytes"):
-        _require(_nonneg_int(copies.get(key)), f"copy_accounting.{key} must be a non-negative integer")
+        if version2 and not copies["measured"]:
+            _require(key in copies and copies[key] is None, f"unmeasured copy_accounting.{key} must be null")
+        else:
+            _require(_nonneg_int(copies.get(key)), f"copy_accounting.{key} must be a non-negative integer")
 
     _require(isinstance(data.get("authorization_revocation"), dict), "authorization_revocation must be an object")
 
@@ -113,58 +120,136 @@ def validate_envelope(data: dict) -> None:
     _require(isinstance(ci["jobs"], list) and isinstance(ci["artifacts"], list), "ci.jobs and ci.artifacts must be lists")
 
 
-def validate_official_report(report: dict, manifest: dict | None = None) -> dict:
-    """Validate that Node reference and Core verdicts are independent and complete."""
+# The last checked-in 142-case run is an immutable regression floor. Read the
+# named pairs from it rather than reproducing another list of supported cases.
+FLOOR = ROOT / "docs" / "evidence" / "node-official-baseline-v24.24.0.json"
+FLOOR_SHA256 = "277c348bf9aa3d12c2b2ea97727779c577700b266e14a032c16c48927a44eec2"
+NODE_VERDICTS = {"PASS", "FAIL", "TIMEOUT", "SKIP", "REFERENCE_FLAG_UNSUPPORTED"}
+CORE_VERDICTS = {"PASS", "FAIL", "TIMEOUT", "SKIP", "HARNESS_UNSUPPORTED", "BUNDLE_UNSUPPORTED", "FAIL_RESOURCE"}
+
+
+def _case_set(value: object, name: str) -> set[str]:
+    _require(isinstance(value, list) and value and all(_nonempty_str(v) for v in value),
+             f"{name} must be a non-empty list of filenames")
+    _require(len(set(value)) == len(value), f"{name} contains duplicates")
+    return set(value)
+
+
+def _check_selection(report: dict, manifest: dict, actual: dict, *, current: bool) -> None:
+    _require(report.get("node_source") == manifest["node_source_commit"],
+             "report node_source differs from pinned official-cohorts.json commit")
+    _require(report.get("node_version") == "v" + manifest["reference_node_version"],
+             "report node_version differs from the pinned reference")
+    declared = dict(manifest["cohorts"])
+    embedded = report.get("cohorts_manifest")
+    if not current and "r82" not in actual and not report.get("r82_selected"):
+        # Preserve 128-case artifacts for historical analysis, never a current gate.
+        declared.pop("r82", None)
+    _require(actual.keys() == declared.keys(), "unexpected or missing official cohorts")
+    counts = {}
+    for key, spec in declared.items():
+        planned = _case_set(spec["selection"], f"manifest.{key}")
+        _require(actual[key] == planned, f"cohort {key}: cases differ from frozen selection")
+        _require(len(planned) == spec["denominator"], f"cohort {key}: invalid fixed denominator")
+        counts[key] = len(planned)
+        field = key + "_selected"
+        if current or field in report:
+            _require(_case_set(report.get(field), field) == planned, f"{field} differs from frozen selection")
+    if current or embedded is not None:
+        _require(isinstance(embedded, dict) and embedded.get("denominators") == counts
+                 and embedded.get("total_denominator") == sum(counts.values()),
+                 "embedded official cohort counts differ from frozen selection")
+    if current:
+        _require(sum(counts.values()) == manifest["total_denominator"], "wrong current sample size")
+
+
+def validate_official_report(report: dict, manifest: dict | None = None, *, current: bool = False) -> dict:
+    """Recount independent verdicts and exact membership, ignoring supplied aggregate scores."""
     _require(isinstance(report, dict), "official report must be a JSON object")
-    selected = report.get("selected")
+    selected = _case_set(report.get("selected"), "report.selected")
     rows = report.get("results")
-    _require(isinstance(selected, list) and len(selected) > 0, "report.selected must be a non-empty list")
-    _require(isinstance(rows, list) and len(rows) > 0, "report.results must be a non-empty list")
-    _require(len(set(selected)) == len(selected), "report.selected contains duplicates")
-    row_names = [row.get("name") for row in rows]
-    _require(len(set(row_names)) == len(row_names), "report.results contains duplicate cases")
-    _require(set(row_names) == set(selected), "report.results cases must match report.selected exactly")
+    _require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows),
+             "report.results must be a list of objects")
+    _require(_case_set([row.get("name") for row in rows], "report.results") == selected,
+             "report.results cases must match report.selected exactly")
 
     node_counts: dict[str, int] = {}
     core_counts: dict[str, int] = {}
-    for row in rows:
-        node = row.get("node")
-        core = row.get("core")
-        _require(isinstance(node, dict) and _nonempty_str(node.get("verdict")), f"{row.get('name')}: missing node.verdict")
-        _require(isinstance(core, dict) and _nonempty_str(core.get("verdict")), f"{row.get('name')}: missing core.verdict")
-        _require("verdict" in core and "verdict" in node, f"{row.get('name')}: verdicts must be separate fields")
-        node_counts[node["verdict"]] = node_counts.get(node["verdict"], 0) + 1
-        core_counts[core["verdict"]] = core_counts.get(core["verdict"], 0) + 1
-        _require(row.get("cohort"), f"{row.get('name')}: missing cohort label")
-
     by_cohort: dict[str, dict[str, int]] = {}
+    actual: dict[str, set[str]] = {}
     for row in rows:
-        cohort = row["cohort"]
-        bucket = by_cohort.setdefault(cohort, {"total": 0, "node_pass": 0, "core_pass": 0})
+        name, key = row["name"], row.get("cohort")
+        _require(_nonempty_str(key), f"{name}: missing cohort label")
+        actual.setdefault(key, set()).add(name)
+        for engine, allowed, counts in (("node", NODE_VERDICTS, node_counts), ("core", CORE_VERDICTS, core_counts)):
+            item = row.get(engine)
+            verdict = item.get("verdict") if isinstance(item, dict) else None
+            _require(_nonempty_str(verdict) and verdict in allowed, f"{name}: invalid {engine}.verdict")
+            counts[verdict] = counts.get(verdict, 0) + 1
+        node_pass = row["node"]["verdict"] == "PASS"
+        core_pass = row["core"]["verdict"] == "PASS"
+        if core_pass and current:
+            core, result = row["core"], row["core"].get("result")
+            _require(_nonneg_int(core.get("status")) and core["status"] == 0
+                     and isinstance(result, dict) and result.get("verdict") == result.get("status") == "PASS",
+                     f"{name}: Core PASS lacks a successful process and harness result")
+        bucket = by_cohort.setdefault(key, {"total": 0, "node_pass": 0, "core_pass": 0, "paired_pass": 0})
         bucket["total"] += 1
-        bucket["node_pass"] += int(row["node"]["verdict"] == "PASS")
-        bucket["core_pass"] += int(row["core"]["verdict"] == "PASS")
-
+        bucket["node_pass"] += int(node_pass)
+        bucket["core_pass"] += int(core_pass)
+        bucket["paired_pass"] += int(node_pass and core_pass)
     if manifest is not None:
-        declared = manifest["cohorts"]
-        embedded = report.get("cohorts_manifest")
-        for key, spec in declared.items():
-            if key == "r82" and not report.get("r82_selected") and "r82" not in by_cohort:
-                # Historical evidence predates the predeclared R8.2 cohort; it stays valid for its own denominators.
-                continue
-            _require(by_cohort.get(key, {}).get("total") == spec["denominator"],
-                     f"cohort {key}: report total does not match fixed denominator {spec['denominator']}")
-            if embedded and embedded.get("denominators", {}).get(key) is not None:
-                _require(embedded["denominators"][key] == spec["denominator"],
-                         f"cohort {key}: embedded denominator differs from official-cohorts.json")
-        _require(report.get("node_source") == manifest["node_source_commit"],
-                 "report node_source differs from pinned official-cohorts.json commit")
-    return {
-        "sample": len(rows),
-        "node_counts": node_counts,
-        "core_counts": core_counts,
-        "by_cohort": by_cohort,
-    }
+        _check_selection(report, manifest, actual, current=current)
+    return {"sample": len(rows), "node_counts": node_counts, "core_counts": core_counts, "by_cohort": by_cohort}
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def assess_current_report(path: Path, *, runtime: Path | None = None) -> dict:
+    """Gate new executions against the fixed working pairs, never a moving pass count."""
+    manifest = json.loads(MANIFEST.read_bytes())
+    raw = path.read_bytes()
+    report = json.loads(raw)
+    summary = validate_official_report(report, manifest, current=True)
+    inputs = report.get("input_sha256")
+    files = {name: MANIFEST.with_name(name)
+             for name in ("official-cohorts.json", "official-common.cjs", "official-baseline.cjs")}
+    files["node_async"] = runtime
+    files["bootstrap.js"] = MANIFEST.parent / "dist/bootstrap.js" if runtime else None
+    for key, source in files.items():
+        value = inputs.get(key) if isinstance(inputs, dict) else None
+        _require(isinstance(value, str) and bool(re.fullmatch("[0-9a-f]{64}", value)), f"missing input digest: {key}")
+        if source is not None:
+            _require(_sha256(source) == value, f"changed official input: {key}")
+
+    previous = FLOOR.read_text(encoding="utf-8").encode()
+    _require(hashlib.sha256(previous).hexdigest() == FLOOR_SHA256, "official regression floor changed")
+    floor = json.loads(previous)
+    validate_official_report(floor, manifest, current=True)
+    required = {row["name"] for row in floor["results"] if row["node"]["verdict"] == row["core"]["verdict"] == "PASS"}
+    cases = {row["name"]: row for row in report["results"]}
+    paired = {name for name, row in cases.items() if row["node"]["verdict"] == row["core"]["verdict"] == "PASS"}
+    node_lost = {name: cases[name]["node"]["verdict"] for name in sorted(required)
+                 if cases[name]["node"]["verdict"] != "PASS"}
+    core_lost = {name: cases[name]["core"]["verdict"] for name in sorted(required)
+                 if cases[name]["core"]["verdict"] != "PASS"}
+    baseline = summary["by_cohort"]["baseline"]
+    # Same 80% reference health requirement as official-baseline.cjs. Missing
+    # controls for a previously paired test also prevent confirming that pair.
+    healthy = baseline["node_pass"] * 5 >= baseline["total"] * 4
+    summary.update(
+        report_sha256=hashlib.sha256(raw).hexdigest(), input_sha256=inputs,
+        floor_sha256=FLOOR_SHA256, required=len(required), confirmed=len(required & paired),
+        reference_healthy=healthy, missing_controls=node_lost, core_regressions=core_lost,
+        new_pairs=sorted(paired - required), unresolved=len(cases) - len(paired),
+    )
+    return summary
 
 
 def main() -> int:
@@ -172,13 +257,23 @@ def main() -> int:
     parser.add_argument("evidence", nargs="?", help="evidence envelope JSON path")
     parser.add_argument("--official-report", help="official-baseline report.json path")
     parser.add_argument("--manifest", default=str(MANIFEST))
+    parser.add_argument("--check-current", action="store_true", help="require current inputs and all retained pairs")
+    parser.add_argument("--runtime", type=Path, help="recheck node_async and local bootstrap bytes with --check-current")
     args = parser.parse_args()
+    if args.runtime and not args.check_current:
+        parser.error("--runtime requires --check-current")
+    if args.check_current and (not args.official_report or Path(args.manifest) != MANIFEST):
+        parser.error("--check-current needs --official-report and the checked-in manifest")
     if not args.evidence and not args.official_report:
         parser.error("provide an evidence path or --official-report")
     try:
         if args.evidence:
             validate_envelope(json.loads(Path(args.evidence).read_text(encoding="utf-8")))
             print(f"OK: evidence envelope valid: {args.evidence}")
+        if args.check_current:
+            summary = assess_current_report(Path(args.official_report), runtime=args.runtime)
+            print(json.dumps(summary, ensure_ascii=False))
+            return int(not summary["reference_healthy"] or bool(summary["missing_controls"] or summary["core_regressions"]))
         if args.official_report:
             manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
             summary = validate_official_report(json.loads(Path(args.official_report).read_text(encoding="utf-8")), manifest)

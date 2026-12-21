@@ -8,7 +8,7 @@
 - 以 `@solidjs/universal` 把 Solid 2 应用渲染为共享 Scene 协议输出（`solid.js` 公共入口），供 Native/WASM 的 Foundation、Settings、Showcase 等应用复用。
 
 ## 非职责与边界
-- 不依赖具体宿主渲染后端（GPUI/Web）与平台 API；不实现业务应用。
+- 渲染适配器只生成 Scene 变更。它不直接访问平台 API、宿主渲染引擎或应用业务逻辑。
 - 遵守分层单向依赖与 I1–I7；任何新增越界必须先登记、关联清理 Issue 并受校验器约束，不得静默放宽。
 
 ## 内部组成

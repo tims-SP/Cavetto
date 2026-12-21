@@ -1,0 +1,78 @@
+{
+  "activeTarget": {
+    "arch": "wasm32",
+    "backend": "rune",
+    "buildProfile": "web-wasi-debug",
+    "engine": "spidermonkey",
+    "executionMode": "web-wasi-worker",
+    "framework": "uikit",
+    "freshVmReplay": true,
+    "gpuRenderer": "rune-cpu",
+    "l0_l4_tiers": {
+      "L0_observation_trace": true,
+      "L1_typed_intervention": true,
+      "L2_eval_hooks_fakes": true,
+      "L3_breakpoint_pause": false,
+      "L4_paused_frame_eval": false
+    },
+    "os": "web",
+    "sourceReload": false,
+    "t4_gpu_present_latency_ms": null
+  },
+  "platforms": [
+    {
+      "active": false,
+      "hostInput": null,
+      "l4Eval": null,
+      "multitouch": null,
+      "offscreenRender": null,
+      "platform": "linux",
+      "windowCapture": null
+    },
+    {
+      "active": false,
+      "hostInput": null,
+      "l4Eval": null,
+      "multitouch": null,
+      "offscreenRender": null,
+      "platform": "macos",
+      "windowCapture": null
+    },
+    {
+      "active": false,
+      "hostInput": null,
+      "l4Eval": null,
+      "multitouch": null,
+      "offscreenRender": null,
+      "platform": "windows",
+      "windowCapture": null
+    },
+    {
+      "active": true,
+      "hostInput": true,
+      "l4Eval": false,
+      "multitouch": false,
+      "offscreenRender": "canvas_readback",
+      "platform": "web",
+      "windowCapture": true
+    },
+    {
+      "active": false,
+      "hostInput": null,
+      "l4Eval": null,
+      "multitouch": null,
+      "offscreenRender": null,
+      "platform": "ios",
+      "windowCapture": null
+    },
+    {
+      "active": false,
+      "hostInput": null,
+      "l4Eval": null,
+      "multitouch": null,
+      "offscreenRender": null,
+      "platform": "android",
+      "windowCapture": null
+    }
+  ]
+}

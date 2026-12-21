@@ -4,9 +4,9 @@
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the in-repository GPUI-native component system adapted from shadcn/ui: upstream reference provenance, [Design Tokens](../../ui-kit/README.md), Themes, Style Recipes, component contracts, framework component implementations, component tests, and registry/distribution metadata.
+Owns the in-repository Cavetto component system adapted from shadcn/ui: upstream reference provenance, [Design Tokens](../../ui-kit/README.md), Themes, Style Recipes, component contracts, framework component implementations, component tests, and registry/distribution metadata.
 
-The domain consumes Host capabilities implemented by [GPUI](../../specs/gpui-backend.md) today. It does not own a second rendering runtime or require another backend implementation. See [UI Backend Architecture](../../specs/gpui-backend.md).
+The domain consumes Host capabilities implemented by [Rune](../../specs/rune-backend.md) today. It does not own a second rendering runtime or require another backend implementation. See [UI Backend Architecture](../../specs/rune-backend.md).
 
 ## 2. Explicit Non-Goals
 
@@ -20,11 +20,11 @@ The domain consumes Host capabilities implemented by [GPUI](../../specs/gpui-bac
 ## 3. Capabilities
 
 ### Upstream Reference & Adaptation
-- [`FTR-UIK-001`](../feature-catalog.md#ftr-uik-001): Pin and document upstream [shadcn](../../ui-kit/README.md) sources and the original-to-GPUI adaptation contract.
+- [`FTR-UIK-001`](../feature-catalog.md#ftr-uik-001): Pin and document upstream [shadcn](../../ui-kit/README.md) sources and the original-to-Cavetto adaptation contract.
 
 ### Design System & Component Contracts
 - [`FTR-UIK-002`](../feature-catalog.md#ftr-uik-002): Typed tokens, themes, typography and Style Recipes.
-- [`FTR-UIK-003`](../features/FTR-UIK-003-native-primitives.md): Bounded GPUI Native Primitive requirements and ownership contract.
+- [`FTR-UIK-003`](../features/FTR-UIK-003-native-primitives.md): Bounded Host Primitive requirements and ownership contract.
 
 ### Components
 - [`FTR-UIK-004`](../feature-catalog.md#ftr-uik-004): Base visual and form components.

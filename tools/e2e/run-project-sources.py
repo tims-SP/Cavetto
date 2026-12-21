@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Trace mounted and removed controls in one public SDK project on Linux and Web Preview.
+
+Requires the tools from run-native-project.py and run-web-project.py. Uses an
+isolated X11 server, Chromium, the SDK archive and a packaged development kit.
+"""
+import http.client
+import json
+import re
+from pathlib import Path
+
+from project_sdk import require, run_guide, sha256
+
+
+def jsx_line(source, name):
+    lines = [n for n, line in enumerate(source.splitlines(), 1) if f'id="{name}"' in line]
+    require(len(lines) == 1, f"Expected one JSX element with id {name}")
+    return lines[0]
+
+
+def check_pair(public_id, line, revision, direct, reverse, visible):
+    """Project CLI replies to the provenance needed to audit this one element."""
+    require(reverse["status"] == "resolved" and not reverse.get("stale")
+            and reverse["activeCodeRevision"] == revision and reverse["line"] == line,
+            "Unexpected reverse lookup revision or line")
+    linked = [node["nodeId"] for node in reverse["sceneNodes"] if node.get("publicId") == public_id]
+    result = {"id": public_id, "revision": revision, "line": line, "reverse_ids": linked}
+    if not visible:
+        require(direct["status"] == "unavailable" and direct["reason"] == "NODE_NOT_FOUND"
+                and not direct["matches"] and not linked, "Detached node still linked")
+        return {**result, "reason": direct["reason"]}
+    require(direct["status"] == "resolved" and not direct.get("stale")
+            and direct["activeCodeRevision"] == revision == direct["sourcemapRevision"]
+            and len(direct["matches"]) == 1, "Missing or stale node mapping")
+    node = direct["matches"][0]
+    require(node["publicId"] == public_id and linked == [node["nodeId"]], "Forward/reverse mismatch")
+    chain = node["components"]
+    require(chain and any((owner.get("source_file") or "").endswith("src/main.tsx")
+                          and owner.get("source_line") == line for owner in chain),
+            f"No application JSX owner for {public_id} at line {line}")
+    require(all(child["parent_instance_id"] == parent["instance_id"]
+                for child, parent in zip(chain, chain[1:])), "Disconnected component chain")
+    return {**result, "node_id": node["nodeId"], "components": [
+        [entry["component_name"], entry["source_file"], entry["source_line"]] for entry in chain
+    ]}
+
+
+def observer(project):
+    """Use the isolated SDK host directly, without proxying or following redirects."""
+    url = json.loads(project.ready.read_text())["mcp_url"]
+    match = re.fullmatch(r"http://127[.]0[.]0[.]1:([0-9]+)/mcp", url)
+    require(match, "expected a local guide host")
+    headers = {"Content-Type": "application/json",
+               "Authorization": "Bearer " + project.env["CAVETTO_DEV_OBSERVER_TOKEN"]}
+
+    def request(method, params):
+        client = http.client.HTTPConnection("127.0.0.1", int(match[1]), timeout=15)
+        try:
+            body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+            client.request("POST", "/mcp", body, headers)
+            response = client.getresponse()
+            require(response.status == 200, "unexpected MCP status")
+            return json.loads(response.read())["result"]
+        finally:
+            client.close()
+
+    request("initialize", {})
+    schemas = {tool["name"]: tool["inputSchema"] for tool in request("tools/list", {})["tools"]}
+    for tool, fields in (("ui.inspect_node", {"nodeId", "publicId"}),
+                         ("source.lookup", {"sourceFile", "line"}), ("ui.hit_test_inspect", {"x", "y"})):
+        require(fields <= schemas[tool]["properties"].keys(), "missing MCP selectors for " + tool)
+    for tool, option in (("capability.grant", "scope"), ("capability.revoke", "osRevoke")):
+        schema = schemas[tool]
+        require(schema["additionalProperties"] is False and schema["required"] == ["capabilityId"]
+                and set(schema["properties"]) == {"leaseEpoch", "capabilityId", option},
+                "unexpected runtime permission selectors for " + tool)
+    return lambda tool, **args: request("tools/call", {"name": tool, "arguments": args})["structuredContent"]
+
+
+def exercise(project, click, key, capture):
+    call = observer(project)
+    expected = project.check_capabilities(json.loads((project.root / "cavetto.json").read_text())["permissions"])
+    listing = call("capability.list")
+    require(listing["ok"] and listing["data"].get("project") == expected,
+            "Observer and CLI disagree about the active project")
+    revision = json.loads(Path(str(project.bundle) + ".manifest.json").read_text())["code_revision"]
+    jsx = project.source.read_text()
+    for name in ("picker", "section"):
+        project.check_map(name, reverse=True)
+
+    def lookup(public_id, owner, visible=True):
+        line = jsx_line(jsx, owner)
+        if visible:
+            inspected = call("ui.inspect_node", publicId=public_id)
+            require(inspected["ok"], "observer could not inspect " + public_id)
+        direct = project.control("source", "--id", public_id)
+        reverse = project.control("source", "--file", "src/main.tsx", "--line", str(line))
+        data = check_pair(public_id, line, revision, direct, reverse, visible)
+        if visible:
+            require(inspected["data"]["source"] == direct, "first MCP inspection differs from CLI")
+            source = direct["matches"][0]["projectSource"]
+            require(source["path"] == "src/main.tsx" and source["line"] == line
+                    and data["components"][source["ownerIndex"]][2] == line, "wrong application owner")
+            data["projectSource"] = source
+        project.record("lookup", **data)
+        return data.get("node_id")
+
+    project.node("preview")
+    cached = lookup("preview", "section")
+    previous = None
+    for cycle in (1, 2):
+        click("picker-trigger")
+        project.expect_state("picker-trigger", "expanded", True)
+        project.node("picker-option-page")
+        current = lookup("picker-option-page", "picker")
+        require(previous != current, "Expected a fresh node on reopen")
+        previous = current
+        if cycle == 1:
+            capture(project.output / f"{project.target}-opened.png")
+        key("Escape")
+        project.expect_state("picker-trigger", "expanded", False)
+        lookup("picker-option-page", "picker", False)
+        click("section-notes")
+        project.expect_state("section-notes", "selected", True)
+        lookup("preview", "section", False)
+        click("section-preview")
+        project.expect_state("section-preview", "selected", True)
+        project.node("preview")
+        require(lookup("preview", "section") == cached, "Cached panel was replaced")
+    capture(project.output / f"{project.target}-restored.png")
+
+    # Exercise real host input with the controller after a read-only client is refused.
+    trigger = "picker-trigger"
+    denied = call("host.input", action="click", targetId=trigger)
+    require(not denied["ok"] and denied["error"]["code"] == "PERMISSION_DENIED", "observer could act")
+    project.expect_state(trigger, "expanded", False)
+    project.control("acquire")
+    project.control("act", "layout-line")
+    project.expect_state("layout-line", "checked", True)
+    project.control("act", trigger)
+    project.expect_state(trigger, "expanded", True)
+    option = "picker-option-page"
+    lookup(option, "picker")
+    project.control("act", option)
+    project.expect_state("layout-page", "checked", True)
+    project.expect_state(trigger, "expanded", False)
+    lookup(option, "picker", False)
+    project.record("agent-selected", observer_denied=True, checked="layout-page")
+    project.record("ownership-passed", source_sha256=sha256(project.source), bundle_sha256=sha256(project.bundle))
+
+
+if __name__ == "__main__":
+    run_guide(__doc__, "layout", exercise, observer=True)

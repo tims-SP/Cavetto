@@ -641,7 +641,9 @@ pub enum CapabilityStatus {
     Unsupported { reason: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A renderer opts into optional channels explicitly. Missing flags in an
+/// observed capability snapshot cannot prove support for a newly added channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RendererCapabilities {
     pub renderer_id: String,
     pub supports_bounds_flip: bool,
@@ -656,95 +658,33 @@ pub struct RendererCapabilities {
     pub supports_path_morph: bool,
     pub supports_linear_gradient: bool,
     pub supports_box_shadow: bool,
+    #[serde(default)]
+    pub supports_clip_rect: bool,
+    #[serde(default)]
+    pub supports_numeric_value: bool,
+    #[serde(default)]
+    pub supports_scroll_offset: bool,
+    #[serde(default)]
+    pub supports_z_index: bool,
 }
 
 impl RendererCapabilities {
-    /// Unpatched pinned Zed GPUI v1.30.2 (commit 610ea4b8de) baseline capability matrix.
-    pub fn zed_v1_30_2() -> Self {
+    /// Deterministic model used by standalone Motion simulations. Production
+    /// adapters must provide their own measurements and channel mappings.
+    pub fn solver() -> Self {
         Self {
-            renderer_id: "zed-gpui-v1.30.2".to_string(),
+            renderer_id: "motion-model".into(),
             supports_bounds_flip: true,
             supports_live_proxy: true,
             supports_resource_proxy: true,
-            supports_snapshot_proxy: false,
-            supports_compositor_layers: false,
-            supports_subtree_transform_2d: false,
-            supports_transform_3d: false,
-            supports_content_blur: false,
-            supports_backdrop_blur: false,
             supports_path_morph: true,
             supports_linear_gradient: true,
             supports_box_shadow: true,
-        }
-    }
-
-    /// Patched Zed GPUI v1.30.2 + Cavetto G2-G5 WGPU compositor (Linux Vulkan, Android Vulkan/GLES, Web WebGL2/WebGPU).
-    pub fn cavetto_gpui_compositor_wgpu() -> Self {
-        Self {
-            renderer_id: "cavetto-gpui-v1.30.2-wgpu-compositor".to_string(),
-            supports_bounds_flip: true,
-            supports_live_proxy: true,
-            supports_resource_proxy: true,
-            supports_snapshot_proxy: false,
-            supports_compositor_layers: true,
-            supports_subtree_transform_2d: true,
-            supports_transform_3d: false,
-            supports_content_blur: true,
-            supports_backdrop_blur: true,
-            supports_path_morph: true,
-            supports_linear_gradient: true,
-            supports_box_shadow: true,
-        }
-    }
-
-    /// Patched Zed GPUI v1.30.2 + Cavetto G2-G5 DirectX 11 compositor (Windows).
-    pub fn cavetto_gpui_compositor_dx11() -> Self {
-        Self {
-            renderer_id: "cavetto-gpui-v1.30.2-dx11-compositor".to_string(),
-            supports_bounds_flip: true,
-            supports_live_proxy: true,
-            supports_resource_proxy: true,
-            supports_snapshot_proxy: false,
-            supports_compositor_layers: true,
-            supports_subtree_transform_2d: true,
-            supports_transform_3d: false,
-            supports_content_blur: true,
-            supports_backdrop_blur: true,
-            supports_path_morph: true,
-            supports_linear_gradient: true,
-            supports_box_shadow: true,
-        }
-    }
-
-    /// Patched Zed GPUI v1.30.2 + Cavetto G2-G5 Metal compositor (macOS, iOS).
-    pub fn cavetto_gpui_compositor_metal() -> Self {
-        Self {
-            renderer_id: "cavetto-gpui-v1.30.2-metal-compositor".to_string(),
-            supports_bounds_flip: true,
-            supports_live_proxy: true,
-            supports_resource_proxy: true,
-            supports_snapshot_proxy: false,
-            supports_compositor_layers: true,
-            supports_subtree_transform_2d: true,
-            supports_transform_3d: false,
-            supports_content_blur: true,
-            supports_backdrop_blur: true,
-            supports_path_morph: true,
-            supports_linear_gradient: true,
-            supports_box_shadow: true,
-        }
-    }
-
-    /// Authoritative verified capabilities for the active host compile target (G6 honesty rule).
-    pub fn for_host_platform() -> Self {
-        if cfg!(any(target_os = "linux", target_os = "android", target_family = "wasm")) {
-            Self::cavetto_gpui_compositor_wgpu()
-        } else if cfg!(target_os = "windows") {
-            Self::cavetto_gpui_compositor_dx11()
-        } else if cfg!(any(target_os = "macos", target_os = "ios")) {
-            Self::cavetto_gpui_compositor_metal()
-        } else {
-            Self::zed_v1_30_2()
+            supports_clip_rect: true,
+            supports_numeric_value: true,
+            supports_scroll_offset: true,
+            supports_z_index: true,
+            ..Self::default()
         }
     }
 
@@ -753,60 +693,50 @@ impl RendererCapabilities {
         channel: MotionPropertyChannel,
         declared_fallback: Option<&str>,
     ) -> CapabilityStatus {
-        match channel {
-            MotionPropertyChannel::Transform2D if !self.supports_subtree_transform_2d => {
-                if let Some(fb) = declared_fallback {
-                    CapabilityStatus::DeclaredFallback {
-                        fallback: fb.to_string(),
-                        reason: "active GPUI backend lacks compositor 2D subtree transform".into(),
-                    }
-                } else {
-                    CapabilityStatus::Unsupported {
-                        reason: "active GPUI backend does not support compositor 2D subtree transform"
-                            .into(),
-                    }
-                }
-            }
-            MotionPropertyChannel::Transform3D if !self.supports_transform_3d => {
-                if let Some(fb) = declared_fallback {
-                    CapabilityStatus::DeclaredFallback {
-                        fallback: fb.to_string(),
-                        reason: "Zed v1.30.2 lacks 3D perspective transform".into(),
-                    }
-                } else {
-                    CapabilityStatus::Unsupported {
-                        reason: "Zed v1.30.2 does not support arbitrary 3D perspective transforms"
-                            .into(),
-                    }
-                }
-            }
-            MotionPropertyChannel::ContentBlur if !self.supports_content_blur => {
-                if let Some(fb) = declared_fallback {
-                    CapabilityStatus::DeclaredFallback {
-                        fallback: fb.to_string(),
-                        reason: "active GPUI backend lacks offscreen content blur".into(),
-                    }
-                } else {
-                    CapabilityStatus::Unsupported {
-                        reason: "active GPUI backend does not expose offscreen content blur filters"
-                            .into(),
-                    }
-                }
-            }
-            MotionPropertyChannel::BackdropBlur if !self.supports_backdrop_blur => {
-                if let Some(fb) = declared_fallback {
-                    CapabilityStatus::DeclaredFallback {
-                        fallback: fb.to_string(),
-                        reason: "active GPUI backend lacks backdrop filter / offscreen blur".into(),
-                    }
-                } else {
-                    CapabilityStatus::Unsupported {
-                        reason: "active GPUI backend does not expose offscreen backdrop blur filters"
-                            .into(),
-                    }
-                }
-            }
-            _ => CapabilityStatus::Supported,
+        use MotionPropertyChannel as Channel;
+        let supported = match channel {
+            Channel::Transform2D => self.supports_subtree_transform_2d,
+            Channel::Transform3D => self.supports_transform_3d,
+            Channel::ContentBlur => self.supports_content_blur,
+            Channel::BackdropBlur => self.supports_backdrop_blur,
+            Channel::PathProgress => self.supports_path_morph,
+            Channel::BoxShadow => self.supports_box_shadow,
+            Channel::LinearGradient => self.supports_linear_gradient,
+            Channel::ClipRect => self.supports_clip_rect,
+            Channel::NumericValue => self.supports_numeric_value,
+            Channel::ScrollOffset => self.supports_scroll_offset,
+            Channel::ZIndex => self.supports_z_index,
+            Channel::Left
+            | Channel::Top
+            | Channel::Width
+            | Channel::Height
+            | Channel::Opacity
+            | Channel::Rect
+            | Channel::Point
+            | Channel::Size
+            | Channel::Padding
+            | Channel::Gap
+            | Channel::CornerRadius
+            | Channel::CornerRadii
+            | Channel::Background
+            | Channel::Color
+            | Channel::BorderColor
+            | Channel::BorderWidth
+            | Channel::FontSize => true,
+        };
+        if supported {
+            return CapabilityStatus::Supported;
+        }
+        let reason = format!(
+            "renderer '{}' does not support {channel:?}",
+            self.renderer_id
+        );
+        match declared_fallback.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(fallback) => CapabilityStatus::DeclaredFallback {
+                fallback: fallback.to_owned(),
+                reason,
+            },
+            None => CapabilityStatus::Unsupported { reason },
         }
     }
 }

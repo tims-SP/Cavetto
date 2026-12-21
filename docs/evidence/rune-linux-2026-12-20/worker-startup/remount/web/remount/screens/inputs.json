@@ -1,0 +1,121 @@
+{
+  "viewport": {
+    "coordinateSpace": "window-logical",
+    "height": 1376.5,
+    "scaleFactor": 1.0,
+    "width": 1252.0,
+    "x": 14.0,
+    "y": 171.5
+  },
+  "scrolls": [],
+  "actions": [
+    {
+      "requestedTarget": "tab-motion-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        98.9765625,
+        148.625
+      ],
+      "routedPublicId": "tab-motion-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 2,
+      "frameId": "web-frame-15"
+    },
+    {
+      "requestedTarget": "showcase-animated-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        112.4921875,
+        227.125
+      ],
+      "routedPublicId": "showcase-animated-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 3,
+      "frameId": "web-frame-18"
+    },
+    {
+      "requestedTarget": "tab-overlays-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        139.703125,
+        116.875
+      ],
+      "routedPublicId": "tab-overlays-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 5,
+      "frameId": "web-frame-26"
+    },
+    {
+      "requestedTarget": "tab-motion-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        98.9765625,
+        148.625
+      ],
+      "routedPublicId": "tab-motion-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 8,
+      "frameId": "web-frame-39"
+    },
+    {
+      "requestedTarget": "showcase-animated-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        113.9453125,
+        227.125
+      ],
+      "routedPublicId": "showcase-animated-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 9,
+      "frameId": "web-frame-42"
+    },
+    {
+      "requestedTarget": "tab-overlays-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        139.703125,
+        116.875
+      ],
+      "routedPublicId": "tab-overlays-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 11,
+      "frameId": "web-frame-51"
+    },
+    {
+      "requestedTarget": "tab-motion-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        98.9765625,
+        148.625
+      ],
+      "routedPublicId": "tab-motion-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 14,
+      "frameId": "web-frame-65"
+    },
+    {
+      "requestedTarget": "showcase-animated-toggle-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        112.4921875,
+        227.125
+      ],
+      "routedPublicId": "showcase-animated-toggle-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 15,
+      "frameId": "web-frame-68"
+    },
+    {
+      "requestedTarget": "tab-overlays-btn",
+      "route": "host_input",
+      "resolvedPoint": [
+        139.703125,
+        116.875
+      ],
+      "routedPublicId": "tab-overlays-btn",
+      "listenerInvoked": true,
+      "sceneRevision": 17,
+      "frameId": "web-frame-76"
+    }
+  ]
+}

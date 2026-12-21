@@ -1,5 +1,5 @@
-//! Backend-neutral UI Host contract shared across Core, Dev Host, GPUI Desktop/Mobile Host Renderer,
-//! and GPUI Web Host (`wasm32-unknown-unknown`). Zero dependency on any concrete UI engine (`gpui`, etc.).
+//! Backend-neutral UI contract shared by Core, the development host and every platform.
+//! No concrete window, drawing or platform type crosses this boundary.
 
 use crate::contract::{extract_public_id, BoundsRect, EventPhase, HostEvent};
 use crate::Scene;
@@ -127,7 +127,13 @@ pub struct UiDispatchResult {
     pub js_replies: Vec<mpsc::Receiver<Result<(), String>>>,
 }
 
+mod media;
+mod permit;
+pub use media::{UiMediaBinding, UiMediaFrame, UiMediaSink, UiMediaStream};
+pub use permit::UiInputPermit;
+
 pub struct UiInputJob {
+    pub permit: UiInputPermit,
     pub req: UiInputRequest,
     pub generation: u64,
     pub reply: Sender<Result<UiDispatchResult, String>>,
@@ -172,16 +178,28 @@ pub enum UiMotionCommand {
     RenderStats {
         reply: Sender<Result<Value, String>>,
     },
-    SetBlurOverride {
-        algorithm: String,
-        reply: Sender<Result<Value, String>>,
-    },
+}
+
+/// Timing of one immutable generation-opening snapshot. A later publication
+/// cannot acquire the first snapshot's draw budget, even with a reused revision.
+/// These measurements describe drawing, not compositor presentation.
+#[derive(Clone, Copy, Debug)]
+pub struct UiGenerationFrame {
+    pub generation: u64,
+    pub revision: u64,
+    pub published_at: Instant,
+    pub view_at: Option<Instant>,
+    pub drawn_at: Option<Instant>,
+    pub superseded: bool,
 }
 
 /// Shared UI backend host state synchronized across JS/Core runtime publication and UI frame paint.
 #[derive(Default)]
 pub struct UiHostState {
     pub scene: Scene,
+    /// Session-only display authority. Set with [`Self::bind_media`] on each
+    /// trusted publication. Cloning a Scene never carries this authority.
+    pub media: Option<UiMediaBinding>,
     pub bounds_by_node: BTreeMap<u64, BoundsRect>,
     pub local_bounds_by_node: BTreeMap<u64, BoundsRect>,
     pub transforms_by_node: BTreeMap<u64, TransformMatrix2d>,
@@ -209,6 +227,7 @@ pub struct UiHostState {
     pub host_input_seq: u64,
     pub started_at: Option<Instant>,
     pub first_frame_ms: Option<f64>,
+    pub generation_frame: Option<UiGenerationFrame>,
     pub pending_render_at: Option<(Instant, u64, u64, u64)>,
     pub last_t0_to_t1_us: u64,
     pub last_t1_to_t2_us: u64,
@@ -230,8 +249,21 @@ pub fn publish_ui_host_state(
     let mut state = shared.0.lock();
     let acquired = Instant::now();
     let retired = std::mem::replace(&mut state.scene, scene.clone());
+    if state.generation == generation && !retired.same_snapshot(scene) {
+        if let Some(frame) = &mut state.generation_frame {
+            frame.superseded = true;
+        }
+    }
     let layout = (state.generation != generation).then(|| {
         state.generation = generation;
+        state.generation_frame = Some(UiGenerationFrame {
+            generation,
+            revision: scene.revision(),
+            published_at: acquired,
+            view_at: None,
+            drawn_at: None,
+            superseded: false,
+        });
         state.focused_node = None;
         state.painted_focused = None;
         state.painted_scene_rev = 0;
@@ -249,6 +281,9 @@ pub fn publish_ui_host_state(
             state.painted_scene.take(),
         )
     });
+    // A stale owner must not survive a shell change, even when the new
+    // provider reuses exactly the same node numbers and public selectors.
+    state.media = None;
     update(&mut state);
     state.last_publish_wait_ns = acquired.duration_since(before).as_nanos() as u64;
     state.last_publish_hold_ns = acquired.elapsed().as_nanos() as u64;
@@ -258,6 +293,55 @@ pub fn publish_ui_host_state(
 }
 
 impl UiHostState {
+    /// Zero-area local layout for observation only. Never augment the input map
+    /// or expose clipped positive-area controls as visible elements.
+    pub fn collapsed_layout(&self) -> impl Iterator<Item = (u64, &BoundsRect)> {
+        let current = self.painted_generation == self.generation
+            && self
+                .painted_scene
+                .as_ref()
+                .is_some_and(|s| s.same_snapshot(&self.scene));
+        self.local_bounds_by_node
+            .iter()
+            .filter_map(move |(&id, rect)| {
+                (current
+                    && (rect.width == 0. || rect.height == 0.)
+                    && self.scene.node(id).is_some()
+                    && !self.painted_bounds.contains_key(&id))
+                .then_some((id, rect))
+            })
+    }
+
+    /// Record the first view construction only. Neither an event-loop wake
+    /// nor a subsequent rebuild can advance or reset this timestamp.
+    pub fn begin_generation_view(&mut self, generation: u64, scene: &Scene, now: Instant) {
+        if self.generation != generation || !self.scene.same_snapshot(scene) {
+            return;
+        }
+        if let Some(frame) = &mut self.generation_frame {
+            if !frame.superseded && now >= frame.published_at {
+                frame.view_at.get_or_insert(now);
+            }
+        }
+    }
+
+    /// Called only by the real draw callback, after recording painted identity.
+    pub fn finish_generation_view(&mut self, now: Instant) {
+        if let Some(frame) = &mut self.generation_frame {
+            if !frame.superseded
+                && frame.generation == self.painted_generation
+                && frame.revision == self.painted_scene_rev
+                && frame.view_at.is_some_and(|entered| entered <= now)
+                && self
+                    .painted_scene
+                    .as_ref()
+                    .is_some_and(|painted| self.scene.same_snapshot(painted))
+            {
+                frame.drawn_at.get_or_insert(now);
+            }
+        }
+    }
+
     pub fn time_dispatch(&mut self, start: Instant, elapsed_us: u64) {
         self.js_dispatch_seq += 1;
         let timing = (start, elapsed_us, self.scene.revision(), self.js_dispatch_seq);
@@ -300,6 +384,23 @@ impl UiHostState {
     }
 }
 
+/// Produce the next safe JS integer for an edit sent by framework.invoke.
+/// A logical ancestor must never inherit a descendant's local editor epoch.
+///
+/// # Errors
+/// Returns an error if the target is stale or the current counter is invalid.
+pub fn next_input_epoch(scene: &Scene, target: u64) -> Result<u64, String> {
+    let node = scene.node(target).ok_or("input target is no longer mounted")?;
+    let epoch = match node.attrs.get("inputEpoch") {
+        None => 0,
+        Some(value) => value.as_u64().ok_or("invalid input epoch")?,
+    };
+    if epoch >= (1_u64 << 53) - 1 {
+        return Err("input epoch exceeds the JS safe integer range".into());
+    }
+    Ok(epoch + 1)
+}
+
 /// Computes Target + Bubble propagation chain (`HostEvent` list) from a `Scene`.
 #[expect(clippy::too_many_arguments, reason = "existing API mirrors the persisted contract fields; a parameter struct would change the stable call surface in a no-behavior-change batch")]
 pub fn build_dispatch_chain(
@@ -324,6 +425,9 @@ pub fn build_dispatch_chain(
     let mut is_target = true;
 
     while let Some(nid) = cursor {
+        if !scene.same_surface(target_node_id, nid) {
+            break;
+        }
         if let Some(node) = scene.node(nid) {
             if node.listeners.get(event_type).is_some_and(|r| r.enabled) {
                 *event_seq += 1;
@@ -332,6 +436,7 @@ pub fn build_dispatch_chain(
                     event_id: *event_seq,
                     event_type: event_type.to_string(),
                     target_node_id: nid,
+                    origin_node_id: (!is_target).then_some(target_node_id),
                     public_id: pub_id,
                     window_id: window_id.to_string(),
                     scene_revision: scene.revision(),
@@ -364,23 +469,78 @@ pub fn build_dispatch_chain(
     chain
 }
 
-/// Verifies that the visible `Scene` + layout bounds expose interactive Reader controls.
+/// Check the first painted Home frame before confirming a new workspace generation.
+/// A surface or button that is still unpainted cannot confirm the installation.
+pub fn usable_workspace(scene: &Scene, bounds: &BTreeMap<u64, BoundsRect>) -> bool {
+    usable_controls(
+        scene,
+        bounds,
+        &["home"],
+        &["nav-home", "nav-reader", "nav-files", "nav-board"],
+    )
+}
+
+/// Check the Reader entry in generations that predate Home-first navigation.
 pub fn usable_reader(scene: &Scene, bounds: &BTreeMap<u64, BoundsRect>) -> bool {
-    ["reader", "article-title", "collect", "nav-board", "skin-switch"]
-        .iter()
-        .all(|name| {
-            scene.find_by_public_id(name).is_some_and(|id| {
-                bounds
-                    .get(&id)
-                    .is_some_and(|b| b.width > 0.0 && b.height > 0.0)
-                    && (matches!(*name, "reader" | "article-title")
-                        || scene.has_listener(id, "click"))
+    usable_controls(
+        scene,
+        bounds,
+        &["reader", "article-title"],
+        &["collect", "nav-board", "skin-switch"],
+    )
+}
+
+fn usable_controls(
+    scene: &Scene,
+    bounds: &BTreeMap<u64, BoundsRect>,
+    content: &[&str],
+    actions: &[&str],
+) -> bool {
+    let painted = |name: &str| {
+        scene.find_by_public_id(name).filter(|id| {
+            bounds.get(id).is_some_and(|b| {
+                [b.x, b.y, b.width, b.height]
+                    .into_iter()
+                    .all(f32::is_finite)
+                    && b.width > 0.0
+                    && b.height > 0.0
+            })
+        })
+    };
+    content.iter().all(|name| painted(name).is_some())
+        && actions.iter().all(|name| {
+            painted(name).is_some_and(|id| {
+                scene.has_listener(id, "click")
+                    && scene.node(id).is_some_and(|node| {
+                        node.attrs.get("disabled").and_then(Value::as_bool) != Some(true)
+                    })
             })
         })
 }
 
 /// Sink used by any UI backend to deliver captured event chains back into the active app runtime.
 pub trait UiEventSink: Send + Sync {
+    /// Request a window's own Find UI. The backend retains the raw key and
+    /// modifiers. This is never a click or a user grant. Only an explicitly
+    /// interested window consumes the shortcut, all other sinks decline.
+    fn request_find(&self, _generation: u64, _origin: &Scene) -> bool {
+        false
+    }
+
+    /// Deliver a physical UI event with its immutable rendering snapshot.
+    /// RPC and replay stay on the exact-revision path below.
+    ///
+    /// # Errors
+    /// Fails if the event can no longer be accepted by the runtime queue.
+    fn dispatch_native_events(
+        &self,
+        generation: u64,
+        _origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        self.dispatch_events(generation, events, None)
+    }
+
     fn dispatch_events(
         &self,
         generation: u64,
@@ -389,7 +549,7 @@ pub trait UiEventSink: Send + Sync {
     ) -> Result<(), String>;
 }
 
-/// Backend-neutral UI Surface/Window/Capture host contract implemented by `GpuiUiBackend`
+/// Backend-neutral UI Surface/Window/Capture host contract implemented by `RuneUiBackend`
 /// (and replaceable by alternative backends without changing `cavetto-core` or `cavetto-dev-host`).
 pub trait UiBackendHost: Send + Sync {
     fn identity(&self) -> UiBackendIdentity;
@@ -406,6 +566,11 @@ pub trait UiBackendHost: Send + Sync {
 
     fn gpu_renderer_name(&self) -> String;
 
+    /// Renderer used for `capture.render`. It may differ from the live window.
+    fn render_capture_renderer_name(&self) -> String {
+        self.gpu_renderer_name()
+    }
+
     fn run_window(
         &self,
         spec: UiWindowSpec,
@@ -415,7 +580,7 @@ pub trait UiBackendHost: Send + Sync {
     ) -> Result<(), String>;
 }
 
-/// Minimal no-window backend used by unit/runtime tests that exercise worker logic without GPUI.
+/// Minimal no-window backend used by unit/runtime tests that exercise worker logic without a renderer.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NullUiBackend;
 
@@ -464,6 +629,109 @@ impl UiBackendHost for NullUiBackend {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn collapsed_layout_is_current_and_observable_but_not_actionable() {
+        let mut host = UiHostState::default();
+        host.scene
+            .apply_batch(&[
+                json!(["create", 1, "element", "column", ""]),
+                json!(["create", 2, "element", "row", ""]),
+            ])
+            .unwrap();
+        let rect = BoundsRect {
+            x: 12.,
+            y: 8.,
+            width: 0.,
+            height: 3.,
+            coordinate_space: "window".into(),
+            scale_factor: None,
+        };
+        host.local_bounds_by_node.insert(1, rect.clone());
+        host.local_bounds_by_node.insert(
+            2,
+            BoundsRect {
+                width: 8.,
+                ..rect.clone()
+            },
+        );
+        assert_eq!(host.collapsed_layout().count(), 0);
+        host.painted_scene = Some(host.scene.clone());
+        assert_eq!(
+            host.collapsed_layout().collect::<Vec<_>>(),
+            vec![(1, &rect)]
+        );
+        assert!(host.painted_bounds.is_empty());
+        assert!(host.bounds_by_node.is_empty());
+        host.generation += 1;
+        assert_eq!(host.collapsed_layout().count(), 0);
+        host.painted_generation = host.generation;
+        host.scene
+            .apply_batch(&[json!(["attr", 1, "width", 34])])
+            .unwrap();
+        assert_eq!(host.collapsed_layout().count(), 0);
+    }
+
+    #[test]
+    fn framework_edit_epochs_advance_and_reject_an_unsafe_js_number() {
+        let mut scene = Scene::default();
+        scene.apply_batch(&[json!(["create", 1, "element", "input", ""])]).unwrap();
+        assert_eq!(next_input_epoch(&scene, 1), Ok(1));
+        scene.apply_batch(&[json!(["attr", 1, "inputEpoch", 12])]).unwrap();
+        assert_eq!(next_input_epoch(&scene, 1), Ok(13));
+        scene.apply_batch(&[json!(["attr", 1, "inputEpoch", (1_u64 << 53) - 1])]).unwrap();
+        assert!(next_input_epoch(&scene, 1).is_err());
+        assert!(next_input_epoch(&scene, 99).is_err());
+    }
+
+    #[test]
+    fn workspace_confirmation_needs_the_painted_home_and_live_launchers() {
+        let mut scene = Scene::default();
+        let mut batch = vec![json!(["create", 1, "fragment", "", ""])];
+        let mut bounds = BTreeMap::new();
+        for (id, name) in [
+            (2, "home"),
+            (3, "nav-home"),
+            (4, "nav-reader"),
+            (5, "nav-files"),
+            (6, "nav-board"),
+        ] {
+            batch.push(json!(["create", id, "element", "button", ""]));
+            batch.push(json!(["attr", id, "id", name]));
+            batch.push(json!(["insert", 1, id, null]));
+            if id != 2 {
+                batch.push(json!(["event", id, "click", true]));
+            }
+            bounds.insert(
+                id,
+                BoundsRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 40.0,
+                    height: 20.0,
+                    coordinate_space: "window".into(),
+                    scale_factor: None,
+                },
+            );
+        }
+        scene.apply_batch(&batch).unwrap();
+        assert!(usable_workspace(&scene, &bounds));
+        assert!(!usable_reader(&scene, &bounds));
+        bounds.get_mut(&2).unwrap().height = 0.0;
+        assert!(!usable_workspace(&scene, &bounds));
+        bounds.get_mut(&2).unwrap().height = 20.0;
+        scene
+            .apply_batch(&[json!(["attr", 4, "disabled", true])])
+            .unwrap();
+        assert!(!usable_workspace(&scene, &bounds));
+        scene
+            .apply_batch(&[
+                json!(["attr", 4, "disabled", false]),
+                json!(["event", 5, "click", false]),
+            ])
+            .unwrap();
+        assert!(!usable_workspace(&scene, &bounds));
+    }
 
     #[test]
     fn null_ui_backend_reports_self_describing_identity_and_rejects_window() {

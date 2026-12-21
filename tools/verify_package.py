@@ -10,6 +10,11 @@ import tarfile
 import zipfile
 from pathlib import Path
 
+if __package__:
+    from .e2e.android_elf import verify_android_library
+else:
+    from e2e.android_elf import verify_android_library
+
 ELF_MACHINES = {
     0x3E: "x86_64",
     0xB7: "aarch64",
@@ -152,10 +157,8 @@ def verify_android_apk(apk: Path, expected_abi: str, expected_app_id: str) -> di
         missing = [so for so in required_sos if so not in names]
         if missing:
             raise ValueError(f"Android APK missing native libs: {missing}")
-        elf_arch = inspect_elf(zf.read(primary_so)[:64])
-        expected_elf = "aarch64" if expected_abi == "arm64-v8a" else "x86_64"
-        if elf_arch != expected_elf:
-            raise ValueError(f"Android .so ELF mismatch: expected {expected_elf}, got {elf_arch}")
+        elf_arch = verify_android_library(zf, primary_so, expected_abi)
+        verify_android_library(zf, required_sos[1], expected_abi)
     return {"platform": "android-apk", "abi": expected_abi, "elf_arch": elf_arch, "app_id": expected_app_id, "bytes": apk.stat().st_size}
 
 
@@ -173,7 +176,8 @@ def verify_android_aab(aab: Path, expected_abis: list[str]) -> dict:
             for req in (so, libcxx):
                 if req not in names:
                     raise ValueError(f"Android AAB missing {req}")
-            found[abi] = inspect_elf(zf.read(so)[:64])
+            found[abi] = verify_android_library(zf, so, abi)
+            verify_android_library(zf, libcxx, abi)
     return {"platform": "android-aab", "abis": found, "bytes": aab.stat().st_size}
 
 

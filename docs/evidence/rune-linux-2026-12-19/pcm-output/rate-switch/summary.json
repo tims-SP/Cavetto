@@ -1,0 +1,106 @@
+{
+  "system": "Linux",
+  "arch": "x86_64",
+  "kernel": "6.18.64",
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "output": "ALSA file PCM with private FIFO and null slave",
+  "format": "interleaved stereo f32",
+  "rate": 48000,
+  "archive_sha256": "4b257aed10944f9b4a2c65dcc1238fabecd8dc648eb4402f881a2b13631ff306",
+  "probe_sha256": "98fc096a445d485a6e1afadabe6ffc51b289baa534ec20bccc66c053e2f95513",
+  "source_sha256": {
+    "audio_probe.c": "dda9b447502f82662b1cc38bde66712e02651e4dc5a5e172113897d0033e1079",
+    "audio.h": "2a196b95b1af77173d5bc5051c75dc338bda3e64a10eefb7187ecbce6fa1d228",
+    "audio_probe.py": "9976f7c1ac2464ca137f3916aeb439365f368868bc6b5ab9894c2224830329c6",
+    "run-linux-audio.py": "bf07fa491071c53a0f7f8fc881e9d25b392638b09c78eb7dd55e0dd596ea8736",
+    "player_probe.py": "f38e05ded7accc2265ac063c9a08e7c682ccbbf5020b772548e82abd70f6f434",
+    "audio_probe.rs": "8618f262532b0284edb3934f7f0fa4de5a1e86ab6ad2081891713060a760c2f8"
+  },
+  "before_seek": {
+    "frame": [
+      0.125,
+      -0.375
+    ],
+    "count": 4800
+  },
+  "discarded": {
+    "frame": [
+      0.75,
+      -0.75
+    ],
+    "count": 2048
+  },
+  "after_seek": {
+    "frame": [
+      -0.25,
+      0.5
+    ],
+    "count": 2400
+  },
+  "observed": {
+    "samples": 92160,
+    "nonzero_samples": 14400,
+    "invalid_samples": 0,
+    "peak": 0.5
+  },
+  "exact_sequence": true,
+  "player": {
+    "intervals": [
+      {
+        "mode": "normal",
+        "start": 0.5,
+        "end": 2.111111,
+        "elapsed": 1.621038,
+        "speed": 1,
+        "accepted_frames": 39,
+        "changed_frames": 29,
+        "audio_missing": false,
+        "nonzero_48000": 154176,
+        "nonzero_96000": 0
+      },
+      {
+        "mode": "double",
+        "start": 2.777778,
+        "end": 4.388889,
+        "elapsed": 0.794193,
+        "speed": 2,
+        "accepted_frames": 81,
+        "changed_frames": 29,
+        "audio_missing": false,
+        "nonzero_48000": 0,
+        "nonzero_96000": 146880
+      },
+      {
+        "mode": "restored",
+        "start": 4.944444,
+        "end": 6.555556,
+        "elapsed": 1.609893,
+        "speed": 1,
+        "accepted_frames": 121,
+        "changed_frames": 29,
+        "audio_missing": false,
+        "nonzero_48000": 152448,
+        "nonzero_96000": 0
+      },
+      {
+        "mode": "lost",
+        "start": 7.111111,
+        "end": 8.722222,
+        "elapsed": 1.61095,
+        "speed": 1,
+        "accepted_frames": 160,
+        "changed_frames": 29,
+        "audio_missing": true,
+        "nonzero_48000": 0,
+        "nonzero_96000": 0
+      }
+    ],
+    "paused_at": 6.555556,
+    "stopped_at": 8.722222,
+    "accepted_frames": 160,
+    "fixture_sha256": "36bc567eda0f69edd9d298ab6ae4572eddab6c080f5f1ff8c80e871fe24dc593",
+    "total_nonzero_48000": 424212,
+    "total_nonzero_96000": 206786,
+    "executable_sha256": "bc3eb433c98d04b842581156c0c60811eea35c202c93316df05ed2480baa1fe0"
+  }
+}

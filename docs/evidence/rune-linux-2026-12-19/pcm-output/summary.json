@@ -1,0 +1,45 @@
+{
+  "system": "Linux",
+  "arch": "x86_64",
+  "kernel": "6.18.64",
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "output": "ALSA file PCM with private FIFO and null slave",
+  "format": "interleaved stereo f32",
+  "rate": 48000,
+  "archive_sha256": "7ff6d9f81f1f820cfc742f68091c7db5023f7801b18818b05517c2c2762d1394",
+  "probe_sha256": "aa1a8470af9031991afd93da47692ff76fd0a488df089df8d7ce4b7c1d926e00",
+  "source_sha256": {
+    "audio_probe.c": "dda9b447502f82662b1cc38bde66712e02651e4dc5a5e172113897d0033e1079",
+    "audio.h": "bacd9ad135f6330a4515b6c6035c3b93a7406c4dc374a4c0f25e2933ec9a4d25",
+    "audio_probe.py": "9976f7c1ac2464ca137f3916aeb439365f368868bc6b5ab9894c2224830329c6",
+    "run-linux-audio.py": "fbefd5ae3fe50ba9f2f735f8ec38616a62b2aa34a0bd9a69598fa9277ce0d22e"
+  },
+  "before_seek": {
+    "frame": [
+      0.125,
+      -0.375
+    ],
+    "count": 4800
+  },
+  "discarded": {
+    "frame": [
+      0.75,
+      -0.75
+    ],
+    "count": 2048
+  },
+  "after_seek": {
+    "frame": [
+      -0.25,
+      0.5
+    ],
+    "count": 2400
+  },
+  "observed": {
+    "samples": 69120,
+    "nonzero_samples": 14400,
+    "invalid_samples": 0,
+    "peak": 0.5
+  },
+  "exact_sequence": true
+}

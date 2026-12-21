@@ -5,17 +5,49 @@ const path = require('path')
 module.exports = function installStreamSources(build) {
   const targets = [
     'readable-stream/lib/internal/streams/readable.js',
-    'readable-stream/lib/internal/streams/writable.js'
+    'readable-stream/lib/internal/streams/writable.js',
+    'readable-stream/lib/internal/streams/duplexify.js',
+    'readable-stream/lib/stream.js'
   ]
 
   for (const request of targets) {
     const real = fs.realpathSync(require.resolve(request))
     const isReadable = request.endsWith('/readable.js')
+    const isStream = request.endsWith('/lib/stream.js')
+    const isDuplexify = request.endsWith('/duplexify.js')
 
-    build.onLoad({ filter: /(readable|writable)[.]js$/, namespace: 'file' }, (args) => {
+    build.onLoad({ filter: /(readable|writable|stream|duplexify)[.]js$/, namespace: 'file' }, (args) => {
       if (fs.realpathSync(args.path) !== real) return null
 
       let source = fs.readFileSync(real, 'utf8')
+
+      if (isStream) {
+        // compose must return the underlying pipeline result without Readable.from wrapping
+        source = replaceUnique(
+          source,
+          '    return Stream.Readable.from(ReflectApply(op, this, args))',
+          "    if (key === 'compose') return ReflectApply(op, this, args)\n    return Stream.Readable.from(ReflectApply(op, this, args))",
+          real
+        )
+        return { contents: source, loader: 'js', resolveDir: path.dirname(real) }
+      }
+
+      if (isDuplexify) {
+        // If either side fails the other endpoint must see that error.
+        source = replaceUnique(source,
+          'readable = false\n      if (err) {\n        destroyer(r, err)',
+          'readable = false\n      if (err) {\n        destroyer(w, err)', real)
+        // An async sink that exits before finalization must stop the producer.
+        source = replaceUnique(source, 'let d\n      const promise = FunctionPrototypeCall(',
+          'let d\n      let finalStarted = false\n      const promise = FunctionPrototypeCall(', real)
+        source = replaceUnique(source, "throw new ERR_INVALID_RETURN_VALUE('nully', 'body', val)\n          }",
+          "throw new ERR_INVALID_RETURN_VALUE('nully', 'body', val)\n          }\n          if (!finalStarted) destroyer(d)", real)
+        source = replaceUnique(source, 'final(cb) {\n          final(async () => {',
+          'final(cb) {\n          finalStarted = true\n          final(async () => {', real)
+        return { contents: source, loader: 'js', resolveDir: path.dirname(real) }
+      }
+
+      source = patchChunkHandling(source, isReadable, real)
 
       // Both state constructors must reject explicit invalid encodings.
       source = replaceUnique(source, `  this.defaultEncoding = (options && options.defaultEncoding) || 'utf8'`,
@@ -24,6 +56,7 @@ module.exports = function installStreamSources(build) {
   this.defaultEncoding = encodingOption`, real)
 
       if (isReadable) {
+        source = patchReadableEnd(source, real)
         source = replaceUnique(
           source,
           '    ERR_STREAM_PUSH_AFTER_EOF,\n',
@@ -42,10 +75,89 @@ module.exports = function installStreamSources(build) {
   }
 }
 
+function patchReadableEnd(source, real) {
+  // Unobserved synchronous EOF owes a single notification to a late listener.
+  // An explicit read consumes it. Keep the flag private to the pinned source.
+  source = replaceUnique(source, '  state.ended = true\n  if (state.sync) {',
+    '  state.ended = true\n  if (state.sync && !state.flowing && !state.needReadable && !stream.listenerCount("readable")) {\n    state[pendingEof] = true\n    return\n  }\n  if (state.sync) {', real)
+  source = replaceUnique(source, '  if (n !== 0) state.state &= ~kEmittedReadable',
+    '  if (n !== 0) {\n    state.state &= ~kEmittedReadable\n    state[pendingEof] = false\n  }', real)
+  source = replaceUnique(source, 'function onEofChunk(stream, state) {',
+    "const pendingEof = Symbol('pendingEof')\nfunction onEofChunk(stream, state) {", real)
+  let out = replaceUnique(
+    source,
+    `  for (const data of buffer) {
+    content += decoder.write(data)
+  }
+  buffer.clear()`,
+    `  for (const data of buffer) {
+    content += decoder.write(data)
+  }
+  if (this._readableState.ended) content += decoder.end()
+  buffer.clear()`,
+    real
+  )
+  out = replaceUnique(
+    out,
+    `      debug('on readable', state.length, state.reading)
+      if (state.length) {
+        emitReadable(this)`,
+    `      debug('on readable', state.length, state.reading)
+      if (state.length || state[pendingEof]) {
+        state[pendingEof] = false
+        emitReadable(this)`,
+    real
+  )
+  return out
+}
+
 function replaceUnique(source, from, to, file) {
   const idx = source.indexOf(from)
   if (idx === -1 || source.indexOf(from, idx + from.length) !== -1) {
     throw new Error(`installStreamSources: unique match failed in ${file}`)
   }
   return source.slice(0, idx) + to + source.slice(idx + from.length)
+}
+
+function patchChunkHandling(source, isReadable, real) {
+  const binaryLines =
+    '    } else if (Stream._isUint8Array(chunk)) {\n' +
+    '      chunk = Stream._uint8ArrayToBuffer(chunk)'
+  const patchedBinary =
+    '    } else if (ArrayBuffer.isView(chunk)) {\n' +
+    '      chunk = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)'
+  source = replaceUnique(source, binaryLines, patchedBinary, real)
+
+  if (isReadable) {
+    return source
+  }
+
+  source = replaceUnique(
+    source,
+    "  if (typeof encoding === 'function') {\n" +
+      '    cb = encoding\n' +
+      '    encoding = state.defaultEncoding\n' +
+      '  } else {\n' +
+      '    if (!encoding) encoding = state.defaultEncoding\n' +
+      "    else if (encoding !== 'buffer' && !Buffer.isEncoding(encoding)) throw new ERR_UNKNOWN_ENCODING(encoding)\n" +
+      "    if (typeof cb !== 'function') cb = nop\n" +
+      '  }',
+    "  if (typeof encoding === 'function') {\n" +
+      '    cb = encoding\n' +
+      '    encoding = undefined\n' +
+      '  }\n' +
+      "  if (typeof cb !== 'function') cb = nop\n" +
+      '  if (!state.objectMode) {\n' +
+      '    if (!encoding) encoding = state.defaultEncoding\n' +
+      "    else if ((encoding !== 'buffer' || typeof chunk === 'string') && !Buffer.isEncoding(encoding)) throw new ERR_UNKNOWN_ENCODING(encoding)\n" +
+      '  }', real
+  )
+
+  source = replaceUnique(
+    source,
+    '    onfinishCallbacks[i]()',
+    '    onfinishCallbacks[i](null)', real
+  )
+
+  return source
 }

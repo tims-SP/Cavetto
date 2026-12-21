@@ -1,7 +1,10 @@
 //! FIFO admission for one JS owner. The receiver sleeps on an empty
 //! channel. No JS, timer, observer call or capacity wait runs under this lock.
+mod delivery;
 use crate::JsCmd;
 use cavetto_scene_mutation::contract::HostEvent;
+pub(crate) use delivery::cancel;
+use delivery::native_input;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -19,6 +22,8 @@ struct State {
     peak: usize,
     replaced: u64,
     rejected: u64,
+    native_pending: usize,
+    cancelled: u64,
     last_wait_us: u64,
     max_wait_us: u64,
 }
@@ -26,6 +31,7 @@ struct State {
 enum Signal {
     #[cfg(feature = "node-compat")]
     NodeReady(cavetto_spidermonkey::Target),
+    StorageChanged,
     Command,
     Close,
 }
@@ -34,6 +40,8 @@ enum Signal {
 pub struct JsQueue {
     state: Arc<Mutex<State>>,
     ready: Arc<mpsc::Sender<Signal>>,
+    // Set by the owner before publishing clones. The role cannot change on reload.
+    pub(super) workspace_find: bool,
 }
 
 pub(super) struct Commands {
@@ -48,6 +56,7 @@ pub(super) fn channel() -> (JsQueue, Commands) {
         JsQueue {
             state: state.clone(),
             ready: Arc::new(wake),
+            workspace_find: false,
         },
         Commands { state, ready },
     )
@@ -75,11 +84,13 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
     let (
         JsCmd::DispatchEvents {
             generation: g,
+            native: true,
             events: a,
             reply: None,
         },
         JsCmd::DispatchEvents {
             generation: h,
+            native: true,
             events: b,
             reply: None,
         },
@@ -98,11 +109,23 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
                 && a.window_id == b.window_id
                 && a.scene_revision == b.scene_revision
                 && a.target_node_id == b.target_node_id
+                && a.origin_node_id == b.origin_node_id
+                && a.modifiers == b.modifiers
                 && a.public_id == b.public_id
         })
 }
 
 impl JsQueue {
+    pub(super) fn storage_waker(&self) -> impl Fn() + Send + Sync + 'static {
+        let sender = Arc::downgrade(&self.ready);
+        move || {
+            if let Some(tx) = sender.upgrade() {
+                // This unbounded channel fails only after the owner has shut down.
+                drop(tx.send(Signal::StorageChanged));
+            }
+        }
+    }
+
     // One signal per readiness edge, independent of admission for control
     // requests. A generation must never keep its own owner thread alive.
     #[cfg(feature = "node-compat")]
@@ -120,9 +143,24 @@ impl JsQueue {
 
     pub fn send(&self, command: JsCmd) -> Result<(), String> {
         let mut state = self.state.lock();
-        if state.closed {
+        let native = native_input(&command);
+        let rejection = if state.closed {
+            Some("JS worker unavailable")
+        } else if state.pending.len() >= REQUEST_LIMIT
+            && !native
+            // A notification paired with an existing attachment must be
+            // able to clear the dashboard even after control admission stops.
+            && !matches!(&command, JsCmd::ControlAttached(false))
+        {
+            Some("JS_QUEUE_OVERLOADED: command not admitted to the JS owner")
+        } else {
+            None
+        };
+        if let Some(reason) = rejection {
             state.rejected += 1;
-            return Err("JS worker unavailable".into());
+            drop(state);
+            cancel(command, reason);
+            return Err(reason.into());
         }
         let now = Instant::now();
         if let Some(tail) = state.pending.back_mut() {
@@ -134,15 +172,15 @@ impl JsQueue {
                 return Ok(());
             }
         }
-        if state.pending.len() >= REQUEST_LIMIT && !matches!(command, JsCmd::DispatchEvents { .. })
-        {
-            state.rejected += 1;
-            return Err("JS_QUEUE_OVERLOADED: command rejected before execution".into());
-        }
         // Exactly one signal per FIFO slot, never one per replaced observation.
-        self.ready
-            .send(Signal::Command)
-            .map_err(|_| "JS worker unavailable".to_string())?;
+        if self.ready.send(Signal::Command).is_err() {
+            state.rejected += 1;
+            drop(state);
+            let reason = "JS worker unavailable";
+            cancel(command, reason);
+            return Err(reason.into());
+        }
+        state.native_pending += usize::from(native);
         state.pending.push_back((now, command));
         state.peak = state.peak.max(state.pending.len());
         Ok(())
@@ -164,6 +202,8 @@ impl JsQueue {
             "pending":state.pending.len(),
             "oldest_us":state.pending.front().map(|(t,_)| t.elapsed().as_micros() as u64),
             "peak":state.peak,
+            "native_pending":state.native_pending,
+            "cancelled":state.cancelled,
             "request_limit":REQUEST_LIMIT,
             "coalesced_observations":state.replaced,
             "rejected":state.rejected,
@@ -175,10 +215,17 @@ impl JsQueue {
 }
 
 impl Commands {
+    /// Shutdown stops new OS prompts and uncommitted deliveries immediately.
+    /// Already accepted input still drains before the ordered close sentinel.
+    pub(super) fn is_closed(&self) -> bool {
+        self.state.lock().closed
+    }
+
     pub fn recv(&self) -> Result<JsCmd, mpsc::RecvError> {
         match self.ready.recv()? {
             #[cfg(feature = "node-compat")]
             Signal::NodeReady(target) => Ok(JsCmd::NodeReady(target)),
+            Signal::StorageChanged => Ok(JsCmd::StorageChanged),
             Signal::Command => Ok(self.take()),
             Signal::Close => Err(mpsc::RecvError),
         }
@@ -188,6 +235,7 @@ impl Commands {
         match self.ready.recv_timeout(wait)? {
             #[cfg(feature = "node-compat")]
             Signal::NodeReady(target) => Ok(JsCmd::NodeReady(target)),
+            Signal::StorageChanged => Ok(JsCmd::StorageChanged),
             Signal::Command => Ok(self.take()),
             Signal::Close => Err(mpsc::RecvTimeoutError::Disconnected),
         }
@@ -199,6 +247,7 @@ impl Commands {
             .pending
             .pop_front()
             .expect("one command per ready signal");
+        state.native_pending -= usize::from(native_input(&command));
         state.last_wait_us = queued.elapsed().as_micros() as u64;
         state.max_wait_us = state.max_wait_us.max(state.last_wait_us);
         command
@@ -210,8 +259,12 @@ impl Drop for Commands {
         let mut state = self.state.lock();
         state.closed = true;
         let pending = std::mem::take(&mut state.pending);
+        state.cancelled += pending.len() as u64;
+        state.native_pending = 0;
         drop(state);
-        drop(pending);
+        for (_, command) in pending {
+            cancel(command, "JS_QUEUE_CANCELLED: owner closed before execution");
+        }
     }
 }
 
@@ -219,14 +272,185 @@ impl Drop for Commands {
 mod tests {
     use super::*;
     use cavetto_scene_mutation::contract::EventPhase;
+    use cavetto_scene_mutation::ui_backend::UiEventSink;
+
+    #[test]
+    fn storage_changes_wake_an_idle_owner_without_pinning_its_queue() {
+        let (queue, receiver) = channel();
+        let wake = queue.storage_waker();
+        wake();
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(1)),
+            Ok(JsCmd::StorageChanged)
+        ));
+        assert_eq!(queue.telemetry()["pending"], 0);
+        drop(queue);
+        wake();
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(1)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn find_is_opt_in_never_an_activation_and_declines_a_closed_queue() {
+        let (mut queue, receiver) = channel();
+        let scene = cavetto_scene_mutation::Scene::default();
+        assert!(!queue.request_find(3, &scene));
+        assert_eq!(queue.telemetry()["pending"], 0);
+        queue.workspace_find = true;
+        assert!(queue.request_find(3, &scene));
+        let JsCmd::WindowFind { generation, origin } = receiver.recv().unwrap() else {
+            panic!("expected a window command, never a click")
+        };
+        assert_eq!(generation, 3);
+        assert!(origin.same_snapshot(&scene));
+        queue.close();
+        assert!(!queue.request_find(3, &scene));
+    }
+
+    #[test]
+    fn replay_motion_retains_every_sample_and_cannot_bypass_admission() {
+        let (queue, receiver) = channel();
+        let replay = |n| {
+            let JsCmd::DispatchEvents { events, .. } = drag("move", n, 1, 1) else {
+                unreachable!()
+            };
+            queue.dispatch_events(1, events, None)
+        };
+        for n in 1..=REQUEST_LIMIT as u64 {
+            replay(n).unwrap();
+        }
+        assert!(replay(REQUEST_LIMIT as u64 + 1)
+            .unwrap_err()
+            .starts_with("JS_QUEUE_OVERLOADED"));
+        assert_eq!(queue.telemetry()["coalesced_observations"], 0);
+        for n in 1..=REQUEST_LIMIT as u64 {
+            let JsCmd::DispatchEvents {
+                events,
+                native: false,
+                ..
+            } = receiver.recv().unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(events[0].sequence, n);
+        }
+    }
+
+    #[test]
+    fn delegated_motion_is_coalesced_only_for_the_same_bubbling_origin() {
+        let (queue, receiver) = channel();
+        for (seq, origin) in [(1, 9), (2, 10), (3, 10), (4, 9)] {
+            let mut command = drag("move", seq, 1, 7);
+            if let JsCmd::DispatchEvents { events, .. } = &mut command {
+                events[0].origin_node_id = Some(origin);
+                events[0].phase = EventPhase::Bubble;
+            }
+            queue.send(command).unwrap();
+        }
+        assert_eq!(queue.telemetry()["coalesced_observations"], 1);
+        for (seq, origin) in [(1, 9), (3, 10), (4, 9)] {
+            let JsCmd::DispatchEvents { events, .. } = receiver.recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(events[0].sequence, seq);
+            assert_eq!(events[0].origin_node_id, Some(origin));
+        }
+    }
+
+    #[test]
+    fn overload_rejects_rpc_and_replay_but_keeps_native_edits_and_release() {
+        let (queue, receiver) = channel();
+        for _ in 0..REQUEST_LIMIT {
+            queue
+                .send(JsCmd::StorageUsage {
+                    reply: mpsc::channel().0,
+                })
+                .unwrap();
+        }
+        let (reply, result) = mpsc::channel();
+        for ack in [Some(reply), None] {
+            let rejected = queue
+                .send(JsCmd::DispatchEvents {
+                    native: false,
+                    events: vec![],
+                    generation: 1,
+                    reply: ack,
+                })
+                .unwrap_err();
+            assert!(rejected.starts_with("JS_QUEUE_OVERLOADED"));
+        }
+        assert!(result
+            .try_recv()
+            .unwrap()
+            .unwrap_err()
+            .starts_with("JS_QUEUE_OVERLOADED"));
+        for text in ["你", "你好"] {
+            let JsCmd::DispatchEvents { mut events, .. } = drag("move", 1, 1, 1) else {
+                panic!()
+            };
+            events[0].event_type = "input".into();
+            events[0].text = Some(text.into());
+            queue
+                .send(JsCmd::NativeEdit {
+                    generation: 1,
+                    origin: Default::default(),
+                    events,
+                })
+                .unwrap();
+        }
+        queue.send(drag("end", 2, 1, 1)).unwrap();
+        queue.send(JsCmd::ControlAttached(false)).unwrap();
+        assert_eq!(queue.telemetry()["native_pending"], 3);
+        for _ in 0..REQUEST_LIMIT {
+            assert!(matches!(
+                receiver.recv().unwrap(),
+                JsCmd::StorageUsage { .. }
+            ));
+        }
+        for text in ["你", "你好"] {
+            let JsCmd::NativeEdit { events, .. } = receiver.recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(events[0].text.as_deref(), Some(text));
+        }
+        assert!(matches!(
+            receiver.recv().unwrap(),
+            JsCmd::DispatchEvents { .. }
+        ));
+        assert!(matches!(
+            receiver.recv().unwrap(),
+            JsCmd::ControlAttached(false)
+        ));
+        assert_eq!(queue.telemetry()["native_pending"], 0);
+    }
+
+    #[test]
+    fn a_retiring_owner_cancels_unstarted_replies_outside_the_queue_lock() {
+        let (queue, receiver) = channel();
+        let (reply, result) = mpsc::channel();
+        queue.send(JsCmd::StorageUsage { reply }).unwrap();
+        queue.send(drag("start", 5, 1, 1)).unwrap();
+        drop(receiver);
+        assert!(result
+            .try_recv()
+            .unwrap()
+            .unwrap_err()
+            .starts_with("JS_QUEUE_CANCELLED"));
+        assert_eq!(queue.telemetry()["cancelled"], 2);
+        assert_eq!(queue.telemetry()["native_pending"], 0);
+    }
 
     fn drag(phase: &str, epoch: u64, generation: u64, target: u64) -> JsCmd {
         JsCmd::DispatchEvents {
+            native: true,
             generation,
             events: vec![HostEvent {
                 event_id: epoch,
                 event_type: "drag".into(),
                 target_node_id: target,
+                origin_node_id: None,
                 public_id: None,
                 window_id: "main".into(),
                 scene_revision: 3,
@@ -254,8 +478,10 @@ mod tests {
         let (queue, commands) = channel();
         let surviving = queue.clone();
         queue.send(drag("end", 1, 1, 1)).unwrap();
+        assert!(!commands.is_closed());
         queue.close();
         queue.close();
+        assert!(commands.is_closed());
         assert!(surviving.send(drag("start", 2, 1, 1)).is_err());
         assert!(commands.recv().is_ok());
         assert!(matches!(
@@ -292,6 +518,18 @@ mod tests {
         assert_eq!(queue.telemetry()["pending"], 0);
         drop(queue);
         assert!(rx.recv().is_err());
+    }
+
+    #[test]
+    fn native_input_cannot_replace_an_equivalent_control_observation() {
+        let a = drag("move", 1, 1, 1);
+        let mut b = drag("move", 2, 1, 1);
+        assert!(replaces(&b, &a));
+        if let JsCmd::DispatchEvents { native, .. } = &mut b {
+            *native = false;
+        }
+        assert!(!replaces(&a, &b));
+        assert!(!replaces(&b, &a));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -58,7 +58,11 @@ for (const profile of ["release", "debug"]) {
     assert.deepEqual(labels, [["macro-label", "49"], ["inline-label", "27"], ["array-chain", "6"], ["object-chain", "4"], ["cross-array", "12"], ["cross-object", "3"], ["ts-label", "100"]]);
     for (const value of ["49", "27", "6", "4", "12", "3", "100"]) assert(mutations.some(op => op[0] === "create" && op[2] === "text" && op[4] === value));
     const manifest = JSON.parse(readFileSync(file + ".manifest.json", "utf8"));
-    assert(!manifest.modules.some(m => m.module_id.includes(".macro.") || m.module_id.includes("positive/helper.ts") || m.module_id.includes("define-macro.ts") || m.module_id.includes("constant-data.mjs")));
+    const buildOnly = manifest.modules.filter(m => m.module_id.includes(".macro.") || m.module_id.includes("positive/helper.ts") || m.module_id.includes("define-macro.ts") || m.module_id.includes("constant-data.mjs"));
+    assert(buildOnly.length >= 4);
+    for (const m of buildOnly) assert.equal(m.hmr_accepted, false);
+    // The input graph records build-only files, but the runtime must not import them.
+    assert.doesNotMatch(content.split("//# sourceMappingURL=")[0], /import\s+[^;]*\.macro\.|\bdefineConstant\(/);
     if (profile === "debug") {
       const map = JSON.parse(readFileSync(file + ".map", "utf8"));
       assert(map.sources.some(s => s.endsWith("positive/main.tsx")));
@@ -89,7 +93,7 @@ for (const profile of ["release", "debug"]) {
 }
 
 const file = path.resolve("tests/comptime/positive/virtual.ts");
-const compile = createComptime();
+const compile = createComptime({ trusted: true });
 const macro = 'import {square, payload, explode, sum, makeArray, makeObject, objectTotal} from "./math.macro.ts"; ';
 for (const [name, source, pattern] of [
   ["parameter", "function f(x:number){return comptime(()=>x)}", /'x' is a runtime variable/],
@@ -181,7 +185,7 @@ await test("shared dependency executes exactly once per build, including concurr
     for (const name of ["left", "right"]) writeFileSync(file(name+".macro.ts"),
       'import {DATA} from "./data.macro.ts"; export const read=()=>DATA;');
     const run = async expected => {
-      const compile = createComptime();
+      const compile = createComptime({ trusted: true });
       const inputs = [
         ['import {DATA} from "./data.macro.ts"; export const result=comptime(()=>DATA);', "direct.ts"],
         ['import {read} from "./left.macro.ts"; export const result=read();', "left.tsx"],
@@ -221,7 +225,7 @@ await test("explicit marker identity and literal-only data are enforced in macro
     ];
     for (const [name, source, pattern] of cases) {
       writeFileSync(file(name+".macro.ts"),source);
-      await assert.rejects(createComptime()(`import {X} from "./${name}.macro.ts"; comptime(()=>X)`,file("main.ts")),pattern);
+      await assert.rejects(createComptime({ trusted: true })(`import {X} from "./${name}.macro.ts"; comptime(()=>X)`,file("main.ts")),pattern);
     }
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
@@ -230,7 +234,51 @@ await test("circular macro module imports fail rather than deadlocking", async (
   try {
     writeFileSync(path.join(dir,"a.macro.ts"), 'import {b} from "./b.macro.ts"; export const a=()=>b();');
     writeFileSync(path.join(dir,"b.macro.ts"), 'import {a} from "./a.macro.ts"; export const b=()=>a();');
-    await assert.rejects(createComptime()('import {a} from "./a.macro.ts"; a()',path.join(dir,"main.ts")), /Circular macro module dependency/);
+    await assert.rejects(createComptime({ trusted: true })('import {a} from "./a.macro.ts"; a()',path.join(dir,"main.ts")), /Circular macro module dependency/);
   } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+await test("existing --changed selector rebuilds every macro consumer and skips unrelated apps", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "cavetto-comptime-hmr-"));
+  const buildTool = path.resolve("tools/build.mjs");
+  try {
+    const put = (name, source) => {
+      const file = path.join(dir, name);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, source);
+    };
+    const apps = ["solid/main", "foundation/shell", "foundation/shell-deck",
+      "foundation/feed-reader", "foundation/staging-board", "foundation/file-manager",
+      "foundation/home", "foundation/images", "foundation/books", "foundation/video",
+      "settings-solid/main", "settings-redux/main", "uikit-showcase/main"];
+    for (const app of apps) put("apps/" + app + ".tsx", 'console.log("unchanged");');
+    put("packages/cavetto-test-sdk/src/index.ts", "export const fixture = 1;");
+    put("shared/seed.ts", "export const seed = 41;");
+    put("shared/value.macro.ts", 'import { seed } from "./seed.ts"; export const get = () => seed;');
+    for (const app of apps.slice(0, 2)) put("apps/" + app + ".tsx",
+      'import { get } from "../../shared/value.macro.ts"; console.log(get());');
+    const rebuild = (...args) => {
+      const result = spawnSync(process.execPath, [buildTool, "--all", "--profile=debug", ...args], {
+        cwd: dir, encoding: "utf8", timeout: 30000,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stderr;
+    };
+    const manifest = app => JSON.parse(readFileSync(path.join(dir, "dist/" + app + ".debug.js.manifest.json"), "utf8"));
+    rebuild();
+    const before = ["solid", "shell", "books"].map(manifest);
+    put("shared/seed.ts", "export const seed = 42;");
+    const log = rebuild("--changed=shared/seed.ts");
+    assert.match(log, /dist[\\/]solid\.debug\.js/);
+    assert.match(log, /dist[\\/]shell\.debug\.js/);
+    assert.doesNotMatch(log, /dist[\\/]books\.debug\.js/);
+    const after = ["solid", "shell", "books"].map(manifest);
+    for (let i = 0; i < 2; i++) {
+      assert.notEqual(before[i].artifact_digest, after[i].artifact_digest);
+      const dep = after[i].modules.find(m => m.module_id === "shared/seed.ts");
+      assert(dep && !dep.hmr_accepted);
+      assert.notEqual(dep.digest, before[i].modules.find(m => m.module_id === dep.module_id).digest);
+    }
+    assert.deepEqual(before[2], after[2]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 console.log(`COMPTIME: ${passed} checks passed`);

@@ -1,85 +1,71 @@
-//! Spec: docs/specs/devtools-and-ci-runbook.md, docs/specs/gpui-backend.md (CON-BENCHMARK-MATRIX, CON-ANDROID-GPUI, CTR-DEV-RUNTIME-DESIGN, CTR-REMOTE-DEBUG)
-//! `cavetto-dev-host-android`: Official Zed `v1.30.2` (`crates/cavetto-gpui-android-backend` + `gpui_wgpu`)
-//! including `cavetto-gpui-host-renderer`, `CavettoRuntime` and `SqliteEvidenceStore` (`MobileSandboxSqlite`)
-//! Android runtime host.
+//! Spec: docs/specs/devtools-and-ci-runbook.md, docs/specs/rune-backend.md (CON-BENCHMARK-MATRIX, CON-ANDROID-RUNE, CTR-DEV-RUNTIME-DESIGN, CTR-REMOTE-DEBUG).
+//! RuneActivity registers its JNI handlers and invokes start on the UI thread.
+#[cfg(target_os = "android")]
+rune::android_main!(android_entry::start);
 
 #[cfg(target_os = "android")]
 mod android_entry {
-    use android_activity::AndroidApp;
-    use cavetto_dev_host::{start_host, BundleSource};
-    use cavetto_gpui_host_renderer::GpuiUiBackend;
-    use cavetto_scene_mutation::ui_backend::UiWindowSpec;
-    use std::ffi::CString;
-    use std::fs;
-    use std::os::raw::{c_char, c_int};
-    use std::path::PathBuf;
-    use std::sync::Arc;
+    use cavetto_dev_host::{start_host, BundleSource, HostLifetime, JsQueue};
+    use cavetto_rune_host_renderer::RuneUiBackend;
+    use cavetto_scene_mutation::{
+        contract::HostEvent,
+        ui_backend::{UiEventSink, UiWindowSpec},
+        Scene,
+    };
+    use std::{
+        fs,
+        sync::{mpsc::Sender, Arc},
+    };
 
-    #[link(name = "log")]
-    extern "C" {
-        fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    // The JNI entry returns before the first Surface exists. Tie both server
+    // and JS ownership to the Rune view rather than a stack-local variable.
+    struct Session {
+        #[cfg(feature = "control-server")]
+        _control: Option<cavetto_dev_host::control::ControlServer>,
+        _runtime: HostLifetime,
+        queue: JsQueue,
     }
 
-    fn log_info(msg: &str) {
-        if let (Ok(tag), Ok(text)) = (CString::new("cavetto-dev-host-android"), CString::new(msg)) {
-            // SAFETY: tag/text 由 CString::new 成功构造，指针指向以 NUL 结尾且在本调用期间存活的缓冲区；
-            // __android_log_write 仅读取这两个 C 字符串与有效优先级值 4。
-            unsafe {
-                __android_log_write(4, tag.as_ptr(), text.as_ptr());
-            }
+    impl UiEventSink for Session {
+        fn dispatch_native_events(
+            &self,
+            generation: u64,
+            scene: &Scene,
+            events: Vec<HostEvent>,
+        ) -> Result<(), String> {
+            self.queue.dispatch_native_events(generation, scene, events)
+        }
+
+        fn dispatch_events(
+            &self,
+            generation: u64,
+            events: Vec<HostEvent>,
+            reply: Option<Sender<Result<(), String>>>,
+        ) -> Result<(), String> {
+            self.queue.dispatch_events(generation, events, reply)
         }
     }
 
-    struct AndroidLogSink;
-
-    impl log::Log for AndroidLogSink {
-        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-            metadata.level() <= log::Level::Info
-        }
-
-        fn log(&self, record: &log::Record<'_>) {
-            if !self.enabled(record.metadata()) {
-                return;
-            }
-            let prio = match record.level() {
-                log::Level::Error => 6,
-                log::Level::Warn => 5,
-                log::Level::Info => 4,
-                log::Level::Debug => 3,
-                log::Level::Trace => 2,
-            };
-            let msg = format!("[{}] {}", record.target(), record.args());
-            if let (Ok(tag), Ok(text)) = (CString::new("cavetto-rust"), CString::new(msg)) {
-                // SAFETY: tag/text 由 CString::new 成功构造，指针指向以 NUL 结尾且在本调用期间存活的缓冲区；
-                // prio 由日志级别映射为 5/6, __android_log_write 仅读取 C 字符串。
-                unsafe {
-                    __android_log_write(prio, tag.as_ptr(), text.as_ptr());
-                }
-            }
-        }
-
-        fn flush(&self) {}
+    fn log_info(message: &str) {
+        log::info!(target:"cavetto-dev-host-android", "{message}");
     }
 
-    static ANDROID_LOGGER: AndroidLogSink = AndroidLogSink;
-
-    #[no_mangle]
-    #[expect(improper_ctypes_definitions, reason = "android_main signature is fixed by the Android/GPUI entry-point contract over the C ABI")]
-    pub extern "C" fn android_main(app: AndroidApp) {
-        let _ = log::set_logger(&ANDROID_LOGGER);
-        log::set_max_level(log::LevelFilter::Info);
-        let files_dir = app
-            .internal_data_path()
-            .unwrap_or_else(|| PathBuf::from("/data/local/tmp/cavetto-dev-host-android"));
-        let _ = fs::create_dir_all(&files_dir);
+    pub(super) fn start() {
+        // The profile may contain private control credentials. Never fall back
+        // to a shared temporary directory if Android cannot supply filesDir.
+        let Some(files_dir) = rune::android::files_dir().filter(|path| path.is_absolute()) else {
+            log_info("CAVETTO_ANDROID_DEV_ERROR:private filesDir unavailable");
+            return;
+        };
+        if fs::create_dir_all(&files_dir).is_err() {
+            log_info("CAVETTO_ANDROID_DEV_ERROR:cannot prepare private filesDir");
+            return;
+        }
 
         let framework = fs::read_to_string(files_dir.join("framework.txt"))
             .ok()
             .map(|s| s.trim().to_string())
-            .filter(|s| {
-                matches!(s.as_str(), "solid" | "uikit")
-                    || s == "foundation"
-            })
+            .filter(|s| matches!(s.as_str(), "solid" | "uikit") || s == "foundation")
             .unwrap_or_else(|| "foundation".to_string());
         let use_tls = fs::read_to_string(files_dir.join("tls.txt"))
             .ok()
@@ -92,8 +78,6 @@ mod android_entry {
             data_dir.display()
         ));
 
-        cavetto_gpui_android_backend::set_android_app(app);
-
         let init = match start_host(
             BundleSource::EmbeddedFramework {
                 framework: framework.clone(),
@@ -101,13 +85,11 @@ mod android_entry {
             framework.clone(),
             "debug".into(),
             &data_dir,
-            Arc::new(GpuiUiBackend::new()),
+            Arc::new(RuneUiBackend::new()),
         ) {
             Ok(init) => init,
             Err(error) => {
-                log_info(&format!(
-                    "CAVETTO_ANDROID_DEV_ERROR:start_host: {error}"
-                ));
+                log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:start_host: {error}"));
                 return;
             }
         };
@@ -123,7 +105,7 @@ mod android_entry {
                 Ok(server) => {
                     if let Some(server) = &server {
                         let mut ready = server.ready.clone();
-                        ready["gpui_backend"] = init.ui_backend.identity().backend_label.into();
+                        ready["ui_backend"] = init.ui_backend.identity().backend_id.into();
                         log_info(&format!("CAVETTO_DEV_HOST_READY:{ready}"));
                     }
                     server
@@ -142,19 +124,24 @@ mod android_entry {
                 status_bar_dark: true,
             },
             init.shared,
-            Arc::new(init.js_tx),
+            Arc::new(Session {
+                #[cfg(feature = "control-server")]
+                _control,
+                _runtime: init.lifetime,
+                queue: init.js_tx,
+            }),
             init.wake_rx,
         ) {
             log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:run_window: {error}"));
             return;
         }
-        log_info("CAVETTO_ANDROID_DEV_WINDOW_OPENED");
+        log_info("CAVETTO_ANDROID_DEV_WINDOW_REGISTERED");
     }
 }
 
 #[cfg(not(target_os = "android"))]
 pub fn android_crate_info() -> &'static str {
-    "cavetto-dev-host-android-v1.30.2"
+    "cavetto-dev-host-android-rune"
 }
 
 #[cfg(test)]
@@ -162,6 +149,6 @@ mod tests {
     #[test]
     fn android_app_crate_metadata() {
         #[cfg(not(target_os = "android"))]
-        assert_eq!(super::android_crate_info(), "cavetto-dev-host-android-v1.30.2");
+        assert_eq!(super::android_crate_info(), "cavetto-dev-host-android-rune");
     }
 }

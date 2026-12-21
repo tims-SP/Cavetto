@@ -1,6 +1,6 @@
 /**
  * B2 Extensions & B3 Matched Equal-Operation Control + 1,000-row Dynamic Reorder.
- * Uses the exact same `shared/scene.js` host contract across Browser-Native JS and Hermes WASM.
+ * Exercises the shared `shared/scene.js` host contract.
  */
 import {
   attach,
@@ -132,7 +132,7 @@ globalThis.__cavettoB2ExtVerify = function () {
   return {
     proof: typeof globalThis.cavettoVmProof === "function"
       ? globalThis.cavettoVmProof()
-      : { engine: "native-js", inHermesRuntime: false },
+      : { engine: "native-js" },
     reorder_count: children.length,
     first_id: children[0]?.attrs?.id || null,
     last_id: children[children.length - 1]?.attrs?.id || null,

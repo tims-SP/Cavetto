@@ -13,12 +13,16 @@ role = "受控本地文件与 WebDAV 存储能力 Provider（路径约束、事�
   contracts = ["CTR-APP-ECOSYSTEM-ARCH"]
   concepts = ["CON-FOUNDATION-SLICE"]
 
+[features]
+default = ["webdav"]
+webdav = ["dep:percent-encoding", "dep:reqwest", "dep:roxmltree", "dep:url"]
+
 [dependencies]
-percent-encoding = "2"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
-roxmltree = "0.21"
+percent-encoding = { version = "2", optional = true }
+reqwest = { version = "0.12", optional = true, default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+roxmltree = { version = "0.21", optional = true }
 tempfile = "3"
-url = "2"
+url = { version = "2", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }

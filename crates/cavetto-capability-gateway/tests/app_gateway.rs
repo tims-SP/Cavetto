@@ -1,7 +1,18 @@
-use cavetto_capability_gateway::{AppGateway, GrantScope};
+use cavetto_capability_gateway::{AppGateway, GrantScope, PermissionState, StoredGrant};
 use serde_json::json;
 use std::fs::File;
 use tempfile::tempdir;
+
+// Opening a host-owned file handle requires an actual grant. No picker consent
+// is injected, and no system clipboard or personal keyring is accessed.
+fn acquire_file(app: &AppGateway, generation: &str) -> Result<String, String> {
+    app.own_handle(
+        generation,
+        "file.picker",
+        "file",
+        tempfile::tempfile().unwrap(),
+    )
+}
 
 #[test]
 fn installation_binds_grants_and_generations_without_mixing_private_data() {
@@ -32,34 +43,34 @@ fn installation_binds_grants_and_generations_without_mixing_private_data() {
         )
         .is_err());
 
-    let read =
-        |app: &AppGateway, generation| app.invoke(generation, "credentials.secure", "get", &key);
-    assert!(read(&a, "one").is_err());
-    a.grant("one", "credentials.secure", GrantScope::Persistent)
+    assert!(acquire_file(&a, "one").is_err());
+    a.grant("one", "file.picker", GrantScope::Persistent)
         .unwrap();
-    a.invoke(
-        "one",
-        "credentials.secure",
-        "set",
-        &json!({"key": "../grants.json", "value": "private"}),
-    )
-    .unwrap();
-    assert!(read(&b, "one").is_err());
+    let handle = acquire_file(&a, "one").unwrap();
+    assert!(a.is_handle_active("one", &handle));
+    assert!(!b.is_handle_active("one", &handle));
+    assert!(acquire_file(&b, "one").is_err());
     assert!(a
         .grant("stale", "clipboard", GrantScope::Persistent)
         .is_err());
     a.grant("one", "clipboard", GrantScope::Session).unwrap();
     a.shutdown();
-    assert!(read(&a, "one").is_err());
+    assert!(acquire_file(&a, "one").is_err());
 
     let next = AppGateway::open_scoped(&a_path, "install-a", "two").unwrap();
-    assert!(read(&next, "one").is_err());
-    assert_eq!(read(&next, "two").unwrap()["value"], "private");
+    assert!(acquire_file(&next, "one").is_err());
+    let reopened = acquire_file(&next, "two").unwrap();
+    assert!(next.is_handle_active("two", &reopened));
+    assert!(!next.is_handle_active("two", &handle));
+    assert_eq!(
+        next.invoke("two", "storage.app", "get", &key).unwrap()["value"],
+        "a"
+    );
     assert!(next.invoke("two", "clipboard", "read", &json!({})).is_err());
     next.shutdown();
 
     let reinstalled = AppGateway::open_scoped(&a_path, "install-b", "three").unwrap();
-    assert!(read(&reinstalled, "three").is_err());
+    assert!(acquire_file(&reinstalled, "three").is_err());
     assert_eq!(
         reinstalled
             .invoke("three", "storage.app", "get", &key)
@@ -68,7 +79,7 @@ fn installation_binds_grants_and_generations_without_mixing_private_data() {
     );
     drop(reinstalled);
     let restored = AppGateway::open_scoped(&a_path, "install-a", "four").unwrap();
-    assert!(read(&restored, "four").is_err());
+    assert!(acquire_file(&restored, "four").is_err());
 }
 
 #[test]
@@ -208,7 +219,7 @@ fn interrupted_revocation_is_completed_before_loading_an_old_grant() {
         .grant("first", "clipboard", GrantScope::Persistent)
         .unwrap();
     gateway
-        .grant("first", "credentials.secure", GrantScope::Persistent)
+        .grant("first", "file.picker", GrantScope::Persistent)
         .unwrap();
     let id = gateway
         .own_handle("first", "clipboard", "file", tempfile::tempfile().unwrap())
@@ -239,18 +250,13 @@ fn interrupted_revocation_is_completed_before_loading_an_old_grant() {
     assert!(next
         .invoke("second", "clipboard", "read", &json!({}))
         .is_err());
-    next.invoke(
-        "second",
-        "credentials.secure",
-        "get",
-        &json!({"key": "other"}),
-    )
-    .unwrap();
+    acquire_file(&next, "second").unwrap();
     next.shutdown();
     let last = AppGateway::open(dir.path(), "third").unwrap();
     assert!(last
         .invoke("third", "clipboard", "read", &json!({}))
         .is_err());
+    acquire_file(&last, "third").unwrap();
 }
 
 #[test]
@@ -302,4 +308,117 @@ fn explicit_release_restores_capacity_without_revoking_the_grant() {
     assert!(!gateway.release_handle("current", &first).unwrap());
     assert!(!gateway.is_handle_active("current", &first));
     assert!(acquire().is_ok());
+}
+
+#[test]
+fn historical_credential_grants_and_plaintext_cannot_reenable_an_unavailable_store() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let initial = AppGateway::open(root, "old").unwrap();
+    initial.shutdown();
+    let capability = "credentials.secure";
+    let legacy_grant = StoredGrant {
+        capability_id: capability.into(),
+        state: PermissionState::Granted,
+        scope: GrantScope::Persistent,
+        updated_utc: "2026-01-01T00:00:00Z".into(),
+    };
+    let persisted = serde_json::to_vec(&json!({"grants":{(capability):legacy_grant}})).unwrap();
+    std::fs::write(root.join("grants.json"), &persisted).unwrap();
+    let legacy = [
+        ".secure_credentials.json",
+        ".keychain_scoped.json",
+        ".dpapi_scoped.json",
+    ];
+    let original = br#"{"token":"legacy-fixture"}"#;
+    for filename in legacy {
+        std::fs::write(root.join("storage").join(filename), original).unwrap();
+    }
+    let app = AppGateway::open(root, "current").unwrap();
+    for action in ["get", "set", "delete"] {
+        let error = app
+            .invoke(
+                "current",
+                capability,
+                action,
+                &json!({
+                    "key":"token", "value":"replacement-fixture"
+                }),
+            )
+            .unwrap_err();
+        assert!(error.contains("UNSUPPORTED_CAPABILITY"));
+        assert!(!error.contains("fixture"));
+    }
+    assert!(app
+        .grant("current", capability, GrantScope::Persistent)
+        .is_err());
+    assert!(app.own_handle("current", capability, "vault", ()).is_err());
+    assert!(app.permissions().pending_prompts().is_empty());
+    app.shutdown();
+    assert_eq!(std::fs::read(root.join("grants.json")).unwrap(), persisted);
+    for filename in legacy {
+        assert_eq!(
+            std::fs::read(root.join("storage").join(filename)).unwrap(),
+            original
+        );
+    }
+    assert!(!root.join("storage/kv.json").exists());
+}
+
+#[test]
+fn staged_sessions_never_persist_credential_or_grant_files() {
+    let dir = tempdir().unwrap();
+    let storage = dir.path().join("storage");
+    let app = AppGateway::session(storage.clone(), "staged").unwrap();
+    assert!(app
+        .grant("staged", "credentials.secure", GrantScope::Persistent)
+        .is_err());
+    assert!(app
+        .invoke(
+            "staged",
+            "credentials.secure",
+            "set",
+            &json!({
+                "key":"test", "value":"fixture"
+            })
+        )
+        .is_err());
+    app.shutdown();
+    assert_eq!(std::fs::read_dir(storage).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn signed_launch_preserves_pending_revocation_until_exclusive_reinstall() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let open =
+        |id| AppGateway::open_declared_with_storage(root, root.join("business"), id, "gen", &[]);
+    let live = open("first").unwrap();
+    assert_eq!(
+        AppGateway::rebind_retained(root, "next")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    drop(live);
+
+    let owner = root.join("grant-owner");
+    let pending = root.join("grants.json.revoking");
+    std::fs::remove_file(&owner).unwrap();
+    std::fs::write(&pending, b"interrupted revocation").unwrap();
+    assert_eq!(
+        open("first").err().unwrap().kind(),
+        std::io::ErrorKind::InvalidData
+    );
+    assert!(!owner.exists());
+    assert_eq!(std::fs::read(&pending).unwrap(), b"interrupted revocation");
+
+    AppGateway::rebind_retained(root, "next").unwrap();
+    assert!(!pending.exists());
+    assert_eq!(
+        open("first").err().unwrap().kind(),
+        std::io::ErrorKind::InvalidData
+    );
+    assert!(open("next").is_ok());
 }

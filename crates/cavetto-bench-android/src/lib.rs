@@ -1,12 +1,10 @@
-//! Spec: docs/specs/devtools-and-ci-runbook.md, docs/specs/gpui-backend.md (CON-BENCHMARK-MATRIX, CON-ANDROID-GPUI, CTR-MATRIX-SPEC-V1)
-//! `cavetto-bench-android`: Standalone pure Release benchmark host on Zed v1.30.2 `gpui_android` lineage (`cavetto-gpui-android-backend`).
-//! Zero `cavetto-dev` / HTTP / Inspector / Debugger dependencies; embeds 1 framework SpiderMonkey JS bundle per APK.
+//! Spec: docs/specs/devtools-and-ci-runbook.md, docs/specs/rune-backend.md (CON-BENCHMARK-MATRIX, CON-ANDROID-RUNE, CTR-MATRIX-SPEC-V2)
+//! An independent Rune Android window, without development or network controls.
+//! Each APK embeds a single SpiderMonkey workload.
 
 #[cfg(target_os = "android")]
 mod android_bench_entry {
-    use android_activity::AndroidApp;
-    use gpui::{prelude::*, App, Context, WindowOptions};
-    use cavetto_bench_core::{start_bench_session, BenchHostView, BENCH_FRAMEWORK};
+    use cavetto_bench_core::{start_bench_session, BENCH_FRAMEWORK};
     use std::ffi::CString;
     use std::os::raw::{c_char, c_int};
     use std::sync::Arc;
@@ -18,7 +16,6 @@ mod android_bench_entry {
     }
 
     fn log_info(msg: &str) {
-        // Split very long JSON payloads into <=3600 byte chunks if needed, or emit single line when <3800
         if let (Ok(tag), Ok(text)) = (CString::new("cavetto-bench-android"), CString::new(msg)) {
             // SAFETY: tag/text 由 CString::new 成功构造，指针指向以 NUL 结尾且在本调用期间存活的缓冲区；
             // __android_log_write 仅读取这两个 C 字符串与有效优先级值 4。
@@ -39,7 +36,11 @@ mod android_bench_entry {
             if !self.enabled(record.metadata()) {
                 return;
             }
-            let prio = if record.level() == log::Level::Error { 6 } else { 5 };
+            let prio = if record.level() == log::Level::Error {
+                6
+            } else {
+                5
+            };
             let msg = format!("[{}] {}", record.target(), record.args());
             if let (Ok(tag), Ok(text)) = (CString::new("cavetto-bench-rust"), CString::new(msg)) {
                 // SAFETY: tag/text 由 CString::new 成功构造，指针指向以 NUL 结尾且在本调用期间存活的缓冲区；
@@ -55,59 +56,45 @@ mod android_bench_entry {
 
     static ANDROID_LOGGER: AndroidLogSink = AndroidLogSink;
 
-    #[no_mangle]
-    #[expect(improper_ctypes_definitions, reason = "android_main signature is fixed by the Android/GPUI entry-point contract over the C ABI")]
-    pub extern "C" fn android_main(app: AndroidApp) {
+    fn emit_report(mut line: &str) {
+        // Preserve UTF-8 boundaries so diagnostics can also cross logcat's entry limit.
+        let mut chunks = Vec::new();
+        while !line.is_empty() {
+            let (chunk, rest) = line.split_at(line.floor_char_boundary(1800));
+            chunks.push(chunk);
+            line = rest;
+        }
+        let total = chunks.len();
+        for (idx, chunk) in chunks.into_iter().enumerate() {
+            log_info(&format!(
+                "CAVETTO_PERF_CHUNK:{BENCH_FRAMEWORK}:{idx}:{total}:{chunk}"
+            ));
+        }
+        log_info(&format!("CAVETTO_PERF_DONE:{BENCH_FRAMEWORK}"));
+    }
+
+    fn start() {
         let process_start = Instant::now();
-        let _ = log::set_logger(&ANDROID_LOGGER);
-        log::set_max_level(log::LevelFilter::Warn);
-
-        let files_dir = app
-            .internal_data_path()
-            .unwrap_or_else(|| std::path::PathBuf::from("/data/local/tmp/cavetto-bench"));
-        let _ = std::fs::create_dir_all(&files_dir);
-        let out_file = files_dir.join(format!("bench-{BENCH_FRAMEWORK}.json"));
-
-        cavetto_gpui_android_backend::set_android_app(app);
-
-        let session = start_bench_session(
+        if log::set_logger(&ANDROID_LOGGER).is_ok() {
+            log::set_max_level(log::LevelFilter::Warn);
+        }
+        let Some(dir) = rune::android::files_dir() else {
+            log_info("CAVETTO_BENCH_ERROR: no private Android files directory");
+            return;
+        };
+        let out_file = dir.join(format!("bench-{BENCH_FRAMEWORK}.json"));
+        if let Err(error) = start_bench_session(
             process_start,
             None,
-            Some(out_file.clone()),
+            Some(out_file),
             2000,
-            "official-zed-v1.30.2-gpui_android",
-            Arc::new(move |json_line| {
-                let bytes = json_line.as_bytes();
-                let chunk_sz = 1800usize;
-                let total = bytes.len().div_ceil(chunk_sz).max(1);
-                for (idx, chunk) in bytes.chunks(chunk_sz).enumerate() {
-                    if let Ok(s) = std::str::from_utf8(chunk) {
-                        log_info(&format!("CAVETTO_PERF_CHUNK:{BENCH_FRAMEWORK}:{idx}:{total}:{s}"));
-                    }
-                }
-                log_info(&format!("CAVETTO_PERF_DONE:{BENCH_FRAMEWORK}"));
-                println!("CAVETTO_PERF_RESULT:{json_line}");
-            }),
+            Arc::new(emit_report),
         )
-        .expect("start_bench_session on Android");
-
-        gpui_platform::application().run(move |cx: &mut App| {
-            let shared_w = session.shared.clone();
-            let js_tx_w = session.js_tx.clone();
-            let wake_rx_w = session.wake_rx.clone();
-            let _ = cx
-                .open_window(WindowOptions::default(), move |_, cx| {
-                    cx.new(|cx: &mut Context<BenchHostView>| {
-                        BenchHostView::new(shared_w, js_tx_w, wake_rx_w, cx)
-                    })
-                })
-                .expect("open cavetto_gpui_android_backend bench window");
-            log_info(&format!("CAVETTO_ANDROID_BENCH_READY:{BENCH_FRAMEWORK}"));
-        });
+        .and_then(|session| session.run(1280.0, 800.0))
+        {
+            log_info(&format!("CAVETTO_BENCH_ERROR:{error}"));
+        }
     }
-}
 
-#[cfg(not(target_os = "android"))]
-pub fn android_bench_crate_info() -> &'static str {
-    "cavetto-bench-android-v1.30.2"
+    rune::android_main!(start);
 }

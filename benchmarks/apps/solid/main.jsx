@@ -103,7 +103,7 @@ function BenchApp() {
       padding={12}
       gap={8}
     >
-      <Card id="bench-card" theme={theme()} title="GPUI Framework Benchmark">
+      <Card id="bench-card" theme={theme()} title="Cavetto · Rune">
         <row id="bench-header" gap={8} align="center">
           <Typography id="bench-title" variant="h2">Solid Benchmark</Typography>
           <Badge id="bench-badge" theme={theme()}>{`rows:${rows().length} burst:${burst()}`}</Badge>
@@ -120,8 +120,8 @@ function BenchApp() {
       <column id="bench-list" gap={2}>
         <For each={rows()}>
           {(row) => (
-            <row id={`row-${row.id}`} selected={isSelected(row.id)}>
-              <label>{String(row.id)}</label>
+            <row id={`row-${row.id}`} selected={isSelected(row.id)} gap={12}>
+              <label width={72}>{String(row.id)}</label>
               <label>{row.label()}</label>
             </row>
           )}

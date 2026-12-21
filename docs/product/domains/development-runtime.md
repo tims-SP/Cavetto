@@ -9,9 +9,9 @@ Each host owns one [CavettoRuntime](../../specs/dev-runtime-control-plane.md) fo
 ## 2. Explicit Non-Goals
 
 - Does not expose target execution to unauthorized clients. Authorized target JavaScript and live state edits are product capabilities; raw native pointers, unrelated OS resources and other applications are not implied.
-- Does **not** promise writable Hermes locals or arbitrary live function replacement; those require exact pinned-engine feasibility proof.
+- Check variable write support and live replacement operations against the exact runtime build and current authorization.
 - Does not require third-party tools to substitute for in-scope Dev-CLI capabilities. Independent tools and justified optional integrations are allowed.
-- Does **not** claim active local-variable visibility for a VM/HBC build or target whose debugger capability has not been verified.
+- Report unavailable locals when the target cannot expose the selected frame or scope.
 
 ## 3. Capabilities
 
@@ -20,7 +20,7 @@ Each host owns one [CavettoRuntime](../../specs/dev-runtime-control-plane.md) fo
 
 ### State & Object Inspection
 - [`FTR-DEV-002`](../feature-catalog.md#ftr-dev-002): Bounded `DebugValue` object inspector with lazy expansion, pagination, cycle handling, and redaction (`D1`).
-- [`FTR-DEV-003`](../feature-catalog.md#ftr-dev-003): [Solid 2](../../specs/scene-and-host.md).0 Inspection Adapter normalizing component/reactive state, component ownership and source-to-Scene mapping (D2/DT4); use actual Host layout/style/presentation projections and explicit unavailable mappings.
+- [FTR-DEV-003](../feature-catalog.md#ftr-dev-003) projects [Solid 2](../../specs/scene-and-host.md) components, reactive ownership and source mappings. Keep unavailable layout and presentation information explicit.
 - [`FTR-DEV-004`](../feature-catalog.md#ftr-dev-004): Registered JS/Rust Application Debug Providers with snapshots, watch, diff, and bounded history (`D3`).
 
 ### Motion Inspection & Evaluation (candidate capability)
@@ -29,7 +29,7 @@ Each host owns one [CavettoRuntime](../../specs/dev-runtime-control-plane.md) fo
 - These are DevTools capabilities over the same Runtime engine, not a second motion state store or execution algorithm. See [Cavetto Motion Architecture — Runtime & DevTools](../../specs/motion.md).
 
 ### Execution Scope Debugging
-- [`FTR-DEV-005`](../feature-catalog.md#ftr-dev-005): Pinned Hermes `DebuggerAPI` / `AsyncDebuggerAPI` scope inspection, pause/step control, and source mapping (`D0`, `D8`, `RD0–RD5`).
+- [FTR-DEV-005](../feature-catalog.md#ftr-dev-005) covers native SpiderMonkey scope inspection, pause and stepping on supported builds. Check capabilities before attaching. A Web Preview Worker can reject paused-frame operations even when logging and inspection remain available.
 
 ### Live Development & Runtime Intervention
 - [`FTR-DEV-009`](../feature-catalog.md#ftr-dev-009): Authorized live target JS execution, state/variable edits, temporary functions/hooks, dynamic dependency interventions, Provider/Store operations and actual receipts; consult the catalog for verified scope.
