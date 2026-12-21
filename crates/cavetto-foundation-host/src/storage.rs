@@ -198,11 +198,11 @@ pub enum Receipt {
     },
 }
 
-fn article_name(name: &str) -> bool {
-    name.strip_prefix("article-")
-        .and_then(|value| value.strip_suffix(".txt"))
+fn export_name(name: &str, prefix: &str, suffix: &str, width: usize) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|value| value.strip_suffix(suffix))
         .is_some_and(|id| {
-            id.len() == 16
+            id.len() == width
                 && id
                     .bytes()
                     .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
@@ -223,9 +223,20 @@ fn import_name(name: &str) -> bool {
 
 /// Project only the public names in the Files provider's own destinations.
 /// A Home-wide scan would also expose unrelated user and provider files.
+///
+/// # Errors
+///
+/// Returns `PermissionDenied` when a destination is not a directory, propagates
+/// directory read errors, and returns an `other` error above 4096 files.
 pub fn files(root: &Path) -> io::Result<Vec<String>> {
     let mut result = Vec::new();
-    for folder in [Folder::Documents.name(), Folder::Archive.name(), "Imports"] {
+    for folder in [
+        Folder::Documents.name(),
+        Folder::Archive.name(),
+        "Imports",
+        "Documents/books",
+        "Documents/images",
+    ] {
         let dir = root.join(folder);
         match dir.symlink_metadata() {
             Ok(meta) if meta.is_dir() => {}
@@ -238,10 +249,12 @@ pub fn files(root: &Path) -> io::Result<Vec<String>> {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            let valid_name = if folder == "Imports" {
-                import_name(&name)
-            } else {
-                article_name(&name)
+            let valid_name = match folder {
+                "Imports" => import_name(&name),
+                "Documents" | "Archive" => export_name(&name, "article-", ".txt", 16),
+                "Documents/images" => export_name(&name, "image-", ".png", 16),
+                "Documents/books" => export_name(&name, "excerpt-", ".md", 12),
+                _ => false,
             };
             if valid_name && entry.file_type()?.is_file() {
                 if result.len() >= 4096 {
@@ -258,6 +271,54 @@ pub fn files(root: &Path) -> io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_only_exact_permitted_public_names() {
+        let root = tempfile::tempdir().unwrap();
+        let books = root.path().join("Documents/books");
+        let images = root.path().join("Documents/images");
+        std::fs::create_dir_all(&books).unwrap();
+        std::fs::create_dir_all(&images).unwrap();
+        let excerpt = "excerpt-0123456789ab.md";
+        let image = "image-0123456789abcdef.png";
+        std::fs::write(books.join(excerpt), b"x").unwrap();
+        std::fs::write(images.join(image), b"x").unwrap();
+        let rejected = [
+            "notes.md",
+            "excerpt-0123456789aB.md",
+            "excerpt-0123456789a.md",
+            "excerpt-0123456789abc.md",
+        ];
+        for name in rejected {
+            std::fs::write(books.join(name), b"x").unwrap();
+        }
+        std::fs::write(images.join("image-0123456789abcde.png"), b"x").unwrap();
+        std::fs::create_dir_all(books.join("sub")).unwrap();
+        std::fs::write(books.join("sub").join(excerpt), b"x").unwrap();
+        assert_eq!(
+            files(root.path()).unwrap(),
+            vec![
+                format!("Documents/books/{excerpt}"),
+                format!("Documents/images/{image}")
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_directory_errors_instead_of_leaking() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Documents")).unwrap();
+        std::fs::create_dir_all(outside.path().join("books")).unwrap();
+        std::fs::write(outside.path().join("books/excerpt-0123456789ab.md"), b"x").unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("books"),
+            root.path().join("Documents/books"),
+        )
+        .unwrap();
+        assert!(files(root.path()).is_err());
+    }
 
     #[test]
     fn selected_feed_projects_identical_records_without_echoing_invalid_input() {

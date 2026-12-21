@@ -103,12 +103,19 @@ start<FileState>({ files: [] }, (state, request) => {
   const [receiptDetails, setReceiptDetails] = createSignal<string>();
   const receipt = () => state().receipt;
   const saving = () => state().task && state().task?.phase !== "finished";
+  type Scope = "All" | "Imports" | "Documents" | "Archive";
+  const [scope, setScope] = createSignal<Scope>("All");
+  const scopePrefix = createMemo(() => (scope() === "All" ? "" : `${scope()}/`));
+  const active = createMemo(() => Boolean(query()) || scope() !== "All");
+  const clear = () => {
+    setScope("All");
+    setQuery("");
+  };
   const matches = createMemo(() => {
-    const term = searchKey(query().trim());
-    return state().files.filter(name => !term || searchKey(name).includes(term));
+    const q = searchKey(query().trim());
+    return state().files.filter((file) => file.startsWith(scopePrefix()) && (!q || searchKey(file).includes(q)));
   });
-  const listing = () => state().listError || matches().join("\n")
-    || (query().trim() ? "" : "No saved files yet.");
+  const listing = () => state().listError || matches().join("\n") || (active() ? "" : "No saved files yet.");
   const expanded = () => !!receipt()?.sha256 && receiptDetails() === receipt()?.sha256;
   return (
     <column id="files" minWidth={0} gap={14} flexShrink={0} width="full">
@@ -185,11 +192,17 @@ start<FileState>({ files: [] }, (state, request) => {
               </Show>
             </column>
           </Show>
-          <Show when={!state().listError && (state().files.length > 1 || query())}>
+          <Show when={!state().listError && (state().files.length > 1 || active())}>
+            <row flexWrap={true} gap={6}>
+              <Action compact id="file-scope-all" primary={scope() === "All"} onClick={() => setScope("All")}>All</Action>
+              <Action compact id="file-scope-imports" primary={scope() === "Imports"} onClick={() => setScope("Imports")}>Imports</Action>
+              <Action compact id="file-scope-documents" primary={scope() === "Documents"} onClick={() => setScope("Documents")}>Documents</Action>
+              <Action compact id="file-scope-archive" primary={scope() === "Archive"} onClick={() => setScope("Archive")}>Archive</Action>
+            </row>
             <Input id="file-search" name="Find files" theme={theme().name} placeholder="Filter by name"
               value={query()} onInput={value => setQuery(value)} />
-            <Show when={query()}>
-              <FilterSummary id="file" count={matches().length} onClear={() => setQuery("")} />
+            <Show when={active()}>
+              <FilterSummary id="file" count={matches().length} onClear={clear} />
             </Show>
           </Show>
           <label id="file-list" width="full" color={state().listError ? theme().bad : theme().ink}>{listing()}</label>

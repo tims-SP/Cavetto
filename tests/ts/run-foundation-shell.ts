@@ -628,6 +628,18 @@ function verifyFiles() {
   assert.ok(contains("No matches"));
   act("file-clear", null);
   assert.ok(contains([...sameTitle, ...base.files].join("\n")));
+  const scoped = ["Imports/one.txt", "ImportsOther/three.txt", "Archive/Imports-four.txt", "Documents/two.txt"];
+  update({ ...base, files: scoped });
+  input("file-search", "imports", 4);
+  assert.ok(contains(scoped.slice(0, 3).join("\n")) && contains("Matches · 3"), "imports matches any path substring");
+  act("file-scope-imports", null);
+  assert.ok(contains("Imports/one.txt") && contains("Matches · 1"), "Imports/ prefix with slash intersects the query");
+  input("file-search", "two", 5);
+  assert.ok(contains("No matches"), "empty filtered list is not empty storage");
+  act("file-scope-documents", null);
+  assert.ok(contains("Documents/two.txt") && contains("Matches · 1"), "Documents scope with the matching query");
+  act("file-clear", null);
+  assert.ok(contains(scoped.join("\n")), "file-clear resets both scope and query");
   update({ ...base, importPending: true });
   assert.ok(created("files-cancel-import"));
   act("files-import", null);

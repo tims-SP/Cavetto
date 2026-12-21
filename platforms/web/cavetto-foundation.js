@@ -528,13 +528,19 @@ function fileManagerNames(paths, extensions) {
   for (const path of paths) {
     if (typeof path !== "string") continue;
     const parts = path.split("/");
-    if (parts.length !== 2) continue;
-    const [folder, name] = parts;
-    if (folder === "Imports") {
-      if (!plainImportName(name) || !supportedImport(name, extensions)) continue;
-    } else if (!Object.values(FOLDERS).includes(folder) || !/^article-[0-9a-f]{16}\.txt$/.test(name)) {
-      continue;
+    let allowed = false;
+    if (parts.length === 2) {
+      const [folder, name] = parts;
+      if (folder === "Imports") {
+        allowed = plainImportName(name) && supportedImport(name, extensions);
+      } else {
+        allowed = Object.values(FOLDERS).includes(folder) && /^article-[0-9a-f]{16}\.txt$/.test(name);
+      }
+    } else if (parts.length === 3) {
+      allowed = /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path) ||
+        /^Documents\/images\/image-[0-9a-f]{16}\.png$/.test(path);
     }
+    if (!allowed) continue;
     if (visible.length >= 4096) return null;
     visible.push(path);
   }

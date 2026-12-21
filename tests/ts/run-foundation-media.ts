@@ -440,6 +440,116 @@ async function verifyHomeSearch() {
   }
 }
 
+async function verifyShelfLookup() {
+  const books = open("books");
+  const available = ["a.txt", "b.txt"];
+  const first = { id: "a", name: "a.txt", title: "Shared Title", author: "Ada Lovelace", passages: 3 };
+  const second = { id: "b", name: "b.txt", title: "Shared Title", author: "Café Reader", passages: 5 };
+  const read = (book: typeof first) => ({
+    id: book.id,
+    title: book.title,
+    author: book.author,
+    chapter: "Start",
+    position: 0,
+    passages: book.passages,
+    text: "Chapter one",
+    bookmarked: false,
+  });
+
+  // Both books share a title, so only the secondary fields can narrow the shelf.
+  await books.load({ shelf: [first, second], current: read(first), available });
+  // The query arrives decomposed, so a single match proves both sides compare as NFC.
+  await books.search("book-search", "Café Reader".normalize("NFD"), 1);
+  books.rendered("Matches · 1");
+  // The current book renders no pick button, so only the other row can be chosen.
+  await books.click("book-pick-1");
+  await books.click("book-select", { action: "books_select", id: second.id });
+
+  // The exact original file name narrows the shelf, and the pick keeps its shelf index.
+  await books.load({ shelf: [first, second], current: read(second), available });
+  await books.click("book-clear");
+  await books.search("book-search", first.name, 2);
+  books.rendered("Matches · 1");
+  await books.click("book-pick-0");
+  await books.click("book-select", { action: "books_select", id: first.id });
+
+  books.clean();
+}
+
+async function verifyNotesLookup() {
+  const books = open("books");
+  await books.load({
+    shelf: [],
+    excerpts: [
+      { index: 3, title: "Sapiens — Passage 1", chapter: "Part One", text: "Nothing in biology makes sense except in the light of evolution", passage: 1 },
+      { index: 11, title: "Cosmos — Passage 9", chapter: "Chapter IX", text: "The shores of the cosmic ocean await the wanderer", passage: 9 },
+    ],
+  });
+  await books.search("excerpt-search", "Nothing in biology makes sense", 1);
+  await books.search("excerpt-search", "Part One", 2);
+  await books.click("excerpt-pick-0");
+  await books.click("book-export", { action: "books_export", index: 3 });
+  books.clean();
+}
+
+async function verifyTagsLookup() {
+  const images = open("images");
+  const available = ["a.jpg", "b.png", "c.png"];
+  const a = {
+    id: "a", name: "a.jpg", meta: "2 × 2", edits: { brightness: 0 },
+    hidden: false, favorite: false, tags: ["picked"], labels: "",
+  };
+  const b = {
+    id: "b", name: "b.png", meta: "2 × 2", edits: { brightness: 0 },
+    hidden: false, favorite: false, tags: [], labels: "",
+  };
+  const c = {
+    id: "c", name: "c.png", meta: "2 × 2", edits: { brightness: 0 },
+    hidden: true, favorite: false, tags: ["picked"], labels: "",
+  };
+  await images.load({ items: [a, b, c], selected: b.id, available });
+  await images.search("image-search", "picked", 2);
+  images.rendered("Matches · 1");
+  await images.click("image-pick-0", { action: "images_select", id: a.id });
+  images.clean();
+}
+
+async function verifyCaptionsLookup() {
+  const video = open("video");
+  const a = { id: "a", name: "a.mp4", title: "A" };
+  const state = {
+    available: ["a.mp4", "b.mp4"],
+    playlist: [a],
+    current: a.id,
+    position: 0,
+    playing: false,
+    playback: "local",
+    subtitle_capable: true,
+    subtitle_files: ["a.srt", "b.vtt", "c.vtt"],
+  };
+  await video.load(state);
+  video.rendered("Search subtitles");
+  video.rendered("Current · a.mp4");
+  video.rendered("File to load · a.srt");
+  await video.click("video-caption-next");
+  video.rendered("File to load · b.vtt");
+  await video.click("video-caption-prev");
+  video.rendered("File to load · a.srt");
+  await video.search("caption-search", "b.vtt", 1);
+  video.rendered("Matches · 1");
+  await video.click("caption-pick-1");
+  video.rendered("File to load · b.vtt");
+  await video.search("caption-search", "vtt", 2);
+  await video.click("caption-pick-2");
+  video.rendered("File to load · c.vtt");
+  await video.click("video-subtitle", { action: "video_subtitle_file", path: "c.vtt" });
+  video.clean();
+}
+
+await verifyShelfLookup();
+await verifyNotesLookup();
+await verifyTagsLookup();
+await verifyCaptionsLookup();
 await verifyHomeSearch();
 await verifyReading();
 await verifyPassages();

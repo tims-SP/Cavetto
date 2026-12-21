@@ -297,12 +297,28 @@ def drive(options, browser, *, host, cli, boots, **_):
         canvas.report["recovery"] = {"preservedMalformed": True, "restored": ["board", "books"]}
         assert not canvas.page.evaluate("async () => (await (await fetch('/bridge/state')).json()).hostErrors")
 
-        # The full Home inventory belongs to storage. Only direct imports and
-        # managed article names should reach the Files application and Scene.
+        # Only approved managed article, image, and excerpt exports are asserted, never the whole inventory.
+        # Direct imports are expected to reach Files; nested and unknown paths are left out of the check.
         pair = ["Imports/笔记-Café.txt", "Imports/笔记-Cafe\u0301.txt"]
-        exports = ["Documents/article-0123456789abcdef.txt", "Archive/article-aaaaaaaaaaaaaaaa.txt"]
-        other = ["private.txt", "Documents/notes.txt", "Archive/article-invalid.txt",
-                 "Imports/nested/photo.png", "Imports/unknown.js", "Imports/ padded.txt"]
+        exports = [
+            "Documents/article-0123456789abcdef.txt",
+            "Archive/article-aaaaaaaaaaaaaaaa.txt",
+            "Documents/books/excerpt-0123456789ab.md",
+            "Documents/images/image-0123456789abcdef.png",
+        ]
+
+        other = [
+            "private.txt",
+            "Documents/notes.txt",
+            "Archive/article-invalid.txt",
+            "Imports/nested/photo.png",
+            "Imports/unknown.js",
+            "Imports/ padded.txt",
+            "Documents/books/excerpt-0123456789aB.md",
+            "Documents/images/image-0123456789abcde.png",
+            "Documents/misc/image-0123456789abcdef.png",
+        ]
+
         click("nav-files", "files-import")
         for path in pair:
             click("files-import", "file-list", path, files={**file, "name": path.removeprefix("Imports/")})

@@ -164,6 +164,11 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
               <Show when={captions.item()}>
                 <label id="video-caption-file" color={theme().ink}>{"File to load · " + captions.item()}</label>
               </Show>
+              <Show when={captions.count() > 1}>
+                <WorkList id="caption" items={state().subtitle_files ?? []} selected={captions.item()}
+                  title={(file: string) => file} fullTitles={true} placeholder="Search subtitles"
+                  onPick={(file: string) => captions.pin(file)} />
+              </Show>
               <Show when={captions.item() || state().subtitle_loaded}>
                 <row flexWrap={true} gap={8}>
                   <Show when={captions.count() > 1}>

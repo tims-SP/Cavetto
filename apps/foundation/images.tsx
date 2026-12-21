@@ -160,7 +160,8 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
               warning={"Remove edits and library copy of " + item()?.name + "? The original in Home stays."} />
             <Show when={images.count() > 1}>
               <WorkList id="image" items={visible()} selected={item()}
-                title={(entry: ImageItem) => entry.name} placeholder="Search filenames" onPick={choose} />
+                title={(entry: ImageItem) => entry.name} keywords={(entry: ImageItem) => entry.tags}
+                placeholder="Filename or tag" onPick={choose} />
             </Show>
           </column>
         </row>

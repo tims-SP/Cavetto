@@ -36,6 +36,10 @@ Reader 在自己的存储空间保存所选文件的副本。原文件被移动�
 
 复制成功后打开 **Images**、**Books** 或 **Video**。如果应用能列出这个文件且尚未收录，**Latest from Files** 会标出刚复制的候选文件。已手动选择其他文件时，点 **Use latest** 切回最新文件。核对完整相对路径后，点 **Import image**、**Import book** 或 **Add video** 确认。再次选文件或重启工作台会清除上次提示。
 
+在 Books 中可按书名、作者或文件名搜索书架，有多条保存的摘录时可按文本、章节或标题搜索，选中结果不会跳页，直到点击 Go to passage。
+Images 可在当前分组内按文件名或标签筛选，Video 可在 Load subtitles 前搜索字幕文件名。
+Files 支持 All、Imports、Documents、Archive 筛选并与现有文本筛选组合，Clear 会重置两者。
+
 ## 实现与权限
 
 `shell.tsx` 和 `shell-deck.tsx` 共用 `workspace.tsx` 与 `workspace-sections.tsx`。共享外观与控件位于 `app.tsx`。Provider 分别位于 `home.tsx`、`feed-reader.tsx`、`staging-board.tsx`、`file-manager.tsx`、`images.tsx`、`books.tsx` 和 `video.tsx`。

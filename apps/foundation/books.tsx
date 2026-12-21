@@ -111,7 +111,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
             <Heading level={3}>Bookshelf</Heading>
             <Show when={shelf.count() > 1}>
               <WorkList id="book" items={state().shelf} selected={book()}
-                title={(entry: BookSummary) => entry.title || entry.name} placeholder="Search book titles" onPick={choose} />
+                title={(entry: BookSummary) => entry.title || entry.name}
+                keywords={(entry: BookSummary) => [entry.author, entry.name].filter(part => part)}
+                placeholder="Title, author or filename" onPick={choose} />
               <row flexWrap={true} gap={6}>
                 <Action id="book-prev" compact onClick={() => move(-1)}>Previous book</Action>
                 <Action id="book-next" compact onClick={() => move(1)}>Next book</Action>
@@ -174,6 +176,12 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           <label id="book-excerpts" fontSize={16} fontWeight="semibold" color={theme().ink}>
             {"Excerpts · " + notes.count()}
           </label>
+          <Show when={notes.count() > 1}>
+            <WorkList id="excerpt" items={excerpts()} selected={notes.item()}
+              title={(note) => note.title + " · " + note.passage}
+              keywords={(note) => [note.chapter, note.text]}
+              placeholder="Search excerpts" onPick={note => notes.pin(note)} />
+          </Show>
           <Show when={notes.item()}>
             <column minWidth={0} padding={14} gap={9} radius={10} background={theme().group}>
               <label id="book-excerpt-location" color={theme().muted} fontSize={13}>

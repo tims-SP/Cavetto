@@ -8,6 +8,7 @@ interface ListProps<T> {
   items: readonly T[];
   selected: T | undefined;
   title: (item: T) => string;
+  keywords?: (item: T) => readonly string[];
   placeholder: string;
   fullTitles?: boolean;
   onPick: (item: T, index: number) => void;
@@ -35,7 +36,12 @@ export function WorkList<T>(props: ListProps<T>) {
     const target = searchKey(query().trim());
     const indices: number[] = [];
     props.items.forEach((item, index) => {
-      if (!target || searchKey(props.title(item)).includes(target)) indices.push(index);
+      if (!target || searchKey(props.title(item)).includes(target)) {
+        indices.push(index);
+        return;
+      }
+      const keywords = props.keywords?.(item) ?? [];
+      if (keywords.some((keyword) => searchKey(keyword).includes(target))) indices.push(index);
     });
     return indices;
   });
