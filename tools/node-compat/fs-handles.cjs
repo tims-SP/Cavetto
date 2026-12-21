@@ -71,6 +71,48 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function writevBytes(buffers){const {views,length}=readvBuf(buffers);return Buffer.concat(views,length)}
  function writevS(fd,buffers,position){return sync('write',fd,[pos(position)],writevBytes(buffers))}
  async function writevA(fd,buffers,position){return {bytesWritten:await call('write',fd,[pos(position)],writevBytes(buffers)),buffers}}
+ function readBuffer(o){
+  const x=o?.buffer;
+  if(x===undefined||typeof x==='function'||ArrayBuffer.isView(x))return x;
+  throw fail('The "options.buffer" property must be of type function or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(x))
+ }
+ function destination(x,size){
+  const factory=typeof x==='function';
+  const v=factory?x(size):x;
+  if(!ArrayBuffer.isView(v))throw fail('The "'+(factory?'options.buffer()':'options.buffer')+'" property must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(v));
+  if(v.byteLength<size)throw fail("The property 'options.buffer"+(factory?'()':'')+".byteLength' is smaller than the file size of "+size+" bytes. Received "+v.byteLength,'ERR_INVALID_ARG_VALUE');
+  return view(v);
+ }
+ function finishRead(target,data,o){
+  if(target.byteLength<data.byteLength)throw fail("The property 'options.buffer.byteLength' is smaller than the file size of "+data.byteLength+" bytes. Received "+target.byteLength,'ERR_INVALID_ARG_VALUE');
+  target.set(data);
+  return output(target.subarray(0,data.byteLength),o);
+ }
+ function bufferedSync(p,o,x){
+  const own=typeof p!=='number';
+  const fd=own?openS(p,'r'):id(p);
+  try{
+   const size=new Stats(sync('stat',fd)).size;
+   const target=destination(x,size);
+   const data=sync('readFile',fd);
+   return finishRead(target,data,o);
+  }finally{if(own)sync('close',fd)}
+ }
+ async function bufferedAsync(p,o,x){
+  const own=typeof p!=='number';
+  abort(o?.signal);
+  const fd=own?await openA(p,'r'):id(p);
+  try{
+   abort(o?.signal);
+   const size=new Stats(await call('stat',fd)).size;
+   abort(o?.signal);
+   const target=destination(x,size);
+   abort(o?.signal);
+   const data=await call('readFile',fd);
+   abort(o?.signal);
+   return finishRead(target,data,o);
+  }finally{if(own)await call('close',fd)}
+ }
  class FileHandle extends require('events').EventEmitter{
    #fd;#closePromise;#pending=0;#finishClose;
    constructor(fd){super();this.#fd=id(fd)}
@@ -95,7 +137,11 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    truncate(length=0){return this.#run('ftruncate',async fd=>{await call('truncate',fd,[length])})}
    sync(){return this.#run('fsync',async fd=>{await call('sync',fd)})}
    datasync(){return this.#run('fdatasync',async fd=>{await call('datasync',fd)})}
-   readFile(o){return this.#run('readFile',async fd=>{assertEncoding(o);abort(o?.signal);const b=await call('readFile',fd);abort(o?.signal);return output(b,o)})}
+   readFile(o){return this.#run('readFile',async fd=>{
+     assertEncoding(o);
+     const target=readBuffer(o);
+     if(target!==undefined)return bufferedAsync(fd,o,target);
+     abort(o?.signal);const b=await call('readFile',fd);abort(o?.signal);return output(b,o)})}
    writeFile(d,o){return this.#run('writeFile',async fd=>{const b=await gather(d,o);abort(o?.signal);await call('writeFile',fd,[],b);abort(o?.signal)})}
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
    [Symbol.asyncDispose]() {return this.close()}
@@ -180,13 +226,34 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  const readFileSync=fs.readFileSync,writeFileSync=fs.writeFileSync,appendFileSync=fs.appendFileSync;
  const readFile=promises.readFile,writeFile=promises.writeFile,appendFile=promises.appendFile;
  const dataBytes=(d,o)=>typeof d==='string'?Buffer.from(d,typeof o==='string'?o:o?.encoding||'utf8'):view(d);
- fs.readFileSync=(p,o)=>{assertEncoding(o);return typeof p==='number'?output(sync('readFile',p),o):readFileSync(p,o)};
+ fs.readFileSync=(p,o)=>{
+   assertEncoding(o);
+   const target=readBuffer(o);
+   if(target!==undefined)return bufferedSync(p,o,target);
+   return typeof p==='number'?output(sync('readFile',p),o):readFileSync(p,o);
+ };
  fs.writeFileSync=(p,d,o)=>typeof p==='number'?(sync('writeFile',p,[],dataBytes(d,o)),undefined):writeFileSync(p,d,o);
  fs.appendFileSync=(p,d,o)=>typeof p==='number'?fs.writeFileSync(p,d,o):appendFileSync(p,d,o);
- promises.readFile=async(p,o)=>{if(p instanceof FileHandle)return p.readFile(o);assertEncoding(o);return readFile(p,o)};
+ promises.readFile=async(p,o)=>{
+   if(p instanceof FileHandle)return p.readFile(o);
+   assertEncoding(o);
+   const target=readBuffer(o);
+   if(target===undefined)return readFile(p,o);
+   if(typeof p==='number')name(p);
+   return bufferedAsync(p,o,target);
+ };
  promises.writeFile=(p,d,o)=>p instanceof FileHandle?p.writeFile(d,o):writeFile(p,d,o);
  promises.appendFile=(p,d,o)=>p instanceof FileHandle?p.appendFile(d,o):appendFile(p,d,o);
- fs.readFile=(p,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrap(()=>{assertEncoding(o);return typeof p==='number'?call('readFile',p).then(v=>output(v,o)):readFile(p,o)},cb)};
+ fs.readFile=(p,o,cb)=>{
+   if(typeof o==='function'){cb=o;o=undefined}
+   assertEncoding(o);
+   const target=readBuffer(o);
+   if(typeof p!=='number')name(p);
+   wrap(()=>{
+     if(target!==undefined)return bufferedAsync(p,o,target);
+     return typeof p==='number'?call('readFile',p).then(v=>output(v,o)):readFile(p,o);
+   },cb);
+ };
  fs.writeFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.writeFile(p,d,o),cb)};
  fs.appendFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.appendFile(p,d,o),cb)};
  // Stream adapters use the public callback hooks when replaced by the app.
