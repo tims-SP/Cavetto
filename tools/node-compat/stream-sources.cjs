@@ -5,17 +5,34 @@ const path = require('path')
 module.exports = function installStreamSources(build) {
   const targets = [
     'readable-stream/lib/internal/streams/readable.js',
-    'readable-stream/lib/internal/streams/writable.js'
+    'readable-stream/lib/internal/streams/writable.js',
+    'readable-stream/lib/internal/streams/duplexify.js'
   ]
 
   for (const request of targets) {
     const real = fs.realpathSync(require.resolve(request))
     const isReadable = request.endsWith('/readable.js')
+    const isDuplexify = request.endsWith('/duplexify.js')
 
-    build.onLoad({ filter: /(readable|writable)[.]js$/, namespace: 'file' }, (args) => {
+    build.onLoad({ filter: /(readable|writable|duplexify)[.]js$/, namespace: 'file' }, (args) => {
       if (fs.realpathSync(args.path) !== real) return null
 
       let source = fs.readFileSync(real, 'utf8')
+
+      if (isDuplexify) {
+        // If either side fails the other endpoint must see that error.
+        source = replaceUnique(source,
+          'readable = false\n      if (err) {\n        destroyer(r, err)',
+          'readable = false\n      if (err) {\n        destroyer(w, err)', real)
+        // An async sink that exits before finalization must stop the producer.
+        source = replaceUnique(source, 'let d\n      const promise = FunctionPrototypeCall(',
+          'let d\n      let finalStarted = false\n      const promise = FunctionPrototypeCall(', real)
+        source = replaceUnique(source, "throw new ERR_INVALID_RETURN_VALUE('nully', 'body', val)\n          }",
+          "throw new ERR_INVALID_RETURN_VALUE('nully', 'body', val)\n          }\n          if (!finalStarted) destroyer(d)", real)
+        source = replaceUnique(source, 'final(cb) {\n          final(async () => {',
+          'final(cb) {\n          finalStarted = true\n          final(async () => {', real)
+        return { contents: source, loader: 'js', resolveDir: path.dirname(real) }
+      }
 
       // Both state constructors must reject explicit invalid encodings.
       source = replaceUnique(source, `  this.defaultEncoding = (options && options.defaultEncoding) || 'utf8'`,
