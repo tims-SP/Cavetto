@@ -11,3 +11,12 @@ data.push(3);
 // @ts-expect-error Inline callback returns deeply readonly data.
 inline.nested.items[0] = 4;
 void [asyncData, fake];
+
+import { DATA, CONFIG, SIZE } from "./constants.macro.ts";
+const arrayConstant: CompileTime<readonly number[]> = DATA;
+const scalarConstant: CompileTime<number> = SIZE;
+// @ts-expect-error A cross-file constant is deeply readonly.
+CONFIG.nested.count = 3;
+// @ts-expect-error Cross-file arrays are readonly.
+arrayConstant.push(7);
+void scalarConstant;

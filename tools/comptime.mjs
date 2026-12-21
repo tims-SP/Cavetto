@@ -1,9 +1,13 @@
 import babel from "@babel/core";
 import { build, transform } from "esbuild";
 import path from "node:path";
+import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { snapshotData } from "./constant-data.mjs";
 import vm from "node:vm";
 
 const t = babel.types;
+const helperFile = fileURLToPath(new URL("./define-macro.ts", import.meta.url));
 const macroFile = /\.macro\.(?:[cm]?ts|[cm]?js)$/;
 const globals = new Set([
   "Math", "Date", "JSON", "Number", "String", "Boolean", "BigInt",
@@ -82,18 +86,6 @@ const transparent = (p, child) => (p.isTSAsExpression() || p.isTSSatisfiesExpres
   p.isTSTypeAssertion() || p.isTSNonNullExpression() || p.isParenthesizedExpression()) &&
   p.node.expression === child.node;
 
-function immutableSnapshot(value) {
-  if (value === null || typeof value !== "object") return value;
-  const freeze = v => {
-    if (v && typeof v === "object") {
-      for (const child of Object.values(v)) freeze(child);
-      Object.freeze(v);
-    }
-    return v;
-  };
-  return freeze(structuredClone(value));
-}
-
 // Classify the original references before any macro calls are replaced.
 // Unknown runtime uses are conservatively treated as possible mutation/escape.
 function classifyUse(ref, buildCalls) {
@@ -155,7 +147,8 @@ function verifyStructured(file, binding, value, uses, seen = new Set()) {
 }
 
 // Provenance is attached to genuine replacement nodes, never to a TS brand.
-function findOrigin(file, ref, binding, origins, seen = new Set()) {
+function findOrigin(file, ref, binding, origins, importedConstants, seen = new Set()) {
+  if (importedConstants.has(binding)) return { binding, value: importedConstants.get(binding) };
   if (!binding || binding.kind !== "const" || !binding.constant || seen.has(binding) ||
       !binding.path.isVariableDeclarator() || !binding.path.get("id").isIdentifier() ||
       !binding.path.node.init || binding.path.node.start >= ref.node.start) return null;
@@ -164,12 +157,12 @@ function findOrigin(file, ref, binding, origins, seen = new Set()) {
   rejectBrandCast(file, raw);
   const init = unwrapType(raw);
   if (origins.has(init.node)) return { binding, value: origins.get(init.node) };
-  if (init.isIdentifier()) return findOrigin(file, init, init.scope.getBinding(init.node.name), origins, seen);
+  if (init.isIdentifier()) return findOrigin(file, init, init.scope.getBinding(init.node.name), origins, importedConstants, seen);
   return null;
 }
 
-function capturedValue(file, ref, binding, origins, uses) {
-  const origin = findOrigin(file, ref, binding, origins);
+function capturedValue(file, ref, binding, origins, uses, importedConstants) {
+  const origin = findOrigin(file, ref, binding, origins, importedConstants);
   if (origin) {
     if (origin.value !== null && typeof origin.value === "object") {
       verifyStructured(file, origin.binding, origin.value, uses);
@@ -193,46 +186,92 @@ function capturedValue(file, ref, binding, origins, uses) {
   return v.value;
 }
 
-function resultNode(value, seen = new Set()) {
+// Values reaching this function have already passed snapshotData.
+function resultNode(value) {
   if (value === undefined) return t.unaryExpression("void", t.numericLiteral(0));
-  if (value === null || ["number", "boolean", "string", "bigint"].includes(typeof value)) return t.valueToNode(value);
-  if (typeof value !== "object" || seen.has(value)) throw new Error("Macro result must be a literal data value, without cycles or shared identity");
-  seen.add(value);
-  if (Array.isArray(value)) {
-    if (Reflect.ownKeys(value).length !== value.length + 1) throw new Error("Macro result must be a dense array without extra properties");
-    const elements = [];
-    for (let i = 0; i < value.length; i++) {
-      const d = Object.getOwnPropertyDescriptor(value, String(i));
-      if (!d || !("value" in d) || !d.enumerable) throw new Error("Macro result must be a dense data array");
-      elements.push(resultNode(d.value, seen));
-    }
-    return t.arrayExpression(elements);
-  }
-  const proto = Object.getPrototypeOf(value);
-  if (!proto || Object.getPrototypeOf(proto) !== null) throw new Error("Macro result must be a plain object");
-  return t.objectExpression(Reflect.ownKeys(value).map(key => {
-    const d = Object.getOwnPropertyDescriptor(value, key);
-    if (typeof key !== "string" || !d.enumerable || !("value" in d)) throw new Error("Macro result must have enumerable string data properties");
-    return t.objectProperty(t.stringLiteral(key), resultNode(d.value, seen), key === "__proto__");
-  }));
+  if (value === null || typeof value !== "object") return t.valueToNode(value);
+  if (Array.isArray(value)) return t.arrayExpression(value.map(resultNode));
+  return t.objectExpression(Object.keys(value).map(key =>
+    t.objectProperty(t.stringLiteral(key), resultNode(value[key]), key === "__proto__")));
 }
 
 export function createComptime() {
   const modules = new Map();
-  const dependencies = new Map();
+  const declarations = new Map();
+  const links = new Map();
   const token = Math.random().toString(36).slice(2);
+
+  // Only direct named export const X = defineConstant(...) declarations mint
+  // constants. The callee must be the actual build-only helper, not its TS type.
+  async function constantNames(file) {
+    if (!declarations.has(file)) declarations.set(file, (async () => {
+      const source = await fs.readFile(file, "utf8");
+      const ast = babel.parseSync(source, { filename: file, babelrc: false, configFile: false,
+        parserOpts: {plugins: /\.[cm]?ts$/.test(file) ? ["typescript"] : []} });
+      const names = new Set();
+      babel.traverse(ast, {
+        ExportNamedDeclaration(p) {
+          const decl = p.get("declaration");
+          if (!decl.isVariableDeclaration({kind: "const"})) return;
+          for (const d of decl.get("declarations")) {
+            const init = d.get("init");
+            if (!d.get("id").isIdentifier() || !init.isCallExpression() || !init.get("callee").isIdentifier()) continue;
+            const binding = init.scope.getBinding(init.node.callee.name);
+            const spec = binding?.path;
+            if (spec?.isImportSpecifier() && spec.node.imported.name === "defineConstant" &&
+                path.resolve(path.dirname(file), spec.parentPath.node.source.value) === helperFile) {
+              names.add(d.node.id.name);
+            }
+          }
+        },
+      });
+      return names;
+    })());
+    return declarations.get(file);
+  }
+
+  function link(from, to) {
+    const reaches = (file, seen = new Set()) => {
+      if (file === from) return true;
+      if (seen.has(file)) return false;
+      seen.add(file);
+      return [...(links.get(file) ?? [])].some(child => reaches(child, seen));
+    };
+    if (reaches(to)) throw new Error(`Circular macro module dependency: ${from} -> ${to}`);
+    if (!links.has(from)) links.set(from, new Set());
+    links.get(from).add(to);
+  }
 
   async function loadModule(file) {
     if (!modules.has(file)) {
       modules.set(file, (async () => {
+        const watchFiles = new Set([file]);
         const out = await build({
           entryPoints: [file], bundle: true, platform: "node", format: "esm",
           target: "node22", write: false, metafile: true, logLevel: "silent",
+          plugins: [{ name: "shared-macro-modules", setup(build) {
+            build.onResolve({filter: /\.macro(?:\.[cm]?[jt]s)?$/}, async args => {
+              if (args.kind === "entry-point") return;
+              if (args.kind !== "import-statement" || !macroFile.test(args.path) || !/^\.\.?\//.test(args.path)) {
+                throw new Error("Use an explicit static relative .macro.ts/.macro.js import");
+              }
+              const child = await fs.realpath(path.resolve(args.resolveDir, args.path));
+              link(file, child);
+              const loaded = await loadModule(child);
+              for (const dep of loaded.watchFiles) watchFiles.add(dep);
+              // Preserve one ESM identity per canonical macro file, even when
+              // different macro entries import the same constant module.
+              return {path: loaded.url, external: true};
+            });
+          }}],
         });
-        dependencies.set(file, Object.keys(out.metafile.inputs).map(input => path.resolve(input)));
-        // Fully bundled TS/JS build code. No macro import reaches application runtime.
+        for (const input of Object.keys(out.metafile.inputs)) watchFiles.add(path.resolve(input));
         const code = out.outputFiles[0].text + `\n// comptime ${token} ${file}\n`;
-        return import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+        const url = "data:text/javascript;base64," + Buffer.from(code).toString("base64");
+        const exports = await import(url);
+        const constants = new Map();
+        for (const name of await constantNames(file)) constants.set(name, snapshotData(exports[name]));
+        return {exports, constants, url, watchFiles};
       })());
     }
     return modules.get(file);
@@ -267,6 +306,8 @@ export function createComptime() {
     const ast = babel.parseSync(source, { ...config, parserOpts: { plugins: parserPlugins } });
     const imports = [];
     const macroBindings = new Map();
+    const constantBindings = new Map();
+    const importedConstants = new Map();
     const calls = [];
     const inline = new Set();
 
@@ -299,6 +340,13 @@ export function createComptime() {
       },
     });
 
+    for (const [binding, entry] of macroBindings) {
+      entry.module = await fs.realpath(entry.module);
+      if ((await constantNames(entry.module)).has(entry.name)) {
+        constantBindings.set(binding, entry);
+        macroBindings.delete(binding);
+      }
+    }
     const withinInline = p => Boolean(p.findParent(q => inline.has(q)));
     for (const [binding] of macroBindings) {
       for (const ref of binding.referencePaths) {
@@ -339,12 +387,30 @@ export function createComptime() {
       },
     });
     const watchFiles = new Set();
+    const loadedModule = async module => {
+      const loaded = await loadModule(module);
+      for (const dependency of loaded.watchFiles) watchFiles.add(dependency);
+      return loaded;
+    };
     const macroValue = async ({ module, name }) => {
-      const exports = await loadModule(module);
-      for (const dependency of dependencies.get(module)) watchFiles.add(dependency);
+      const { exports } = await loadedModule(module);
       if (!Object.hasOwn(exports, name)) throw new Error(`No macro export '${name}' in ${module}`);
+      if (typeof exports[name] !== "function") throw new Error(`Macro export '${name}' is not a function or explicit defineConstant declaration`);
       return exports[name];
     };
+    const runtimeConstants = [];
+    for (const [binding, entry] of constantBindings) {
+      if (binding.constantViolations.length) throw error(file, binding.path, "Cannot reassign a compile-time constant import");
+      uses.set(binding, binding.referencePaths.map(ref => classifyUse(ref, buildCalls)));
+      if (!binding.referencePaths.length) continue;
+      const { constants } = await loadedModule(entry.module);
+      const value = constants.get(entry.name);
+      importedConstants.set(binding, value);
+      if (value !== null && typeof value === "object") verifyStructured(file, binding, value, uses);
+      if (uses.get(binding).some(use => use.kind !== "build")) {
+        runtimeConstants.push(t.variableDeclarator(t.identifier(binding.identifier.name), resultNode(value)));
+      }
+    }
 
     for (const { p, macro } of calls) {
       const bindings = Object.create(null);
@@ -386,7 +452,7 @@ export function createComptime() {
       }
       for (const [name, { ref, binding }] of captures) {
         const imported = macroBindings.get(binding);
-        bindings[name] = imported ? await macroValue(imported) : capturedValue(file, ref, binding, origins, uses);
+        bindings[name] = imported ? await macroValue(imported) : capturedValue(file, ref, binding, origins, uses, importedConstants);
       }
       try {
         let expression;
@@ -402,13 +468,15 @@ export function createComptime() {
         const awaited = macro && p.parentPath.isAwaitExpression() && p.parentPath.node.argument === p.node;
         const result = await evaluate(expression, bindings, file, !macro || awaited);
         const replacement = awaited ? p.parentPath : p;
-        replacement.replaceWith(resultNode(result));
-        origins.set(replacement.node, immutableSnapshot(result));
+        const snapshot = snapshotData(result);
+        replacement.replaceWith(resultNode(snapshot));
+        origins.set(replacement.node, snapshot);
       } catch (cause) {
         throw error(file, p, cause instanceof Error ? cause.message : String(cause));
       }
     }
     for (const p of imports) p.remove();
+    if (runtimeConstants.length) ast.program.body.unshift(t.variableDeclaration("const", runtimeConstants));
     const result = babel.transformFromAstSync(ast, source, { ...config, sourceMaps });
     return { code: result.code, map: result.map, watchFiles: [...watchFiles] };
   };

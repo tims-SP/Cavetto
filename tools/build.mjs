@@ -15,12 +15,16 @@ const isRelease = profileArg === "release";
 const solidPlugin={
   name:"solid-universal-jsx",
   setup(build){
-    const compileComptime = createComptime();
+    let compileComptime;
+    // One cache per build, including esbuild rebuilds.
+    build.onStart(() => { compileComptime = createComptime(); });
     build.onLoad({filter:/\.(?:[cm]?[jt]s|[jt]sx)$/},async({path:file})=>{
       const jsx = /\.[jt]sx$/.test(file);
       const dependency = file.split(path.sep).includes("node_modules");
       if (dependency && !jsx) return;
-      if (!dependency && isMacroFile(file)) throw new Error(`Macro module reached runtime bundle: ${file}`);
+      if (!dependency && (isMacroFile(file) || ["tools/define-macro.ts", "tools/constant-data.mjs"].some(helper => file === path.resolve(helper)))) {
+        throw new Error(`Build-only macro module reached runtime bundle: ${file}`);
+      }
       const source=await fs.readFile(file,"utf8");
       const macro = dependency ? null : await compileComptime(source, file, !isRelease);
       if (!jsx) {
@@ -77,6 +81,9 @@ const testTargets = [
   ["comptime-bad-tsx", "tests/comptime/negative/dynamic.tsx", [solidPlugin]],
   ["comptime-bad-forged", "tests/comptime/negative/forged.ts", [solidPlugin]],
   ["comptime-bad-mutated", "tests/comptime/negative/mutated.tsx", [solidPlugin]],
+  ["comptime-bad-cross-forged", "tests/comptime/negative/cross-forged.ts", [solidPlugin]],
+  ["comptime-bad-cross-mutated", "tests/comptime/negative/cross-mutated.tsx", [solidPlugin]],
+  ["comptime-bad-direct-helper", "tests/comptime/negative/direct-helper.ts", [solidPlugin]],
 ];
 let selected = baselineTargets;
 if (targetArg) {

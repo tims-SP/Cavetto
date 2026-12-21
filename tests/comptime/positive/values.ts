@@ -1,3 +1,4 @@
+import { crossValues } from "./cross-values.ts";
 import double, { sine, square as sq, now, random, payload, makeArray, sum, makeObject, objectTotal } from "./math.macro.ts";
 const BASE = 5 * 2;
 const ASSERTED = 3 as const;
@@ -11,6 +12,7 @@ const asyncInline = comptime(async () => ({ numbers: [1, 2], nested: { count: 2 
 const scalarFromMacro = sq(3);
 const scalarFromInline = comptime(() => scalarFromMacro + 1);
 export const results = {
+  cross: crossValues,
   chains: {
     macroScalar: sq(scalarFromMacro),
     inlineScalar: sq(scalarFromInline),
