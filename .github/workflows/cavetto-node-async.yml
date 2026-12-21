@@ -137,6 +137,13 @@ jobs:
             test/wasi
             test/common
             test/fixtures
+      - name: Isolate upstream tests from the repository module type
+        if: matrix.platform == 'linux'
+        # Match a standalone Node checkout without inheriting Cavetto's type=module.
+        shell: bash
+        run: |
+          if [ ! -f node-official/package.json ]; then printf '%s\n' '{}' > node-official/package.json; fi
+          node node-official/test/parallel/test-process-dlopen-undefined-exports.js
       - name: Official Node source baseline (stratified sample)
         if: matrix.platform == 'linux'
         run: |
