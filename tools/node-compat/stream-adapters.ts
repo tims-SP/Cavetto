@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {ReadableStream, WritableStream} from "web-streams-polyfill";
+import {EventEmitter} from "node:events";
 import {Duplex, Readable, Writable} from "node:stream";
 import type {ReadableOptions, WritableOptions} from "node:stream";
 
@@ -71,10 +72,55 @@ function fromWritable(stream: WritableStream, options?: WritableOptions) {
   });
 }
 
+// Node reserves common event keys when creating each stream. Keep numeric
+// keys first and preserve insertion order for other strings and symbols.
+function orderEventNames(stream: Readable | Writable, reserved: readonly string[]) {
+  const names = EventEmitter.prototype.eventNames.call(stream);
+  const indexKeys: string[] = [];
+  const symbols: symbol[] = [];
+  const other = new Set<string>();
+  for (const name of names) {
+    if (typeof name === "symbol") {
+      symbols.push(name);
+    } else if (isIndexKey(name)) {
+      indexKeys.push(name);
+    } else if (!reserved.includes(name)) {
+      other.add(name);
+    }
+  }
+  const result: (string | symbol)[] = [];
+  for (const key of indexKeys) result.push(key);
+  for (const name of reserved) {
+    if (names.includes(name)) result.push(name);
+  }
+  for (const key of other) result.push(key);
+  for (const symbol of symbols) result.push(symbol);
+  return result;
+}
+
+function isIndexKey(key: string) {
+  if (!/^(0|[1-9][0-9]*)$/.test(key)) return false;
+  const value = Number(key);
+  return value <= 4294967294 && String(value) === key;
+}
+
+const READABLE_EVENTS = ["close", "error", "data", "end", "readable"] as const;
+const WRITABLE_EVENTS = ["close", "error", "prefinish", "finish", "drain"] as const;
+const DUPLEX_EVENTS = ["close", "error", "prefinish", "finish", "drain", "data", "end", "readable"] as const;
+
 export function installAdapters() {
   // The browser build of readable-stream leaves these static adapters unbound.
   Object.assign(Readable, {toWeb: toReadable, fromWeb: fromReadable});
   Object.assign(Writable, {toWeb: toWritable, fromWeb: fromWritable});
+  Readable.prototype.eventNames = function(this: Readable) {
+    return orderEventNames(this, READABLE_EVENTS);
+  };
+  Writable.prototype.eventNames = function(this: Writable) {
+    return orderEventNames(this, WRITABLE_EVENTS);
+  };
+  Duplex.prototype.eventNames = function(this: Duplex) {
+    return orderEventNames(this, DUPLEX_EVENTS);
+  };
   Object.assign(Duplex, {
     toWeb: (stream: Duplex) => ({readable: toReadable(stream), writable: toWritable(stream)}),
     fromWeb(pair: {readable: ReadableStream; writable: WritableStream}, options?: {objectMode?: boolean; highWaterMark?: number}) {
