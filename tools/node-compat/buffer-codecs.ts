@@ -5,6 +5,7 @@
 import {Buffer, kMaxLength} from "buffer";
 import {received} from "./argument-errors.ts";
 import {installBufferConcat} from "./buffer-concat.ts";
+import {installBufferSearch} from "./buffer-search.ts";
 import {installBufferCompare} from "./buffer-compare.ts";
 
 const codecs = ["ascii","base64","base64url","hex","latin1","ucs2","utf8"] as const;
@@ -225,4 +226,5 @@ export function installBufferCodecs() {
   });
   installBufferCompare(Buffer);
   installBufferConcat(Buffer, kMaxLength);
+  installBufferSearch(Buffer);
 }
