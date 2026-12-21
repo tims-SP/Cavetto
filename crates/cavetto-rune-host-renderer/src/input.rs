@@ -37,6 +37,7 @@ pub(crate) struct InputState {
     fields: BTreeMap<u64, fields::Field>,
     slider_preview: BTreeMap<u64, f64>,
     drawer_preview: BTreeMap<u64, overlay::DrawerPreview>,
+    retired_back: bool,
     next_binding: u64,
     pub(crate) focused: Option<u64>,
     pub(super) last_press: Option<u64>,
@@ -55,6 +56,12 @@ impl InputState {
             return;
         }
         self.slider_preview.clear();
+        // The preview belongs to the old Scene, but Android can still deliver
+        // its terminal event after any number of intervening publications.
+        self.retired_back |= self
+            .drawer_preview
+            .values()
+            .any(|preview| matches!(preview, overlay::DrawerPreview::Back(_)));
         self.drawer_preview.clear();
         self.sync_fields(scene);
         let still_active = |&id: &u64| {
@@ -305,6 +312,15 @@ fn ring_color(node: &SceneNode) -> Color {
 }
 
 pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
+    // Rune restricts dispatch to the top modal while one is open. Otherwise
+    // the new Scene root also needs to finish a removed drawer's gesture.
+    let el = if view.inputs.retired_back
+        && (view.scene.root_id() == Some(node.id) || category(node) == NodeCategory::OverlayScope)
+    {
+        el.on_back_gesture(overlay::consume_retired_back)
+    } else {
+        el
+    };
     if slider::track(node) {
         return focus_target(view, node, slider::control(view, node, el));
     }
