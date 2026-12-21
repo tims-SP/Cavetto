@@ -1673,13 +1673,15 @@
       "target_phase": "R13",
       "platform_limits": [],
       "restrictions": [
-        "终端的完整行编辑、历史、复合表情宽度及多列补全仍未完全验证。应用提供的流不授予对宿主终端的访问权。"
+        "多行重绘、撤销重做、复合表情宽度及多列补全仍未完全验证。应用提供的流不授予对宿主终端的访问权。"
       ],
       "source_refs": [
         "tools/node-compat/readline.ts",
         "tools/node-compat/cursor.ts",
         "tools/node-compat/events.ts",
-        "tools/node-compat/readline-display.ts"
+        "tools/node-compat/readline-display.ts",
+        "tools/node-compat/readline-editor.ts",
+        "tools/node-compat/readline-history.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1690,7 +1692,14 @@
         "tools/node-compat/readline-pause-interop.mts",
         "tools/node-compat/readline-terminal-interop.mts",
         "tools/node-compat/readline-display-interop.mts",
-        "tools/node-compat/readline-cursor-interop.mts"
+        "tools/node-compat/readline-cursor-interop.mts",
+        "tools/node-compat/readline-construct-interop.mts",
+        "tools/node-compat/readline-options-interop.mts",
+        "tools/node-compat/readline-edit-interop.mts",
+        "tools/node-compat/readline-navigation-interop.mts",
+        "tools/node-compat/readline-history-interop.mts",
+        "tools/node-compat/readline-words-interop.mts",
+        "tools/node-compat/web.cjs"
       ],
       "tested_surfaces": [
         "TERM=dumb 的终端保留 U+2028、U+2029，xterm 及非终端按这两种字符分行，覆盖跨块 UTF-8",
@@ -1700,7 +1709,10 @@
         "共享异步迭代器、提前退出、空首行、背压恢复及 escapeCodeTimeout 参数校验",
         "两个入口共用暂停、恢复和关闭状态，验证重复调用、覆写和关闭后错误",
         "共享输入流的终端解码、应用提供的 setRawMode 回调、监听器清理、异步补全结果及错误",
-        "光标位置、组合字符和宽字符，未指定列数的双 Tab 补全，cursorTo 坐标和回调错误优先级，空流与背压"
+        "光标位置、组合字符和宽字符，未指定列数的双 Tab 补全，cursorTo 坐标和回调错误优先级，空流与背压",
+        "共享终端行编辑、按词移动和删除、方向键、前缀历史、容量与去重、history 和 line 的顺序",
+        "构造器和工厂函数、位置参数、终端推断及补全回调校验",
+        "不带 new 的 Interface、tabSize 和 crlfDelay 边界"
       ],
       "note": ""
     },
@@ -1710,13 +1722,15 @@
       "target_phase": "R13",
       "platform_limits": [],
       "restrictions": [
-        "终端的完整行编辑、历史、复合表情宽度及多列补全仍未完全验证。应用提供的流不授予对宿主终端的访问权。"
+        "多行重绘、撤销重做、复合表情宽度及多列补全仍未完全验证。应用提供的流不授予对宿主终端的访问权。"
       ],
       "source_refs": [
         "tools/node-compat/readline.ts",
         "tools/node-compat/cursor.ts",
         "tools/node-compat/events.ts",
-        "tools/node-compat/readline-display.ts"
+        "tools/node-compat/readline-display.ts",
+        "tools/node-compat/readline-editor.ts",
+        "tools/node-compat/readline-history.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1725,13 +1739,24 @@
         "tools/node-compat/event-watermarks-interop.mts",
         "tools/node-compat/readline-lines-interop.mts",
         "tools/node-compat/readline-terminal-interop.mts",
-        "tools/node-compat/readline-display-interop.mts"
+        "tools/node-compat/readline-display-interop.mts",
+        "tools/node-compat/readline-construct-interop.mts",
+        "tools/node-compat/readline-options-interop.mts",
+        "tools/node-compat/readline-edit-interop.mts",
+        "tools/node-compat/readline-navigation-interop.mts",
+        "tools/node-compat/readline-history-interop.mts",
+        "tools/node-compat/readline-words-interop.mts",
+        "tools/node-compat/readline-actions-interop.mts",
+        "tools/node-compat/web.cjs"
       ],
       "tested_surfaces": [
         "非交互输入回答 question",
         "Readline 光标操作的缓存、回滚和提交",
         "两个入口共用暂停、恢复和关闭状态，验证重复调用、覆写和关闭后错误",
-        "共享输入流的终端解码、应用提供的 setRawMode 回调、监听器清理、异步补全结果及错误"
+        "共享输入流的终端解码、应用提供的 setRawMode 回调、监听器清理、异步补全结果及错误",
+        "共享终端行编辑、按词移动和删除、方向键、前缀历史、容量与去重、history 和 line 的顺序",
+        "构造器和工厂函数、位置参数、终端推断及补全回调校验",
+        "Readline 操作队列、rollback、autoCommit、commit 写入回调和同步异常"
       ],
       "note": ""
     },
@@ -1754,11 +1779,13 @@
       ],
       "evidence": [
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/repl-history-interop.mts"
       ],
       "tested_surfaces": [
         "自定义求值、命令、重置上下文与退出事件",
-        "编辑模式的共同前缀补全与无求值语法检查"
+        "编辑模式的共同前缀补全与无求值语法检查",
+        "自定义求值器下的终端历史和 history 事件快照"
       ],
       "note": ""
     },
@@ -2232,7 +2259,9 @@
         "tools/node-compat/inspect-expanded-interop.mts",
         "tools/node-compat/util-functions-interop.mts",
         "tools/node-compat/util-deprecate-interop.mts",
-        "tools/node-compat/style-text-interop.mts"
+        "tools/node-compat/style-text-interop.mts",
+        "tools/node-compat/util-vt-interop.mts",
+        "tools/node-compat/web.cjs"
       ],
       "tested_surfaces": [
         "MIMEType、MIMEParams 与 parseEnv",
@@ -2249,7 +2278,8 @@
         "类型化数组的逐行检查输出、Date 与 RegExp 子类、简单集合及映射条目",
         "Assert 选项、match 与 doesNotMatch 参数校验、长字符串显示和 skipPrototype 数组差异",
         "自定义消息与正反断言的差异输出、循环引用、稀疏数组、包装类型、无效日期、正则位置、符号键，以及 ok 的源位置和回退消息",
-        "inherits、callbackify 回调时序、deprecate 去重及 styleText 颜色、嵌套与错误"
+        "inherits、callbackify 回调时序、deprecate 去重及 styleText 颜色、嵌套与错误",
+        "stripVTControlCharacters 的参数错误、转义序列、颜色、超链接和不完整输入"
       ],
       "note": ""
     },
