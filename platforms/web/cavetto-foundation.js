@@ -165,6 +165,7 @@ function previewUri(png) {
 // at page breaks and reject oversized books before modifying the shelf.
 const BOOK_LIMIT = 32 * 1024 * 1024;
 const BOOK_INDEX_LIMIT = 64 * 1024 * 1024;
+const BOOK_EXCERPT_LIMIT = 500;
 function webBook(path, bytes) {
   if (bytes.byteLength > BOOK_LIMIT) throw Error("Book larger than 32 MiB");
   const text = new TextDecoder("utf-8", {fatal:true}).decode(bytes);
@@ -482,7 +483,7 @@ function cleanupPlan(scope, app) {
     return {scope:"app_caches:" + app, paths:[["sandboxes", app, "cache"]]};
   }
   if (scope === "retained" || scope === "retained_app_sandbox") {
-    throw Error("UNSUPPORTED_CAPABILITY: no retained Web Preview sandbox");
+    throw Error("UNSUPPORTED_CAPABILITY: browser storage is unavailable");
   }
   if (app != null) throw Error("Only app_caches accepts an application ID");
   if (scope === "system_caches" || scope === "system") return {scope:"system_caches", paths:system};
@@ -624,7 +625,13 @@ async function checkedArticles(records) {
   return result;
 }
 
-export async function openLibrary(installation) {
+// Private to Foundation. Never project install records, file handles or
+// authority into an application VM, Home or the development bridge.
+const packages = Symbol("signed packages");
+const businessPath = (id, installation, slot) =>
+  ["sandboxes", id, "business", installation, slot + ".json"];
+
+export async function openLibrary(installation, authority) {
   const name = installation ? "cavetto-foundation-" + installation : "cavetto-foundation";
   const lock = "cavetto-save/" + name;
   if (navigator.storage?.getDirectory && navigator.locks) {
@@ -747,6 +754,39 @@ export async function openLibrary(installation) {
     };
     return {
       backend:"OPFS",
+      ...(authority === packages && {[packages]:{
+        async ids() {
+          const system = await existingDirectory(root, "system");
+          const dir = system && await existingDirectory(system, "packages");
+          const ids = [];
+          if (dir) for await (const [id, entry] of dir.entries()) {
+            if (entry.kind === "directory") ids.push(id);
+          }
+          return ids;
+        },
+        async load(id, slot, limit) {
+          const dir = await directoryPath(root, ["system", "packages", id], false);
+          const file = await (await dir.getFileHandle(slot)).getFile();
+          if (file.size > limit) throw Error("Oversized package");
+          return file.arrayBuffer();
+        },
+        async dropBusiness(id, installation, slot) {
+          const path = businessPath(id, installation, slot);
+          const dir = await directoryPath(root, path.slice(0, -1), false);
+          await dir.removeEntry(path.at(-1));
+        },
+        readBusiness:(id, installation, slot, limit) =>
+          readPath(root, businessPath(id, installation, slot), null, limit),
+        writeBusiness:(id, installation, slot, data, limit) =>
+          writePath(root, businessPath(id, installation, slot), data, limit),
+        read:id => readPath(root, ["system", "packages", id, "selection.json"], null, 4096),
+        select:(id, record) => writePath(root, ["system", "packages", id, "selection.json"], record, 4096),
+        async stage(id, slot, bytes) {
+          const dir = await directoryPath(root, ["system", "packages", id], true);
+          const handle = await write(dir, slot, bytes);
+          return (await handle.getFile()).arrayBuffer();
+        },
+      }}),
       lock,
       homeBlob,
       async readHome(relative, limit) { return (await homeBlob(relative, limit)).arrayBuffer(); },
@@ -872,6 +912,31 @@ export async function openLibrary(installation) {
   };
   return {
     backend:"IndexedDB",
+    ...(authority === packages && {[packages]:{
+      async ids() {
+        const keys = await transaction("state", "readonly",
+          t => t.getAllKeys(IDBKeyRange.bound("system/packages/", "system/packages0", false, true)));
+        return keys.filter(k => k.endsWith("/selection.json")).map(k => k.split("/")[2]);
+      },
+      load:(id, slot) => read("state", "system/packages/" + id + "/" + slot),
+      dropBusiness:(id, installation, slot) => transaction("state", "readwrite",
+        t => t.delete(businessPath(id, installation, slot).join("/"))),
+      readBusiness:(id, installation, slot) =>
+        read("state", businessPath(id, installation, slot).join("/")),
+      writeBusiness:(id, installation, slot, data, limit) => {
+        if (encodedSize(data) > limit) throw Error("Private app data exceeds storage limit");
+        return transaction("state", "readwrite",
+          t => t.put(data, businessPath(id, installation, slot).join("/")));
+      },
+      read:id => read("state", "system/packages/" + id + "/selection.json"),
+      select:(id, record) => transaction("state", "readwrite",
+        t => t.put(record, "system/packages/" + id + "/selection.json")),
+      async stage(id, slot, bytes) {
+        const path = "system/packages/" + id + "/" + slot;
+        await transaction("state", "readwrite", t => t.put(bytes, path));
+        return read("state", path);
+      },
+    }}),
     lock,
     async homeBlob(relative, limit) {
       return new Blob([await this.readHome(relative, limit)]);
@@ -1002,7 +1067,7 @@ function validMediaIndex(key, value) {
   if (books) {
     return mediaMap(value.bookmarks) && Object.entries(value.bookmarks).every(([id, marks]) =>
       records.has(id) && Array.isArray(marks) && marks.every(page => validPage(id, page))) &&
-      Array.isArray(value.excerpts) && value.excerpts.length <= 500 &&
+      Array.isArray(value.excerpts) && value.excerpts.length <= BOOK_EXCERPT_LIMIT &&
       value.excerpts.every(item => mediaMap(item) && mediaString(item.title) && mediaString(item.chapter) &&
         mediaString(item.text) && Number.isSafeInteger(item.passage) && item.passage > 0 &&
         mediaString(item.revision) && /^[0-9a-f]{64}$/.test(item.revision));
@@ -1011,21 +1076,20 @@ function validMediaIndex(key, value) {
     records.has(id) && typeof text === "string" && text.length <= 512 * 1024);
 }
 
-export async function foundation(boot, open, wake, validate, request, localFiles, media) {
+export async function foundation(boot, open, wake, validate, resources, localFiles, media) {
   const [name, profile] = JSON.parse(boot.manifest).artifact_id.split(":");
   if (name !== "shell" || !["dev", "debug", "release"].includes(profile)) {
     throw Error("Unexpected shell artifact");
   }
   const suffix = profile === "release" ? ".js" : "." + profile + ".js";
-  const library = await openLibrary(boot.installation);
+  const library = await openLibrary(boot.installation, packages);
   let entries = new Map(boot.feed.map(item => [item.reader.id, item]));
   let feedTask = null, feedStatus = "", feedSource = boot.feedSource;
   // A session-local marker. Reordering or cancelling a selection must not
   // reset the current article, even when two feeds share article ids.
   let feedRevision = 0;
   const canOpenFeed = feedSource === "welcome" && !boot.installation && localFiles &&
-    ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname) &&
-    ["http:", "https:"].includes(location.protocol);
+    resources.canSelectFeed;
   if (canOpenFeed) {
     try {
       const saved = await library.read(READER_SOURCE, undefined, READER_LIMIT);
@@ -1043,9 +1107,17 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   let task = null, snapshot = null, sequence = 0;
   let importTask = null, importStatus = "", importChanged = false, recentImport = null;
   let closed = false, player;
+  const packageReview = profile === "release" && !boot.installation
+    ? resources.packageReview?.(library[packages], digest, open) : null;
+  let catalogChanged = false;
+  if (packageReview) {
+    packageReview.onchange = () => { if (!closed) { catalogChanged = true; wake(); } };
+    await packageReview.recover();
+  }
   const close = () => {
     if (closed) return;
     closed = true;
+    packageReview?.close();
     task?.stop(sequence);
     importTask?.cancel();
     feedTask?.cancel();
@@ -1081,7 +1153,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     status = "Appearance saved";
     // Reader owns its current position. A visual change must not reset it
     // or replay the source feed and a stale reading checkpoint.
-    await message(1, {type:"appearance", theme});
+    if (!stopped(1)) await message(1, {type:"appearance", theme});
   }
   const VALID_SKINS = new Set(["columns", "rows", "deck"]);
   try {
@@ -1305,6 +1377,19 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     }
   }
 
+  // Only the standalone site owns recovery of its installed generation.
+  // A stopped VM retains its surface namespace until a full reload.
+  function stopped(index) {
+    return Boolean(resources.open && vms[index]?.signal?.aborted);
+  }
+  function recoverStopped(error) {
+    if (closed || !workspace || stopped(0) ||
+        !vms.some((vm, index) => stopped(index) && vm.signal.reason === error)) return null;
+    // Publish the live shell's pending mutations together with the corrected
+    // projection. Never replay the user action or send it to a replacement VM.
+    section = "control";
+    return publish();
+  }
   function companionFor(primary, layout = skin) {
     if (section !== "home") return null;
     if (workspace && primary === 4) return 2;
@@ -1326,9 +1411,11 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     return result.reply ? JSON.parse(result.reply) : null;
   }
   async function message(index, message) {
+    if (stopped(index)) throw vms[index].signal.reason;
     return collect(index, await vms[index].dispatch({message}));
   }
-  const state = (index, value) => message(index, {type:"state", value:workspace ? {...value, theme} : value});
+  const stateMessage = value => ({type:"state", value:workspace ? {...value, theme} : value});
+  const state = (index, value) => message(index, stateMessage(value));
   function updateReader(openArticle) {
     const value = {articles:Array.from(entries.values(), item => item.reader), trackProgress:true, progress};
     if (openArticle) value.openArticle = openArticle;
@@ -1347,11 +1434,8 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     const source = await localFiles.readLocalFeed(file);
     if (!source.ok) return {code:source.code};
     if (closed || selection !== feedTask) return {code:"CANCELLED"};
-    const response = await request("/bridge/feed/parse", {
-      method:"POST", headers:{"Content-Type":"application/xml"}, body:source.text,
-      credentials:"omit", cache:"no-store", signal:AbortSignal.timeout(6500),
-    });
-    return {records:await checkedArticles(await response.json())};
+    const records = await resources.parseFeed(source.text, AbortSignal.timeout(6500));
+    return {records:await checkedArticles(records)};
   }
   function selectFeed(gesture) {
     if (feedTask || !canOpenFeed) return;
@@ -1366,10 +1450,12 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     return updateReader();
   }
   async function poll() {
+    const refreshApps = catalogChanged;
+    catalogChanged = false;
     const videoChanged = playbackChanged || player.pending;
     playbackChanged = false;
     if (videoChanged) videos = await consumePlayback(videos);
-    if (!feedTask?.outcome) return observe() || (videoChanged && section === "home" && active === 7)
+    if (!feedTask?.outcome) return observe() || refreshApps || (videoChanged && section === "home" && active === 7)
       ? publish() : null;
     const {records, code} = feedTask.outcome;
     if (records) {
@@ -1397,11 +1483,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   }
   async function loadShellBundle(targetApp) {
     if (shellBundleCache.has(targetApp)) return shellBundleCache.get(targetApp);
-    const response = await request("/bridge/source?bundle=dist/" + targetApp + suffix, {
-      cache:"no-store", signal:AbortSignal.timeout(vms.length ? 3000 : 15000),
-    });
-    if (!response.ok) throw Error("Missing shell skin package " + targetApp);
-    const bundle = await response.json();
+    const bundle = await resources.bundle(targetApp + suffix, AbortSignal.timeout(vms.length ? 3000 : 15000));
     if (bundle.installation !== boot.installation) throw Error("Mixed installation");
     if (JSON.parse(bundle.manifest).artifact_id !== targetApp + ":" + profile) {
       throw Error("Unexpected shell skin package");
@@ -1447,13 +1529,16 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       const manifest = index === 0 ? shellManifest : manifests[index];
       return {
         name:index === 0 ? shell : NAMES[index],
+        bundled:profile === "release" && Boolean(resources.open) && !boot.installation &&
+          manifest.build_profile === "release" && manifest.artifact_format === "source_js",
         version:Number.isSafeInteger(manifest.version) ? manifest.version : 0,
-        codeRevision:manifest.code_revision, running:Boolean(vm), visible:index === 0 || mounted.includes(index),
+        codeRevision:manifest.code_revision, running:!stopped(index), visible:index === 0 || mounted.includes(index),
       };
     });
     return {
       section, platform:"web", theme, prefsError, revision:revision + 1,
-      managerAvailable:false, installed:[], controlAvailable:boot.controlAvailable === true,
+      managerAvailable:Boolean(packageReview), installed:packageReview?.installed ?? [],
+      catalogIncomplete:packageReview?.incomplete ?? false, controlAvailable:boot.controlAvailable === true,
       engine:vms[0].initial.engine, apps, tasks:activity(),
       latestSave:section === "activity" && !task && receipt
         ? {status:receipt.status, bytes:receipt.bytes} : null,
@@ -1497,9 +1582,9 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       const position = Math.min(books.positions[record.id] || 0, record.passages.length - 1);
       const marks = books.bookmarks[record.id] || [];
       current = {
-        id:record.id, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
+        id:record.id, revision:record.revision, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
         position, passages:record.passages.length, text:record.passages[position] || "",
-        bookmarked:marks.includes(position), bookmarks:marks,
+        bookmarks:marks,
       };
     }
     return {
@@ -1569,8 +1654,10 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     observe();
     if (!VALID_SKINS.has(layout)) throw Error("Unknown shell layout");
     const nextStatus = layout === skin ? status : "Skin · " + layout;
-    const aux = companionFor(active, layout);
     const shellOnly = section !== "home";
+    if (!shellOnly && stopped(active)) throw vms[active].signal.reason;
+    const companion = companionFor(active, layout);
+    const aux = stopped(companion) ? null : companion;
     const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
     if (!mounted.includes(7)) {
       videoCatalog = null;
@@ -1582,6 +1669,20 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     const failed = failedProviders();
     recent = recent.filter(name => !failed.includes(name));
     const providerStates = await Promise.all(mounted.map(index => providerPayload(index, layout)));
+    // A saved Books index can be much larger than a Worker turn. Check the
+    // projected state (including repeated fields) before dispatching anything.
+    // Keep this VM alive so Retry Books can read a restored index in place.
+    const bookSlot = mounted.indexOf(6);
+    if (resources.open && bookSlot !== -1) {
+      const payload = providerStates[bookSlot];
+      if (payload.shelf.some(item => !mediaString(item.author)) ||
+          !vms[6].fitsMailbox({message:stateMessage(payload)})) {
+        unavailable.add(indexes.books);
+        section = "apps";
+        status = "Could not open the saved library. Restore the index and retry.";
+        return publish(layout);
+      }
+    }
     const nextShell = shellFor(layout);
     const bundle = layout === skin ? null : await loadShellBundle(nextShell);
     const candidate = bundle ? await open(bundle) : null;
@@ -1631,7 +1732,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       for (const batches of changes) batches.length = 0;
       const nodeTotal = mounted.reduce((sum, idx) => sum + vms[idx].nodes, vms[0].nodes) - mounts.length;
       return {batches:[packet], revision:++revision, engine:vms[0].initial.engine,
-        nodes:nodeTotal, instances:vms.length, storage:library.backend};
+        nodes:nodeTotal, instances:vms.filter((_, index) => !stopped(index)).length, storage:library.backend};
     } catch (error) {
       candidate?.close();
       throw error;
@@ -1880,12 +1981,12 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     return persistMedia("images.json", previous, images);
   }
 
-  async function applyBooks(previous, {action, path, id, delta, index}) {
+  async function applyBooks(previous, {action, path, id, delta, index, position, bookmarks, revision}) {
     const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, excerpts:[...previous.excerpts], receipt:null};
     if (action === "books_import") {
       if (books.shelf.length >= 64) throw new Error("Bookshelf supports up to 64 books");
       await chooseFile(path, BOOK_EXT, BOOK_LIMIT);
-      if (/\.epub$/i.test(path)) throw new Error("EPUB import is unavailable in Web Preview");
+      if (/\.epub$/i.test(path)) throw new Error("EPUB import is unavailable in this browser");
       const bytes = await library.readHome(path, BOOK_LIMIT);
       const revision = await digest(bytes);
       const id = revision.slice(0, 16);
@@ -1914,20 +2015,34 @@ export async function foundation(boot, open, wake, validate, request, localFiles
       books.positions[record.id] = next;
       books.status = "Passage " + (next + 1);
     } else if (action === "books_bookmark") {
-      const idc = books.current;
-      if (!idc) throw Error("select a book first");
-      const positionNow = books.positions[idc] || 0;
-      const marks = books.bookmarks[idc] || [];
-      books.bookmarks[idc] = marks.includes(positionNow) ? marks.filter(m => m !== positionNow) : [...marks, positionNow].sort((a,b) => a-b);
+      const record = books.shelf.find(book => book.id === id);
+      if (!record || id !== books.current || position !== (books.positions[id] ?? 0) ||
+          !Number.isSafeInteger(position) || position < 0 || position >= record.passages.length) {
+        throw Error("Stale book position");
+      }
+      const prior = books.bookmarks[id] ?? [];
+      if (!Array.isArray(bookmarks) || bookmarks.length > record.passages.length ||
+          !bookmarks.every((mark, i) => Number.isSafeInteger(mark) && mark >= 0 &&
+            mark < record.passages.length && (!i || bookmarks[i - 1] < mark))) {
+        throw Error("Invalid bookmarks");
+      }
+      const others = prior.filter(mark => mark !== position);
+      const incoming = bookmarks.filter(mark => mark !== position);
+      if (others.length !== incoming.length || others.some((mark, i) => mark !== incoming[i])) {
+        throw Error("Stale bookmark update");
+      }
+      if (prior.length === bookmarks.length && prior.every((mark, i) => mark === bookmarks[i])) return previous;
+      books.bookmarks[id] = bookmarks;
       books.status = "Bookmark updated";
     } else if (action === "books_excerpt") {
       const record = books.shelf.find(book => book.id === books.current);
-      if (!record) throw Error("select a book first");
-      const positionNow = Math.min(books.positions[record.id] || 0, record.passages.length - 1);
-      if (!books.excerpts.some(e => e.revision === record.revision && e.passage === positionNow + 1)) {
-        books.excerpts.push({title:record.title, chapter:chapterAt(record, positionNow), passage:positionNow + 1, text:record.passages[positionNow], revision:record.revision});
-        if (books.excerpts.length > 500) throw new Error("Excerpt collection is full");
+      if (!record || revision !== record.revision || position !== (books.positions[record.id] ?? 0) ||
+          !Number.isSafeInteger(position) || position < 0 || position >= record.passages.length ||
+          index !== books.excerpts.length || index >= BOOK_EXCERPT_LIMIT) {
+        throw Error("Invalid or stale excerpt write");
       }
+      books.excerpts.push({title:record.title, chapter:chapterAt(record, position),
+        passage:position + 1, text:record.passages[position], revision});
       books.status = "Excerpt saved";
     } else if (action === "books_export") {
       if (!Number.isInteger(index) || index < 0) throw new Error("Invalid excerpt index");
@@ -2077,6 +2192,34 @@ export async function foundation(boot, open, wake, validate, request, localFiles
         events[0].event_type !== "click" || events[0].public_id !== "video-play")) {
       gesture = undefined;
     }
+    if (action?.action === "launch_installed" || action?.action === "review_installed_access") {
+      const first = events[0];
+      const review = action.action === "review_installed_access";
+      const index = packageReview?.installed.findIndex(app => app.id === action.id && app.enabled && !app.running);
+      const item = packageReview?.installed[index];
+      const prefix = !review ? "apps-launch-" : action.capability === "storage.app"
+        ? "access-storage-" : action.capability === "file.picker" ? "access-feed-" : null;
+      if (!item || !workspace || section !== "apps" || owner !== 0 ||
+          (review && (!prefix || !item.capabilities.includes(action.capability))) ||
+          events.length !== 1 || first.phase !== "target" || first.origin_node_id != null ||
+          first.event_type !== "click" || first.public_id !== prefix + index || !gesture?.()) {
+        throw Error("Choose the installed app directly from Apps.");
+      }
+      if (!review) packageReview.launch(item);
+      else if (action.capability === "storage.app") packageReview.reviewStorage(item);
+      else item.access = {capability:"file.picker", state:"unsupported"};
+      return publish();
+    }
+    if (action?.action === "manage_apps") {
+      const first = events[0];
+      if (!packageReview || !workspace || section !== "apps" || owner !== 0 ||
+          events.length !== 1 || first.phase !== "target" || first.origin_node_id != null ||
+          first.event_type !== "click" || first.public_id !== "apps-manage" || !gesture?.()) {
+        throw Error("Open packages directly from Apps.");
+      }
+      packageReview.show();
+      return publish();
+    }
     const opened = action && await apply(owner, action, gesture);
     const turn = await publish();
     if (workspace && opened && !failedProviders().includes(opened)) {
@@ -2095,11 +2238,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   try {
     const bundles = await Promise.all(APPS.map(async (app, index) => {
       if (index === 0) return loadShellBundle(currentShell);
-      const response = await request("/bridge/source?bundle=dist/" + app + suffix, {
-        cache:"no-store", signal:AbortSignal.timeout(15000),
-      });
-      if (!response.ok) throw Error("Missing application " + app);
-      const bundle = await response.json();
+      const bundle = await resources.bundle(app + suffix, AbortSignal.timeout(15000));
       if (bundle.installation !== boot.installation) throw Error("Mixed installation");
       return bundle;
     }));
@@ -2129,7 +2268,7 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     }
     await updateReader();
     return {
-      initial:await publish(), close, dispatch,
+      initial:await publish(), close, dispatch, recoverStopped,
       checkpoint:checkpointVideo,
       mediaFrame:() => { if (player.active) player.place(); },
       revokeMedia:() => { playbackChanged = true; player.revoke(); },

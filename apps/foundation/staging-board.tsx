@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
 import { start, Heading, Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
-import { Show, createSignal } from "solid-js";
+import { Show, createMemo, createSignal } from "solid-js";
 
 interface BoardItem {
   id: string;
@@ -18,14 +18,58 @@ interface BoardState {
 
 start<BoardState>({ items: [] }, (state, request) => {
   const [titles, setTitles] = createSignal(false);
-  const [selection, setSelection] = createSignal<{ first: string; id: string }>();
+  const [selection, setSelection] = createSignal<{ first?: string; id: string } | undefined>(previous => {
+    const { items, unavailable } = state();
+    if (unavailable) return previous;
+    const first = items[0]?.id;
+    if (!first) return;
+    if (previous && (previous.first === first || previous.first === undefined)
+      && items.some(entry => entry.id === previous.id)) {
+      return previous.first === first ? previous : { first, id: previous.id };
+    }
+    return { first, id: first };
+  });
+  function retryBoard() {
+    if (!state().unavailable || state().storageDenied) return;
+    // A restored collection may have a different head. Match by digest once,
+    // then follow new collections to the front as usual.
+    setSelection(previous => previous && { id: previous.id });
+    request("retry_board");
+  }
+  // Remember only the reference used for Save as. Files owns the receipt
+  // and a retry must start a fresh exchange with a new destination choice.
+  const [lastRequest, setLastRequest] = createSignal<string | undefined>(previous =>
+    state().items.some(entry => entry.id === previous) ? previous : undefined);
   const position = () => {
     const { items } = state();
     const selected = selection();
-    if (!selected || items[0]?.id !== selected.first) return 0;
+    if (!selected) return 0;
     return Math.max(0, items.findIndex(entry => entry.id === selected.id));
   };
   const item = () => state().items[position()];
+  const previousRequest = createMemo(() => {
+    const id = lastRequest();
+    if (!id || id === item()?.id || state().unavailable || state().saveBlocked) return;
+    return state().items.find(entry => entry.id === id && entry.canRead === true);
+  });
+  function saveAs() {
+    const entry = item();
+    if (!entry || state().unavailable || state().saveBlocked) return;
+    setLastRequest(entry.canRead === true ? entry.id : undefined);
+    request("save_as", { id: entry.id });
+  }
+  // A disconnected Reader can leave the same references on Board with no
+  // readable titles. Unmount the search field, but keep the selected ID.
+  const hasTitles = createMemo(() => state().items.some(entry => entry.canRead !== false));
+  const nextReadable = createMemo(() => {
+    if (item()?.canRead !== false || state().unavailable) return;
+    const { items } = state();
+    const start = position();
+    for (let offset = 1; offset < items.length; offset++) {
+      const candidate = items[(start + offset) % items.length];
+      if (candidate?.canRead === true) return candidate;
+    }
+  });
   const choose = (entry: BoardItem) => {
     const first = state().items[0];
     if (first) setSelection({ first: first.id, id: entry.id });
@@ -60,7 +104,7 @@ start<BoardState>({ items: [] }, (state, request) => {
           </label>
           <Show when={!state().storageDenied}>
             <row>
-              <Action id="board-retry" onClick={() => request("retry_board")}>Retry</Action>
+              <Action id="board-retry" onClick={retryBoard}>Retry</Action>
             </row>
           </Show>
         </column>
@@ -81,11 +125,13 @@ start<BoardState>({ items: [] }, (state, request) => {
                     {position() + 1 + " / " + state().items.length}
                   </label>
                   <Action id="board-next" compact onClick={() => move(1)}>Next</Action>
-                  <Action id="board-titles" compact quiet onClick={() => setTitles(!titles())}>
-                    {titles() ? "Close" : "Titles"}
-                  </Action>
+                  <Show when={hasTitles()}>
+                    <Action id="board-titles" compact quiet onClick={() => setTitles(!titles())}>
+                      {titles() ? "Close" : "Titles"}
+                    </Action>
+                  </Show>
                 </row>
-                <Show when={titles()}>
+                <Show when={titles() && hasTitles()}>
                   <WorkList id="board" items={state().items} selected={item()}
                     title={(entry: BoardItem) => entry.title} placeholder="Search collected titles" onPick={choose} />
                 </Show>
@@ -98,17 +144,36 @@ start<BoardState>({ items: [] }, (state, request) => {
               <row flexWrap={true} gap={8} align="center" justify="between">
                 <Action id="board-read" disabled={item()?.canRead !== true}
                   onClick={() => { const entry = item(); if (entry) readCollected(entry); }}>Open in Reader</Action>
-                <Action id="save-as" primary disabled={state().saveBlocked === true}
-                  onClick={() => request("save_as", { id: item()?.id })}>Save as…</Action>
+                <Action id="save-as" primary disabled={state().saveBlocked === true} onClick={saveAs}>Save as…</Action>
                 <Action id="board-remove" danger onClick={() => request("remove", { id: item()?.id })}>Remove from board</Action>
               </row>
               <Show when={item()?.canRead !== true}>
-                <label id="read-unavailable" width="full" color={theme().muted}>This item cannot be opened in Reader.</label>
+                <label id="read-unavailable" width="full" color={theme().muted}>
+                  {item()?.canRead === false && !state().saveBlocked
+                    ? "Reopen the original feed in Reader to read or save this article again."
+                    : "This item cannot be opened in Reader."}
+                </label>
+                <Show when={nextReadable()}>
+                  <row flexWrap={true}>
+                    <Action id="board-next-readable" compact onClick={() => {
+                      const next = nextReadable();
+                      if (next) choose(next);
+                    }}>Next readable article</Action>
+                  </row>
+                </Show>
               </Show>
               <Show when={state().saveBlocked === true}>
                 <label id="save-blocked" width="full" color={theme().warn}>Saving requires both connections. Review Reader to Board and Board to Files in Apps.</label>
               </Show>
               <panel height={1} width="full" background={theme().line} />
+              <Show when={previousRequest()}>
+                <row flexWrap={true}>
+                  <Action id="board-last-request" compact onClick={() => {
+                    const entry = previousRequest();
+                    if (entry) choose(entry);
+                  }}>Return to last save request</Action>
+                </row>
+              </Show>
               <label width="full" color={theme().muted}>Save a text copy to Documents or Archive. The original feed stays unchanged.</label>
               <label color={theme().muted} fontSize={13}>Removing a reference keeps all saved copies.</label>
             </column>

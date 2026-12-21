@@ -36,10 +36,47 @@ export function prepareEngine() {
   return engine;
 }
 
-async function prepare(url, deadline, wake, validate, candidate, media) {
+// Only the embedding page chooses the source of packages and Reader data.
+// An application manifest and Worker messages cannot select another host.
+const previewResources = {
+  canSelectFeed: ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname) &&
+    ["http:", "https:"].includes(location.protocol),
+  async bundle(name, signal) {
+    const response = await previewRequest("/bridge/source?bundle=dist/" + name, {cache:"no-store", signal});
+    return response.json();
+  },
+  async parseFeed(text, signal) {
+    const response = await previewRequest("/bridge/feed/parse", {
+      method:"POST", headers:{"Content-Type":"application/xml"}, body:text,
+      credentials:"omit", cache:"no-store", signal,
+    });
+    return response.json();
+  },
+};
+
+// One counter per host, including a candidate while the old generation is
+// still live. Count only WASI stdin buffers, including their length words.
+class Mailboxes {
+  limitBytes = Number.MAX_SAFE_INTEGER;
+  reservedBytes = 0;
+  peakBytes = 0;
+
+  allocate(bytes, name) {
+    if (bytes > this.limitBytes - this.reservedBytes) {
+      throw Error("Worker mailbox budget exceeded for " + (name || "application"));
+    }
+    const buffer = new SharedArrayBuffer(bytes);
+    this.reservedBytes += buffer.byteLength;
+    this.peakBytes = Math.max(this.peakBytes, this.reservedBytes);
+    return buffer;
+  }
+}
+
+async function prepare(url, deadline, wake, validate, candidate, media, resources, mailboxes) {
   const remaining = Math.ceil(deadline - performance.now());
   if (remaining <= 0) throw Error("Preview preparation expired in the Worker queue");
-  const boot = candidate ?? await (await previewRequest(url, {
+  const boot = resources ? await resources.open(AbortSignal.timeout(remaining)) :
+    candidate ?? await (await previewRequest(url, {
     cache:"no-store", signal:AbortSignal.timeout(remaining),
   })).json();
   if (boot.feed) {
@@ -47,12 +84,12 @@ async function prepare(url, deadline, wake, validate, candidate, media) {
     // Initial providers share the generation deadline. Opening a new Shell
     // after startup is a separate operation with its own bounded turn.
     let starting = true;
-    const open = bundle => openVM(bundle, starting ? deadline : performance.now() + 8000, true);
-    const workspace = await foundation(boot, open, wake, validate, previewRequest, localFiles, media);
+    const open = bundle => openVM(bundle, starting ? deadline : performance.now() + 8000, mailboxes, true);
+    const workspace = await foundation(boot, open, wake, validate, resources ?? previewResources, localFiles, media);
     starting = false;
     return workspace;
   }
-  return openVM(boot, deadline, false, wake);
+  return openVM(boot, deadline, mailboxes, false, wake);
 }
 
 // Only the trusted coordinator holds the project ticket. The VM sends
@@ -67,34 +104,48 @@ async function projectRequest(path, ticket, body, signal) {
   return response.json();
 }
 
-async function openVM(boot, deadline, provider = false, wake) {
+async function openVM(boot, deadline, mailboxes, provider = false, wake) {
   const module = await prepareEngine();
   const remaining = deadline - performance.now();
   if (remaining <= 0) throw Error("SpiderMonkey initialization deadline exceeded");
   // The verified, fixed Foundation providers have different state bounds.
   // An independently loaded project may not select a larger mailbox by name.
   const name = provider ? JSON.parse(boot.manifest).artifact_id.split(":")[0] : "";
-  const {projectTicket, projectPicker, ...application} = boot;
+  const {projectTicket, projectPicker, installedStorage, ...application} = boot;
   const maySelect = projectTicket && !provider && projectPicker?.protocol === 1 &&
     typeof projectPicker.appId === "string" && projectPicker.appId &&
     ["127.0.0.1","localhost","[::1]"].includes(location.hostname);
   const megabytes = maySelect || name === "feed-reader" || name === "books" ? 8 : name === "images" ? 4 : 1;
-  const mailbox = new SharedArrayBuffer(4 + (megabytes << 20));
-  const worker = new Worker(script, {type: "module"});
-  const size = new Int32Array(mailbox, 0, 1);
   const lifetime = new AbortController();
-  const close = () => {
-    lifetime.abort();
-    worker.terminate();
+  const inputLimit = megabytes << 20;
+  let mailbox = mailboxes.allocate(Int32Array.BYTES_PER_ELEMENT + inputLimit, name);
+  let worker, size;
+  const close = reason => {
+    if (lifetime.signal.aborted) return;
+    lifetime.abort(reason);
+    try {
+      worker?.terminate();
+    } finally {
+      mailboxes.reservedBytes -= mailbox.byteLength;
+      // Stopped providers retain their identity, but no reference to stdin.
+      worker = size = mailbox = null;
+    }
   };
+  const encode = payload => new TextEncoder().encode(JSON.stringify(payload) + "\n");
   function post(payload) {
-    const bytes = new TextEncoder().encode(JSON.stringify(payload) + "\n");
-    if (bytes.byteLength > mailbox.byteLength - 4) throw Error("Input batch too large");
-    new Uint8Array(mailbox, 4).set(bytes);
+    const bytes = encode(payload);
+    if (bytes.byteLength > inputLimit) throw Error("Input batch too large");
+    new Uint8Array(mailbox, size.byteLength).set(bytes);
     Atomics.store(size, 0, bytes.byteLength);
     Atomics.notify(size, 0);
   }
   async function capability(request) {
+    // The signed-app lease is host-only. A VM receives the projected
+    // get/set reply, never the lease or any development ticket.
+    if (provider && !projectTicket && typeof installedStorage === "function") {
+      try { return await installedStorage(request, lifetime.signal); }
+      catch { return {status:"error"}; }
+    }
     if (!projectTicket || request.id !== "storage.app" || !["get", "set"].includes(request.action)) {
       return {status:"denied", error:"Capability unavailable in this application"};
     }
@@ -112,8 +163,9 @@ async function openVM(boot, deadline, provider = false, wake) {
     return new Promise((resolve, reject) => {
       const fail = message => {
         clearTimeout(timer);
-        close();
-        reject(Error(message));
+        const error = Error(message);
+        close(error);
+        reject(error);
       };
       const timer = setTimeout(() => fail("SpiderMonkey execution deadline exceeded"), timeout);
       worker.onerror = e => fail(e.message);
@@ -146,17 +198,26 @@ async function openVM(boot, deadline, provider = false, wake) {
       }
     });
   }
-  const initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), remaining);
-  if (maySelect && initial.pickerProtocol !== 1) {
-    close();
-    throw Error("Update the Web Preview kit. This application requires a file picker Worker.");
+  let initial, picker;
+  try {
+    size = new Int32Array(mailbox, 0, 1);
+    worker = new Worker(script, {type: "module"});
+    initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), remaining);
+    if (maySelect && initial.pickerProtocol !== 1) {
+      throw Error("Update the Web Preview kit. This application requires a file picker Worker.");
+    }
+    picker = maySelect && localFiles.projectPicker(projectPicker.appId,
+      (body, signal) => projectRequest("picker", projectTicket, body, signal), wake, lifetime.signal);
+  } catch (error) {
+    close(error);
+    throw error;
   }
   let active = false;
-  const picker = maySelect && localFiles.projectPicker(projectPicker.appId,
-    (body, signal) => projectRequest("picker", projectTicket, body, signal), wake, lifetime.signal);
   return {
     initial,
     close,
+    signal:lifetime.signal,
+    fitsMailbox:payload => encode(payload).byteLength <= inputLimit,
     activate:projectTicket ? async () => {
       for (let attempt = 0; ; attempt++) {
         try {
@@ -199,6 +260,7 @@ async function openVM(boot, deadline, provider = false, wake) {
 }
 
 export class SpiderMonkeyWorker {
+  #mailboxes = new Mailboxes();
   #vm;
   #revision;
   #queue = Promise.resolve();
@@ -207,9 +269,23 @@ export class SpiderMonkeyWorker {
   #validate;
   #media;
 
-  constructor(validate, media) {
+  #resources;
+
+  constructor(validate, media, resources) {
+    this.#resources = resources;
     this.#validate = validate;
     this.#media = media;
+  }
+
+  // Host-only admission policy. Lowering the limit never evicts a live app.
+  // Neither an application manifest nor a reload command sets this value.
+  setMailboxLimit(bytes) {
+    if (!Number.isSafeInteger(bytes) || bytes < 0) throw RangeError("Invalid mailbox byte limit");
+    this.#mailboxes.limitBytes = bytes;
+  }
+
+  get mailboxUsage() {
+    return {...this.#mailboxes};
   }
 
   mediaFrame() {
@@ -231,9 +307,20 @@ export class SpiderMonkeyWorker {
     this.#queue = this.#queue.then(async () => {
       if (this.#pending === owner) this.#pending = undefined;
       if (this.#vm !== owner) return;
-      const turn = await owner.poll();
+      const turn = await owner.poll().catch(async error => {
+        if (!await this.#recover(owner, error)) throw error;
+        this.onmessage({data:{type:"provider_stopped"}});
+      });
       if (turn) this.#emit(turn);
     }).catch(error => this.onerror(error));
+  }
+
+  async #recover(owner, error) {
+    if (!this.#resources || owner !== this.#vm) return false;
+    const turn = await owner.recoverStopped?.(error);
+    if (!turn) return false;
+    this.#emit(turn);
+    return true;
   }
 
   #emit(turn) {
@@ -267,6 +354,9 @@ export class SpiderMonkeyWorker {
 
   async #handle(command, expires) {
     const {type, id, sourceUrl} = command;
+    if (this.#resources && type !== "dispatch_events" && !(type === "init" && !this.#vm)) {
+      throw new Error("UNSUPPORTED_CAPABILITY: this page only accepts application input");
+    }
     if (Number.isFinite(command.expiresAt) && performance.now() >= command.expiresAt) {
       throw Error("Worker command expired in the queue");
     }
@@ -276,7 +366,8 @@ export class SpiderMonkeyWorker {
     if (type === "init" || type === "hot_reload") {
       if (this.#vm?.saving?.()) throw Error("Save in progress");
       await this.#vm?.checkpoint?.();
-      const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate, command.candidate, this.#media);
+      const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate,
+        command.candidate, this.#media, this.#resources, this.#mailboxes);
       try {
         this.#validate(next.initial.batches, true);
         if (type === "hot_reload" && performance.now() > expires) {
@@ -298,7 +389,12 @@ export class SpiderMonkeyWorker {
       if (events.some(event => event.scene_revision !== this.#revision)) {
         throw Error("Stale input revision");
       }
-      turn = await this.#vm.dispatch(events, command.gesture);
+      try {
+        turn = await this.#vm.dispatch(events, command.gesture);
+      } catch (error) {
+        if (!await this.#recover(this.#vm, error)) throw error;
+        return send({type:"cmd_result", id, ok:false, error:error.message, providerStopped:true});
+      }
     } else if (
       type === "read_providers" ||
       type === "edit_provider" ||

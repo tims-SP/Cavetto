@@ -240,7 +240,7 @@
   #cavetto-hud-panel.open {
     display: block;
   }
-  #cavetto-hud-watch-help, #cavetto-hud-render-info {
+  #cavetto-hud-watch-help, #cavetto-hud-render-info, #cavetto-hud-mailbox-info {
     margin: 4px 0 9px;
     padding: 7px 9px;
     border-left: 2px solid #adaeb5;
@@ -279,6 +279,9 @@
     border-color: #E0E0E4;
     font-weight: 600;
   }
+  #cavetto-hud-mailbox-limit { min-width: 0; width: 72px; cursor: text; }
+  #cavetto-hud-mailbox-info { margin-bottom: 0; }
+  #cavetto-hud-mailbox-usage { white-space: pre-line; font-variant-numeric: tabular-nums; }
   #cavetto-inspector-drawer {
     display: none;
     position: fixed;
@@ -441,6 +444,14 @@
     <div class="cavetto-hud-row"><label>Generation</label><span id="cavetto-hud-gen" class="cavetto-hud-val">gen-1</span></div>
     <div class="cavetto-hud-row"><label>Scene Rev</label><span id="cavetto-hud-rev" class="cavetto-hud-val">0</span></div>
     <div class="cavetto-hud-row"><label>Frame Seq</label><span id="cavetto-hud-frame" class="cavetto-hud-val">0</span></div>
+    <div class="cavetto-hud-row">
+      <label for="cavetto-hud-mailbox-limit">Worker mailbox limit (MiB)</label>
+      <input id="cavetto-hud-mailbox-limit" class="cavetto-hud-select" type="text" inputmode="numeric"
+        pattern="[0-9]+" placeholder="Default" autocomplete="off" aria-describedby="cavetto-hud-mailbox-info">
+      <button id="cavetto-hud-mailbox-apply" class="cavetto-hud-btn" type="button">Apply</button>
+    </div>
+    <p id="cavetto-hud-mailbox-info"><span id="cavetto-hud-mailbox-usage" role="status"></span><br>
+      Applies to new buffers in this tab. Reload needs room for both versions. Clear the field and apply to reset.</p>
     <div class="cavetto-hud-row" style="margin-bottom: 0; margin-top: 8px;">
       <button id="cavetto-hud-reload" class="cavetto-hud-btn primary" type="button">Reload</button>
       <button id="cavetto-hud-capture" class="cavetto-hud-btn" type="button">Capture PNG</button>
@@ -469,10 +480,13 @@ async function start() {
   const runtime = await import("/platforms/web/cavetto-web-runtime.js").catch(cause => {
     throw Error("Could not load the JavaScript modules. Check the Web Preview kit and try again.", {cause});
   });
-  await runtime.startPreview();
+  await runtime.startPreview(showFailure);
 }
 
-start().catch(error => {
+let failureShown = false;
+function showFailure(error) {
+  if (failureShown) return;
+  failureShown = true;
   console.error("cavetto-web-runtime fatal error:", error);
   const panel = document.getElementById("cavetto-startup");
   panel.hidden = false;
@@ -480,7 +494,9 @@ start().catch(error => {
   document.getElementById("cavetto-startup-title").textContent = "Preview could not start";
   document.getElementById("cavetto-startup-status").textContent = error?.message || String(error);
   panel.querySelector("a").textContent = "Try again";
-});
+}
+
+start().catch(showFailure);
 </script>
 </body>
 </html>

@@ -5,6 +5,7 @@ Run on an isolated X11 desktop with the real GTK FileChooser and a temporary
 publisher. The default flow only signs test releases and reads public status
 with the CLI. The separate repair scenario prepares two isolated installations
 with the public CLI and uses the GUI to restore an intentionally damaged file.
+Use --repair-rollback to isolate a disabled rollback and CLI repair in one profile.
 The compact scenario starts with preselected files and tests explicit cleanup
 of retained data, including cancellation and a fresh process after cleanup.
 No release credentials, pre-existing profile or development endpoint are used.
@@ -417,6 +418,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--repair", action="store_true",
                       help="Run the two-app file repair scenario separately")
+    mode.add_argument("--repair-rollback", action="store_true",
+                      help="Repair a disabled, rolled-back app with the CLI and read its updated note in the GUI")
     mode.add_argument("--compact", action="store_true",
                       help="Review preselected files and delete retained data at 320 × 568")
     parser.add_argument("--oversized", action="store_true",
@@ -425,7 +428,7 @@ def main():
     if args.oversized and not args.repair:
         parser.error("--oversized requires --repair")
     args.out = args.out.resolve()
-    if not args.compact:
+    if not (args.compact or args.repair_rollback):
         try:
             portal_services(args.portal_prefix.resolve())
         except AssertionError as error:
@@ -450,11 +453,14 @@ def run(args):
             with tempfile.TemporaryDirectory(prefix="cavetto-publisher-") as publishing:
                 phase = "sdk"
                 target = "linux-manager-repair" if args.repair else "linux-manager"
+                chooser = "XDG GTK"
                 if args.compact:
-                    target = "linux-manager-compact"
+                    target, chooser = "linux-manager-compact", "CLI preselection"
+                elif args.repair_rollback:
+                    target, chooser = "linux-manager-repair-rollback", "CLI repair"
                 project = Publisher(args, Path(publishing), target, ["bin/cavetto-dev"], report={
                     "desktop_sha256": sha256(executable), "display": "Linux Xvfb",
-                    "chooser": "CLI preselection" if args.compact else "XDG GTK",
+                    "chooser": chooser,
                 })
                 phase = "signing"
                 project.sign(files, alternate=args.repair)
@@ -463,7 +469,7 @@ def run(args):
                 phase = "neighbor"
                 publish_neighbor(args, files)
             phase = "desktop"
-            if args.compact:
+            if args.compact or args.repair_rollback:
                 from manager_compact import compact, compact_desktop
                 display = compact_desktop(root)
             else:
@@ -474,6 +480,10 @@ def run(args):
                 if args.compact:
                     phase = "compact"
                     compact(manager, FIRST)
+                elif args.repair_rollback:
+                    from manager_repair import repair_after_rollback
+                    phase = "repair-rollback"
+                    repair_after_rollback(manager, SECOND)
                 elif args.repair:
                     phase = "repair"
                     repair(manager, oversized=args.oversized)

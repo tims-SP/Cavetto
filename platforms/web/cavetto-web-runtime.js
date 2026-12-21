@@ -302,7 +302,8 @@ function showHostErrorBanner(message, source = "host") {
   const banner = document.getElementById("cavetto-host-error-banner");
   const text = document.getElementById("cavetto-host-error-text");
   if (!banner || !text) return;
-  text.textContent = `[Cavetto Web Preview Error] ${message}`;
+  const detail = source === "reload" ? message.replace(/^(?:Error: )+/, "") : message;
+  text.textContent = `[Cavetto Web Preview Error] ${detail}`;
   banner.dataset.source = source;
   banner.classList.add("visible");
 }
@@ -565,6 +566,7 @@ function updateRenderInfo() {
     renderInfoQueued = false;
     const note = document.getElementById("cavetto-hud-render-info");
     if (!note || !panel.classList.contains("open")) return;
+    updateMailboxUsage();
     const messages = [];
     if (activeRenderer() === "cpu") {
       if (latestBrowserReports.gpuFallback) messages.push("WebGPU is unavailable. This preview uses the CPU.");
@@ -585,6 +587,18 @@ function updateRenderInfo() {
     if (note.textContent !== text) note.textContent = text;
     note.hidden = !text;
   });
+}
+
+const MIB = 1024 * 1024;
+const mailboxBytes = new Intl.NumberFormat("en-US");
+function updateMailboxUsage() {
+  const label = document.getElementById("cavetto-hud-mailbox-usage");
+  if (!label || !runtimeWorker || !document.getElementById("cavetto-hud-panel")?.classList.contains("open")) return;
+  const {reservedBytes, peakBytes, limitBytes} = runtimeWorker.mailboxUsage;
+  const limit = limitBytes === Number.MAX_SAFE_INTEGER ? "Default" : (limitBytes / MIB) + " MiB";
+  const text = limit + " · " + mailboxBytes.format(reservedBytes) + " bytes reserved\n" +
+    mailboxBytes.format(peakBytes) + " bytes peak";
+  if (label.textContent !== text) label.textContent = text;
 }
 
 // The watcher can reject a save while the running Worker is still healthy.
@@ -1038,6 +1052,25 @@ function initPreviewHud() {
   const capBtn = document.getElementById("cavetto-hud-capture");
   const errDismiss = document.getElementById("cavetto-host-error-dismiss");
   const errBanner = document.getElementById("cavetto-host-error-banner");
+  const mailboxLimit = document.getElementById("cavetto-hud-mailbox-limit");
+  const applyLimit = document.getElementById("cavetto-hud-mailbox-apply");
+  if (mailboxLimit && applyLimit) {
+    // This is local to the active Preview page. Reload still goes through
+    // the control lease, and no command or application can set the limit.
+    applyLimit.addEventListener("click", event => {
+      if (!event.isTrusted || self !== top || previewHud.inert || !workerReady) return;
+      const value = mailboxLimit.value;
+      const bytes = value === "" ? Number.MAX_SAFE_INTEGER : Number(value) * MIB;
+      if (!mailboxLimit.validity.valid || !Number.isSafeInteger(bytes)) {
+        mailboxLimit.setCustomValidity("Enter a whole number of MiB or clear the field.");
+        mailboxLimit.reportValidity();
+        return;
+      }
+      runtimeWorker.setMailboxLimit(bytes);
+      updateMailboxUsage();
+    });
+    mailboxLimit.addEventListener("input", () => mailboxLimit.setCustomValidity(""));
+  }
 
   if (errDismiss && errBanner) {
     errDismiss.addEventListener("click", () => errBanner.classList.remove("visible"));
@@ -1338,9 +1371,10 @@ function bootWorker(bundleUrl) {
   return new Promise((resolveReady, rejectReady) => {
     let settledReady = false;
     runtimeWorker.onerror = (err) => {
-      const msg = err?.message || (settledReady
-        ? "Runtime Worker crashed"
-        : "Could not start the SpiderMonkey Worker. Check the Web Preview kit and try again.");
+      const msg = settledReady
+        ? err?.message || "Runtime Worker crashed"
+        : "Could not start the SpiderMonkey Worker. Check the local preview host and application bundle." +
+          (err?.message ? " " + String(err.message).slice(0, 512) : "");
       recordHostError({source:"worker-onerror", message:msg, timestampMs:Date.now()});
       if (!settledReady) {
         settledReady = true;
@@ -1470,6 +1504,7 @@ function bootWorker(bundleUrl) {
       }
 
       if (msg.type === "cmd_result") {
+        updateMailboxUsage();
         const w = workerWaiters.get(msg.id);
         if (w) {
           workerWaiters.delete(msg.id);
@@ -2331,7 +2366,7 @@ async function main() {
   }
 }
 
-async function launchPreview() {
+async function launchPreview(onFailure) {
   try {
     await main();
   } catch (error) {
@@ -2339,6 +2374,11 @@ async function launchPreview() {
     const message = latestBrowserReports.pageBootId
       ? detail
       : "Check that the local preview host is running. " + detail;
+    // Freeze late frames and offer retry while the controller still owns
+    // the lock. A stalled failure report must not keep the loading UI up.
+    startupFailed = true;
+    const failure = new Error(message, {cause:error});
+    onFailure?.(failure);
     // Only the page holding the controller lock may report a failed boot.
     // Before WASM is ready there is no Scene to poll or frame to acknowledge.
     if (latestBrowserReports.pageBootId && !telemetrySequence && !latestFrameSeq) {
@@ -2354,18 +2394,18 @@ async function launchPreview() {
       recordHostError({source:"startup", message, timestampMs:Date.now()});
       await pushTelemetryNow().catch(() => {});
     }
-    throw Error(message, {cause:error});
+    throw failure;
   }
 }
 
 // One controller loop per origin. Otherwise two tabs can consume each
 // other's input or reload a generation that the other tab still displays.
-export async function startPreview() {
+export async function startPreview(onFailure) {
   try {
-    if (!navigator.locks) return await launchPreview();
+    if (!navigator.locks) return await launchPreview(onFailure);
     await navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
       if (!lock) throw Error("Web Preview is already active in another tab. Close it and refresh this page.");
-      return launchPreview();
+      return launchPreview(onFailure);
     });
   } catch (error) {
     startupFailed = true;

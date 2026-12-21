@@ -58,6 +58,28 @@ Agent 可以在保存前执行 `"$cli" --ready-file "$ready" watch`，记下 `da
 
 使用 MCP 的 Agent 可以通过 `app.status` 读取 `telemetry.project_watch`。在同一会话内比较保存前后的 `sequence`，序号增大时检查 `outcome` 和 `active_code_revision`。初始为 `idle`，构建失败为 `build_failed`，重载未获确认为 `reload_failed`，重载成功为 `reloaded`。若字段缺失、为 null 或 `connected` 为 false，监听结果不可用。
 
+Web Preview 需要确认某次保存已画出指定构建时，在新调试包生成后，读取 `dist/app.debug.js.manifest.json` 中的 `code_revision`。用保存前的游标和期望版本核对同一次结果。
+
+~~~sh
+ready=.cavetto/web-runtime-ready.json
+revision=$(node -p 'require("./dist/app.debug.js.manifest.json").code_revision')
+"$cli" --ready-file "$ready" watch --after "$cursor" --expect-revision "$revision"
+"$cli" --ready-file "$ready" inspect-node --id save-note
+~~~
+
+核对 `data.project_frame` 的 `generation`、`frame_seq` 比保存前大。MCP 的 `app.status` 返回同一时刻采样的 `telemetry.project_frame`，核对 `code_revision` 与 `ui.inspect_node` 的 `source.activeCodeRevision`。刷新页面时帧序号递增，应用代次可以保持原值。画面仍需通过 `act`、`query` 和 `trace --op` 核实实际交互和持久化结果。版本不符、浏览器断开或尚无当前画面时，带 `--expect-revision` 的检查返回非零退出码，保留游标。先检查 `app status`，避免重复提交业务操作。
+
+在可写的笔记测试项目中，先确认保存按钮绑定的源码与当前版本一致，且当前提示不是 `Saved`。下面的操作会实际保存笔记。若已修改提示文本，请传入修改后的完整提示。
+
+~~~sh
+"$cli" --ready-file "$ready" acquire --ttl-secs 30
+"$cli" --ready-file "$ready" act save-note --expect-revision "$revision" \
+  --expect-id note-status --expect-text 'Saved'
+"$cli" --ready-file "$ready" capture --out saved.png
+~~~
+
+[核对操作结果](../../crates/cavetto-dev-cli/README.md#核对操作结果)时，保留 `data.receipt.operation_id` 和 `data.verification`。检查存储还需在重新打开项目后读取笔记。MCP 可先调用 `session.lease.acquire`，将 `data.lease_epoch` 作为 `host.input` 的 `leaseEpoch`。派发后用 `trace.query` 查同一 `operationId` 的 `host.input.dispatched`，再用 `ui.wait` 等待大于原帧的 `afterFrameSeq` 条件，用 `ui.query` 核对完整结果。客户端不能自动重放未确认的写入。
+
 查看 `cap list` 时先核对 `permission_target`。`runtime` 表示宿主运行时的权限。即使 `cap revoke storage.app` 成功，工程仍可能保存笔记。`cap grant` 也无法替工程添加缺失的声明。验证工程权限时，使用隔离的测试项目修改声明，确认重载成功并实际读写数据。
 
 应用返回 `DENIED` 时，用 `cap list` 或只读 MCP `capability.list` 检查 `project.app_id`、`project.code_revision` 和 `project.declared`。例如，宿主对 `storage.app` 报告 `granted`，但运行中的工程未声明它，应用仍无法保存。请在 cavetto.json 的 permissions 中补上声明，等重载成功后再查。空数组表示未声明任何能力，project 为 null 或缺失时无法据此判断。声明本身不授予权限，选择文件仍需用户实际操作。
@@ -84,7 +106,7 @@ cavetto.json 只接受以下四个字段。
 - id 最多 128 个 ASCII 字符，至少两段，以点分隔。每段首尾为小写字母或数字，中间还可以使用连字符。
 - name 为 1 到 80 个 Unicode 标量值。允许自然书写的从右向左文字和组合表情。名称不能仅由空白和常见零宽字符组成，也不能包含控制字符、双向控制符或换行分隔符。
 - version 是正的 JavaScript 安全整数。发行新版本时递增。
-- permissions 接受空数组，或由 "storage.app" 和 "file.picker" 组成的任意无重复子集。构建保留声明顺序。声明权限后仍由宿主对每次操作授权。
+- permissions 接受空数组，或由 "storage.app"、"file.picker"、"notifications" 和 "clipboard" 组成的任意无重复子集。构建保留声明顺序。声明权限后仍由宿主对每次操作授权。
 
 SDK 的公开入口包括以下接口。
 
@@ -491,6 +513,86 @@ mount(FeedCheck);
 | Web 正式产品 | 正式页面需要自己的用户确认、读取和格式校验，不能依赖开发桥的控制权限。 | 尚未交付，Web Preview 的结果不计为正式 Web 验收。 |
 
 宿主未接入时请处理 UNSUPPORTED_CAPABILITY 或 DENIED。不要请求更广泛的文件系统权限作为替代。键盘操作和可访问名称的检查不代表已完成读屏器或真机验收。
+
+## 粘贴与复制纯文本
+
+在独立工程的 cavetto.json 中设置 `"permissions": ["clipboard"]`，把下面的示例放到 src/main.tsx。按[签名与安装独立应用](#签名与安装独立应用)安装发布版。在 Linux 桌面首次打开后关闭应用，选择 **Apps → Manage packages → Manage → Clipboard → Allow clipboard**。在其他应用中复制一段普通文本，再打开此应用并点击 **Paste note**。点击 **Copy note** 可以把当前便笺写回系统剪贴板。
+
+~~~tsx
+import { createSignal } from "solid-js";
+import { clipboard, mount } from "@cavetto/sdk";
+import { Button, Card, Label } from "@cavetto/sdk/ui";
+import { themes } from "@cavetto/sdk/tokens";
+
+function Note() {
+  const [note, setNote] = createSignal("Draft note");
+  const [status, setStatus] = createSignal("Ready");
+  function paste() {
+    const result = clipboard.readText();
+    if (result.ok) setNote(result.text);
+    setStatus(result.ok ? "Paste complete" : result.code === "DENIED" ? "Paste denied" : result.code);
+  }
+  function copy() {
+    const result = clipboard.writeText(note());
+    setStatus(result.ok ? "Copy complete" : result.code === "DENIED" ? "Copy denied" : result.code);
+  }
+  return (
+    <column width="full" height="full" padding={20} gap={12}
+      background={themes.dark.background} color={themes.dark.foreground}>
+      <Card theme="dark" title="Quick note" description="The note lasts until you close this window.">
+        <Button id="paste-note" theme="dark" label="Paste note" onClick={paste} />
+        <Button id="copy-note" theme="dark" label="Copy note" onClick={copy} />
+        <Label id="transfer-status">{status()}</Label>
+        <Label id="note">{note()}</Label>
+      </Card>
+    </column>
+  );
+}
+
+mount(Note);
+~~~
+
+`clipboard.readText()` 成功返回 `{ ok: true, text }`，保留空白与换行。`clipboard.writeText(text)` 成功返回 `{ ok: true, bytes }`，按 UTF-8 计数。仅在用户主动发起复制或粘贴时调用。授权后应用运行期间可读写其他应用复制的文本。关闭应用并选择 **Clipboard → Block clipboard** 可同时撤销读写权限，之后可重新授权。X11 中退出拥有剪贴板的应用可能清空文本，具体取决于桌面剪贴板管理器。
+
+失败返回 `{ ok: false, code }`。未获授权返回 `DENIED`，系统剪贴板忙或没有文本返回 `UNAVAILABLE`，传入非字符串、空字符 U+0000 或不完整的代理对返回 `INVALID_ARGUMENT`。此接口只支持已确认安装的 Linux 桌面应用。缺少宿主支持时返回 `UNSUPPORTED_CAPABILITY`。
+
+## 发送 Linux 桌面通知
+
+在独立工程的 cavetto.json 中设置 `"permissions": ["notifications"]`，用下面的示例替换 src/main.tsx。按[签名与安装独立应用](#签名与安装独立应用)安装发布版。首次打开后关闭应用，在 **Apps → Manage packages → Manage → Notifications** 中选择 **Allow notifications**，再打开应用并点击 **Send reminder**。要撤权，请关闭应用并在同一位置选择 **Block notifications**。取消确认不会改变权限。
+
+~~~tsx
+import { createSignal } from "solid-js";
+import { mount, notifications } from "@cavetto/sdk";
+import { Button, Card, Label } from "@cavetto/sdk/ui";
+import { themes } from "@cavetto/sdk/tokens";
+
+function StretchBreak() {
+  const [status, setStatus] = createSignal("Ready");
+  function remind() {
+    const result = notifications.send({
+      title: "Stretch break",
+      body: "Stand up and stretch your shoulders.",
+    });
+    setStatus(result.ok ? "Reminder accepted" :
+      result.code === "DENIED" ? "Access denied" : result.code);
+  }
+  return (
+    <column width="full" height="full" padding={20} gap={12}
+      background={themes.dark.background} color={themes.dark.foreground}>
+      <Card theme="dark" title="Stretch break" description="Take a moment to move.">
+        <Button id="send-reminder" theme="dark" label="Send reminder" onClick={remind} />
+        <Label id="reminder-status">{status()}</Label>
+      </Card>
+    </column>
+  );
+}
+
+mount(StretchBreak);
+~~~
+
+`notifications.send` 同步提交纯文本。标题必填且不能全为空白，标题和可选正文的 UTF-8 上限分别是 256 和 4096 字节。系统服务接受时返回 `{ ok: true, id }`。桌面可能根据免打扰设置隐藏通知，也可能在锁屏上显示文字，请勿包含敏感信息。每个应用网关每秒最多尝试一次。
+
+失败时读取 `code`。参数非法返回 `INVALID_ARGUMENT`，权限不足或尚处首次试运行时返回 `DENIED`，服务缺失返回 `UNSUPPORTED_CAPABILITY`，频率过高返回 `RATE_LIMITED`。`UNCONFIRMED` 表示未收到确认，通知可能已经送达，请勿自动重试。开发工程、Web Preview 和其他端尚不支持发送。运行时控制权限不会授予应用通知权限。
 
 ## 产物边界
 

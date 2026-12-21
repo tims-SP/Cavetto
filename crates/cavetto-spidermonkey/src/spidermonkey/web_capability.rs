@@ -1,4 +1,4 @@
-//! Synchronous preview adapter for an isolated WASI VM. The coordinator owns
+//! Synchronous storage adapter for an isolated WASI VM. The coordinator owns
 //! identity, activation and grants. No application-supplied authority or path
 //! crosses the transport. Only one call can be in flight on this thread.
 
@@ -9,12 +9,22 @@ pub(super) fn invoke(
     capability: &str,
     action: &str,
     payload: Option<&str>,
+    #[cfg(not(feature = "devtools"))] storage: Option<&crate::web_storage::Storage>,
 ) -> Result<Value, String> {
     if capability != "storage.app" {
         return Err("capability denied".into());
     }
     let args = crate::project_storage_request(action, payload)?;
-    let request = json!({"capability":{"id":capability,"action":action,"args":args}});
+    #[cfg(not(feature = "devtools"))]
+    return storage
+        .ok_or("storage denied")?
+        .invoke(action, args, exchange);
+    #[cfg(feature = "devtools")]
+    exchange(json!({"id":capability,"action":action,"args":args}))
+}
+
+fn exchange(capability: Value) -> Result<Value, String> {
+    let request = json!({"capability":capability});
     {
         let mut output = io::stdout().lock();
         writeln!(output, "{request}")

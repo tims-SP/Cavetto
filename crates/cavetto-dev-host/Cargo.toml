@@ -17,7 +17,7 @@ concepts = ["CON-DEV-RUNTIME", "CON-HOST-EVENT-BRIDGE"]
 default = ["spidermonkey", "control-server"]
 bundled-desktop = ["spidermonkey", "dep:cavetto-registry-client"]
 # A process can own a local debugger without exposing a network endpoint.
-devtools = ["spidermonkey", "cavetto-spidermonkey/devtools"]
+devtools = ["spidermonkey", "cavetto-spidermonkey/devtools", "cavetto-foundation/devtools"]
 control-server = ["devtools", "dep:cavetto-dev-mcp"]
 node-compat = ["spidermonkey", "cavetto-spidermonkey/node-compat", "cavetto-foundation/node-compat"]
 spidermonkey = ["dep:cavetto-install", "dep:cavetto-spidermonkey", "dep:cavetto-foundation", "dep:cavetto-host-feeds"]
@@ -58,7 +58,7 @@ tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-cavetto-capability-gateway = { path = "../cavetto-capability-gateway", features = ["linux-secret-service", "linux-file-portal"] }
+cavetto-capability-gateway = { path = "../cavetto-capability-gateway", features = ["linux-secret-service", "linux-file-portal", "linux-notifications"] }
 
 [dev-dependencies]
 cavetto-foundation-app = { package = "cavetto-foundation", path = "../../apps/foundation" }

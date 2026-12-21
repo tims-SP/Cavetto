@@ -1,7 +1,9 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createSignal, For, Show } from "solid-js";
-import { Action, theme } from "./app.tsx";
-import { Box, providerVersion, runningSummary, runtimeLabel, type PaneProps } from "./workspace-ui.tsx";
+import { Action, applications, Heading, theme } from "./app.tsx";
+import {
+  Box, canOpenApplication, providerVersion, runningSummary, runtimeLabel, type InstalledAccessState, type PaneProps, type ShellState,
+} from "./workspace-ui.tsx";
 
 const layouts = [["columns", "Tabs"], ["rows", "Sidebar"], ["deck", "Split deck"]] as const;
 const sections = [
@@ -11,7 +13,156 @@ const sections = [
   { id: "about", title: "About & recovery" },
 ] as const;
 
-function MoreSettings(props: PaneProps) {
+function appStatus(state: ShellState, id: string) {
+  // A VM can still be running when the provider could not load its library.
+  if (state.unavailable?.includes(id)) return "Not installed";
+  if (state.disabled?.includes(id)) return "Disabled";
+  if (state.failed?.includes(id)) return "Could not load";
+  const app = state.workspace?.apps.find(item => item.name === id);
+  if (!app) return "Status unavailable";
+  if (!app.running) return "Stopped";
+  return app.visible ? "In layout" : "Running";
+}
+
+function RuntimeApps(props: PaneProps) {
+  return (
+    <column gap={8} minWidth={0}>
+      <Heading level={3}>Built-in apps</Heading>
+      <For each={applications}>
+        {item => (
+          <row justify="between" align="center" flexWrap={true} gap={6}>
+            <label id={"settings-status-" + item.id} fontSize={14}
+              color={props.state.failed?.includes(item.id) ? theme().warn : theme().ink}>
+              {item.label + " · " + appStatus(props.state, item.id)}
+            </label>
+            <Show when={canOpenApplication(props.state, item.id)}>
+              <Action id={"settings-run-" + item.id} compact onClick={() => props.request(item.id)}>
+                {"Open " + item.label}
+              </Action>
+            </Show>
+          </row>
+        )}
+      </For>
+      <row>
+        <Action id="settings-runtime-apps" compact onClick={() =>
+          props.request("workspace", { section: "apps" })}>Review apps</Action>
+      </row>
+    </column>
+  );
+}
+
+export type ReviewCapability = "storage.app" | "file.picker";
+type SettingsProps = PaneProps & { review: (capability: ReviewCapability) => void };
+
+function policyLabel(state: InstalledAccessState, storage: boolean) {
+  switch (state) {
+    case "checking": return "Checking access…";
+    case "granted": return storage ? "Storage allowed" : "Feed requests allowed";
+    case "denied": return "Access blocked";
+    case "revoked": return "Access revoked";
+    case "unsupported": return "Unsupported on this platform";
+    case "not_requested": return storage ? "Not requested yet" : "Choose a feed each time";
+    case "prompt_required": return "Approval required";
+    default: return "Could not verify access. Close the app and try again.";
+  }
+}
+
+// Only the trusted host can change access. Preserve the host's original
+// catalog index when filtering, so the gesture identifies the exact live row.
+export function AccessReview(props: PaneProps & { capability: ReviewCapability; close: () => void }) {
+  const session = () => props.state.workspace;
+  const matches = () => session()?.installed.flatMap((app, index) => {
+    if (!app.publisher || !app.digest || !app.capabilities?.includes(props.capability)) return [];
+    const state = app.access?.capability === props.capability ? app.access.state : undefined;
+    return [{ app, index, state }];
+  }) ?? [];
+  const storage = () => props.capability === "storage.app";
+  const incomplete = () => session()?.catalogIncomplete
+    || session()?.installed.some(app => !app.publisher || !app.digest || !app.capabilities);
+  const checking = () => matches().some(row => row.state === "checking");
+  // Remember only the release the user checked. Access always comes from the live row.
+  type Installed = NonNullable<ReturnType<typeof session>>["installed"][number];
+  const [checked, setChecked] = createSignal<Pick<Installed, "id" | "version" | "publisher" | "digest">>();
+  function check({ id, version, publisher, digest }: Installed) {
+    if (!publisher || !digest) return;
+    setChecked({ id, version, publisher, digest });
+    props.request("review_installed_access", { id, capability: props.capability });
+  }
+  const changed = () => {
+    const previous = checked();
+    if (!previous || session()?.managerOpen || incomplete()) return false;
+    return !matches().some(({ app }) => app.id === previous.id && app.version === previous.version
+      && app.publisher === previous.publisher && app.digest === previous.digest);
+  };
+  return (
+    <Box title={storage() ? "Private storage" : "Feed requests"}>
+      <column id="access-declarations" minWidth={0} gap={10}>
+        <label width="full" color={theme().ink}>
+          {storage() ? "Blocking storage keeps the app’s private data."
+            : "Allowing requests still requires you to choose a feed each time."}
+        </label>
+        <label id="access-manager-state" role="status" width="full" color={theme().muted}>
+          {session()?.platform === "web"
+            ? storage()
+              ? "Match the app ID and version. Choose Check access or Refresh access on that row to block or restore private storage."
+              : "Feed requests for installed apps are unavailable on the web."
+            : (session()?.managerOpen ? "In the open manager, " : "Choose Manage packages, then ")
+              + "match the app ID and version. Choose Manage → "
+              + (storage() ? "Storage access" : "Feed requests")
+              + " to check current access, block it or restore it."}
+        </label>
+        <Heading level={3}>Apps that requested access</Heading>
+        <Show when={incomplete()}>
+          <label id="access-incomplete" role="alert" color={theme().warn}>Some packages could not be verified.</label>
+        </Show>
+        <Show when={!session()?.catalogLoading} fallback={<label color={theme().muted}>Checking installed apps…</label>}>
+          <Show when={changed()}>
+            <label id="access-changed" role="alert" width="full" color={theme().warn}>
+              The app changed or was removed. Check access again if it’s listed.
+            </label>
+          </Show>
+          <Show when={!matches().length && !incomplete()}>
+            <label id="access-empty" color={theme().muted}>No installed apps requested this access.</label>
+          </Show>
+          <For each={matches()}>
+            {({ app, index, state }) => (
+              <column gap={4} minWidth={0} padding={10} radius={10} background={theme().group}>
+                <Heading level={3}>{app.label}</Heading>
+                <label width="full" color={theme().ink}>{app.id + " · v" + app.version}</label>
+                <label width="full" color={theme().muted}>{"Declared · " + props.capability}</label>
+                <Show when={app.running || !app.enabled || session()?.managerOpen} fallback={
+                  <column gap={4}>
+                    <Show when={state}>
+                      {value => <label width="full" role="status" color={theme().ink}>
+                        {policyLabel(value(), storage())}
+                      </label>}
+                    </Show>
+                    <row>
+                      <Action id={"access-" + (storage() ? "storage-" : "feed-") + index} compact
+                        disabled={checking()} onClick={() => check(app)}>
+                        {state ? "Refresh access" : "Check access"}
+                      </Action>
+                    </row>
+                  </column>
+                }>
+                  <label width="full" role="status" color={theme().warn}>
+                    {app.running ? "Close the app before reviewing access."
+                      : !app.enabled ? "App disabled." : "Check again when the manager closes."}
+                  </label>
+                </Show>
+              </column>
+            )}
+          </For>
+        </Show>
+        <row>
+          <Action id="access-all" compact onClick={props.close}>Show all apps</Action>
+        </row>
+      </column>
+    </Box>
+  );
+}
+
+function MoreSettings(props: SettingsProps) {
   const [section, setSection] = createSignal<(typeof sections)[number]>();
   const session = () => props.state.workspace;
   const shell = () => session()?.apps.find(app => app.name === "shell" || app.name === "shell-deck");
@@ -36,6 +187,13 @@ function MoreSettings(props: PaneProps) {
               <label color={theme().muted} width="full">
                 An app can declare a capability without receiving permission. Review its details in Apps.
               </label>
+              <Show when={session()?.managerAvailable}>
+                <Heading level={3}>Installed app requests</Heading>
+                <row gap={8} flexWrap={true}>
+                  <Action id="settings-private-storage" onClick={() => props.review("storage.app")}>Private storage</Action>
+                  <Action id="settings-feed-requests" onClick={() => props.review("file.picker")}>Feed requests</Action>
+                </row>
+              </Show>
               <label color={theme().muted} width="full">
                 On desktop, use App connections to review sharing between Reader, Board and Files.
               </label>
@@ -45,13 +203,26 @@ function MoreSettings(props: PaneProps) {
             </Show>
             <Show when={entry().id === "runtime"}>
               <label color={theme().ink} width="full">{runtimeLabel(session())}</label>
+              <row align="center" flexWrap={true} gap={8}>
+                <label id="settings-runtime-revision" color={theme().muted}>
+                  {"Scene revision " + session()?.revision}
+                </label>
+                <Action id="settings-runtime-refresh" compact onClick={() =>
+                  props.request("workspace", { section: "settings" })}>Refresh</Action>
+              </row>
               <Show when={session()?.apps.length}>
-                <label color={theme().muted}>{runningSummary(session()?.apps ?? [])}</label>
+                <row align="center" flexWrap={true} gap={8}>
+                  <label color={theme().muted}>Session total</label>
+                  <label color={theme().ink}>{runningSummary(session()?.apps ?? [])}</label>
+                </row>
               </Show>
               <row gap={8} flexWrap={true}>
                 <Action id="settings-runtime-control" onClick={() => go("control")}>Inspect runtime</Action>
-                <Action id="settings-runtime-files" onClick={() => props.request("files")}>Check storage</Action>
+                <Show when={canOpenApplication(props.state, "files")}>
+                  <Action id="settings-runtime-files" onClick={() => props.request("files")}>Check storage</Action>
+                </Show>
               </row>
+              <RuntimeApps state={props.state} request={props.request} />
             </Show>
             <Show when={entry().id === "services"}>
               <label id="settings-control-status" width="full" color={theme().ink}>
@@ -88,7 +259,7 @@ function MoreSettings(props: PaneProps) {
   );
 }
 
-export function Settings(props: PaneProps) {
+export function Settings(props: SettingsProps) {
   const active = () => props.state.workspace?.theme || "dark";
   return (
     <row width="full" minWidth={0} flexWrap={true} gap={14} align="start" flexShrink={0}>
@@ -129,7 +300,7 @@ export function Settings(props: PaneProps) {
             </Action>
           </row>
         </Box>
-        <MoreSettings state={props.state} request={props.request} />
+        <MoreSettings state={props.state} request={props.request} review={props.review} />
       </column>
     </row>
   );

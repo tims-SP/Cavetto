@@ -4,7 +4,16 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildApplication } from "../app-build.mjs";
+import { buildApplication, workspaceRenderer } from "../app-build.mjs";
+
+test("workspace JSX keeps an absolute renderer import across Windows drives", () => {
+  const root = "D:\\a\\Cavetto\\Cavetto";
+  const renderer = file => workspaceRenderer(file, root, path.win32);
+  assert.equal(renderer("C:\\Temp\\Cavetto 编译\\guide.tsx"), "D:/a/Cavetto/Cavetto/renderers/solid.js");
+  assert.equal(renderer(path.win32.join(root, "src/guide.tsx")), "../renderers/solid.js");
+  assert.equal(renderer(path.win32.join(root, "guide.tsx")), "./renderers/solid.js");
+  assert.equal(renderer(path.win32.join(root, "apps/solid/App.tsx")), "./solid-renderer.js");
+});
 
 async function project(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "Cavetto 编译 "));
@@ -182,4 +191,70 @@ test("intrinsic JSX keeps its precise source without changing component owners o
   assert.equal(dev.owner("single").node_ids.length, 1, "anonymous fragments must not gain an owner");
   assert.equal(dev.owner("manual"), undefined);
   assert.equal(execute(outputs.debug, false).owner("single"), undefined, "do not guess without a stack");
+});
+
+test("Scene interventions are debug-only while both profiles can save and retry", async t => {
+  const vm = await import("node:vm");
+  const { dist } = await project(t);
+  const hooks = [
+    "__cavettoHmr", "__cavettoHmrApply", "__cavettoReadProviders", "__cavettoEditProvider",
+    "__cavettoDispatchStoreAction", "__cavettoHostOverrides", "__cavettoInstallHostOverride",
+    "__cavettoRemoveHostOverride",
+  ];
+  for (const profile of ["release", "debug"]) {
+    const output = path.join(dist, profile + ".js");
+    await buildApplication({
+      entry: "apps/settings-redux/main.tsx", artifactId: "settings-redux", framework: "solid", output, profile,
+    });
+    const script = await fs.readFile(output, "utf8");
+    const messages = [];
+    const requests = [];
+    const host = vm.createContext({
+      console, queueMicrotask, performance, setTimeout, clearTimeout,
+      cavettoEmit(raw) {
+        for (const op of JSON.parse(raw)) if (op[0] === "text") messages.push(op[2]);
+      },
+      __cavettoNetworkRequest(request) {
+        requests.push(request);
+        return { data: { ok: true } };
+      },
+    });
+    vm.runInContext(script, host, { filename: output, timeout: 10_000 });
+    host.__cavettoTick();
+    for (const hook of hooks) {
+      assert.equal(Object.hasOwn(host, hook), profile === "debug", profile + " global " + hook);
+      if (profile === "release") assert(!script.includes(hook), "retained " + hook);
+    }
+    function click(publicId) {
+      assert.equal(host.__cavettoDispatchEvent({ publicId, eventType: "click" }), true, publicId);
+      host.__cavettoTick();
+    }
+    click("retries-inc-btn");
+    click("save-btn");
+    assert(messages.includes("save:fault"));
+    assert.equal(requests.length, 0);
+    click("retry-save-btn");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].body.retries, 2);
+    assert(messages.includes("save:saved"));
+
+    if (profile === "debug") {
+      const provider = "settings.redux.runtime";
+      const read = () => JSON.parse(host.__cavettoReadProviders(provider)).values;
+      host.__cavettoEditProvider(provider, "retries", 4);
+      assert.equal(read().retries, 4);
+      host.__cavettoDispatchStoreAction("settingsStore", { type: "settings/setRetries", payload: 5 });
+      assert.equal(read().retries, 5);
+      assert.equal(host.__cavettoHmrApply("apps/settings-redux/App.tsx", "rev-test").ok, true);
+      assert.equal(read().hmrVersion, 2);
+      assert.equal(read().retries, 5);
+      host.__cavettoInstallHostOverride({ override_id: "fault", port_id: "settings.storage", fault: true });
+      click("save-btn");
+      assert.equal(read().saveState, "fault");
+      assert.equal(requests.length, 1);
+      assert.equal(JSON.parse(host.__cavettoRemoveHostOverride("fault")).removed, true);
+      assert.equal(host.__cavettoHostOverrides.size, 0);
+    }
+  }
 });

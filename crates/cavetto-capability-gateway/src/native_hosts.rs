@@ -5,6 +5,9 @@
 //! composed through `cavetto-platform-core`, preserving OS semantics and honest `unsupported`
 //! reporting instead of flattening heterogeneous platform services.
 
+#[cfg(target_os = "android")]
+pub mod android_camera;
+
 use crate::linux_host::{CapabilityBackend, LinuxHostBackend};
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
 use crate::persistence::kv_app_storage;
@@ -178,94 +181,6 @@ impl DomainCapabilityProvider for FilePickerProvider {
     ) -> Result<Value, String> {
         let path = picked_path.ok_or("file.picker requires a trusted host selection")?;
         Ok(json!({ "selected": path }))
-    }
-}
-
-struct ClipboardProvider {
-    provider_id: &'static str,
-    implementation: &'static str,
-    description: &'static str,
-    is_supported: bool,
-    backend_label: &'static str,
-    unsupported_reason: &'static str,
-    use_macos_pbpaste: bool,
-    fallback: Mutex<String>,
-}
-
-impl DomainCapabilityProvider for ClipboardProvider {
-    fn descriptor(&self) -> ProviderDescriptor {
-        ProviderDescriptor {
-            provider_id: self.provider_id.into(),
-            domain_id: "clipboard".into(),
-            implementation: self.implementation.into(),
-            supported_features: BTreeSet::from(["clipboard".into()]),
-            priority: 100,
-        }
-    }
-
-    fn capability_id(&self) -> &str {
-        "clipboard"
-    }
-
-    fn probe(&self) -> (CapabilityDescriptor, CapabilitySupport, AvailabilityState, DeploymentReadiness) {
-        let (sup, avail) = if self.is_supported {
-            (
-                CapabilitySupport::Supported {
-                    backend: self.backend_label.into(),
-                },
-                AvailabilityState::Available,
-            )
-        } else {
-            (
-                CapabilitySupport::Unsupported {
-                    reason: self.unsupported_reason.into(),
-                },
-                AvailabilityState::Unavailable {
-                    reason: self.unsupported_reason.into(),
-                },
-            )
-        };
-        (
-            CapabilityDescriptor {
-                id: "clipboard".into(),
-                category: "ui".into(),
-                requires_permission: true,
-                description: self.description.into(),
-            },
-            sup,
-            avail,
-            DeploymentReadiness::Ready,
-        )
-    }
-
-    fn invoke(
-        &self,
-        _ctx: &ExecutionContext,
-        action: &str,
-        args: &Value,
-        _picked_path: Option<&str>,
-    ) -> Result<Value, String> {
-        if !self.is_supported {
-            return Err(self.unsupported_reason.into());
-        }
-        match action {
-            "write" => {
-                let text = args.get("text").and_then(Value::as_str).ok_or("missing text")?;
-                *self.fallback.lock() = text.to_string();
-                Ok(json!({ "ok": true, "bytes": text.len() }))
-            }
-            "read" => {
-                if self.use_macos_pbpaste && cfg!(target_os = "macos") {
-                    if let Ok(out) = Command::new("pbpaste").output() {
-                        if out.status.success() {
-                            return Ok(json!({ "text": String::from_utf8_lossy(&out.stdout).to_string() }));
-                        }
-                    }
-                }
-                Ok(json!({ "text": self.fallback.lock().clone() }))
-            }
-            _ => Err(format!("unknown clipboard action '{action}'")),
-        }
     }
 }
 
@@ -446,6 +361,9 @@ impl PlatformOsPermissionProvider {
                     details: "entitlement com.apple.security.personal-information.location".into(),
                 },
             ),
+            #[cfg(target_os = "android")]
+            ("android", "media.camera") => android_camera::authorization(),
+            #[cfg(not(target_os = "android"))]
             ("android", "media.camera") => (
                 AuthorizationState::PromptRequired,
                 DeploymentReadiness::MissingDeclaration {
@@ -582,16 +500,7 @@ impl MacosHostBackend {
                 unsupported_reason: "File selection confirmation requires a macOS host.",
             }),
             Arc::new(UnavailableCredentials("macos.credentials.keychain")),
-            Arc::new(ClipboardProvider {
-                provider_id: "macos.ui.clipboard",
-                implementation: "macos-nspasteboard",
-                description: "NSPasteboard / pbcopy / pbpaste",
-                is_supported: cfg!(target_os = "macos") && std::path::Path::new("/usr/bin/pbcopy").is_file(),
-                backend_label: "macos-nspasteboard-pbcopy",
-                unsupported_reason: "macOS pbcopy/NSPasteboard unavailable on non-macOS host",
-                use_macos_pbpaste: true,
-                fallback: Mutex::new(String::new()),
-            }),
+            Arc::new(crate::clipboard::ClipboardProvider::system("macos", "macos-nspasteboard")),
             Arc::new(ProbeDomainProvider {
                 provider_id: "macos.os.notifications",
                 domain_id: "notifications",
@@ -819,6 +728,10 @@ impl MacosHostBackend {
 }
 
 impl CapabilityBackend for MacosHostBackend {
+    fn file_dialog_report(&self) -> crate::FileDialogReport {
+        crate::FileDialogReport::desktop(self.platform_name(), "macos-choose-file")
+    }
+
     fn platform_name(&self) -> &'static str {
         self.composed.platform_name()
     }
@@ -900,16 +813,7 @@ impl WindowsHostBackend {
                 unsupported_reason: "File selection confirmation requires a Windows host.",
             }),
             Arc::new(UnavailableCredentials("windows.credentials.dpapi")),
-            Arc::new(ClipboardProvider {
-                provider_id: "windows.ui.clipboard",
-                implementation: "windows-win32-clipboard",
-                description: "Win32 OpenClipboard / PowerShell Set-Clipboard",
-                is_supported: cfg!(target_os = "windows"),
-                backend_label: "windows-win32-clipboard",
-                unsupported_reason: "Win32 clipboard requires Windows desktop host",
-                use_macos_pbpaste: false,
-                fallback: Mutex::new(String::new()),
-            }),
+            Arc::new(crate::clipboard::ClipboardProvider::system("windows", "windows-win32-clipboard")),
             Arc::new(ProbeDomainProvider {
                 provider_id: "windows.os.notifications",
                 domain_id: "notifications",
@@ -1105,6 +1009,10 @@ impl WindowsHostBackend {
 }
 
 impl CapabilityBackend for WindowsHostBackend {
+    fn file_dialog_report(&self) -> crate::FileDialogReport {
+        crate::FileDialogReport::desktop(self.platform_name(), "windows-open-file-dialog")
+    }
+
     fn platform_name(&self) -> &'static str {
         self.composed.platform_name()
     }
@@ -1258,6 +1166,9 @@ impl TargetProfileHostBackend {
                         platform_label: "android",
                     }),
                     Arc::new(UnavailableCredentials("android.credentials.keystore")),
+                    #[cfg(target_os = "android")]
+                    Arc::new(android_camera::Provider),
+                    #[cfg(not(target_os = "android"))]
                     Arc::new(ProbeDomainProvider {
                         provider_id: "android.media.camera2",
                         domain_id: "media.camera",

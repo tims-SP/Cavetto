@@ -915,17 +915,22 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
         BOOKS,
         json!({"action":"books_page","delta":1}),
     )?;
+    let book_business = app
+        .core
+        .data_dir(&app.apps[&BOOKS].subject)
+        .map_err(|e| e.to_string())?;
+    let current_book = &app.media.books.payload(&root, &book_business)["current"];
     send(
         &mut app,
         &mut core,
         BOOKS,
-        json!({"action":"books_bookmark"}),
+        json!({"action":"books_bookmark","id":current_book["id"],"position":1,"bookmarks":[1]}),
     )?;
     send(
         &mut app,
         &mut core,
         BOOKS,
-        json!({"action":"books_excerpt"}),
+        json!({"action":"books_excerpt","revision":current_book["revision"],"position":1,"index":0}),
     )?;
     send(
         &mut app,
@@ -933,10 +938,6 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
         BOOKS,
         json!({"action":"books_export","index":0}),
     )?;
-    let book_business = app
-        .core
-        .data_dir(&app.apps[&BOOKS].subject)
-        .map_err(|e| e.to_string())?;
     let book_payload = app.media.books.payload(&root, &book_business);
     let book_file = book_payload["receipt"]["file"].as_str().ok_or("book export missing")?.to_string();
     assert_eq!(book_payload["receipt"]["status"], "saved");
@@ -1407,6 +1408,50 @@ fn board_corruption_does_not_block_reader_or_authorize_replacement() -> Result<(
 }
 
 #[test]
+fn reader_title_anchor_is_private_and_survives_only_matching_articles() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let articles = storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))?;
+    let sources = |default_feed, articles| Sources {
+        default_feed,
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::new(),
+        articles,
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, sources(true, articles.clone()), root.clone())?;
+    let private = app.core.data_dir(&app.apps[&READER].subject)?;
+    let saved = private.join("reader-titles.json");
+    let anchor = |id: &str| json!({"action":"title_anchor","id":id});
+    let id = &articles[1].id;
+    send(&mut app, &mut runtime, SHELL, anchor(id)).expect_err("wrong provider");
+    send(&mut app, &mut runtime, READER, anchor("absent")).expect_err("unknown article");
+    assert_eq!(app.title_anchor(), None);
+    send(&mut app, &mut runtime, READER, anchor(&articles[0].id))?;
+    send(&mut app, &mut runtime, READER, anchor(id))?;
+    assert_eq!(app.feed_state()["titleAnchor"], *id);
+    assert!(!saved.exists(), "coalesce wheel observations");
+    app.close(&mut runtime);
+    assert_eq!(serde_json::from_slice::<String>(&fs::read(&saved).unwrap()).unwrap(), *id);
+    assert!(!private.join("reader-progress.json").exists());
+    let mut reordered = articles.clone();
+    reordered.swap(0, 1);
+    let app = Workspace::start(&mut runtime, sources(true, reordered), root.clone())?;
+    assert_eq!(app.feed_state()["titleAnchor"], *id);
+    app.close(&mut runtime);
+    let app = Workspace::start(&mut runtime, sources(true, articles[..1].to_vec()), root.clone())?;
+    assert_eq!(app.feed_state()["titleAnchor"], Value::Null);
+    app.close(&mut runtime);
+    let mut app = Workspace::start(&mut runtime, sources(false, articles.clone()), root)?;
+    assert_eq!(app.feed_state()["titleAnchor"], Value::Null);
+    send(&mut app, &mut runtime, READER, anchor(&articles[0].id))?;
+    app.close(&mut runtime);
+    assert!(private.join("reader-session-titles.json").exists());
+    assert_eq!(serde_json::from_slice::<String>(&fs::read(saved).unwrap()).unwrap(), *id);
+    Ok(())
+}
+
+#[test]
 fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("library");
@@ -1475,6 +1520,10 @@ pub(super) fn dashboard_sources() -> Sources {
             "aux-surface",
             "workspace-find",
             "apps-manage",
+            "access-declarations",
+            "access-storage-0",
+            "access-storage-1",
+            "access-feed-0",
             "apps-launch-0",
             "apps-launch-1",
             "apps-launch-2",
@@ -1566,6 +1615,7 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
         publisher: (index != 2).then(|| "a".repeat(64)),
         capabilities: vec!["storage.app".into()],
         digest: Some("c".repeat(64)),
+        access: None,
     })
     .collect();
     let mut context = DesktopContext {
@@ -1635,6 +1685,49 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
         assert!(app.dispatch(&mut runtime, &[event]).is_err());
         assert!(app.take_desktop_request().is_none());
     }
+    let review = |id: &str, capability: &str| {
+        json!({
+            "action":"review_installed_access", "id":id, "capability":capability
+        })
+    };
+    let notes = &context.installed[0].id;
+    for (control, target, capability) in [
+        ("access-storage-1", notes, "storage.app"),
+        ("access-storage-0", &context.installed[1].id, "storage.app"),
+        ("access-feed-0", notes, "file.picker"),
+        ("access-storage-0", notes, "storage.other"),
+        ("apps-manage", notes, "storage.app"),
+    ] {
+        let event = gesture(&app, control, review(target, capability));
+        assert!(app.dispatch(&mut runtime, &[event]).is_err());
+        assert!(app.take_desktop_request().is_none());
+    }
+    let read = gesture(&app, "access-storage-0", review(notes, "storage.app"));
+    app.dispatch(&mut runtime, std::slice::from_ref(&read))?;
+    assert_eq!(
+        app.take_desktop_request(),
+        Some(DesktopRequest::ReviewInstalledAccess {
+            id: notes.clone(),
+            capability: "storage.app".into(),
+        })
+    );
+    assert!(app.dispatch(&mut runtime, &[read]).is_err());
+    let mut reviewed = context.clone();
+    reviewed.installed[0].access = Some(InstalledAccess {
+        capability: "storage.app".into(),
+        state: "denied",
+    });
+    app.set_desktop_context(&mut runtime, reviewed.clone())?;
+    assert_eq!(
+        app.workspace_state(&runtime)["installed"][0]["access"],
+        json!({"capability":"storage.app", "state":"denied"})
+    );
+    assert!(app.workspace_state(&runtime)["installed"][1]
+        .get("access")
+        .is_none());
+    reviewed.manager_open = true;
+    assert!(app.set_desktop_context(&mut runtime, reviewed).is_err());
+    app.set_desktop_context(&mut runtime, context.clone())?;
     let event = gesture(&app, "apps-launch-0", launch(0));
     assert!(app.apps_visible());
     let visible = app.workspace_state(&runtime);

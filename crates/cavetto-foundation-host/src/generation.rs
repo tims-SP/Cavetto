@@ -9,6 +9,7 @@ use super::{
     Runtime, Skin, Sources, Subject, Target, UninstallLevel, VideosState, Workspace, APPS, BOARD,
     BOOKS, FILES, HOME, IMAGES, READER, SELECTED, SHELL, VIDEO,
 };
+use cavetto_core::storage::AppStorageLease;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -23,14 +24,48 @@ pub(super) type Applications = BTreeMap<usize, Mounted>;
 #[derive(Default)]
 pub(super) struct MediaState {
     pub(super) images: ImagesState,
+    // An inaccessible index must never be mistaken for a new, empty library.
+    pub(super) images_deferred: bool,
     pub(super) books: BooksState,
     pub(super) videos: VideosState,
 }
 
 impl MediaState {
-    fn load(&mut self, index: usize, dir: &std::path::Path) -> Result<(), String> {
+    pub(super) fn defer_images(&mut self) {
+        self.images = ImagesState::default();
+        self.images_deferred = true;
+    }
+
+    pub(super) fn resume_images(
+        &mut self,
+        core: &Core,
+        owner: &Subject,
+        lease: &AppStorageLease,
+    ) -> Result<(), String> {
+        if self.images_deferred {
+            if !lease.permits(owner) {
+                return Err(super::provider_storage::DENIED.into());
+            }
+            let images = ImagesState::load(&core.data_dir(owner)?)?;
+            if !lease.permits(owner) {
+                return Err(super::provider_storage::DENIED.into());
+            }
+            self.images = images;
+            self.images_deferred = false;
+        }
+        Ok(())
+    }
+
+    fn load(&mut self, index: usize, core: &Core, owner: &Subject) -> Result<(), String> {
+        if index == IMAGES {
+            self.defer_images();
+            if let Ok(lease) = core.hold_app_storage(owner, ()) {
+                self.resume_images(core, owner, &lease)?;
+            }
+            return Ok(());
+        }
+        let dir = &core.data_dir(owner)?;
         match index {
-            IMAGES => self.images = ImagesState::load(dir)?,
             BOOKS => self.books = BooksState::load(dir)?,
             VIDEO => self.videos = VideosState::load(dir)?,
             _ => return Err("not an optional application".into()),
@@ -207,12 +242,7 @@ impl Staged {
                     runtime.message(target, &reader_state(&self.articles, Some(progress)))?;
                 }
             }
-            if index >= IMAGES
-                && core
-                    .data_dir(&subject)
-                    .and_then(|dir| self.media.load(index, &dir))
-                    .is_err()
-            {
+            if index >= IMAGES && self.media.load(index, core, &subject).is_err() {
                 // Never replace unreadable provider data with an empty index.
                 // Release only this provider. The shell can retry its load.
                 core.close(role);
@@ -352,8 +382,7 @@ impl Workspace {
                 self.core
                     .presentation()
                     .mount(&subject, runtime.scene(target)?.clone(), true)?;
-            let dir = self.core.data_dir(&subject)?;
-            self.media.load(index, &dir)?;
+            self.media.load(index, &self.core, &subject)?;
             Ok(Mounted {
                 target,
                 subject,

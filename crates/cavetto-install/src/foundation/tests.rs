@@ -147,6 +147,74 @@ fn corrupt_pending_release_falls_back_without_reopening_active_source() {
 }
 
 #[test]
+fn a_replaced_trial_archive_cannot_be_confirmed_on_upgrade_or_rollback() {
+    for rolling_back in [false, true] {
+        let f = Fixture::new();
+        let v1 = f.stage(1);
+        f.open().confirm_first_frame().unwrap();
+        let v2 = f.stage(2);
+        let active = if rolling_back {
+            f.open().confirm_first_frame().unwrap();
+            rollback(&f.install, &f.key).unwrap();
+            v2
+        } else {
+            v1
+        };
+        let before = f.status();
+        let live = f.open();
+        assert_eq!(live.version(), before["pending"]["version"]);
+        let digest = before["pending"]["digest"].as_str().unwrap();
+        let target = f.install.join("releases").join(format!("{digest}.cavetto"));
+        // Another signed version from the same publisher is still the wrong archive.
+        fs::copy(active, target).unwrap();
+        let error = live.confirm_first_frame().unwrap_err();
+        assert!(error.contains("digest mismatch"));
+        assert_eq!(live.confirm_first_frame().unwrap_err(), error);
+        assert!(!live.needs_confirmation());
+        drop(live);
+
+        let restored = f.open();
+        assert_eq!(restored.version(), before["active"]["version"]);
+        assert!(!restored.needs_confirmation());
+        let after = f.status();
+        for field in [
+            "active",
+            "previous",
+            "highest",
+            "installation",
+            "grant_epoch",
+        ] {
+            assert_eq!(after[field], before[field], "{field}");
+        }
+        assert_eq!(after["recovery"], error);
+        assert!(after["trial"].is_null());
+        assert!(after["pending"].is_null());
+    }
+}
+
+#[test]
+fn a_stale_first_frame_cannot_overwrite_a_restored_selection() {
+    let f = Fixture::new();
+    f.stage(1);
+    f.open().confirm_first_frame().unwrap();
+    let v2 = f.stage(2);
+    let record = f.install.join("installation.json");
+    let pending = fs::read(&record).unwrap();
+    f.stage(3);
+    let live = f.open();
+    assert_eq!(live.version(), 3);
+    fs::write(&record, &pending).unwrap();
+    assert!(live.confirm_first_frame().is_err());
+    assert_eq!(fs::read(&record).unwrap(), pending);
+    drop(live);
+
+    let restored = f.open();
+    assert_eq!(restored.version(), 2);
+    restored.confirm_first_frame().unwrap();
+    assert_eq!(f.status()["active"]["digest"], hash(&fs::read(v2).unwrap()));
+}
+
+#[test]
 fn uninstall_retains_independent_files_and_only_same_publisher_can_restore() {
     let f = Fixture::new();
     let other = Fixture::new();

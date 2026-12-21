@@ -259,10 +259,55 @@ async function checkScene(bundle: string): Promise<void> {
 
 // Exercise both published package exports as a consumer. This stub probes the
 // SDK's argument and response handling, not whether a host grants access.
-function checkPickerModule(conditions: string[]): void {
+function checkCapabilityModules(conditions: string[]): void {
   const test = spawnSync(process.execPath, [...conditions, "--input-type=module", "-e", `
     import assert from "node:assert/strict";
-    import { picker } from "@cavetto/sdk";
+    import { clipboard, notifications, picker } from "@cavetto/sdk";
+    assert.equal(clipboard.readText().code, "UNSUPPORTED_CAPABILITY");
+    assert.equal(clipboard.writeText("x").code, "UNSUPPORTED_CAPABILITY");
+    let writes = 0;
+    globalThis.__cavettoCapabilityCall = (...args) => {
+      assert.deepEqual(args, ["clipboard", "write", " 🌸 "]);
+      ++writes;
+      return { ok: true, bytes: 6 };
+    };
+    for (const bad of [null, {}, String.fromCharCode(0), String.fromCharCode(0xd800)]) {
+      assert.equal(clipboard.writeText(bad).code, "INVALID_ARGUMENT");
+    }
+    assert.equal(writes, 0);
+    assert.deepEqual(clipboard.writeText(" 🌸 "), { ok: true, bytes: 6 });
+    assert.equal(writes, 1);
+    globalThis.__cavettoCapabilityCall = (...args) => {
+      assert.deepEqual(args, ["clipboard", "read"]);
+      return { text: " 🌸 " };
+    };
+    assert.deepEqual(clipboard.readText(), { ok: true, text: " 🌸 " });
+    globalThis.__cavettoCapabilityCall = () => ({ status: "denied", text: "discard" });
+    assert.deepEqual(clipboard.readText(), { ok: false, code: "DENIED" });
+    assert.deepEqual(clipboard.writeText("test"), { ok: false, code: "DENIED" });
+    globalThis.__cavettoCapabilityCall = () => ({ status: "unavailable" });
+    assert.equal(clipboard.readText().code, "UNAVAILABLE");
+    delete globalThis.__cavettoCapabilityCall;
+    const send = () => notifications.send({ title: "Reminder" });
+    assert.equal(send().code, "UNSUPPORTED_CAPABILITY");
+    let sends = 0;
+    globalThis.__cavettoCapabilityCall = (id, action, payload) => {
+      assert.deepEqual([id, action, JSON.parse(payload)], ["notifications", "send", { title: "Reminder" }]);
+      return { ok: true, id: ++sends };
+    };
+    for (const bad of [null, {}, { title: " " }, { title: "🌸".repeat(65) }, { title: "t", body: "a".repeat(4097) },
+                       { title: "t", body: null }, { title: "t", icon: "extra" }]) {
+      assert.equal(notifications.send(bad).code, "INVALID_ARGUMENT");
+    }
+    assert.equal(sends, 0);
+    assert.deepEqual(send(), { ok: true, id: 1 });
+    globalThis.__cavettoCapabilityCall = () => ({ status: "denied" });
+    assert.equal(send().code, "DENIED");
+    globalThis.__cavettoCapabilityCall = () => ({ status: "rate_limited" });
+    assert.equal(send().code, "RATE_LIMITED");
+    globalThis.__cavettoCapabilityCall = () => ({ ok: true, id: 0 });
+    assert.equal(send().code, "UNCONFIRMED");
+    delete globalThis.__cavettoCapabilityCall;
     const pick = () => picker.pickText({ kind: "feed" });
     const failed = code => ({ ok: false, code });
     assert.deepEqual(await pick(), failed("UNSUPPORTED_CAPABILITY"));
@@ -307,8 +352,8 @@ try {
   const init = ["init", "notes", "--id=org.example.notes", "--name=我的笔记", "--sdk=" + sdk];
   npm(scratch, ["exec", "--yes", "--package=" + sdk, "--", "cavetto-app", ...init]);
   npm(project, ["install"]);
-  checkPickerModule([]);
-  checkPickerModule(["--conditions=development"]);
+  checkCapabilityModules([]);
+  checkCapabilityModules(["--conditions=development"]);
   assert(!fs.lstatSync(path.join(project, "node_modules/@cavetto/sdk")).isSymbolicLink());
   const source = fs.readFileSync(main, "utf8");
   const readme = fs.readFileSync(path.join(project, "node_modules/@cavetto/sdk/README.md"), "utf8");
@@ -356,6 +401,7 @@ try {
     { id: "org..notes" }, { id: "org.-notes" }, { name: "\n" }, { version: 0 },
     { name: "\uFEFF\u200B \u200D\u2060" }, { name: "Notes\u2028admin" }, { name: "abc\u202Edef" },
     { permissions: ["storage.app", "storage.app"] }, { permissions: ["file.picker", "file.picker"] },
+    { permissions: ["notifications", "notifications"] }, { permissions: ["clipboard", "clipboard"] },
     { permissions: ["file.read"] }, { permissions: ["file.picker", "storage.app", "file.picker"] },
     { installation: {} },
   ]) {
@@ -603,8 +649,24 @@ try {
   await sizes.click("normal");
   assert.equal(sizes.attribute("reading-size", "fontSize"), 16);
 
+  const note = readme.match(/## 粘贴与复制纯文本[\s\S]+?~~~tsx\n([\s\S]+?)\n~~~/)?.[1];
+  assert(note, "Published SDK must include the clipboard example");
+  fs.writeFileSync(main, note);
+  fs.writeFileSync(config, JSON.stringify({ ...valid, permissions: ["clipboard"] }));
+  npm(project, buildDebug);
+  assert.deepEqual(JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8")).capabilities, ["clipboard"]);
+
+  const reminder = readme.match(/## 发送 Linux 桌面通知[\s\S]+?~~~tsx\n([\s\S]+?)\n~~~/)?.[1];
+  assert(reminder, "Published SDK must include the desktop reminder example");
+  fs.writeFileSync(main, reminder);
+  fs.writeFileSync(config, JSON.stringify({ ...valid, permissions: ["notifications"] }));
+  npm(project, buildDebug);
+  assert.deepEqual(JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8")).capabilities, ["notifications"]);
+
   fs.writeFileSync(main, pickFeed);
   for (const permissions of [
+    ["clipboard"], ["clipboard", "notifications", "file.picker", "storage.app"],
+    ["notifications", "file.picker", "storage.app"],
     ["file.picker"], ["storage.app", "file.picker"], ["file.picker", "storage.app"],
   ]) {
     fs.writeFileSync(config, JSON.stringify({ ...valid, permissions }));

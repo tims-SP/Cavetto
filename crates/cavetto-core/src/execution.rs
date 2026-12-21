@@ -290,7 +290,12 @@ impl Core {
         running.owner.enqueue(Box::new(move |ctx| {
             let result = catch_unwind(AssertUnwindSafe(|| callback(ctx)))
                 .unwrap_or_else(|_| Err("application callback panicked".into()));
-            let _ = sender.send(result);
+            if let Err(undelivered) = sender.send(result) {
+                // A dropped Pending leaves the worker responsible for disposing
+                // of application data. A panicking destructor must not strand
+                // later jobs, and there is no receiver left to report it to.
+                drop(catch_unwind(AssertUnwindSafe(|| drop(undelivered))));
+            }
         }))?;
         Ok(Pending {
             owner: subject.clone(),

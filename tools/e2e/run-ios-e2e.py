@@ -218,58 +218,21 @@ def main() -> int:
             k, v = line.split("=", 1)
             build_env[k.strip()] = v.strip()
 
-    def build_target_exe(target_triple: str, source_override: str | None) -> Path:
-        cargo_cmd = [
-            "cargo",
-            "build",
-            "-p",
-            "cavetto-dev-host",
-            "--bin",
-            "cavetto-dev-host-ios",
-            "--target",
-            target_triple,
-        ]
-        if source_override:
-            cargo_cmd.extend(["--locked", "--config", source_override])
-        if args.profile == "release":
-            cargo_cmd.append("--release")
-        cargo_cmd.append("--message-format=json-render-diagnostics")
-        msg_out = subprocess.check_output(cargo_cmd, env=build_env, text=True)
-        found = None
-        mozjs_out = None
-        for line in msg_out.splitlines():
-            if not line.strip().startswith("{"):
-                continue
-            ev = json.loads(line)
-            if ev.get("reason") == "build-script-executed" and "mozjs_sys" in ev["package_id"]:
-                mozjs_out = Path(ev["out_dir"])
-            if (
-                ev.get("reason") == "compiler-artifact"
-                and ev.get("target", {}).get("name") == "cavetto-dev-host-ios"
-                and ev.get("executable")
-            ):
-                found = Path(ev["executable"])
-        assert found and found.is_file(), f"Failed locating compiled cavetto-dev-host-ios binary for {target_triple}"
-        if source_override:
-            if not mozjs_out:
-                raise RuntimeError("Missing mozjs_sys Cargo build script output")
-            ios_spidermonkey.verify_build(found, mozjs_out, target_triple,
-                                          out_dir / f"{target_triple}-build.json")
-        return found
-
     bundle_id = "app.cavetto.devhost"
     with tempfile.TemporaryDirectory(prefix="cavetto-ios-build-") as scratch:
         import ios_spidermonkey
         source_override = ios_spidermonkey.prepare(Path(scratch))
         build_env = ios_spidermonkey.target_environment(build_env)
         if args.build_device_ipa:
-            dev_exe = build_target_exe("aarch64-apple-ios", source_override)
+            dev_exe = ios_spidermonkey.build_executable(
+                "aarch64-apple-ios", source_override, build_env, out_dir, args.profile)
             dev_app_dir = Path("target/ios-dev-app-device/CavettoDevHost.app")
             package_ios_app(dev_exe, dev_app_dir, bundle_id, device=True)
             ipa_path = package_device_ipa(dev_app_dir, Path(args.build_device_ipa))
             print(f"IOS_DEV_IPA_BUILT:{ipa_path}:bytes={ipa_path.stat().st_size}")
 
-        exe_path = build_target_exe("aarch64-apple-ios-sim", source_override)
+        exe_path = ios_spidermonkey.build_executable(
+            "aarch64-apple-ios-sim", source_override, build_env, out_dir, args.profile)
     app_dir = Path("target/ios-dev-app/CavettoDevHost.app")
     package_ios_app(exe_path, app_dir, bundle_id, device=False)
 

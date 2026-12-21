@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -190,12 +190,44 @@ class TestWebTrialEvidence(unittest.TestCase):
                     self.harness.bridge_ready(process, stream, timeout=.1)
                 self.assertNotIn("private-fixture", str(error.exception))
 
+    def test_chromium_keyring_is_private_and_stopped_on_failure(self):
+        harness = self.harness
+        env = {"XDG_RUNTIME_DIR": "/private/run", "DBUS_SESSION_BUS_ADDRESS": "private"}
+        with patch.object(harness.shutil, "which", return_value="/bin/gnome-keyring-daemon"), \
+                patch.object(harness.secrets, "token_hex", return_value="one-use-secret"), \
+                patch.object(harness.subprocess, "Popen") as spawn, \
+                patch.object(harness.subprocess, "run") as wait:
+            daemon = spawn.return_value
+            daemon.stdin = MagicMock()
+            daemon.poll.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "browser failed"):
+                with harness.chromium_keyring(env):
+                    wait.assert_called_once()
+                    self.assertIs(wait.call_args.kwargs["env"], env)
+                    self.assertIs(spawn.call_args.kwargs["env"], env)
+                    self.assertNotIn("one-use-secret", str(spawn.call_args))
+                    daemon.stdin.__enter__.return_value.write.assert_called_once_with(b"one-use-secret")
+                    raise RuntimeError("browser failed")
+            daemon.terminate.assert_called_once()
+            daemon.wait.assert_called_once()
+
+    def test_chromium_without_gnome_keyring_keeps_normal_startup(self):
+        with patch.object(self.harness.shutil, "which", return_value=None), \
+                patch.object(self.harness.subprocess, "Popen") as spawn:
+            with self.harness.chromium_keyring({}):
+                spawn.assert_not_called()
+
     def test_startup_diagnostics_distinguish_missing_layout_without_rpc_payloads(self):
         state = {"hostErrors": ["private"], "frameSeq": 5, "telemetryCount": 4,
                  "browserReports": {"workerBooted": True, "firstContentFrame": {"revision": 3},
                                     "engine": "private", "pageBootId": "private", "sharedArrayBuffer": "private"}}
         query = {"boundsConsistent": False, "matches": [{"name": "private"}]}
         summary = self.harness.startup_summary(state, query)
+        self.assertFalse(self.harness.startup_summary({}, {})["bridgeStateReceived"])
+        waiting = self.harness.startup_summary({"ok": True}, {})
+        self.assertTrue(waiting["bridgeStateReceived"])
+        self.assertFalse(waiting["pageReported"])
+        self.assertTrue(summary["pageReported"])
         self.assertEqual(summary["hostErrorCount"], 1)
         self.assertTrue(summary["workerBooted"])
         self.assertEqual(summary["firstContentRevision"], 3)

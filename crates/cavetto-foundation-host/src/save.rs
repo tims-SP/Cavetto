@@ -1,5 +1,7 @@
 //! Files owns the library lock and recovery record. Core owns authorization,
 //! task lifetime, create-only publication, and independent verification.
+mod activity;
+
 use super::{
     sha256_hex,
     storage::{self, Folder, Receipt, ARTICLE_LIMIT},
@@ -219,7 +221,9 @@ fn reconcile(home: &Path, record: LastSave) -> Receipt {
             sha256: digest,
             bytes: n,
         }) if path == file && digest == sha256 => Some(n),
-        None => None,
+        // An interrupted write and an explicit post-publication uncertainty
+        // both require fresh verification. Neither proves who created the file.
+        None | Some(Receipt::Unknown) => None,
         _ => return Receipt::Unknown,
     };
     let dir = home.join(folder.name());
@@ -294,6 +298,9 @@ mod tests {
     use super::*;
     use cavetto_core::tasks::SaveReceipt;
 
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    mod restart;
+
     const ARTICLE: &[u8] = b"Article\n\nContents\n";
 
     fn writer(home: &Path, state_dir: &Path) -> LibraryWriter {
@@ -360,6 +367,33 @@ mod tests {
         fs::remove_file(&file).unwrap();
         assert!(matches!(restore(), Receipt::Unknown));
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn unknown_publication_is_rechecked_without_claiming_authorship() {
+        let home = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let mut journal = writer(home.path(), state.path());
+        assert!(journal.begin(&|| false).unwrap());
+        let target = home.path().join(&journal.record.file);
+        fs::create_dir(target.parent().unwrap()).unwrap();
+        fs::write(&target, ARTICLE).unwrap();
+        journal
+            .finish(&Status::Failed(SaveError::UnknownOutcome))
+            .unwrap();
+        drop(journal);
+
+        let restore = || reconcile(home.path(), read_record(state.path()).unwrap().unwrap());
+        assert!(matches!(restore(), Receipt::Recovered { bytes, sha256, .. }
+            if bytes == ARTICLE.len() && sha256 == sha256_hex(ARTICLE)));
+        let mut changed = ARTICLE.to_owned();
+        changed[0] = b'B';
+        fs::write(&target, &changed).unwrap();
+        assert!(matches!(restore(), Receipt::Unknown));
+        assert_eq!(fs::read(&target).unwrap(), changed);
+        fs::remove_file(&target).unwrap();
+        assert!(matches!(restore(), Receipt::Unknown));
+        assert!(!target.exists());
     }
 
     #[test]

@@ -14,15 +14,18 @@ specs = ["docs/specs/runtime-and-core.md"]
 contracts = ["CTR-APP-ECOSYSTEM-ARCH", "CTR-APP-UPDATE-0.1", "CTR-HOST-CONTRACT-0.1"]
 concepts = ["CON-CORE-IDENTITY", "CON-SOURCE-GENERATION", "CON-THREE-SPACE-STORAGE", "CON-INSTALL-TRUST", "CON-EXCHANGE-LEASE"]
 [dependencies]
-cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
-cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 cavetto-install = { path = "../cavetto-install", default-features = false }
-same-file = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+thiserror = "2"
+
+# The production WASI worker only verifies caller-supplied application bytes.
+[target.'cfg(not(target_os = "wasi"))'.dependencies]
+cavetto-capability-gateway = { path = "../cavetto-capability-gateway" }
+cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
+same-file = "1"
 sha2 = "0.10"
 tempfile = "3"
-thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]

@@ -5,17 +5,26 @@
 //! decisions. Apps receive references and invocation results, never the registry.
 //! Feature authorization is independent of permission to access the filesystem.
 
+#[cfg(not(target_os = "wasi"))]
 use crate::Subject;
-use std::collections::{BTreeSet, HashMap};
-use std::io::{Read, Seek, SeekFrom};
-use std::time::{Duration, Instant};
+#[cfg(not(target_os = "wasi"))]
+use std::{
+    collections::{BTreeSet, HashMap},
+    io::{Read, Seek, SeekFrom},
+    time::{Duration, Instant},
+};
+#[cfg(not(target_os = "wasi"))]
 use uuid::Uuid;
 
 // Local text slice budgets. Larger resources need a streaming representation.
 pub const MAX_ARTICLE_BYTES: usize = 2 * 1024 * 1024;
+#[cfg(not(target_os = "wasi"))]
 const MAX_OWNER_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(not(target_os = "wasi"))]
 const MAX_OWNER_ITEMS: usize = 128;
+#[cfg(not(target_os = "wasi"))]
 const MAX_LEASES_PER_APP: usize = 256;
+#[cfg(not(target_os = "wasi"))]
 const MAX_TTL: Duration = Duration::from_secs(3600);
 
 /// Exact matches only. The typed calls below implement version 1 of each operation.
@@ -27,6 +36,7 @@ pub enum Operation {
     Save,
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ResourceKey {
     owner: Subject,
@@ -34,6 +44,7 @@ struct ResourceKey {
 }
 
 /// Identifies an immutable revision. Possession alone grants no read access.
+#[cfg(not(target_os = "wasi"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceRef {
     source: ResourceKey,
@@ -44,11 +55,13 @@ pub const MAX_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Immutable temporary copy. Capture it on the owning worker, then move the
 /// result into the registry. A failed preparation publishes no resource.
+#[cfg(not(target_os = "wasi"))]
 pub struct StreamSource {
     file: std::fs::File,
     len: usize,
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl StreamSource {
     pub fn capture(input: impl Read) -> Result<Self, String> {
         let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
@@ -61,11 +74,13 @@ impl StreamSource {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 enum Content {
     Inline(Box<[u8]>),
     Stream(StreamSource),
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl Content {
     fn len(&self) -> usize {
         match self {
@@ -75,14 +90,17 @@ impl Content {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 struct Resource {
     revision: Uuid,
     content: Content,
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Lease(Uuid);
 
+#[cfg(not(target_os = "wasi"))]
 struct Access {
     resource: ResourceRef,
     reader: Subject,
@@ -94,12 +112,14 @@ struct Access {
 
 /// One use. The provider may defer acceptance until its picker confirms a
 /// destination. Dropping this value cancels the request without copying any data.
+#[cfg(not(target_os = "wasi"))]
 #[derive(Debug)]
 pub struct SaveRequest {
     lease: Lease,
     delegation: Uuid,
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[derive(Default)]
 pub struct Exchange {
     providers: BTreeSet<(Subject, Operation, u32)>,
@@ -108,6 +128,7 @@ pub struct Exchange {
     leases: HashMap<Lease, Access>,
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl Exchange {
     pub fn register(
         &mut self,
@@ -473,7 +494,7 @@ impl Exchange {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "wasi")))]
 mod tests {
     use super::*;
     use Operation::{Collect, Save};

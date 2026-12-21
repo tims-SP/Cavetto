@@ -1,0 +1,618 @@
+// Spec: docs/product/features/FTR-ECO-005-independent-apps.md
+// Production host only. Neither the Shell nor an app VM receives the bytes,
+// public key, installation authority or trial receipt.
+import { chooseLocalFile } from "./cavetto-local-file.js";
+import { appStorage, validInstallation, validStorage } from "./app-storage.js";
+import { loadApprovedEntry } from "./verify-app.js";
+
+const MAX_PACKAGE = 32 * 1024 * 1024 + 64;
+const hash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const version = value => Number.isSafeInteger(value) && value > 0;
+
+const validId = id => typeof id === "string" && id.length <= 128 &&
+  /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(id);
+
+function checkRecord(saved, id) {
+  if (!validId(id) || saved?.schema !== 1 || saved.id !== id || !hash(saved.publisher) ||
+      !Array.isArray(saved.publicKey) || saved.publicKey.length !== 32 ||
+      !saved.publicKey.every(n => Number.isInteger(n) && n >= 0 && n <= 255) ||
+      !version(saved.highest) || !hash(saved.digest)) throw Error("Invalid package record");
+  const {active, state, candidate} = saved;
+  if (saved.installation !== undefined && !validInstallation(saved.installation)) {
+    throw Error("Invalid installation");
+  }
+  if (active !== null && (!["a", "b"].includes(active?.slot) || !hash(active.digest) ||
+      !version(active.version) || active.version > saved.highest ||
+      (active.storage !== undefined && (!validStorage(active) || !validInstallation(saved.installation))) ||
+      (state === "stable" && saved.installation !== undefined && !validStorage(active)) ||
+      !version(active.epoch) || !version(active.revision) || !version(active.frame) ||
+      (active.version === saved.highest && active.digest !== saved.digest))) {
+    throw Error("Invalid active release");
+  }
+  if (state === "pending" || state === "activating") {
+    // Interrupted read-only trials from an older site have no private data.
+    // They may be rolled back on reopen, never promoted or granted access.
+    const legacy = saved.installation === undefined && candidate?.storage === undefined;
+    if (candidate?.slot !== (active?.slot === "a" ? "b" : "a") ||
+        candidate.digest !== saved.digest || candidate.version !== saved.highest ||
+        (!legacy && (!validInstallation(saved.installation) || !validStorage(candidate))) ||
+        !version(candidate.epoch) || candidate.epoch === active?.epoch ||
+        typeof candidate.token !== "string" || !candidate.token) throw Error("Invalid trial");
+  } else if (state !== (active ? "stable" : "uninstalled") || candidate !== null) {
+    throw Error("Invalid install state");
+  }
+}
+
+function checkSelection(saved, info, key) {
+  if (saved == null) return;
+  checkRecord(saved, info.id);
+  if (saved.enabled === false || saved.publisher !== info.publisher ||
+      !new Uint8Array(key).every((byte, i) => byte === saved.publicKey[i]) ||
+      saved.candidate || info.version < saved.highest ||
+      (info.version === saved.highest && saved.digest !== info.digest)) {
+    throw Error("The selected release does not match this installation.");
+  }
+}
+
+async function inspect(verify, digest, bytes, key) {
+  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength <= 64 || bytes.byteLength > MAX_PACKAGE ||
+      !(key instanceof ArrayBuffer) || key.byteLength !== 32) throw Error("Invalid package input");
+  const result = await verify(new Uint8Array(bytes.slice(0)), new Uint8Array(key.slice(0)));
+  const info = typeof result === "string" ? JSON.parse(result) : result;
+  if (!validId(info?.id) || typeof info.name !== "string" || !info.name.trim() ||
+      !version(info.version) || !Array.isArray(info.capabilities) ||
+      !info.capabilities.every(cap => typeof cap === "string") ||
+      info.publisher !== await digest(key) || info.digest !== await digest(bytes)) {
+    throw Error("Unverified package");
+  }
+  return info;
+}
+
+function settled(record, active = record.active) {
+  const result = {...record, active, state:active ? "stable" : "uninstalled", candidate:null};
+  if (!active?.storage) delete result.installation;
+  return result;
+}
+
+async function discardTrial(store, record) {
+  const {id, installation, candidate} = record;
+  // A crash may land after persisting the candidate copy but before selecting
+  // it. Only discard that generation, never the previous confirmed slot.
+  if (record.state === "activating" && validInstallation(installation)) {
+    try {
+      const saved = await store.readBusiness(id, installation, candidate.slot, 32 << 20);
+      if (saved?.epoch === candidate.epoch && saved.digest === candidate.digest) {
+        await store.dropBusiness(id, installation, candidate.slot);
+      }
+    } catch {
+      // A stale inactive copy is unreachable. A retry replaces it in full.
+    }
+  }
+  await store.select(id, settled(record));
+}
+
+// Reopen under the workspace single-writer lock. The previous pointer, if
+// any, is the only eligible release. A crash cannot turn a trial into consent.
+async function recover(store, verify, digest, id) {
+  if (!validId(id)) throw Error("Invalid application directory");
+  const record = await store.read(id);
+  if (record == null) return null; // orphaned staging slot before first selection
+  checkRecord(record, id);
+  const key = new Uint8Array(record.publicKey).buffer;
+  if (await digest(key) !== record.publisher) throw Error("Publisher pin mismatch");
+  if (record.candidate) await discardTrial(store, record);
+  if (!record.active) return null;
+  const {slot, version, digest:expected} = record.active;
+  const bytes = await store.load(id, slot, MAX_PACKAGE);
+  const info = await inspect(verify, digest, bytes, key);
+  if (info.id !== id || info.version !== version || info.digest !== expected) {
+    throw Error("Active release mismatch");
+  }
+  return {...info, enabled:record.enabled !== false};
+}
+
+// Only the trusted render adapter holds issue(). A plain object echoed from
+// the VM, even with visible:true or a matching token, cannot be a receipt.
+async function confirmedTrial(trial, candidate, info, signal, storage) {
+  const {id} = info;
+  let receipt;
+  const {token, digest, epoch} = candidate;
+  const issue = proof => {
+    signal.throwIfAborted();
+    if (receipt || proof?.token !== token || proof.id !== id || proof.digest !== digest ||
+        proof.epoch !== epoch || !version(proof.revision) || !version(proof.frame)) throw Error("Wrong trial frame");
+    receipt = Object.freeze({token, id, digest, epoch, revision:proof.revision, frame:proof.frame});
+    return receipt;
+  };
+  const proof = await trial(token, signal, issue, info, epoch, storage);
+  if (!receipt || proof !== receipt) throw Error("No host-confirmed first frame");
+  return {epoch, revision:receipt.revision, frame:receipt.frame};
+}
+
+async function install(store, digest, verify, trial, selection, signal, committing) {
+  const {bytes, key, info} = selection;
+  const {id, publisher, version} = info;
+  const previous = await store.read(id);
+  checkSelection(previous, info, key);
+  if (previous?.active?.digest === info.digest) throw Error("Already installed");
+  const slot = previous?.active?.slot === "a" ? "b" : "a";
+  signal.throwIfAborted();
+  const staged = await store.stage(id, slot, bytes);
+  if (await digest(staged) !== info.digest) throw Error("Incomplete package");
+  const [high, low] = crypto.getRandomValues(new Uint32Array(2));
+  const epoch = (high & 0xffff) * 2 ** 32 + low + 1;
+  if (epoch === previous?.active?.epoch) throw Error("Repeated trial generation");
+  const storage = !info.capabilities.includes("storage.app") ? "not_requested" :
+    selection.allowStorage === true ? "granted" : "denied";
+  const installation = previous?.active && previous.installation || crypto.randomUUID();
+  const candidate = {slot, version, digest:info.digest, token:crypto.randomUUID(), epoch, storage};
+  const record = {schema:1, id, publisher, installation, publicKey:Array.from(new Uint8Array(key)),
+    highest:version, digest:info.digest, active:previous?.active ?? null, state:"pending", candidate};
+  signal.throwIfAborted();
+  await store.select(id, record);
+  let lease;
+  try {
+    const checked = await inspect(verify, digest, staged, key);
+    if (checked.id !== id || checked.version !== version || checked.digest !== info.digest) {
+      throw Error("Staged release changed");
+    }
+    signal.throwIfAborted();
+    const activating = {...record, state:"activating"};
+    await store.select(id, activating);
+    signal.throwIfAborted();
+    lease = await appStorage(store, activating, checked, signal);
+    const painted = await confirmedTrial(trial, candidate, checked, signal, lease.invoke);
+    await lease.stage();
+    const current = await store.read(id);
+    checkRecord(current, id);
+    if (current.state !== "activating" || current.candidate.token !== candidate.token ||
+        current.candidate.epoch !== painted.epoch || current.candidate.storage !== storage ||
+        current.installation !== installation || current.enabled === false ||
+        current.publisher !== publisher || current.digest !== info.digest ||
+        current.highest !== version || current.candidate.slot !== slot ||
+        await digest(await store.load(id, slot, MAX_PACKAGE)) !== info.digest) {
+      throw Error("Stale trial");
+    }
+    signal.throwIfAborted();
+    committing();
+    await store.select(id, settled(record, {slot, version, digest:info.digest, storage, ...painted}));
+  } catch (error) {
+    const current = await store.read(id);
+    if (current?.candidate?.token === candidate.token) {
+      checkRecord(current, id);
+      await discardTrial(store, current);
+    }
+    throw error;
+  } finally { await lease?.close(); }
+}
+
+// Only the host holds invoke. The WASI callback receives the scope to echo,
+// never a grant handle, installation token, store or first-frame issuer.
+function storageBoot(record, entry, generation, invoke, signal) {
+  const {info, source_digest} = entry;
+  const {id, version, publisher, digest} = info;
+  const {installation, candidate, active} = record;
+  const release = candidate ?? active;
+  if (release.storage !== "granted") return {};
+  if (!info.capabilities.includes("storage.app") || typeof invoke !== "function" ||
+      !validInstallation(installation)) throw Error("Missing private storage session");
+  const scope = Object.freeze({id, publisher, digest, installation, generation});
+  let next = 1;
+  return {
+    storage:{scope, source_digest, version, granted:true},
+    async installedStorage(request, worker) {
+      const {sequence, scope:claimed, action, args} = request;
+      if (signal.aborted || worker.aborted || request.id !== "storage.app" ||
+          !Number.isSafeInteger(sequence) || sequence !== next ||
+          Object.keys(scope).some(k => claimed?.[k] !== scope[k]) ||
+          (action !== "get" && (candidate || action !== "set"))) return {status:"denied"};
+      next++;
+      const result = await invoke({id:"storage.app", action, args}, worker);
+      if (signal.aborted || worker.aborted) return {status:"denied"};
+      return {scope, sequence, result};
+    },
+  };
+}
+
+// Core rechecks the exact slot and digest under the selection lock. Each
+// Worker needs a fresh generation, including a stable reopen without a token.
+async function trialBundle(store, approved, token, signal, generation, invoke) {
+  const entry = await loadApprovedEntry(store, {...approved, token}, signal);
+  const {info} = entry;
+  if (info.name !== approved.name ||
+      JSON.stringify(info.capabilities) !== JSON.stringify(approved.capabilities)) {
+    throw Error("Verified entry does not match the approved release");
+  }
+  const record = await store.read(info.id);
+  signal.throwIfAborted();
+  checkRecord(record, info.id);
+  const trial = token !== undefined;
+  const release = trial ? record.candidate : record.active;
+  if (!version(generation) || record.publisher !== info.publisher || record.enabled === false ||
+      record.state !== (trial ? "activating" : "stable") ||
+      release?.version !== info.version || release.digest !== info.digest ||
+      (trial && (release.token !== token || release.epoch !== generation))) {
+    throw Error("Retired release");
+  }
+  return {
+    ...storageBoot(record, entry, generation, invoke, signal),
+    manifest:JSON.stringify({artifact_id:info.id, version:info.version, build_profile:"release",
+      capabilities:info.capabilities, artifact_digest:entry.source_digest, code_revision:entry.code_revision,
+      framework:"solid", artifact_format:"source_js"}),
+    source:entry.source,
+  };
+}
+
+// A single private, disposable draw target. The main Rune page retains
+// its eight live surface namespaces. Only local mutations reach the view.
+function render(view, status, module, epoch, batches, revision, signal, session) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const stop = () => reject(Error("Trial cancelled"));
+    signal.addEventListener("abort", stop, {once:true});
+    view.onload = async () => {
+      const paint = view.paintTrial;
+      delete view.paintTrial;
+      try {
+        signal.throwIfAborted();
+        resolve(await paint(module, epoch, batches, revision, session));
+      } catch { stop(); }
+      finally { signal.removeEventListener("abort", stop); }
+    };
+    view.onerror = stop;
+    view.srcdoc = '<!doctype html><meta charset="utf-8"><script type="module" src="/trial-view.js"></script>';
+    status.after(view);
+    view.scrollIntoView({block:"nearest"});
+  });
+}
+
+export function packageReview(store, digest, {verify, open, hostModule}) {
+  const dialog = document.querySelector("#package-review");
+  if (!dialog?.showModal || self !== top) return null;
+  const file = dialog.querySelector("#package-file");
+  const key = dialog.querySelector("#package-key");
+  const approve = dialog.querySelector("#package-approve");
+  const denyStorage = dialog.querySelector("#package-deny-storage");
+  const close = dialog.querySelector("#package-close");
+  const status = dialog.querySelector('[role="status"]');
+  const details = dialog.querySelector("dl");
+  let session, view;
+  const trial = open && hostModule ? startTrial : null;
+  async function startTrial(token, signal, issue, info, epoch, installedStorage) {
+    const bundle = await trialBundle(store, info, token, signal, epoch, installedStorage);
+    signal.throwIfAborted();
+    const vm = await open(bundle);
+    try {
+      signal.throwIfAborted();
+      vm.signal.throwIfAborted();
+      const {batches, revision} = vm.initial;
+      if (!batches.length || !vm.fitsMailbox(batches)) throw Error("Invalid trial scene");
+      view = document.createElement("iframe");
+      view.title = info.name + " · first frame";
+      view.tabIndex = -1;
+      details.hidden = true;
+      const frame = await render(view, status, hostModule, epoch, batches, revision,
+        AbortSignal.any([signal, vm.signal]));
+      signal.throwIfAborted();
+      vm.signal.throwIfAborted();
+      if (!dialog.open || !view?.isConnected || document.visibilityState !== "visible") {
+        throw Error("Trial closed");
+      }
+      return issue({token, id:info.id, digest:info.digest, frame, epoch, revision});
+    } finally {
+      vm.close();
+    }
+  }
+  function finish() {
+    session?.abort();
+    session = undefined;
+    view?.remove();
+    view = undefined;
+    if (dialog.open) dialog.close();
+    details.replaceChildren();
+    status.textContent = "";
+  }
+  function show() {
+    if (session || dialog.open) return;
+    session = new AbortController();
+    const {signal} = session;
+    let choice, bytes, candidate, busy = false, committing = false;
+    const on = (node, event, fn) => node.addEventListener(event, fn, {signal});
+    const direct = event => event.isTrusted && event.button === 0 && dialog.open && !busy &&
+      !signal.aborted && document.visibilityState === "visible" && navigator.userActivation?.isActive;
+    function reset(message, complete = false) {
+      if (!complete) {
+        view?.remove();
+        view = undefined;
+      }
+      bytes = candidate = undefined;
+      busy = committing = close.disabled = false;
+      details.replaceChildren();
+      details.hidden = key.hidden = approve.hidden = denyStorage.hidden = true;
+      file.hidden = complete;
+      status.textContent = message;
+    }
+    function describe(label, value) {
+      const term = document.createElement("dt"), entry = document.createElement("dd");
+      term.textContent = label;
+      entry.textContent = value;
+      details.append(term, entry);
+    }
+    async function pick(event, isKey) {
+      if (!direct(event) || isKey !== Boolean(bytes) || candidate) return;
+      const extension = isKey ? "pub" : "cavetto";
+      choice = chooseLocalFile(() => direct(event), [extension]);
+      busy = true;
+      const selected = await choice.result;
+      if (signal.aborted) return;
+      if (!selected.file) return reset(selected.code === "CANCELLED"
+        ? "Selection cancelled." : "Could not open the file chooser. Try again.");
+      const input = selected.file;
+      if (!input.name.toLowerCase().endsWith("." + extension) ||
+          (isKey ? input.size !== 32 : input.size <= 64 || input.size > MAX_PACKAGE)) {
+        return reset(isKey ? "Choose a 32-byte public key." : "Choose a valid signed .cavetto package within the size limit.");
+      }
+      if (typeof verify !== "function") {
+        return reset("Package verification is unavailable in this build. Nothing was installed.");
+      }
+      const data = await input.arrayBuffer();
+      if (signal.aborted) return;
+      if (data.byteLength !== input.size) throw Error("File changed");
+      if (!isKey) {
+        bytes = data;
+        busy = false;
+        file.hidden = true;
+        key.hidden = false;
+        status.textContent = "Choose the publisher’s independently obtained .pub file.";
+        key.focus();
+        return;
+      }
+      status.textContent = "Verifying the signed release…";
+      const info = await inspect(verify, digest, bytes, data);
+      const current = await store.read(info.id);
+      checkSelection(current, info, data);
+      if (signal.aborted) return;
+      if (current?.active?.digest === info.digest) return reset("This release is already installed.");
+      candidate = {info, bytes, key:data};
+      describe("Application", info.name);
+      describe("ID", info.id);
+      describe("Version", String(info.version));
+      describe("Publisher fingerprint (SHA-256)", info.publisher);
+      describe("Package digest (SHA-256)", info.digest);
+      describe("Requested permissions", info.capabilities.join(", ") || "None");
+      details.hidden = false;
+      key.hidden = true;
+      busy = false;
+      if (typeof trial !== "function") {
+        status.textContent = "This build cannot safely start an installation trial. Nothing was installed.";
+        return;
+      }
+      const asksStorage = info.capabilities.includes("storage.app");
+      approve.textContent = asksStorage ? "Trust, allow storage and install" : "Trust publisher and install";
+      denyStorage.hidden = !asksStorage;
+      status.textContent = "Check the fingerprint against the publisher’s trusted record before installing." +
+        (asksStorage ? " Allowing storage lets this version read and save private app data, including data from earlier versions." : "") +
+        (info.capabilities.some(id => id !== "storage.app") ? " Other requested permissions are unavailable." : "");
+      approve.hidden = false;
+      close.focus();
+    }
+    for (const button of [file, key]) on(button, "click", event => {
+      pick(event, button === key).catch(() => {
+        if (!signal.aborted) reset("Could not verify this file, publisher or version. Nothing was installed.");
+      });
+    });
+    for (const button of [approve, denyStorage]) on(button, "click", async event => {
+      if (!direct(event) || !candidate || approve.hidden || typeof trial !== "function") return;
+      if (button.hidden) return;
+      candidate.allowStorage = button === approve;
+      busy = true;
+      denyStorage.hidden = approve.hidden = true;
+      status.textContent = "Checking the first frame. Close to cancel.";
+      try {
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+        await navigator.locks.request("cavetto-package-selection", {signal:deadline}, () =>
+          install(store, digest, verify, trial, candidate, deadline, () => {
+            committing = close.disabled = true;
+            status.textContent = "Finishing installation…";
+          }));
+        await review.recover();
+        review.onchange?.();
+        if (!signal.aborted) reset("Installed. This is a read-only view of the first frame.", true);
+      } catch {
+        if (!signal.aborted) reset("Could not complete installation. The previous selection is unchanged.");
+      }
+    });
+    signal.addEventListener("abort", () => choice?.cancel(), {once:true});
+    on(close, "click", finish);
+    on(dialog, "cancel", event => { event.preventDefault(); if (!committing) finish(); });
+    on(dialog, "keydown", event => event.stopPropagation());
+    on(window, "pagehide", finish);
+    on(window, "runepanic", finish);
+    reset("");
+    try { dialog.showModal(); }
+    catch (error) { finish(); throw error; }
+  }
+  const appDialog = document.querySelector("#installed-app");
+  let active;
+  function closeApp() {
+    active?.abort();
+    active = undefined;
+    appDialog?.querySelector("iframe")?.remove();
+    if (appDialog?.open) appDialog.close();
+  }
+
+  function showInstalled(item, reviewOnly) {
+    if (active || session || !item?.enabled || !appDialog || appDialog.open) return;
+    const controller = new AbortController();
+    active = controller;
+    const {signal} = controller;
+    const status = appDialog.querySelector('[role="status"]');
+    const permission = appDialog.querySelector("#installed-permission");
+    const cancel = appDialog.querySelector("#installed-cancel");
+    const close = appDialog.querySelector("#installed-close");
+    const on = (node, type, listener) => node.addEventListener(type, listener, {signal});
+    const direct = event => event.isTrusted && event.button === 0 && appDialog.open &&
+      !signal.aborted && document.visibilityState === "visible" && navigator.userActivation?.isActive;
+    appDialog.querySelector("h2").textContent = item.label;
+    status.textContent = "Checking the installed release…";
+    cancel.hidden = permission.hidden = true;
+    close.disabled = false;
+    on(close, "click", () => { if (!close.disabled) closeApp(); });
+    on(appDialog, "cancel", event => {
+      event.preventDefault();
+      if (!close.disabled) closeApp();
+    });
+    on(appDialog, "keydown", event => event.stopPropagation());
+    on(window, "pagehide", closeApp);
+    on(window, "runepanic", closeApp);
+    try { appDialog.showModal(); }
+    catch { closeApp(); return; }
+
+    // Keep the version and its data pinned until both the Worker and the
+    // final storage operation have retired. Re-check the exact release from
+    // the trusted catalog. A late catalog update cannot redirect this click.
+    let decision;
+    navigator.locks.request("cavetto-package-selection", {signal}, async () => {
+      const row = await store.read(item.id);
+      checkRecord(row, item.id);
+      if (row.state !== "stable" || row.enabled === false || row.active.digest !== item.digest ||
+          row.publisher !== item.publisher || row.active.version !== item.version) {
+        throw Error("Installed release changed");
+      }
+      const approved = {...item, name:item.label};
+      const startup = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+      const hasStorage = validStorage(row.active) && approved.capabilities.includes("storage.app");
+      const granted = hasStorage && row.active.storage === "granted";
+      const stopped = new AbortController();
+      let live = AbortSignal.any([signal, stopped.signal]);
+      let vm, frame, lease;
+      try {
+        if (reviewOnly) {
+          // Verify the signed declaration without running the app or opening
+          // its private data. The previous grant must not be exercised first.
+          const bytes = await store.load(item.id, row.active.slot, MAX_PACKAGE);
+          const info = await inspect(verify, digest, bytes, new Uint8Array(row.publicKey).buffer);
+          startup.throwIfAborted();
+          if (!hasStorage || !info.capabilities.includes("storage.app") || info.id !== item.id ||
+              info.publisher !== item.publisher || info.version !== item.version ||
+              info.digest !== item.digest || info.name !== item.label) throw Error("Stale access review");
+          item.access = {capability:"storage.app", state:row.active.storage};
+          review.onchange?.();
+        } else {
+          const [high, low] = crypto.getRandomValues(new Uint32Array(2));
+          const epoch = (high & 0xffff) * 2 ** 32 + low + 1;
+          if (epoch === row.active.epoch) throw Error("Repeated generation");
+          lease = granted ? await appStorage(store, row, approved, signal) : null;
+          startup.throwIfAborted();
+          // Storage authority lives until this window closes. The first-paint
+          // timeout only limits opening, never an established editing session.
+          const bundle = await trialBundle(store, approved, undefined, signal, epoch, lease?.invoke);
+          startup.throwIfAborted();
+          vm = await open(bundle);
+          startup.throwIfAborted();
+          live = AbortSignal.any([live, vm.signal]);
+          const {batches, revision} = vm.initial;
+          if (!batches.length || !vm.fitsMailbox(batches)) throw Error("Invalid application scene");
+          frame = document.createElement("iframe");
+          frame.title = item.label;
+          await render(frame, status, hostModule, epoch, batches, revision,
+            AbortSignal.any([startup, live]), {
+              signal:live, stop:() => stopped.abort(),
+              dispatch:events => {
+                live.throwIfAborted();
+                return vm.dispatch(events);
+              },
+            });
+          live.throwIfAborted();
+          item.running = true;
+          review.onchange?.();
+        }
+        const summary = item.id + " · v" + item.version + (reviewOnly
+          ? " · Publisher SHA-256 " + item.publisher + " · Declared storage.app" : "");
+        function describeAccess() {
+          if (live.aborted) return;
+          permission.hidden = !hasStorage;
+          permission.textContent = granted ? "Block private storage" : "Allow private storage";
+          cancel.hidden = true;
+          status.textContent = summary + (hasStorage
+            ? granted ? " · Private storage allowed" : " · Private storage blocked"
+            : "");
+        }
+        describeAccess();
+        on(cancel, "click", describeAccess);
+        on(permission, "click", event => {
+          if (!direct(event) || !hasStorage || live.aborted) return;
+          if (cancel.hidden) {
+            const question = granted ? "Block access? Existing data will be kept."
+              : "Allow access to its private data, including earlier versions?";
+            status.textContent = summary + " · " + question + (reviewOnly ? "" : " The app will close.");
+            permission.textContent = reviewOnly ? (granted ? "Confirm block" : "Confirm access")
+              : granted ? "Close and block access" : "Close and allow access";
+            cancel.hidden = false;
+            return;
+          }
+          decision = granted ? "denied" : "granted";
+          permission.hidden = cancel.hidden = true;
+          close.disabled = true;
+          status.textContent = summary + (granted ? " · Blocking private storage…" : " · Allowing private storage…");
+          stopped.abort();
+        });
+        await new Promise(resolve => live.addEventListener("abort", resolve, {once:true}));
+        if (!signal.aborted && !decision) throw Error("Application stopped");
+      } finally {
+        frame?.remove();
+        vm?.close();
+        await lease?.close();
+        item.running = false;
+        review.onchange?.();
+      }
+      if (decision && !signal.aborted) {
+        const latest = await store.read(item.id);
+        checkRecord(latest, item.id);
+        if (latest.state !== "stable" || latest.enabled === false ||
+            latest.installation !== row.installation || latest.publisher !== item.publisher ||
+            latest.active.epoch !== row.active.epoch || latest.active.digest !== item.digest ||
+            latest.active.slot !== row.active.slot || latest.active.version !== item.version ||
+            latest.active.revision !== row.active.revision || latest.active.frame !== row.active.frame ||
+            JSON.stringify(latest.publicKey) !== JSON.stringify(row.publicKey) ||
+            latest.highest !== row.highest || latest.digest !== row.digest ||
+            latest.active.storage !== row.active.storage) throw Error("Stale permission change");
+        signal.throwIfAborted();
+        latest.active.storage = decision;
+        await store.select(item.id, latest);
+        item.access = {capability:"storage.app", state:decision};
+        review.onchange?.();
+        if (!signal.aborted) closeApp();
+      }
+    }).catch(() => {
+      if (signal.aborted) return;
+      permission.hidden = cancel.hidden = true;
+      close.disabled = false;
+      status.textContent = decision ? "Could not confirm the change. Close this window and check access again."
+        : reviewOnly ? "Could not verify access. Close this window and check again."
+        : "The app stopped or could not open. Close this window and try again.";
+    });
+  }
+  const review = {
+    show, launch:item => showInstalled(item, false), reviewStorage:item => showInstalled(item, true),
+    close() { closeApp(); finish(); }, installed:[], incomplete:false,
+    async recover() {
+      const installed = [];
+      let incomplete = false;
+      try {
+        for (const id of await store.ids()) {
+          try {
+            const info = await recover(store, verify, digest, id);
+            // An installed identity alone does not authorize a launch.
+            if (info) installed.push({id, label:info.name, version:info.version,
+              publisher:info.publisher, digest:info.digest, capabilities:info.capabilities,
+              enabled:info.enabled && Boolean(appDialog && trial), running:false});
+          } catch { incomplete = true; }
+        }
+      } catch { incomplete = true; }
+      review.installed = installed;
+      review.incomplete = incomplete;
+    },
+  };
+  return review;
+}

@@ -16,7 +16,7 @@ mod async_context;
     all(feature = "node-compat-web", target_os = "wasi")
 ))]
 mod call_sites;
-#[cfg(all(target_os = "wasi", feature = "devtools"))]
+#[cfg(target_os = "wasi")]
 mod web_capability;
 #[cfg(not(target_os = "wasi"))]
 mod worker;
@@ -110,6 +110,8 @@ struct Context<'a> {
     _engine: JSEngineHandle,
 }
 
+pub(super) const APP_GC_HEAP_BYTES: u32 = 128 << 20;
+
 impl<'a> Context<'a> {
     fn new(engine: JSEngineHandle, state: &'a State) -> Result<Self, String> {
         // mozjs::Runtime::new initializes self-hosted code immediately. The
@@ -120,15 +122,8 @@ impl<'a> Context<'a> {
         // initialization APIs are called on the live context. The async queue
         // is installed before self-hosted initialization as that API requires.
         unsafe {
-            let raw = NonNull::new(js::JS_NewContext(
-                if state.isolated() {
-                    64 << 20
-                } else {
-                    128 << 20
-                },
-                ptr::null_mut(),
-            ))
-            .ok_or("cannot create SpiderMonkey context")?;
+            let raw = NonNull::new(js::JS_NewContext(state.gc_heap_bytes(), ptr::null_mut()))
+                .ok_or("cannot create SpiderMonkey context")?;
             let mut owner = Self {
                 cx: JSContext::from_ptr(raw),
                 _state: state,
@@ -164,6 +159,12 @@ impl<'a> Context<'a> {
             api::SetPromiseRejectionTrackerCallback(cx, Some(track_rejection), data);
             #[cfg(not(target_os = "wasi"))]
             {
+                if let Some(host) = &state.host {
+                    let actual = api::JS_GetGCParameter(cx, js::JSGCParamKey::JSGC_MAX_BYTES);
+                    if actual != host.gc_heap_bytes {
+                        return Err("SpiderMonkey JS GC heap limit mismatch".into());
+                    }
+                }
                 if !api::JS_AddInterruptCallback(cx, Some(check_interrupt)) {
                     return Err("cannot install interrupt callback".into());
                 }
@@ -201,6 +202,8 @@ impl Drop for Context<'_> {
 
 #[cfg_attr(target_os = "wasi", derive(Default))]
 pub(super) struct State {
+    #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+    storage: Option<crate::web_storage::Storage>,
     #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
     picker: crate::picker::PickerTurn,
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
@@ -242,6 +245,21 @@ pub(super) struct State {
 }
 
 impl State {
+    #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+    pub(super) fn with_storage(mut self, storage: Option<crate::web_storage::Storage>) -> Self {
+        self.storage = storage;
+        self
+    }
+
+    fn gc_heap_bytes(&self) -> u32 {
+        #[cfg(target_os = "wasi")]
+        return APP_GC_HEAP_BYTES;
+        #[cfg(not(target_os = "wasi"))]
+        self.host
+            .as_ref()
+            .map_or(64 << 20, |host| host.gc_heap_bytes)
+    }
+
     fn isolated(&self) -> bool {
         #[cfg(target_os = "wasi")]
         {
@@ -388,6 +406,8 @@ pub(crate) enum Input {
 }
 
 pub(crate) struct Completed {
+    #[cfg(not(target_os = "wasi"))]
+    pub thread_cpu: Option<std::time::Duration>,
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     pub exit_code: Option<i32>,
     pub scene: Scene,
@@ -547,7 +567,10 @@ pub(super) fn run(
                 return Err(exception(cx));
             }
             #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
-            if !state.isolated()
+            let install_callback = !state.isolated();
+            #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+            let install_callback = state.storage.is_some();
+            if install_callback
                 && api::JS_DefineFunction(
                     cx,
                     global,
@@ -960,6 +983,8 @@ pub(super) fn run(
             .and_then(|host| host.node.as_ref())
             .map(|node| (node, std::time::Instant::now()));
         let Some((scene, input)) = next(Completed {
+            #[cfg(not(target_os = "wasi"))]
+            thread_cpu: worker::thread_cpu(),
             #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
             exit_code: None,
             scene: state.scene.take(),
@@ -979,6 +1004,10 @@ pub(super) fn run(
         #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
         if let Some((node, begin)) = idle {
             node.borrow_mut().record_wait(begin);
+        }
+        #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+        if let Some(storage) = &state.storage {
+            storage.activate();
         }
         state.scene.replace(scene);
         #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
@@ -1165,6 +1194,12 @@ fn exception(cx: &mut JSContext) -> String {
     // SAFETY: `cx` is a live owning-thread context and its pending-exception
     // state is queried/cleared only here while `value` is a valid rooted handle.
     unsafe {
+        // Avoid allocating a JS string while reporting an engine OOM.
+        #[cfg(not(target_os = "wasi"))]
+        if api::JS_IsThrowingOutOfMemory(cx) {
+            api::JS_ClearPendingException(cx);
+            return "SpiderMonkey out of memory".into();
+        }
         if api::JS_IsExceptionPending(cx) && api::JS_GetPendingException(cx, value.handle_mut()) {
             api::JS_ClearPendingException(cx);
             if let Some(s) = NonNull::new(mozjs::rust::ToString(cx, value.handle())) {
@@ -1216,17 +1251,27 @@ unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> b
 // SAFETY: Registered as `__cavettoCapabilityCall`; SpiderMonkey supplies a live
 // context/argument vector and `callback` catches panics and reports host errors
 // without crossing the C ABI.
-#[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
 unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     let handler = |_state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
+        #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+        if argc < 2 {
+            return Err("missing capability arguments".into());
+        }
         let id = string_arg(cx, args, 0)?;
         let action = string_arg(cx, args, 1)?;
-        let payload = if matches!(id.as_str(), "storage.app" | "file.picker") && argc >= 3 {
+        let payload = if matches!(
+            id.as_str(),
+            "storage.app" | "file.picker" | "notifications" | "clipboard"
+        ) && argc >= 3
+        {
             string_arg(cx, args, 2).ok()
         } else {
             None
         };
-        let response = if id == "file.picker" {
+        let linux_only = matches!(id.as_str(), "notifications" | "clipboard");
+        let response = if linux_only && !cfg!(target_os = "linux") {
+            serde_json::json!({"status":"unsupported"})
+        } else if id == "file.picker" {
             #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
             {
                 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
@@ -1252,7 +1297,13 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
                 .ok_or("missing application host")?
                 .invoke(&id, &action, payload, _state.active.get());
             #[cfg(target_os = "wasi")]
-            let result = web_capability::invoke(&id, &action, payload.as_deref());
+            let result = web_capability::invoke(
+                &id,
+                &action,
+                payload.as_deref(),
+                #[cfg(not(feature = "devtools"))]
+                _state.storage.as_ref(),
+            );
             result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}))
         };
         // SAFETY: `args.rval()` is a live output slot for this native call.

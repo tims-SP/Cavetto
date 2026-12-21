@@ -154,18 +154,7 @@ pub(crate) fn err(e: impl std::fmt::Display) -> String {
 
 pub(crate) use cavetto_install::sha256 as digest;
 
-pub(crate) fn validate_app(app: &str) -> Result<(), String> {
-    if app.is_empty()
-        || app.len() > 128
-        || !app.as_bytes()[0].is_ascii_alphanumeric()
-        || !app
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-    {
-        return Err("invalid app id".into());
-    }
-    Ok(())
-}
+pub(crate) use crate::package::validate_app;
 
 /// Resolve only directories controlled by the host. A missing directory may
 /// be created later, but an existing link must never redirect data or cleanup.

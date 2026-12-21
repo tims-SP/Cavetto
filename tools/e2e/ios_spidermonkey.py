@@ -76,7 +76,7 @@ def verify_build(executable: Path, out_dir: Path, target: str, report: Path) -> 
             value != "0" for name, value in defines.items() if name != "JS_CODEGEN_NONE"):
         raise RuntimeError(f"Unexpected iOS SpiderMonkey compiler configuration: {defines}")
     info = subprocess.check_output(["xcrun", "vtool", "-show-build", str(executable)], text=True)
-    platform = "IOSSIMULATOR" if target.endswith("-sim") else "IOS"
+    platform = "IOS" if target == "aarch64-apple-ios" else "IOSSIMULATOR"
     if not re.search(rf"\bplatform\s+{platform}\b", info):
         raise RuntimeError(f"Unexpected Mach-O platform for {target}: {info}")
     with executable.open("rb") as binary:
@@ -84,3 +84,40 @@ def verify_build(executable: Path, out_dir: Path, target: str, report: Path) -> 
     report.write_text(json.dumps({"target":target, "platform":platform, "vtool":info,
                                   "mozjs_sys_source_sha256":SHA256, "compiler_defines":defines,
                                   "executable_sha256_before_packaging":digest}, indent=2) + "\n")
+
+
+def build_executable(target: str, source_override: str, env: dict, reports: Path,
+                     profile: str, *, product: bool = False) -> Path:
+    """Use this invocation's executable and build-script output for both iOS hosts."""
+    if target not in ("aarch64-apple-ios", "aarch64-apple-ios-sim", "x86_64-apple-ios"):
+        raise ValueError("Unsupported iOS target")
+    if profile not in ("debug", "release") or product and profile != "release":
+        raise ValueError("The iOS product requires a release build")
+    name = "cavetto-dev-host-ios"
+    command = ["cargo", "build", "--locked", "--config", source_override,
+               "-p", "cavetto-dev-host", "--bin", name, "--target", target,
+               "--message-format=json-render-diagnostics"]
+    if profile == "release":
+        command.append("--release")
+    if product:
+        # This feature owns the release scripts, manifests, Deck and welcome feed.
+        command.extend(["--no-default-features", "--features", "bundled-desktop"])
+    output = subprocess.check_output(command, env=env, text=True)
+    executable = mozjs_out = None
+    for line in output.splitlines():
+        if not line.strip().startswith("{"):
+            continue
+        event = json.loads(line)
+        if event.get("reason") == "build-script-executed" and "mozjs_sys" in event["package_id"]:
+            mozjs_out = Path(event["out_dir"])
+        if (event.get("reason") == "compiler-artifact"
+                and event["target"]["name"] == name and event.get("executable")):
+            features = set(event.get("features", []))
+            if product and ("bundled-desktop" not in features or
+                            features.intersection({"control-server", "devtools"})):
+                raise RuntimeError("Unexpected iOS product features")
+            executable = Path(event["executable"])
+    if not executable or not executable.is_file() or not mozjs_out:
+        raise RuntimeError(f"Missing iOS executable or SpiderMonkey build output for {target}")
+    verify_build(executable, mozjs_out, target, reports / f"{target}-build.json")
+    return executable

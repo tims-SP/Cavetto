@@ -9,6 +9,9 @@ export const sections = [
   { id: "settings", label: "Settings" },
 ] as const;
 
+export type InstalledAccessState = "checking" | "unavailable" | "granted" | "denied" | "revoked"
+  | "unsupported" | "not_requested" | "prompt_required";
+
 interface Installed {
   id: string;
   label: string;
@@ -18,6 +21,7 @@ interface Installed {
   publisher: string | null;
   capabilities?: readonly string[];
   digest?: string | null;
+  access?: { capability: "storage.app" | "file.picker"; state: InstalledAccessState };
 }
 
 export interface Mounted {
@@ -61,6 +65,7 @@ interface Projection {
   access?: { available: boolean; unreadable: boolean; links: readonly Connection[] };
   apps: readonly Mounted[];
   tasks: readonly Task[] | null;
+  activityWatch?: { selected: string | null; updated: boolean; error: boolean } | null;
   latestSave?: { status: string; bytes?: number } | null;
   revision: number;
   findRequest?: boolean;

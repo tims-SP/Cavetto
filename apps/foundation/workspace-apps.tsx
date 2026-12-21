@@ -9,15 +9,26 @@ export interface AppsProps extends PaneProps {
   clearSearch: () => void;
 }
 
+type Installed = NonNullable<PaneProps["state"]["workspace"]>["installed"][number];
+
+function sameRelease(selected: Installed, current: Installed) {
+  return selected.id === current.id && selected.version === current.version
+    && selected.publisher === current.publisher && selected.digest === current.digest;
+}
+
 function InstalledApps(props: PaneProps & { initialQuery?: string }) {
   const [query, setQuery] = createSignal(untrack(() => props.initialQuery ?? ""));
-  const [details, setDetails] = createSignal("");
+  // Keep the inspected release while the native manager changes the live catalog.
+  // Running and enabled are properties of the installation, not the signed package.
+  const [details, setDetails] = createSignal<{ app: Installed; focused: boolean }>();
+  const focused = () => details()?.focused ? details()?.app : undefined;
   const installed = () => props.state.workspace?.installed ?? [];
   const matching = createMemo(() => {
     const term = searchKey(query().trim());
     // Preserve catalog positions. Launch gestures are tied to these IDs by Host.
     return installed().map((_, index) => index).filter(index => {
       const app = installed()[index];
+      if (focused()) return app?.id === focused()?.id;
       return app && (searchKey(app.label + " " + app.id).includes(term)
         || app.capabilities?.some(id => searchKey(id).includes(term)));
     });
@@ -46,18 +57,53 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
             : "Open the Cavetto desktop app to check installed packages."}
         </label>
       </Show>
+      <Show when={focused()}>
+        {selection => (
+          <column minWidth={0} gap={6}>
+            <row>
+              <Action id="apps-back" compact onClick={() => setDetails(undefined)}>Back to results</Action>
+            </row>
+            <label id="apps-focus" width="full" color={theme().ink} fontSize={14}>
+              {"Selected · " + selection().id + " · v" + selection().version}
+            </label>
+            <Show when={!matching().length && !props.state.workspace?.catalogLoading}>
+              <label id="apps-missing" role="status" color={theme().warn}>
+                This app is no longer in the verified list.
+              </label>
+            </Show>
+            <Show when={matching().length && props.state.workspace?.managerAvailable}>
+              <label id="apps-manager-help" width="full" color={theme().muted} fontSize={13}>
+                {props.state.workspace?.managerOpen
+                  ? "Select this ID in the package manager. Return here to check the result."
+                  : "Choose Manage packages and select this ID to change the installation."}
+              </label>
+            </Show>
+          </column>
+        )}
+      </Show>
       <Show when={installed().length}>
-        <Input id="apps-search" theme={theme().name} name="Find installed apps"
-          placeholder="Find by name, app ID or capability"
-          value={query()} onInput={value => setQuery(value)} />
-        <Show when={!matching().length}>
+        <Show when={!focused()}>
+          <Input id="apps-search" theme={theme().name} name="Find installed apps"
+            placeholder="Find by name, app ID or capability"
+            value={query()} onInput={value => setQuery(value)} />
+        </Show>
+        <Show when={!focused() && !matching().length}>
           <label id="apps-no-match" color={theme().muted}>No matching apps.</label>
         </Show>
         <For each={matching()}>
           {(index: number) => {
             const app = () => installed()[index];
-            const expanded = () => details() === app()?.id;
-            const canLaunch = () => !props.state.workspace?.catalogLoading && !app()?.running
+            const expanded = () => {
+              const current = app();
+              const selected = details()?.app;
+              return !!(current && selected && sameRelease(selected, current));
+            };
+            const changed = () => !!focused() && !expanded();
+            function inspect(focus: boolean) {
+              const current = app();
+              if (current) setDetails({ app: current, focused: focus });
+            }
+            const canLaunch = () => !changed() && !props.state.workspace?.catalogLoading && !app()?.running
               && app()?.enabled && !!app()?.publisher && !!app()?.digest;
             return (
               <column minWidth={0} gap={8}>
@@ -66,12 +112,17 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     <Heading level={3}>{app()?.label}</Heading>
                     <label color={theme().muted} fontSize={13}>{app()?.id + " · v" + app()?.version}</label>
                   </column>
-                  <Action id={"apps-info-" + index} compact onClick={() =>
-                    setDetails(expanded() ? "" : app()?.id ?? "")}>{expanded() ? "Close" : "Details"}</Action>
+                  <Show when={!focused() || changed()}>
+                    <Action id={"apps-info-" + index} compact onClick={() =>
+                      expanded() ? setDetails(undefined) : inspect(!!focused())}>
+                      {changed() ? "Review changes" : expanded() ? "Close" : "Details"}
+                    </Action>
+                  </Show>
                   <Show when={canLaunch()} fallback={
                     <label id={"apps-status-" + index} role="status" color={app()?.running ? theme().ink : theme().warn}>
                       {app()?.running ? "Running in this workspace"
                         : props.state.workspace?.catalogLoading ? "Checking"
+                        : changed() ? "Package changed"
                         : !app()?.enabled ? "Disabled" : !app()?.publisher ? "Publisher unverified" : "Package unverified"}
                     </label>
                   }>
@@ -82,6 +133,11 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                 <Show when={expanded()}>
                   <column id={"apps-details-" + index} minWidth={0} gap={8} padding={12} radius={10}
                     background={theme().group}>
+                    <Show when={!focused() && props.state.workspace?.managerAvailable && app()?.publisher && app()?.digest}>
+                      <row>
+                        <Action id={"apps-focus-" + index} compact onClick={() => inspect(true)}>Focus on this app</Action>
+                      </row>
+                    </Show>
                     <Heading level={3}>Declared capabilities</Heading>
                     <label id={"apps-capabilities-" + index} fontSize={13} color={theme().ink}>
                       {app()?.capabilities?.join(", ") || (app()?.capabilities ? "None" : "No manifest available.")}
@@ -122,16 +178,23 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
   );
 }
 
-function Connections(props: PaneProps) {
+type BuiltIn = (typeof applications)[number];
+
+function related(link: Connection, id: BuiltIn["id"]) {
+  return id === "board" || (id === "reader" && link.capability === "collect")
+    || (id === "files" && link.capability === "save");
+}
+
+function Connections(props: PaneProps & { app?: BuiltIn }) {
   const access = () => props.state.workspace?.access;
   return (
-    <Box title="App connections">
+    <Box title={props.app ? props.app.label + " connections" : "App connections"}>
       <Show when={access()?.unreadable}>
         <label id="provider-access-error" role="alert" color={theme().bad}>
           Connections are paused. Check profile access before reopening Cavetto.
         </label>
       </Show>
-      <For each={access()?.links || []}>
+      <For each={access()?.links.filter(link => !props.app || related(link, props.app.id)) ?? []}>
         {(link: Connection) => {
           const collect = link.capability === "collect";
           const prefix = "provider-" + link.capability + "-";
@@ -188,7 +251,7 @@ function Connections(props: PaneProps) {
   );
 }
 
-function BuiltInApps(props: PaneProps) {
+function BuiltInApps(props: PaneProps & { review: (app: BuiltIn) => void }) {
   const [expanded, setExpanded] = createSignal("");
   const mounted = (id: string) => props.state.workspace?.apps.find(app => app.name === id);
   return (
@@ -222,18 +285,20 @@ function BuiltInApps(props: PaneProps) {
                           </label>
                         )}
                       </Show>
-                      <Show when={props.state.workspace?.access?.links}>
-                        {links => (
-                          <For each={links().filter(link => item.id === "board"
-                            || (link.capability === "collect" && item.id === "reader")
-                            || (link.capability === "save" && item.id === "files"))}>
-                            {link => (
-                              <label color={theme().muted} fontSize={13}>
-                                {link.capability + " · " + (link.allowed ? "Allowed" : "Not allowed")}
-                              </label>
-                            )}
-                          </For>
+                      <For each={props.state.workspace?.access?.links.filter(link => related(link, item.id)) ?? []}>
+                        {link => (
+                          <label color={theme().muted} fontSize={13}>
+                            {link.capability + " · " + (link.allowed ? "Allowed" : "Not allowed")}
+                          </label>
                         )}
+                      </For>
+                      <Show when={props.state.workspace?.access?.links.some(link => related(link, item.id))
+                        && !props.state.workspace?.access?.links.some(link => link.confirming)}>
+                        <row>
+                          <Action id={"builtin-connections-" + item.id} compact onClick={() => props.review(item)}>
+                            Review connections
+                          </Action>
+                        </row>
                       </Show>
                     </column>
                   )}
@@ -250,15 +315,45 @@ function BuiltInApps(props: PaneProps) {
   );
 }
 
-export function Apps(props: AppsProps) {
+function AppList(props: PaneProps) {
+  const [selected, setSelected] = createSignal<BuiltIn | undefined>(previous => {
+    const workspace = props.state.workspace;
+    return previous && workspace?.apps.some(app => app.name === previous.id)
+      && workspace.access?.links.some(link => related(link, previous.id)) ? previous : undefined;
+  });
+  function back() {
+    if (props.state.workspace?.access?.links.some(link => link.confirming)) {
+      props.request("dismiss_provider_access");
+    }
+    setSelected(undefined);
+  }
+  // Mount only one copy of the Host-bound approval controls, including in a filtered review.
   return (
-    <Show when={props.state.workspace?.managerAvailable && props.installedSearch} keyed fallback={
+    <Show when={selected()} keyed fallback={
       <>
         <Show when={props.state.workspace?.access}>
           <Connections state={props.state} request={props.request} />
         </Show>
-        <BuiltInApps state={props.state} request={props.request} />
+        <BuiltInApps state={props.state} request={props.request} review={item => setSelected(item)} />
       </>
+    }>
+      {app => (
+        <column gap={12} minWidth={0} flexShrink={0}>
+          <row gap={8} flexWrap={true}>
+            <Action id="connections-back" compact onClick={back}>Back to apps</Action>
+            <DestinationAction name={app.id} label={app.label} state={props.state} request={props.request} />
+          </row>
+          <Connections state={props.state} request={props.request} app={app} />
+        </column>
+      )}
+    </Show>
+  );
+}
+
+export function Apps(props: AppsProps) {
+  return (
+    <Show when={props.state.workspace?.managerAvailable && props.installedSearch} keyed fallback={
+      <AppList state={props.state} request={props.request} />
     }>
       {search => (
         <column gap={12} minWidth={0} flexShrink={0}>

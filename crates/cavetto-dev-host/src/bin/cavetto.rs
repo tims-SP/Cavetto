@@ -11,7 +11,7 @@ use cavetto_core::{
     app::{default_data_dir, InstalledApp},
     Core,
 };
-use cavetto_dev_host::{start_host, BundleSource, HostRuntimeInit};
+use cavetto_dev_host::{start_host, start_signed_host, BundleSource, HostRuntimeInit, LaunchLimits};
 use cavetto_install::Lease;
 use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
@@ -35,6 +35,11 @@ struct Args {
     /// Open a signed app already installed for this user.
     #[arg(long, value_name = "ID", conflicts_with = "feed")]
     app: Option<String>,
+
+    /// Inline JSON with turn_ms, gc_heap_bytes, total_workers and group_workers.
+    /// Only this Runtime counts main workers. The selected app forms its own group.
+    #[arg(long, value_name = "JSON", requires = "app", conflicts_with = "check")]
+    runtime_policy: Option<LaunchLimits>,
 
     /// Open the trusted application manager for this profile.
     #[arg(long, conflicts_with_all = ["app", "feed", "check", "install"])]
@@ -130,7 +135,7 @@ fn run(args: Args) -> Result<()> {
             .join("host");
         let app = Arc::new(core.begin_trusted_app(&id)?);
         let candidate = app.needs_confirmation.then_some(app.info.version);
-        let result = open_installed(core, app, &cache);
+        let result = open_installed(core, app, &cache, args.runtime_policy);
         return match candidate {
             Some(version) => result.with_context(|| trial::failure(&root, &id, version)),
             None => result,
@@ -163,14 +168,18 @@ fn run(args: Args) -> Result<()> {
     show(init, "Cavetto".into())
 }
 
-fn open_installed(core: Core, app: Arc<InstalledApp>, cache: &Path) -> Result<()> {
+fn open_installed(
+    core: Core,
+    app: Arc<InstalledApp>,
+    cache: &Path,
+    limits: Option<LaunchLimits>,
+) -> Result<()> {
     // A confirmed application now owns its own VM lease. Release the
     // profile transaction before starting any publisher-supplied code.
     let trial = app.needs_confirmation.then_some(core);
-    let init = start_host(
-        BundleSource::SignedApp(app.clone()),
-        "solid".into(),
-        "release".into(),
+    let init = start_signed_host(
+        app.clone(),
+        limits,
         cache,
         Arc::new(RuneUiBackend::for_application(DESKTOP_ID)),
     )
@@ -282,6 +291,16 @@ mod tests {
                 "The application window closed unexpectedly: Broken pipe"
             );
         }
+    }
+
+    #[test]
+    fn runtime_policy_requires_an_installed_launch() {
+        let policy = r#"{"turn_ms":500,"gc_heap_bytes":33554432,"total_workers":1,"group_workers":1}"#;
+        let args = ["cavetto", "--runtime-policy", policy];
+        let app = "--app=org.example.notes";
+        assert!(Args::try_parse_from(args).is_err());
+        assert!(Args::try_parse_from(args.into_iter().chain([app, "--check"])).is_err());
+        assert!(Args::try_parse_from(args.into_iter().chain([app])).is_ok());
     }
 
     #[test]

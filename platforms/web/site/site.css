@@ -1,0 +1,78 @@
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #151714;
+  color: #f4f1ea;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+#startup:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  background: #151714;
+}
+#startup section { max-width: 26rem; padding: 2rem; text-align: center; }
+#startup img { border-radius: 22%; }
+#startup h1 { margin: .5rem 0; font-weight: 600; letter-spacing: -.04em; }
+#startup p { margin: 0 0 1rem; color: #caccbe; }
+#notice:not([hidden]) {
+  position: fixed;
+  z-index: 10002;
+  inset: auto 1rem 1rem auto;
+  max-width: min(26rem, 80vw);
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  background: #272926;
+  color: #f4f1ea;
+  border-radius: .75rem;
+  padding: 1rem;
+}
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: .6rem 1rem;
+  cursor: pointer;
+  background: #a8c5ae;
+  color: #151714;
+  border: 0;
+  border-radius: .5rem;
+}
+button:hover { background: #c5deca; }
+button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+
+#package-review, #installed-app {
+  color: inherit;
+  background: #272926;
+  border: 1px solid #565a55;
+  border-radius: 1rem;
+  width: min(30rem, 80vw);
+  max-height: 80vh;
+  overflow: auto;
+  padding: 1.25rem;
+}
+#package-review::backdrop, #installed-app::backdrop { background: rgb(0 0 0 / 65%); }
+#package-review h2, #installed-app h2 { margin: 0; font-size: 1.3rem; }
+#package-review dt { margin-top: .6rem; color: #caccbe; }
+#package-review dd { margin: 0; font: .95rem/1.4 monospace; overflow-wrap: anywhere; }
+#package-review footer, #installed-app footer { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: end; }
+#package-close, #installed-close, #installed-cancel { color: inherit; background: #484b46; }
+#package-review button:disabled { opacity: .65; cursor: wait; }
+#package-review iframe, #installed-app iframe {
+  display: block;
+  width: 100%;
+  height: min(44vh, 24rem);
+  border: 0;
+  margin-bottom: 1rem;
+}
+
+#installed-app { width: min(48rem, 86vw); }
+#installed-app header { display: flex; gap: 1rem; align-items: center; justify-content: space-between; }
+#installed-app h2 { overflow-wrap: anywhere; }
+#installed-app p { color: #caccbe; font-size: .9rem; overflow-wrap: anywhere; }
+#installed-app iframe { height: min(54vh, 32rem); }

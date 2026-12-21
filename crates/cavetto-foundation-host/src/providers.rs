@@ -846,47 +846,62 @@ impl BooksState {
         self.commit(business, next)
     }
 
-    pub fn bookmark(&mut self, business: &Path) -> Result<(), String> {
-        let id = self.current.clone().ok_or("select a book first")?;
-        let position = self.positions.get(&id).copied().unwrap_or(0);
-        let (_, book) = self.open(business, &id)?;
-        if position >= book.passages.len() {
-            return Err("bookmark position is outside the book".into());
+    pub fn store_bookmarks(
+        &mut self,
+        business: &Path,
+        id: &str,
+        position: usize,
+        bookmarks: Vec<usize>,
+    ) -> Result<(), String> {
+        if self.current.as_deref() != Some(id)
+            || self.positions.get(id).copied().unwrap_or(0) != position
+        {
+            return Err("stale book position".into());
+        }
+        let (_, book) = self.open(business, id)?;
+        let count = book.passages.len();
+        let prior = self.bookmarks.get(id).map(Vec::as_slice).unwrap_or_default();
+        // Reject stale snapshots that would overwrite edits at other passages.
+        if position >= count
+            || bookmarks.len() > count
+            || bookmarks.iter().any(|&mark| mark >= count)
+            || !bookmarks.windows(2).all(|pair| pair[0] < pair[1])
+            || prior
+                .iter()
+                .filter(|&&mark| mark != position)
+                .ne(bookmarks.iter().filter(|&&mark| mark != position))
+        {
+            return Err("invalid or stale bookmark update".into());
+        }
+        if prior == bookmarks.as_slice() {
+            return Ok(());
         }
         let mut next = self.clone();
-        let marks = next.bookmarks.entry(id).or_default();
-        if let Some(index) = marks.iter().position(|item| *item == position) {
-            marks.remove(index);
-        } else {
-            marks.push(position);
-            marks.sort_unstable();
-            marks.dedup();
-        }
+        next.bookmarks.insert(id.to_owned(), bookmarks);
         next.status = "Bookmark updated".into();
         self.commit(business, next)
     }
 
-    pub fn excerpt(&mut self, business: &Path) -> Result<(), String> {
-        let id = self.current.clone().ok_or("select a book first")?;
-        let (record, book) = self.open(business, &id)?;
-        let position = self
-            .positions
-            .get(&id)
-            .copied()
-            .unwrap_or(0)
-            .min(book.passages.len().saturating_sub(1));
-        let mut next = self.clone();
-        let excerpt = book.excerpt(position, &record.revision);
-        if !self
-            .excerpts
-            .iter()
-            .any(|item| item.revision == excerpt.revision && item.passage == excerpt.passage)
+    pub fn append_excerpt(
+        &mut self,
+        business: &Path,
+        revision: &str,
+        position: usize,
+        index: usize,
+    ) -> Result<(), String> {
+        let id = self.current.as_deref().ok_or("select a book first")?;
+        if index != self.excerpts.len()
+            || index >= MAX_EXCERPTS
+            || self.positions.get(id).copied().unwrap_or(0) != position
         {
-            if self.excerpts.len() >= MAX_EXCERPTS {
-                return Err("excerpt collection is full".into());
-            }
-            next.excerpts.push(excerpt);
+            return Err("invalid or stale excerpt write".into());
         }
+        let (record, book) = self.open(business, id)?;
+        if record.revision != revision || position >= book.passages.len() {
+            return Err("stale excerpt source".into());
+        }
+        let mut next = self.clone();
+        next.excerpts.push(book.excerpt(position, revision));
         next.status = "Excerpt saved".into();
         self.commit(business, next)
     }
@@ -961,13 +976,13 @@ impl BooksState {
             let chapter_title = book.chapters.get(chapter).map(|(_, title)| title.clone()).unwrap_or_default();
             json!({
                 "id": record.id,
+                "revision": record.revision,
                 "title": book.title,
                 "author": book.author,
                 "chapter": chapter_title,
                 "position": position,
                 "passages": book.passages.len(),
                 "text": book.passages.get(position).cloned().unwrap_or_default(),
-                "bookmarked": self.bookmarks.get(&record.id).is_some_and(|marks| marks.contains(&position)),
                 "bookmarks": self.bookmarks.get(&record.id).cloned().unwrap_or_default(),
             })
         });
@@ -1506,8 +1521,9 @@ mod tests {
         let before = books.payload(&home, &business);
         fs::write(home.join("next.txt"), "A second book").unwrap();
         assert!(books.page(&business, 1).is_err());
-        assert!(books.bookmark(&business).is_err());
-        assert!(books.excerpt(&business).is_err());
+        assert!(books.store_bookmarks(&business, &book_id, 0, vec![0]).is_err());
+        let revision = books.shelf[0].revision.clone();
+        assert!(books.append_excerpt(&business, &revision, 0, 0).is_err());
         assert!(books.import(&business, &home, "next.txt").is_err());
         assert!(!asset_path(&business, "books", &short(b"A second book"))
             .unwrap()
@@ -1592,7 +1608,8 @@ mod tests {
         assert!(books.select(&dir, &b).is_err());
         assert_eq!(books.payload(&home, &dir)["current"]["text"], "Second page");
         fs::write(asset_path(&dir, "books", &a).unwrap(), b"corrupt").unwrap();
-        assert!(books.excerpt(&dir).is_err());
+        let revision = books.shelf[0].revision.clone();
+        assert!(books.append_excerpt(&dir, &revision, 1, 0).is_err());
         let unavailable = books.payload(&home, &dir);
         assert!(unavailable["current"].is_null());
         assert!(unavailable["status"]
@@ -1652,15 +1669,31 @@ mod tests {
         let mut state = BooksState::default();
         state.import(&business, &root, "notes.txt").unwrap();
         state.page(&business, 1).unwrap();
-        state.bookmark(&business).unwrap();
-        state.excerpt(&business).unwrap();
+        let id = state.current.clone().unwrap();
+        assert!(state.store_bookmarks(&business, "other", 1, vec![1]).is_err());
+        assert!(state.store_bookmarks(&business, &id, 0, vec![0]).is_err());
+        for invalid in [vec![1, 1], vec![usize::MAX], vec![0, 1]] {
+            assert!(state.store_bookmarks(&business, &id, 1, invalid).is_err());
+        }
+        state.store_bookmarks(&business, &id, 1, vec![1]).unwrap();
+        state.store_bookmarks(&business, &id, 1, vec![1]).unwrap();
+        let revision = state.shelf[0].revision.clone();
+        assert!(state.append_excerpt(&business, "other", 1, 0).is_err());
+        assert!(state.append_excerpt(&business, &revision, 0, 0).is_err());
+        assert!(state.append_excerpt(&business, &revision, 1, 1).is_err());
+        state.append_excerpt(&business, &revision, 1, 0).unwrap();
+        assert!(state.append_excerpt(&business, &revision, 1, 0).is_err());
         assert_eq!(state.shelf.len(), 1);
         assert_eq!(state.excerpts.len(), 1);
         let payload = state.payload(&root, &business);
         assert_eq!(payload["current"]["position"], 1);
-        assert_eq!(payload["current"]["bookmarked"], true);
+        assert_eq!(payload["current"]["bookmarks"], json!([1]));
+        assert_eq!(payload["current"]["revision"], revision);
         let mut restored = BooksState::load(&business).unwrap();
         assert_eq!(restored.current, state.current);
+        assert_eq!(restored.bookmarks[&id], [1]);
+        restored.store_bookmarks(&business, &id, 1, vec![]).unwrap();
+        assert!(BooksState::load(&business).unwrap().bookmarks[&id].is_empty());
         restored.page(&business, -5).unwrap();
         assert_eq!(restored.positions[&restored.current.clone().unwrap()], 0);
         assert!(BooksState::default().page(&business, 1).is_err());

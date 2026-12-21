@@ -11,11 +11,18 @@ function digest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/** @param {string} file */
-function workspaceRenderer(file) {
-  if (file.startsWith(path.resolve("apps/solid") + path.sep)) return "./solid-renderer.js";
-  const relative = path.relative(path.dirname(file), path.resolve("renderers/solid.js")).replaceAll("\\", "/");
-  return relative.startsWith(".") ? relative : "./" + relative;
+/**
+ * @param {string} file
+ * @param {string} [root]
+ * @param {typeof path} [paths]
+ * @returns {string}
+ */
+export function workspaceRenderer(file, root = process.cwd(), paths = path) {
+  if (file.startsWith(paths.resolve(root, "apps/solid") + paths.sep)) return "./solid-renderer.js";
+  const renderer = paths.resolve(root, "renderers/solid.js");
+  const specifier = paths.relative(paths.dirname(file), renderer).replaceAll("\\", "/");
+  // Windows returns an absolute path when the source and renderer are on different drives.
+  return paths.isAbsolute(specifier) || specifier.startsWith(".") ? specifier : "./" + specifier;
 }
 
 // Solid universal preserves the source position of the JSX tag, but creates
@@ -174,6 +181,13 @@ async function publish(directory, files) {
   }
 }
 
+/** @param {boolean} release @returns {Record<string, string>} */
+export function buildDefines(release) {
+  // Scene also runs as an unbundled browser module, where process may be absent.
+  const mode = JSON.stringify(release ? "production" : "development");
+  return { "process.env.NODE_ENV": mode, "globalThis.process.env.NODE_ENV": mode };
+}
+
 /**
  * @param {{
  *   entry: string, output: string, artifactId: string, framework: string, profile: string,
@@ -205,7 +219,7 @@ export async function buildApplication({ entry, output, artifactId, framework, p
     minify: release,
     sourcemap: release ? false : "both",
     metafile: true,
-    define: { "process.env.NODE_ENV": JSON.stringify(release ? "production" : "development") },
+    define: buildDefines(release),
     conditions: release ? ["browser", "module", "default"] : ["development", "browser", "module", "default"],
     plugins: [
       // The default file reader handles all remaining modules after loader hooks.

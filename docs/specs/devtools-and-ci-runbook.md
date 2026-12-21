@@ -181,7 +181,7 @@ python3 tools/e2e/run-linux-debugger.py --dev-home "$CAVETTO_DEV_HOME" \
 
 ### Linux 原生签名应用管理（`FTR-ECO-005`）
 
-准备包含工作台的 Linux `cavetto` 可执行文件、带 `bin/cavetto-dev` 的开发套件和可独立安装的 SDK npm 包。把三个路径分别赋给 `CAVETTO_DESKTOP`、`CAVETTO_DEV_HOME` 和 `SDK_TARBALL`。安装开发套件要求的 Node.js、npm、Python 3、Pillow、Xvfb、xauth、xfwm4、xprop、xdotool、ImageMagick 的 `import`、D-Bus、`gdbus`、xdg-desktop-portal、xdg-desktop-portal-gtk、Tesseract 和英语识别数据。需可读取本用户的 Linux `/proc` 进程元数据。
+准备包含工作台的 Linux `cavetto` 可执行文件、带 `bin/cavetto-dev` 的开发套件和可独立安装的 SDK npm 包。把三个路径分别赋给 `CAVETTO_DESKTOP`、`CAVETTO_DEV_HOME` 和 `SDK_TARBALL`。安装开发套件要求的 Node.js、npm、Python 3、Pillow、Xvfb、xauth、xfwm4、xprop、xdotool、xclip、ImageMagick 的 `import`、D-Bus、`gdbus`、xdg-desktop-portal、xdg-desktop-portal-gtk、Tesseract 和英语识别数据。需可读取本用户的 Linux `/proc` 进程元数据。
 
 ```sh
 python3 tools/e2e/run-linux-manager.py \
@@ -220,6 +220,23 @@ python3 tools/e2e/run-linux-manager.py --compact \
 同一项目的双端开发、受控发布、下载后另一个用户通过图形界面安装和两次宿主重启，见[独立应用完整验收](../product/features/FTR-ECO-005-independent-apps.md#acceptance)。
 
 该项目沿用 SDK 名称“Cavetto 笔记”时，[标题检查](../../tools/e2e/manager_title.py)在点击验证前连接专用 X11 客户区。在 1 倍缩放的 820×680 窗口，以绿色签名确认标题首次可见为起点，固定采样四秒。保留首张、末张和首次缺字的局部图，记录采样次数、间隔和重绘时间。任一采样中两字缺失或呈现为窄的十六进制占位框，就会在信任安装前中断。该检查只针对这个固定名称和版式。采样间隔内的瞬时画面、其他字号和真实显卡仍需单独验收。
+
+### Windows 与 macOS 正式桌面入口
+
+在目标系统执行 `npm ci`、`python tools/verify_rune_dependencies.py` 和 `python tools/build_media.py fetch`。准备 Python 3.12、Rust、POSIX shell 和 GNU make。Windows 使用 x64 MSVC 开发环境，确认 `cl`、`lib`、微软的 `link` 和 MSYS2 的 `sh`、`make` 可用。macOS 使用 Xcode 命令行工具。
+
+```sh
+# Windows x64
+python tools/package_core.py windows --release --out target/windows-desktop
+# macOS，默认只构建当前架构
+python3 tools/package_core.py macos --release --out target/macos-desktop
+```
+
+[打包入口](../../tools/package_core.py)复用 `bundled-desktop`。在 Apple Silicon 上加 `--universal` 需要 x86_64 Rust 目标、SpiderMonkey 源码构建环境和 Rosetta，两个架构都必须通过资源检查。Windows ZIP 解包后运行 `Cavetto/Cavetto.exe`，macOS 解开 tar.gz 后打开 `Cavetto.app`。独立检查分别运行 `python tools/verify_package.py --kind windows --desktop --path Cavetto` 或 `python3 tools/verify_package.py --kind macos --desktop --path Cavetto.app --arches arm64,x86_64`，单架构时只传对应架构。结构检查的签名状态为 `unchecked`。
+
+初次产物标为 `unsigned`，仅供本地验证和外部签名。由授权发布环境完成 Windows Authenticode 及时间戳，或完成 macOS Developer ID 签名、公证与票据装订。保留原目录与说明文件。在同一源码和依赖下复用上面的命令，更换为空输出目录，并追加 `--signed-from` 指向已签名的 Cavetto 目录或 Cavetto.app，`--signer` 传入独立核对的发布证书 SHA-256（Windows，64 位十六进制）或团队 ID（macOS）。[桌面打包器](../../tools/desktop_release.py)在解包后核对签名再运行检查，不接收私钥。签名覆盖 Windows 主程序或 macOS 应用包，归档校验和须另经可信渠道交付。
+
+资源检查通过后还要从用户入口独立验证真实窗口、输入、渲染、导入、保存文章、重启和已签名应用管理。保留实际系统、架构与截图，记录失败的首次操作，不能以构建、签名或 `--check` 代替实窗证据。
 
 ### Linux 安装包和第三方应用联验
 

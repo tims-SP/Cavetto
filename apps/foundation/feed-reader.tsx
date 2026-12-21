@@ -14,11 +14,29 @@ interface Article {
 interface LocalFeed {
   source: "welcome" | "local" | "override";
   revision?: number;
+  titleAnchor?: string | null;
   canOpen: boolean;
   pending: boolean;
   notice?: string;
-  status?: string;
+  status?: string | null;
+  selectionError?: string | null;
   upgrade?: "available" | "confirm";
+}
+
+function feedFeedback(feed: LocalFeed | undefined) {
+  switch (feed?.selectionError) {
+    case null:
+    case undefined: return feed?.status;
+    case "noPicker": return "No file chooser is available on this system.";
+    case "invalidEncoding": return "Choose a file encoded as UTF-8.";
+    case "invalidContent": return "Choose a valid RSS or Atom feed.";
+    case "denied": return "File access denied. Choose a file outside Cavetto’s private data.";
+    case "unavailable": return "No file selected. The dialog closed or could not finish.";
+    case "invalidFile": return "Choose a nonempty, regular local file without links or hidden names.";
+    case "sizeLimit": return "Choose a feed no larger than 2 MiB.";
+    case "unsupported": return "Choose an RSS or Atom file ending in .rss, .atom or .xml.";
+    default: return "Could not read this file. Your reading list is unchanged.";
+  }
 }
 
 interface FeedState {
@@ -104,6 +122,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const [panel, setPanel] = createSignal<Panel>();
   const toggle = (next: Panel) => setPanel(value => value === next ? undefined : next);
   const feed = () => state().feed;
+  const feedback = createMemo(() => feedFeedback(feed()));
   const choosing = () => !!feed()?.pending || feed()?.upgrade === "confirm";
   // Keep the visible article (including the first implicit selection) on
   // reorder or refresh. Only a committed source change starts a new list.
@@ -137,6 +156,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
     current: cursor(), first: articles()[0], position: index(), key: source(), payload: state(), entries: articles(),
   }), ({ current, first, position, key, payload, entries }) => {
     if (payload !== seenPayload) {
+      const prior = seenPayload;
       seenPayload = payload;
       const openId = payload.openArticle;
       if (openId) {
@@ -156,6 +176,16 @@ start<FeedState>({ articles: [] }, (state, request) => {
           setCursor({ article: match, page, explicit: true });
           return;
         }
+      }
+      // A picker may issue a new revision for the same local document.
+      // The index already checks the current ID is unique and its title and
+      // pages still match. A different list or order must still start fresh.
+      if (previousSource !== key && prior?.feed?.source === "local" && payload.feed?.source === "local"
+        && current && current !== "missing" && position >= 0
+        && prior.articles.length === payload.articles.length
+        && prior.articles.every((entry, i) => entry.id === payload.articles[i]?.id)) {
+        previousSource = key;
+        return;
       }
     }
     if (previousSource !== key || (!current && first)) {
@@ -194,6 +224,18 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const move = (delta: number) => {
     const n = articles().length;
     if (n > 1) select((index() + delta + n) % n, 0);
+  };
+  let lastTitle: { source: string; id: string } | undefined;
+  const titles = {
+    restore() {
+      const id = lastTitle?.source === source() ? lastTitle.id : feed()?.titleAnchor;
+      return articles().findIndex(item => item.id === id);
+    },
+    remember(item: Article) {
+      if (lastTitle?.source === source() && lastTitle.id === item.id) return;
+      lastTitle = { source: source(), id: item.id };
+      request("title_anchor", { id: item.id });
+    },
   };
   const fraction = () => articles().length ? (index() + 1) / articles().length : 0;
   return (
@@ -247,8 +289,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
               {feed()?.pending ? "Choosing file…" : "Open feed"}
             </Action>
           </Show>
-          <Show when={feed()?.status}>
-            <label id="reader-feed-status" width="full" color={theme().ink}>{feed()?.status}</label>
+          <Show when={feedback()}>
+            <label id="reader-feed-status" width="full" color={theme().ink}>{feedback()}</label>
           </Show>
         </column>
       </Show>
@@ -285,6 +327,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
               </row>
               <Show when={panel() === "titles"}>
                 <WorkList id="article" items={articles()} selected={article()}
+                  viewport={feed()?.titleAnchor === undefined ? undefined : titles}
                   title={(entry: Article) => entry.title} placeholder="Search article titles"
                   onPick={(_, target) => select(target, 0)} />
               </Show>

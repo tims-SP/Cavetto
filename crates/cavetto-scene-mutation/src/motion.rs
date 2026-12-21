@@ -85,9 +85,7 @@ impl SceneData {
             }
         }
         match command {
-            MotionOp::UpdateEnvironment {
-                reduce_motion: Some(policy),
-            } => self.motion_policy = Some(*policy),
+            MotionOp::UpdateEnvironment { reduce_motion } => self.motion_policy = *reduce_motion,
             MotionOp::RegisterGroup { group } => {
                 if let Some(group_id) = self.motion_groups.bind(id, &group.group_id) {
                     self.push_motion_log(id, MotionOp::RetireGroup { group_id });

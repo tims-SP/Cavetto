@@ -80,6 +80,10 @@ class IosSpiderMonkeyBuildTest(unittest.TestCase):
         self.assertFalse(report.exists())
         with patch("subprocess.check_output", return_value="    platform IOSSIMULATOR\n"):
             ios.verify_build(binary, self.root, target, report)
+        with patch("subprocess.check_output", return_value="    platform IOSSIMULATOR\n"):
+            ios.verify_build(binary, self.root, "x86_64-apple-ios", report)
+            with self.assertRaisesRegex(RuntimeError, "platform"):
+                ios.verify_build(binary, self.root, "aarch64-apple-ios", report)
         data = json.loads(report.read_bytes())
         self.assertEqual(data["platform"], "IOSSIMULATOR")
         self.assertEqual(data["executable_sha256_before_packaging"], hashlib.sha256(binary.read_bytes()).hexdigest())

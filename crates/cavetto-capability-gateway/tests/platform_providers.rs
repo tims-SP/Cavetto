@@ -103,11 +103,13 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
             "{expected_name}: ProviderRuntimeReport list must not be empty"
         );
 
-        // Only the Linux desktop adapter can prompt. A Web bridge running
-        // on Linux must never inherit the development machine's chooser.
+        // A bridge or another platform profile cannot borrow this desktop's chooser.
         let dialog = backend.file_dialog_report();
         assert_eq!(dialog.deployment, DeploymentReadiness::Unknown);
-        if expected_name == "linux" && cfg!(all(target_os = "linux", feature = "linux-file-portal")) {
+        let native_dialog = expected_name == std::env::consts::OS
+            && (matches!(expected_name, "windows" | "macos")
+                || (expected_name == "linux" && cfg!(feature = "linux-file-portal")));
+        if native_dialog {
             assert!(matches!(dialog.support, SupportState::Supported { .. }));
             for availability in [&dialog.select_file, &dialog.open_folder] {
                 assert!(matches!(

@@ -351,6 +351,16 @@ impl DebugControl {
         std::mem::take(&mut self.session.state.lock().unwrap().expired)
     }
 
+    /// Whether a host dispatch can hit an installed source breakpoint.
+    pub fn has_breakpoints(&self) -> bool {
+        !self.session.state.lock().unwrap().breakpoints.is_empty()
+    }
+
+    /// True until the worker consumes an explicit pause request.
+    pub fn pause_requested(&self) -> bool {
+        self.session.pause_flag.load(Ordering::Acquire)
+    }
+
     pub fn is_paused(&self) -> bool {
         self.session.is_paused_flag()
     }

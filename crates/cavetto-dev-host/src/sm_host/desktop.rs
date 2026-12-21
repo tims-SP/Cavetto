@@ -2,7 +2,9 @@
 //! Only a desktop embedding the signed-in user's bundled shell may start
 //! another copy of itself. The shell receives display metadata, never paths,
 //! external commands, verification handles or launch authority.
+mod access;
 use super::{BundleSource, Runtime, Workspace};
+use access::Selection;
 use cavetto_core::install::AppCatalog;
 use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
 use cavetto_scene_mutation::contract::HostEvent;
@@ -39,6 +41,7 @@ fn summaries(catalog: &AppCatalog) -> Vec<InstalledSummary> {
             publisher: Some(info.publisher.clone()),
             capabilities: info.capabilities.clone(),
             digest: Some(info.digest.clone()),
+            access: None,
         })
         .collect()
 }
@@ -49,6 +52,7 @@ pub(super) struct Desktop {
     profile: Option<PathBuf>,
     context: DesktopContext,
     catalog: Arc<AppCatalog>,
+    selection: Option<Selection>,
     scanning: Option<JoinHandle<Scan>>,
     next_scan: Instant,
     children: BTreeMap<Option<String>, Child>,
@@ -77,6 +81,7 @@ impl Desktop {
             profile,
             context,
             catalog: Arc::default(),
+            selection: None,
             scanning: None,
             next_scan: Instant::now(),
             children: BTreeMap::new(),
@@ -90,6 +95,11 @@ impl Desktop {
         rt: &mut Runtime,
     ) -> Result<(), String> {
         workspace.set_desktop_context(rt, self.context.clone())
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(super) fn control_attached(&self) -> bool {
+        self.context.control_available
     }
 
     pub(super) fn control(
@@ -110,6 +120,16 @@ impl Desktop {
         user_click: bool,
     ) -> Result<(), String> {
         let result = workspace.dispatch(rt, events);
+        self.finish_dispatch(workspace, rt, result, user_click)
+    }
+
+    pub(super) fn finish_dispatch(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        result: Result<(), String>,
+        user_click: bool,
+    ) -> Result<(), String> {
         let request = workspace.take_desktop_request();
         result?;
         let Some(request) = request else {
@@ -126,6 +146,17 @@ impl Desktop {
             DesktopRequest::ManageApps => self
                 .launch(None)
                 .and_then(|()| self.refresh(workspace, rt, None)),
+            DesktopRequest::ReviewInstalledAccess { id, capability } => {
+                let (app, _) = self
+                    .catalog
+                    .entries()
+                    .find(|(info, enabled)| {
+                        *enabled && info.id == id && info.capabilities.contains(&capability)
+                    })
+                    .ok_or("unavailable application")?;
+                self.selection = Some(Selection::new(app, capability));
+                self.refresh(workspace, rt, None)
+            }
             DesktopRequest::Launch { id } => self
                 .launch(Some(id))
                 .and_then(|()| self.refresh(workspace, rt, None)),
@@ -162,6 +193,17 @@ impl Desktop {
         let active: BTreeSet<&str> = self.children.keys().flatten().map(String::as_str).collect();
         for row in &mut installed {
             row.running = active.contains(row.id.as_str());
+            row.access = None;
+        }
+        if let Some(selection) = &mut self.selection {
+            if !workspace.installed_access_visible()
+                || !self
+                    .profile
+                    .as_deref()
+                    .is_some_and(|root| selection.project(root, &mut installed, manager_open))
+            {
+                self.selection = None;
+            }
         }
         if self.context.installed != installed
             || self.context.catalog_incomplete != catalog_incomplete
@@ -245,6 +287,13 @@ impl Desktop {
                 wait = Some(self.next_poll.saturating_duration_since(now));
             }
         }
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.finished() || !workspace.installed_access_visible())
+        {
+            self.refresh(workspace, rt, None)?;
+        }
         if self.scanning.as_ref().is_some_and(JoinHandle::is_finished) {
             let worker = self.scanning.take().expect("checked scanning task");
             self.next_scan = now + INDEX_INTERVAL;
@@ -285,7 +334,7 @@ impl Desktop {
         } else {
             self.next_scan = now;
         }
-        if self.scanning.is_some() {
+        if self.scanning.is_some() || self.selection.as_ref().is_some_and(Selection::pending) {
             return Ok(Some(WORKER_POLL));
         }
         Ok(wait)

@@ -76,12 +76,14 @@ def select(app, name, path, expected, *, cancel_button=False, key=None):
     app.expect_state(BUTTON, "enabled", True)
     # No synthetic focus or extra Tab is permitted after selecting or cancelling.
     app.focus(BUTTON)
+    details = {}
     if expected == "Selected":
         expected_detail = f"{len(DOCUMENT)} 个字符 · 2 行"
         until(lambda: (app.query("pick-details") or {}).get("name") == expected_detail,
               "single BOM removed, UTF-8 text and CRLF preserved")
+        details["verified_detail"] = expected_detail
     app.window.screenshot(app.output / (name + ".png"))
-    app.record(name, result=expected, trigger=key or "pointer", focus_returned=True)
+    app.record(name, result=expected, trigger=key or "pointer", focus_returned=True, **details)
 
 
 def reload_app(app, generation):
@@ -160,6 +162,7 @@ def exercise(app, temp):
         set_permissions(app, [])
         app.run(["npm", "run", "build", "--", "--profile=debug"])
         reload_app(app, "gen-3")
+        app.check_capabilities([])
         app.click(BUTTON)
         status(app, "DENIED")
         no_chooser(app)
@@ -168,6 +171,14 @@ def exercise(app, temp):
         set_permissions(app, ["file.picker"])
         app.run(["npm", "run", "build", "--", "--profile=debug"])
         reload_app(app, "gen-4")
+        restored = project_artifact(app, "debug", guide=True)
+        active = app.check_capabilities(["file.picker"])
+        require(restored == debug and active["code_revision"] == debug["revision"],
+                "permission restoration changed the running example")
+        app.record("permission-restored", generation="gen-4", **restored)
+        select(app, "restored", good, "Selected")
+
+        # A second request must still be cancelled when this same generation exits.
         app.click(BUTTON)
         until(lambda: current_chooser(app), "pending chooser before application exit")
         status(app, "Choosing")

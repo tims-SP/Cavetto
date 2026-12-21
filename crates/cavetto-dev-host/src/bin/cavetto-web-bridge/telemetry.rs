@@ -12,9 +12,54 @@ pub(super) struct Delivery {
     page: String,
     sequence: u64,
     frame_offset: u64,
+    painted_frame: u64,
+    // Count first mutations, not blank startup deliveries. Both page refresh
+    // and Worker replacement may start again at the same logical revision.
+    scene_epoch: u64,
+    project: Option<ProjectActivation>,
+}
+
+struct ProjectActivation {
+    epoch: u64,
+    generation: u64,
+    revision: String,
 }
 
 impl SharedWebState {
+    pub(super) fn scene_epoch(&self) -> u64 {
+        self.delivery.scene_epoch
+    }
+
+    // Admission precedes the new Worker’s first mutations. A repeated
+    // activation request is acknowledged upstream without rearming this.
+    pub(super) fn activate_project(&mut self, revision: String, reload: bool) {
+        self.delivery.project = Some(ProjectActivation {
+            epoch: self.scene_epoch() + 1,
+            generation: self.generation + u64::from(reload),
+            revision,
+        });
+    }
+
+    pub(super) fn project_frame(&self) -> Option<Value> {
+        let project = self.delivery.project.as_ref()?;
+        if self.scene_epoch() != project.epoch
+            || self.generation != project.generation
+            || self.reload.is_some()
+            || self.delivery.painted_frame != self.frame_seq
+            || self.painted_bounds.is_empty()
+            || !self.painted_scene.as_ref()?.same_snapshot(&self.scene)
+            || self.browser_reports["workerBooted"] != true
+        {
+            return None;
+        }
+        Some(serde_json::json!({
+            "code_revision": project.revision,
+            "generation": self.generation,
+            "scene_revision": self.painted_scene_rev,
+            "frame_seq": self.frame_seq,
+        }))
+    }
+
     pub(super) fn observation_bounds(&self) -> std::collections::BTreeMap<u64, super::BoundsRect> {
         let mut bounds = self.painted_bounds.clone();
         if self
@@ -81,6 +126,7 @@ impl SharedWebState {
         }
         let focused: Option<u64> = serde_json::from_value(parsed["focusedNode"].clone())
             .map_err(|_| "invalid browser focus")?;
+        let previous_frame = self.frame_seq;
         if !self.accept_scene(parsed)? {
             return Ok(None);
         }
@@ -91,7 +137,10 @@ impl SharedWebState {
             .get("paintedRev")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        if self.frame_seq > 0 && logical_rev > 0 && painted_rev == logical_rev {
+        // An unchanged frame counter may carry new logical mutations or a
+        // reset. It must never certify a paint or replace observed geometry.
+        if self.frame_seq > previous_frame && logical_rev > 0 && painted_rev == logical_rev {
+            self.delivery.painted_frame = self.frame_seq;
             self.painted_scene = Some(self.scene.clone());
             self.painted_bounds = self.bounds_by_node.clone();
             self.collapsed_bounds = collapsed;
@@ -211,6 +260,7 @@ impl SharedWebState {
             if let Some(reload) = &mut self.reload {
                 reload.modules = Some(Default::default());
             }
+            self.delivery.painted_frame = 0;
             self.painted_scene = None;
             self.painted_bounds.clear();
             self.collapsed_bounds.clear();
@@ -219,14 +269,15 @@ impl SharedWebState {
             self.focused_node = None;
             self.bounds_by_node.clear();
         }
+        if (reset || self.scene.revision() == 0) && scene.revision() > 0 {
+            self.delivery.scene_epoch += 1;
+        }
         self.frame_seq = frame_seq;
         self.scene = scene;
         self.surfaces = surfaces;
-        self.delivery = Delivery {
-            page: page.into(),
-            sequence,
-            frame_offset,
-        };
+        self.delivery.page = page.into();
+        self.delivery.sequence = sequence;
+        self.delivery.frame_offset = frame_offset;
         Ok(true)
     }
 }
@@ -270,6 +321,68 @@ mod tests {
         state.apply_telemetry(&packet, &registry).unwrap();
         assert!(state.apply_telemetry(&first, &registry).is_err());
         assert!(state.observation_bounds().is_empty());
+    }
+
+    #[test]
+    fn replacement_needs_its_own_frame_even_when_the_revision_and_id_repeat() {
+        let mut state = SharedWebState::default();
+        let registry = cavetto_runtime::InspectorRegistry::new();
+        let mut packet = json!({
+            "browserReports":{"pageBootId":"first","workerBooted":true},
+            "telemetrySeq":1,"resetScene":true,"frameSeq":1,"sceneRev":1,"paintedRev":1,
+            "batchOps":[[["create",1,"fragment","",""]]],
+            "boundsByNode":{"1":{"x":4,"y":3,"width":8,"height":3,"coordinateSpace":"window"}},
+            "focusedNode":null
+        });
+        state.activate_project("rev-old".into(), false);
+        state.apply_telemetry(&packet, &registry).unwrap();
+        assert_eq!(state.project_frame().unwrap()["code_revision"], "rev-old");
+        state.activate_project("rev-new".into(), true);
+        assert!(state.project_frame().is_none());
+        packet["telemetrySeq"] = 2.into();
+        state.apply_telemetry(&packet, &registry).unwrap();
+        assert!(state.painted_scene.is_none());
+        assert!(state.input_origin(true).is_err());
+        packet["telemetrySeq"] = 3.into();
+        packet["resetScene"] = false.into();
+        packet["batchOps"] = json!([]);
+        packet["frameSeq"] = 2.into();
+        state.apply_telemetry(&packet, &registry).unwrap();
+        assert!(state.project_frame().is_none());
+        state.generation += 1;
+        assert_eq!(
+            state.project_frame().unwrap(),
+            json!({
+                "code_revision":"rev-new","generation":2,"scene_revision":1,"frame_seq":2
+            })
+        );
+        // A browser refresh may deliver a blank paint before activation.
+        packet["browserReports"]["pageBootId"] = "refresh".into();
+        packet["telemetrySeq"] = 1.into();
+        packet["resetScene"] = true.into();
+        packet["sceneRev"] = 0.into();
+        packet["frameSeq"] = 0.into();
+        packet["paintedRev"] = 0.into();
+        state.apply_telemetry(&packet, &registry).unwrap();
+        assert!(state.project_frame().is_none());
+        state.activate_project("rev-new".into(), false);
+        packet["telemetrySeq"] = 2.into();
+        packet["resetScene"] = false.into();
+        packet["sceneRev"] = 1.into();
+        packet["paintedRev"] = 1.into();
+        packet["batchOps"] = json!([[["create", 1, "fragment", "", ""]]]);
+        state.apply_telemetry(&packet, &registry).unwrap();
+        assert!(state.project_frame().is_none());
+        packet["telemetrySeq"] = 3.into();
+        packet["frameSeq"] = 1.into();
+        packet["batchOps"] = json!([]);
+        state.apply_telemetry(&packet, &registry).unwrap();
+        assert_eq!(state.project_frame().unwrap()["frame_seq"], 3);
+        packet["telemetrySeq"] = 4.into();
+        packet["frameSeq"] = 2.into();
+        packet["paintedRev"] = 0.into();
+        state.apply_telemetry(&packet, &registry).unwrap();
+        assert!(state.project_frame().is_none());
     }
 
     #[test]

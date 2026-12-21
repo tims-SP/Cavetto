@@ -1,22 +1,38 @@
 //! Spec: docs/specs/runtime-and-core.md (CON-INSTALL-TRUST, CON-THREE-SPACE-STORAGE)
 //! Signed SDK applications. Signing, inspection and installation never execute
 //! JavaScript. Only the host can supply the public-key pin or installation ID.
+#[cfg(not(target_os = "wasi"))]
+mod access;
 mod artifact;
+#[cfg(not(target_os = "wasi"))]
+pub use access::AppAccessReview;
+#[cfg(not(target_os = "wasi"))]
+pub use cavetto_capability_gateway::{AccessChange, AccessOrigin};
 pub use artifact::{validate_declarations, validate_release};
 
+#[cfg(not(target_os = "wasi"))]
 use crate::install::{sync_dir, AppLease, AppRepair};
-use crate::package::{Phase, MAX_PACKAGE};
+use crate::package::MAX_PACKAGE;
+#[cfg(not(target_os = "wasi"))]
+use crate::package::Phase;
+#[cfg(not(target_os = "wasi"))]
 use crate::storage::StorageSpaces;
+#[cfg(not(target_os = "wasi"))]
 use crate::Core;
-use cavetto_install::{sha256, SigningKey, SIGNATURE_LEN};
+use cavetto_install::SIGNATURE_LEN;
+#[cfg(not(target_os = "wasi"))]
+use cavetto_install::{sha256, SigningKey};
 use serde::Serialize;
+use std::io;
+#[cfg(not(target_os = "wasi"))]
 use std::{
     fmt,
     fs::{self, File},
-    io::{self, Read, Seek, Write},
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
+#[cfg(not(target_os = "wasi"))]
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
@@ -101,6 +117,7 @@ pub struct AppInfo {
 /// # Errors
 /// Returns an error if the platform requires an explicit root or the user's
 /// data directory cannot be resolved to an absolute path.
+#[cfg(not(target_os = "wasi"))]
 pub fn default_data_dir() -> Result<PathBuf> {
     let absolute = |name: &str| {
         std::env::var_os(name)
@@ -126,6 +143,7 @@ pub fn default_data_dir() -> Result<PathBuf> {
     ))
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn checked_open(path: &Path) -> Result<File> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file() {
@@ -143,6 +161,7 @@ fn checked_open(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn read_file(mut file: File, max: usize) -> Result<Vec<u8>> {
     let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > max as u64 {
@@ -162,6 +181,7 @@ fn read_file(mut file: File, max: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>> {
     read_file(checked_open(path)?, max)
 }
@@ -170,6 +190,7 @@ pub(crate) fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>> {
 ///
 /// # Errors
 /// Fails if the input is unreadable, oversized, or not a regular file.
+#[cfg(not(target_os = "wasi"))]
 pub fn read_package(path: &Path) -> Result<Vec<u8>> {
     read_package_file(checked_open(path)?)
 }
@@ -180,6 +201,7 @@ pub fn read_package(path: &Path) -> Result<Vec<u8>> {
 ///
 /// # Errors
 /// Fails for unreadable, oversized, size-changing, or non-regular files.
+#[cfg(not(target_os = "wasi"))]
 pub fn read_package_file(file: File) -> Result<Vec<u8>> {
     read_file(file, MAX_PACKAGE_BYTES)
 }
@@ -188,6 +210,7 @@ pub fn read_package_file(file: File) -> Result<Vec<u8>> {
 ///
 /// # Errors
 /// Fails for unreadable files and invalid key lengths.
+#[cfg(not(target_os = "wasi"))]
 pub fn read_public_key(path: &Path) -> Result<Vec<u8>> {
     read_public_key_file(checked_open(path)?)
 }
@@ -197,6 +220,7 @@ pub fn read_public_key(path: &Path) -> Result<Vec<u8>> {
 ///
 /// # Errors
 /// Fails unless the given handle reads exactly 32 bytes from a regular file.
+#[cfg(not(target_os = "wasi"))]
 pub fn read_public_key_file(file: File) -> Result<Vec<u8>> {
     let key = read_file(file, 32)?;
     if key.len() != 32 {
@@ -210,6 +234,7 @@ pub fn read_public_key_file(file: File) -> Result<Vec<u8>> {
 ///
 /// # Errors
 /// Rejects invalid build artifacts, signing keys and publication errors.
+#[cfg(not(target_os = "wasi"))]
 pub fn pack(dist: &Path, secret: &Path, output: &Path) -> Result<AppInfo> {
     if !dist.symlink_metadata()?.is_dir() {
         return Err(AppError::Invalid("expected an SDK release directory"));
@@ -232,7 +257,10 @@ pub fn pack(dist: &Path, secret: &Path, output: &Path) -> Result<AppInfo> {
     Ok(info)
 }
 
-/// Verify signed bytes and return display metadata without modifying any store.
+/// Verify exactly one signed SDK release using an independently trusted raw
+/// Ed25519 public key. Native and WASI callers must bound the selected input
+/// by [`MAX_PACKAGE_BYTES`] before buffering it. This returns display metadata
+/// only. It never executes source, selects a release or grants permissions.
 ///
 /// # Errors
 /// Fails when the key, signature, format, source or identity is invalid.
@@ -240,9 +268,52 @@ pub fn verify(bytes: &[u8], public_key: &[u8]) -> Result<AppInfo> {
     Ok(artifact::parse(bytes, public_key)?.info)
 }
 
+/// The SDK release contains exactly one bundled runtime file. Module IDs
+/// describe the build and never select additional files or host paths.
+#[non_exhaustive]
+pub struct VerifiedEntry<'a> {
+    /// Metadata of the selected signed file, including its whole-file digest.
+    pub info: AppInfo,
+    /// Fixed relative SDK entry name, never read from package metadata.
+    pub entry: &'static str,
+    /// Exact UTF-8 source borrowed from the verified package.
+    pub source: &'a str,
+    /// SHA-256 of just the source, for the engine's `artifact_digest`.
+    pub source_digest: String,
+    /// Build revision validated against the source digest.
+    pub code_revision: String,
+}
+
+/// Reverify the selected release before passing its entry to a trusted engine.
+/// Supply the independent publisher key and the whole-file digest retained by
+/// the host from the approved [`AppInfo`]. A different signed release by the
+/// same publisher must be reviewed separately. As with [`verify`], bound the
+/// input before buffering. This does not start a trial or grant capabilities.
+///
+/// # Errors
+/// Rejects invalid packages, signatures and mismatches with the approved digest.
+pub fn verify_entry<'a>(
+    bytes: &'a [u8],
+    public_key: &[u8],
+    expected_digest: &str,
+) -> Result<VerifiedEntry<'a>> {
+    let verified = artifact::parse(bytes, public_key)?;
+    if verified.info.digest != expected_digest {
+        return Err(AppError::Invalid("selected application digest mismatch"));
+    }
+    Ok(VerifiedEntry {
+        info: verified.info,
+        entry: "app.js",
+        source: verified.source,
+        source_digest: verified.source_digest,
+        code_revision: verified.code_revision,
+    })
+}
+
 /// One validated host launch. Keep this lease alive until the JS generation
 /// has stopped. The host passes only the manifest, source, and declarations
 /// to its engine adapter. Never expose the sandbox path to app code.
+#[cfg(not(target_os = "wasi"))]
 pub struct InstalledApp {
     /// Verified metadata for this exact release.
     pub info: AppInfo,
@@ -261,6 +332,7 @@ pub struct InstalledApp {
     lease: Arc<AppLease>,
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl fmt::Debug for InstalledApp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("InstalledApp")
@@ -270,6 +342,7 @@ impl fmt::Debug for InstalledApp {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl InstalledApp {
     /// Private profile that a host must exclude from local selections.
     /// A launch without an authenticated profile cannot offer a picker.
@@ -287,6 +360,7 @@ impl InstalledApp {
 
 // All desktop readers, including the lock-free discovery path, validate the
 // same profile chain. This check never creates a missing directory.
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn profile_spaces(root: &Path) -> io::Result<StorageSpaces> {
     crate::install::private_dir(root)?;
     let base = root.join("installed-apps");
@@ -305,6 +379,7 @@ pub(crate) fn profile_spaces(root: &Path) -> io::Result<StorageSpaces> {
     Ok(spaces)
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl Core {
     /// Open the signed application profile under `root/installed-apps`. The
     /// development VM and Foundation release use independent data roots.

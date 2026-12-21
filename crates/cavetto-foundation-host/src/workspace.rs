@@ -30,6 +30,29 @@ pub struct InstalledSummary {
     pub capabilities: Vec<String>,
     /// Digest of the signed package selected for this application.
     pub digest: Option<String>,
+    /// A single user-selected policy snapshot. Never a grant or a review handle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access: Option<InstalledAccess>,
+}
+
+/// Display-only result for the bundled desktop's permission review.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct InstalledAccess {
+    /// One capability declared by the selected release.
+    pub capability: String,
+    /// PermissionState wire value, or checking/unavailable during a read.
+    pub state: &'static str,
+}
+
+impl InstalledSummary {
+    fn can_review(&self, capability: &str) -> bool {
+        self.enabled
+            && !self.running
+            && self.publisher.is_some()
+            && self.digest.is_some()
+            && matches!(capability, "storage.app" | "file.picker")
+            && self.capabilities.iter().any(|item| item == capability)
+    }
 }
 
 /// Capabilities and installed applications visible in this workspace.
@@ -57,7 +80,19 @@ impl DesktopContext {
             return Err("invalid platform label".into());
         }
         let mut seen = BTreeSet::new();
+        let mut reviewing = false;
         for entry in &self.installed {
+            if let Some(access) = &entry.access {
+                if reviewing
+                    || !self.manager_available
+                    || self.manager_open
+                    || self.catalog_loading
+                    || !entry.can_review(&access.capability)
+                {
+                    return Err("invalid installed access selection".into());
+                }
+                reviewing = true;
+            }
             validate_release(&entry.id, entry.version).map_err(|e| e.to_string())?;
             validate_declarations(&entry.label, &entry.capabilities).map_err(|e| e.to_string())?;
             if !seen.insert(&entry.id) {
@@ -82,7 +117,14 @@ impl DesktopContext {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DesktopRequest {
     ManageApps,
-    Launch { id: String },
+    /// Read one verified declaration. The receiver must recheck the release.
+    ReviewInstalledAccess {
+        id: String,
+        capability: String,
+    },
+    Launch {
+        id: String,
+    },
     ProviderAccess(super::ProviderAccessRequest),
     Reader(super::FeedRequest),
 }
@@ -112,9 +154,19 @@ struct Preferences {
     theme: Theme,
 }
 
+#[derive(Default, Serialize)]
+pub(super) struct ActivityWatch {
+    pub(super) selected: Option<String>,
+    pub(super) updated: bool,
+    pub(super) error: bool,
+    #[serde(skip)]
+    pub(super) pending: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Dashboard {
     pub(super) section: Section,
+    pub(super) activity: ActivityWatch,
     prefs: Preferences,
     prefs_error: bool,
     context: DesktopContext,
@@ -229,6 +281,17 @@ impl Workspace {
         self.dashboard.section == Section::Apps
     }
 
+    /// Only the bundled desktop's dedicated Apps review pane displays policy.
+    #[must_use]
+    pub fn installed_access_visible(&self) -> bool {
+        self.apps_visible()
+            && self.dashboard.context.manager_available
+            && self
+                .scene
+                .find_by_public_id("access-declarations")
+                .is_some()
+    }
+
     /// Publish a short user message already classified by the trusted host.
     /// Never pass diagnostic text, local paths or credentials.
     ///
@@ -310,6 +373,19 @@ impl Workspace {
         if let Some(request) = self.reader_request(owner, event, action)? {
             return Ok(Some(DesktopRequest::Reader(request)));
         }
+        if let Action::FollowActivityTask { id, .. } = action {
+            let button = format!("activity-follow-{id}");
+            if owner != SHELL
+                || self.dashboard.section != Section::Activity
+                || event.event_type != "click"
+                || event.phase != cavetto_scene_mutation::contract::EventPhase::Target
+                || event.origin_node_id.is_some()
+                || self.scene.find_by_public_id(&button) != Some(event.target_node_id)
+            {
+                return Err(DENIED.into());
+            }
+            return Ok(None);
+        }
         let context = &self.dashboard.context;
         let (button, request) = match action {
             Action::ProviderAccess { capability, change } => {
@@ -318,6 +394,31 @@ impl Workspace {
             }
             Action::ManageApps {} if context.manager_available && !context.manager_open => {
                 ("apps-manage".into(), DesktopRequest::ManageApps)
+            }
+            Action::ReviewInstalledAccess { id, capability } => {
+                if !self.installed_access_visible()
+                    || context.manager_open
+                    || context.catalog_loading
+                {
+                    return Err(DENIED.into());
+                }
+                let index = context
+                    .installed
+                    .iter()
+                    .position(|row| &row.id == id && row.can_review(capability))
+                    .ok_or(DENIED)?;
+                let kind = if capability == "storage.app" {
+                    "storage"
+                } else {
+                    "feed"
+                };
+                (
+                    format!("access-{kind}-{index}"),
+                    DesktopRequest::ReviewInstalledAccess {
+                        id: id.clone(),
+                        capability: capability.clone(),
+                    },
+                )
             }
             Action::LaunchInstalled { id } => {
                 let index = context
@@ -364,6 +465,9 @@ impl Workspace {
             self.cancel();
         }
         self.dashboard.section = section;
+        if section == Section::Activity {
+            self.restore_activity_row();
+        }
         Ok(())
     }
 
@@ -492,6 +596,12 @@ impl Workspace {
                 .history(&self.apps[&FILES].subject)
                 .ok()
                 .map(|history| {
+                    let watch = &self.dashboard.activity;
+                    if activity && watch.pending && history.iter().any(|task| {
+                        task.is_terminal() && task.id.as_str().get(..8) == watch.selected.as_deref()
+                    }) {
+                        self.restore_activity_row();
+                    }
                     history
                         .iter()
                         .take(if activity { 50 } else { 3 })
@@ -509,10 +619,19 @@ impl Workspace {
         let blocked_connection = self.blocked_connection();
         let access = self.apps_visible().then(|| self.provider_state());
         let context = &self.dashboard.context;
-        let installed = if self.apps_visible() {
-            context.installed.as_slice()
+        let mut filtered;
+        let installed = if !self.apps_visible() {
+            &[][..]
+        } else if !self.installed_access_visible()
+            && context.installed.iter().any(|entry| entry.access.is_some())
+        {
+            filtered = context.installed.clone();
+            for entry in &mut filtered {
+                entry.access = None;
+            }
+            &filtered[..]
         } else {
-            &[]
+            context.installed.as_slice()
         };
         json!({
             "section": self.dashboard.section,
@@ -528,6 +647,7 @@ impl Workspace {
             "revision": self.scene.revision().saturating_add(1),
             "apps": apps,
             "tasks": tasks,
+            "activityWatch": activity.then_some(&self.dashboard.activity),
             "latestSave": latest,
             "theme": self.dashboard.theme(),
             "prefsError": self.dashboard.prefs_error,

@@ -226,6 +226,7 @@ impl Project {
     pub(super) fn request(
         &self,
         runtime: &CavettoRuntime,
+        state: &Mutex<super::SharedWebState>,
         route: &str,
         body: &[u8],
     ) -> Result<Value, String> {
@@ -246,13 +247,16 @@ impl Project {
                 return Ok(json!({"ok":true}));
             }
             let reload = generations.activate(ticket, request["pickerProtocol"].as_u64())?;
+            let active = generations
+                .active
+                .as_mut()
+                .ok_or("missing active SDK project")?;
+            state
+                .lock()
+                .activate_project(active.artifact.code_revision.clone(), reload);
             // A fresh browser attaches after bind. On a hot reload, Runtime
             // instead takes the map atomically when advancing the generation.
             if !reload {
-                let active = generations
-                    .active
-                    .as_mut()
-                    .ok_or("missing active SDK project")?;
                 runtime
                     .update_manager
                     .bind_host_artifact(active.artifact.clone());

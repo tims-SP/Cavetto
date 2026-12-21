@@ -622,3 +622,266 @@ fn engine_initialization_does_not_consume_the_turn_budget() -> Result<(), String
     Ok(())
 }
 
+#[test]
+fn app_turn_budget_is_scoped_to_the_installation_and_generation() -> Result<(), String> {
+    const SOURCE: &str = r#"
+        globalThis.__cavettoReceive = request => {
+            if (request === "loop") while (true) {}
+            return JSON.stringify(request);
+        };
+    "#;
+    let root = tempfile::tempdir().unwrap();
+    let default = Duration::from_secs(5);
+    let limit = Duration::from_millis(150);
+    let mut runtime = Runtime::new(root.path().into(), default)?;
+    let app = bundle("limited", SOURCE);
+    let peer = Bundle::from_trusted_manifest(
+        &json!({
+            "artifact_id": app.artifact_id(),
+            "installation": "other",
+            "artifact_digest": format!("{:x}", Sha256::digest(SOURCE.as_bytes())),
+        })
+        .to_string(),
+        SOURCE.into(),
+    )?;
+    runtime.set_app_turn_budget(&app, limit)?;
+    assert!(runtime.set_app_turn_budget(&app, Duration::ZERO).is_err());
+    assert!(runtime.set_app_turn_budget(&app, default * 2).is_err());
+    let a = runtime.activate(app.clone(), &[])?;
+    let b = runtime.activate(peer, &[])?;
+    let owner = runtime.subject(a)?.clone();
+    assert_eq!(runtime.app_turn_budget(a)?, limit);
+    assert_eq!(runtime.app_turn_budget(b)?, default);
+
+    let started = std::time::Instant::now();
+    let [ok, timeout, duplicate] = runtime.messages([
+        (b, &json!("peer")),
+        (a, &json!("loop")),
+        (b, &json!("duplicate")),
+    ]);
+    assert_eq!(ok?, "peer");
+    assert_eq!(
+        timeout.unwrap_err(),
+        "SpiderMonkey execution budget exceeded"
+    );
+    assert!(started.elapsed() < default);
+    assert!(duplicate.unwrap_err().contains("duplicate"));
+    assert!(!owner.is_live());
+    assert!(runtime.app_turn_budget(a).is_err());
+    assert_eq!(runtime.message(b, &json!("still live"))?, "still live");
+
+    let recovered = runtime.reload(a, app.clone(), &[])?;
+    assert_eq!(runtime.app_turn_budget(recovered)?, limit);
+    assert!(runtime.app_turn_budget(a).is_err());
+    let started = std::time::Instant::now();
+    let failed = runtime.reload(recovered, bundle("limited", "while (true) {}"), &[]);
+    assert_eq!(
+        failed.unwrap_err(),
+        "SpiderMonkey execution budget exceeded"
+    );
+    assert!(started.elapsed() < default);
+    assert_eq!(runtime.message(recovered, &json!("old"))?, "old");
+    runtime.set_app_turn_budget(&app, default)?;
+    assert_eq!(runtime.app_turn_budget(recovered)?, limit);
+    let reset = runtime.reload(recovered, app, &[])?;
+    assert_eq!(runtime.app_turn_budget(reset)?, default);
+    Ok(())
+}
+
+#[test]
+fn worker_limits_count_live_generations_across_overlapping_groups() -> Result<(), String> {
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(root.path().into(), Duration::from_secs(2))?;
+    let a = bundle("a", APP);
+    let b = bundle("b", APP);
+    let c = bundle("c", APP);
+    let d = bundle("d", APP);
+    runtime.set_app_worker_limits(
+        Some(3),
+        &[("pair", 2, &[&a, &b, &c]), ("other", 1, &[&c, &d])],
+    )?;
+    let x = runtime.activate(a.clone(), &[])?;
+    let y = runtime.activate(b.clone(), &[])?;
+    assert_eq!(runtime.app_worker_owners(Some("pair"))?, [x, y]);
+    let [left, right] = runtime.messages([(x, &json!("probe")), (y, &json!("probe"))]);
+    assert_eq!(left?["status"], "denied");
+    assert_eq!(right?["status"], "denied");
+    assert!(runtime.set_app_worker_limits(Some(1), &[]).is_err());
+    assert!(runtime
+        .set_app_worker_limits(None, &[("small", 1, &[&a, &b])])
+        .is_err());
+    assert!(runtime
+        .activate(c.clone(), &[])
+        .unwrap_err()
+        .contains("pair"));
+    assert!(runtime
+        .reload(x, a.clone(), &[])
+        .unwrap_err()
+        .contains("pair"));
+    runtime.dispatch(x, &[click("ok")])?;
+    assert_eq!(runtime.scene(x)?.text_content(1), "denied1ok");
+    let z = runtime.activate(d.clone(), &[])?;
+    assert_eq!(runtime.app_worker_owners(None)?, [x, y, z]);
+    assert!(runtime
+        .activate(bundle("free", APP), &[])
+        .unwrap_err()
+        .contains("runtime"));
+    runtime.close(x)?;
+    assert!(runtime
+        .activate(c.clone(), &[])
+        .unwrap_err()
+        .contains("other"));
+    runtime.close(z)?;
+    assert!(runtime
+        .activate(bundle("c", "throw Error('startup')"), &[])
+        .is_err());
+    let c1 = runtime.activate(c.clone(), &[])?;
+    assert_eq!(runtime.app_worker_owners(Some("other"))?, [c1]);
+    assert_eq!(runtime.app_worker_owners(Some("pair"))?, [y, c1]);
+    assert!(runtime.dispatch(c1, &[click("fail")]).is_err());
+    assert_eq!(runtime.app_worker_owners(None)?, [y]);
+    let c2 = runtime.reload(c1, c, &[])?;
+    assert_eq!(runtime.app_worker_owners(Some("other"))?, [c2]);
+    runtime.set_app_worker_limits(None, &[])?;
+    assert!(runtime.app_worker_owners(Some("other")).is_err());
+    runtime.activate(d, &[])?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn thread_cpu_is_sampled_on_the_owning_generation() -> Result<(), String> {
+    const SOURCE: &str = r#"
+        globalThis.__cavettoReceive = n => {
+            let sum = 0;
+            for (let i = 0; i < n; ++i) sum += i;
+            return JSON.stringify(sum);
+        };
+    "#;
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(root.path().into(), Duration::from_secs(3))?;
+    let app = bundle("cpu", SOURCE);
+    let a = runtime.activate(app.clone(), &[])?;
+    let b = runtime.activate(app.clone(), &[])?;
+    let before = runtime.app_thread_cpu_time(a)?.unwrap();
+    let peer = runtime.app_thread_cpu_time(b)?.unwrap();
+    assert_eq!(runtime.message(a, &json!(5000000))?, 12499997500000_u64);
+    let after = runtime.app_thread_cpu_time(a)?.unwrap();
+    assert!(after > before);
+    assert_eq!(runtime.app_thread_cpu_time(b)?, Some(peer));
+    eprintln!("owner CPU delta {:?}, peer checkpoint unchanged", after - before);
+    let next = runtime.reload(a, app, &[])?;
+    assert!(runtime.app_thread_cpu_time(a).is_err());
+    assert!(runtime.app_thread_cpu_time(next)?.is_some());
+    runtime.close(next)?;
+    assert!(runtime.app_thread_cpu_time(next).is_err());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn live_thread_cpu_by_installation_and_group() -> Result<(), String> {
+    use std::collections::BTreeMap;
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(root.path().into(), Duration::from_secs(3))?;
+    let app = bundle("meter", APP);
+    let peer = Bundle::from_trusted_manifest(
+        &json!({
+            "artifact_id": app.artifact_id(),
+            "installation": "other",
+            "artifact_digest": format!("{:x}", Sha256::digest(APP.as_bytes())),
+        })
+        .to_string(),
+        APP.into(),
+    )?;
+    runtime.set_app_worker_limits(Some(3), &[("pair", 2, &[&app])])?;
+    let a = runtime.activate(app.clone(), &[])?;
+    let b = runtime.activate(app, &[])?;
+    let c = runtime.activate(peer, &[])?;
+    let snapshot = |runtime: &Runtime, group| -> Result<_, String> {
+        let mut owners = BTreeMap::new();
+        for target in runtime.app_worker_owners(group)? {
+            let subject = runtime.subject(target)?;
+            let key = (subject.app().to_owned(), subject.installation().to_owned());
+            let cpu = runtime.app_thread_cpu_time(target)?.ok_or("CPU unavailable")?;
+            *owners.entry(key).or_insert(Duration::ZERO) += cpu;
+        }
+        Ok(owners)
+    };
+    let all = snapshot(&runtime, None)?;
+    let pair = snapshot(&runtime, Some("pair"))?;
+    let key = ("meter".to_owned(), "bundled:meter".to_owned());
+    let sum = runtime.app_thread_cpu_time(a)?.unwrap() + runtime.app_thread_cpu_time(b)?.unwrap();
+    assert_eq!(pair.len(), 1);
+    assert_eq!(pair[&key], sum);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[&key], sum);
+    let total: Duration = all.values().sum();
+    assert_eq!(total, sum + runtime.app_thread_cpu_time(c)?.unwrap());
+    eprintln!("live CPU {total:?}, pair {pair:?}, all {all:?}");
+    runtime.close(a)?;
+    assert_eq!(snapshot(&runtime, Some("pair"))?[&key], runtime.app_thread_cpu_time(b)?.unwrap());
+    Ok(())
+}
+
+#[test]
+fn gc_heap_policy_rejects_unsafe_limits_before_activation() -> Result<(), String> {
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(root.path().into(), Duration::from_secs(3))?;
+    let app = bundle("heap", APP);
+    for bytes in [0, (16 << 20) - 1, (128 << 20) + 1, u32::MAX] {
+        assert!(runtime.set_app_gc_heap_bytes(&app, bytes).is_err());
+    }
+    runtime.set_app_gc_heap_bytes(&app, 16 << 20)?;
+    let target = runtime.activate(app, &[])?;
+    runtime.dispatch(target, &[click("ok")])?;
+    assert_eq!(runtime.scene(target)?.text_content(1), "denied1ok");
+    Ok(())
+}
+
+#[test]
+fn gc_heap_limit_is_per_installation_and_reloadable() -> Result<(), String> {
+    // A fixed number of linked objects keeps GC cells live. No grow-until-OOM
+    // loop or external backing stores. The default VM must finish this workload.
+    let source = String::from(APP)
+        + r#"
+        const dispatch = globalThis.__cavettoDispatchEvent;
+        globalThis.__cavettoDispatchEvent = events => {
+            if (events[0].text === "heap") {
+                let head = null;
+                for (let i = 0; i < 500000; ++i) head = {i, head};
+                globalThis.retained = head;
+            }
+            dispatch(events);
+        };
+    "#;
+    let app = bundle("heap", &source);
+    let peer = Bundle::from_trusted_manifest(
+        &json!({
+            "artifact_id": "heap",
+            "installation": "other",
+            "artifact_digest": format!("{:x}", Sha256::digest(source.as_bytes())),
+        })
+        .to_string(),
+        source,
+    )?;
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(root.path().into(), Duration::from_secs(5))?;
+    runtime.set_app_gc_heap_bytes(&app, 16 << 20)?;
+    let a = runtime.activate(app.clone(), &[])?;
+    let b = runtime.activate(peer, &[])?;
+    let owner = runtime.subject(a)?.clone();
+    let error = runtime.dispatch(a, &[click("heap")]).unwrap_err();
+    assert_eq!(error, "SpiderMonkey out of memory");
+    assert!(!owner.is_live());
+    runtime.dispatch(b, &[click("heap")])?;
+    assert_eq!(runtime.scene(b)?.text_content(1), "denied1heap");
+    runtime.close(b)?;
+    let recovered = runtime.reload(a, app.clone(), &[])?;
+    runtime.dispatch(recovered, &[click("ok")])?;
+    assert_eq!(runtime.scene(recovered)?.text_content(1), "denied1ok");
+    runtime.set_app_gc_heap_bytes(&app, 128 << 20)?;
+    let reset = runtime.reload(recovered, app, &[])?;
+    runtime.dispatch(reset, &[click("heap")])?;
+    Ok(())
+}

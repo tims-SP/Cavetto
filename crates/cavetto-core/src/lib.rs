@@ -3,37 +3,54 @@
 //!
 //! Only the composition root owns Core. Bind a Subject when creating an execution
 //! context. Never resolve a caller from application-supplied names or JSON.
+// Keep the signed envelope and SDK verifier available in the production
+// WASI worker without linking native storage, execution or host providers.
 pub mod app;
 pub mod exchange;
+#[cfg(not(target_os = "wasi"))]
 pub mod execution;
+#[cfg(not(target_os = "wasi"))]
 pub mod file_import;
+#[cfg(not(target_os = "wasi"))]
 pub mod install;
+#[cfg(not(target_os = "wasi"))]
 pub mod migration;
 pub mod package;
+#[cfg(not(target_os = "wasi"))]
 pub mod presentation;
+#[cfg(not(target_os = "wasi"))]
 pub mod storage;
+#[cfg(not(target_os = "wasi"))]
 pub mod tasks;
 
-use std::cmp::Ordering;
-use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
-use uuid::Uuid;
-
-use cavetto_capability_gateway::AppGateway;
-use exchange::Exchange;
-use install::{DataPolicy, InstallStore, Release};
-use package::Manifest;
-use presentation::Presentation;
-use storage::{
-    clear_directory_contents, dir_stats_no_follow, export_home_to_destination, list_home_entries,
-    read_home_file, write_home_file, CavettoHomeUsage, CleanupReceipt, CleanupScope,
-    ExportReceipt, HomeEntry, StorageSpaces, StorageUsageReport, UninstallLevel,
-    UninstallReceipt, HOST_DIRECTORY_SYNC_NOTE, HOST_DIRECTORY_SYNC_SUPPORTED,
+#[cfg(not(target_os = "wasi"))]
+use std::{
+    cmp::Ordering,
+    collections::BTreeMap,
+    hash::{Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::{Arc, Weak},
 };
-use tasks::Tasks;
+#[cfg(not(target_os = "wasi"))]
+use uuid::Uuid;
+#[cfg(not(target_os = "wasi"))]
+use cavetto_capability_gateway::AppGateway;
+#[cfg(not(target_os = "wasi"))]
+use crate::{
+    exchange::Exchange,
+    install::{DataPolicy, InstallStore, Release},
+    package::Manifest,
+    presentation::Presentation,
+    storage::{
+        clear_directory_contents, dir_stats_no_follow, export_home_to_destination, list_home_entries,
+        read_home_file, write_home_file, CavettoHomeUsage, CleanupReceipt, CleanupScope,
+        ExportReceipt, HomeEntry, StorageSpaces, StorageUsageReport, UninstallLevel,
+        UninstallReceipt, HOST_DIRECTORY_SYNC_NOTE, HOST_DIRECTORY_SYNC_SUPPORTED,
+    },
+    tasks::Tasks,
+};
 
+#[cfg(not(target_os = "wasi"))]
 #[derive(Clone, Debug)]
 pub struct Subject {
     app: String,
@@ -44,10 +61,12 @@ pub struct Subject {
     live: Weak<()>,
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn fresh_id() -> String {
     Uuid::new_v4().to_string()
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl Subject {
     fn bind(app: String, installation: String, instance: String, version: u64) -> (Self, Arc<()>) {
         let lifetime = Arc::new(());
@@ -97,28 +116,34 @@ impl Subject {
 
 // A host-generated UUID identifies a single incarnation globally. Liveness
 // must never participate in a map key or change its ordering during cleanup.
+#[cfg(not(target_os = "wasi"))]
 impl PartialEq for Subject {
     fn eq(&self, other: &Self) -> bool {
         self.generation == other.generation
     }
 }
+#[cfg(not(target_os = "wasi"))]
 impl Eq for Subject {}
+#[cfg(not(target_os = "wasi"))]
 impl Ord for Subject {
     fn cmp(&self, other: &Self) -> Ordering {
         self.generation.cmp(&other.generation)
     }
 }
+#[cfg(not(target_os = "wasi"))]
 impl PartialOrd for Subject {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
+#[cfg(not(target_os = "wasi"))]
 impl Hash for Subject {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.generation.hash(state)
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 struct Running {
     subject: Subject,
     lifetime: Arc<()>,
@@ -129,6 +154,7 @@ struct Running {
 
 /// Host control plane. This slice runs one live instance per installation.
 /// Closing a presentation alone does not retire its provider.
+#[cfg(not(target_os = "wasi"))]
 pub struct Core {
     running: BTreeMap<String, Running>,
     exchange: Exchange,
@@ -138,6 +164,7 @@ pub struct Core {
     store: InstallStore,
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl Core {
     pub fn open(root: &Path) -> Result<Self, String> {
         // Keep private data, grants and task receipts under one private
@@ -585,6 +612,7 @@ impl Core {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl Drop for Core {
     fn drop(&mut self) {
         while let Some(app) = self.running.keys().next().cloned() {

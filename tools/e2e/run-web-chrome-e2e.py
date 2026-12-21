@@ -17,11 +17,13 @@ Zero Playwright / CDP / WebDriver / Selenium / DevTools bridges:
 """
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
 import re
+import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -225,6 +227,8 @@ def startup_summary(state: dict, query: dict) -> dict:
         return value if type(value) is bool else None
 
     summary = {
+        "bridgeStateReceived": state.get("ok") is True,
+        "pageReported": bool(reports.get("pageBootId")),
         "workerBooted": reports.get("workerBooted") is True,
         "firstContentRevision": count((reports.get("firstContentFrame") or {}).get("revision")),
         "frameSeq": count(state.get("frameSeq")),
@@ -277,6 +281,38 @@ def record_unavailable(directory: Path, browser: str, framework: str, reports: d
     return cell
 
 
+@contextmanager
+def chromium_keyring(env: dict):
+    """Give Chromium an unlocked keyring on the disposable X11 session bus."""
+    daemon = shutil.which("gnome-keyring-daemon")
+    if not daemon:
+        yield
+        return
+
+    # An empty XFCE home otherwise prompts for a new keyring before navigation.
+    # Keep the browser's native password store and send a fresh secret only on stdin.
+    control = Path(env["XDG_RUNTIME_DIR"]) / "keyring"
+    process = subprocess.Popen(
+        [daemon, "--foreground", "--components=secrets", "--unlock", f"--control-directory={control}"],
+        env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        with process.stdin as stream:
+            stream.write(secrets.token_hex(32).encode("ascii"))
+        subprocess.run(["gdbus", "wait", "--session", "--timeout", "15", "org.freedesktop.secrets"],
+                       env=env, check=True)
+        if process.poll() is not None:
+            raise RuntimeError("Private Chromium keyring exited during startup")
+        yield
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
 def verify_single_target(
     framework: str,
     bundle_path: Path,
@@ -304,6 +340,9 @@ def verify_single_target(
         env = control_env()
         env.pop("WAYLAND_SOCKET", None)
         env = stack.enter_context(desktop(td_path, env, size=(1280, 800)))
+
+        if browser == "chromium":
+            stack.enter_context(chromium_keyring(env))
 
         token = session_token()
         bridge_cmd = [

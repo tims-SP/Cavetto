@@ -1,10 +1,11 @@
 //! Spec: docs/product/features/FTR-ECO-003-article-save.md
 use super::*;
 use crate::{
-    permissions::{dashboard_sources, gesture, provider_with_buttons},
-    provider_access::Link,
-    DesktopContext, DesktopRequest, Position, Sources, APPS, BOARD,
+    permissions::{dashboard_sources, provider_with_buttons},
+    Position, Sources, APPS, BOARD,
 };
+#[cfg(target_os = "linux")]
+use crate::{permissions::gesture, provider_access::Link, DesktopContext, DesktopRequest};
 use cavetto_core::storage::StorageSpaces;
 use std::{fs, time::Duration};
 
@@ -52,13 +53,15 @@ fn replacing_a_feed_requires_a_verified_copy_and_retires_only_obsolete_reference
     assert_eq!(app.articles[0].id, old_id);
     assert_eq!(fs::read(private.join(FILE)).unwrap(), ONE);
     app.replace_feed(ONE)?;
+    assert_eq!(app.feed_state()["revision"], 1);
     assert_eq!(
         app.core.exchange().read(&board, &lease)?,
         b"Alpha\n\nOriginal\n"
     );
     fs::write(private.join(FILE), b"externally changed").unwrap();
+    assert_eq!(app.replace_feed(ONE), Err(CHANGED.into()));
     assert_eq!(app.replace_feed(TWO), Err(CHANGED.into()));
-    assert_eq!(app.feed_state()["revision"], 2);
+    assert_eq!(app.feed_state()["revision"], 1);
     assert_eq!(app.articles[0].id, old_id);
     assert_eq!(
         app.core.exchange().read(&board, &lease)?,
@@ -121,6 +124,86 @@ fn replacing_a_feed_requires_a_verified_copy_and_retires_only_obsolete_reference
         damaged
     );
     app.close(&mut rt);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires node tools/build.mjs --foundation --profile=release"]
+fn release_atom_retry_keeps_the_selected_page_and_collection() -> Result<(), String> {
+    fn launch() -> Result<Sources, String> {
+        let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist");
+        let mut packages = Vec::new();
+        for role in APPS {
+            let read = |suffix: &str| {
+                fs::read_to_string(dist.join(format!("{role}.js{suffix}")))
+                    .map_err(|e| e.to_string())
+            };
+            packages.push((read("")?, read(".manifest.json")?));
+        }
+        let bundles = packages
+            .iter()
+            .map(|(source, manifest)| (source.as_str(), manifest.clone()))
+            .collect();
+        Sources::bundled_release(bundles, vec![], None)
+    }
+    fn press(app: &mut Workspace, rt: &mut Runtime, id: &str) -> Result<(), String> {
+        let mut event = crate::permissions::gesture(app, id, Value::Null);
+        event.public_id = Some(id.into());
+        event.value = None;
+        app.dispatch(rt, &[event])
+    }
+    fn body(app: &Workspace) -> String {
+        let scene = app.scene();
+        scene.text_content(scene.find_by_public_id("article-body").expect("open article"))
+    }
+    // The picker is tested separately. Start with the selected document and
+    // drive the actual Reader and Board bundles through composed Scene events.
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, launch()?, spaces.clone())?;
+    let source = format!(
+        "<feed><entry><id>a</id><title>Earlier</title><content>First</content></entry>\
+         <entry><id>b</id><title>Selected</title><content>{}End</content></entry></feed>",
+        "x".repeat(320)
+    );
+    press(&mut app, &mut rt, "nav-reader")?;
+    app.replace_feed(source.as_bytes())?;
+    app.refresh_connections(&mut rt)?;
+    app.publish(&mut rt)?;
+    for action in ["article-next", "article-page", "collect", "board-read"] {
+        press(&mut app, &mut rt, action)?;
+    }
+    assert_eq!(body(&app), "End");
+    let private = app.core.data_dir(&app.apps[&READER].subject)?;
+    let id = app.articles[1].id.clone();
+    let resources = app.resources.clone();
+    for (input, valid) in [(b"<feed><entry>".as_slice(), false), (source.as_bytes(), true)] {
+        let result = app.replace_feed(input);
+        assert_eq!(result.is_ok(), valid);
+        app.feed.status = Some(Status::Message(result.unwrap_or_else(|message| message)));
+        app.refresh_connections(&mut rt)?;
+        app.publish(&mut rt)?;
+        assert_eq!(body(&app), "End");
+        assert_eq!(app.feed_state()["revision"], 1);
+        assert_eq!(app.resources, resources);
+        assert_eq!(app.board.as_slice(), std::slice::from_ref(&id));
+        assert_eq!(fs::read(private.join(FILE)).unwrap(), source.as_bytes());
+    }
+
+    let updated = source.replace("Earlier", "Updated");
+    app.replace_feed(updated.as_bytes())?;
+    app.replace_feed(updated.as_bytes())?;
+    assert_eq!(app.feed_state()["revision"], 2);
+    app.close(&mut rt);
+    let mut restored = Workspace::start_with_spaces(&mut rt, launch()?, spaces)?;
+    assert_eq!(restored.articles.len(), 2);
+    assert_eq!(restored.articles[0].title, "Updated");
+    assert_eq!(restored.board.as_slice(), std::slice::from_ref(&id));
+    press(&mut restored, &mut rt, "nav-board")?;
+    press(&mut restored, &mut rt, "board-read")?;
+    assert_eq!(body(&restored), "End");
+    restored.close(&mut rt);
     Ok(())
 }
 
@@ -315,6 +398,26 @@ fn an_unrecognised_role_with_the_same_manifest_does_not_get_file_access() -> Res
     assert_eq!(app.feed.source, Source::Unavailable);
     assert!(app.replace_feed(ONE).is_err());
     assert!(app.reader_installation().is_none());
+    app.close(&mut rt);
+    Ok(())
+}
+
+#[test]
+fn picker_failure_exposes_only_a_code_until_the_next_status() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, default_sources(), spaces)?;
+    app.open_app(READER)?;
+    app.feed.status = Some(Status::SelectionError(LibraryError::SizeLimit));
+    let state = app.feed_state();
+    assert_eq!(state["selectionError"], "sizeLimit");
+    assert!(state["status"].is_null());
+    assert_eq!(state["revision"], 0);
+    app.feed.dismiss();
+    let state = app.feed_state();
+    assert!(state["selectionError"].is_null());
+    assert!(state["status"].is_string());
     app.close(&mut rt);
     Ok(())
 }

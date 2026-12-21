@@ -21,6 +21,22 @@ use std::{
 
 type Reply = Result<Completed, String>;
 
+// Sample on the VM owner itself. Never substitute process or elapsed time.
+pub(super) fn thread_cpu() -> Option<Duration> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::time::{clock_gettime_dynamic, ClockId, DynamicClockId};
+        clock_gettime_dynamic(DynamicClockId::Known(ClockId::ThreadCPUTime))
+            .ok()?
+            .try_into()
+            .ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 // A single wall-clock cap covers engine creation, host bootstrap, inert
 // Stencil work AND the first JS turn. The turn also has its own shorter cap.
 const INITIALIZATION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -40,10 +56,15 @@ pub(crate) struct Worker {
     #[cfg(feature = "devtools")]
     debug: Arc<DebugSession>,
     budget: Duration,
+    pub(crate) app_gc_heap_bytes: Option<u32>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Worker {
+    pub(crate) fn turn_budget(&self) -> Duration {
+        self.budget
+    }
+
     pub(crate) fn start(
         engine: JSEngineHandle,
         bundle: Bundle,
@@ -144,6 +165,7 @@ impl Worker {
         cache: Option<Arc<StencilCache>>,
         cache_stats: Option<Arc<Mutex<StencilCacheStats>>>,
     ) -> Result<(Self, Completed), String> {
+        let app_gc_heap_bytes = host.as_ref().map(|app| app.gc_heap_bytes);
         let init_deadline = Instant::now() + INITIALIZATION_TIMEOUT;
         let (tx, commands) = sync_channel(1);
         let (replies, rx) = sync_channel(1);
@@ -250,6 +272,7 @@ impl Worker {
                     #[cfg(feature = "node-compat")]
                     if let Some(code) = state.exit_code.get() {
                         let _ = replies.send((Instant::now(), Ok(Completed {
+                            thread_cpu: thread_cpu(),
                             scene: state.scene.take(),
                             value: Ok(String::new()),
                             exit_code: Some(code),
@@ -267,6 +290,7 @@ impl Worker {
             #[cfg(feature = "devtools")]
             debug,
             budget,
+            app_gc_heap_bytes,
             thread: Some(thread),
         };
         let deadline =

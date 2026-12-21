@@ -59,7 +59,7 @@ pub fn mcp_tools_manifest() -> Value {
     let tools = [
         ("session.status", "Inspect current Session, App Generation, target capabilities, and Evidence Store health"),
         ("session.lease.acquire", "Acquire or inspect Observer/Controller/Owner session lease"),
-        ("app.status", "Inspect active app, generation, Preview URL and telemetry.project_watch (save sequence, outcome and active_code_revision)"),
+        ("app.status", "Inspect active app, generation, Preview URL, telemetry.project_watch (save sequence, outcome and active_code_revision) and telemetry.project_frame (current Web Preview paint, generation and code_revision)"),
         ("app.reload", "Reload active application bundle and advance App Generation cleanly"),
         ("ui.observe", "Capture current coherent ObservationSnapshot + bounded GCP 0.1 tree and optional diff"),
         ("ui.diff", "Compute structural/layout delta between two ObservationSnapshots"),

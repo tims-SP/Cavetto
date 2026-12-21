@@ -18,7 +18,7 @@ use cavetto_scene_mutation::{
     ui_backend::{publish_ui_host_state, UiBackendHost, UiEventSink, UiHostState, UiWindowSpec},
     Scene,
 };
-use model::{Change, Draft, Entry, Pending};
+use model::{Change, Draft, Entry, Pending, Permission};
 use parking_lot::{Condvar, Mutex};
 use std::{
     collections::BTreeMap,
@@ -40,7 +40,7 @@ enum Action {
     Approve,
     Details(usize),
     Open(usize),
-    Storage,
+    Access(Permission),
     Request(Change),
     Confirm,
     Cancel,
@@ -97,6 +97,17 @@ impl Manager {
         self.unavailable = 0;
         (self.library, self.unavailable) = Entry::list(&self.root)?;
         self.page = Page::Library;
+        Ok(())
+    }
+
+    fn reload_details(&mut self, id: &str) -> Result<()> {
+        self.reload()?;
+        if let Some(index) = self.library.iter().position(|entry| entry.status.id == id) {
+            self.page = Page::Details {
+                index,
+                pending: None,
+            };
+        }
         Ok(())
     }
 
@@ -163,7 +174,7 @@ impl Manager {
                 self.children.insert(app.id.clone(), child);
                 self.notice = "Opening in a separate window…".into();
             }
-            (Action::Storage | Action::Request(_), Page::Details { index, pending })
+            (Action::Access(_) | Action::Request(_), Page::Details { index, pending })
                 if pending.is_none() =>
             {
                 let entry = self
@@ -171,13 +182,20 @@ impl Manager {
                     .get(*index)
                     .context("Refresh the application list.")?;
                 ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
-                *pending = Some(if let Action::Request(change) = action {
-                    entry.request(&self.root, change)?
-                } else {
-                    entry.review_storage(&self.root)?
+                *pending = Some(match action {
+                    Action::Access(permission) => entry.review_access(&self.root, permission)?,
+                    Action::Request(change) => entry.request(&self.root, change)?,
+                    _ => bail!("Invalid permission request."),
                 });
             }
-            (Action::Cancel, Page::Details { pending, .. }) => *pending = None,
+            (Action::Cancel, Page::Details { pending, .. }) => {
+                if matches!(
+                    pending.take().map(|request| request.change),
+                    Some(Change::Access(..))
+                ) {
+                    self.notice = "Cancelled. No permission changes were made.".into();
+                }
+            }
             (Action::Confirm, Page::Details { index, pending }) => {
                 let change = pending
                     .take()
@@ -187,8 +205,17 @@ impl Manager {
                     .get(*index)
                     .context("Refresh the list before changing this app.")?;
                 ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
-                self.notice = entry.apply(&self.root, change)?.into();
-                self.reload()?;
+                let destructive = change.change.destructive();
+                let result = entry.apply(&self.root, change);
+                if result.is_ok() {
+                    self.reload()?;
+                } else if destructive {
+                    // A reinstall may have replaced the reviewed record. Never
+                    // reuse its row index or offer deletion from the old card.
+                    let id = entry.status.id.clone();
+                    self.reload_details(&id)?;
+                }
+                self.notice = result?.into();
             }
             _ => bail!("This action has expired. Refresh the application list."),
         }
@@ -262,16 +289,10 @@ impl Manager {
         }
         // Never replace the selected record behind a confirmation.
         let library = matches!(self.page, Page::Library);
-        if library || closed.is_some() {
+        if let Some(id) = closed {
+            self.reload_details(&id)?;
+        } else if library {
             self.reload()?;
-            if let Some(id) = closed {
-                if let Some(index) = self.library.iter().position(|entry| entry.status.id == id) {
-                    self.page = Page::Details {
-                        index,
-                        pending: None,
-                    };
-                }
-            }
         }
         if failed {
             bail!(

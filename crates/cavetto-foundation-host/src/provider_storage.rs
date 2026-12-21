@@ -122,6 +122,15 @@ impl Workspace {
         Ok(())
     }
 
+    fn projection_lease(&mut self, role: usize) -> Result<AppStorageLease, String> {
+        let lease = self.provider_storage(role, ())?;
+        if role == IMAGES {
+            self.media
+                .resume_images(&self.core, &self.apps[&role].subject, &lease)?;
+        }
+        Ok(lease)
+    }
+
     fn permits_projection(&mut self, role: usize) -> bool {
         if matches!(self.projections.visible.get(&role),
             Some(Projection::Visible(lease)) if self.current_storage(role, lease))
@@ -133,11 +142,14 @@ impl Workspace {
         // missed. Never retain private data or a revoked handle while denied.
         self.observe_storage(role);
         let revision = self.grant_revision(role);
-        if let Ok(lease) = self.provider_storage(role, ()) {
+        if let Ok(lease) = self.projection_lease(role) {
             self.projections
                 .visible
                 .insert(role, Projection::Visible(lease));
             return true;
+        }
+        if role == IMAGES {
+            self.media.defer_images();
         }
         if let Some(revision) = revision {
             self.projections
@@ -168,6 +180,7 @@ impl Workspace {
                 self.stop_playback()?;
                 return Err(DENIED.into());
             }
+            (IMAGES, _) if self.media.images_deferred => return Err(DENIED.into()),
             // Opening a decoder takes a separate cancellable stream lease.
             (VIDEO, Action::VideoPlay) => return Ok(None),
             _ if owns_private_data(owner) => owner,

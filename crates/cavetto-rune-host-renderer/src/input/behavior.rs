@@ -1,9 +1,12 @@
 //! Rune Runtime component tests. These use its own focus, modal, text and key
 //! handling with a recording event sink. OS input belongs in run-native-project.py.
 
+mod retained_press;
 mod anchored_press;
-mod context;
 mod busy;
+mod context;
+mod menu;
+mod touch;
 
 use crate::{node_key, RuneView};
 use cavetto_scene_mutation::{
@@ -678,6 +681,75 @@ fn drawer_does_not_capture_an_edge_gesture_or_commit_a_cancelled_back() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event_type, "dismiss");
     assert_eq!(events[0].target_node_id, 4);
+}
+
+#[test]
+fn drawer_back_leaves_the_editor_and_dismiss_policy_in_charge() {
+    use rune::{BackGestureEvent as Back, BackSwipeEdge};
+    let (mut rt, sink) = runtime();
+    let start = Back::Started {
+        touch_y: 16.,
+        edge: BackSwipeEdge::Right,
+    };
+    let publish = |rt: &mut Runtime<RuneView>, batch: &[serde_json::Value]| {
+        rt.update(|view, tx| {
+            view.shared.0.lock().scene.apply_batch(batch).unwrap();
+            assert!(view.poll(tx));
+        });
+        rt.frame(0.);
+    };
+    publish(
+        &mut rt,
+        &[
+            json!(["create", 4, "element", "overlay_scope", ""]),
+            json!(["attr", 4, "overlayScope", "drawer"]),
+            json!(["attr", 4, "modal", true]),
+            json!(["attr", 4, "data-drawer-drag", true]),
+            json!(["attr", 4, "width", 166]),
+            json!(["event", 4, "dismiss", true]),
+            json!(["insert", 1, 4, null]),
+            json!(["insert", 4, 2, null]),
+            json!(["insert", 4, 3, null]),
+        ],
+    );
+    rt.update(|_, tx| tx.focus(node_key(1, 2), true));
+    rt.frame(0.);
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    rt.ime(Ime::Preedit("ni".into(), None, Vec::new()));
+    rt.frame(0.);
+    assert!(!rt.back_gesture(start), "leave IME to the system");
+    assert!(!rt.back_gesture(Back::Committed));
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    assert!(sink.0.lock().is_empty());
+    rt.ime(Ime::Preedit(String::new(), None, Vec::new()));
+    rt.update(|_, tx| tx.focus(node_key(1, 3), true));
+    rt.frame(0.);
+    assert_eq!(rt.state.inputs.focused, Some(3));
+    // Ending the preedit can publish the field's controlled value.
+    assert!(sink
+        .0
+        .lock()
+        .drain(..)
+        .all(|e| e.target_node_id == 2 && e.event_type == "input"));
+    publish(&mut rt, &[json!(["attr", 4, "dismissOnEscape", false])]);
+    assert!(!rt.back_gesture(start));
+    assert!(!rt.back_gesture(Back::Committed));
+    key(&mut rt, Key::Escape);
+    assert!(sink.0.lock().is_empty());
+    publish(&mut rt, &[json!(["attr", 4, "dismissOnEscape", true])]);
+    assert!(rt.back_gesture(start));
+    assert!(rt.back_gesture(Back::Progressed {
+        progress: 0.8,
+        touch_y: 16.,
+        edge: BackSwipeEdge::Right
+    }));
+    rt.frame(0.);
+    assert!(rt.back_gesture(Back::Committed));
+    rt.frame(0.);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].target_node_id, 4);
+    assert_eq!(events[0].event_type, "dismiss");
 }
 
 #[test]

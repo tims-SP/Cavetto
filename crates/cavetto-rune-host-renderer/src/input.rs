@@ -6,6 +6,7 @@
 mod behavior;
 mod fields;
 mod grid;
+mod menu;
 mod overlay;
 mod slider;
 #[cfg(test)]
@@ -30,12 +31,17 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(crate) struct InputState {
+    menu_search: menu::Search,
     generation: u64,
     scene: Scene,
     fields: BTreeMap<u64, fields::Field>,
     slider_preview: BTreeMap<u64, f64>,
+    drawer_preview: BTreeMap<u64, overlay::DrawerPreview>,
     next_binding: u64,
     pub(crate) focused: Option<u64>,
+    pub(super) last_press: Option<u64>,
+    pub(super) retired_focus: Option<u64>,
+    pub(super) pressed_button: Option<u64>,
 }
 
 impl InputState {
@@ -43,17 +49,36 @@ impl InputState {
         if generation != self.generation || !self.scene.same_producer(scene) {
             self.fields.clear();
             self.focused = None;
+            self.pressed_button = None;
             self.generation = generation;
         } else if self.scene.same_snapshot(scene) {
             return;
         }
         self.slider_preview.clear();
+        self.drawer_preview.clear();
         self.sync_fields(scene);
+        let still_active = |&id: &u64| {
+            scene
+                .node(id)
+                .is_some_and(|node| !flag(node, "disabled") && self.same_button(scene, node))
+        };
+        // Leaving the bounds clears the visual press, but Rune still owns
+        // the pointer until release. Check its original click binding too.
+        let last_press = self.last_press.filter(|id| {
+            let was_button = self.scene.node(*id).is_some_and(|old| {
+                category(old) == NodeCategory::Button && self.scene.has_listener(*id, "click")
+            });
+            !was_button || still_active(id)
+        });
+        self.pressed_button = self.pressed_button.filter(still_active);
+        self.last_press = last_press;
         if let Some(id) = self.focused {
             if scene.node(id).is_none_or(|node| {
                 let enabled = focusable(node);
                 if self.focused_busy_button() || !enabled {
-                    !(enabled || busy_button(node)) || !self.same_button(scene, node)
+                    !(enabled || busy_button(node))
+                        || parse_focus_props(&node.attrs).focusable == Some(false)
+                        || !self.same_button(scene, node)
                 } else {
                     false
                 }
@@ -61,6 +86,7 @@ impl InputState {
                 self.focused = None;
             }
         }
+        self.menu_search = menu::Search::default();
         self.scene = scene.clone();
     }
 
@@ -75,7 +101,6 @@ impl InputState {
 
     fn same_button(&self, scene: &Scene, node: &SceneNode) -> bool {
         scene.same_button_binding(&self.scene, node.id)
-            && parse_focus_props(&node.attrs).focusable != Some(false)
             && self.scene.node(node.id).is_some_and(|old| {
                 old.parent == node.parent
                     && extract_public_id(&old.attrs) == extract_public_id(&node.attrs)
@@ -88,6 +113,15 @@ impl InputState {
             && !node.attrs.get("display").is_some_and(|v| v == "none")
             && !node.attrs.get("open").is_some_and(|v| v == false)
     }
+}
+
+// A slot may be republished with the same namespace and IDs by a different
+// producer. The composed Scene retains each mounted private Scene by namespace.
+pub(super) fn owner(scene: &Scene, id: u64) -> &Scene {
+    u16::try_from(id >> 32)
+        .ok()
+        .and_then(|ns| scene.mounted_motion().get(&ns))
+        .unwrap_or(scene)
 }
 
 fn busy_button(node: &SceneNode) -> bool {
@@ -411,6 +445,14 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
         .on_focus_change(move |view: &mut RuneView, focused, _| {
             if view.generation != generation || view.scene.node(id).is_none() {
                 return;
+            }
+            // Rune can deliver the old path's blur to the new binding.
+            // Discard only that notification, never its next focus cycle.
+            if view.inputs.retired_focus == Some(id) {
+                view.inputs.retired_focus = None;
+                if !focused {
+                    return;
+                }
             }
             if focused {
                 view.inputs.focused = Some(id);

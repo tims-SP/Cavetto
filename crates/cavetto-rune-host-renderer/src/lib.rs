@@ -48,6 +48,7 @@ pub struct RuneView {
     inputs: input::InputState,
     lists: virtual_list::Windows,
     motion: Arc<Mutex<MotionDomain>>,
+    system_reduced_motion: Cell<bool>,
     stream: motion::Stream,
     drawn_nodes: Cell<usize>,
     drawn_proxies: Cell<usize>,
@@ -84,6 +85,7 @@ impl RuneView {
             inputs: input::InputState::default(),
             lists: virtual_list::Windows::default(),
             motion: Arc::new(Mutex::new(MotionDomain::new(capabilities::renderer()))),
+            system_reduced_motion: Cell::new(false),
             stream: motion::Stream::default(),
             drawn_nodes: Cell::new(0),
             drawn_proxies: Cell::new(0),
@@ -166,11 +168,33 @@ impl RuneView {
 
     /// Refresh a mounted Rune view in its current transaction. A replacement
     /// button can reuse the previous numeric path within one publication. Do
-    /// not transfer keyboard activation to a different owner or listener.
+    /// not transfer a held press or keyboard activation to its new owner.
     pub fn refresh_with_focus(&mut self, force: bool, tx: &mut rune::Tx) -> bool {
         let busy = self.inputs.focused_busy_button();
+        let pressed = self.inputs.pressed_button.is_some();
+        let last_press = self.inputs.last_press;
+        let previous = self.scene.clone();
+        let generation = self.generation;
+        let focused = self.inputs.focused;
         let changed = self.refresh(force);
-        if busy && self.inputs.focused.is_none() {
+        if generation == self.generation && previous.same_snapshot(&self.scene) {
+            return changed;
+        }
+        let retired = |id| {
+            generation != self.generation
+                || !input::owner(&self.scene, id).same_producer(input::owner(&previous, id))
+        };
+        if last_press.is_some_and(|id| self.inputs.last_press.is_none() || retired(id))
+            || (pressed && self.inputs.pressed_button.is_none())
+        {
+            self.inputs.last_press = None;
+            tx.cancel_pointer();
+        }
+        if focused.is_some_and(retired) {
+            self.inputs.retired_focus = focused;
+            self.inputs.focused = None;
+            tx.blur();
+        } else if busy && self.inputs.focused.is_none() {
             tx.blur();
         }
         changed
@@ -304,6 +328,12 @@ fn scene_id(el: &rune::ElementInfo, prefix: &str) -> Option<u64> {
 
 /// Public Rune view function shared by the platform entry points.
 pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
+    // Rune invalidates the view on preference changes even when Scene is idle.
+    // Only forward changes so unrelated redraws preserve explicit host policies.
+    let reduced = cx.system_reduced_motion();
+    if state.system_reduced_motion.replace(reduced) != reduced {
+        state.motion.lock().set_system_reduced_motion(reduced);
+    }
     // Rune invalidates views reading these values when a GPU becomes
     // available. Always rebuild from the original immutable Scene.
     state.painter.set(cx.renderer_kind());
@@ -321,7 +351,28 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
             .lock()
             .begin_generation_view(state.generation, &state.scene, now);
     }
-    renderer::render(state)
+    let surface = renderer::render(state);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        // Rune supplies the remaining insets of this viewport in logical points.
+        // Keep the same parent when mobile bars disappear. The keyed surface
+        // owns absolute children and portals, so inset the surface itself.
+        let [top, right, bottom, left] = cx.safe_area();
+        if cfg!(any(target_os = "android", target_os = "ios"))
+            || [top, right, bottom, left] != [0.; 4]
+        {
+            return rune::col()
+                .instant_changes()
+                .w_full()
+                .h_full()
+                .pt(top)
+                .pr(right)
+                .pb(bottom)
+                .pl(left)
+                .child(surface.clip_rounded(0.));
+        }
+    }
+    surface
 }
 
 /// Called by Rune only after drawing. Reading a Scene, servicing a request or

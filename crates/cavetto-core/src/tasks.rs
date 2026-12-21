@@ -339,6 +339,25 @@ impl Job {
     }
 }
 
+/// Consumer-owned position in one installation's save watch. This token
+/// conveys no authority. Only acceptance and the terminal outcome survive
+/// restart. Progress is coalesced and never used as a durable offset.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TaskCursor([u8; 32]);
+
+impl TaskCursor {
+    fn new(who: &Subject, id: &TaskId, terminal: bool) -> Self {
+        let mut stream = Sha256::new();
+        for field in ["save-watch-v1", who.app(), who.installation(), id.as_str()] {
+            stream.update((field.len() as u64).to_be_bytes());
+            stream.update(field.as_bytes());
+        }
+        stream.update([u8::from(terminal)]);
+        Self(stream.finalize().into())
+    }
+}
+
 /// Initial snapshot plus a single shared latest-value slot per job. Waiting
 /// observers hold no worker lock, and disconnecting cannot cancel the work.
 pub struct Watch {
@@ -349,6 +368,23 @@ pub struct Watch {
 }
 
 impl Watch {
+    /// Save the last delivered lifecycle position, never the latest unseen one.
+    /// Reading the current snapshot with `latest` does not acknowledge delivery.
+    ///
+    /// # Errors
+    /// No delivery yet or the observer has retired.
+    pub fn cursor(&self) -> Result<TaskCursor, String> {
+        if self.first.is_some() {
+            return Err("no task delivery yet".into());
+        }
+        let current = self.latest()?;
+        Ok(TaskCursor::new(
+            &self.who,
+            &current.id,
+            current.is_terminal() && self.seen == current.revision,
+        ))
+    }
+
     pub fn latest(&self) -> Result<Snapshot, String> {
         let record = self.job.record.lock().unwrap();
         if !self.who.is_live() {
@@ -357,13 +393,25 @@ impl Watch {
         Ok(record.snapshot.clone())
     }
 
-    pub fn recv_timeout(&mut self, timeout: Duration) -> Result<Snapshot, String> {
-        let record = self.job.record.lock().unwrap();
+    /// Take the initial snapshot or a missed terminal delivery at the
+    /// subscription boundary, without waiting for future changes.
+    ///
+    /// # Errors
+    /// The observer is no longer live.
+    pub fn take_initial(&mut self) -> Result<Option<Snapshot>, String> {
         if !self.who.is_live() {
             return Err("retired observer".into());
         }
-        if let Some(first) = self.first.take() {
+        Ok(self.first.take())
+    }
+
+    pub fn recv_timeout(&mut self, timeout: Duration) -> Result<Snapshot, String> {
+        if let Some(first) = self.take_initial()? {
             return Ok(first);
+        }
+        let record = self.job.record.lock().unwrap();
+        if !self.who.is_live() {
+            return Err("retired observer".into());
         }
         if record.snapshot.is_terminal() && record.snapshot.revision == self.seen {
             return Err("task stream closed".into());
@@ -648,6 +696,32 @@ impl Tasks {
             seen: initial.revision,
             first: Some(initial),
         })
+    }
+
+    /// Resume observation after a consumer checkpoint. Recheck the live
+    /// participant and preserve the atomic snapshot boundary of `watch`.
+    /// Replay only a missed terminal outcome, then deliver live updates.
+    /// Use `latest` for current progress or an already consumed result.
+    ///
+    /// # Errors
+    /// Denies stale authority. Expired, mismatched or ahead-of-stream
+    /// checkpoints require a fresh snapshot (`RESYNC_REQUIRED`).
+    pub fn resume(&self, who: &Subject, id: &TaskId, cursor: &TaskCursor) -> Result<Watch, String> {
+        let mut watch = self.watch(who, id)?;
+        let initial = watch
+            .first
+            .as_ref()
+            .expect("fresh watch has an initial snapshot");
+        let terminal = *cursor == TaskCursor::new(who, id, true);
+        if (terminal && !initial.is_terminal())
+            || (!terminal && *cursor != TaskCursor::new(who, id, false))
+        {
+            return Err("task cursor unavailable: RESYNC_REQUIRED".into());
+        }
+        if terminal || !initial.is_terminal() {
+            watch.first = None;
+        }
+        Ok(watch)
     }
 
     /// True acknowledges a request, never a promise that cancellation won.
@@ -941,6 +1015,46 @@ mod tests {
     }
 
     #[test]
+    fn resume_is_scoped_and_checkpoints_only_consumed_lifecycle_facts() {
+        let journal = tempdir().unwrap();
+        let mut tasks = Tasks::open(journal.path()).unwrap();
+        let caller = Subject::test("board");
+        let provider = Subject::test("files");
+        let (id, job) = tasks.admit(&caller, &provider, 2).unwrap();
+        let mut watch = tasks.watch(&provider, &id).unwrap();
+        assert!(watch.cursor().is_err());
+        assert_eq!(
+            watch.recv_timeout(Duration::ZERO).unwrap().status,
+            Status::Running
+        );
+        let accepted = watch.cursor().unwrap();
+        let (other, _) = tasks.admit(&caller, &provider, 2).unwrap();
+        for invalid in [
+            tasks.resume(&caller, &id, &accepted),
+            tasks.resume(&provider, &other, &accepted),
+            tasks.resume(&provider, &id, &TaskCursor::new(&provider, &id, true)),
+            tasks.resume(&provider, &id, &TaskCursor([0; 32])),
+        ] {
+            assert!(invalid.err().unwrap().contains("RESYNC_REQUIRED"));
+        }
+        assert!(tasks
+            .resume(&Subject::test("reader"), &id, &accepted)
+            .is_err());
+        let mut resumed = tasks.resume(&provider, &id, &accepted).unwrap();
+        assert!(resumed
+            .recv_timeout(Duration::ZERO)
+            .unwrap_err()
+            .contains("timed out"));
+        assert!(job.advance(1));
+        assert_eq!(resumed.recv_timeout(Duration::ZERO).unwrap().completed, 1);
+        job.complete(journal.path(), Status::Cancelled);
+        assert!(resumed.latest().unwrap().is_terminal());
+        assert_eq!(resumed.cursor().unwrap(), accepted);
+        assert_eq!(resumed.wait(WAIT).unwrap().status, Status::Cancelled);
+        assert_ne!(resumed.cursor().unwrap(), accepted);
+    }
+
+    #[test]
     fn completion_between_subscribe_and_first_receive_cannot_be_lost() {
         let journal = tempdir().unwrap();
         let dest = tempdir().unwrap();
@@ -1018,7 +1132,10 @@ mod tests {
         let mut tasks = Tasks::open(journal.path()).unwrap();
         let (id, job) = tasks.admit(&caller, &provider, 1).unwrap();
         let mut watch = tasks.watch(&caller, &id).unwrap();
+        assert!(watch.take_initial().unwrap().is_some());
+        let checkpoint = watch.cursor().unwrap();
         let reloaded = Subject::test("board");
+        assert!(tasks.resume(&reloaded, &id, &checkpoint).is_err());
         assert!(tasks.watch(&reloaded, &id).is_err());
         assert!(tasks.history(&reloaded).unwrap().is_empty());
         drop(life);
@@ -1027,11 +1144,15 @@ mod tests {
         assert!(tasks.cancel(&caller, &id).is_err());
         job.complete(journal.path(), Status::Failed(SaveError::Io));
         let state = tasks.snapshot(&provider, &id).unwrap();
+        let mut resumed = tasks.resume(&reloaded, &id, &checkpoint).unwrap();
+        assert_eq!(resumed.take_initial().unwrap().as_ref(), Some(&state));
+        assert_eq!(resumed.take_initial().unwrap(), None);
         assert_eq!(tasks.history(&reloaded).unwrap(), vec![state]);
         let mut reinstalled = reloaded;
         reinstalled.installation = "fresh".into();
         assert!(tasks.history(&reinstalled).unwrap().is_empty());
         assert!(tasks.snapshot(&reinstalled, &id).is_err());
+        assert!(tasks.resume(&reinstalled, &id, &checkpoint).is_err());
     }
 
     #[test]

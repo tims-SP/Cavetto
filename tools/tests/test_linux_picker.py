@@ -74,3 +74,30 @@ class SignedPickerTest(unittest.TestCase):
             self.assertIn(term, conditions)
         driver.click.assert_not_called()
         driver.record.assert_not_called()
+
+    def test_settings_evidence_must_match_the_release_permission_and_user(self):
+        release = {"id": picker.APP, "version": 2, "digest": "selected"}
+        reasons = ["block_requested", "blocked"]
+        driver = Mock(versions={2: release})
+        for wrong in ("app", "permission", "origin", "outcome", "mutation"):
+            with self.subTest(wrong=wrong):
+                review = dict(app=release, capability="file.picker", state="denied")
+                data = dict(changed=False, review=review, history=[{"envelope": {
+                    "origin": {"actor": "user", "channel": "host_ui"},
+                    "payload": {"capability_id": "file.picker", "reason": reason}
+                }} for reason in reasons])
+                receipt = data["history"][-1]["envelope"]
+                if wrong == "app":
+                    review["app"] = dict(release, digest="superseded")
+                elif wrong == "permission":
+                    receipt["payload"]["capability_id"] = "storage.app"
+                elif wrong == "origin":
+                    receipt["origin"] = dict(actor="agent", channel="cli")
+                elif wrong == "outcome":
+                    receipt["payload"]["reason"] = "change_unconfirmed"
+                else:
+                    data["changed"] = True
+                driver.fetch.return_value = data
+                with self.assertRaises(AssertionError):
+                    picker.Reader.access(driver, "after-block", "denied", reasons)
+                driver.record.assert_not_called()

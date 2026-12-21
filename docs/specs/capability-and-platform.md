@@ -19,7 +19,7 @@
 - **不扁平化平台差异**：保留各目标平台真实签名、单位、线程模型与错误语义。缺乏硬件或宿主服务时（如无头 CI 虚拟机无相机/蓝牙/NFC），诚实返回 [`CapabilitySupport`](../../crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport)`::Unsupported`，禁止在后端伪造占位数据。
 - **OS 许可与 Cavetto 授权分离**：应用级 `granted` 仅代表 Cavetto 允许调用后端；macOS TCC、Android 运行时权限、iOS Entitlements、浏览器 CORS/CSP/Permissions Policy 仍由宿主 OS/浏览器独立裁决。不可把 OS 有限授权/单次授权压平成布尔值。
 - **凭据边界**。Linux 桌面宿主启用 `linux-secret-service`，只有 Core 已安装的应用在清单声明 `credentials.secure` 后才能选择 Secret Service。网关在授权前仅尝试加密握手，授权后每次操作都重新检查服务及默认密钥环，锁定时返回 `CREDENTIALS_LOCKED`。缺少本机会话服务、未声明、只具临时会话或未编入后端时返回 `Unsupported`，其他五端目前也明确拒绝。禁止用 `storage.app` 代存凭据。
-- **安装隔离与操作**。宿主通过 [AppGateway](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 授权和调用，旧明文后端的授权不会自动生效。`set` 接收非空键和字符串值，`get` 返回 `present` 与 `value`，`delete` 返回 `removed`。键和值的 UTF-8 上限分别为 256 字节和 64 KiB。撤销授权保留已有条目，重新安装产生不同的访问范围。第三方签名应用支持声明普通应用存储和单次选择订阅文件，尚未开放凭据接口。
+- **安装隔离与操作**。宿主通过 [AppGateway](../../crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway) 授权和调用，旧明文后端的授权不会自动生效。`set` 接收非空键和字符串值，`get` 返回 `present` 与 `value`，`delete` 返回 `removed`。键和值的 UTF-8 上限分别为 256 字节和 64 KiB。撤销授权保留已有条目，重新安装产生不同的访问范围。第三方签名应用支持声明普通应用存储、单次选择订阅文件和桌面通知，尚未开放凭据接口。
 - **保留、删除与恢复**。保留数据卸载后，同一发布者可在兼容重装时继续使用业务数据。密钥环条目保留，但新安装无法读取旧安装的凭据，用户需要重新登录。明确删除应用数据或清理已保留的沙箱时，Core 会把 [CredentialVault](../../crates/cavetto-capability-gateway/src/credential_vault.rs::CredentialVault) 的标识写入卸载记录，等待原密钥环确认同一沙箱历次安装的条目已清除，再删除沙箱。若密钥环暂时不可用，操作返回 `cleanup pending`，存储统计显示 `uninstalled_cleanup_pending`。请解锁原密钥环并重新打开支持该后端的 Linux 宿主完成清理。记录与沙箱不匹配时拒绝清理和复用。未曾向密钥环写入的沙箱无需连接服务。卸载不删除 Cavetto Home。
 - **独立复验**。安装 `dbus-daemon`、`libglib2.0-bin` 和 `gnome-keyring` 后，从仓库根执行 `bash tools/e2e/run-linux-credentials.sh`。[验收脚本](../../tools/e2e/run-linux-credentials.sh) 使用临时主目录、专属会话总线与新建的 GNOME Keyring，校验服务端进程身份后再执行授权、重启、隔离、更新、删除、锁定及解锁后重试测试。另经真实 Core 安装、激活、更新和兼容重装，验证密钥环断开时仅目标应用清理挂起，重新连接后可完成删除，其他应用的私有数据保持可用。
 - **旧版凭据处理**。旧版桌面应用可能在各自的 `storage` 目录留下明文文件。Linux 使用 `.secure_credentials.json`，macOS 使用 `.keychain_scoped.json`，Windows 使用 `.dpapi_scoped.json`。升级时网关不会读取、迁移、覆写或删除它们。曾使用此能力的用户应限制文件和备份的访问，在原服务撤销或轮换相关密钥，确认后按需清理旧副本。不要将内容粘贴到日志或诊断报告。
@@ -28,11 +28,21 @@
 
 ---
 
+## 桌面纯文本剪贴板
+
+[剪贴板 Provider](../../crates/cavetto-capability-gateway/src/clipboard.rs) 沿用 `clipboard` 授权。宿主授权的 [AppGateway](../../crates/cavetto-capability-gateway/src/app_gateway.rs) 和取得控制租约、单独获授运行时能力的 `capability.invoke` 都可调用。用 `write` 传入字符串 `args.text`，成功返回 `ok` 和 UTF-8 字节数 `bytes`。用 `read` 取回 `text`。录制仅保留能力和动作，条目标为不可回放。用户在 Rune 控件中复制粘贴不会授予此能力。
+
+已确认的 Linux 签名应用显式声明 `clipboard` 后，用户可关闭应用，在 **Manage → Clipboard** 审核并授权或撤销纯文本读写。授权持续到撤销，应用运行期间可读取其他应用复制的文本。每次 [SDK 调用](../../packages/cavetto-sdk/README.md#粘贴与复制纯文本) 通过当前安装代的 Execution 检查声明和 AppGateway 授权。撤权后不读取或改写系统剪贴板。开发控制权限独立。
+
+- Linux 桌面使用 X11 或 Wayland，macOS 使用 NSPasteboard，Windows 使用系统 Unicode 文本接口。查询 `platform.providers` 不打开剪贴板，`available` 仅表示配置了桌面接入路径。系统访问失败时返回错误，后续授权调用可重试。空剪贴板或缺少纯文本格式不会返回旧值。
+- Linux 没有图形会话配置时，系统剪贴板报告 `temporarily_unavailable`。此时保留单个 Provider 内的文本，响应额外注明 `backend: "cavetto-host-clipboard"`。Android、iOS、Web 和 Web Preview 不使用此桌面适配。
+- Linux 装好 `xvfb-run`、`xauth` 和 `xclip` 后执行 `cargo test --locked -p cavetto-runtime --lib clipboard_tests -- --include-ignored`。测试使用独立 X11 会话和无桌面子进程，覆盖跨进程双向传输、实例隔离及录制脱敏。Wayland、macOS 和 Windows 需在对应桌面另验。
+
 ## 第三方应用单次选择订阅文件
 
-[应用清单](../../crates/cavetto-core/src/app/artifact.rs) 只接受由 `storage.app` 与 `file.picker` 组成的无重复列表，可为空。清单顺序随构建和签名保存。声明 `file.picker` 允许请求系统对话框，不授予路径读取权。应用通过 [SDK](../../packages/cavetto-sdk/README.md) 的 `picker.pickText({ kind: "feed" })` 发起单次选择。
+[应用清单](../../crates/cavetto-core/src/app/artifact.rs) 只接受由 `storage.app`、`file.picker`、`notifications` 与 `clipboard` 组成的无重复列表，可为空。清单顺序随构建和签名保存。声明 `file.picker` 允许请求系统对话框，不授予路径读取权。应用通过 [SDK](../../packages/cavetto-sdk/README.md) 的 `picker.pickText({ kind: "feed" })` 发起单次选择。
 
-Linux 仅向当前已绘制且可操作的按钮开放此次请求。宿主验证真实窗口输入的来源、坐标或键盘与辅助功能焦点、[代次](runtime-and-core.md)、[Scene](scene-and-host.md) 修订及直接监听。单个事件必须为目标阶段的点击，委托冒泡、调试求值、控制命令和回放无法激活。仅允许在同步回调中提交一次请求，执行 Promise 任务前即撤销此次激活。恶意应用给出路径、标识或额外参数时不启动系统对话框。操作系统对话框标识接收应用。用户每次都需重新选择。
+桌面宿主仅向当前已绘制且可操作的按钮开放此次请求。宿主验证真实窗口输入的来源、坐标或键盘与辅助功能焦点、[代次](runtime-and-core.md)、[Scene](scene-and-host.md) 修订及直接监听。单个事件必须为目标阶段的点击，委托冒泡、调试求值、控制命令和回放无法激活。仅允许在同步回调中提交一次请求，执行 Promise 任务前即撤销此次激活。恶意应用给出路径、标识或额外参数时不启动系统对话框。操作系统对话框标识接收应用。用户每次都需重新选择。
 
 [原生宿主](../../crates/cavetto-dev-host/src/sm_host/picker.rs) 只轮询未完成的请求。[文件工作线程](../../crates/cavetto-core/src/file_import.rs) 检查文件身份、目录边界、大小及格式。宿主对安装配置目录和开发应用私有数据实施隔离。当前只接受不超过 2 MiB 的 UTF-8 XML、RSS 或 Atom 本地普通文件。选择器按照[本地订阅源校验](../../crates/cavetto-host-feeds/src/local.rs) 解析内容，拒绝不受支持的格式。交付前重新检查应用身份、代次、授权和取消。应用只收到去除开头 UTF-8 BOM 的文本或分类错误。平台路径与内容不得流入宿主诊断。
 
@@ -49,11 +59,19 @@ Linux 仅向当前已绘制且可操作的按钮开放此次请求。宿主验�
 | 目标 | 交互式文件选择与目录打开 | 验收边界 |
 |---|---|---|
 | Linux | 桌面启用 `linux-file-portal`，系统选择器和打开文件夹分别探测 | X11 与 GTK 门户的实窗证据只适用于相应构建与会话 |
-| Windows | 现有宿主能确认外部选择，尚未接入系统文件对话框 | 需 Windows 实窗验证 |
-| macOS | 现有宿主能确认外部选择，尚未接入系统文件对话框 | 需 macOS 实窗和沙箱验证 |
+| Windows | Windows PowerShell 通过系统 OpenFileDialog 选择单个本地文件，使用系统文件管理器打开已核验的 Home 目录 | 需 Windows 实窗、取消、系统策略与路径隔离验证 |
+| macOS | 系统 choose file 选择单个文件，open 打开已核验的 Home 目录 | 需 macOS 实窗、取消和沙箱验证 |
 | Android | 尚未接入系统文档选择器及目录打开 | 需宿主接线与设备验证 |
 | iOS | 尚未接入系统文档选择器及目录打开 | 需宿主接线与设备验证 |
 | Web | 预览桥的原生对话框为 `unsupported`。浏览器页面按安全上下文、协议、主体与用户手势独立协商文件选择，不提供系统目录打开 | 预览验收仅覆盖已测页面和浏览器。正式部署待验 |
+
+## Linux 桌面通知
+
+[通知 Provider](../../crates/cavetto-capability-gateway/src/linux_host/notifications.rs) 复用 `notifications` 动态授权。宿主通过 AppGateway 调用，运行时控制方需先取得控制租约和独立的运行时授权。Linux 签名应用可声明 `notifications`，通过 [SDK](../../packages/cavetto-sdk/README.md#发送-linux-桌面通知) 的 `notifications.send` 发送。首次试运行结束并关闭应用后，用户在应用管理器核对身份并明确允许或撤销该安装的持久权限。仅已确认的签名应用在激活后可发送。临时工程和其他目标不提供该调用。
+
+- 用 `send` 传入非空白字符串 `args.title` 和可选字符串 `args.body`。UTF-8 上限分别为 256 和 4096 字节，禁止 NUL 和额外字段。宿主以 Cavetto 名义发送纯文本。每个网关实例每秒最多尝试一次，超限返回 `RATE_LIMITED`，不排队，不自动重试。录制只保留能力和动作，条目标为不可回放。
+- Linux 桌面构建启用 `linux-notifications`。网关初始化时检查本地会话总线上是否已有 `org.freedesktop.Notifications` 服务。缺少后端、总线或活动服务时报告 `unsupported`，可在启动服务后重开网关。服务随后中断时报告 `temporarily_unavailable`，下一次授权调用重新查找服务。探测不激活服务，也不发送通知。
+- 系统服务接受后返回 `ok: true` 和正整数 `id`。系统可按免打扰等策略决定是否展示。两秒内未收到确认时返回错误，通知可能已经送达。撤权阻止后续发送，已提交给系统的通知由系统管理。
 
 ## 2. Environment Service 与跨端 Provider 组合
 

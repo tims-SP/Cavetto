@@ -16,11 +16,15 @@ concepts = ["CON-WASI-WORKER"]
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+static-web = ["dep:cavetto-host-feeds"]
+
 [dependencies]
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 serde_json = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+cavetto-host-feeds = { path = "../cavetto-host-feeds", optional = true }
 cavetto-host-video = { path = "../cavetto-host-video" }
 cavetto-rune-host-renderer = { path = "../cavetto-rune-host-renderer" }
 cavetto-motion = { path = "../cavetto-motion" }

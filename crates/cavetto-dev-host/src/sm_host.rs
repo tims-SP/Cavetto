@@ -2,6 +2,8 @@
 mod desktop;
 mod picker;
 mod media_tick;
+#[cfg(feature = "devtools")]
+mod paused;
 use desktop::Desktop;
 use super::{
     js_queue, mobile_bundles::*, BundleSource, JsCmd, JsQueue, RuntimeBundle, SharedHostState,
@@ -226,6 +228,7 @@ impl WorkspacePoll {
 
 #[derive(Default)]
 pub(super) struct HostServices {
+    pub limits: Option<crate::LaunchLimits>,
     #[cfg(feature = "node-compat")]
     pub node_artifacts: Vec<String>,
     #[cfg(feature = "devtools")]
@@ -471,6 +474,10 @@ impl App {
     }
 
     fn handle(&mut self, command: JsCmd) {
+        self.handle_inner(command, #[cfg(feature = "devtools")] None);
+    }
+
+    fn handle_inner(&mut self, command: JsCmd, #[cfg(feature = "devtools")] pump: Option<&mut paused::Pump<'_>>) {
         match command {
             JsCmd::ControlAttached(attached) => {
                 if let Some(workspace) = &mut self.workspace {
@@ -559,6 +566,21 @@ impl App {
                                 events[0] = event;
                                 self.media_tick = None;
                             }
+                            #[cfg(feature = "devtools")]
+                            let paused = pump.filter(|_| trusted && workspace.can_pause_shell(&events))
+                                .and_then(|pump| self.core.debug_control(self.target).ok()
+                                    .filter(|d| d.has_breakpoints() || self.desktop.control_attached())
+                                    .map(|debug| (pump, debug)));
+                            #[cfg(feature = "devtools")]
+                            let result = if let Some((pump, debug)) = paused {
+                                let result = workspace.dispatch_shell(&mut self.core, &events, |ws, port, done| {
+                                    pump.run(ws, port, done, debug, generation, &self.shared, &self.wake, self.input_observer.as_ref());
+                                });
+                                self.desktop.finish_dispatch(workspace, &mut self.core, result, trusted)
+                            } else {
+                                self.desktop.dispatch(workspace, &mut self.core, &events, trusted)
+                            };
+                            #[cfg(not(feature = "devtools"))]
                             let result = self.desktop.dispatch(workspace, &mut self.core, &events, trusted);
                             changed_on_error = result.is_err() && workspace.scene().revision() != before;
                             let target = workspace.shell();
@@ -750,7 +772,9 @@ impl App {
             }
             #[cfg(feature = "devtools")]
             JsCmd::DebugSync => {
-                let _ = self.core.debug_sync(self.target);
+                if pump.and_then(|pump| self.pump_pause(pump)).is_none() {
+                    let _ = self.core.debug_sync(self.target);
+                }
             }
             #[cfg(not(feature = "devtools"))]
             command @ (JsCmd::EvalSource { .. }
@@ -872,7 +896,9 @@ pub(super) fn spawn(
                     RuntimeBundle::App(bundle) => {
                         let declarations: Vec<_> = bundle.declarations.iter().map(String::as_str).collect();
                         let target = match bundle.installed {
-                            Some(app) => core.activate_signed_app(bundle.script, app)?,
+                            Some(app) => crate::launch_limits::activate(
+                                &mut core, bundle.script, app, services.limits.as_ref(),
+                            )?,
                             None => core.activate(bundle.script, &declarations)?,
                         };
                         (None, target)
@@ -915,6 +941,24 @@ pub(super) fn spawn(
                         if rx.is_closed() {
                             app.picker.retire();
                         }
+                        #[cfg(feature = "devtools")]
+                        {
+                            let origin = (app.generation, app.target);
+                            let mut pump = paused::Pump { rx: &rx, next: Ok(None), sync: false };
+                            app.handle_inner(command, Some(&mut pump));
+                            if pump.sync && !rx.is_closed() && origin == (app.generation, app.target) {
+                                app.handle(JsCmd::DebugSync);
+                            }
+                            match pump.next {
+                                Err(()) => break,
+                                Ok(Some(next)) => {
+                                    if rx.is_closed() { app.picker.retire(); }
+                                    app.handle(next);
+                                }
+                                Ok(None) => {}
+                            }
+                        }
+                        #[cfg(not(feature = "devtools"))]
                         app.handle(command);
                     }
                     #[cfg(feature = "devtools")]

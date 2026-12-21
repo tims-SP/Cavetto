@@ -107,14 +107,7 @@ impl Stream {
                     gap.latest,
                     scene.revision()
                 ));
-                if let Some(policy) = scene.motion_policy() {
-                    Self::apply(
-                        domain,
-                        MotionOp::UpdateEnvironment {
-                            reduce_motion: Some(policy),
-                        },
-                    );
-                }
+                domain.set_scene_reduce_motion(scene.motion_policy());
                 self.last_motion_seq = gap.latest;
                 self.ingest_providers(domain, scene);
                 return;
@@ -266,9 +259,7 @@ impl Stream {
                 domain.evict_virtualized_element(&element_id, &reason);
             }
             MotionOp::UpdateEnvironment { reduce_motion } => {
-                if let Some(rm) = reduce_motion {
-                    domain.set_reduce_motion(rm);
-                }
+                domain.set_scene_reduce_motion(reduce_motion);
             }
         }
     }

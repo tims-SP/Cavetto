@@ -194,3 +194,117 @@ def repair(driver, *, oversized=False):
         driver.window.close()
         require(host.wait(timeout=60) == 0, "Manager did not exit normally")
     driver.record("complete", exact_repair=True, disabled_preserved=True, both_notes_restored=True, desktop_exit=0)
+
+
+def repair_interrupted(driver):
+    """Close the verified review via the window manager, then require a fresh approval."""
+    evidence = driver.project.output / "samples"
+    evidence.mkdir(mode=0o700)
+    primary = prepare(driver, PRIMARY)
+    neighbor = prepare(driver, NEIGHBOR)
+    require(primary["publisher"] != neighbor["publisher"], "Expected independent publishers")
+    driver.fetch("disable", "--id", PRIMARY, "--data-dir", driver.profile)
+    disabled = current(driver, PRIMARY)
+    require(disabled == dict(primary, enabled=False), "Expected the original disabled release")
+    path, damaged = inject_fault(driver, primary["digest"], evidence, oversized=False)
+    # Status needs a trusted archive. Compare the complete selection against the
+    # CLI-confirmed disabled state while trust checks cannot open the damaged file.
+    record = path.with_name("record.json")
+    selection = sha256(record)
+
+    def unchanged(stage):
+        require(archive_state(path) == damaged and sha256(record) == selection,
+                "Pending repair changed the damaged file or disabled selection")
+        driver.record(stage, damaged_sha256=damaged[1], selection_sha256=selection, enabled=False)
+
+    def review(stage):
+        driver.offer(stage, 1, repair=True)
+        driver.read(stage + "-review", "Repair app", "Cancel",
+                    conditions=("Signature verified", PRIMARY, "Version 1",
+                                "Restore the exact installed file", "storage app"))
+        fingerprint(driver.screen.image, driver.publisher, driver.env)
+        unchanged(stage + "-verified")
+
+    command = [driver.desktop, "--data-dir", driver.profile, "--apps"]
+    with running(command, driver.files, driver.desktop_env) as host:
+        driver.window = X11(driver.env, host.pid)
+        driver.read("isolated", "Install, update or repair", "Open",
+                    conditions=("Unavailable installations", "Pocket Scribe"))
+        review("initial")
+        driver.window.close()
+        require(host.wait(timeout=60) == 0, "Closing the repair confirmation failed")
+    unchanged("closed-unapproved")
+    with running(command, driver.files, driver.desktop_env) as host:
+        driver.window = X11(driver.env, host.pid)
+        driver.read("reopened", "Install, update or repair", "Open",
+                    conditions=("Unavailable installations", "Pocket Scribe"), missing=("Repair app",))
+        unchanged("reopened-unapproved")
+        driver.click("Open", app_id=NEIGHBOR)
+        edited = "amber oak"
+        with app_child(driver.window, driver.desktop) as app:
+            selected_command(int(app.command("getwindowpid", app.wid)), NEIGHBOR, neighbor["digest"])
+            driver.observe_note(app, "neighbor-edit", 1, note=NOTES[NEIGHBOR], edit=edited)
+        driver.read("neighbor-edit-closed", "Open", conditions=("App closed",))
+        unchanged("neighbor-saved")
+        review("retry")
+        driver.click("Repair app")
+        driver.read("repaired", "Manage", "Install or update",
+                    conditions=("App repaired", "Disabled", "Pocket Scribe"))
+        require(path.read_bytes() == driver.archive(1).read_bytes() and current(driver, PRIMARY) == disabled,
+                "Repair did not restore the exact disabled release")
+        driver.record("repaired", version=1, digest=sha256(path), enabled=False)
+        driver.change("enabled", "Enable", "No permissions will be granted", "App enabled", app_id=PRIMARY)
+        require(current(driver, PRIMARY) == primary, "Re-enabling changed the original selection")
+        launch(driver, "recovered", primary)
+        driver.click("Open", app_id=NEIGHBOR)
+        with app_child(driver.window, driver.desktop) as app:
+            selected_command(int(app.command("getwindowpid", app.wid)), NEIGHBOR, neighbor["digest"])
+            driver.observe_note(app, "neighbor-after", 1, note=edited)
+        driver.read("neighbor-after-closed", "Open", conditions=("App closed",))
+        require(current(driver, NEIGHBOR) == neighbor, "Unexpected neighbor selection change")
+        driver.window.close()
+        require(host.wait(timeout=60) == 0, "Manager did not exit normally")
+    driver.record("complete", interrupted=True, exact_repair=True, disabled_preserved=True,
+                  both_notes_restored=True, desktop_exit=0)
+
+
+def repair_after_rollback(driver, updated_note):
+    """Keep a single publisher, installation and note across a confirmed v2 and v1 repair."""
+    original = prepare(driver, PRIMARY)
+    signed = driver.fetch("install", "--data-dir", driver.profile, "--package", driver.archive(2),
+                          "--public", driver.keys)
+    require(signed == driver.versions[2], "Unexpected signed update")
+    driver.state(2, trial=True, previous=1)
+    with driver.session("before-"):
+        driver.read("trial", "Open", "Manage", conditions=("Awaiting first launch",))
+        driver.open("v2", 2, note=NOTES[PRIMARY], edit=updated_note, previous=1)
+        driver.change("rollback", "Restore previous version", "Restore version", "Previous version restored")
+        driver.state(1)
+        driver.change("disabled", "Disable", "No files will be deleted", "App disabled")
+        driver.state(1, enabled=False)
+
+    disabled = current(driver, PRIMARY)
+    require(disabled == dict(original, highest=2, enabled=False), "Unexpected disabled rollback")
+    evidence = driver.project.output / "samples"
+    evidence.mkdir(mode=0o700)
+    # Retain only the synthetic signed releases and public verification key.
+    for sample in (driver.archive(1), driver.archive(2), driver.keys):
+        shutil.copyfile(sample, evidence / sample.name)
+    archive = installed_archive(driver.files, original["digest"])
+    record = archive.with_name("record.json")
+    before = record.read_bytes()
+    path, _ = inject_fault(driver, original["digest"], evidence, oversized=False)
+    repaired = driver.fetch("repair", "--data-dir", driver.profile, "--package", driver.archive(1),
+                            "--public", driver.keys)
+    require(repaired == driver.versions[1] and path.read_bytes() == driver.archive(1).read_bytes(),
+            "Repair must restore the selected v1 bytes")
+    require(record.read_bytes() == before and current(driver, PRIMARY) == disabled,
+            "Repair changed the installation, disabled flag or version pin")
+    driver.record("cli-repaired", version=1, highest=2, enabled=False, digest=sha256(path),
+                  record_unchanged=True)
+    with driver.session("after-"):
+        driver.read("disabled", "Manage", conditions=("Disabled",), missing=("Open",))
+        driver.change("enabled", "Enable", "No permissions will be granted", "App enabled")
+        driver.open("v1-restored", 1, note=updated_note)
+        require(current(driver, PRIMARY) == dict(disabled, enabled=True), "Unexpected re-enabled state")
+    driver.record("complete", version=1, highest=2, updated_note_restored=True, desktop_exit=0)

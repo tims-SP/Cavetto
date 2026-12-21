@@ -53,7 +53,8 @@ impl DebugTargetDescriptor {
     /// A Web bridge runs on the developer's machine. The application itself
     /// executes in a browser, independently of the bridge OS and architecture.
     pub(crate) fn is_web(&self) -> bool {
-        self.build_profile.starts_with("web-")
+        // SDK projects share the "debug" bundle profile with native hosts.
+        self.engine.execution_mode() == "web-wasi-worker" || self.build_profile.starts_with("web-")
     }
 
     pub(crate) fn platform(&self) -> &'static str {
@@ -490,4 +491,27 @@ impl crate::CavettoRuntime {
             self.retire_debugger("host_shutdown");
         }
     }
+}
+
+#[test]
+fn sdk_debug_profile_keeps_the_connected_execution_target() {
+    let target = |mode: &str| DebugTargetDescriptor {
+        session_id: "session".into(),
+        generation_id: "gen-1".into(),
+        process_instance_id: "host".into(),
+        framework: "solid".into(),
+        engine: EngineIdentity::SpiderMonkey {
+            engine_version: "test".into(),
+            execution_mode: mode.into(),
+        },
+        build_profile: "debug".into(),
+        scope_debug_supported: false,
+        source_breakpoints_supported: false,
+    };
+    let web = target("web-wasi-worker");
+    assert_eq!(web.platform(), "web");
+    assert_eq!(crate::capture::frame_source(&web), "canvas_readback");
+    let window = target("native-window");
+    assert!(!window.is_web());
+    assert_eq!(crate::capture::frame_source(&window), "window_frame");
 }

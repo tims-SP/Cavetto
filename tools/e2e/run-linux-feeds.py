@@ -31,6 +31,26 @@ def rss(title):
             "</channel></rss>")
 
 
+# Stable IDs and contents, with the fifth article moving to third and the
+# sixth moving to the front. All files live in the disposable desktop root.
+ARTICLES = (
+    ("Morning market", "Local honey for sale."),
+    ("Spring garden", "New leaves on the trees."),
+    ("Summer picnic", "A walk by the river."),
+    ("Country roads", "Fresh bread from the farm."),
+    (TITLE, BODY),
+    ("Winter garden", "Snow covers the garden."),
+)
+
+
+def atom(order):
+    entries = "".join(
+        f"<entry><id>story-{number}</id><title>{ARTICLES[number - 1][0]}</title>"
+        f"<content>{ARTICLES[number - 1][1]}</content></entry>" for number in order
+    )
+    return f"<feed><title>Farm news</title>{entries}</feed>"
+
+
 class Reader:
     def __init__(self, args, root, env, report):
         self.args, self.root, self.env, self.report = args, root, env, report
@@ -173,6 +193,53 @@ class Reader:
             self.click("version-kept", "Source", WELCOME)
             self.frame("new-permissions", "Open feed", "Welcome feed", absent=("Enable local feeds",))
 
+    def collect_fifth(self):
+        for number, (title, body) in enumerate(ARTICLES[:4], 1):
+            self.click(f"article-{number}", "Next", title, body)
+        self.click("article-5", "Add to board", TITLE, BODY)
+        self.click("collected", "Open in Reader", "Staging board", TITLE)
+
+    def read_fifth(self, phase):
+        self.click(phase + "-board", "Board", *ARTICLES[5])
+        self.click(phase + "-open", "Open in Reader", "Staging board", TITLE)
+        self.frame(phase + "-original", TITLE, BODY, absent=ARTICLES[5])
+        boards = list((self.root / "profile").rglob("board.json"))
+        digest = hashlib.sha256(f"{TITLE}\n\n{BODY}\n".encode()).hexdigest()
+        require(len(boards) == 1 and json.loads(boards[0].read_bytes()) == [digest],
+                "Expected only the original fifth article on Board")
+        self.report.setdefault("boardReferences", {})[phase] = digest
+
+    def reorder(self):
+        source = self.root / "Farm news.atom"
+        broken = self.root / "Broken.atom"
+        empty = self.root / "Empty.atom"
+        broken.write_text("<feed><entry>")
+        empty.write_text("<feed/>")
+        source.write_text(atom(range(1, 7)))
+        self.report["inputs"] = {p.name: sha256(p) for p in (source, broken, empty)}
+        with self.launch("fresh"):
+            self.click("reader", "Source", WELCOME)
+            self.pick("source", source, "Welcome feed")
+            self.click("imported", "Close", "Local feed", *ARTICLES[0])
+            self.collect_fifth()
+            self.click("selected", "Source", TITLE, BODY)
+            self.pick("before-broken", broken, "Local feed", TITLE, BODY)
+            self.pick("broken", source, "Choose a valid", TITLE, BODY)
+            self.pick("same-copy", empty, "private copy is saved", TITLE, BODY)
+            source.write_text(atom((6, 1, 5, 2, 3, 4)))
+            self.report["reordered"] = sha256(source)
+            self.pick("empty", source, "Choose a valid", TITLE, BODY)
+            self.click("reordered", "Close", "private copy is saved", *ARTICLES[5])
+            self.read_fifth("live")
+            copies = list((self.root / "profile").rglob("reader-feed.xml"))
+            require(len(copies) == 1 and sha256(copies[0]) == self.report["reordered"],
+                    "Expected a single private copy of the reordered feed")
+
+        # The relaunch must use the private copy, not the original path.
+        source.unlink()
+        with self.launch("restored"):
+            self.read_fifth("restored")
+
     def ordinary(self):
         source = self.root / "Farm news.xml"
         source.write_text(rss(TITLE))
@@ -211,7 +278,9 @@ class Reader:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--desktop", type=Path, required=True)
-    parser.add_argument("--previous", type=Path, help="Use a bundled v1 Reader, then test the upgrade")
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--previous", type=Path, help="Use a bundled v1 Reader, then test the upgrade")
+    scenario.add_argument("--reorder", action="store_true", help="Retry a local Atom file and reopen a moved article")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--portal-prefix", type=Path, default=Path("/usr"))
     args = parser.parse_args()
@@ -219,7 +288,8 @@ def main():
     if args.previous:
         args.previous = args.previous.resolve(strict=True)
     args.out.mkdir(parents=True)
-    report = {"flow": "upgrade" if args.previous else "local-feed", "launches": [], "frames": []}
+    flow = "upgrade" if args.previous else "reorder" if args.reorder else "local-feed"
+    report = {"flow": flow, "launches": [], "frames": []}
     try:
         with tempfile.TemporaryDirectory(prefix="cavetto-feeds-") as folder:
             root = Path(folder).resolve()
@@ -227,6 +297,8 @@ def main():
                 page = Reader(args, root, env, report)
                 if args.previous:
                     page.upgrade()
+                elif args.reorder:
+                    page.reorder()
                 else:
                     page.ordinary()
         report["passed"] = True

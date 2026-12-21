@@ -533,3 +533,59 @@ fn evaluator_observes_the_latest_shared_request_even_on_equal_clocks_and_reused_
         matches!(&domain.capability_reports["cover"], CapabilityStatus::Unsupported{reason} if reason=="latest rejected")
     );
 }
+
+#[test]
+fn reduced_motion_toggle_preserves_optical_feedback_and_never_replays_completion() {
+    let mut domain = MotionDomain::default();
+    let env = cavetto_platform_core::EnvironmentService::default();
+    domain.update_layout_snapshot(rect("thumb", 40.));
+    domain.update_layout_snapshot(rect("detail", 250.));
+    transition(&mut domain, "thumb", "detail");
+    let slide = spatial_track(DriverKind::Spring {
+        preset: SpringPreset::Smooth,
+    });
+    domain.submit_track(slide.clone()).unwrap();
+    let mut feedback = spatial_track(DriverKind::Tween {
+        duration_ms: 90,
+        easing: EasingCurve::Linear,
+    });
+    feedback.track_id = "feedback".into();
+    feedback.channel = MotionPropertyChannel::Opacity;
+    feedback.to = MotionValue::Scalar { value: 1. };
+    domain.submit_track(feedback).unwrap();
+    domain.advance_ms(25.);
+    assert!(sample(&domain).1 > 0.);
+    domain.sync_environment_service(&env, Some(true));
+    domain.advance_ms(20.);
+    assert_eq!(sample(&domain), (250., 0.));
+    assert_eq!(domain.tracks["x"].state, TrackState::Completed);
+    assert_eq!(
+        domain.tracks["feedback"].current_value,
+        MotionValue::Scalar { value: 0.5 }
+    );
+    domain.sync_environment_service(&env, Some(true));
+    domain.sync_environment_service(&env, None);
+    domain.advance_ms(100.);
+    assert!(!domain.needs_frame());
+    let events = domain.trace_events(None);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == TraceEventKind::SessionCompleted)
+            .count(),
+        1
+    );
+    for name in ["x", "feedback"] {
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.kind == TraceEventKind::TrackCompleted
+                    && e.track_id.as_deref() == Some(name))
+                .count(),
+            1
+        );
+    }
+    domain.submit_track(slide).unwrap();
+    domain.advance_ms(25.);
+    assert_eq!(domain.tracks["x"].state, TrackState::Running);
+}

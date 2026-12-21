@@ -92,6 +92,93 @@ def verify_linux_dir(pkg_dir: Path, expected_arch: str) -> dict:
     return {"platform": "linux", "arch": actual_arch, "binary_bytes": exe.stat().st_size}
 
 
+DESKTOP_BUNDLE_ID = "app.cavetto.desktop"
+
+
+def _desktop_file(root: Path, name: str) -> Path:
+    path = root / name
+    if root.is_symlink() or root.resolve() / name != path.resolve() or not path.is_file():
+        raise ValueError(f"Missing or redirected desktop file {name}")
+    return path
+
+
+def _macho_slices(file, size):
+    """Check each executable, including its real CPU type, rather than trusting a fat index."""
+    header = file.read(80)
+    if len(header) < 32:
+        raise ValueError("Truncated desktop Mach-O")
+    magic, count = struct.unpack_from(">II", header)
+    slices = []
+    if magic in (0xCAFEBABE, 0xCAFEBABF):
+        stride = 20 if magic == 0xCAFEBABE else 32
+        if count != 2:
+            raise ValueError("Expected two universal desktop slices")
+        end = 8 + stride * count
+        for index in range(count):
+            cpu, _, offset, length, align = struct.unpack_from(
+                ">IIIII" if stride == 20 else ">IIQQI", header, 8 + index * stride)
+            if (align > 31 or offset % (1 << align) or offset < end or length < 32
+                    or offset + length > size):
+                raise ValueError("Invalid universal desktop slice")
+            slices.append((offset, length, cpu))
+        (start, length, _), (other, _, _) = sorted(slices)
+        if start + length > other:
+            raise ValueError("Overlapping universal desktop slices")
+    else:
+        slices.append((0, size, None))
+    arches = []
+    for offset, length, cpu in slices:
+        file.seek(offset)
+        header = file.read(32)
+        magic, actual, _, kind, commands, total = struct.unpack_from("<6I", header)
+        if (magic != 0xFEEDFACF or kind != 2 or not commands or total < commands * 8
+                or total + 32 > length or (cpu is not None and actual != cpu)
+                or actual not in MACHO_CPUTYPES or MACHO_CPUTYPES[actual] in arches):
+            raise ValueError("Expected a 64-bit desktop Mach-O executable matching its index")
+        arches.append(MACHO_CPUTYPES[actual])
+    return arches
+
+
+def verify_desktop_dir(root: Path, system: str, arches: list[str]) -> dict:
+    """Inspect the packaged application. Never fall back to a dev host or benchmark."""
+    result = {"platform": system, "inspection": "desktop-structure", "signature": "unchecked"}
+    if system == "windows":
+        exe = _desktop_file(root, "Cavetto.exe")
+        with exe.open("rb") as stream:
+            data = stream.read(65536)
+        arch = inspect_pe(data)
+        if [arch] != arches or arch != "x86_64":
+            raise ValueError("Expected the supported x86_64 Windows desktop")
+        pe = struct.unpack_from("<I", data, 60)[0]
+        if pe < 64 or pe + 26 > len(data):
+            raise ValueError("Truncated Windows desktop PE")
+        sections = struct.unpack_from("<H", data, pe + 6)[0]
+        size, flags, magic = struct.unpack_from("<HHH", data, pe + 20)
+        if (magic != 0x20B or flags & 0x2002 != 2 or size < 112 or sections == 0
+                or pe + 24 + size + 40 * sections > len(data)):
+            raise ValueError("Expected a PE32+ Windows desktop executable")
+        result["arch"] = arch
+    elif system == "macos":
+        plist = _desktop_file(root, "Contents/Info.plist")
+        info = plistlib.loads(plist.read_bytes())
+        if (not isinstance(info, dict) or info.get("CFBundleExecutable") != "Cavetto"
+                or info.get("CFBundleIdentifier") != DESKTOP_BUNDLE_ID
+                or info.get("CFBundlePackageType") != "APPL"
+                or info.get("CFBundleSupportedPlatforms") != ["MacOSX"]
+                or not info.get("CFBundleShortVersionString") or not info.get("CFBundleVersion")):
+            raise ValueError("Invalid Cavetto desktop Info.plist")
+        exe = _desktop_file(root, "Contents/MacOS/Cavetto")
+        with exe.open("rb") as stream:
+            actual = _macho_slices(stream, exe.stat().st_size)
+        if sorted(actual) != sorted(arches) or not os.access(exe, os.X_OK):
+            raise ValueError("Unexpected macOS desktop architecture or executable mode")
+        result.update(arches=actual, version=info["CFBundleShortVersionString"])
+    else:
+        raise ValueError("Desktop package inspection requires windows or macos")
+    result["binary_bytes"] = exe.stat().st_size
+    return result
+
+
 def verify_windows_dir(pkg_dir: Path, expected_arch: str) -> dict:
     exe = pkg_dir / "cavetto-dev-host.exe"
     if not exe.is_file():
@@ -202,10 +289,18 @@ def main():
     ap.add_argument("--bundle-id", default="")
     ap.add_argument("--abis", default="arm64-v8a,x86_64")
     ap.add_argument("--variant", default="")
+    ap.add_argument("--desktop", action="store_true",
+                    help="Inspect a Windows release directory or macOS .app without launching it")
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
 
-    if args.kind == "linux":
+    if args.desktop:
+        if args.kind not in ("windows", "macos"):
+            ap.error("--desktop requires --kind windows or macos")
+        default = "x86_64" if args.kind == "windows" else "arm64"
+        arches = [a.strip() for a in (args.arches or args.arch or default).split(",") if a.strip()]
+        res = verify_desktop_dir(args.path, args.kind, arches)
+    elif args.kind == "linux":
         res = verify_linux_dir(args.path, args.arch or "x86_64")
     elif args.kind == "windows":
         res = verify_windows_dir(args.path, args.arch or "x86_64")

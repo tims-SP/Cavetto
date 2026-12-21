@@ -11,6 +11,8 @@ use cavetto_core::{
     tasks::{Status, TaskId},
     Core, Subject,
 };
+#[cfg(target_os = "android")]
+mod android_camera;
 mod feed;
 mod generation;
 mod library;
@@ -42,7 +44,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use storage::{Article, Folder, Receipt};
-pub use workspace::{DesktopContext, DesktopRequest, InstalledSummary};
+pub use workspace::{DesktopContext, DesktopRequest, InstalledAccess, InstalledSummary};
 
 const SHELL: usize = 0;
 const READER: usize = 1;
@@ -245,10 +247,18 @@ enum Action {
     Appearance {
         theme: workspace::Theme,
     },
+    FollowActivityTask {
+        id: String,
+        revision: u64,
+    },
     OpenWorkspaceApp {
         app: String,
     },
     ManageApps {},
+    ReviewInstalledAccess {
+        id: String,
+        capability: String,
+    },
     ProviderAccess {
         capability: provider_access::Link,
         change: provider_access::Change,
@@ -277,6 +287,9 @@ enum Action {
     ReadProgress {
         id: String,
         page: usize,
+    },
+    TitleAnchor {
+        id: String,
     },
     ReadCollected {
         id: String,
@@ -310,6 +323,8 @@ enum Action {
         id: Option<u32>,
     },
     HomeReset,
+    #[cfg(target_os = "android")]
+    ImagesCapture {},
     ImagesImport {
         path: String,
     },
@@ -339,8 +354,16 @@ enum Action {
     BooksPage {
         delta: i32,
     },
-    BooksBookmark,
-    BooksExcerpt,
+    BooksBookmark {
+        id: String,
+        position: usize,
+        bookmarks: Vec<usize>,
+    },
+    BooksExcerpt {
+        revision: String,
+        position: usize,
+        index: usize,
+    },
     BooksExport {
         index: usize,
     },
@@ -407,6 +430,8 @@ impl Action {
             (HOME, HomeAdd { .. } | HomeEdit { .. } | HomeReset) => {
                 Some("Home could not save this layout. Check available space.")
             }
+            #[cfg(target_os = "android")]
+            (IMAGES, ImagesCapture {}) => Some("Camera unavailable. Check camera access for Images."),
             (IMAGES, ImagesImport { .. } | ImagesSelect { .. }) => {
                 Some("Cannot open this image. Check its format and file access.")
             }
@@ -419,7 +444,10 @@ impl Action {
             (BOOKS, BooksImport { .. } | BooksSelect { .. }) => {
                 Some("Cannot open this book. Check its format and file access.")
             }
-            (BOOKS, BooksPage { .. } | BooksBookmark | BooksExcerpt | BooksRemove { .. }) => {
+            (
+                BOOKS,
+                BooksPage { .. } | BooksBookmark { .. } | BooksExcerpt { .. } | BooksRemove { .. },
+            ) => {
                 Some("Cannot update this book. Check the selection and free space.")
             }
             (VIDEO, VideoPlay) => {
@@ -489,6 +517,11 @@ fn bundled_manifest(app: &str) -> Result<Manifest, String> {
         "images" | "books" => {
             manifest.dependencies = vec![files()];
             manifest.capabilities = vec!["storage.app".into(), "file.picker".into()];
+            #[cfg(target_os = "android")]
+            if app == "images" {
+                manifest.version = 2;
+                manifest.capabilities.push("media.camera".into());
+            }
         }
         _ => return Err("unknown bundled application".into()),
     }
@@ -585,6 +618,8 @@ pub struct Workspace {
     status: String,
     home: HomeState,
     media: MediaState,
+    #[cfg(target_os = "android")]
+    camera: Option<android_camera::Session>,
     video_access: Option<AppStorageLease>,
     projections: provider_storage::Projections,
     storage_waker: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
@@ -611,6 +646,26 @@ impl ProviderState {
             status,
             home,
         })
+    }
+}
+
+struct ProviderInput<'a> {
+    owner: usize,
+    target: Target,
+    origin: &'a Scene,
+    local: Vec<HostEvent>,
+}
+
+#[cfg(feature = "devtools")]
+impl ProviderInput<'_> {
+    // Keep input and drain on one exclusive generation. Action authorization,
+    // workspace mutation and publication remain on the workspace owner.
+    fn dispatch_on(
+        self,
+        port: &mut cavetto_spidermonkey::MessagePort<'_>,
+    ) -> Result<Value, String> {
+        port.dispatch(self.origin, &self.local)?;
+        port.message(&json!({"type":"drain"}))
     }
 }
 
@@ -694,6 +749,8 @@ impl Workspace {
                 status: state.status,
                 home: state.home,
                 media: std::mem::take(&mut staged.media),
+                #[cfg(target_os = "android")]
+                camera: None,
                 video_access: None,
                 projections: provider_storage::Projections::default(),
                 storage_waker: None,
@@ -747,6 +804,7 @@ impl Workspace {
         }
         self.library = library::Library::default();
         self.projections = provider_storage::Projections::default();
+        self.save_title_anchor();
         if let Some(picker) = self.picker.take() {
             self.core.exchange().release(&picker.lease);
         }
@@ -861,6 +919,10 @@ impl Workspace {
     }
     /// Whether the host should keep observing provider work during idle turns.
     pub fn needs_poll(&self) -> bool {
+        #[cfg(target_os = "android")]
+        if self.camera.is_some() {
+            return true;
+        }
         self.saving() || self.media.videos.has_player() || self.library.request.is_some()
             || self.feed.selecting()
             || self.storage_expired()
@@ -886,6 +948,7 @@ impl Workspace {
     }
 
     pub fn close(mut self, runtime: &mut Runtime) {
+        self.save_title_anchor();
         self.library.cancel();
         self.feed.dismiss();
         let _ = self.stop_playback();
@@ -1028,6 +1091,14 @@ impl Workspace {
                 })))
             }
             HOME => Ok(Some(self.home_state())),
+            #[cfg(target_os = "android")]
+            IMAGES => {
+                let mut data = self.media.images.payload(&self.root);
+                data["cameraAvailable"] = json!(self.camera.is_none()
+                    && android_camera::available(&self.core));
+                Ok(Some(data))
+            }
+            #[cfg(not(target_os = "android"))]
             IMAGES => Ok(Some(self.media.images.payload(&self.root))),
             BOOKS => Ok(Some(self.media.books.payload(
                 &self.root,
@@ -1266,6 +1337,10 @@ impl Workspace {
                 .sync_scene(&app.subject, app.mount, scene)?;
         }
 
+        self.compose_mounted()
+    }
+
+    fn compose_mounted(&mut self) -> Result<(), String> {
         let bindings = self.active_bindings();
         let next_rev = self
             .scene
@@ -1289,20 +1364,13 @@ impl Workspace {
         self.core.resolve_dependency(&board, Operation::Save, 1)
     }
 
-    pub fn dispatch(&mut self, runtime: &mut Runtime, events: &[HostEvent]) -> Result<(), String> {
-        self.dashboard.clear_request();
-        let Some(first) = events.first() else {
-            return Ok(());
-        };
-        if self.storage_expired() {
-            // A new grant must not implicitly approve an input issued against
-            // the old projection or an outstanding offer from an older grant.
-            self.publish(runtime)?;
-            return Err(provider_storage::DENIED.into());
-        }
+    // Bind input to the provider snapshot used by composition. Looking up the
+    // worker's latest revision here could retarget an already painted click.
+    fn route_input(&self, events: &[HostEvent]) -> Result<ProviderInput<'_>, String> {
+        let first = events.first().ok_or("empty surface input")?;
         let bindings = self.active_bindings();
         let expected_rev = self.scene.revision();
-        let (_, mount_id, _) = self.core.presentation().route_slot(
+        let (_, mount_id, _) = self.core.presentation_state().route_slot(
             self.apps[&SHELL].mount,
             &bindings,
             first.target_node_id,
@@ -1319,7 +1387,8 @@ impl Workspace {
             return Err("finish the current file selection first".into());
         }
         let target = self.apps[&owner].target;
-        let revision = runtime.scene(target)?.revision();
+        let origin = self.core.presentation_state().scene(mount_id)?;
+        let revision = origin.revision();
         let mut local = events.to_vec();
         for event in &mut local {
             if (event.target_node_id >> 32) as usize != owner
@@ -1331,11 +1400,62 @@ impl Workspace {
             event.origin_node_id = event.origin_node_id.map(|id| id & u64::from(u32::MAX));
             event.scene_revision = revision;
         }
-        runtime.dispatch(target, &local)?;
-        let request = runtime.message(target, &json!({"type":"drain"}))?;
+        Ok(ProviderInput {
+            owner,
+            target,
+            origin,
+            local,
+        })
+    }
+
+    pub fn dispatch(&mut self, runtime: &mut Runtime, events: &[HostEvent]) -> Result<(), String> {
+        self.dashboard.clear_request();
+        let Some(first) = events.first() else {
+            return Ok(());
+        };
+        if self.storage_expired() {
+            // A new grant must not implicitly approve an input issued against
+            // the old projection or an outstanding offer from an older grant.
+            self.publish(runtime)?;
+            return Err(provider_storage::DENIED.into());
+        }
+        let input = self.route_input(events)?;
+        let owner = input.owner;
+        #[cfg(feature = "devtools")]
+        let request = {
+            let [mut port] = runtime.message_ports([input.target])?;
+            input.dispatch_on(&mut port)?
+        };
+        #[cfg(not(feature = "devtools"))]
+        let request = {
+            if !input.origin.same_snapshot(runtime.scene(input.target)?) {
+                return Err("stale input snapshot".into());
+            }
+            runtime.dispatch(input.target, &input.local)?;
+            runtime.message(input.target, &json!({"type":"drain"}))?
+        };
+        self.finish_input(runtime, owner, first, request)
+    }
+
+    fn finish_input(&mut self, runtime: &mut Runtime, owner: usize, first: &HostEvent, request: Value) -> Result<(), String> {
         if !request.is_null() {
             let action: Action = serde_json::from_value(request).map_err(|e| e.to_string())?;
             self.check_library_gesture(owner, first, &action)?;
+            if let Action::TitleAnchor { id } = action {
+                if owner != READER || !self.articles.iter().any(|article| article.id == id) {
+                    return Err("unknown title or invalid owner".into());
+                }
+                let app = &self.apps[&owner];
+                let target = app.target;
+                let revision = self.core.presentation_state().scene(app.mount)?.revision();
+                self.feed.pending_title = Some(id);
+                // Pure observations must not dismiss access review or issue a
+                // new shell revision that drops the rest of a wheel burst.
+                if first.event_type == "rangechange" && runtime.scene(target)?.revision() == revision {
+                    return Ok(());
+                }
+                return self.publish(runtime);
+            }
             if let Some(request) = self.desktop_request(owner, first, &action)? {
                 // Advance the revision before delivery. A duplicate event must
                 // not be able to mint another request on this same snapshot.
@@ -1486,6 +1606,18 @@ impl Workspace {
         }
     }
 
+    fn read_progress(&mut self, id: String, page: usize) -> Result<(), String> {
+        let progress = Position { id, page };
+        if !progress.valid(&self.articles) {
+            return Err("invalid reading position".into());
+        }
+        let dir = self.core.data_dir(&self.apps[&READER].subject)?;
+        if progress.save(&dir, self.feed.session_only()).is_err() {
+            self.status = "Could not save the reading position.".into();
+        }
+        Ok(())
+    }
+
     fn apply(&mut self, runtime: &mut Runtime, owner: usize, action: Action) -> Result<(), String> {
         use Action::*;
         self.access.dismiss();
@@ -1496,6 +1628,7 @@ impl Workspace {
             }
             (SHELL, Workspace { section }) => self.open_section(section)?,
             (SHELL, Appearance { theme }) => self.set_appearance(runtime, theme)?,
+            (SHELL, FollowActivityTask { id, revision }) => self.select_activity_row(&id, revision),
             (HOME, OpenWorkspaceApp { app }) => self.open_launcher(&app)?,
             (SHELL, SwitchSkin { skin }) => {
                 let target_skin = match skin {
@@ -1533,14 +1666,7 @@ impl Workspace {
                 self.open_app(next)?;
             }
             (READER, ReadProgress { id, page }) => {
-                let progress = Position { id, page };
-                if !progress.valid(&self.articles) {
-                    return Err("invalid reading position".into());
-                }
-                let dir = self.core.data_dir(&self.apps[&READER].subject)?;
-                if progress.save(&dir, self.feed.session_only()).is_err() {
-                    self.status = "Could not save the reading position.".into();
-                }
+                self.read_progress(id, page)?;
             }
             (BOARD, RetryBoard) if self.board.unavailable() => {
                 let dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
@@ -1737,6 +1863,11 @@ impl Workspace {
                 self.home.reset(&dir)?;
                 self.status = format!("Home · {}", self.home.status);
             }
+            #[cfg(target_os = "android")]
+            (IMAGES, ImagesCapture {}) if self.active == IMAGES && self.camera.is_none() => {
+                self.camera = Some(android_camera::capture(&self.core, &self.apps[&IMAGES].subject)?);
+                self.media.images.status = "Waiting for camera".into();
+            }
             (IMAGES, ImagesImport { path }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 let cache = self.core.app_cache_dir("images")?;
@@ -1786,14 +1917,32 @@ impl Workspace {
                 self.media.books.page(&business, delta)?;
                 self.status = format!("Books · {}", self.media.books.status);
             }
-            (BOOKS, BooksBookmark) => {
+            (
+                BOOKS,
+                BooksBookmark {
+                    id,
+                    position,
+                    bookmarks,
+                },
+            ) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.media.books.bookmark(&business)?;
+                self.media
+                    .books
+                    .store_bookmarks(&business, &id, position, bookmarks)?;
                 self.status = format!("Books · {}", self.media.books.status);
             }
-            (BOOKS, BooksExcerpt) => {
+            (
+                BOOKS,
+                BooksExcerpt {
+                    revision,
+                    position,
+                    index,
+                },
+            ) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.media.books.excerpt(&business)?;
+                self.media
+                    .books
+                    .append_excerpt(&business, &revision, position, index)?;
                 self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksExport { index }) => {
@@ -1903,6 +2052,8 @@ impl Workspace {
     pub fn poll(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
         // A decoder transition must never starve completion of a save.
         let changed = self.poll_video();
+        #[cfg(target_os = "android")]
+        let changed = self.poll_camera() || changed;
         let library = self.poll_library();
         let feed = self.poll_feed(runtime)?;
         if self.poll_save()?
@@ -1916,6 +2067,20 @@ impl Workspace {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    #[cfg(target_os = "android")]
+    fn poll_camera(&mut self) -> bool {
+        let Some(session) = &self.camera else { return false };
+        let status = if self.active == IMAGES && self.dashboard.section == workspace::Section::Home {
+            session.poll(&self.core)
+        } else {
+            Some("Photo cancelled")
+        };
+        let Some(status) = status else { return false };
+        self.camera = None;
+        self.media.images.status = status.into();
+        true
     }
 
     fn poll_video(&mut self) -> bool {
@@ -1999,3 +2164,9 @@ mod permissions;
 
 #[cfg(test)]
 mod video_binding_tests;
+
+#[cfg(all(test, feature = "devtools"))]
+mod input_tests;
+
+#[cfg(feature = "devtools")]
+mod paused;

@@ -9,7 +9,9 @@ use cavetto_scene_mutation::{
     Scene, WebSurfaces,
 };
 use parking_lot::{Condvar, Mutex};
-use rune::{col, AppHandle, AppSpec, Cx, El};
+#[cfg(not(feature = "static-web"))]
+use rune::{col, Cx, El};
+use rune::{AppHandle, AppSpec};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -162,6 +164,18 @@ impl UiEventSink for BrowserInput {
     }
 }
 
+/// Local Reader input stays in the browser. Only the Host receives private
+/// article bodies and links. No parser error may echo the selected document.
+#[cfg(feature = "static-web")]
+#[wasm_bindgen]
+pub fn parse_local_feed(input: &[u8]) -> Result<String, JsValue> {
+    let feed = cavetto_host_feeds::read_local_feed(input)
+        .map_err(|_| JsValue::from_str("Invalid RSS or Atom document"))?;
+    serde_json::to_string(&feed.stories)
+        .map_err(|_| JsValue::from_str("Could not prepare reading list"))
+}
+
+#[cfg(not(feature = "static-web"))]
 fn preview(state: &RuneView, cx: &mut Cx<RuneView>) -> El {
     // Keep Rune's full-window mode so its CPU renderer remains available.
     // The bar is outside the application, but bounds stay viewport-relative.
@@ -195,6 +209,9 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
     let frames = shared.clone();
     let last_draw = Rc::new(RefCell::new(Draw::default()));
     let painted = last_draw.clone();
+    #[cfg(feature = "static-web")]
+    let mut spec = AppSpec::without_init("Cavetto", (width, height), view);
+    #[cfg(not(feature = "static-web"))]
     let mut spec = AppSpec::without_init("Cavetto Web Preview", (width, height), preview);
     spec.setup = Some(RuneView::setup);
     spec.poll = Some(|state, _, tx| state.poll(tx));

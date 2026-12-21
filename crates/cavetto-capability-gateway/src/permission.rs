@@ -16,6 +16,9 @@ use std::sync::Arc;
 use thiserror::Error;
 use uuid::Uuid;
 
+// Policy changes govern future picker requests. No file has been selected.
+pub(crate) const FILE_REQUEST_SCOPE: &str = "user_file_selection_requests";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionState {
@@ -292,6 +295,77 @@ impl DynamicPermissionEngine {
         self.inner.lock().last_grant_seq
     }
 
+    /// Timestamp of the persisted decision for a Host reviewing an idle app.
+    /// A missing decision uses the provider default. No grant scope is exported.
+    #[must_use]
+    pub fn decision_time(&self, capability: &str) -> Option<String> {
+        self.inner
+            .lock()
+            .grants
+            .get(capability)
+            .map(|decision| decision.updated_utc.clone())
+    }
+
+    // Restoring the chooser means returning to the initial prompt policy.
+    // A persistent grant would also clear the denial but skip that policy.
+    pub(crate) fn restore_file_requests(
+        &self,
+        ctx: &ExecutionContext,
+    ) -> Result<(), PermissionError> {
+        const PICKER: &str = "file.picker";
+        let (seq, wake) = {
+            let mut g = self.inner.lock();
+            g.require_supported(PICKER)?;
+            if g.session_grants.contains_key(PICKER)
+                || !g.grants.get(PICKER).is_some_and(|grant| {
+                    matches!(
+                        grant.state,
+                        PermissionState::Denied | PermissionState::Revoked
+                    )
+                })
+            {
+                return Err(PermissionError::RequestRejected);
+            }
+            // Keep the time of the reset so a review from before a block and
+            // restore cycle can never stand in for the latest user decision.
+            let previous = g
+                .grants
+                .insert(
+                    PICKER.into(),
+                    StoredGrant {
+                        capability_id: PICKER.into(),
+                        state: PermissionState::NotRequested,
+                        scope: GrantScope::Session,
+                        updated_utc: Utc::now().to_rfc3339(),
+                    },
+                )
+                .expect("checked under the same lock");
+            if let Err(error) = Self::persist_grants(&g, false) {
+                g.grants.insert(PICKER.into(), previous);
+                return Err(error);
+            }
+            g.audit_seq += 1;
+            g.last_grant_seq = g.audit_seq;
+            (
+                g.audit_seq,
+                g.change_waker.as_ref().and_then(std::sync::Weak::upgrade),
+            )
+        };
+        if let Some(wake) = wake {
+            wake(PICKER);
+        }
+        self.emit_audit(
+            ctx,
+            PICKER,
+            "prompt",
+            PermissionState::NotRequested,
+            Some(FILE_REQUEST_SCOPE),
+            "require a new user selection for each request",
+            seq,
+        );
+        Ok(())
+    }
+
     pub fn list_capabilities(
         &self,
     ) -> Vec<(CapabilityDescriptor, CapabilitySupport, PermissionState)> {
@@ -405,7 +479,7 @@ impl DynamicPermissionEngine {
                     "capability_id": capability_id,
                     "decision": decision,
                     "permission_state": state_str,
-                    "scope_summary": scope_summary,
+                    "scope_summary": scope_summary.unwrap_or("capability"),
                     "reason": reason
                 }),
                 "runtime.capability_gateway",
@@ -468,7 +542,12 @@ impl DynamicPermissionEngine {
             }
 
             // OS user-mediated file picker selection satisfies single-selection consent without double-prompting.
-            if capability_id == "file.picker" && user_picked_path.is_some() && existing.is_none() {
+            if capability_id == "file.picker"
+                && user_picked_path.is_some()
+                && existing
+                    .as_ref()
+                    .is_none_or(|grant| grant.state == PermissionState::NotRequested)
+            {
                 return PermissionDecision {
                     capability_id: capability_id.to_string(),
                     allowed: true,
@@ -796,7 +875,7 @@ impl DynamicPermissionEngine {
         self.emit_audit(
             ctx,
             capability_id,
-            "revoke",
+            "deny",
             next_state,
             Some(&format!("terminated_handles={}", terminated_handles.len())),
             reason,

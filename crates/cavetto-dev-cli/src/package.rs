@@ -74,6 +74,23 @@ pub(super) enum Command {
     },
     /// Inspect the selected version, availability and rollback state.
     Status(Selection),
+    /// Review one declared permission of an idle, confirmed installation.
+    Access {
+        #[command(flatten)]
+        selection: Selection,
+        /// Private storage or the right to ask for one feed at a time.
+        #[arg(long, value_parser = ["storage.app", "file.picker"])]
+        capability: String,
+        /// Block this capability after reviewing its current policy.
+        #[arg(long, value_name = "REVIEW_ID", conflicts_with = "restore")]
+        block: Option<String>,
+        /// Restore private storage or prompt-per-file policy after review.
+        #[arg(long, value_name = "REVIEW_ID")]
+        restore: Option<String>,
+        /// Read the last 50 decision events for this installation and capability.
+        #[arg(long, conflicts_with_all = ["block", "restore"])]
+        history: bool,
+    },
     /// Permit future launches without automatically executing the app.
     Enable(Selection),
     /// Stop future launches while retaining application data.
@@ -142,6 +159,36 @@ pub(super) fn run(command: &Command) -> Result<Value> {
                 .map(|state| status(&core, state))
                 .collect::<Result<Vec<_>>>()?;
             json!({ "applications": applications })
+        }
+        Command::Access {
+            selection,
+            capability,
+            block,
+            restore,
+            history,
+        } => {
+            let mut core = profile(selection.data_dir.as_deref())?;
+            let mut review = core.review_app_access(&selection.id, capability)?;
+            let decision = block
+                .as_ref()
+                .map(|id| (id, app::AccessChange::Block))
+                .or_else(|| restore.as_ref().map(|id| (id, app::AccessChange::Restore)));
+            if let Some((id, change)) = decision {
+                ensure!(
+                    id == review.review_id() && review.change() == Some(change),
+                    "application access changed or decision mismatched, review it again"
+                );
+                review = core.apply_app_access_from(review, change, app::AccessOrigin::Cli)?;
+            }
+            let mut data = json!({
+                "permission_target": "installed_app",
+                "changed": decision.is_some(),
+                "review": review,
+            });
+            if *history {
+                data["history"] = core.app_access_history(&selection.id, capability)?;
+            }
+            data
         }
         Command::Status(selection)
         | Command::Enable(selection)

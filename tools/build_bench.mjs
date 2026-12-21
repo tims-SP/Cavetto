@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import * as esbuild from "esbuild";
 import * as babel from "@babel/core";
+import { buildDefines } from "./app-build.mjs";
 
 const OUT_DIR = "dist";
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -51,10 +52,7 @@ for (const t of TARGETS) {
     treeShaking: true,
     mainFields: ["browser", "module", "main"],
     conditions: t.conditions,
-    define: {
-      "process.env.NODE_ENV": JSON.stringify("production"),
-      ...t.extra,
-    },
+    define: { ...buildDefines(true), ...t.extra },
     plugins: t.plugins,
     logLevel: "info",
   });

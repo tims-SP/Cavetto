@@ -353,7 +353,7 @@ throw new Error("Trial aborted after denied staged write");
             self.frame(primary, "parallel-isolated", "release 3", "restored", SECOND)
         self.project.record("parallel", primary=APP, removed=JOURNAL, signed_sha256=info["digest"])
 
-    def check_blank_trial(self):
+    def check_blank_trial(self, *, close_early=False):
         name, info = self.build(5, app_id=JOURNAL, blank=True)
         result = self.cli(self.reader, "package", "install", "--package", self.publisher / name,
                           "--public", "trusted.pub", "--data-dir", self.user)
@@ -361,11 +361,52 @@ throw new Error("Trial aborted after denied staged write");
         pending = self.manage("status", app_id=JOURNAL)
         require(pending["needs_confirmation"] and pending["version"] == 5
                 and pending["previous"] == 4, "missing blank trial")
-        self.expect_error("No usable frame", app_id=JOURNAL, blank=True, expected_version=4)
+        if close_early:
+            # A trial still owns the profile lock. Check it through the public
+            # CLI before closing the actual window, without touching the store.
+            master, terminal = pty.openpty()
+            try:
+                started = time.monotonic()
+                process = subprocess.Popen(self.command(JOURNAL), cwd=self.reader, env=self.env,
+                                           stderr=terminal, stdout=subprocess.DEVNULL)
+                try:
+                    window = X11(self.env, process.pid)
+                    busy = self.manage("status", app_id=JOURNAL, reject=True)
+                    require("installation busy" in busy.stderr, "trial did not hold its lease")
+                    path = self.project.output / "blank-trial-closed.png"
+                    subprocess.run(["import", "-window", window.wid, path], env=self.env,
+                                   timeout=5, check=True)
+                    require(process.poll() is None, "trial stopped before the close gesture")
+                    pressed = time.monotonic()
+                    window.close()
+                    code = process.wait(timeout=10)
+                    stopped = time.monotonic()
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+                os.set_blocking(master, False)
+                text = os.read(master, 65536).decode(errors="replace")
+            finally:
+                os.close(terminal)
+                os.close(master)
+            self.project.record("trial-user-close", app_id=JOURNAL, version=5, previous=4,
+                                signed_sha256=info["digest"], image=path.name, screenshot_sha256=sha256(path),
+                                lease_busy=True, exit=code, elapsed_s=round(stopped - started, 3),
+                                close_s=round(stopped - pressed, 3))
+            require(stopped - started < 30 and code == 1, "expected trial failure before the deadline")
+            require("No usable frame" in text and f"Cavetto: {JOURNAL} version 5 " in text
+                    and "Version 4 is selected." in text, "missing recovery after early close")
+        else:
+            self.expect_error("No usable frame", app_id=JOURNAL, blank=True, expected_version=4)
         state = self.manage("status", app_id=JOURNAL)
         require(state["highest"] == 5 and state["version"] == 4
                 and not state["needs_confirmation"], "failed to restore confirmed journal")
         self.window("parallel-journal-recovered", 4, SEPARATE, app_id=JOURNAL)
+        if close_early:
+            reopened = self.manage("status", app_id=JOURNAL)
+            require(reopened["highest"] == 5 and reopened["version"] == 4
+                    and not reopened["needs_confirmation"], "reopening lost the version pin")
 
     def exercise(self):
         self.initialize()

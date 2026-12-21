@@ -20,6 +20,7 @@ interface VideoState {
   playing: boolean;
   opening?: boolean;
   pausing?: boolean;
+  seeking?: boolean;
   playback?: "local" | "browser" | "unsupported";
   surface?: boolean;
   unavailable_reason?: string;
@@ -41,7 +42,19 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   const captions = createCursor(() => state().subtitle_files ?? [], file => file);
   const removal = createRemoval(candidate, id => request("video_remove", { id }));
   const canPlay = () => state().playback === "local" || state().playback === "browser";
-  const transition = () => state().pausing ? "Pausing…" : state().opening ? "Opening…" : "";
+  const transition = () => state().seeking ? "Seeking…"
+    : state().pausing ? "Pausing…" : state().opening ? "Opening…" : "";
+  // Home scans are bounded. A missing listing is a hint, never a reason
+  // to disable Play or discard the checkpoint for this path.
+  const unlisted = () => {
+    const video = current();
+    const { available, playing, playback, surface } = state();
+    return !!video && canPlay() && !playing && !transition() && !(playback === "local" && surface)
+      && available?.includes(video.name) === false;
+  };
+  // Round once to tenths so adding ten seconds preserves the displayed
+  // fraction even at half-tenth frame boundaries (6.15s and 16.15s).
+  const clock = () => (Math.round(state().position * 10) / 10).toFixed(1);
   const playbackStatus = () => canPlay()
     ? transition() || (state().playing ? "Playing" : "Paused")
     : state().unavailable_reason || "Playback unavailable on this host";
@@ -103,20 +116,30 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 <Action id="video-playlist-next" onClick={() => switchVideo(1)}>Next video</Action>
               </Show>
             </row>
-            <column id="video-details" gap={8} minWidth={0}>
+            {/* Keep the clock beside multiline cues when space permits. Both
+                remain direct children for the host’s painted input check. */}
+            <row id="video-details" gap={8} minWidth={0} align="start" flexWrap={true}>
               <Show when={canPlay() && state().surface}>
-                <media_surface id="video-output" surfaceId="video-output" width="full"
+                <media_surface id="video-output" surfaceId="video-output" width="full" minWidth="full" maxWidth="full"
                   aspectRatio={16 / 9} minHeight={144} maxHeight={360} flexShrink={0} background="#08080A" />
               </Show>
-              <Show when={canPlay() && state().surface && state().caption}>
-                <label id="video-caption-text" color={theme().ink}>{state().caption}</label>
-              </Show>
-              <label id="video-position" color={theme().ink} fontWeight="medium" fontSize={18}>
-                {state().position.toFixed(1) + "s · " + playbackStatus()}
+              <label id="video-position" width={canPlay() ? 180 : "full"} color={theme().ink} fontWeight="medium" fontSize={18}>
+                {clock() + "s · " + playbackStatus()}
               </label>
-              <label id="video-current" fontWeight="semibold" fontSize={20} color={theme().ink}>
+              <Show when={canPlay() && state().surface && state().caption}>
+                <label id="video-caption-text" width={220} minWidth={0} flexGrow={1} color={theme().ink}>
+                  {state().caption}
+                </label>
+              </Show>
+              <label id="video-current" width="full" fontWeight="semibold" fontSize={20} color={theme().ink}>
                 {"Current · " + current()?.name}
               </label>
+              <Show when={unlisted()}>
+                <label id="video-source-help" width="full" role="status" color={theme().warn} fontSize={14}>
+                  If the video moved, put it back at the path above in Cavetto Home and press Play.
+                  Keep this entry to retain your position and subtitles.
+                </label>
+              </Show>
               <Show when={canPlay() && !state().surface}>
                 <label id="video-device" color={theme().muted} fontSize={14}>
                   Leaving this page saves the position and stops playback.
@@ -125,13 +148,19 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
               <Show when={canPlay() && state().surface && state().audio_missing}>
                 <label id="video-audio-unavailable" color={theme().muted}>No audio output available. Reconnect your audio device and reopen this video.</label>
               </Show>
-            </column>
+            </row>
           </column>
         </Show>
         <column width={270} flexGrow={1} flexShrink={1} minWidth={214} radius={12}
           padding={14} gap={12} background={theme().group}>
           <MediaImport id="video" candidates={files} available={!!state().available?.length} onImport={importVideo} />
-          <MediaFeedback id="video" status={state().status} receipt={state().receipt} />
+          <Show when={unlisted() && !state().receipt} fallback={
+            <MediaFeedback id="video" status={state().status} receipt={state().receipt} />
+          }>
+            <label id="video-status" width="full" role="status" color={theme().muted} fontSize={13}>
+              {state().status || "Current video not listed."}
+            </label>
+          </Show>
           <panel height={1} width="full" background={theme().line} />
           <Show when={candidate()} fallback={
             <label id="video-empty" color={theme().muted}>No videos in the playlist.</label>
@@ -150,7 +179,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
               <Action id="video-select" primary onClick={() => request("video_select", { id: candidate()?.id })}>Select video</Action>
             </Show>
             <RemoveItem id="video" removal={removal} label="Remove from playlist"
-              warning={"Remove " + candidate()?.name + " from the playlist? The file in Home stays."} />
+              warning={"Remove " + candidate()?.name + " from the playlist? This clears its saved position and subtitles. The file in Home stays."} />
           </Show>
           <Show when={current() && canPlay() && state().subtitle_capable === true}>
             <column gap={9} minWidth={0}>

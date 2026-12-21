@@ -86,10 +86,168 @@ pub(super) fn dimensions(bytes: &[u8]) -> Result<(u32, u32), Invalid> {
         .dimensions())
 }
 
+/// The Host may paint another frame of the same scene during readback.
+/// Only bind a step to the immutable scene, never infer a frame ID from timing.
+pub(super) struct RecordingCapture {
+    cursor: crate::recording::CaptureCursor,
+    scene: cavetto_scene_mutation::Scene,
+    lease_epoch: u64,
+    code_revision: String,
+}
+
+impl crate::CavettoRuntime {
+    pub(super) fn begin_recording_capture(
+        &self,
+        request: &crate::RuntimeRequest,
+    ) -> Option<RecordingCapture> {
+        let session = self.session_snapshot();
+        let cursor = self
+            .recording
+            .capture_cursor(&session.session_id, &session.generation_id)?;
+        session
+            .require_role(
+                &request.principal_id,
+                crate::LeaseRole::Controller,
+                request.lease_epoch,
+            )
+            .ok()?;
+        let _stable = self.code_change.try_lock()?;
+        let scene = self.capture_scene(&session, cursor.scene_revision)?;
+        Some(RecordingCapture {
+            cursor,
+            scene,
+            lease_epoch: session.lease_epoch,
+            code_revision: self.update_manager.active_code_revision(),
+        })
+    }
+
+    fn capture_scene(
+        &self,
+        session: &crate::SessionState,
+        revision: u64,
+    ) -> Option<cavetto_scene_mutation::Scene> {
+        let target = self.host.target_descriptor();
+        if target.session_id != session.session_id || target.generation_id != session.generation_id
+        {
+            return None;
+        }
+        let view = self.host.coherent_observation();
+        (view.bounds_consistent
+            && view.rendered_scene_revision == revision
+            && view.logical_scene_revision == revision
+            && view.rendered_scene.revision() == revision
+            && view.rendered_scene.same_snapshot(&view.logical_scene))
+        .then_some(view.rendered_scene)
+    }
+
+    pub(super) fn finish_recording_capture(
+        &self,
+        request: &crate::RuntimeRequest,
+        pending: Option<RecordingCapture>,
+        artifact: &cavetto_evidence_store::ArtifactRecord,
+        source: &str,
+    ) -> Option<Value> {
+        let pending = pending?;
+        let _stable = self.code_change.try_lock()?;
+        if self.update_manager.active_code_revision() != pending.code_revision {
+            return None;
+        }
+        let session = self.session_snapshot();
+        session
+            .require_role(
+                &request.principal_id,
+                crate::LeaseRole::Controller,
+                Some(pending.lease_epoch),
+            )
+            .ok()?;
+        let current = self.capture_scene(&session, pending.cursor.scene_revision)?;
+        if !pending.scene.same_snapshot(&current) {
+            return None;
+        }
+        self.recording
+            .link_capture(pending.cursor, artifact, source)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn capture_links_survive_segment_flush_but_not_cursor_or_lease_changes() {
+        let (_dir, rt) = crate::tests::make_runtime(true);
+        // The shared test driver's descriptor uses a fixed session ID.
+        rt.session.lock().session_id = rt.host.target_descriptor().session_id;
+        let request = |method: &str, params: Value| crate::RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "owner".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        };
+        let call = |method, params| {
+            let result = rt.handle_request(request(method, params));
+            assert_eq!(result["ok"], true, "{result}");
+            result["data"].clone()
+        };
+        call("session.lease.acquire", json!({}));
+        let start = call(
+            "record.start",
+            json!({
+                "segmentMaxEntries":4,
+                "manifest":{"capture_links_v1":[{"rec_seq": 999}]}
+            }),
+        );
+        assert_eq!(
+            start["recording"]["manifest"]["capture_links_v1"],
+            json!([])
+        );
+        assert!(call("ui.capture_frame", json!({}))["recordingStep"].is_null());
+        let rev = rt.host.snapshot_scene().revision();
+        let ingest = || call("record.ingest", json!({"expectedSceneRev":rev}));
+        for _ in 0..4 {
+            ingest();
+        }
+        let capture = request("ui.capture_frame", json!({}));
+        let mut observer = capture.clone();
+        observer.principal_id = "observer".into();
+        let observed = rt.handle_request(observer);
+        assert_eq!(observed["ok"], true);
+        assert!(observed["data"]["recordingStep"].is_null());
+        let data = call("ui.capture_frame", json!({}));
+        let link = &data["recordingStep"];
+        assert_eq!(link["rec_seq"], 4);
+        assert_eq!(link["recording_id"], start["recording"]["recording_id"]);
+        assert_eq!(link["scene_revision"], rev);
+        assert_eq!(link["sha256"], data["artifact"]["sha256"]);
+        let artifact = serde_json::from_value(data["artifact"].clone()).unwrap();
+        let mut duplicate = capture.clone();
+        duplicate.request_id = link["operation_id"].as_str().unwrap().to_string();
+        assert!(rt.handle_request(duplicate)["data"]["recordingStep"].is_null());
+        let pending = rt.begin_recording_capture(&capture).unwrap();
+        ingest();
+        assert!(rt
+            .finish_recording_capture(&capture, Some(pending), &artifact, "host_frame")
+            .is_none());
+        let pending = rt.begin_recording_capture(&capture).unwrap();
+        rt.session.lock().lease_epoch += 1;
+        assert!(rt
+            .finish_recording_capture(&capture, Some(pending), &artifact, "host_frame")
+            .is_none());
+        call("record.ingest", json!({"expectedSceneRev":rev + 1}));
+        assert!(call("ui.capture_frame", json!({}))["recordingStep"].is_null());
+        call("record.stop", json!({}));
+        let journal = call(
+            "record.inspect",
+            json!({"recordingId":link["recording_id"]}),
+        );
+        assert_eq!(journal["entries"].as_array().unwrap().len(), 6);
+        assert_eq!(
+            journal["recording"]["manifest"]["capture_links_v1"],
+            json!([link])
+        );
+    }
 
     #[test]
     fn rejects_wrapping_or_lossy_capture_sizes() {

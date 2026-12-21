@@ -1,0 +1,10 @@
+{
+  "name": "Cavetto",
+  "short_name": "Cavetto",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#151714",
+  "theme_color": "#151714",
+  "icons": [{"src":"/cavetto.svg","type":"image/svg+xml","sizes":"any"}]
+}

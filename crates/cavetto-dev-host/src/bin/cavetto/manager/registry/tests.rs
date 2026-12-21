@@ -312,3 +312,109 @@ fn updates_preserve_catalog_identity_and_never_reuse_a_key() -> Result<()> {
     assert_eq!(browser.count(), 8);
     Ok(())
 }
+
+#[test]
+fn local_update_keeps_new_requests_ungranted() -> Result<()> {
+    check_update(false)
+}
+
+#[test]
+fn registry_update_keeps_new_requests_ungranted() -> Result<()> {
+    check_update(true)
+}
+
+fn check_update(download: bool) -> Result<()> {
+    use super::super::{
+        tests::{choose, shows, signed_source},
+        Manager, Page,
+    };
+    use cavetto_core::execution::SourceGeneration;
+    let fixture = Fixture::new()?;
+    let root = &fixture.root;
+    let profile = root.join("profile");
+    let key = root.join("publisher.pub");
+    cavetto_install::foundation::generate_key(&root.join("secret"), &key)
+        .map_err(anyhow::Error::msg)?;
+    let (one, bytes) = signed(root, 1)?;
+    let (two, newer) = signed_source(
+        root,
+        2,
+        "void 0",
+        &["storage.app", "file.picker", "notifications"],
+    )?;
+    let open = || Core::open_apps(&profile);
+    let original = {
+        let mut core = open()?;
+        core.import_app(&bytes, &fs::read(&key)?)?;
+        let app = core.begin_trusted_app(APP)?;
+        core.confirm_app(&app)?;
+        core.review_installation(APP)?.unwrap()
+    };
+    let mut manager = Manager::new(profile.clone(), None, None)?;
+    for cancel in [true, false] {
+        if download {
+            let mut browser = Browser::default();
+            fixture.select(&mut browser)?;
+            fixture.list(
+                &mut browser,
+                &serde_json::to_vec(&json!({"applications":[two]}))?,
+            )?;
+            browser.act(Action::Choose(0))?;
+            browser.select(InstallationFile::PublisherKey, &key)?;
+            manager.page = Page::Registry(Box::new(browser));
+            choose(&mut manager, "Download and verify")?;
+            respond(
+                fixture.request(&format!("/v1/apps/{APP}/2"))?,
+                "application/octet-stream",
+                &newer,
+            )?;
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while !manager.poll()? {
+                ensure!(Instant::now() < deadline, "Download did not reach review");
+                thread::sleep(Duration::from_millis(5));
+            }
+        } else {
+            manager.act(super::super::Action::Add)?;
+            let Page::Review(draft) = &mut manager.page else {
+                bail!("Expected local review")
+            };
+            draft.select(InstallationFile::Package, &root.join("v2.cavetto"))?;
+            draft.select(InstallationFile::PublisherKey, &key)?;
+            choose(&mut manager, "Verify package")?;
+        }
+        assert_eq!(shows(&manager, "Downloaded from")?, download);
+        assert!(shows(&manager, "This replaces version 1")?);
+        assert!(shows(
+            &manager,
+            "New requests  ·  file.picker, notifications"
+        )?);
+        assert!(shows(&manager, "You choose each time")?);
+        assert!(shows(&manager, "Trust and update")?);
+        assert!(open()?.review_installation(APP)?.as_ref() == Some(&original));
+        if cancel {
+            choose(&mut manager, "Cancel")?;
+            assert!(!shows(&manager, "Trust and update")?);
+            assert!(open()?.review_installation(APP)?.as_ref() == Some(&original));
+            assert_eq!(open()?.begin_trusted_app(APP)?.info, one);
+        }
+    }
+    choose(&mut manager, "Trust and update")?;
+    let mut core = open()?;
+    let app = core.begin_trusted_app(APP)?;
+    assert_eq!(app.info, two);
+    assert!(app.needs_confirmation);
+    core.confirm_app(&app)?;
+    let (owner, _) = SourceGeneration::prepare_installed(&app)?;
+    let gateway = owner.gateway();
+    for id in ["file.picker", "notifications"] {
+        assert!(owner.declares(id));
+        assert!(gateway.permissions().decision_time(id).is_none());
+        assert!(
+            !gateway
+                .permissions()
+                .evaluate(gateway.execution_context(), id, None, None, false)
+                .allowed
+        );
+    }
+    Ok(())
+}

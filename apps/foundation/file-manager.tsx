@@ -6,6 +6,7 @@ import { FilterSummary } from "./work-list.tsx";
 
 interface SaveReceipt {
   status?: string;
+  reason?: string;
   bytes?: number;
   sha256?: string;
   file?: string;
@@ -15,6 +16,7 @@ interface FileTask {
   id: string;
   phase: string;
   totalBytes: number;
+  preparedBytes?: number;
 }
 
 interface StorageSpace {
@@ -55,8 +57,28 @@ function detail(result?: SaveReceipt) {
     case "conflict": return "This file already exists. Choose a different folder.";
     case "cancelled": return "Save cancelled";
     case "failed": return "Could not save the file.";
-    case "unknown": return "Check the destination before retrying.";
+    case "unknown": return "Save unconfirmed. Check the destination before retrying.";
     default: return "";
+  }
+}
+
+// The reason can come from the host or a saved record. Never display raw
+// diagnostics. A new attempt starts on Board, with no retained write grant.
+function recovery(result?: SaveReceipt) {
+  if (result?.status === "cancelled") return "To try again, select the article on Board and choose Save as…";
+  if (result?.status !== "failed") return;
+  switch (result.reason) {
+    case "Destination unavailable":
+      return "The folder is unavailable. On Board, choose Save as… and pick a different folder.";
+    case "Save access expired or denied":
+    case "Board storage access expired":
+      return "Check access in Apps before starting a new save from Board.";
+    case "I/O failure":
+    case "Library unavailable":
+    case "Files storage unavailable":
+      return "Check storage space and file access. On Board, choose Save as… to try again.";
+    default:
+      return "Check your files first. To try again, select the article on Board and choose Save as…";
   }
 }
 
@@ -73,9 +95,15 @@ function taskText({ task, receipt }: Pick<FileState, "task" | "receipt">) {
   if (task.phase === "finished") {
     if (receipt?.status === "cancelled") return "No file was created.";
     if (receipt?.status === "saved") return "Export complete";
+    if (receipt?.status === "failed") return "Export failed";
     return "Save request";
   }
-  return `${phases[task.phase] ?? task.phase}  ·  ${quantity(task.totalBytes, "byte")}`;
+  const total = quantity(task.totalBytes, "byte");
+  // Preparation can finish before publication. Only the receipt verifies a save.
+  const prepared = task.preparedBytes;
+  const progress = prepared !== undefined && Number.isSafeInteger(prepared) && prepared >= 0
+    && prepared <= task.totalBytes ? `${prepared} / ${total} prepared` : total;
+  return `${phases[task.phase] ?? task.phase}  ·  ${progress}`;
 }
 
 function storageSummary(storage?: StorageInfo) {
@@ -99,24 +127,58 @@ function size(bytes: number) {
 }
 
 start<FileState>({ files: [] }, (state, request) => {
-  const [query, setQuery] = createSignal("");
+  // Only a receipt identifies one exact path. Editing the field returns to
+  // ordinary, normalized substring search, even if the text is unchanged.
+  const [filter, setFilter] = createSignal<string | { exact: string }>("");
+  const query = () => {
+    const value = filter();
+    return typeof value === "string" ? value : value.exact;
+  };
   const [receiptDetails, setReceiptDetails] = createSignal<string>();
   const receipt = () => state().receipt;
   const saving = () => state().task && state().task?.phase !== "finished";
+  // The title can repeat across Save As requests. Without a picker ID, keep
+  // presses scoped to the host snapshot that presented these destinations.
+  const picker = createMemo(() => {
+    const frame = state();
+    if (!frame.picker) return;
+    return { title: frame.picker, frame };
+  });
   type Scope = "All" | "Imports" | "Documents" | "Archive";
   const [scope, setScope] = createSignal<Scope>("All");
   const scopePrefix = createMemo(() => (scope() === "All" ? "" : `${scope()}/`));
   const active = createMemo(() => Boolean(query()) || scope() !== "All");
   const clear = () => {
     setScope("All");
-    setQuery("");
+    setFilter("");
   };
   const matches = createMemo(() => {
-    const q = searchKey(query().trim());
+    const value = filter();
+    if (typeof value !== "string") {
+      return state().files.filter(file => file === value.exact && file.startsWith(scopePrefix()));
+    }
+    const q = searchKey(value.trim());
     return state().files.filter((file) => file.startsWith(scopePrefix()) && (!q || searchKey(file).includes(q)));
   });
   const listing = () => state().listError || matches().join("\n") || (active() ? "" : "No saved files yet.");
-  const expanded = () => !!receipt()?.sha256 && receiptDetails() === receipt()?.sha256;
+  // A digest may be shared by multiple saves to different destinations.
+  const receiptKey = () => JSON.stringify([state().task?.id, receipt()?.status, receipt()?.file, receipt()?.sha256]);
+  const receiptPath = createMemo(() => {
+    const result = receipt();
+    if (!result?.file || !["saved", "recovered", "conflict"].includes(result.status ?? "")) return;
+    return result.file;
+  });
+  const verifiedDigest = () => receipt()?.status === "saved" || receipt()?.status === "recovered"
+    ? receipt()?.sha256 : undefined;
+  const hasDetails = () => !!verifiedDigest() || !!receiptPath();
+  const expanded = () => hasDetails() && receiptDetails() === receiptKey();
+  const listed = () => !!receiptPath() && state().files.includes(receiptPath() ?? "");
+  function locate() {
+    const path = receiptPath();
+    if (!path || !listed() || state().listError) return;
+    setScope("All");
+    setFilter({ exact: path });
+  }
   return (
     <column id="files" minWidth={0} gap={14} flexShrink={0} width="full">
       <row align="center" justify="between" flexWrap={true} gap={8}>
@@ -125,15 +187,21 @@ start<FileState>({ files: [] }, (state, request) => {
           <label id="file-storage" color={theme().muted} fontSize={13}>{"Browser library · " + state().backend}</label>
         </Show>
       </row>
-      <Show when={state().picker}>
-        <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
-          <Heading id="picker-title" level={3}>{"Save “" + state().picker + "” in"}</Heading>
-          <row flexWrap={true} gap={6}>
-            <Action id="save-documents" primary onClick={() => request("documents")}>Documents</Action>
-            <Action id="save-archive" onClick={() => request("archive")}>Archive</Action>
-            <Action id="save-cancel" quiet onClick={() => request("cancel")}>Cancel</Action>
-          </row>
-        </column>
+      <Show when={picker()} keyed>
+        {current => (
+          <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
+            <Heading id="picker-title" level={3}>{"Save “" + current.title + "” in Cavetto Home"}</Heading>
+            {/* The host offers only a title. Import and sync support confer no remote save grant. */}
+            <label id="save-destination-scope" role="status" width="full" color={theme().muted} fontSize={13}>
+              WebDAV is unavailable for this save.
+            </label>
+            <row flexWrap={true} gap={6}>
+              <Action id="save-documents" primary onClick={() => { if (state() === current.frame) request("documents"); }}>Documents</Action>
+              <Action id="save-archive" onClick={() => { if (state() === current.frame) request("archive"); }}>Archive</Action>
+              <Action id="save-cancel" quiet onClick={() => { if (state() === current.frame) request("cancel"); }}>Cancel</Action>
+            </row>
+          </column>
+        )}
       </Show>
       <Show when={state().task}>
         <row gap={10} align="center" flexWrap={true}>
@@ -147,21 +215,41 @@ start<FileState>({ files: [] }, (state, request) => {
         <column gap={8} minWidth={0}>
           <row align="center" flexWrap={true} gap={10}>
             <label id="file-receipt" role="status" value={JSON.stringify(receipt())}
+              width={receipt()?.status === "saved" ? undefined : "full"} minWidth={0}
               color={receipt()?.status === "saved" ? theme().good : theme().ink}>{detail(receipt())}</label>
-            <Show when={receipt()?.sha256}>
+            <Show when={hasDetails()}>
               <Action id="file-receipt-toggle" compact quiet
-                onClick={() => setReceiptDetails(expanded() ? undefined : receipt()?.sha256)}>
+                onClick={() => setReceiptDetails(expanded() ? undefined : receiptKey())}>
                 {expanded() ? "Hide receipt" : "Show receipt"}
               </Action>
             </Show>
           </row>
+          <Show when={!saving() && !state().picker && recovery(receipt())}>
+            <label id="file-recovery" width="full" fontSize={13} color={theme().muted}>{recovery(receipt())}</label>
+          </Show>
           <Show when={expanded()}>
             <column gap={8} radius={9} padding={10} background={theme().group}>
-              <label color={theme().ink}>{receipt()?.file}</label>
-              <label color={theme().muted} fontSize={13}>SHA-256</label>
-              <label id="file-digest" fontSize={13} color={theme().ink}>
-                {receipt()?.sha256?.match(/.{1,16}/g)?.join(" ")}
-              </label>
+              <label id="file-receipt-path" color={theme().ink}>{receipt()?.file}</label>
+              <Show when={receiptPath() && !state().listError}>
+                <Show when={listed()} fallback={
+                  <label role="status" color={theme().warn} fontSize={13}>This path is no longer listed in Home.</label>
+                }>
+                  <row gap={8} flexWrap={true}>
+                    <Action id="file-receipt-locate" compact onClick={locate}>Find in Home</Action>
+                  </row>
+                  <label color={theme().muted} fontSize={13}>
+                    {receipt()?.status === "conflict"
+                      ? "The existing file was not verified. Check its contents before using it."
+                      : "Open Books and choose Saved articles & excerpts to import this copy, or find it on your shelf."}
+                  </label>
+                </Show>
+              </Show>
+              <Show when={verifiedDigest()}>
+                <label color={theme().muted} fontSize={13}>SHA-256</label>
+                <label id="file-digest" fontSize={13} color={theme().ink}>
+                  {verifiedDigest()?.match(/.{1,16}/g)?.join(" ")}
+                </label>
+              </Show>
             </column>
           </Show>
         </column>
@@ -200,7 +288,7 @@ start<FileState>({ files: [] }, (state, request) => {
               <Action compact id="file-scope-archive" primary={scope() === "Archive"} onClick={() => setScope("Archive")}>Archive</Action>
             </row>
             <Input id="file-search" name="Find files" theme={theme().name} placeholder="Filter by name"
-              value={query()} onInput={value => setQuery(value)} />
+              value={query()} onInput={value => setFilter(value)} />
             <Show when={active()}>
               <FilterSummary id="file" count={matches().length} onClear={clear} />
             </Show>

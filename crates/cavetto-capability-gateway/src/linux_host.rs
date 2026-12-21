@@ -5,6 +5,7 @@
 
 #[cfg(all(target_os = "linux", feature = "linux-secret-service"))]
 pub(crate) mod credentials;
+mod notifications;
 
 use crate::permission::{CapabilityDescriptor, CapabilitySupport, DynamicPermissionEngine};
 use crate::providers::{
@@ -16,7 +17,6 @@ use cavetto_platform_core::{
     HostPolicyOsPermissionProvider, ObservationFreshness, ObservationProvenance,
     OsAuthorizationObservation, ProviderDescriptor, ProviderRegistry, ProviderRuntimeReport,
 };
-use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs;
@@ -77,23 +77,6 @@ fn dir_has_entries(path: &str) -> bool {
         .flatten()
         .next()
         .is_some()
-}
-
-fn cmd_exists(bin: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|dir| {
-            let Ok(meta) = fs::metadata(dir.join(bin)) else {
-                return false;
-            };
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                meta.is_file() && meta.permissions().mode() & 0o111 != 0
-            }
-            #[cfg(not(unix))]
-            meta.is_file()
-        })
-    })
 }
 
 fn monotonic_ns_approx() -> u64 {
@@ -207,81 +190,6 @@ impl DomainCapabilityProvider for LinuxFilePickerProvider {
     ) -> Result<Value, String> {
         let path = picked_path.ok_or("file.picker requires a trusted host selection")?;
         Ok(json!({ "selected": path }))
-    }
-}
-
-struct LinuxClipboardProvider {
-    fallback: Mutex<String>,
-}
-
-impl DomainCapabilityProvider for LinuxClipboardProvider {
-    fn descriptor(&self) -> ProviderDescriptor {
-        ProviderDescriptor {
-            provider_id: "linux.ui.clipboard".into(),
-            domain_id: "clipboard".into(),
-            implementation: if cmd_exists("xclip") || cmd_exists("xsel") || cmd_exists("wl-paste")
-            {
-                "x11-wayland-clipboard"
-            } else {
-                "cavetto-host-clipboard"
-            }
-            .into(),
-            supported_features: BTreeSet::from(["clipboard".into()]),
-            priority: 100,
-        }
-    }
-
-    fn capability_id(&self) -> &str {
-        "clipboard"
-    }
-
-    fn probe(
-        &self,
-    ) -> (
-        CapabilityDescriptor,
-        CapabilitySupport,
-        AvailabilityState,
-        DeploymentReadiness,
-    ) {
-        let backend = if cmd_exists("xclip") || cmd_exists("xsel") || cmd_exists("wl-paste") {
-            "x11-wayland-clipboard"
-        } else {
-            "cavetto-host-clipboard"
-        };
-        (
-            CapabilityDescriptor {
-                id: "clipboard".into(),
-                category: "ui".into(),
-                requires_permission: true,
-                description: "System clipboard read/write".into(),
-            },
-            CapabilitySupport::Supported {
-                backend: backend.into(),
-            },
-            AvailabilityState::Available,
-            DeploymentReadiness::Ready,
-        )
-    }
-
-    fn invoke(
-        &self,
-        _ctx: &ExecutionContext,
-        action: &str,
-        args: &Value,
-        _picked_path: Option<&str>,
-    ) -> Result<Value, String> {
-        match action {
-            "write" => {
-                let text = args.get("text").and_then(Value::as_str).ok_or("missing text")?;
-                *self.fallback.lock() = text.to_string();
-                Ok(json!({ "ok": true, "bytes": text.len() }))
-            }
-            "read" => {
-                let text = self.fallback.lock().clone();
-                Ok(json!({ "text": text }))
-            }
-            _ => Err(format!("unknown clipboard action '{action}'")),
-        }
     }
 }
 
@@ -462,43 +370,11 @@ impl LinuxHostBackend {
             }),
             Arc::new(LinuxFilePickerProvider),
             credentials,
-            Arc::new(LinuxClipboardProvider {
-                fallback: Mutex::new(String::new()),
-            }),
+            Arc::new(crate::clipboard::ClipboardProvider::linux()),
             Arc::new(LinuxOsHealthProvider {
                 environment: environment.clone(),
             }),
-            Arc::new(ProbeOnlyLinuxProvider {
-                provider_id: "linux.notifications.freedesktop",
-                domain_id: "notifications",
-                capability_id: "notifications",
-                category: "os",
-                requires_permission: true,
-                description: "Desktop notification delivery",
-                probe_fn: || {
-                    if cmd_exists("notify-send")
-                        || std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
-                    {
-                        (
-                            CapabilitySupport::Supported {
-                                backend: "freedesktop-notifications".into(),
-                            },
-                            AvailabilityState::Available,
-                        )
-                    } else {
-                        (
-                            CapabilitySupport::Unsupported {
-                                reason:
-                                    "no D-Bus notification daemon or notify-send on headless host"
-                                        .into(),
-                            },
-                            AvailabilityState::Unavailable {
-                                reason: "D-Bus notification daemon absent".into(),
-                            },
-                        )
-                    }
-                },
-            }),
+            Arc::new(notifications::Notifications::default()),
             Arc::new(ProbeOnlyLinuxProvider {
                 provider_id: "linux.media.v4l2",
                 domain_id: "media.camera",

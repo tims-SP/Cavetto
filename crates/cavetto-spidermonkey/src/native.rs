@@ -3,6 +3,7 @@ use super::node_server::{NodeServer, LISTEN_CAPABILITY, UNIX_LISTEN};
 #[cfg(feature = "node-compat")]
 use super::node_tasks::{NodeTasks, DNS_CAPABILITY, FS_CAPABILITY};
 mod picker;
+mod worker_limits;
 use super::spidermonkey::{self, Input, Worker};
 #[cfg(feature = "devtools")]
 use super::DebugControl;
@@ -44,7 +45,9 @@ pub struct Target {
 }
 
 pub(super) struct Host {
+    pub(super) gc_heap_bytes: u32,
     execution: Execution,
+    confirmed_install: bool,
     #[cfg(feature = "node-compat")]
     pub(super) node: Option<std::cell::RefCell<NodeHost>>,
 }
@@ -61,6 +64,12 @@ impl Host {
         // supplied path, picker result, grant or caller identity is forwarded.
         let args = match (capability, action) {
             ("os.health", "probe") => serde_json::json!({}),
+            ("clipboard", "read" | "write") => {
+                return Ok(self.clipboard(action, payload, active));
+            }
+            ("notifications", "send") => {
+                return Ok(self.send_notification(payload.as_deref(), active));
+            }
             ("storage.app", "get" | "set") => {
                 if !active && action == "set" {
                     return Err("cannot write during staged activation".into());
@@ -70,6 +79,67 @@ impl Host {
             _ => return Err("capability denied".into()),
         };
         self.execution.invoke(capability, action, &args)
+    }
+
+    fn clipboard(&self, action: &str, payload: Option<String>, active: bool) -> serde_json::Value {
+        use serde_json::json;
+
+        if !active || !self.confirmed_install {
+            return json!({"status": "denied"});
+        }
+        let args = match (action, payload) {
+            ("read", None) => json!({}),
+            ("write", Some(text)) if !text.contains('\0') => json!({"text": text}),
+            _ => return json!({"status": "invalid"}),
+        };
+        // The signed app only requests system text. Do not report the
+        // headless provider's private buffer as a successful system transfer.
+        match self.execution.invoke("clipboard", action, &args) {
+            Ok(reply) if reply.get("backend").is_some() => json!({"status": "unsupported"}),
+            Ok(reply) => reply,
+            Err(error) if error.starts_with("UNSUPPORTED_CAPABILITY:") => {
+                json!({"status": "unsupported"})
+            }
+            Err(error)
+                if error.starts_with("clipboard ") || error.starts_with("system clipboard ") =>
+            {
+                json!({"status": "unavailable"})
+            }
+            Err(_) => json!({"status": "denied"}),
+        }
+    }
+
+    fn send_notification(&self, payload: Option<&str>, active: bool) -> serde_json::Value {
+        use serde_json::{json, Value};
+
+        // A trial or developer VM cannot use grants belonging to an installation.
+        if !active || !self.confirmed_install {
+            return json!({"status": "denied"});
+        }
+        // Leave room for JSON escapes. The provider enforces the decoded UTF-8 limits.
+        let Some(args) = payload
+            .filter(|text| text.len() <= 32 * 1024)
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .filter(|value| {
+                value.as_object().is_some_and(|fields| {
+                    fields
+                        .keys()
+                        .all(|key| matches!(key.as_str(), "title" | "body"))
+                })
+            })
+        else {
+            return json!({"status": "invalid"});
+        };
+        // Return a fixed status to JS, never diagnostics or the submitted text.
+        let status = match self.execution.invoke("notifications", "send", &args) {
+            Ok(reply) => return reply,
+            Err(error) if error.starts_with("RATE_LIMITED:") => "rate_limited",
+            Err(error) if error.contains("UNSUPPORTED_CAPABILITY:") => "unsupported",
+            Err(error) if error.starts_with("invalid notification") => "invalid",
+            Err(error) if error == "notification delivery unconfirmed" => "unconfirmed",
+            Err(_) => "denied",
+        };
+        json!({"status": status})
     }
 }
 
@@ -104,11 +174,56 @@ impl AppStorage {
 #[cfg(feature = "devtools")]
 pub type InspectorUpdates = Vec<(String, serde_json::Value)>;
 
+/// Exclusive host access to one generation's serial message stream.
+/// A port can move to a scoped host thread. JS stays on its existing worker.
+pub struct MessagePort<'a>(&'a mut Instance);
+
+impl MessagePort<'_> {
+    /// Run the debugger checkpoint on this generation only.
+    ///
+    /// # Errors
+    /// Returns the worker's execution or transport error.
+    #[cfg(feature = "devtools")]
+    pub fn debug_sync(&mut self) -> Result<(), String> {
+        let start = self.0.send(Input::DebugSync)?;
+        self.0.receive(start).map(|_| ())
+    }
+
+    /// Last completed scene, including any mutations from a drain.
+    #[cfg(feature = "devtools")]
+    pub fn scene(&self) -> &Scene {
+        &self.0.scene
+    }
+
+    /// Send one message and wait for this target only, off the UI thread.
+    ///
+    /// # Errors
+    /// Returns the same execution and reply errors as [`Runtime::message`].
+    pub fn message(&mut self, data: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let start = self.0.send_message(data)?;
+        self.0.receive_message(start)
+    }
+
+    /// Dispatch input for this generation's painted snapshot off the UI thread.
+    ///
+    /// # Errors
+    /// Rejects stale snapshots, invalid listeners and failed worker turns.
+    #[cfg(feature = "devtools")]
+    pub fn dispatch(&mut self, origin: &Scene, events: &[HostEvent]) -> Result<&Scene, String> {
+        if !self.0.scene.same_snapshot(origin) {
+            return Err("stale input snapshot".into());
+        }
+        self.0.dispatch(events)?;
+        Ok(&self.0.scene)
+    }
+}
+
 struct Instance {
     target: Target,
     artifact_id: String,
     generation: SourceGeneration,
     worker: Option<Worker>,
+    thread_cpu: Option<Duration>,
     scene: Scene,
     sandbox_dir: AppStorage,
     #[cfg(feature = "node-compat")]
@@ -198,6 +313,9 @@ pub struct Runtime {
     next_instance: u64,
     spaces: StorageSpaces,
     turn_budget: Duration,
+    worker_limits: worker_limits::WorkerLimits,
+    app_turn_budgets: BTreeMap<(String, String), Duration>,
+    app_gc_heaps: BTreeMap<(String, String), u32>,
     #[cfg(feature = "node-compat")]
     reactor: Option<tokio::runtime::Runtime>,
 }
@@ -228,11 +346,80 @@ impl Runtime {
             next_instance: 1,
             spaces,
             turn_budget,
+            worker_limits: Default::default(),
+            app_turn_budgets: BTreeMap::new(),
+            app_gc_heaps: BTreeMap::new(),
             #[cfg(feature = "node-compat")]
             reactor: None,
             #[cfg(feature = "node-compat")]
             node_apps: None,
         })
+    }
+
+    /// Limit the first and subsequent turns of future generations of this
+    /// artifact and installation. Existing workers keep their original limit.
+    /// Pass the runtime default to remove the override. This measures elapsed
+    /// execution time, excluding debugger waits, not CPU time or process memory.
+    ///
+    /// # Errors
+    /// Rejects a zero limit or one exceeding the runtime's per-turn ceiling.
+    pub fn set_app_turn_budget(&mut self, bundle: &Bundle, budget: Duration) -> Result<(), String> {
+        if budget.is_zero() || budget > self.turn_budget {
+            return Err("app turn budget must be positive and within the runtime limit".into());
+        }
+        let key = (bundle.artifact_id.clone(), bundle.installation.clone());
+        if budget == self.turn_budget {
+            self.app_turn_budgets.remove(&key);
+        } else {
+            self.app_turn_budgets.insert(key, budget);
+        }
+        Ok(())
+    }
+
+    /// Set SpiderMonkey's nominal JS GC heap limit for future main VMs of
+    /// this installation. The engine can trigger a last-ditch GC and report
+    /// allocation failure. This does not cap RSS, native allocations or child
+    /// workers. Pass 128 MiB to restore the default.
+    ///
+    /// # Errors
+    /// Rejects limits outside 16–128 MiB. The lower bound reserves room for
+    /// VM bootstrap before application code runs.
+    pub fn set_app_gc_heap_bytes(&mut self, bundle: &Bundle, bytes: u32) -> Result<(), String> {
+        if !(16 << 20..=spidermonkey::APP_GC_HEAP_BYTES).contains(&bytes) {
+            return Err("JS GC heap limit must be between 16 and 128 MiB".into());
+        }
+        let key = (bundle.artifact_id.clone(), bundle.installation.clone());
+        if bytes == spidermonkey::APP_GC_HEAP_BYTES {
+            self.app_gc_heaps.remove(&key);
+        } else {
+            self.app_gc_heaps.insert(key, bytes);
+        }
+        Ok(())
+    }
+
+    /// Effective per-turn limit for the same generation identified by `subject`.
+    ///
+    /// # Errors
+    /// Rejects stale, closed or failed targets.
+    pub fn app_turn_budget(&self, target: Target) -> Result<Duration, String> {
+        self.lookup(target)?
+            .worker
+            .as_ref()
+            .map(Worker::turn_budget)
+            .ok_or_else(|| "failed application requires reload".into())
+    }
+
+    /// Cumulative CPU time of this generation's main VM thread at the last
+    /// completed checkpoint, including startup and synchronous host work.
+    /// Excludes helper threads and child workers. Returns None if the Linux
+    /// thread clock is unavailable or the platform does not support sampling.
+    ///
+    /// # Errors
+    /// Rejects stale, closed, exited or failed targets.
+    pub fn app_thread_cpu_time(&self, target: Target) -> Result<Option<Duration>, String> {
+        let app = self.lookup(target)?;
+        app.worker.as_ref().ok_or("application worker unavailable")?;
+        Ok(app.thread_cpu)
     }
 
     pub fn app_sandbox_dir(&self, bundle: &Bundle) -> PathBuf {
@@ -717,6 +904,7 @@ impl Runtime {
         sandbox_override: Option<AppStorage>,
         #[cfg(feature = "node-compat")] node_config: Option<NodeStartup>,
     ) -> Result<Instance, String> {
+        self.worker_limits.admit(self, &bundle)?;
         let previous = self
             .instances
             .get(&target.instance)
@@ -1006,17 +1194,29 @@ impl Runtime {
         } else {
             (None, None)
         };
+        let key = (bundle.artifact_id.clone(), bundle.installation.clone());
         let host = Host {
+            gc_heap_bytes: self
+                .app_gc_heaps
+                .get(&key)
+                .copied()
+                .unwrap_or(spidermonkey::APP_GC_HEAP_BYTES),
             execution: endpoint,
+            confirmed_install: matches!(&sandbox_dir, AppStorage::Signed(_, app) if !app.needs_confirmation),
             #[cfg(feature = "node-compat")]
             node,
         };
         let artifact_id = bundle.artifact_id.clone();
+        let budget = self
+            .app_turn_budgets
+            .get(&key)
+            .copied()
+            .unwrap_or(self.turn_budget);
         let (worker, startup) = Worker::start(
             self.engine.clone(),
             bundle,
             host,
-            self.turn_budget,
+            budget,
             Some(self.cache.clone()),
             Some(self.cache_stats.clone()),
         )?;
@@ -1031,6 +1231,7 @@ impl Runtime {
             artifact_id,
             generation,
             worker: Some(worker),
+            thread_cpu: startup.thread_cpu,
             scene: startup.scene,
             sandbox_dir,
             #[cfg(feature = "node-compat")]
@@ -1092,12 +1293,8 @@ impl Runtime {
 
     /// Synchronous headless entry point. Do not block a UI thread on JS.
     pub fn dispatch(&mut self, target: Target, events: &[HostEvent]) -> Result<(), String> {
-        let scene = self.scene(target)?;
-        if events.is_empty() {
-            return Ok(());
-        }
-        let payload = encode_events(scene, events)?;
-        self.turn(target, Input::Events(payload)).map(|_| ())
+        self.scene(target)?;
+        self.lookup_mut(target)?.dispatch(events)
     }
 
     /// Execute one benchmark step in the live standalone benchmark bundle (`__cavettoDispatchEvent`).
@@ -1124,6 +1321,30 @@ impl Runtime {
         result
     }
 
+    /// Borrow distinct targets in request order for independent host calls.
+    /// Use scoped threads to keep submitting messages to one target while
+    /// another is paused. End the borrows before close or reload. Dropping
+    /// an idle port leaves the generation running.
+    ///
+    /// # Errors
+    /// Rejects duplicate, stale or closed targets before submitting any work.
+    pub fn message_ports<const N: usize>(
+        &mut self,
+        targets: [Target; N],
+    ) -> Result<[MessagePort<'_>; N], String> {
+        let mut ports = targets.map(|_| None);
+        for app in self.instances.values_mut() {
+            if let Some(index) = targets.iter().position(|target| *target == app.target) {
+                ports[index] = Some(MessagePort(app));
+            }
+        }
+        // Each instance can fill only the first occurrence of its target.
+        if ports.iter().any(Option::is_none) {
+            return Err("duplicate, stale or closed application target".into());
+        }
+        Ok(ports.map(|port| port.expect("all requested targets matched")))
+    }
+
     /// Enqueue independent turns before waiting. A failed peer cannot prevent
     /// another worker from running. Always drain every submitted turn so the
     /// caller can safely handle errors or retire a target after this returns.
@@ -1132,30 +1353,32 @@ impl Runtime {
         inputs: [(Target, &serde_json::Value); N],
     ) -> [Result<serde_json::Value, String>; N] {
         let mut index = 0;
-        let pending = inputs.map(|(target, data)| {
-            let duplicate = inputs[..index].iter().any(|(other, _)| *other == target);
+        let mut pending = inputs.map(|(target, data)| {
+            let i = index;
             index += 1;
-            if duplicate {
-                return Err("duplicate target in one turn".to_string());
-            }
-            let start = self.send(
-                target,
-                Input::Call {
-                    name: c"__cavettoReceive",
-                    argument: data.to_string(),
-                },
-            )?;
-            Ok((target, start))
+            let result = if inputs[..i].iter().any(|(other, _)| *other == target) {
+                Err("duplicate target in one turn".to_string())
+            } else {
+                self.lookup_mut(target).and_then(|app| app.send_message(data))
+            };
+            (i, target, result)
         });
-        pending.map(|pending| {
-            let (target, start) = pending?;
-            let reply = self.receive(target, start)?;
-            #[cfg(feature = "node-compat")]
-            if self.node_exit_code(target)?.is_some() {
-                return Err("application exited before replying".into());
-            }
-            serde_json::from_str(&reply).map_err(|e| e.to_string())
-        })
+        // Drain earlier deadlines first, then restore caller order. Actual
+        // completion times and debugger pauses are still checked by Worker.
+        let now = Instant::now();
+        pending.sort_unstable_by_key(|(_, target, result)| match result {
+            Ok(start) => self
+                .app_turn_budget(*target)
+                .expect("submitted worker is still installed")
+                .saturating_sub(now.saturating_duration_since(*start)),
+            Err(_) => Duration::ZERO,
+        });
+        let mut replies = pending.map(|(i, target, result)| {
+            let reply = result.and_then(|start| self.lookup_mut(target)?.receive_message(start));
+            (i, reply)
+        });
+        replies.sort_unstable_by_key(|(i, _)| *i);
+        replies.map(|(_, result)| result)
     }
 
     /// Trusted host maintenance only; no app-facing capability exposes a GC
@@ -1236,6 +1459,31 @@ impl Instance {
         serde_json::from_str(&self.receive(start)?).map_err(|e| e.to_string())
     }
 
+    fn dispatch(&mut self, events: &[HostEvent]) -> Result<(), String> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        let payload = encode_events(&self.scene, events)?;
+        let start = self.send(Input::Events(payload))?;
+        self.receive(start).map(|_| ())
+    }
+
+    fn send_message(&mut self, data: &serde_json::Value) -> Result<Instant, String> {
+        self.send(Input::Call {
+            name: c"__cavettoReceive",
+            argument: data.to_string(),
+        })
+    }
+
+    fn receive_message(&mut self, start: Instant) -> Result<serde_json::Value, String> {
+        let reply = self.receive(start)?;
+        #[cfg(feature = "node-compat")]
+        if self.exit_code.is_some() {
+            return Err("application exited before replying".into());
+        }
+        serde_json::from_str(&reply).map_err(|e| e.to_string())
+    }
+
     fn send(&mut self, payload: Input) -> Result<Instant, String> {
         #[cfg(feature = "node-compat")]
         if self.exit_code.is_some() {
@@ -1255,10 +1503,11 @@ impl Instance {
     }
 
     fn receive(&mut self, start: Instant) -> Result<String, String> {
-        // Private send/receive pairs run under the same exclusive Runtime borrow.
+        // Each send/receive pair holds exclusive access to this instance.
         let worker = self.worker.as_ref().unwrap();
         match worker.receive(start) {
             Ok(completed) => {
+                self.thread_cpu = completed.thread_cpu;
                 self.scene = completed.scene;
                 #[cfg(feature = "node-compat")]
                 if let Some(code) = completed.exit_code {
