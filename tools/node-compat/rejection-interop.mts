@@ -18,6 +18,7 @@ process.on("rejectionHandled",p=>{events.push(["handled",p===promise]);});
 const early=Promise.reject(new Error("early"));
 Promise.resolve().then(()=>{early.catch(()=>{});events.push(["microtask"]);});
 promise=Promise.reject(expected);
+if(!process.getBuiltinModule("util/types").isPromise(promise))throw Error("promise class");
 process.nextTick(()=>events.push(["tick"]));
 setImmediate(()=>{
   events.push(["immediate"]);

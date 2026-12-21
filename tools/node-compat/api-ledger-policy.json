@@ -2350,19 +2350,24 @@
       "target_phase": "R11.7",
       "platform_limits": [],
       "restrictions": [
-        "使用 npm util.types，未验证所有类型判断",
+        "部分类型仍使用 npm util.types，未完整验证生成器、模块命名空间和代理判定",
         "排除 V8 External 的特有表示和判定"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/builtin-registry.json"
+        "tools/node-compat/builtin-registry.json",
+        "tools/node-compat/util-types.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
       ],
       "evidence": [
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/util-types-interop.mts",
+        "tools/node-compat/rejection-interop.mts"
       ],
       "tested_surfaces": [
-        "isUint8Array 识别 Buffer"
+        "isUint8Array 识别 Buffer",
+        "内置类型、集合迭代器、Promise 和二进制视图的真实对象、伪造原型、标签和代理对照"
       ],
       "note": ""
     },

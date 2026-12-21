@@ -177,7 +177,7 @@ jobs:
           node tools/node-compat/http-proxy-interop.mts "$exe" node-official > results/node-compat/http-proxy-interop.json
           (ulimit -c 0 && node tools/node-compat/process-abort-interop.mts "$exe" node-official) > results/node-compat/process-abort-interop.json
           node tools/node-compat/assert-location-test.mts
-          for probe in util-functions util-deprecate style-text path-arguments tty-output \
+          for probe in util-types util-functions util-deprecate style-text path-arguments tty-output \
               readline-pause readline-terminal readline-display readline-cursor \
               readline-construct readline-options readline-edit readline-navigation readline-history readline-words \
               readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix buffer-search \
