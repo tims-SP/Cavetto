@@ -20,6 +20,51 @@ const summarize=v=>{
   if(typeof v==="string"||typeof v==="boolean"||typeof v==="number")return v;
   return typeof v;
 };
+state.receivers=[];
+for (const C of [Event,CustomEvent]) for(const receiver of [{},null,Object.create(Event.prototype)]){
+  const getters=["target","currentTarget","srcElement","type","cancelable","defaultPrevented","timeStamp","returnValue","bubbles","composed","eventPhase","cancelBubble",...(C===CustomEvent?["detail"]:[])];
+  for(const name of getters) state.receivers.push(capture(()=>summarize(Reflect.get(C.prototype,name,receiver))));
+  for(const method of ["preventDefault","stopPropagation","stopImmediatePropagation","composedPath"]) state.receivers.push(capture(()=>summarize(Reflect.apply(C.prototype[method],receiver,[]))));
+  state.receivers.push(capture(()=>Reflect.set(C.prototype,"cancelBubble",true,receiver)));
+}
+state.newNoArg=capture(()=>new Event());
+state.newPrimitive=capture(()=>new Event("x",true));
+state.initNoArg=capture(()=>new Event("x").initEvent());
+state.initUndefined=capture(()=>{const e=new Event("x");e.initEvent(undefined);return e.type});
+state.normalCancellation= capture(()=>{
+  const target=new EventTarget();
+  const event=new Event("normal",{cancelable:true});
+  const log=[];
+  target.addEventListener("normal",e=>{
+    log.push("listener");
+    e.preventDefault();
+    log.push({prevented:e.defaultPrevented});
+  });
+  const result=target.dispatchEvent(event);
+  return {result,log,prevented:event.defaultPrevented};
+});
+state.normalDispatchOrdering=capture(()=>{
+  const target=new EventTarget();
+  const event=new Event("order");
+  const log=[];
+  target.addEventListener("order",()=>log.push("first"));
+  target.addEventListener("order",()=>log.push("second"));
+  target.dispatchEvent(event);
+  return log;
+});
+state.inspected=capture(()=>{
+  const inspect=process.getBuiltinModule("util").inspect;
+  const out=[];
+  for(const C of [Event,CustomEvent]){
+    const e=new C("inspect",{detail:{k:1},bubbles:true,cancelable:true});
+    const normalize=s=>String(s).replace(/\s/g,"").replace(String(e.timeStamp),"<time>");
+    for(const phase of ["before","after"]){
+      if(phase==="after") e.preventDefault();
+      for(const depth of [-1,0,1,2]) out.push({name:C.name,depth,phase,result:normalize(inspect(e,{depth}))});
+    }
+  }
+  return out;
+});
 state.constructorShape = capture(()=>{
   const desc=Object.getOwnPropertyDescriptor(globalThis,"CustomEvent");
   return {
@@ -177,6 +222,9 @@ try{
   assert.equal(ref.payloadIdentity.value.same,true);
   assert.equal(ref.invalidNoArg.code,"ERR_MISSING_ARGS");
   assert.equal(ref.invalidOptions.value[0].code,"ERR_INVALID_ARG_TYPE");
+  assert.equal(ref.inspected.ok,true);
+  assert.equal(ref.inspected.value.length,16);
+  assert.ok(ref.receivers.every((result:{code?:string})=>result.code==="ERR_INVALID_THIS"));
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:Object.keys(actual).length}));
 }finally{rmSync(dir,{recursive:true,force:true})}
