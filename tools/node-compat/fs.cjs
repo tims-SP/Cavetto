@@ -82,6 +82,14 @@ function LegacyStats(...args){
 LegacyStats.prototype=Stats.prototype;
 class Dirent extends Stats {
  constructor(m, parentPath, filename) {
+  if(typeof parentPath==='number'){
+   const type=parentPath;
+   super({file:type===1,directory:type===2,symlink:type===3,socket:type===5,
+     mode:({4:0o010000,5:0o140000,6:0o020000,7:0o060000})[type]});
+   this.name=m;
+   this.parentPath=filename;
+   return;
+  }
   super(m);
   this.name=filename;
   this.parentPath=parentPath;
@@ -170,7 +178,7 @@ function decorate(e,op,p){
    return e;
   }
  }
- const sys=({truncate:'open',read:'open',write:'open',access:'access'})[op]||op;
+ const sys=({truncate:'open',readdir:'scandir',read:'open',write:'open',access:'access'})[op]||op;
  const text=({EEXIST:'file already exists',ENOENT:'no such file or directory',EISDIR:'illegal operation on a directory',ENOTDIR:'not a directory',EACCES:'permission denied'})[e.code];
  if(text){e.path=p;e.syscall=sys;e.message=e.code+': '+text+', '+sys+" '"+p+"'";}
  return e;
@@ -224,7 +232,7 @@ const fs={
  statSync(p,o){return statOptions(()=>s('stat',p,o?.bigint===true),o)},
  lstatSync(p,o){return statOptions(()=>s('lstat',p,o?.bigint===true),o)},
  mkdirSync(p,o){return s('mkdir',p,o?.recursive===true,dirMode(o))??undefined},
- readdirSync(p,o){assertEncoding(o);return listing(name(p),s('readdir',p,o?.recursive===true),o)},
+ readdirSync(p,o){assertEncoding(o);if(o?.withFileTypes&&!o.recursive)return typedListing(p,o,false);return listing(name(p),s('readdir',p,o?.recursive===true),o)},
  opendirSync(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),s('readdir',p,opts.recursive===true),opts)},
  realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
@@ -265,7 +273,7 @@ const promises={
  async appendFile(p,d,o){return promises.writeFile(p,d,{...(typeof o==='string'?{encoding:o}:o),flag:o?.flag||'a'})},
  stat(p,o){return statAsync('stat',p,o)},lstat(p,o){return statAsync('lstat',p,o)},
  async mkdir(p,o){return (await a('mkdir',p,o?.recursive===true,dirMode(o)))??undefined},
- async readdir(p,o){assertEncoding(o);return listing(name(p),await a('readdir',p,o?.recursive===true),o)},
+ async readdir(p,o){assertEncoding(o);if(o&&typeof o==='object')o={...o};if(o?.withFileTypes&&!o.recursive)return typedListing(p,o,true);return listing(name(p),await a('readdir',p,o?.recursive===true),o)},
  async opendir(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),await a('readdir',p,opts.recursive===true),opts)},
  async realpath(p,o){assertEncoding(o);return encoded(await a('realpath',p),o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
@@ -355,6 +363,36 @@ fs.promises=promises;
 fs.openAsBlob=(path,options)=>require('./file-blob.ts').openAsBlob(fs,name(path),options);
 require('./fs-handles.cjs')(fs,promises,Stats,name,decorate,output,gather,abort);
 const watches = require('./fs-watch.ts');
+// Keep raw bytes for unknown directory entries until lstat has resolved
+// their type. Reuse the same scoped provider as a direct metadata lookup.
+const binding=fs[Symbol.for('cavetto.fs.binding')];
+binding.readdir=function(path,enc,withTypes,req){
+ function pack(entries){
+   entries.sort((a,b)=>a.name.localeCompare(b.name));
+   const names=entries.map(e=>e.nameBytes?Buffer.from(e.nameBytes,'base64'):e.name);
+   if(!withTypes)return names.map(n=>encoded(n,enc));
+   return [names,entries.map(e=>e.file?1:e.directory?2:e.symlink?3:e.socket?5:0)];
+ }
+ if(!req)return pack(s('readdir',path,false));
+ a('readdir',path,false).then(pack).then(value=>req.oncomplete(null,value),error=>req.oncomplete(error));
+};
+function typedListing(path,options,asyncMode){
+ const base=name(path),enc=encoding(options);
+ const parent=binaryPaths.has(base)?Buffer.from(base.unixBytes,'base64'):base;
+ function convert([names,types]){
+   return names.map((leaf,i)=>{
+     const filename=encoded(leaf,options);
+     if(types[i])return new Dirent(filename,types[i],parent);
+     const full=Buffer.concat([Buffer.from(parent),Buffer.from('/'),Buffer.from(leaf)]);
+     const metadata=fs.lstatSync(full);
+     return new Dirent({...metadata,file:metadata.isFile(),directory:metadata.isDirectory(),symlink:metadata.isSymbolicLink()},parent,filename);
+   });
+ }
+ if(!asyncMode)return convert(binding.readdir(base,enc,true));
+ return new Promise((resolve,reject)=>binding.readdir(base,enc,true,{
+   oncomplete(error,value){if(error)reject(error);else resolve(value)}
+ })).then(convert);
+}
 const polling=watches.polling(fs,()=>new Stats(0));
 fs.watchFile=(path,options,listener)=>polling.watchFile(name(path),options,listener);
 fs.unwatchFile=(path,listener)=>polling.unwatchFile(name(path),listener);
