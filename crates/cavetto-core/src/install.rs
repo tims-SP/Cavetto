@@ -986,7 +986,13 @@ impl InstallStore {
 
     pub(crate) fn system_usage(&self) -> Result<SystemUsage, String> {
         let (total_sys_bytes, total_sys_files) = dir_stats_no_follow(&self.spaces.system_root)?;
-        let (cache_bytes, cache_files) = dir_stats_no_follow(&self.spaces.system_cache_dir())?;
+        let mut cache_bytes = 0u64;
+        let mut cache_files = 0u64;
+        for dir in self.spaces.system_cache_dirs()? {
+            let (bytes, files) = dir_stats_no_follow(&dir)?;
+            cache_bytes = cache_bytes.saturating_add(bytes);
+            cache_files = cache_files.saturating_add(files);
+        }
         let mut excluded_inline_bytes = 0u64;
         let mut excluded_inline_files = 0u64;
         if self.spaces.legacy_inline_installs {

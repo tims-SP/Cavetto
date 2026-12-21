@@ -116,6 +116,28 @@ impl StorageSpaces {
         self.system_root.join("cache")
     }
 
+    /// Only these host-owned roots hold regenerable system caches. SpiderMonkey
+    /// creates its own directory on demand, alongside the general cache.
+    pub(crate) fn system_cache_dirs(&self) -> Result<Vec<PathBuf>, String> {
+        let mut dirs = Vec::new();
+        if !crate::install::private_dir(&self.system_root).map_err(crate::install::err)? {
+            return Ok(dirs);
+        }
+        for path in [
+            self.system_cache_dir(),
+            self.system_root.join("stencil-cache"),
+        ] {
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => dirs.push(path),
+                // A file or link occupying a cache name is not a managed directory.
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Ok(dirs)
+    }
+
     pub fn system_evidence_dir(&self) -> PathBuf {
         self.system_root.join("evidence")
     }

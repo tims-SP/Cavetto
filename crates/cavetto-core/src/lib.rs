@@ -543,7 +543,7 @@ impl Core {
         let (scope_label, directories) = match scope {
             CleanupScope::SystemCaches => (
                 "system_caches".to_string(),
-                vec![self.spaces().system_cache_dir()],
+                self.spaces().system_cache_dirs()?,
             ),
             CleanupScope::AppCaches { app } => (
                 format!("app_caches:{}", app.as_deref().unwrap_or("all")),
@@ -553,7 +553,7 @@ impl Core {
             ),
             CleanupScope::AllCaches => {
                 let mut directories = self.store.idle_cache_dirs(None).map_err(install::err)?;
-                directories.push(self.spaces().system_cache_dir());
+                directories.extend(self.spaces().system_cache_dirs()?);
                 ("all_caches".to_string(), directories)
             }
             CleanupScope::RetainedAppSandbox { app } => {
