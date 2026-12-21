@@ -466,13 +466,24 @@ impl Runtime {
         if !observer.wait(timeout) {
             return Ok(false);
         }
-        self.pump_node(target, observer)
+        self.pump_node(target, observer, false)
     }
 
     /// Called only on the owning thread. Stale wake messages after close/reload
     /// are harmless. Consume readiness before polling so new work re-arms it.
     #[cfg(feature = "node-compat")]
     pub fn pump_node_ready(&mut self, target: Target) -> Result<bool, String> {
+        self.poll_node_ready(target, false)
+    }
+
+    /// Drain pending completions after a standalone script releases its last reference.
+    #[cfg(feature = "node-compat")]
+    pub fn pump_node_idle(&mut self, target: Target) -> Result<bool, String> {
+        self.poll_node_ready(target, true)
+    }
+
+    #[cfg(feature = "node-compat")]
+    fn poll_node_ready(&mut self, target: Target, idle: bool) -> Result<bool, String> {
         let Some(observer) = self
             .instances
             .get(&target.instance)
@@ -484,17 +495,23 @@ impl Runtime {
         if self.node_exit_code(target)?.is_some() || !observer.wake.take() {
             return Ok(false);
         }
-        self.pump_node(target, observer)
+        self.pump_node(target, observer, idle)
     }
 
     #[cfg(feature = "node-compat")]
-    fn pump_node(&mut self, target: Target, observer: NodeObserver) -> Result<bool, String> {
+    fn pump_node(
+        &mut self,
+        target: Target,
+        observer: NodeObserver,
+        idle: bool,
+    ) -> Result<bool, String> {
         let started = std::time::Instant::now();
+        let argument = if idle { "true" } else { "null" };
         let result = self.turn(
             target,
             Input::Call {
                 name: c"__cavettoNodePump",
-                argument: "null".into(),
+                argument: argument.into(),
             },
         );
         observer
@@ -505,8 +522,12 @@ impl Runtime {
             started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
             std::sync::atomic::Ordering::Relaxed,
         );
-        result?;
-        Ok(true)
+        let result = result?;
+        if idle && result == "idle" {
+            Ok(false)
+        } else {
+            Ok(true)
+        }
     }
 
     fn start(

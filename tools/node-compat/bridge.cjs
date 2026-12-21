@@ -34,10 +34,22 @@ const clusterEvents=new Map();
 const childEvents=new Map();
 const iterations=new Set();
 const {dispatchUncaught} = require("./exception-capture.ts");
-function pump(){
+const deferredTimers=new Set();
+function pump(standalone){
  for(const sample of iterations)sample();
  const events=rpc('poll');
  let timerPhase=false;
+ // Preserve pending unref notifications if beforeExit schedules new work.
+ // A last I/O completion can be ready even when the reference count is zero.
+ if(standalone===true && events.every(([kind])=>kind==='timer')){
+   for(const [,id] of events)deferredTimers.add(id);
+   return "idle";
+ }
+ if(deferredTimers.size){
+   for(const [kind,id] of events)if(kind==='timer')deferredTimers.delete(id);
+   events.unshift(...Array.from(deferredTimers,id=>['timer',id]));
+   deferredTimers.clear();
+ }
  // Rust has already removed terminal request slots while building the
  // batch. Do not allow an earlier write ack to start a new write on one.
  for(const [kind,id] of events){if(kind==='http_done'){const res=responses.get(id);if(res)res._nativeClosed=true}}

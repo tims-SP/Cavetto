@@ -296,7 +296,8 @@ fn main() -> Result<std::process::ExitCode, String> {
         // reference state. Resident UI apps and cluster IPC have separate owners.
         let standalone = !cluster_child && (official || child);
         let advanced = if standalone && idle(&observer.snapshot()) {
-            false
+            // Completed I/O may be queued after its last reference was released.
+            core.pump_node_idle(target)?
         } else {
             core.node_wait(target, Duration::from_millis(50))?
         };
