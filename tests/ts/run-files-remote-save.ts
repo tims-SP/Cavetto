@@ -60,6 +60,72 @@ function verify({ file, source }: { file: string; source: string }) {
     return held;
   }
 
+  const check = "file-check-remote";
+  const unknown = { status: "unknown" };
+  const remoteCheck = { id: "private-marker-check", label: "Private collection" };
+  const task = { id: "task", totalBytes: 42, phase: "verifying" };
+  function eligible() {
+    update({ remoteCheck, receipt: unknown, task: { ...task, phase: "finished" } });
+    assert.ok(contains("Check remote copy") && !contains(remoteCheck.label));
+    const target = targets.get(check);
+    assert.ok(target);
+    return target;
+  }
+
+  // An original receipt can be offered on a fresh launch without an upload in this realm.
+  update({ remoteCheck, receipt: unknown });
+  assert.ok(contains("Check remote copy") && !contains(remoteCheck.label));
+  const previous = targets.get(check);
+  assert.ok(previous);
+  for (const state of [
+    { receipt: unknown, remoteOffer: offer }, { remoteCheck }, { remoteCheck, receipt: { status: "invalid" } },
+    ...["saved", "conflict", "recovered", "failed", "cancelled"].map(status => ({ remoteCheck, receipt: { status } })),
+    { remoteCheck, receipt: unknown, picker }, { remoteCheck, receipt: unknown, task },
+    { remoteCheck, receipt: unknown, importPending: true },
+    { receipt: unknown, remoteCheck: { ...remoteCheck, id: " " } },
+    { receipt: unknown, remoteCheck: { ...remoteCheck, label: diagnostic } },
+  ]) {
+    update(state);
+    assert.ok(!contains("Check remote copy") && !contains(remoteCheck.label));
+    click(check);
+  }
+  const renewed = eligible();
+  assert.notEqual(previous, renewed);
+  click(check, null, previous);
+  scene.__cavettoReceive({ type: "state", value: { files: [], receipt: unknown } });
+  click(check, null, renewed);
+
+  const local = "Documents/article-1234567890abcdef.txt";
+  const digest = "1".repeat(64);
+  update({ remoteCheck, files: [local], receipt: { status: "recovered", file: local, bytes: 42, sha256: digest } });
+  click("file-receipt-toggle");
+  assert.ok(contains("file-digest") && !contains("Find in Home") && !contains("file-receipt-path"));
+  click("file-receipt-toggle");
+  for (const [status, message] of [
+    ["recovered", "Original save unconfirmed"], ["conflict", "This file already exists"],
+    ["saved", "Verified · 42 bytes"], ["unknown", "Save unconfirmed"],
+  ] as const) {
+    eligible();
+    click(check, { action: "check_remote", id: remoteCheck.id });
+    click(check);
+    update({ task });
+    click(check);
+    // The response no longer carries the grant. The Home list has a colliding name.
+    const receipt = { status, file: local, bytes: 42, sha256: digest, reason: diagnostic };
+    update({ files: [local], receipt });
+    assert.ok(contains(message) && !contains("Check remote copy"));
+    assert.equal(contains("Verified · 42 bytes"), status === "saved");
+    click("file-receipt-toggle");
+    assert.equal(contains("file-digest"), status === "saved" || status === "recovered");
+    assert.ok(!contains("Find in Home") && !contains("file-receipt-path") && !contains("Open Books"));
+    click(check);
+  }
+  update({ picker });
+  click("save-documents", { action: "documents" });
+  update({ files: [local], receipt: { status: "recovered", file: local, bytes: 42, sha256: digest } });
+  click("file-receipt-toggle");
+  assert.ok(contains("Find in Home"), "Local receipts still locate their own file");
+
   update({ remoteOffer: offer });
   assert.ok(!contains(offer.label));
   for (const remoteOffer of [undefined, null, {}, { ...offer, id: "" }, { ...offer, label: " " },

@@ -35,6 +35,7 @@ interface FileState {
   backend?: string;
   picker?: string;
   remoteOffer?: { id: string; label: string };
+  remoteCheck?: { id: string; label: string };
   files: string[];
   listError?: string;
   task?: FileTask;
@@ -58,7 +59,7 @@ function remoteDestination(offer: FileState["remoteOffer"]) {
 }
 
 // Scene values are observable even when the UI only shows a generic error.
-function publicReceipt(result?: SaveReceipt): SaveReceipt | undefined {
+function publicReceipt(result: SaveReceipt | undefined, remote: boolean): SaveReceipt | undefined {
   if (!result) return;
   const { status, file, reason, bytes, sha256 } = result;
   if (status === "failed") {
@@ -67,7 +68,9 @@ function publicReceipt(result?: SaveReceipt): SaveReceipt | undefined {
   if (status === "cancelled") return { status };
   if (status !== "saved" && status !== "recovered" && status !== "conflict") return { status: "unknown" };
   const receipt: SaveReceipt = { status };
-  if (typeof file === "string" && /^(Documents|Archive)\/article-[a-f0-9]{16}\.txt$/.test(file)) receipt.file = file;
+  if (!remote && typeof file === "string" && /^(Documents|Archive)\/article-[a-f0-9]{16}\.txt$/.test(file)) {
+    receipt.file = file;
+  }
   if (status !== "conflict") {
     if (typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0) receipt.bytes = bytes;
     if (typeof sha256 === "string" && /^[a-f0-9]{64}$/.test(sha256)) receipt.sha256 = sha256;
@@ -184,13 +187,24 @@ start<FileState>({ files: [] }, (state, request) => {
     return typeof value === "string" ? value : value.exact;
   };
   const [receiptDetails, setReceiptDetails] = createSignal<string>();
-  const receipt = createMemo(() => publicReceipt(state().receipt));
+  // A one-use grant may disappear before its result arrives. A matching
+  // local basename does not make a remote receipt a Cavetto Home reference.
+  const [remoteResult, setRemoteResult] = createSignal(false);
+  const receipt = createMemo(() => publicReceipt(state().receipt, remoteResult() || !!state().remoteCheck));
   const saving = () => state().task && state().task?.phase !== "finished";
   // A held press follows progress on one task, never a replacement save.
   const cancellableId = () => {
     const task = state().task;
     return task?.phase === "waiting" || task?.phase === "preparing" ? task.id : undefined;
   };
+  const check = createMemo(() => {
+    const frame = state();
+    // Only the original status is authoritative. Unknown display fallbacks
+    // and upload offers cannot grant permission to read a remote object.
+    if (frame.picker || frame.importPending || saving() || frame.receipt?.status !== "unknown") return;
+    const grant = remoteDestination(frame.remoteCheck);
+    if (grant) return { frame, id: grant.id };
+  });
   // The title can repeat across Save As requests. Without a picker ID, keep
   // presses scoped to the host snapshot that presented these destinations.
   const picker = createMemo(() => {
@@ -255,9 +269,13 @@ start<FileState>({ files: [] }, (state, request) => {
             if (!currentRequest()) return;
             if (action === "save_remote") {
               if (!offer || step() !== "review") return;
+              setRemoteResult(true);
               request("save_remote", { id: offer.id });
             } else {
-              if (action !== "cancel" && step() !== "choose") return;
+              if (action !== "cancel") {
+                if (step() !== "choose") return;
+                setRemoteResult(false);
+              }
               request(action);
             }
             if (offer) setStep("pending");
@@ -330,12 +348,27 @@ start<FileState>({ files: [] }, (state, request) => {
               </Action>
             </Show>
           </row>
+          <Show when={check()} keyed>
+            {current => {
+              const [pending, setPending] = createSignal(false);
+              function verify() {
+                flush();
+                if (state() !== current.frame || pending()) return;
+                setPending(true);
+                setRemoteResult(true);
+                request("check_remote", { id: current.id });
+              }
+              return <Action id="file-check-remote" disabled={pending()} onClick={verify}>Check remote copy</Action>;
+            }}
+          </Show>
           <Show when={!saving() && !state().picker && recovery(receipt())}>
             <label id="file-recovery" width="full" fontSize={13} color={theme().muted}>{recovery(receipt())}</label>
           </Show>
           <Show when={expanded()}>
             <column gap={8} radius={9} padding={10} background={theme().group}>
-              <label id="file-receipt-path" color={theme().ink}>{receipt()?.file}</label>
+              <Show when={receiptPath()}>
+                <label id="file-receipt-path" color={theme().ink}>{receiptPath()}</label>
+              </Show>
               <Show when={receiptPath() && !state().listError}>
                 <Show when={listed()} fallback={
                   <label role="status" color={theme().warn} fontSize={13}>This path is no longer listed in Home.</label>
