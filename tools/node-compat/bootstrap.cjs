@@ -8,6 +8,7 @@ if (!__CAVETTO_WEB__) Object.assign(globalThis, require("./timers.cjs"));
 const buffer = require("buffer");
 // buffer@6 closes over its own from(), bypassing the Node ArrayBuffer checks.
 function legacyBuffer(target,args) {
+  if (typeof args[0] === "number" && typeof args[1] === "string") throw Object.assign(TypeError('The "string" argument must be of type string. Received '+require('./argument-errors.ts').received(args[0])),{code:"ERR_INVALID_ARG_TYPE"});
   if (args[0] instanceof ArrayBuffer) return target.from(...args);
   return Reflect.apply(target,undefined,args);
 }

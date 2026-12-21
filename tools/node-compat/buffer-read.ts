@@ -118,6 +118,7 @@ function bytesOf(value: unknown): Uint8Array {
   if (ArrayBuffer.isView(value)) {
     return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   }
+  if (value instanceof Uint8Array) throw invalidArgType("this", value);
   return new Uint8Array(0);
 }
 
