@@ -621,8 +621,18 @@ impl DynamicPermissionEngine {
         capability_id: &str,
         scope: GrantScope,
     ) -> Result<(), PermissionError> {
+        self.grant_locked(self.inner.lock(), ctx, capability_id, scope)
+    }
+
+    fn grant_locked(
+        &self,
+        guard: parking_lot::MutexGuard<'_, EngineInner>,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+        scope: GrantScope,
+    ) -> Result<(), PermissionError> {
         let (seq, wake) = {
-            let mut g = self.inner.lock();
+            let mut g = guard;
             g.require_supported(capability_id)?;
             g.pending_prompts
                 .retain(|p| p.capability_id != capability_id);
@@ -671,6 +681,17 @@ impl DynamicPermissionEngine {
         Ok(())
     }
 
+    /// Resolves a pending asynchronous authorization prompt for the current generation.
+    /// Only same-generation prompts can be decided, and a matching request is
+    /// consumed even if later persistence fails.
+    /// A mismatched prompt ID or generation leaves the queue unchanged. A matching
+    /// decision consumes that request and can invalidate other pending requests for
+    /// the same capability.
+    ///
+    /// # Errors
+    /// Returns [`PermissionError::PromptNotFound`] for a non-matching prompt, an error
+    /// for an unknown or unsupported capability, and an error when authorization
+    /// persistence fails.
     pub fn resolve_prompt(
         &self,
         ctx: &ExecutionContext,
@@ -678,28 +699,30 @@ impl DynamicPermissionEngine {
         approve: bool,
         scope: GrantScope,
     ) -> Result<(), PermissionError> {
-        let cap_id = {
-            let mut g = self.inner.lock();
-            let Some(pos) = g
+        let mut guard = self.inner.lock();
+        let prompt = {
+            let Some(pos) = guard
                 .pending_prompts
                 .iter()
-                .position(|p| p.prompt_id == prompt_id)
+                .position(|p| p.prompt_id == prompt_id && p.generation_id == ctx.generation_id)
             else {
                 return Err(PermissionError::PromptNotFound {
                     prompt_id: prompt_id.to_string(),
                 });
             };
-            let Some(prompt) = g.pending_prompts.remove(pos) else {
+            let Some(prompt) = guard.pending_prompts.remove(pos) else {
                 return Err(PermissionError::PromptNotFound {
                     prompt_id: prompt_id.to_string(),
                 });
             };
-            prompt.capability_id
+            prompt
         };
+        let cap_id = prompt.capability_id;
         if approve {
-            self.grant(ctx, &cap_id, scope)
+            self.grant_locked(guard, ctx, &cap_id, scope)
         } else {
-            self.deny_or_revoke(
+            self.deny_locked(
+                guard,
                 ctx,
                 &cap_id,
                 false,
@@ -716,13 +739,24 @@ impl DynamicPermissionEngine {
         os_revoke: bool,
         reason: &str,
     ) -> Result<(), PermissionError> {
+        self.deny_locked(self.inner.lock(), ctx, capability_id, os_revoke, reason)
+    }
+
+    fn deny_locked(
+        &self,
+        guard: parking_lot::MutexGuard<'_, EngineInner>,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+        os_revoke: bool,
+        reason: &str,
+    ) -> Result<(), PermissionError> {
         let next_state = if os_revoke {
             PermissionState::Revoked
         } else {
             PermissionState::Denied
         };
         let (terminated_handles, cancels, persist_res, seq, wake) = {
-            let mut g = self.inner.lock();
+            let mut g = guard;
             g.session_grants.remove(capability_id);
             g.pending_prompts
                 .retain(|p| p.capability_id != capability_id);
