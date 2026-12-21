@@ -382,11 +382,14 @@ async function lastSave(library) {
     if (result?.status === "conflict" && result.file === file) return {status:"conflict", file};
     if (result?.status === "cancelled") return {status:"cancelled"};
     if (result?.status === "failed") return {status:"failed"};
-    if (result !== null && (result?.status !== "saved" || result.file !== file ||
+    // Both an interrupted save and a failed read-back leave authorship unconfirmed.
+    const unconfirmed = result === null ||
+      (result?.status === "unknown" && !Array.isArray(result) && Object.keys(result).length === 1);
+    if (!unconfirmed && (result?.status !== "saved" || result.file !== file ||
         result.sha256 !== sha256 || result.bytes !== bytes)) return {status:"unknown"};
     const actual = await library.contents(file, bytes);
     if (actual?.byteLength === bytes && await digest(actual) === sha256) {
-      return {status:result ? "saved" : "recovered", file, sha256, bytes};
+      return {status:unconfirmed ? "recovered" : "saved", file, sha256, bytes};
     }
   } catch {
     // A missing file, unreadable record or storage error cannot prove success.
