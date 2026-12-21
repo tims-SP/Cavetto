@@ -5,7 +5,7 @@ const {taskSync,taskAsync}=require('./bridge.cjs');
 const encoding=o=>typeof o==='string'?o:o?.encoding;
 const {received}=require('./argument-errors.ts');
 function rawPath(p,label='path'){
-  if(p&&typeof p==='object'&&p.protocol==='file:'){if(p.host)throw Error('EACCES: file URL host');return decodeURIComponent(p.pathname)}
+  if(p&&typeof p==='object'&&p.protocol==='file:'){if(p.host)throw Error('EACCES: file URL host');p=decodeURIComponent(p.pathname)}
   if(Buffer.isBuffer(p))p=p.toString();
   if(typeof p!=='string')throw Object.assign(TypeError('The "' + label + '" argument must be of type string or an instance of Buffer or URL. Received ' + received(p)),{code:'ERR_INVALID_ARG_TYPE'});
   if(p.includes('\0'))throw Object.assign(TypeError('Invalid '+label),{code:'ERR_INVALID_ARG_VALUE'});
@@ -229,7 +229,7 @@ const fs={
  realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync(p,o){s('rm',p,o?.recursive===true,o?.force===true)},
- copyFileSync(p,q,mode=0){const options=copyOptions(mode);fs.writeFileSync(q,fs.readFileSync(p),options)},
+ copyFileSync(p,q,mode=0){const options=copyOptions(mode);name(p);name(q);fs.writeFileSync(q,fs.readFileSync(p),options)},
  mkdtempSync(prefix,o){
   prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){
@@ -301,6 +301,8 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
    name(args[0]);
   }
   if(k==='readdir'||k==='realpath')assertEncoding(args[1]);
+  if(['chmod','utimes','lutimes','realpath','copyFile'].includes(k))name(args[0]);
+  if(k==='copyFile')name(args[1]);
   if(k==='readdir'||k==='statfs'||k==='stat'||k==='lstat')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','rm','truncate','unlink','rmdir','rename','access'].includes(k))};
 // The Linux reference exposes undefined callback/sync lchmod properties.
 promises.lchmod=async()=>{throw Object.assign(Error('The lchmod() method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'})};
