@@ -87,6 +87,7 @@ npm run test:node:engine
 - [readv 对照](../../tools/node-compat/readv-interop.mts) 检查向量与描述符错误的同步抛出、分段读取和失败回调中的原数组。
 - [readFile 路径对照](../../tools/node-compat/readfile-path-interop.mts) 核对同步、回调、Promise 三种入口的字节路径、空路径、非法参数及预取消时序。路径仍受应用目录权限约束。[字节数组显示](../../tools/node-compat/inspect-typed-interop.mts) 单验默认列宽与截断。
 - **缓冲区填充**。[Buffer.fill 对照](../../tools/node-compat/buffer-fill-interop.mts) 比较编码、范围、返回对象和重叠视图。字符串沿用现有编码器，视图使用底层字节。写入前按真实视图边界检查范围，即使实例覆盖了 length、byteLength 或 buffer，越界写入仍抛出 ERR_BUFFER_OUT_OF_BOUNDS。原生和 Web 共用实现。
+- **目录和文件末尾**。[目录读取和 EOF 对照](../../tools/node-compat/readfile-directory-interop.mts) 覆盖 Linux 路径、描述符和 FileHandle。只读打开目录后，读取以 EISDIR 失败，缓冲区工厂收到的大小为零。以 r+ 打开目录时错误发生在 open。普通文件到达末尾后，重复读取返回空缓冲区或空字符串。沿用原有目录能力和描述符权限检查。
 - **读取目标缓冲区**。[readFile 对照](../../tools/node-compat/readfile-buffer-interop.mts) 覆盖同步、回调、Promise 和文件句柄。传入视图或工厂时，在同一虚拟描述符上获取文件大小和读取内容，返回视图共享目标内存并保留未写入的字节。官方测试通过同一描述符的 fstat 完成回调注入零长度元数据，校验未知大小文件的实际读取和容量错误。读取仍受应用权限和原生文件服务字节预算约束。Web 未注册文件系统。
 - **文件描述符**。[对照用例](../../tools/node-compat/descriptor-interop.mts) 检验关闭后各操作的错误、重复释放、编码检查、回调时序及向量读写的返回字段。Unix 上用定位读取保持文件游标。传给原生文件服务的位置仍限于 JavaScript 安全整数范围。官方测试需要第二个可读文件时，测试驱动在应用沙盒的虚拟执行路径写入当前 JS 引导程序，宿主可执行文件不对应用开放。
 - **文件路径**。原生 `process.chdir` 只改变应用内的虚拟工作目录。Unix 的 `chmod` 可设置私有子目录和单链接普通文件的所有者权限。`access` 在应用根内按实际文件权限检查。Linux 使用对应的 `O_DSYNC` 和 `O_SYNC`。`fs.promises.mkdtempDisposable` 清理时使用创建时的绝对路径。
