@@ -30,6 +30,12 @@ pub struct HttpScope {
 }
 
 impl HttpScope {
+    fn covers_origin(&self, url: &Url, host: &str) -> bool {
+        self.scheme == url.scheme()
+            && self.host == host
+            && Some(self.port) == url.port_or_known_default()
+    }
+
     pub fn new(method: &str, url_prefix: &str) -> Result<Self, String> {
         reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "invalid HTTP method")?;
         let parsed = parse_scoped_url(url_prefix)?;
@@ -50,11 +56,9 @@ impl HttpScope {
         &self.host
     }
 
-    fn matches(&self, method: &str, url: &Url) -> bool {
+    fn matches(&self, method: &str, url: &Url, host: &str) -> bool {
         method == self.method
-            && url.scheme() == self.scheme
-            && url.port_or_known_default() == Some(self.port)
-            && NetworkGateway::validate_url_security(url).as_ref() == Ok(&self.host)
+            && self.covers_origin(url, host)
             && reject_ambiguous_path(url.path()).is_ok()
             && url
                 .path()
@@ -184,6 +188,30 @@ impl NetworkGateway {
             .map_err(|_| "network scopes already installed".to_string())
     }
 
+    /// Preconnect admits only the origin, never a method or a stream.
+    pub(crate) fn authorize_http_origin(
+        &self,
+        ctx: &ExecutionContext,
+        origin: &str,
+    ) -> Result<String, String> {
+        let parsed = parse_scoped_url(origin)?;
+        if parsed.query().is_some() || parsed.path() != "/" {
+            return Err("HTTP/2 origin must not contain a query or path".into());
+        }
+        let host = Self::validate_url_security(&parsed)?;
+        let redacted = Self::redact_url(&parsed);
+        if !self.scopes.get().is_some_and(|scopes| {
+            scopes
+                .iter()
+                .any(|scope| scope.covers_origin(&parsed, &host))
+        }) {
+            self.emit_network_audit(ctx, "CONNECT", &redacted, "deny", "origin_denied", None);
+            return Err("origin not authorized by an installed network scope".into());
+        }
+        self.check_host(ctx, "CONNECT", &redacted, &host)?;
+        Ok(host)
+    }
+
     fn authorize_hop(
         &self,
         ctx: &ExecutionContext,
@@ -200,23 +228,34 @@ impl NetworkGateway {
         };
 
         if let Some(scopes) = self.scopes.get() {
-            if !scopes.iter().any(|scope| scope.matches(method, url)) {
+            if !scopes.iter().any(|scope| scope.matches(method, url, &host)) {
                 self.emit_network_audit(ctx, method, &redacted, "deny", "scope_denied", None);
                 return Err("request not authorized by an installed network scope".into());
             }
         }
 
+        self.check_host(ctx, method, &redacted, &host)?;
+        Ok(host)
+    }
+
+    fn check_host(
+        &self,
+        ctx: &ExecutionContext,
+        method: &str,
+        redacted: &str,
+        host: &str,
+    ) -> Result<(), String> {
         let perm = self
             .permissions
-            .evaluate(ctx, CAP_NET_HTTP, Some(&host), None, true);
+            .evaluate(ctx, CAP_NET_HTTP, Some(host), None, true);
         if !perm.allowed {
-            self.emit_network_audit(ctx, method, &redacted, "deny", "permission_denied", None);
+            self.emit_network_audit(ctx, method, redacted, "deny", "permission_denied", None);
             return Err(format!(
                 "network permission denied ({:?}): {}",
                 perm.state, perm.reason
             ));
         }
-        Ok(host)
+        Ok(())
     }
 
     pub(crate) fn authorize_http(

@@ -217,6 +217,16 @@ impl AppGateway {
         self.network.authorize_http(&self.ctx, method, url)
     }
 
+    /// Authorize an HTTP/2 preconnect origin. Preconnect carries no method, so
+    /// an installed rule must cover the exact scheme, canonical host, and
+    /// effective port, and the origin must have no credentials, non-root path,
+    /// query, or fragment. Per-request authorization still checks method and
+    /// path independently. Returns the canonical unbracketed host.
+    pub fn authorize_http_origin(&self, generation: &str, origin: &str) -> Result<String, String> {
+        let _state = self.admitted(generation, crate::CAP_NET_HTTP)?;
+        self.network.authorize_http_origin(&self.ctx, origin)
+    }
+
     /// Confirm a single Host-supplied selection. This does not open a file
     /// or grant future access to arbitrary paths supplied by the app.
     pub fn picked_file(&self, generation: &str, path: &Path) -> Result<(), String> {
@@ -432,6 +442,69 @@ mod tests {
         assert!(check("GET", url).is_err());
         gateway.shutdown();
         assert!(check("GET", url).unwrap_err().contains("stale"));
+    }
+
+    #[test]
+    fn http2_origin_requires_exact_installed_scope_without_method() {
+        use crate::network::HttpScope;
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = AppGateway::session(dir.path().into(), "g").unwrap();
+        let origin = |o: &str| gateway.authorize_http_origin("g", o);
+        let scope = HttpScope::new("POST", "https://api.example.org:443/v1").unwrap();
+        assert!(origin("https://api.example.org").is_err());
+        gateway.grant_http_scopes("g", vec![scope]).unwrap();
+        assert_eq!(
+            origin("https://api.example.org").unwrap(),
+            "api.example.org".to_owned()
+        );
+        assert_eq!(
+            origin("https://api.example.org:443").unwrap(),
+            "api.example.org".to_owned()
+        );
+        assert!(origin("https://other.example.org").is_err());
+        assert!(origin("https://api.example.org:8443").is_err());
+        assert!(origin("http://api.example.org").is_err());
+        assert!(origin("https://user:pw@api.example.org").is_err());
+        assert!(origin("https://api.example.org/v1").is_err());
+        assert!(origin("https://api.example.org/?a=1").is_err());
+        assert!(origin("https://api.example.org/#frag").is_err());
+        assert!(gateway
+            .authorize_http_origin("retired", "https://api.example.org")
+            .is_err());
+        assert!(gateway
+            .authorize_http("g", "GET", "https://api.example.org/")
+            .is_err());
+        gateway.revoke("g", CAP_NET_HTTP).unwrap();
+        assert!(origin("https://api.example.org").is_err());
+        gateway.shutdown();
+        assert!(origin("https://api.example.org").is_err());
+    }
+
+    #[test]
+    fn http2_origin_ipv6_exact_host_and_missing_grant() {
+        use crate::network::HttpScope;
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = AppGateway::session(dir.path().into(), "g").unwrap();
+        let scope = HttpScope::new("GET", "https://[::1]:443/v1").unwrap();
+        gateway.grant_http_scopes("g", vec![scope]).unwrap();
+        assert_eq!(
+            gateway.authorize_http_origin("g", "https://[::1]").unwrap(),
+            "::1".to_owned()
+        );
+        assert!(gateway
+            .authorize_http_origin("g", "https://[0:0:0:0:0:0:0:1]")
+            .is_ok());
+        assert!(gateway.authorize_http_origin("g", "https://[::2]").is_err());
+        assert!(gateway
+            .authorize_http_origin("g", "https://[::1]:8443")
+            .is_err());
+        // A session with no installed scopes admits no preconnect.
+        let empty_dir = tempfile::tempdir().unwrap();
+        let empty = AppGateway::session(empty_dir.path().into(), "g").unwrap();
+        assert!(empty.authorize_http_origin("g", "https://[::1]").is_err());
+        // Missing dynamic grant denies even with an installed scope.
+        gateway.revoke("g", CAP_NET_HTTP).unwrap();
+        assert!(gateway.authorize_http_origin("g", "https://[::1]").is_err());
     }
 
     #[test]
