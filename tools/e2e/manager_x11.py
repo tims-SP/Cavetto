@@ -179,23 +179,34 @@ def choose(window, title, path, *, cancel_button=False):
     elif path is None:
         window.command("key", "Escape")
     else:
+        require(shutil.which("xclip"), "Install xclip to check the GTK file entry on X11")
         window.command("key", "--clearmodifiers", "ctrl+l")
         require(window.command("getactivewindow") == wid, "File chooser lost focus")
         window.command("key", "--clearmodifiers", "ctrl+a")
         window.command("type", "--clearmodifiers", "--delay", 20, "--", str(path))
 
+        # Tesseract can read Journal 1 as Journal l. Select the actual entry
+        # on this private X11 display and compare the entire path in memory.
+        # PRIMARY is the current selection, not the user's clipboard.
+        require(window.command("getactivewindow") == wid, "File chooser lost focus")
+        window.command("key", "--clearmodifiers", "ctrl+a")
+
+        # During autocomplete GTK can swallow Return. Require the same exact
+        # selection across successive polls before submitting it.
+        matched = False
+
         def entered():
-            # GTK can consume Return while autocompleting a path. Wait for
-            # the rendered basename first. Keep the absolute path in memory.
+            nonlocal matched
             require(window.command("getactivewindow") == wid, "File chooser lost focus")
-            raw = subprocess.check_output(["import", "-window", wid, "png:-"],
-                                          env=window.env, timeout=20)
-            with Image.open(io.BytesIO(raw)) as picker:
-                entry = picker.crop((155, 0, picker.width, 46)).convert("L")
-            text = ocr(entry.resize((entry.width * 2, entry.height * 2)), window.env, 7)
-            return words(path.name) in words(text)
+            selected = subprocess.run(["xclip", "-selection", "primary", "-out"],
+                                      env=window.env, capture_output=True, timeout=5)
+            previous = matched
+            matched = selected.returncode == 0 and selected.stdout == os.fsencode(path)
+            return previous and matched
 
         until(entered, "selected test filename in GTK", timeout=45)
+        require(window.command("getactivewindow") == wid, "File chooser lost focus")
+        window.command("key", "End")
         require(window.command("getactivewindow") == wid, "File chooser lost focus")
         window.command("key", "Return")
     until(returned, "File chooser returned", timeout=45)
