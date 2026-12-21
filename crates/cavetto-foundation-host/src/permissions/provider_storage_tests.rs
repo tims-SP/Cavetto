@@ -649,3 +649,54 @@ fn release_media_exports_show_saved_receipts_and_index_warnings() -> Result<(), 
     app.close(&mut runtime);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires node tools/build.mjs --foundation --profile=release"]
+fn split_save_offer_follows_the_selected_board_reference() -> Result<(), String> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sources = Sources::load(
+        &root.join("dist"),
+        "release",
+        &root.join("apps/foundation/welcome.xml"),
+    )?;
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, sources, dir.path().join("library"))?;
+    let board = app.apps[&BOARD].subject.clone();
+    let press = |app: &mut Workspace, id: &str, runtime: &mut Runtime| {
+        let mut event = gesture(app, id, Value::Null);
+        event.public_id = Some(id.into());
+        event.value = None;
+        app.dispatch(runtime, &[event])
+    };
+    for id in [
+        "nav-reader",
+        "skin-deck",
+        "collect",
+        "article-next",
+        "collect",
+        "save-as",
+    ] {
+        press(&mut app, id, &mut runtime)?;
+    }
+    let first = app.picker.as_ref().unwrap().lease.clone();
+    assert!(app.core.exchange().read(&board, &first).is_ok());
+    // Removing the other reference must not cancel this selection.
+    press(&mut app, "board-next", &mut runtime)?;
+    press(&mut app, "board-remove", &mut runtime)?;
+    assert_eq!(app.picker.as_ref().unwrap().lease, first);
+    press(&mut app, "save-as", &mut runtime)?;
+    let second = app.picker.as_ref().unwrap().lease.clone();
+    assert_ne!(first, second);
+    let old_released = app.core.exchange().read(&board, &first).is_err();
+    let stale = gesture(&app, "save-documents", Value::Null);
+    press(&mut app, "board-remove", &mut runtime)?;
+    assert!(app.board.as_slice().is_empty());
+    assert!(app.scene().find_by_public_id("save-documents").is_none());
+    assert!(app.picker.is_none() && matches!(app.receipt, Some(Receipt::Cancelled)));
+    assert!(old_released && app.core.exchange().read(&board, &second).is_err());
+    assert!(app.dispatch(&mut runtime, &[stale]).is_err());
+    assert!(app.core.tasks().history(&board)?.is_empty());
+    app.close(&mut runtime);
+    Ok(())
+}

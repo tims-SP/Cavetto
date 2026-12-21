@@ -1494,7 +1494,17 @@ impl Workspace {
 
     fn change_board(&mut self, next: Vec<String>) -> Result<(), String> {
         let state_dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
-        self.board.commit(&state_dir, next)
+        let result = self.board.commit(&state_dir, next);
+        // The split view can change the source while Files is still open.
+        // Retire only the pending offer, never a job that has already started.
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|p| !self.board.as_slice().contains(&self.articles[p.article].id))
+        {
+            self.cancel();
+        }
+        result
     }
 
     fn switch_skin_with_probe(
@@ -1763,12 +1773,14 @@ impl Workspace {
                 match req {
                     Ok(request) => {
                         self.library.cancel();
-                        self.picker = Some(Picker {
+                        if let Some(previous) = self.picker.replace(Picker {
                             article: index,
                             storage,
                             lease,
                             request,
-                        });
+                        }) {
+                            self.core.exchange().release(&previous.lease);
+                        }
                         self.receipt = None;
                         self.snapshot = None;
                         self.active = FILES;

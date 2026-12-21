@@ -1884,6 +1884,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const next = board.filter(item => item !== id);
       await library.store("board.json", next, 512 * 1024);
       board = next;
+      if (picker?.id === id) cancel();
       status = "Removed from board";
     } else if (owner === 2 && action === "save_as" && board.includes(id)) {
       if (task || importTask) {
