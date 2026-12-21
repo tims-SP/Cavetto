@@ -16,6 +16,79 @@ function numeric(value:number | bigint, options: InspectOptions) {
 }
 
 const custom=Symbol.for("nodejs.util.inspect.custom");
+const arrayBufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!;
+const sharedArrayBufferByteLength = typeof SharedArrayBuffer === "undefined" ? undefined :
+  Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!;
+const arrayBufferDetached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached")?.get;
+
+function displayBuffer(value: unknown, options: InspectOptions): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const isArrayBuffer = value instanceof ArrayBuffer;
+  const isShared = typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer;
+  if (!isArrayBuffer && !isShared) return undefined;
+  const getter = isShared ? sharedArrayBufferByteLength : arrayBufferByteLength;
+  if (!getter) return undefined;
+  let length: number;
+  try { length = Reflect.apply(getter, value, []); }
+  catch { return undefined; } // A forged prototype has no internal buffer slot.
+  if ((options.depth ?? 2) < 0) return isShared ? "[SharedArrayBuffer]" : "[ArrayBuffer]";
+  const name = isShared ? "SharedArrayBuffer" : "ArrayBuffer";
+  const detached = isArrayBuffer && arrayBufferDetached && Reflect.apply(arrayBufferDetached, value, []) === true;
+  const limit = options.maxArrayLength === null ? Infinity : options.maxArrayLength ?? 100;
+  if (limit < 0 && !detached) {
+    throw Object.assign(new RangeError("Index out of range"), {code:"ERR_OUT_OF_RANGE"});
+  }
+  const colors = options.colors === true;
+  let contents = "";
+  if (!detached) {
+    const count = Math.trunc(Math.min(length, limit));
+    if (length === 0) contents = "<>";
+    else {
+      const bytes = new Uint8Array(value, 0, count);
+      const parts: string[] = [];
+      for (let i = 0; i < bytes.length; i++) parts.push(bytes[i]!.toString(16).padStart(2, "0"));
+      contents = "<" + parts.join(" ");
+      if (length > limit) {
+        const rest = length - count;
+        contents += " ... " + rest + " more byte" + (rest === 1 ? "" : "s");
+      }
+      contents += ">";
+    }
+  }
+  const byteLabel = colors ? "\x1b[32m[byteLength]\x1b[39m" : "[byteLength]";
+  const byteValue = colors ? "\x1b[33m" + length + "\x1b[39m" : String(length);
+  const contentsLabel = colors ? "\x1b[36m[Uint8Contents]\x1b[39m" : "[Uint8Contents]";
+  const extras: string[] = [];
+  for (const key of Reflect.ownKeys(value)) {
+    const d = Object.getOwnPropertyDescriptor(value, key);
+    if (!d || (!d.enumerable && !options.showHidden)) continue;
+    const label = typeof key === "symbol" ? "[" + display(key,options) + "]" :
+      !d.enumerable ? "[" + key + "]" : /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key,options);
+    if (!("value" in d) || (d.value && typeof d.value === "object")) return undefined;
+    extras.push(label + ": " + display(d.value, options));
+  }
+  if (options.sorted) extras.sort(typeof options.sorted === "function" ? options.sorted : undefined);
+  // Node includes SharedArrayBuffer's own prototype descriptors in hidden mode.
+  if (isShared && options.showHidden) {
+    const proto = SharedArrayBuffer.prototype;
+    for (const key of Reflect.ownKeys(proto)) {
+      if (Object.hasOwn(value,key)) continue;
+      const d = Object.getOwnPropertyDescriptor(proto,key);
+      if (!d || typeof d.value === "function") continue;
+      const label = typeof key === "symbol" ? display(key,options) : key;
+      const text = d.get ? (colors ? "\x1b[36m[Getter]\x1b[39m" : "[Getter]") : display(d.value,options);
+      const field = "[" + label + "]: " + text;
+      extras.push(colors ? "\x1b[2m" + field + "\x1b[22m" : field);
+    }
+  }
+  const entries = [detached ? "(detached)" : contentsLabel + ": " + contents, byteLabel + ": " + byteValue, ...extras];
+  const line = name + " { " + entries.join(", ") + " }";
+  const visible = colors ? line.replace(/\x1b\[\d+m/g, "") : line;
+  // Node reserves space for the nested contents when deciding where to wrap.
+  if (options.compact !== false && !line.includes("\n") && visible.length + 9 <= (options.breakLength ?? 80)) return line;
+  return name + " {\n  " + entries.join(",\n  ") + "\n}";
+}
+
 function displayGetters(value: unknown, options: InspectOptions): string | undefined {
   const getters = options.getters;
   if ((!getters && !options.showHidden) || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -299,6 +372,8 @@ export function display(value:unknown, options:InspectOptions):string {
       return title+(entries.length ? " {\n  "+entries.join(",\n  ")+"\n}" : " {}");
     }
   }
+  const buffer = displayBuffer(value,options);
+  if (buffer !== undefined) return buffer;
   const expanded = displayExpanded(value,options);
   if (expanded!==undefined) return expanded;
   const special = inspectSpecial(value,options);
@@ -336,7 +411,10 @@ export function display(value:unknown, options:InspectOptions):string {
       return "[\n  " + fields.join(",\n").replaceAll("\n","\n  ") + "\n]";
     }
   }
-  if (typeof value==="symbol") return String(value);
+  if (typeof value==="symbol") {
+    const text = String(value);
+    return options.colors ? "\x1b[32m" + text + "\x1b[39m" : text;
+  }
   if (typeof value==="bigint" || typeof value==="number") {
     const text = numeric(value,options);
     return options.colors ? "\x1b[33m"+text+"\x1b[39m" : text;
