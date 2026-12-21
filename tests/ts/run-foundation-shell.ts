@@ -452,12 +452,25 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("apps");
   assert.ok(created("apps-no-match"));
   const picker = { ...b, version: 2, capabilities: ["file.picker"] };
+  const nativePicker = "This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog. "
+    + "You choose each time. The app receives the text without the file name or path.";
+  const webPicker = "Feed requests for installed apps are unavailable on the web.";
+  const web = provider(bundle);
+  const webApp = { ...picker, capabilities: ["storage.app", "file.picker"] };
+  for (const access of [undefined, { capability: "storage.app", state: "denied" },
+    { capability: "file.picker", state: "unsupported" }]) {
+    web.update({ selected: "home", workspace: { ...workspace, section: "apps", platform: "web",
+      installed: [a, { ...webApp, access }] } });
+    web.act("apps-info-1", null);
+    assert.ok(web.created("apps-picker-access-1") && web.contains("storage.app, file.picker"));
+    assert.ok(web.contains(webPicker) && !web.contains(nativePicker), "Web cannot offer a system feed chooser");
+    web.act("apps-info-1", null);
+  }
   enter("apps", { installed: [a, picker] });
   assert.ok(created("apps-launch-1") && !created("apps-launch-0"), "capability search preserves catalog positions");
   act("apps-info-1", null);
   assert.ok(created("apps-picker-access-1") && !created("apps-storage-access-1"));
-  assert.ok(contains("This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog. "
-    + "You choose each time. The app receives the text without the file name or path."));
+  assert.ok(contains(nativePicker) && !contains(webPicker));
   act("apps-launch-0", null);
   act("apps-launch-1", { action: "launch_installed", id: b.id });
   enter("apps", { installed: [a, { ...picker, version: 3, capabilities: [] }] });

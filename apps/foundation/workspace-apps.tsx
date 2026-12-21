@@ -150,8 +150,10 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     </Show>
                     <Show when={app()?.capabilities?.includes("file.picker")}>
                       <label id={"apps-picker-access-" + index} width="full" fontSize={13} color={theme().muted}>
-                        This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog.
-                        You choose each time. The app receives the text without the file name or path.
+                        {props.state.workspace?.platform === "web"
+                          ? "Feed requests for installed apps are unavailable on the web."
+                          : "This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog. "
+                            + "You choose each time. The app receives the text without the file name or path."}
                       </label>
                     </Show>
                     <Show when={app()?.capabilities?.some(cap => cap !== "storage.app" && cap !== "file.picker")}>
