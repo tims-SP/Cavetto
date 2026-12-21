@@ -64,8 +64,21 @@ function writeArgs(data,offset,length,position){
  return {buffer:data,bytes:bytes.subarray(offset,offset+length),position:pos(position)};
 }
 
-function sync(op,fd,args=[],bytes){return taskSync('fs.fd.'+op,[id(fd),...args],bytes)}
-function call(op,fd,args=[],bytes){return taskAsync('fs.fd.'+op,[id(fd),...args],bytes)}
+function badFd(error,op){
+ const syscall=({stat:'fstat',utimes:'futime',chmod:'fchmod',chown:'fchown',
+   truncate:'ftruncate',sync:'fsync',datasync:'fdatasync'})[op]||op;
+ if(error&&error.code==='EBADF'){
+  error.errno=-9;
+  error.syscall=syscall;
+  error.message='EBADF: bad file descriptor, '+syscall;
+ }
+ return error;
+}
+function call(op,fd,args=[],bytes){return taskAsync('fs.fd.'+op,[id(fd),...args],bytes).catch(e=>{throw badFd(e,op)})}
+function sync(op,fd,args=[],bytes){
+ try{return taskSync('fs.fd.'+op,[id(fd),...args],bytes)}
+ catch(e){throw badFd(e,op)}
+}
 function install(fs,promises,Stats,name,decorate,output,gather,abort){
  // Numeric fstat records keep readFile size discovery on the same descriptor
  // when an internal test intercepts the stat completion (size is slot 8).
@@ -87,17 +100,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  async function openA(p,flags='r',m){p=name(p);try{return await taskAsync('fs.fd.open',[p,checkFlags(flags),creationMode(mode(m),0o666)])}catch(e){throw decorate(e,'open',p)}}
  function readS(fd,r){const data=sync('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return data.length}
  async function readA(fd,r){const data=await call('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return {bytesRead:data.length,buffer:r.buffer}}
- function writeS(fd,r){
-   try{return sync('write',fd,[r.position],r.bytes)}
-   catch(error){
-     if(error.code==='EBADF'){
-       error.errno=-9;
-       error.syscall='write';
-       error.message='EBADF: bad file descriptor, write';
-     }
-     throw error;
-   }
- }
+ function writeS(fd,r){return sync('write',fd,[r.position],r.bytes)}
  async function writeA(fd,r){return {bytesWritten:await call('write',fd,[r.position],r.bytes),buffer:r.buffer}}
  function readvBuf(buffers){
   const error=()=>fail('The "buffers" argument must be an ArrayBufferView[]. Received '+require('./argument-errors.ts').received(buffers));
