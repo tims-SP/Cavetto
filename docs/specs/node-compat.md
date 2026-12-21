@@ -82,6 +82,8 @@ npm run test:node:engine
 
 - **预绑定套接字**。Linux 上 `process.platform` 和 `os.platform()` 返回 `linux`。`net.BoundSocket` 在构造时绑定端口或 Unix 地址，`server.listen(bound)` 和 `new net.Socket({handle:bound})` 移交原套接字。移交或关闭后再次取地址、取描述符或关闭会抛出 `ERR_SOCKET_HANDLE_ADOPTED`。宿主以 `NodeConfig.unix_bindings` 指定额外的应用内路径或以 NUL 开头的 Linux 抽象名称。抽象名称使用 Linux 网络命名空间。TCP 通配地址映射到已授权的回环地址。端口 0 授权只允许重用本代预留或近期释放的端口。撤销权限后，未移交的描述符可在应用不再执行 JS 时释放。
 - [Buffer.copy 对照](../../tools/node-compat/buffer-copy-interop.mts) 覆盖复制范围、重叠视图、整段元素转换和部分字节复制。
+- [readFile 标志对照](../../tools/node-compat/readfile-flags-interop.mts) 检查追加模式创建文件、排他打开、截断、权限和非法标志。非默认访问模式走既有的受限文件描述符服务。
+- [readv 对照](../../tools/node-compat/readv-interop.mts) 检查向量与描述符错误的同步抛出、分段读取和失败回调中的原数组。
 - [readFile 路径对照](../../tools/node-compat/readfile-path-interop.mts) 核对同步、回调、Promise 三种入口的字节路径、空路径、非法参数及预取消时序。路径仍受应用目录权限约束。[字节数组显示](../../tools/node-compat/inspect-typed-interop.mts) 单验默认列宽与截断。
 - **缓冲区填充**。[Buffer.fill 对照](../../tools/node-compat/buffer-fill-interop.mts) 比较编码、范围、返回对象和重叠视图。字符串沿用现有编码器，视图使用底层字节。原生和 Web 共用实现。
 - **读取目标缓冲区**。[readFile 对照](../../tools/node-compat/readfile-buffer-interop.mts) 覆盖同步、回调、Promise 和文件句柄。传入视图或工厂时，在同一虚拟描述符上获取文件大小和读取内容，返回视图共享目标内存并保留未写入的字节。读取仍受应用权限和原生文件服务字节预算约束。Web 未注册文件系统。

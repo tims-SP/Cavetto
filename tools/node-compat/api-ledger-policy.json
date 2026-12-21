@@ -919,7 +919,9 @@
         "tools/node-compat/directory-interop.mts",
         "tools/node-compat/descriptor-interop.mts",
         "tools/node-compat/readfile-buffer-interop.mts",
-        "tools/node-compat/readfile-path-interop.mts"
+        "tools/node-compat/readfile-path-interop.mts",
+        "tools/node-compat/readfile-flags-interop.mts",
+        "tools/node-compat/readv-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -983,7 +985,9 @@
         "tools/node-compat/directory-interop.mts",
         "tools/node-compat/descriptor-interop.mts",
         "tools/node-compat/readfile-buffer-interop.mts",
-        "tools/node-compat/readfile-path-interop.mts"
+        "tools/node-compat/readfile-path-interop.mts",
+        "tools/node-compat/readfile-flags-interop.mts",
+        "tools/node-compat/readv-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",

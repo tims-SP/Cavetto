@@ -173,7 +173,7 @@ jobs:
               readline-pause readline-terminal readline-display readline-cursor \
               readline-construct readline-options readline-edit readline-navigation readline-history readline-words \
               readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix buffer-search \
-              readfile-buffer readfile-path descriptor directory buffer-concat buffer-fill buffer-copy buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
+              readfile-buffer readfile-path readfile-flags readv descriptor directory buffer-concat buffer-fill buffer-copy buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
               child-programs child-diagnostics module-import-trace; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
           done
@@ -222,9 +222,9 @@ jobs:
             fs-readSync-optional-params fs-read-promises-optional-params fs-promises-file-handle-stat \
             fs-promises-file-handle-read > results/node-compat/descriptor-files.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" \
-            buffer-copy buffer-equals buffer-includes buffer-inheritance buffer-no-negative-allocation \
+            buffer-indexof buffer-iterator buffer-concat buffer-includes buffer-inheritance buffer-no-negative-allocation \
             buffer-parent-property buffer-prototype-inspect buffer-resizable buffer-safe-unsafe \
-            buffer-slow fs-readfile-fd > results/node-compat/buffer-views.jsonl
+            buffer-slow fs-readfile-fd fs-promises-readfile-with-fd fs-readfile-flags fs-read-file-sync fs-readv fs-readv-promises fs-readv-promisify > results/node-compat/buffer-views.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" stream-event-names stream-err-multiple-callback-construction stream-pipe-objectmode-to-non-objectmode stream-readable-default-encoding > results/node-compat/stream-state.jsonl
           TERM=xterm node tools/node-compat/official-extra.mts node-official "$exe" readline-csi readline-promises-csi readline-tab-complete readline-promises-tab-complete readline-interface readline-promises-interface > results/node-compat/readline-terminal.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" http2-generic-streams-sendfile > results/node-compat/http2-duplex-file.jsonl
