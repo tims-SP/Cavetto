@@ -3,20 +3,57 @@
 // A failed install cannot replace the active, complete generation.
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
+    if (!ASSETS["/index.html"] || !ASSETS["/start.js"]) throw Error("Incomplete startup manifest");
+    const fresh = !await caches.has(CACHE);
     const cache = await caches.open(CACHE);
-    await cache.addAll(Object.entries(ASSETS).map(([path, integrity]) =>
-      new Request(path, {integrity, cache:"reload", credentials:"omit", redirect:"error"})));
+    try {
+      await cache.addAll(Object.entries(ASSETS).map(([path, integrity]) =>
+        new Request(path, {integrity, cache:"reload", credentials:"omit", redirect:"error"})));
+    } catch (error) {
+      // addAll is atomic. Drop only the empty cache created by this attempt.
+      if (fresh) await caches.delete(CACHE);
+      throw error;
+    }
   })());
 });
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
     for (const name of await caches.keys()) {
-      if (name.startsWith("cavetto-web-v1-") && name !== CACHE) await caches.delete(name);
+      if (/^cavetto-web-v1-[a-f0-9]{64}$/.test(name) && name !== CACHE) await caches.delete(name);
     }
     await self.clients.claim();
   })());
 });
+
+/** @param {Cache} cache @param {string} path */
+async function asset(cache, path) {
+  const hit = await cache.match(path);
+  if (hit) return hit;
+  // A different release on the server must never fill a gap in this one.
+  const response = await fetch(path, {
+    integrity:ASSETS[path], cache:"no-store", credentials:"omit", redirect:"error",
+  });
+  if (!response.ok) throw Error("Release asset unavailable");
+  await cache.put(path, response.clone()).catch(() => undefined);
+  return response;
+}
+
+// Neither a script nor a style sheet is guaranteed to be available here.
+function recovery() {
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Reopen Cavetto</title><main><h1>Cavetto needs a connection</h1>
+<p>Some startup files are missing. Reconnect and try again.</p>
+<p>If Cavetto was updated, close all Cavetto tabs and reopen the site.
+Keep your browser’s site data to preserve your workspace.</p>
+<a href="/">Try again</a></main></html>`, {status:503, headers:{
+    "Content-Type":"text/html; charset=utf-8", "Cache-Control":"no-store",
+    "Content-Security-Policy":"default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    "Cross-Origin-Opener-Policy":"same-origin", "Cross-Origin-Embedder-Policy":"require-corp",
+  }});
+}
 
 self.addEventListener("fetch", event => {
   const request = event.request;
@@ -25,14 +62,16 @@ self.addEventListener("fetch", event => {
   const path = url.pathname === "/" ? "/index.html" : url.pathname;
   if (!Object.hasOwn(ASSETS, path)) return;
   event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    const hit = await cache.match(path);
-    if (hit) return hit;
-    // Recover evicted files only if still available in this exact version.
-    const response = await fetch(path, {
-      integrity:ASSETS[path], cache:"no-store", credentials:"omit", redirect:"error",
-    });
-    if (response.ok) await cache.put(path, response.clone()).catch(() => undefined);
-    return response;
+    const opening = request.mode === "navigate" && path === "/index.html";
+    try {
+      const cache = await caches.open(CACHE);
+      // start.js owns the normal error and retry UI. Do not hand the browser
+      // an inert loading screen when that very module has been evicted.
+      if (opening) await asset(cache, "/start.js");
+      return await asset(cache, path);
+    } catch (error) {
+      if (opening) return recovery();
+      throw error;
+    }
   })());
 });

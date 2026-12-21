@@ -31,13 +31,28 @@ function fail(message) {
 async function cacheApplication() {
   if (!navigator.serviceWorker) throw new Error("Offline storage unavailable");
   const registration = await navigator.serviceWorker.register("/offline.js", {updateViaCache:"none"});
-  // Do not activate a different version while a tab is running.
-  const installing = registration.installing;
-  if (installing) {
-    installing.addEventListener("statechange", () => {
-      if (installing.state === "redundant") warn("Offline setup failed. Reopen Cavetto online to retry.");
-    });
+  // An update can start after register() resolves, or already be waiting
+  // after a refresh. Keep the current generation until the last tab closes.
+  /** @type {ServiceWorker | undefined} */
+  let watched;
+  function watch() {
+    const worker = registration.installing ?? registration.waiting;
+    if (!worker || worker === watched) return;
+    watched = worker;
+    const changed = () => {
+      if (worker.state === "installed") {
+        if (registration.active) warn("Update ready. Close all Cavetto tabs and reopen to use it.");
+      } else if (worker.state === "redundant") {
+        warn(registration.active ? "Update failed. This version is still available. Reopen online to retry."
+          : "Offline setup failed. Reopen Cavetto online to retry.");
+      } else return;
+      worker.removeEventListener("statechange", changed);
+    };
+    worker.addEventListener("statechange", changed);
+    changed();
   }
+  registration.addEventListener("updatefound", watch);
+  watch();
 }
 
 async function start() {
