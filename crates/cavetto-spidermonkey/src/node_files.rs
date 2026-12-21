@@ -328,6 +328,15 @@ impl FileTable {
             // permission lifetime of a regular fd. Resolve it under the same
             // directory capability, without exposing an ambient OS fd.
             let file = if flag.as_u64() == Some(0) && root.metadata(&path).is_ok_and(|m| m.is_dir()) {
+                // cap-std directory capabilities may use O_PATH on Linux.
+                // fsync needs a readable directory fd, still scoped to root.
+                #[cfg(target_os = "linux")]
+                {
+                    use cap_std::fs::OpenOptionsExt;
+                    options.custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK);
+                    root.open_with(&path, &options).map_err(ioerr)?
+                }
+                #[cfg(not(target_os = "linux"))]
                 File::from_std(root.open_dir(&path).map_err(ioerr)?.into_std_file())
             } else {
                 open_regular_mode(root, &path, &mut options, synchronous)?

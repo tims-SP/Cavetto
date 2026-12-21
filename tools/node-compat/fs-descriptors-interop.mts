@@ -87,7 +87,7 @@ async function probeFiles(){
     const pending=new Promise((resolve,reject)=>fs.write(handle.fd,view,options,(e,n,b)=>{
       if(e)return reject(e);
       pairs.push(['slice',synchronous,n,b===view,fs.readFileSync(dest,'utf8')]);
-      resolve();
+        resolve();
     }));
     synchronous=false;
     await pending;
@@ -654,6 +654,46 @@ async function probeFiles(){
     } catch {
     }
   }
+  {
+    const path = require("node:path");
+    const base = "timestamp-links";
+    fs.mkdirSync(base);
+    const target = path.join(base, "target.txt");
+    fs.writeFileSync(target, "data");
+    const link = path.join(base, "link");
+    fs.symlinkSync("target.txt", link);
+    const before = fs.statSync(target).mtimeMs;
+    const parentTime = fs.statSync(base).mtimeMs;
+    await new Promise((resolve, reject) => fs.lutimes(link, new Date(1_000_000), new Date(1_000_000), (err) => err ? reject(err) : resolve()));
+    pairs.push(["symlink-mtime", fs.lstatSync(link).mtimeMs, fs.lstatSync(link).isSymbolicLink()]);
+    pairs.push(["target-unchanged", fs.statSync(target).mtimeMs === before]);
+    pairs.push(["parent-unchanged", fs.statSync(base).mtimeMs === parentTime]);
+    const dangling = path.join(base, "dangling");
+    fs.symlinkSync("missing.txt", dangling);
+    await new Promise((resolve, reject) => fs.lutimes(dangling, 12.5, 12.5, (err) => err ? reject(err) : resolve()));
+    pairs.push(["dangling-mtime", fs.lstatSync(dangling).mtimeMs]);
+    const frac = path.join(base, "frac");
+    fs.symlinkSync("target.txt", frac);
+    await new Promise((resolve, reject) => fs.lutimes(frac, 123456.789, 123456.789, (err) => err ? reject(err) : resolve()));
+    pairs.push(["fractional", String(Math.round(fs.lstatSync(frac).mtimeMs))]);
+    const pre = path.join(base, "pre");
+    fs.symlinkSync("target.txt", pre);
+    await new Promise((resolve, reject) => fs.lutimes(pre, new Date(-86500500), new Date(-86500500), (err) => err ? reject(err) : resolve()));
+    pairs.push(["preepoch", String(Math.round(fs.lstatSync(pre).mtimeMs))]);
+    await new Promise((resolve) => fs.lutimes(path.join(base, "missing-link"), 1, 1, (err) => {
+      pairs.push(["enoent", err && err.code]);
+      resolve();
+    }));
+    await new Promise((resolve) => fs.lutimes(target, 1, 1, (err) => {
+      pairs.push(["regular", err && err.code]);
+      resolve();
+    }));
+    fs.lutimesSync(link, 10, 20);
+    pairs.push(["sync", fs.lstatSync(link).mtimeMs]);
+    await fs.promises.lutimes(link, 30, 40);
+    pairs.push(["promise", fs.lstatSync(link).mtimeMs, fs.statSync(target).mtimeMs]);
+    fs.rmSync(base, {recursive:true});
+  }
   return pairs;
   }
 function emit(pairs){
@@ -677,7 +717,7 @@ try{
   const ref=run(process.execPath,[probe],dir);
   await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
-  assert.ok(Array.isArray(ref)&&ref.length===216,JSON.stringify(ref));
+  assert.ok(Array.isArray(ref)&&ref.length===226,JSON.stringify(ref));
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 }finally{rmSync(dir,{recursive:true,force:true})}

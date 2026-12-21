@@ -689,6 +689,10 @@ impl Authority {
                     use cap_std::fs::OpenOptionsExt;
                     use cap_std::fs::MetadataExt;
                     let meta = dir.symlink_metadata(&p).map_err(ioerr)?;
+                    #[cfg(target_os = "linux")]
+                    if op == "fs.lutimes" && meta.file_type().is_symlink() {
+                        return links::lutimes(dir, &p, args, &meta);
+                    }
                     if p == Path::new(".") || !(meta.is_dir() || meta.is_file()) {
                         return Err("ENOTSUP: private file or subdirectory required".into());
                     }
