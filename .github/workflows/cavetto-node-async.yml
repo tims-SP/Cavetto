@@ -172,7 +172,7 @@ jobs:
           for probe in util-functions util-deprecate style-text path-arguments tty-output \
               readline-pause readline-terminal readline-display readline-cursor \
               readline-construct readline-options readline-edit readline-navigation readline-history readline-words \
-              readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-abort querystring-boundaries querystring-matrix buffer-search \
+              readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix buffer-search \
               buffer-concat buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
               child-programs child-diagnostics module-import-trace; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
@@ -185,7 +185,7 @@ jobs:
           node tools/node-compat/official-extra.mts node-official "$exe" url-domain-ascii-unicode url-format-invalid-input url-format-whatwg url-format url-invalid-file-url-path-input url-parse-deprecation url-parse-format url-parse-query url-pathtofileurl url-relative url-revokeobjecturl url-urltooptions > results/node-compat/url.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" punycode util-inspect-getters-accessing-this > results/node-compat/utility.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" string-decoder > results/node-compat/string-decoder.jsonl
-          node tools/node-compat/official-extra.mts node-official "$exe" timers-promises-scheduler timers-promises timers-refresh timers-refresh-in-callback string-decoder-end string-decoder-fuzz buffer-compare-offset buffer-compare buffer-copy buffer-equals > results/node-compat/timer-buffer.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" timers-promises-scheduler timers-promises timers-refresh timers-refresh-in-callback timers-unref timers-invalid-clear timers-clearImmediate-als timers-non-integer-delay timers-max-duration-warning timers-nan-duration-warning-promises timers-nan-duration-emit-once-per-process timers-negative-duration-warning-emit-once-per-process string-decoder-end string-decoder-fuzz buffer-compare-offset buffer-compare buffer-copy buffer-equals > results/node-compat/timer-buffer.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" assert-checktag assert-deep-with-error buffer-arraybuffer > results/node-compat/assert-buffer.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" assert-class assert-first-line assert-typedarray-deepequal assert-fail assert-fail-deprecation assert-if-error > results/node-compat/assert-views.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" assert-async assert-class-destructuring assert-calltracker-calls assert-calltracker-report assert-calltracker-verify > results/node-compat/assert-async.jsonl

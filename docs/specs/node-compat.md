@@ -208,6 +208,8 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [工具函数](../../tools/node-compat/util-functions-interop.mts) 核对继承及回调时序，另验 [弃用告警](../../tools/node-compat/util-deprecate-interop.mts) 和 [终端样式](../../tools/node-compat/style-text-interop.mts)。
 - [Buffer 与 ArrayBuffer 对照](../../tools/node-compat/buffer-arraybuffer-interop.mts) 覆盖 `Buffer.from`、旧式调用和构造器的共享视图、偏移与长度转换、无效输入和伪造原型。旧式调用的弃用警告另行跟踪。Linux 官方文件 `assert-checktag` 和 `assert-deep-with-error` 对照内建对象标记以及错误原因缺失、显式 undefined 和嵌套错误的比较与差异输出。
 - [事件水位与逐行读取对照](../../tools/node-compat/event-watermarks-interop.mts) 验证 `events.on` 的高低水位、选项别名、等待中的读取和关闭后排空。`readline` 在同一个接口上复用异步迭代器，排队超过 1024 行时暂停输入，排空时恢复。Linux 官方文件另测嵌套迭代、空行、跨块回车和提前退出。这里只验证 `escapeCodeTimeout` 属性与参数校验，完整终端编辑仍待验证。
+- [延迟与警告](../../tools/node-compat/timer-delay-interop.mts) 区分保留的小数延迟与整毫秒调度。同一进程中负数与 NaN 分别只警告一次，溢出逐次警告。首次截止时间相同时按登记顺序执行。独立宿主在仅剩无引用 Immediate 时仍有退出时序差异。
+- [Promise 转换](../../tools/node-compat/timer-promisify-interop.mts) 验证 `setTimeout` 和 `setImmediate` 的转换结果与 Promise 模块入口相同，检查取消原因和跨类型清除。
 - [定时器刷新](../../tools/node-compat/timer-refresh-interop.mts) 验证首次触发顺序。相同延迟的定时器在刷新后排到队尾，数字标识和引用状态不变。上游诊断通过共享适配文件调用 `setUnrefTimeout`，应用没有新增内部模块入口。
 - [定时器取消](../../tools/node-compat/timer-abort-interop.mts) 覆盖阻止事件传播后的拒绝、原因对象身份及释放。包含三种 Promise 定时器和 `scheduler.wait`。
 - [解码器状态](../../tools/node-compat/decoder-state-interop.mts) 对照跨块字节序列、视图、错误接收者以及结束后复用。验证 `lastChar` 及底层缓冲区的读取，未验证外部修改计数后的行为。
