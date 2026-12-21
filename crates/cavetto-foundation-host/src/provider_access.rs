@@ -1,6 +1,7 @@
 //! Spec: docs/specs/runtime-and-core.md (CON-EXCHANGE-LEASE, CTR-APP-ECOSYSTEM-ARCH)
 //! Authority for the two built-in v1 links. The renderer sees descriptions,
 //! never installation IDs, resource handles or the rights to grant access.
+mod selection;
 use super::{
     generation::Applications, storage, workspace::Section, Core, Operation, Runtime, Subject,
     Workspace, APPS, BOARD, FILES, READER,
