@@ -21,6 +21,18 @@ check(require("node:util").markPromiseAsHandled(handledPromise)===undefined,"WAS
 check(require("path") === require("node:path"), "WASI alias");
 require("./web-esm.mjs").testWebEsmExports();
 (async()=>{const start=Date.now();let seen=0;let ee=new EventEmitter();ee.once('x',()=>seen++);ee.emit('x');ee.emit('x');check(seen===1,'events');
+ const bytesView = Uint8Array.of(99,97,98,97).subarray(1);
+ const copied = Buffer.concat([bytesView],5);
+ bytesView.fill(0);
+ check(copied.toString("hex")==="6162610000" && copied.lastIndexOf("a")===2 &&
+   copied.indexOf("a",1,2)===-1 && copied.includes("b",0,2), "WASI bounded Buffer operations");
+ const {inherits,callbackify}=require("node:util");
+ function Parent() {}
+ function Child() {}
+ inherits(Child,Parent);
+ check(new Child() instanceof Parent && !Object.keys(Child).includes("super_"), "WASI util.inherits");
+ const callbackError=await new Promise(resolve=>callbackify(()=>Promise.reject(0))(resolve));
+ check(callbackError.code==="ERR_FALSY_VALUE_REJECTION" && callbackError.reason===0, "WASI callbackify");
  const a=new ArrayBuffer(8),v=Buffer.from(a);v[1]=99;check(new Uint8Array(a)[1]===99,'Buffer alias');
  let bytes=0,destroyed=0;const source=Readable.from(Array.from({length:1000},()=>Buffer.alloc(1024,1)));
  const t=new Transform({transform(c,e,cb){cb(null,c)},destroy(e,cb){destroyed++;cb(e)}});
