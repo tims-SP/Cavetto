@@ -62,6 +62,165 @@ fn open_activity(app: &mut Workspace, runtime: &mut Runtime) -> Result<Value, St
     Ok(state["tasks"][0].clone())
 }
 
+fn confirm_documents(app: &mut Workspace, runtime: &mut Runtime) -> Result<(), String> {
+    let article = &app.articles[0].id;
+    let save = gesture(
+        app,
+        "staging-board",
+        json!({"action":"save_as","id":article}),
+    );
+    app.dispatch(runtime, &[save])?;
+    let confirm = gesture(app, "file-manager", json!({"action":"documents"}));
+    app.dispatch(runtime, &[confirm])?;
+    let deadline = Instant::now() + WAIT;
+    while app.saving() {
+        assert!(Instant::now() < deadline);
+        app.poll(runtime)?;
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+#[test]
+fn activity_rechecks_current_content_without_changing_save_history() -> Result<(), String> {
+    for case in ["rewrite", "delete", "rename", "conflict"] {
+        let profile = tempfile::tempdir().unwrap();
+        let mut runtime = Runtime::new(profile.path().join("vm"), WAIT)?;
+        let mut app = Workspace::start_with_spaces(
+            &mut runtime,
+            dashboard_sources(),
+            StorageSpaces::unified(profile.path()),
+        )?;
+        let reader = gesture(&app, "shell", json!({"action":"reader"}));
+        app.dispatch(&mut runtime, &[reader])?;
+        let collect = gesture(
+            &app,
+            "feed-reader",
+            json!({"action":"collect","id":app.articles[0].id}),
+        );
+        app.dispatch(&mut runtime, &[collect])?;
+        confirm_documents(&mut app, &mut runtime)?;
+        let activity = json!({"action":"workspace","section":"activity"});
+        let row = open_activity(&mut app, &mut runtime)?;
+        assert_eq!(row["phase"], "saved");
+        assert_eq!(
+            app.workspace_state(&runtime)["latestSave"]["status"],
+            "saved"
+        );
+        app.follow_activity_task(
+            row["id"].as_str().unwrap(),
+            row["revision"].as_u64().unwrap(),
+        )?;
+        let files = app.provider_payload(FILES)?.unwrap();
+        let target = app.root.join(files["receipt"]["file"].as_str().unwrap());
+        let mut expected_content = fs::read(&target).unwrap();
+        let board = gesture(&app, "shell", json!({"action":"board"}));
+        app.dispatch(&mut runtime, &[board])?;
+        let moved = app.root.join("Moved");
+        match case {
+            "rewrite" => {
+                expected_content[0] ^= 1;
+                fs::write(&target, &expected_content).unwrap();
+            }
+            "delete" => fs::remove_file(&target).unwrap(),
+            "rename" => fs::rename(target.parent().unwrap(), &moved).unwrap(),
+            "conflict" => confirm_documents(&mut app, &mut runtime)?,
+            _ => unreachable!(),
+        }
+        let journal = app
+            .core
+            .data_dir(&app.apps[&FILES].subject)?
+            .join(LAST_SAVE);
+        let before = fs::read(&journal).unwrap();
+        let reopen = gesture(&app, "shell", activity);
+        app.dispatch(&mut runtime, &[reopen])?;
+        let state = app.workspace_state(&runtime);
+        let history = state["tasks"].as_array().unwrap();
+        assert_eq!(history.last(), Some(&row));
+        assert_eq!(state["activityWatch"]["selected"], row["id"]);
+        assert_eq!(state["activityWatch"]["updated"], false);
+        let expected = if case == "conflict" {
+            "conflict"
+        } else {
+            "unknown"
+        };
+        assert_eq!(state["latestSave"], json!({"status":expected}), "{case}");
+        assert_eq!(history.len(), if case == "conflict" { 2 } else { 1 });
+        if case == "conflict" {
+            assert_eq!(history[0]["phase"], "conflict");
+        } else {
+            assert_eq!(app.status, "Save result unknown. Check Files.");
+        }
+        assert_eq!(
+            app.provider_payload(FILES)?.unwrap()["receipt"]["status"],
+            expected
+        );
+        assert_eq!(fs::read(journal).unwrap(), before);
+        match case {
+            "delete" => assert!(!target.try_exists().unwrap()),
+            "rename" => {
+                assert!(!target.parent().unwrap().try_exists().unwrap());
+                assert_eq!(
+                    fs::read(moved.join(target.file_name().unwrap())).unwrap(),
+                    expected_content
+                );
+            }
+            _ => assert_eq!(fs::read(target).unwrap(), expected_content),
+        }
+        app.close(&mut runtime);
+    }
+    Ok(())
+}
+
+#[test]
+fn selecting_an_interrupted_save_rechecks_content_without_confirming_authorship(
+) -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    child(profile.path(), "uncertain", EXIT);
+    let observed: Snapshot =
+        serde_json::from_slice(&fs::read(profile.path().join("observer.json")).unwrap()).unwrap();
+    let button = format!("activity-follow-{}", &observed.id.as_str()[..8]);
+    let mut sources = dashboard_sources();
+    sources.bundles[crate::SHELL] = crate::permissions::provider_with_buttons(
+        "shell",
+        &[
+            "nav-apps",
+            "nav-home",
+            "nav-settings",
+            "aux-surface",
+            &button,
+        ],
+    );
+    let mut runtime = Runtime::new(profile.path().join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(
+        &mut runtime,
+        sources,
+        StorageSpaces::unified(profile.path()),
+    )?;
+    let row = open_activity(&mut app, &mut runtime)?;
+    assert_eq!(row["phase"], "unknown");
+    let state = app.workspace_state(&runtime);
+    assert_eq!(state["latestSave"]["status"], "recovered");
+    assert_eq!(state["activityWatch"]["updated"], true);
+    let files = app.provider_payload(FILES)?.unwrap();
+    let target = app.root.join(files["receipt"]["file"].as_str().unwrap());
+    fs::remove_file(&target).unwrap();
+    let request =
+        json!({"action":"follow_activity_task","id":row["id"],"revision":row["revision"]});
+    let wrong_target = gesture(&app, "shell", request.clone());
+    assert!(app.dispatch(&mut runtime, &[wrong_target]).is_err());
+    let select = gesture(&app, &button, request);
+    app.dispatch(&mut runtime, &[select])?;
+    let state = app.workspace_state(&runtime);
+    assert_eq!(state["activityWatch"]["updated"], false);
+    assert_eq!(state["activityWatch"]["error"], false);
+    assert_eq!(state["tasks"], json!([row]));
+    assert_eq!(state["latestSave"], json!({"status":"unknown"}));
+    assert!(!target.try_exists().unwrap());
+    app.close(&mut runtime);
+    Ok(())
+}
+
 #[test]
 fn closing_board_keeps_only_the_admitted_task_and_never_reuses_its_lease() -> Result<(), String> {
     let profile = tempfile::tempdir().unwrap();

@@ -41,10 +41,48 @@ impl Workspace {
     }
 
     pub(crate) fn restore_activity_row(&mut self) {
+        self.recheck_activity_receipt();
         self.dashboard.activity = ActivityWatch::default();
         match self.take_activity_completion() {
             Ok(result) => self.dashboard.activity.updated = result.is_some(),
             Err(_) => self.dashboard.activity.error = true,
+        }
+    }
+
+    // A terminal row records publication. Only the mounted Files journal
+    // and the current content can attest to the latest saved copy today.
+    // Interrupted writes have a separate recovery path below.
+    fn recheck_activity_receipt(&mut self) {
+        let Some(Receipt::Saved { file, sha256, bytes }) = &self.receipt else {
+            return;
+        };
+        if self.saving() {
+            return;
+        }
+        let provider = &self.apps[&FILES].subject;
+        let current = self
+            .core
+            .data_dir(provider)
+            .ok()
+            .and_then(|dir| read_record(&dir).ok().flatten());
+        let valid = current.is_some_and(|record| {
+            record.file == *file
+                && record.sha256 == *sha256
+                && self.root == self.core.home_root()
+                && self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
+                && (record.binding.is_none()
+                    || matches!(
+                        record.bound_status(&mut self.core, &self.root, provider),
+                        Some(Status::Succeeded(_))
+                    ))
+                && matches!(
+                    reconcile(&self.root, record),
+                    Receipt::Saved { bytes: n, .. } if n == *bytes
+                )
+        });
+        if !valid {
+            self.receipt = Some(Receipt::Unknown);
+            self.status = "Save result unknown. Check Files.".into();
         }
     }
 
@@ -173,6 +211,7 @@ impl Workspace {
         }
         storage::check_index(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?;
         save(&path, row.id.clone(), &watch)?;
+        self.recheck_activity_receipt();
         self.reconcile_followed_save(&row, &path);
         self.dashboard.activity = ActivityWatch {
             selected: Some(label.to_owned()),
