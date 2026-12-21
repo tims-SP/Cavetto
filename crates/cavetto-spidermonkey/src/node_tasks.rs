@@ -826,7 +826,16 @@ impl Authority {
                     if p == Path::new(".") {
                         return Err("EACCES: protected root".into());
                     }
-                    dir.remove_dir(&p).map_err(ioerr)?;
+                    // Recursive rmdir accepts directory targets only. Keep
+                    // files and symlinks out of the generic rm path.
+                    if args[1].as_bool() == Some(true) {
+                        if !dir.symlink_metadata(&p).map_err(ioerr)?.is_dir() {
+                            return Err("ENOTDIR: not a directory".into());
+                        }
+                        dir.remove_dir_all(&p).map_err(ioerr)?;
+                    } else {
+                        dir.remove_dir(&p).map_err(ioerr)?;
+                    }
                     empty(Value::Null)
                 }
                 "fs.rename" => {

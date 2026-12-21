@@ -184,6 +184,7 @@ function decorate(e,op,p){
   }
  }
  const sys=({truncate:'open',readdir:'scandir',read:'open',write:'open',access:'access'})[op]||op;
+ if(op==='rmdir')e.syscall='rmdir';
  const text=({EEXIST:'file already exists',ENOENT:'no such file or directory',EISDIR:'illegal operation on a directory',ENOTDIR:'not a directory',EACCES:'permission denied'})[e.code];
  if(text){e.path=p;e.syscall=sys;e.message=e.code+': '+text+', '+sys+" '"+p+"'";}
  return e;
@@ -209,6 +210,33 @@ function symlinkArgs(target,path,type) {
  return [name(path),dest,type];
 }
 function linkArgs(existing,path){return [name(existing,'existingPath'),name(path,'newPath')]}
+const {validateRmdirOptions}=require('./fs-rmdir.cjs');
+let warnedRmdirRecursive = false;
+function warnRmdirRecursive() {
+  if (warnedRmdirRecursive) return;
+  warnedRmdirRecursive = true;
+  process.emitWarning(
+    'In future versions of Node.js, fs.rmdir(path, { recursive: true }) ' +
+    'will be removed. Use fs.rm(path, { recursive: true }) instead',
+    'DeprecationWarning',
+    'DEP0147'
+  );
+}
+
+function rmdirSync(path, options) {
+  const {recursive} = validateRmdirOptions(options);
+  const p = name(path);
+  if (recursive) warnRmdirRecursive();
+  s('rmdir', p, recursive);
+}
+
+async function rmdir(path, options) {
+  const {recursive} = validateRmdirOptions(options);
+  const p = name(path);
+  if (recursive) warnRmdirRecursive();
+  await a('rmdir', p, recursive);
+}
+
 const fsConstants=Object.assign(Object.create(null),require('./linux-constants.json').fs,require('./fs-flags.ts').flags);
 let warnedConstant=false, warnedExists=false;
 function legacyConstant(key){
@@ -251,7 +279,7 @@ const fs={
   }
   throw Object.assign(Error('temporary directory collision'),{code:'EEXIST'});
  },
- unlinkSync(p){p=name(p);s('unlink',p);watches.noteUnlink(p)},rmdirSync(p){s('rmdir',p)},renameSync(p,q){s('rename',name(p,'oldPath'),name(q,'newPath'))},
+ unlinkSync(p){p=name(p);s('unlink',p);watches.noteUnlink(p)},rmdirSync,renameSync(p,q){s('rename',name(p,'oldPath'),name(q,'newPath'))},
  accessSync(p,mode){s('access',p,accessMode(mode))},
  existsSync(p){
   try{s('access',p);return true}catch(e){
@@ -292,7 +320,7 @@ const promises={
   }
   throw Object.assign(Error('temporary directory collision'),{code:'EEXIST'});
  },
- async unlink(p){p=name(p);await a('unlink',p);watches.noteUnlink(p)},async rmdir(p){await a('rmdir',p)},async rename(p,q){await a('rename',name(p,'oldPath'),name(q,'newPath'))},
+ async unlink(p){p=name(p);await a('unlink',p);watches.noteUnlink(p)},rmdir,async rename(p,q){await a('rename',name(p,'oldPath'),name(q,'newPath'))},
  async access(p,mode){
   // Capture the public API frame here, before the native task loses the JS stack.
   const callsite=new Error().stack?.split('\n')[0]?.split('@').at(-1);
@@ -305,6 +333,7 @@ const promises={
 };
 for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['opendir','mkdir','mkdtemp','unlink','rmdir'].includes(k)){
    if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
+   if(k==='rmdir')args[1]=validateRmdirOptions(args[1]);
    if(k==='mkdtemp')args[0]=tempPrefix(args[0],args[1]);
    else name(args[0]);
   }
