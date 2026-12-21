@@ -51,6 +51,7 @@ export function receiptText(receipt?: Record<string, unknown> | null): string {
   }
   if (receipt?.status === "conflict") return file ? "Existing file · " + file : "No changes made.";
   if (receipt?.status === "failed") return "Check folder access and available space.";
+  if (receipt?.status === "unknown") return "Check Files before exporting again.";
   return "";
 }
 

@@ -1048,7 +1048,8 @@ const mediaString = value => typeof value === "string" && value.length <= 4096;
 const mediaMap = value => value && typeof value === "object" && !Array.isArray(value);
 function validMediaIndex(key, value) {
   if (!mediaMap(value) || !mediaString(value.status)) return false;
-  if (value.receipt != null && (!mediaMap(value.receipt) ||
+  // Images and Books check their export independently of the browsable index.
+  if (key === "videos.json" && value.receipt != null && (!mediaMap(value.receipt) ||
       !["saved", "failed", "conflict"].includes(value.receipt.status))) return false;
   const images = key === "images.json";
   const books = key === "books.json";
@@ -1283,6 +1284,32 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   const unavailable = new Set();
   const indexes = {images:"images.json", books:"books.json", video:"videos.json"};
+  // Image names identify the original. Excerpt names identify the rendered Markdown.
+  const imageExportPath = id => "Documents/images/image-" + id + ".png";
+  const excerptExportPath = sha256 => "Documents/books/excerpt-" + sha256.slice(0, 12) + ".md";
+  const unconfirmed = "Export unconfirmed.";
+  async function mediaExportReceipt(key, state, {file, bytes, sha256}) {
+    const image = key === indexes.images;
+    // Allow for PNG overhead on a 32-megapixel RGBA canvas. An excerpt
+    // contains three bounded strings and a passage number.
+    const limit = image ? 32 * 1024 * 1024 * 5 : 64 * 1024;
+    if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > limit ||
+        typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) {
+      return {status:"unknown"};
+    }
+    const matches = image ? state.items.some(item => file === imageExportPath(item.id))
+      : file === excerptExportPath(sha256);
+    if (!matches) return {status:"unknown"};
+    try {
+      const actual = await library.readHome(file, bytes);
+      if (actual.byteLength === bytes && await digest(actual) === sha256) {
+        return {status:"saved", file, bytes, sha256};
+      }
+    } catch {
+      // A committed file may be unreadable. Never retry the write or remove it.
+    }
+    return {status:"unknown"};
+  }
   async function loadMedia(key) {
     const empty = key === "images.json" ? {items:[], selected:null, status:"", receipt:null} :
       key === "books.json" ? {shelf:[], current:null, positions:{}, bookmarks:{}, excerpts:[], status:"", receipt:null} :
@@ -1294,6 +1321,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         if (key === "videos.json" && value) {
           value.playing = false;
           if (value.status === "Playing") value.status = "Paused";
+        } else if (value) {
+          const prior = value.receipt;
+          if (prior?.status === "saved") {
+            value.receipt = await mediaExportReceipt(key, value, prior);
+          } else if ((prior != null && !["failed", "conflict"].includes(prior.status)) ||
+              value.status === "Excerpt exported" || value.status.startsWith("Exported · ")) {
+            value.receipt = {status:"unknown"};
+          }
+          if (value.receipt?.status === "unknown") value.status = unconfirmed;
         }
         return value ?? empty;
       }
@@ -1311,6 +1347,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       // A Home export is an independent commit. Report it without claiming
       // that the index was updated or attempting to delete a user file.
       const exported = next.receipt?.status === "saved";
+      if (next.receipt?.status === "unknown") {
+        return {...previous, receipt:next.receipt, status:unconfirmed + " Could not update the library index."};
+      }
       return {...previous, receipt:exported ? next.receipt : null,
         status:exported ? "Export saved. Could not update the library index." :
           "Could not save changes. Check available storage and try again."};
@@ -1989,10 +2028,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       try {
         const png = await renderImage(await readImage(item), item.edits, "export");
         const bytes = await png.arrayBuffer();
-        const file = "Documents/images/image-" + item.id + ".png";
+        const file = imageExportPath(item.id);
+        const sha256 = await digest(bytes);
         await library.writeHome(file, bytes);
-        images.receipt = {status:"saved", file, bytes:bytes.byteLength, sha256:await digest(bytes)};
-        images.status = "Exported · " + item.name;
+        images.receipt = await mediaExportReceipt(indexes.images, images, {file, bytes:bytes.byteLength, sha256});
+        images.status = images.receipt.status === "saved" ? "Exported · " + item.name : unconfirmed;
       } catch (error) {
         images.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:"The destination could not be written."};
         images.status = images.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
@@ -2079,11 +2119,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const excerptText = `${excerpt.text}\n\n— ${excerpt.title} · ${excerpt.chapter} · passage ${excerpt.passage}\n`;
       const bytes = new TextEncoder().encode(excerptText);
       const sha256 = await digest(bytes);
-      const name = `Documents/books/excerpt-${sha256.slice(0, 12)}.md`;
+      const name = excerptExportPath(sha256);
       try {
         await library.writeHome(name, bytes);
-        books.receipt = {status:"saved", file:name, bytes:bytes.byteLength, sha256};
-        books.status = "Excerpt exported";
+        books.receipt = await mediaExportReceipt(indexes.books, books, {file:name, bytes:bytes.byteLength, sha256});
+        books.status = books.receipt.status === "saved" ? "Excerpt exported" : unconfirmed;
       } catch (error) {
         books.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:"The destination could not be written."};
         books.status = books.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
