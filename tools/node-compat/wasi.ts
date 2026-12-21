@@ -1,15 +1,16 @@
 // Spec: docs/specs/node-compat.md
 // Preview 1 imports only operate on the supplied memory and instance-local descriptors.
 import {Buffer} from "node:buffer";
+import {taskSync} from "./bridge.cjs";
 
 type Options = {
   version: "preview1" | "unstable";
   args?: string[]; env?: Record<string,string | undefined>; preopens?: Record<string,string>;
   stdin?: number; stdout?: number; stderr?: number; returnOnExit?: boolean;
 };
-type Import = (...args: number[]) => number;
+type Import = (...args: (number|bigint)[]) => number;
 type Instance = {exports: {memory: WebAssembly.Memory; _start?: () => void; _initialize?: () => void}};
-const BADF = 8, INVAL = 28, IO = 29, NOSYS = 52, OVERFLOW = 61;
+const BADF = 8, NOTCAPABLE = 76, INVAL = 28, IO = 29, NOSYS = 52, OVERFLOW = 61;
 const encoder = new TextEncoder();
 function invalid(name: string, type: string): never {
   const kind = name.includes(".") ? "property" : "argument";
@@ -38,6 +39,23 @@ function strings(values: string[]) {
       return 0;
     },
   };
+}
+
+// Preview 1 filestat uses 64-bit fields with padding after the file type.
+function fileStat(view: DataView, file: number, out: number) {
+  if (out + 64 > view.byteLength) return OVERFLOW;
+  const stat = process.getBuiltinModule("fs").fstatSync(file, {bigint:true});
+  const type = stat.isFile() ? 4 : stat.isDirectory() ? 3 : stat.isCharacterDevice() ? 2 :
+    stat.isBlockDevice() ? 1 : stat.isSymbolicLink() ? 7 : stat.isSocket() ? 6 : 0;
+  view.setBigUint64(out,stat.dev,true);
+  view.setBigUint64(out+8,stat.ino,true);
+  view.setUint8(out+16,type);
+  view.setBigUint64(out+24,stat.nlink,true);
+  view.setBigUint64(out+32,stat.size,true);
+  view.setBigUint64(out+40,stat.atimeNs,true);
+  view.setBigUint64(out+48,stat.mtimeNs,true);
+  view.setBigUint64(out+56,stat.ctimeNs,true);
+  return 0;
 }
 
 export class WASI {
@@ -81,22 +99,100 @@ export class WASI {
       dirs.set(3 + dirs.size, encoder.encode(name));
     }
 
+    const required: Readonly<Record<string, bigint>> = {
+      fd_datasync: 1n, fd_read: 2n, fd_seek: 4n, fd_fdstat_set_flags: 8n,
+      fd_sync: 16n, fd_tell: 32n, fd_write: 64n, fd_advise: 128n, fd_allocate: 256n,
+      fd_filestat_get: 1n << 21n, fd_filestat_set_size: 1n << 22n,
+      fd_filestat_set_times: 1n << 23n, fd_pread: 6n, fd_pwrite: 68n,
+    };
+    type Rights = {base: bigint; inheriting: bigint};
+    const reduced = new Map<number, Rights>();
+    const uint64 = (value: unknown): value is bigint =>
+      typeof value === "bigint" && value >= 0n && value <= 0xffffffffffffffffn;
+    function rights(fd: number): Rights | undefined {
+      const stored = reduced.get(fd);
+      if (stored) return stored;
+      if (!files.has(fd)) return dirs.has(fd) ? {base: 0xfbffe98n, inheriting: 0xfffffffn} : undefined;
+      // These are uvwasi's maximum rights. The file's actual open mode
+      // and Rune grant are enforced separately by every host operation.
+      return {base: 0x8e001ffn, inheriting: 0n};
+    }
+    function setRights(fd: number, base: unknown, inheriting: unknown): number {
+      const current = rights(fd);
+      if (!current) return BADF;
+      if (!uint64(base) || !uint64(inheriting)) return INVAL;
+      if ((base & ~current.base) !== 0n || (inheriting & ~current.inheriting) !== 0n) return NOTCAPABLE;
+      const file = files.get(fd);
+      if (file !== undefined && file >= 3) taskSync("fs.fd.stat",[file,false]);
+      reduced.set(fd, {base, inheriting});
+      return 0;
+    }
+    function fdStat(view: DataView, fd: number, out: number): number {
+      if (out < 0 || out + 24 > view.byteLength) return OVERFLOW;
+      const current = rights(fd);
+      if (!current) return BADF;
+      const file = files.get(fd);
+      const type = file !== undefined ? 4 : 3;
+      if (file !== undefined && file < 3) return NOTCAPABLE;
+      const flags = file === undefined ? 0x8000 : taskSync("fs.fd.status",[file]);
+      view.setUint8(out, type);
+      // Bytes 1 and 4..7 are padding and are preserved.
+      view.setUint16(out + 2, flags, true);
+      view.setBigUint64(out + 8, current.base, true);
+      view.setBigUint64(out + 16, current.inheriting, true);
+      return 0;
+    }
+    function withFile(fd:number, action:(file:number)=>number) {
+      const file = files.get(fd);
+      if (file === undefined) return dirs.has(fd) ? NOTCAPABLE : BADF;
+      // Only a caller-supplied virtual file may be passed to descriptor tasks.
+      if (file < 3) return NOTCAPABLE;
+      return action(file);
+    }
+    function setTimes(fd:number,at:unknown,mt:unknown,flags:number):number {
+      if (!Number.isInteger(flags) || flags < 0 || flags > 15 || (flags & 3) === 3 || (flags & 12) === 12) return INVAL;
+      if (typeof at !== "bigint" || at < 0n || at > 0xffffffffffffffffn) return INVAL;
+      if (typeof mt !== "bigint" || mt < 0n || mt > 0xffffffffffffffffn) return INVAL;
+      return withFile(fd,file=>{
+        const current = fs.fstatSync(file,{bigint:true});
+        const now = BigInt(Date.now()) * 1000000n;
+        const atNs = flags & 1 ? at : flags & 2 ? now : current.atimeNs;
+        const mtNs = flags & 4 ? mt : flags & 8 ? now : current.mtimeNs;
+        fs.futimesSync(file,Number(atNs / 1000000000n),Number(mtNs / 1000000000n));
+        return 0;
+      });
+    }
+    function seek(view:DataView, fd:number, offset:bigint, whence:number, dest:number) {
+      if (dest+8 > view.byteLength) return OVERFLOW;
+      return withFile(fd,file=>{
+        // Decimal strings carry the signed i64 and the result across JSON losslessly.
+        const value = taskSync("fs.fd.seek",[file,offset.toString(),whence]);
+        view.setBigUint64(dest,BigInt(value),true);
+        return 0;
+      });
+    }
+
     // Check the entire vector before doing any I/O. A memory.grow between
     // imports can detach the previous buffer, so never cache its views.
-    function transfer(view: DataView, write: boolean, fd:number, ptr:number, n:number, result:number) {
+    function transfer(view: DataView, write: boolean, fd:number, ptr:number, n:number, result:number, position?:number) {
       const file = files.get(fd);
-      if (file === undefined) return BADF;
+      if (file === undefined) return dirs.has(fd) ? NOTCAPABLE : BADF;
       if (result+4 > view.byteLength || ptr+n*8 > view.byteLength) return OVERFLOW;
-      const vectors: Uint8Array[] = [];
       if (n > 1024) return INVAL;
+      const vectors: Uint8Array[] = [];
       for (let i=0;i<n;i++,ptr+=8) {
         const offset=view.getUint32(ptr,true), length=view.getUint32(ptr+4,true);
+        if (offset+length > view.byteLength) return OVERFLOW;
         vectors.push(new Uint8Array(view.buffer,offset,length));
       }
+      if (position !== undefined && file < 3) return NOTCAPABLE;
       let total = 0;
       for (const bytes of vectors) {
         let count;
-        if (write && (file === 1 || file === 2)) {
+        if (position !== undefined) {
+          count = write ? fs.writeSync(file, bytes, 0, bytes.byteLength, position + total)
+            : fs.readSync(file, bytes, 0, bytes.byteLength, position + total);
+        } else if (write && (file === 1 || file === 2)) {
           (file === 1 ? process.stdout : process.stderr).write(Buffer.from(bytes));
           count = bytes.byteLength;
         } else if (!write && file === 0) {
@@ -150,9 +246,43 @@ export class WASI {
         new Uint8Array(view.buffer,ptr,name.length).set(name);
         return 0;
       },
-      fd_close(_view,fd) { return files.delete(fd) || dirs.delete(fd) ? 0 : BADF; },
+      fd_close(_view,fd) {
+        reduced.delete(fd);
+        return files.delete(fd) || dirs.delete(fd) ? 0 : BADF;
+      },
+      fd_fdstat_get: fdStat,
+      fd_fdstat_set_flags: (_v,fd,flags)=>withFile(fd,file=>{
+        taskSync("fs.fd.setFlags",[file,flags]);
+        return 0;
+      }),
+      fd_renumber(_v,from,to) {
+        if (from === to) return 0;
+        const file = files.get(from), dir = dirs.get(from);
+        if (file === undefined && dir === undefined) return BADF;
+        if (!files.has(to) && !dirs.has(to)) return BADF;
+        // Only replace caller-supplied virtual files. Never close host stdio.
+        const target = files.get(to);
+        if (target !== undefined && target >= 3) fs.closeSync(target);
+        const limit = reduced.get(from);
+        if (limit) reduced.set(to,limit);
+        else reduced.delete(to);
+        reduced.delete(from);
+        if (file !== undefined) {
+          files.delete(from); dirs.delete(to); files.set(to,file);
+        } else {
+          dirs.delete(from); files.delete(to); dirs.set(to,dir!);
+        }
+        return 0;
+      },
       fd_read: (v,fd,p,n,out)=>transfer(v,false,fd,p,n,out),
       fd_write: (v,fd,p,n,out)=>transfer(v,true,fd,p,n,out),
+      fd_pread: (v,fd,p,n,off,out)=>transfer(v,false,fd,p,n,out,off),
+      fd_pwrite: (v,fd,p,n,off,out)=>transfer(v,true,fd,p,n,out,off),
+      fd_tell: (v,fd,out)=>seek(v,fd,0n,1,out),
+      fd_filestat_get: (v,fd,out)=>withFile(fd,file=>fileStat(v,file,out)),
+      fd_filestat_set_size: (_v,fd,size)=>withFile(fd,file=>{ fs.ftruncateSync(file,size); return 0; }),
+      fd_sync: (_v,fd)=>withFile(fd,file=>{ fs.fsyncSync(file); return 0; }),
+      fd_datasync: (_v,fd)=>withFile(fd,file=>{ fs.fdatasyncSync(file); return 0; }),
       proc_exit: (_view,code)=>{
         if (!returnOnExit) process.exit(code);
         this.#code = code;
@@ -161,25 +291,66 @@ export class WASI {
       sched_yield: ()=>0,
     };
     const pending = [
-      "fd_advise","fd_allocate","fd_datasync","fd_fdstat_get","fd_fdstat_set_flags","fd_fdstat_set_rights",
-      "fd_filestat_get","fd_filestat_set_size","fd_filestat_set_times","fd_pread","fd_pwrite","fd_readdir",
-      "fd_renumber","fd_seek","fd_sync","fd_tell","path_create_directory","path_filestat_get",
+      "fd_readdir",
+      "path_create_directory","path_filestat_get",
       "path_filestat_set_times","path_link","path_open","path_readlink","path_remove_directory","path_rename",
       "path_symlink","path_unlink_file","poll_oneoff","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
     ];
-    for (const name of [...Object.keys(calls),...pending]) {
+    for (const name of [...Object.keys(calls),"fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
       this.wasiImport[name] = (...args) => {
         if (!this.#memory) {
           throw Object.assign(new Error("wasi.start() has not been called"), {code:"ERR_WASI_NOT_STARTED"});
         }
         try {
-          return calls[name]?.(new DataView(this.#memory.buffer),...args.map(n=>Number(n)>>>0)) ?? NOSYS;
+          const view = new DataView(this.#memory.buffer);
+          const u32 = (n:number|bigint|undefined)=>Number(n)>>>0;
+          const fd = u32(args[0]);
+          if (name === "fd_fdstat_set_rights") return setRights(fd,args[1],args[2]);
+          const need = required[name];
+          if (need !== undefined) {
+            const current = rights(fd);
+            if (!current) return BADF;
+            if ((current.base & need) !== need) return NOTCAPABLE;
+          }
+          if (name === "fd_seek") {
+            const offset = args[1];
+            if (typeof offset !== "bigint" || BigInt.asIntN(64,offset) !== offset) return INVAL;
+            return seek(view,u32(args[0]),offset,u32(args[2]),u32(args[3]));
+          }
+          if (name === "fd_filestat_set_times") {
+            return setTimes(u32(args[0]),args[1],args[2],u32(args[3]));
+          }
+          if (name === "fd_allocate" || name === "fd_advise") {
+            const [,offset,length] = args;
+            if (typeof offset !== "bigint" || typeof length !== "bigint" || offset < 0n || length < 0n) return INVAL;
+            if (offset + length > BigInt(Number.MAX_SAFE_INTEGER)) return OVERFLOW;
+            return withFile(u32(args[0]),file=>{
+              const range = [file,Number(offset),Number(length)];
+              if (name === "fd_allocate") taskSync("fs.fd.allocate",range);
+              else taskSync("fs.fd.advise",[...range,u32(args[3])]);
+              return 0;
+            });
+          }
+          const position = name === "fd_pread" || name === "fd_pwrite" ? 3 :
+            name === "fd_filestat_set_size" ? 1 : -1;
+          const values = args.map(u32);
+          if (position >= 0) {
+            const value = args[position];
+            if (typeof value !== "bigint" || value < 0n) return INVAL;
+            if (value > BigInt(Number.MAX_SAFE_INTEGER)) return OVERFLOW;
+            values[position] = Number(value);
+          }
+          return calls[name]?.(view,...values) ?? NOSYS;
         } catch (error) {
           if (error === this.#exit) throw error;
           if (error instanceof RangeError) return OVERFLOW;
           const code=(error as NodeJS.ErrnoException).code;
           if (code === "EBADF") return BADF;
           if (code === "EACCES") return 2;
+          if (code === "EINVAL") return INVAL;
+          if (code === "ENOTSUP") return NOSYS;
+          if (code === "EFBIG") return 22;
+          if (code === "EISDIR") return 31;
           if (code) return IO;
           throw error;
         }

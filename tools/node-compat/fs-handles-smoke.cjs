@@ -235,6 +235,16 @@ async function main(){
  assert.strictEqual(new Set(held.map(h=>h.fd)).size,128);
  for(const h of held.slice(8))await h.close();
  await held[7].close();held[7]=await fsp.open(p+'/large','r');
+ const {WASI}=process.getBuiltinModule('wasi');
+ const wasi=new WASI({version:'preview1',stdin:held[0].fd});
+ const memory=new WebAssembly.Memory({initial:1});
+ wasi.initialize({exports:{memory}});
+ const api=wasi.wasiImport;
+ const view=new DataView(memory.buffer);
+ view.setUint32(0,96,true);view.setUint32(4,1,true);
+ assert.strictEqual(api.fd_pread(0,0,1,0n,8),0);
+ assert.strictEqual(api.fd_tell(0,16),0);
+ assert.strictEqual(view.getBigUint64(16,true),0n);
  const privateBuffer=Buffer.alloc(8*1024*1024);
  // The actual OS request may finish before revoke, but this result has not
  // been delivered to JS. Revocation must suppress it even in that case.
@@ -248,6 +258,15 @@ async function main(){
  state({status:'FD_READY_REVOKE',held:8,fd:held[0].fd});await proceed;
  const late=await pending;assert(late.error&&(late.error.code==='EACCES'||late.error.code==='EBADF'));
  assert.strictEqual(privateBuffer[65536],0,'revoked pending result mutated guest buffer');
+ const prior=new Uint8Array(memory.buffer,0,128).slice();
+ for(const status of [api.fd_seek(0,1n,0,16),api.fd_tell(0,16),api.fd_filestat_get(0,32),
+   api.fd_pread(0,0,1,0n,8),api.fd_pwrite(0,0,1,0n,8),api.fd_filestat_set_size(0,1n),
+   api.fd_sync(0),api.fd_datasync(0),api.fd_allocate(0,0n,1n),api.fd_advise(0,0n,1n,0),
+   api.fd_filestat_set_times(0,1n,1n,5),api.fd_fdstat_get(0,32),api.fd_fdstat_set_flags(0,1),
+   api.fd_fdstat_set_rights(0,0n,0n)]){
+   assert(status===2||status===8,'expected EACCES or EBADF from revoked WASI descriptor, got '+status);
+ }
+ assert.deepStrictEqual(new Uint8Array(memory.buffer,0,128),prior);
 
  for(const h of held.slice(0,8)){await assert.rejects(h.read(Buffer.alloc(1)),e=>e.code==='EACCES'||e.code==='EBADF');try{await h.close()}catch(e){assert.strictEqual(e.code,'EBADF')}}
  await assert.rejects(fsp.open(p+'/small','r'),e=>e.code==='EACCES');
