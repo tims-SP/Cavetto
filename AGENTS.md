@@ -47,6 +47,7 @@ Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量应�
 
 | 改动范围 | 入口 |
 |---|---|
+| 操作与测试 | [全局功能地图](docs/FEATURE_MAP.zh-CN.md) · [维护与生成](docs/product/README.md#feature-map) |
 | Rust | [Rust 工程规范](docs/RUST_STYLE.md) |
 | TypeScript、JavaScript、Solid 或相关公共 API 文档 | [TS / JS 工程规范](docs/TYPESCRIPT_STYLE.md) |
 | 测试、回放、视觉验收 | [Evidence 与测试](docs/specs/evidence-replay-and-testing.md) §3 |

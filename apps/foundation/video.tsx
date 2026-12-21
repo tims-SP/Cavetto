@@ -1,3 +1,4 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { start, Heading, Action } from "./app.tsx";
 import { Show, createSignal } from "solid-js";
 
@@ -24,6 +25,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   const [pos, setPos] = createSignal(0);
   const count = () => state().playlist.length;
   const item = () => count() ? state().playlist[pos() % count()] : undefined;
+  const current = () => state().playlist.find(entry => entry.id === state().current);
   const move = (delta: number) => count() && setPos((pos() + delta + count()) % count());
   const nextImport = () => (state().available || [])[0] || "";
   return (
@@ -38,7 +40,14 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
         <Action id="video-select" onClick={() => request("video_select", { id: item()?.id })}>Select</Action>
       </row>
       <Show when={item()} fallback={<label color="#536B66">No videos in the playlist.</label>}>
-        <label id="video-title" fontSize={18} color="#163F36">{item()?.title}</label>
+        <label id="video-title" fontSize={18} color="#163F36">{`Candidate · ${item()?.title}`}</label>
+      </Show>
+      <Show when={current()}>
+        <label id="video-current" color="#163F36">{`Current · ${current()?.title}`}</label>
+        <row flexWrap={true} gap={8}>
+          <Action id="video-playlist-previous" onClick={() => request("video_previous")}>Previous video</Action>
+          <Action id="video-playlist-next" onClick={() => request("video_next")}>Next video</Action>
+        </row>
       </Show>
       <label id="video-position" color="#46655F">{`${Number(state().position || 0).toFixed(1)}s · ${state().playing ? "Playing" : "Paused"}`}</label>
       <row flexWrap={true} gap={8}>
@@ -49,7 +58,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
         <Action id="video-subtitle" onClick={() => request("video_subtitle", { text: SAMPLE_SUBTITLE })}>
           {state().subtitle_loaded ? "Subtitle loaded" : "Load subtitle"}
         </Action>
-        <Action id="video-remove" onClick={() => request("video_remove", { id: item()?.id })}>Remove</Action>
+        <Action id="video-remove" onClick={() => request("video_remove", { id: item()?.id })}>Remove candidate</Action>
       </row>
       <Show when={state().receipt}>
         <label id="video-receipt" value={JSON.stringify(state().receipt)} color="#145E52">{JSON.stringify(state().receipt)}</label>

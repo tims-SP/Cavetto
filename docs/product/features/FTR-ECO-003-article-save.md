@@ -1,6 +1,6 @@
 # FTR-ECO-003 — Read, collect and save a local feed article
 
-The first [Core product slice](../../specs/runtime-and-core.md) runs four trusted, separately loaded bundles. Delivery status and test ownership live in [the product catalog](../catalog.json).
+The [Core article workflow](../../specs/runtime-and-core.md) uses four trusted applications within the [eight-application workspace](FTR-ECO-002-foundation-workspace.md). Delivery status and test ownership live in [the product catalog](../catalog.json).
 
 ## User contract
 

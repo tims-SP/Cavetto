@@ -1,3 +1,4 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { start, Heading, Action } from "./app.tsx";
 import { Show, createSignal } from "solid-js";
 
@@ -28,23 +29,36 @@ interface ImageState {
 
 start<ImageState>({ items: [], available: [], selected: null }, (state, request) => {
   const [pos, setPos] = createSignal(0);
-  const count = () => state().items.length;
-  const item = () => count() ? state().items[pos() % count()] : undefined;
+  const [showHidden, setShowHidden] = createSignal(false);
+  const items = () => state().items.filter(entry => entry.hidden === showHidden());
+  const count = () => items().length;
+  const item = () => count() ? items()[pos() % count()] : undefined;
   const move = (delta: number) => count() && setPos((pos() + delta + count()) % count());
   const nextImport = () => (state().available || [])[0] || "";
   return (
     <column id="images" gap={8} minWidth={0}>
       <Heading>Image library</Heading>
-      <label id="image-count" color="#46655F">{`Images · ${count()}`}</label>
+      <label id="image-count" color="#46655F">{`${showHidden() ? "Hidden" : "Images"} · ${count()}`}</label>
       <label id="image-candidate" color="#5C6F6B">{nextImport() || "Place an image in the library to import."}</label>
       <row flexWrap={true} gap={8}>
         <Action id="image-import" onClick={() => request("images_import", { path: nextImport() })}>Import</Action>
+        <Action id="image-hidden-library" onClick={() => { setPos(0); setShowHidden(!showHidden()); }}>
+          {showHidden() ? "Back to library" : "Hidden images"}
+        </Action>
         <Action id="image-prev" onClick={() => move(-1)}>Previous</Action>
         <Action id="image-next" onClick={() => move(1)}>Next</Action>
       </row>
-      <Show when={item()} fallback={<label color="#536B66">No images yet.</label>}>
+      <Show when={item()} fallback={<label color="#536B66">No images in this view.</label>}>
         <label id="image-name" fontSize={18} color="#163F36">{item()?.name}</label>
         <label id="image-meta" color="#46655F">{item()?.meta}</label>
+        <row flexWrap={true} align="center" gap={8}>
+          <label id="image-brightness" color="#46655F">{`Brightness · ${item()?.edits.brightness ?? 0}`}</label>
+          <Action id="image-darker" onClick={() => request("images_edit", { id: item()?.id, edit: "brightness_down" })}>Darker</Action>
+          <Action id="image-brighter" onClick={() => request("images_edit", { id: item()?.id, edit: "brightness_up" })}>Brighter</Action>
+          <Action id="image-hidden" onClick={() => request("images_edit", { id: item()?.id, edit: "hidden" })}>
+            {item()?.hidden ? "Unhide" : "Hide"}
+          </Action>
+        </row>
         <label id="image-labels" color="#46655F">{item()?.labels}</label>
         <row flexWrap={true} gap={8}>
           <Action id="image-select" onClick={() => request("images_select", { id: item()?.id })}>Select</Action>

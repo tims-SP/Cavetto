@@ -101,6 +101,7 @@ The linked designs include future work. Check the [feature catalog](docs/product
 ## Feature specification system & Agent navigation
 
 - **Coding Agent guide**: [`AGENTS.md`](AGENTS.md)
+- [Global feature map · 全局功能地图](docs/FEATURE_MAP.zh-CN.md) links user actions, platform coverage, implementation, tests and tracked issues.
 - **Documentation map**: [`docs/README.md`](docs/README.md)
 - **Feature catalog (generated view)**: [`docs/product/feature-catalog.md`](docs/product/feature-catalog.md) (single structured source of truth: [`docs/product/catalog.json`](docs/product/catalog.json))
 

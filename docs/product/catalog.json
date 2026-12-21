@@ -2509,7 +2509,8 @@
       "aliases": [
         "Solid 2 Renderer",
         "SolidJS 2.0",
-        "通用渲染器"
+        "通用渲染器",
+        "Solid 列表示例"
       ],
       "couplings": [
         "DOM-SCN",
@@ -2521,7 +2522,19 @@
         "shared/scene.d.ts#SceneNode",
         "shared/workload.ts#runBenchmark",
         "apps/solid/App.tsx#App"
-      ]
+      ],
+      "navigation": {
+        "name": "SolidJS 2.0 通用渲染器",
+        "entry": "应用 TSX → 场景变更",
+        "targets": {
+          "Windows": "目标平台",
+          "Linux": "目标平台",
+          "macOS": "目标平台",
+          "Android": "目标平台",
+          "iOS": "目标平台",
+          "Web": "目标平台"
+        }
+      }
     },
     {
       "id": "FTR-FRM-005",
@@ -2700,14 +2713,29 @@
         "crates/cavetto-scene-mutation/src/lib.rs::Mutation::Remove",
         "crates/cavetto-scene-mutation/src/lib.rs::Mutation::Attribute",
         "crates/cavetto-scene-mutation/src/lib.rs::Mutation::Event"
-      ]
+      ],
+      "navigation": {
+        "name": "场景树事务批处理、原子提交和失败回滚",
+        "entry": "场景变更批次",
+        "issues": [
+          60
+        ],
+        "targets": {
+          "Windows": "共享实现",
+          "Linux": "共享实现",
+          "macOS": "共享实现",
+          "Android": "共享实现",
+          "iOS": "共享实现",
+          "Web": "共享实现"
+        }
+      }
     },
     {
       "id": "FTR-SCN-002",
       "title": "Cavetto GPUI Host Renderer",
       "domain": "DOM-SCN",
       "capability": "GPUI Host Rendering",
-      "summary": "Reusable Rust Host Renderer consuming committed Scene revisions to render complete interactive Solid (primary) and Svelte (second) UIs in GPUI with persistent NodeHostState.",
+      "summary": "Reusable Rust Host Renderer consuming committed Scene revisions to render interactive Solid UI in GPUI with persistent NodeHostState.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -2792,7 +2820,22 @@
         "crates/cavetto-gpui-host-renderer/src/backend.rs::GpuiUiBackend::new",
         "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity"
-      ]
+      ],
+      "navigation": {
+        "name": "GPUI 宿主渲染器与节点状态",
+        "entry": "窗口绘制",
+        "issues": [
+          61
+        ],
+        "targets": {
+          "Windows": "Win32 / DX11",
+          "Linux": "Xvfb / Lavapipe",
+          "macOS": "Cocoa / Metal",
+          "Android": "Vulkan / GLES",
+          "iOS": "模拟器 Metal",
+          "Web": "Chrome WebGL2"
+        }
+      }
     },
     {
       "id": "FTR-SCN-003",
@@ -2872,7 +2915,19 @@
         "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable::compositor_telemetry_snapshot",
         "crates/cavetto-gpui-host-renderer/src/renderer.rs::render_scene_tree",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::UiBackendIdentity"
-      ]
+      ],
+      "navigation": {
+        "name": "布局、可见性、裁剪和几何边界",
+        "entry": "界面检查 → 布局边界",
+        "targets": {
+          "Windows": "宿主验证",
+          "Linux": "宿主验证",
+          "macOS": "宿主验证",
+          "Android": "模拟器",
+          "iOS": "模拟器",
+          "Web": "浏览器验证"
+        }
+      }
     },
     {
       "id": "FTR-SCN-004",
@@ -2942,7 +2997,19 @@
         "crates/cavetto-scene-mutation/src/contract.rs::NodeCategory::Button",
         "crates/cavetto-scene-mutation/src/contract.rs::OverlaySpec",
         "schemas/gcp/0.1/element.schema.json#/$defs/bounds"
-      ]
+      ],
+      "navigation": {
+        "name": "界面语义树与快照差异",
+        "entry": "界面检查 → 语义树",
+        "targets": {
+          "Windows": "共享语义模型",
+          "Linux": "共享语义模型",
+          "macOS": "共享语义模型",
+          "Android": "共享语义模型",
+          "iOS": "共享语义模型",
+          "Web": "共享语义模型"
+        }
+      }
     },
     {
       "id": "FTR-INP-001",
@@ -3025,7 +3092,19 @@
         "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
-      ]
+      ],
+      "navigation": {
+        "name": "宿主与脚本双向事件桥",
+        "entry": "宿主输入 → 事件派发",
+        "targets": {
+          "Windows": "宿主验证",
+          "Linux": "宿主验证",
+          "macOS": "宿主验证",
+          "Android": "模拟器",
+          "iOS": "模拟器",
+          "Web": "浏览器验证"
+        }
+      }
     },
     {
       "id": "FTR-INP-002",
@@ -3113,7 +3192,7 @@
         "cargo test -p cavetto-gpui-host-renderer (target_and_bubble_dispatch_preserves_order_and_epoch)",
         "npm run test:protocol (CAVETTO_MUTATION_PROTOCOL_OK)"
       ],
-      "platforms": "Shared across all four framework adapters.",
+      "platforms": "Shared Scene event bridge and Solid renderer. Platform-specific input delivery is verified separately.",
       "aliases": [
         "Event Listener Lifecycle",
         "事件监听生命周期"
@@ -3129,7 +3208,11 @@
         "crates/cavetto-gpui-host-renderer/src/renderer.rs::EventDispatcherFn",
         "crates/cavetto-dev-host/src/js_queue.rs::JsQueue",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
-      ]
+      ],
+      "navigation": {
+        "name": "监听器注册、替换和销毁",
+        "entry": "节点挂载、更新与卸载"
+      }
     },
     {
       "id": "FTR-INP-004",
@@ -3197,7 +3280,22 @@
         "crates/cavetto-scene-mutation/src/contract.rs::InteractionState",
         "crates/cavetto-gpui-host-renderer/src/renderer.rs::EventDispatcherFn",
         "schemas/gcp/0.1/event.schema.json#/properties/type"
-      ]
+      ],
+      "navigation": {
+        "name": "框架刷新、场景提交、布局及帧完成的分阶段确认",
+        "entry": "输入回执 → 等待界面更新",
+        "issues": [
+          60
+        ],
+        "targets": {
+          "Windows": "共享实现",
+          "Linux": "共享实现",
+          "macOS": "共享实现",
+          "Android": "共享实现",
+          "iOS": "共享实现",
+          "Web": "共享实现"
+        }
+      }
     },
     {
       "id": "FTR-DEV-001",
@@ -3282,7 +3380,11 @@
         "crates/cavetto-core/src/execution.rs::SourceGeneration::prepare",
         "crates/cavetto-runtime/src/session.rs::SessionState::advance_generation",
         "crates/cavetto-runtime/src/session.rs::SessionState::acquire_lease"
-      ]
+      ],
+      "navigation": {
+        "name": "会话、执行代次与分级控制租约",
+        "entry": "session.status 与 session.lease.acquire"
+      }
     },
     {
       "id": "FTR-DEV-002",
@@ -3346,7 +3448,11 @@
         "crates/cavetto-runtime/src/lib.rs::QueryCriteria",
         "crates/cavetto-runtime/src/protocol.rs::HostDriver",
         "crates/cavetto-dev-cli/src/main.rs::Cli"
-      ]
+      ],
+      "navigation": {
+        "name": "对象检查、分页、循环引用和脱敏",
+        "entry": "inspect.read 与 inspect.expand"
+      }
     },
     {
       "id": "FTR-DEV-003",
@@ -3407,7 +3513,19 @@
         "shared/scene.d.ts#SceneNode",
         "shared/workload.ts#runBenchmark",
         "apps/solid/App.tsx#App"
-      ]
+      ],
+      "navigation": {
+        "name": "Solid 组件、响应式状态和源码定位",
+        "entry": "组件检查与 source.lookup",
+        "targets": {
+          "Windows": "宿主目标",
+          "Linux": "宿主目标",
+          "macOS": "宿主目标",
+          "Android": "宿主目标",
+          "iOS": "宿主目标",
+          "Web": "宿主目标"
+        }
+      }
     },
     {
       "id": "FTR-DEV-004",
@@ -3468,7 +3586,11 @@
         "crates/cavetto-runtime/src/lib.rs::CavettoRuntime::bind",
         "crates/cavetto-runtime/src/protocol.rs::HostDriver",
         "crates/cavetto-dev-cli/src/main.rs::Cli"
-      ]
+      ],
+      "navigation": {
+        "name": "应用调试数据、监视、差异与历史",
+        "entry": "state.read 与 inspect.history"
+      }
     },
     {
       "id": "FTR-DEV-005",
@@ -3543,7 +3665,17 @@
         "crates/cavetto-spidermonkey/src/debug.rs::DebugCmd",
         "crates/cavetto-dev-mcp/src/lib.rs::handle_mcp_jsonrpc",
         "crates/cavetto-dev-mcp/src/lib.rs::RemoteEndpointConfig"
-      ]
+      ],
+      "navigation": {
+        "name": "断点、暂停、单步、栈帧求值与变量修改",
+        "entry": "debug.pause 与 debug.stack",
+        "issues": [
+          57
+        ],
+        "targets": {
+          "Web": "不支持暂停"
+        }
+      }
     },
     {
       "id": "FTR-TST-001",
@@ -3612,7 +3744,11 @@
         "crates/cavetto-runtime/src/scenario.rs::ScenarioOutcome",
         "crates/cavetto-test-sdk/src/lib.rs::CavettoTestClient::observe",
         "packages/cavetto-test-sdk/src/index.ts#ScenarioSpec"
-      ]
+      ],
+      "navigation": {
+        "name": "测试数据装载、注入与清理",
+        "entry": "fixture.apply"
+      }
     },
     {
       "id": "FTR-TST-002",
@@ -3687,7 +3823,11 @@
         "crates/cavetto-runtime/src/scenario.rs::ScenarioOutcome",
         "crates/cavetto-test-sdk/src/lib.rs::CavettoTestClient::observe",
         "packages/cavetto-test-sdk/src/index.ts#ScenarioSpec"
-      ]
+      ],
+      "navigation": {
+        "name": "依赖替换、模拟和故障注入",
+        "entry": "mock.install"
+      }
     },
     {
       "id": "FTR-TST-003",
@@ -3749,7 +3889,11 @@
         "crates/cavetto-runtime/src/test_control.rs::RouteEntryMode",
         "crates/cavetto-runtime/src/test_control.rs::RouteState",
         "crates/cavetto-runtime/src/test_control.rs::TestControlEngine"
-      ]
+      ],
+      "navigation": {
+        "name": "类型化测试钩子",
+        "entry": "测试生命周期与干预钩子"
+      }
     },
     {
       "id": "FTR-TST-004",
@@ -3807,7 +3951,11 @@
         "crates/cavetto-runtime/src/test_control.rs::RouteEntryMode",
         "crates/cavetto-runtime/src/test_control.rs::RouteState",
         "crates/cavetto-runtime/src/test_control.rs::TestControlEngine"
-      ]
+      ],
+      "navigation": {
+        "name": "普通导航、深链接和测试入口",
+        "entry": "test_control.route.navigate"
+      }
     },
     {
       "id": "FTR-TST-005",
@@ -3889,7 +4037,11 @@
         "crates/cavetto-runtime/src/test_control.rs::FaultRule",
         "crates/cavetto-runtime/src/test_control.rs::DependencyOverride",
         "crates/cavetto-test-sdk/src/lib.rs::CavettoTestClient::observe"
-      ]
+      ],
+      "navigation": {
+        "name": "场景脚本、独立回放与断言",
+        "entry": "scenario.run"
+      }
     },
     {
       "id": "FTR-OBS-001",
@@ -3962,7 +4114,11 @@
         "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
         "schemas/evidence/0.1/log.schema.json#/properties/severity",
         "schemas/dev-runtime/0.1/evidence-status.schema.json#/properties/status"
-      ]
+      ],
+      "navigation": {
+        "name": "函数与依赖调用跟踪",
+        "entry": "函数与依赖调用记录"
+      }
     },
     {
       "id": "FTR-OBS-002",
@@ -4037,7 +4193,11 @@
         "schemas/evidence/0.1/span.schema.json#/$defs/started",
         "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
         "schemas/dev-runtime/0.1/evidence-status.schema.json#/properties/status"
-      ]
+      ],
+      "navigation": {
+        "name": "结构化日志和审计事件",
+        "entry": "日志与权限审计"
+      }
     },
     {
       "id": "FTR-OBS-003",
@@ -4124,7 +4284,11 @@
         "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
         "schemas/evidence/0.1/log.schema.json#/properties/severity",
         "schemas/dev-runtime/0.1/evidence-status.schema.json#/properties/status"
-      ]
+      ],
+      "navigation": {
+        "name": "因果链与分阶段操作回执",
+        "entry": "trace.query 与操作回执"
+      }
     },
     {
       "id": "FTR-OBS-004",
@@ -4207,7 +4371,11 @@
         "crates/cavetto-evidence-store/src/visual.rs::GoldenManifest",
         "crates/cavetto-evidence-store/src/visual.rs::GoldenCompareOutcome",
         "crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png"
-      ]
+      ],
+      "navigation": {
+        "name": "界面观测与实际帧捕获",
+        "entry": "ui.observe 与 ui.capture_frame"
+      }
     },
     {
       "id": "FTR-OBS-005",
@@ -4307,7 +4475,19 @@
         "schemas/evidence/0.1/event.schema.json#/$defs/operationStage",
         "schemas/evidence/0.1/log.schema.json#/properties/severity",
         "schemas/dev-runtime/0.1/evidence-status.schema.json#/properties/status"
-      ]
+      ],
+      "navigation": {
+        "name": "SQLite 证据持久化与产物存储",
+        "entry": "证据库与 evidence.artifact.read",
+        "targets": {
+          "Windows": "SQLite 基线",
+          "Linux": "SQLite 基线",
+          "macOS": "SQLite 基线",
+          "Android": "单独验证",
+          "iOS": "单独验证",
+          "Web": "单独验证"
+        }
+      }
     },
     {
       "id": "FTR-IFC-001",
@@ -4365,7 +4545,8 @@
       "aliases": [
         "Dev Runtime Protocol",
         "HostDriver",
-        "开发运行时协议"
+        "开发运行时协议",
+        "平台与调试"
       ],
       "couplings": [
         "DOM-DEV",
@@ -4376,8 +4557,21 @@
         "crates/cavetto-runtime/src/lib.rs::CavettoRuntime::bind",
         "crates/cavetto-runtime/src/lib.rs::ObserveOptions",
         "crates/cavetto-runtime/src/lib.rs::QueryCriteria",
-        "crates/cavetto-dev-cli/src/main.rs::Cli"
-      ]
+        "crates/cavetto-dev-cli/src/main.rs::Cli",
+        "crates/cavetto-runtime/src/lib.rs::CavettoRuntime::dispatch_inner"
+      ],
+      "navigation": {
+        "name": "版本化开发协议",
+        "entry": "开发客户端与运行时通信",
+        "targets": {
+          "Windows": "原生回环",
+          "Linux": "原生回环",
+          "macOS": "原生回环",
+          "Android": "传输适配",
+          "iOS": "传输适配",
+          "Web": "传输适配"
+        }
+      }
     },
     {
       "id": "FTR-IFC-002",
@@ -4451,7 +4645,16 @@
         "crates/cavetto-runtime/src/lib.rs::ObserveOptions",
         "crates/cavetto-runtime/src/lib.rs::QueryCriteria",
         "crates/cavetto-runtime/src/protocol.rs::HostDriver"
-      ]
+      ],
+      "navigation": {
+        "name": "cavetto-dev 命令行",
+        "entry": "cavetto-dev",
+        "targets": {
+          "Windows": "桌面开发宿主",
+          "Linux": "桌面开发宿主",
+          "macOS": "桌面开发宿主"
+        }
+      }
     },
     {
       "id": "FTR-IFC-003",
@@ -4511,7 +4714,9 @@
       "aliases": [
         "MCP Adapter",
         "Remote MCP Endpoint",
-        "MCP 接口"
+        "MCP 接口",
+        "MCP 日志",
+        "MCP 工具目录"
       ],
       "couplings": [
         "DOM-DEV",
@@ -4523,7 +4728,11 @@
         "crates/cavetto-runtime/src/debugger.rs::DebugPauseController",
         "crates/cavetto-spidermonkey/src/debug.rs::DebugControl",
         "crates/cavetto-spidermonkey/src/debug.rs::DebugCmd"
-      ]
+      ],
+      "navigation": {
+        "name": "MCP 适配、本地标准输入输出与远程流式 HTTP",
+        "entry": "本地 stdio 与远程 Streamable HTTP。PR #167 原型从桌面顶栏 Control 或 iPhone 底部「控制」进入 MCP 独立页，查看工具目录、模拟连接与本地日志"
+      }
     },
     {
       "id": "FTR-IFC-004",
@@ -4598,7 +4807,11 @@
         "crates/cavetto-runtime/src/test_control.rs::DependencyOverride",
         "crates/cavetto-runtime/src/scenario.rs::ScenarioOutcome",
         "crates/cavetto-test-sdk/src/lib.rs::CavettoTestClient::observe"
-      ]
+      ],
+      "navigation": {
+        "name": "Rust 与 TypeScript 测试 SDK",
+        "entry": "Rust 与 TypeScript 测试客户端"
+      }
     },
     {
       "id": "FTR-IFC-005",
@@ -4656,14 +4869,23 @@
         "tools/matrix_spec.json#/targets",
         "tools/extract_apple_present.py::extract_present_probe",
         "tools/patch_zed_apple_present.py::main"
-      ]
+      ],
+      "navigation": {
+        "name": "临时 CI 运行器 SSH 诊断",
+        "entry": "CI 临时调试会话",
+        "targets": {
+          "Windows": "CI",
+          "Linux": "CI",
+          "macOS": "CI"
+        }
+      }
     },
     {
       "id": "FTR-IFC-006",
       "title": "Feature Catalog & Traceability Validator",
       "domain": "DOM-IFC",
       "capability": "Catalog & Traceability Tooling",
-      "summary": "Validates docs/product/catalog.json schema, DAG acyclicity, depends_on/enables symmetry, file paths, project document ownership and Markdown links, and read-only Markdown index freshness. Contract ownership and direct dependency validation; bounded --context and --impact queries for registered entities.",
+      "summary": "Validates docs/product/catalog.json schema, DAG acyclicity, depends_on/enables symmetry, file paths, project document ownership, Markdown links, and read-only Markdown index freshness. Contract ownership and direct dependency validation; bounded --context and --impact queries for registered entities. Generates the Chinese feature map and checks entry points, task references and registry coverage.",
       "complexity": "simple",
       "status": {
         "decision": "accepted",
@@ -4693,7 +4915,8 @@
         "tools/tests/test_docs_catalog.py::TestDocsCatalog::test_document_ownership_requires_existing_entry_points",
         ".github/workflows/docs-catalog-check.yml",
         "tools/tests/test_docs_catalog.py::TestDocsCatalog::test_query_trace_resolves_alias_feature_and_reverse_file_path",
-        "tools/tests/test_docs_catalog.py::TestDocsCatalog::test_verify_code_ref_validates_symbols_and_json_pointers"
+        "tools/tests/test_docs_catalog.py::TestDocsCatalog::test_verify_code_ref_validates_symbols_and_json_pointers",
+        "tools/tests/test_feature_map.py"
       ],
       "evidence": [
         "python3 tools/docs_catalog.py --check",
@@ -4706,6 +4929,9 @@
         "Traceability Validator",
         "目录与架构边界校验",
         "全局追溯",
+        "全局功能地图",
+        "FEATURE_MAP.zh-CN.md",
+        "双向引用",
         "文档归属",
         "AGENTS.md"
       ],
@@ -4722,8 +4948,19 @@
         "tools/docs_catalog.py::check_inline_concept_citations",
         "tools/docs_catalog.py::render_feature_catalog_markdown",
         "schemas/docs/0.1/catalog.schema.json#/$defs/concept",
-        "docs/product/catalog.json#/features"
-      ]
+        "docs/product/catalog.json#/features",
+        "tools/feature_map.py::render_feature_map",
+        "schemas/docs/0.1/catalog.schema.json#/$defs/navigation",
+        "tools/feature_map.py::foundation_actions",
+        "tools/feature_map.py::registries"
+      ],
+      "navigation": {
+        "name": "功能目录、架构检查与全链路追溯",
+        "entry": "全局功能地图与 docs_catalog.py --trace",
+        "targets": {
+          "Linux": "CI"
+        }
+      }
     },
     {
       "id": "FTR-PLT-001",
@@ -4811,7 +5048,22 @@
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
         "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics"
-      ]
+      ],
+      "navigation": {
+        "name": "六端发布打包与二进制校验",
+        "entry": "发布流程 → 包与架构检查",
+        "issues": [
+          57
+        ],
+        "targets": {
+          "Windows": "x86_64，ARM64 不支持",
+          "Linux": "x86_64 / aarch64",
+          "macOS": "arm64 / x86_64",
+          "Android": "arm64-v8a / x86_64，v7a 不支持",
+          "iOS": "模拟器与设备打包",
+          "Web": "wasm32"
+        }
+      }
     },
     {
       "id": "FTR-PLT-002",
@@ -4882,7 +5134,19 @@
         "tools/patch_zed_android.py::main",
         "tools/prepare_gpui_source.py::main",
         "tools/patch_zed_apple_present.py::main"
-      ]
+      ],
+      "navigation": {
+        "name": "六端对齐 Zed GPUI v1.30.2",
+        "entry": "各平台宿主构建",
+        "targets": {
+          "Windows": "目标平台",
+          "Linux": "目标平台",
+          "macOS": "目标平台",
+          "Android": "目标平台",
+          "iOS": "目标平台",
+          "Web": "目标平台"
+        }
+      }
     },
     {
       "id": "FTR-PLT-003",
@@ -4956,14 +5220,21 @@
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
         "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics"
-      ]
+      ],
+      "navigation": {
+        "name": "Android GPUI 后端与图形适配",
+        "entry": "Android 宿主启动",
+        "targets": {
+          "Android": "AVD"
+        }
+      }
     },
     {
       "id": "FTR-PLT-004",
       "title": "Layered T0-T3 Benchmark & G1-G5 Matrix Gate",
       "domain": "DOM-PLT",
       "capability": "Performance & Acceptance Gates",
-      "summary": "Same-SHA 18-cell benchmark collector enforcing matched controls, immediate_burst coalescing, T0-T3 percentiles, and T4=null integrity.",
+      "summary": "Same-SHA benchmark collectors checking workload coverage, matched controls, immediate_burst coalescing, T0-T3 percentiles and T4=null integrity.",
       "complexity": "complex",
       "status": {
         "decision": "accepted",
@@ -5046,7 +5317,7 @@
         "历史（Hermes 时期）：GitHub Actions Run 47732716122 (4/4 jobs, 84 records across Linux Chrome/Firefox/Native-Hermes and macOS-15 Chrome/Firefox/Safari/Native-Hermes x native-js/hermes-wasm-hbc x Solid/Svelte/Vue/React + T5 stress limits; T4=null)",
         "benchmarks/results/motion-host/README.md — local Linux Chromium and GPUI Host stages, 1,260 paint observations and 42 B4 clicks. No T4 measurement."
       ],
-      "platforms": "6 live platforms (Linux, Web, macOS, iOS Simulator, Windows, Android KVM AVD) x 4 frameworks (Solid, Svelte, Vue, React) + 66-component UIKit on real cavetto-gpui-host-renderer; historical 18-cell BenchView baseline retained for reference.",
+      "platforms": "Linux, Web, macOS, iOS Simulator, Windows and Android KVM AVD. Historical 18-cell BenchView and multi-framework results are retained for comparison.",
       "aliases": [
         "Layered Benchmark",
         "T0-T3 Matrix Gate",
@@ -5071,7 +5342,22 @@
         "tools/collect_standard_baseline.py::collect",
         "tools/collect_perf_baseline.py::validate_cell",
         "schemas/bench/cavetto-browser-benchmark-v1.schema.json#/properties/metrics"
-      ]
+      ],
+      "navigation": {
+        "name": "T0–T3 分层基准与 G1–G5 矩阵检查",
+        "entry": "基准采集与矩阵报告",
+        "issues": [
+          60
+        ],
+        "targets": {
+          "Windows": "桌面基准",
+          "Linux": "桌面基准",
+          "macOS": "桌面基准",
+          "Android": "KVM AVD",
+          "iOS": "模拟器",
+          "Web": "Web 基准"
+        }
+      }
     },
     {
       "id": "FTR-PLT-005",
@@ -5133,7 +5419,15 @@
         "tools/patch_zed_apple_present.py::main",
         "tools/extract_apple_present.py::extract_present_probe",
         "tools/matrix_spec.json#/targets"
-      ]
+      ],
+      "navigation": {
+        "name": "Apple Metal T4 可选诊断探针",
+        "entry": "Apple 可选呈现延迟诊断",
+        "targets": {
+          "macOS": "可选诊断",
+          "iOS": "模拟器"
+        }
+      }
     },
     {
       "id": "FTR-UIK-001",
@@ -5193,7 +5487,11 @@
         "packages/ui-kit/solid/motion.tsx#MotionGroup",
         "packages/ui-kit/registry.json#/components",
         "apps/uikit-showcase/App.tsx#UIKitShowcaseApp"
-      ]
+      ],
+      "navigation": {
+        "name": "shadcn/ui 上游基线、许可与适配",
+        "entry": "上游组件来源与许可"
+      }
     },
     {
       "id": "FTR-UIK-002",
@@ -5259,7 +5557,11 @@
         "docs/ui-kit/baseline-pin.json#/commit",
         "docs/design-system/INTERACTION_MODEL.md",
         "docs/design-system/VISUAL_LANGUAGE.md"
-      ]
+      ],
+      "navigation": {
+        "name": "设计令牌、主题、字体与样式变体",
+        "entry": "主题、字体和样式"
+      }
     },
     {
       "id": "FTR-UIK-003",
@@ -5335,7 +5637,14 @@
         "docs/ui-kit/baseline-pin.json#/commit",
         "docs/design-system/INTERACTION_MODEL.md",
         "docs/design-system/VISUAL_LANGUAGE.md"
-      ]
+      ],
+      "navigation": {
+        "name": "宿主布局、焦点、虚拟列表与绘制原语",
+        "entry": "宿主控件原语",
+        "issues": [
+          61
+        ]
+      }
     },
     {
       "id": "FTR-UIK-004",
@@ -5405,7 +5714,11 @@
         "packages/ui-kit/registry.json#/components",
         "apps/uikit-showcase/App.tsx#UIKitShowcaseApp",
         "docs/ui-kit/baseline-pin.json#/commit"
-      ]
+      ],
+      "navigation": {
+        "name": "基础与表单组件",
+        "entry": "组件展示应用 → 基础与输入"
+      }
     },
     {
       "id": "FTR-UIK-005",
@@ -5475,7 +5788,11 @@
         "packages/ui-kit/registry.json#/components",
         "apps/uikit-showcase/App.tsx#UIKitShowcaseApp",
         "docs/ui-kit/baseline-pin.json#/commit"
-      ]
+      ],
+      "navigation": {
+        "name": "浮层和复合交互组件",
+        "entry": "组件展示应用 → 浮层"
+      }
     },
     {
       "id": "FTR-UIK-006",
@@ -5544,7 +5861,11 @@
         "packages/ui-kit/registry.json#/components",
         "apps/uikit-showcase/App.tsx#UIKitShowcaseApp",
         "docs/ui-kit/baseline-pin.json#/commit"
-      ]
+      ],
+      "navigation": {
+        "name": "数据、日期、可视化和内容组件",
+        "entry": "组件展示应用 → 数据与内容"
+      }
     },
     {
       "id": "FTR-UIK-007",
@@ -5603,7 +5924,11 @@
         "packages/ui-kit/solid/motion.tsx#MotionGroup",
         "apps/uikit-showcase/App.tsx#UIKitShowcaseApp",
         "docs/ui-kit/baseline-pin.json#/commit"
-      ]
+      ],
+      "navigation": {
+        "name": "组件注册表与依赖信息",
+        "entry": "UI Kit 注册表"
+      }
     },
     {
       "id": "FTR-UIK-008",
@@ -5660,7 +5985,9 @@
       "platforms": "Solid 2.0 UI Kit source verified across Node/TS contracts and GPUI Host Renderer.",
       "aliases": [
         "Solid 2 UI Kit Conformance",
-        "UI Kit 一致性"
+        "UI Kit 一致性",
+        "Solid 设置示例",
+        "组件展示应用"
       ],
       "couplings": [
         "DOM-FRM",
@@ -5681,8 +6008,13 @@
         "packages/ui-kit/solid/motion.tsx#MotionGroup",
         "packages/ui-kit/registry.json#/components",
         "apps/solid/App.tsx#App",
-        "docs/ui-kit/baseline-pin.json#/commit"
-      ]
+        "docs/ui-kit/baseline-pin.json#/commit",
+        "apps/settings-solid/App.tsx#App"
+      ],
+      "navigation": {
+        "name": "Solid 2 组件六端一致性验证",
+        "entry": "Solid 组件一致性测试"
+      }
     },
     {
       "id": "FTR-CAP-001",
@@ -5756,7 +6088,17 @@
         "crates/cavetto-capability-gateway/src/app_gateway.rs::AppGateway::open_scoped",
         "crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport",
         "crates/cavetto-capability-gateway/src/permission.rs::AppLifecyclePhase"
-      ]
+      ],
+      "navigation": {
+        "name": "能力注册和动态授权",
+        "entry": "capability.list 与 capability.grant",
+        "issues": [
+          58
+        ],
+        "targets": {
+          "Linux": "首发实现"
+        }
+      }
     },
     {
       "id": "FTR-CAP-002",
@@ -5818,7 +6160,17 @@
         "crates/cavetto-capability-gateway/src/network.rs::HttpRequestSpec",
         "crates/cavetto-capability-gateway/src/network.rs::NetworkGateway::redact_url",
         "crates/cavetto-core/src/execution.rs::Execution::request_http"
-      ]
+      ],
+      "navigation": {
+        "name": "网络网关与访问范围控制",
+        "entry": "capability.network.request",
+        "targets": {
+          "Linux": "reqwest",
+          "Web": "Fetch",
+          "Android": "宿主客户端",
+          "iOS": "宿主客户端"
+        }
+      }
     },
     {
       "id": "FTR-CAP-003",
@@ -5898,7 +6250,19 @@
         "crates/cavetto-capability-gateway/src/permission.rs::CapabilityDescriptor",
         "crates/cavetto-capability-gateway/src/permission.rs::CapabilitySupport",
         "crates/cavetto-capability-gateway/src/permission.rs::AppLifecyclePhase"
-      ]
+      ],
+      "navigation": {
+        "name": "Linux 原生服务与硬件探测",
+        "entry": "宿主设备能力探测",
+        "targets": {
+          "Windows": "宿主验证",
+          "Linux": "宿主验证",
+          "macOS": "宿主验证",
+          "Android": "模拟器",
+          "iOS": "模拟器",
+          "Web": "浏览器验证"
+        }
+      }
     },
     {
       "id": "FTR-SCN-005",
@@ -5987,7 +6351,14 @@
         "crates/cavetto-motion/src/domain.rs::InteractionOwnership",
         "crates/cavetto-motion/src/solver.rs::step_inertial_decay",
         "crates/cavetto-motion/src/mixer.rs::PropertyMixer::resolve"
-      ]
+      ],
+      "navigation": {
+        "name": "跨平台动效引擎、弹簧、属性混合与布局过渡",
+        "entry": "动画轨道和过渡会话",
+        "targets": {
+          "Web": "Chrome WebGL2"
+        }
+      }
     },
     {
       "id": "FTR-OBS-006",
@@ -6058,7 +6429,11 @@
         "crates/cavetto-motion/src/clock.rs::ClockMode",
         "crates/cavetto-motion/src/inspector.rs::MotionGraphView",
         "crates/cavetto-motion/src/inspector.rs::PresentationSnapshot"
-      ]
+      ],
+      "navigation": {
+        "name": "动效轨迹、显示快照与评估证据",
+        "entry": "motion.trace 与 motion.snapshot"
+      }
     },
     {
       "id": "FTR-DEV-006",
@@ -6129,7 +6504,14 @@
         "crates/cavetto-motion/src/clock.rs::MotionClock::advance_us",
         "crates/cavetto-motion/src/clock.rs::ClockMode",
         "crates/cavetto-motion/src/inspector.rs::PresentationSnapshot"
-      ]
+      ],
+      "navigation": {
+        "name": "动效图检查和动效规范评估",
+        "entry": "motion.graph 与 motion.evaluate",
+        "targets": {
+          "Web": "只读"
+        }
+      }
     },
     {
       "id": "FTR-TST-006",
@@ -6197,7 +6579,14 @@
         "crates/cavetto-motion/src/inspector.rs::MotionGraphView",
         "crates/cavetto-motion/src/inspector.rs::MotionSnapshot",
         "crates/cavetto-motion/src/inspector.rs::PresentationSnapshot"
-      ]
+      ],
+      "navigation": {
+        "name": "确定性动效时钟和输入轨迹重放",
+        "entry": "test_control.clock 与 gesture.trajectory",
+        "targets": {
+          "Web": "Chrome WASM"
+        }
+      }
     },
     {
       "id": "FTR-IFC-007",
@@ -6264,7 +6653,11 @@
         "crates/cavetto-motion/src/clock.rs::ClockMode",
         "crates/cavetto-motion/src/inspector.rs::MotionSnapshot",
         "crates/cavetto-motion/src/inspector.rs::PresentationSnapshot"
-      ]
+      ],
+      "navigation": {
+        "name": "命令行、MCP 和测试 SDK 动效工具",
+        "entry": "cavetto-dev motion"
+      }
     },
     {
       "id": "FTR-DEV-007",
@@ -6346,7 +6739,11 @@
         "crates/cavetto-runtime/src/coverage.rs::CoverageLedger::record_entry",
         "crates/cavetto-runtime/src/stress_replay.rs::expand_gesture_steps",
         "packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware"
-      ]
+      ],
+      "navigation": {
+        "name": "确定性录制与时间旅行回放",
+        "entry": "record.start 与 replay.open"
+      }
     },
     {
       "id": "FTR-DEV-008",
@@ -6404,7 +6801,9 @@
       "platforms": "First-party app adapter for SpiderMonkey-hosted frameworks. Third-party apps remain state-library agnostic and may use registered Debug Providers.",
       "aliases": [
         "Redux Toolkit Adapter",
-        "Redux 调试适配"
+        "Redux 调试适配",
+        "Redux 设置示例",
+        "异步响应乱序"
       ],
       "couplings": [
         "DOM-TST",
@@ -6416,8 +6815,13 @@
         "apps/settings-redux/store.js#createSettingsReduxApp",
         "crates/cavetto-runtime/src/recording.rs::ReplayTargetSession::apply_entry",
         "crates/cavetto-runtime/src/coverage.rs::CoverageLedger::record_entry",
-        "crates/cavetto-runtime/src/stress_replay.rs::expand_gesture_steps"
-      ]
+        "crates/cavetto-runtime/src/stress_replay.rs::expand_gesture_steps",
+        "apps/settings-redux/App.tsx#App"
+      ],
+      "navigation": {
+        "name": "Redux Toolkit 状态、动作和异步跟踪",
+        "entry": "应用实例的 Redux Store"
+      }
     },
     {
       "id": "FTR-TST-007",
@@ -6501,7 +6905,11 @@
         "crates/cavetto-runtime/src/recording.rs::ReplayTargetSession::apply_entry",
         "crates/cavetto-runtime/src/coverage.rs::CoverageLedger::record_entry",
         "packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware"
-      ]
+      ],
+      "navigation": {
+        "name": "覆盖率记录、生成式测试与压力测试",
+        "entry": "coverage.report 与 fuzz.explore"
+      }
     },
     {
       "id": "FTR-DEV-009",
@@ -6589,7 +6997,14 @@
         "crates/cavetto-dev-host/src/sm_host.rs::load_bundle",
         "crates/cavetto-runtime/src/update.rs::UpdateManager",
         "crates/cavetto-runtime/src/update.rs::ArtifactManifest::verify_digest"
-      ]
+      ],
+      "navigation": {
+        "name": "在线执行、状态修改与临时干预",
+        "entry": "dev.eval 与 intervention.list",
+        "targets": {
+          "Web": "预览不支持帧求值"
+        }
+      }
     },
     {
       "id": "FTR-DEV-010",
@@ -6674,7 +7089,11 @@
         "crates/cavetto-runtime/src/update.rs::ArtifactManifest::verify_digest",
         "crates/cavetto-runtime/src/intervention.rs::InterventionScope",
         "crates/cavetto-dev-host/src/sm_host.rs::load_bundle"
-      ]
+      ],
+      "navigation": {
+        "name": "应用更新校验、全量重载和模块热更新",
+        "entry": "app.update.validate 与 app.update.reload"
+      }
     },
     {
       "id": "FTR-TST-008",
@@ -6767,7 +7186,11 @@
         "crates/cavetto-runtime/src/scenario.rs::ScenarioOutcome",
         "crates/cavetto-test-sdk/src/lib.rs::CavettoTestClient::observe",
         "packages/cavetto-test-sdk/src/index.ts#ScenarioSpec"
-      ]
+      ],
+      "navigation": {
+        "name": "测试步骤、重试、首错证据与持久回归套件",
+        "entry": "test.start 与 test.inspect"
+      }
     },
     {
       "id": "FTR-FRM-008",
@@ -6958,7 +7381,23 @@
         "crates/cavetto-spidermonkey/src/node_binary.rs::BinaryMetrics",
         "tools/node-compat/generate-api-ledger.cjs#buildLedger",
         "docs/evidence/node-api-ledger.json#/summary"
-      ]
+      ],
+      "navigation": {
+        "name": "SpiderMonkey 六端迁移、原生嵌入与 Web WASI Worker",
+        "entry": "宿主启动 → 原生或 Web 工作线程",
+        "issues": [
+          57,
+          59
+        ],
+        "targets": {
+          "Windows": "开发宿主",
+          "Linux": "开发宿主",
+          "macOS": "开发宿主",
+          "Android": "模拟器",
+          "iOS": "模拟器",
+          "Web": "开发宿主"
+        }
+      }
     },
     {
       "id": "FTR-PLT-006",
@@ -7016,7 +7455,19 @@
         "tools/patch_zed_android.py::main",
         "tools/patch_zed_macos.py::main",
         "tools/patch_zed_apple_present.py::main"
-      ]
+      ],
+      "navigation": {
+        "name": "GPUI 版本锁定与补丁治理",
+        "entry": "上游版本和补丁配置",
+        "targets": {
+          "Windows": "CI 源码检查",
+          "Linux": "CI 源码检查",
+          "macOS": "CI 源码检查",
+          "Android": "CI 源码检查",
+          "iOS": "CI 源码检查",
+          "Web": "CI 源码检查"
+        }
+      }
     },
     {
       "id": "FTR-SCN-006",
@@ -7105,7 +7556,22 @@
         "crates/cavetto-gpui-host-renderer/src/render_target.rs::RenderPixelFormat",
         "crates/cavetto-scene-mutation/src/ui_backend.rs::TransformMatrix2d::inverse_apply",
         "crates/cavetto-gpui-host-renderer/src/host_state.rs::HostStateTable::set_blur_algorithm_override"
-      ]
+      ],
+      "navigation": {
+        "name": "合成器、二维子树变换、内容及背景模糊",
+        "entry": "图层、变换和滤镜",
+        "issues": [
+          61
+        ],
+        "targets": {
+          "Windows": "DX11",
+          "Linux": "WGPU",
+          "macOS": "Metal",
+          "Android": "WGPU",
+          "iOS": "Metal",
+          "Web": "WGPU"
+        }
+      }
     },
     {
       "id": "FTR-CAP-004",
@@ -7174,7 +7640,14 @@
         "crates/cavetto-platform-core/src/permission.rs::OsPermissionProvider::query_os_authorization",
         "crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider::invoke",
         "crates/cavetto-capability-gateway/src/providers.rs::ComposedHostBackend"
-      ]
+      ],
+      "navigation": {
+        "name": "提供方注册、环境服务和系统权限边界",
+        "entry": "平台环境快照和事件流",
+        "targets": {
+          "Linux": "首批提供方验证"
+        }
+      }
     },
     {
       "id": "FTR-CAP-005",
@@ -7243,7 +7716,19 @@
         "crates/cavetto-platform-core/src/provider.rs::ProviderRegistry::register_provider",
         "crates/cavetto-platform-core/src/permission.rs::OsPermissionProvider::query_os_authorization",
         "crates/cavetto-capability-gateway/src/providers.rs::DomainCapabilityProvider::invoke"
-      ]
+      ],
+      "navigation": {
+        "name": "跨平台服务适配与硬件、系统验证",
+        "entry": "各平台领域服务与系统权限",
+        "targets": {
+          "Windows": "工作区测试",
+          "Linux": "工作区测试",
+          "macOS": "工作区测试",
+          "Android": "工作区测试",
+          "iOS": "工作区测试",
+          "Web": "工作区测试"
+        }
+      }
     },
     {
       "id": "FTR-TST-009",
@@ -7325,7 +7810,17 @@
         "crates/cavetto-evidence-store/src/visual.rs::GoldenCompareOutcome",
         "crates/cavetto-gpui-host-renderer/src/headless_capture.rs::render_scene_to_png",
         "crates/cavetto-gpui-host-renderer/src/host_state.rs::NativeFrameCapture"
-      ]
+      ],
+      "navigation": {
+        "name": "真实帧、基准图和像素差异回归",
+        "entry": "golden.compare 与 golden.diff",
+        "targets": {
+          "Linux": "Lavapipe",
+          "Windows": "WARP",
+          "macOS": "Metal",
+          "Web": "画布读回"
+        }
+      }
     },
     {
       "id": "FTR-ECO-001",
@@ -7435,7 +7930,17 @@
         "crates/cavetto-foundation-host/src/lib.rs::Sources",
         "crates/cavetto-foundation-host/src/storage.rs::read_feed",
         "apps/foundation/app.tsx#start"
-      ]
+      ],
+      "navigation": {
+        "name": "三应用协作阅读桌",
+        "entry": "阅读桌 → 阅读、收集、另存",
+        "issues": [
+          58
+        ],
+        "targets": {
+          "Linux": "桌面与无头"
+        }
+      }
     },
     {
       "id": "FTR-ECO-002",
@@ -7469,7 +7974,13 @@
         "CMP-FOUNDATION-APPS",
         "CMP-CAVETTO-CORE",
         "CMP-CAVETTO-INSTALL",
-        "CMP-CAPABILITY-GATEWAY"
+        "CMP-CAPABILITY-GATEWAY",
+        "CMP-HOST-HOME",
+        "CMP-HOST-FEEDS",
+        "CMP-HOST-FILES",
+        "CMP-HOST-IMAGES",
+        "CMP-HOST-BOOKS",
+        "CMP-HOST-VIDEO"
       ],
       "contracts": [
         "CTR-APP-ECOSYSTEM-ARCH",
@@ -7478,18 +7989,57 @@
       "verified_by": [
         "crates/cavetto-foundation-host/src/permissions.rs",
         "crates/cavetto-foundation-host/src/providers.rs",
-        "tools/e2e/run-foundation-cli.py"
+        "tools/e2e/run-foundation-cli.py",
+        "crates/cavetto-foundation-host/src/providers.rs::images_state_machine_persists_and_respects_conflicts",
+        "crates/cavetto-foundation-host/src/providers.rs::books_state_machine_supports_pages_bookmarks_excerpts_and_restart",
+        "crates/cavetto-foundation-host/src/providers.rs::video_state_machine_validates_media_and_subtitles",
+        "crates/cavetto-foundation-host/src/providers.rs::home_state_machine_saves_previous_and_recovers",
+        "crates/cavetto-foundation-host/src/permissions.rs::replaceable_skin_rollback_and_multi_root_deck_isolation",
+        "crates/cavetto-foundation-host/src/storage.rs::feed_parse_and_invalid_xml_rejected",
+        "crates/cavetto-foundation-host/src/permissions.rs::only_the_mounted_provider_can_exercise_its_own_authority",
+        "crates/cavetto-host-feeds/src/lib.rs::opml_preview_import_and_export_stay_bounded",
+        "crates/cavetto-host-files/src/tests.rs::local_management_round_trip_preserves_data_and_refuses_overwrite",
+        "crates/cavetto-host-files/src/tests.rs::webdav_depth_one_preview_conditional_download_and_upload_over_http",
+        "crates/cavetto-host-video/src/remote.rs::rejects_non_caption_content",
+        "tests/ts/run-contract-and-parity.ts#verifyFoundationControls"
       ],
       "evidence": [
         "Headless Foundation Host integration tests cover the eight bundled applications, Three-Space storage, export conflicts, cache cleanup, restart recovery and tiered uninstall.",
         "tools/e2e/run-foundation-cli.py drives the bundled SolidJS applications through SpiderMonkey and the Web bridge."
       ],
-      "platforms": "Cross-platform Foundation Host with SolidJS TSX applications, Core, Capability Gateway and SpiderMonkey. Real hardware playback and device-specific checks remain separate.",
+      "platforms": "Desktop Foundation Host and Web bridge. The shared host library also targets Android and iOS. Real hardware playback and device-specific checks remain separate.",
       "aliases": [
         "Foundation Workspace",
         "Foundation workspace",
         "Foundation 应用工作区",
-        "Bundled Apps"
+        "Bundled Apps",
+        "视频播放器",
+        "视频字幕",
+        "字幕验证",
+        "图片库",
+        "电子书阅读器",
+        "文件管理器",
+        "订阅阅读器",
+        "暂存板",
+        "WebDAV",
+        "Shell",
+        "Skin",
+        "图片亮度",
+        "隐藏图片",
+        "视频切换",
+        "布局恢复",
+        "本地文件管理",
+        "OPML",
+        "订阅导入与导出",
+        "缩略图",
+        "图片预览",
+        "视频投屏",
+        "字幕下载",
+        "mpv",
+        "已隐藏图片",
+        "恢复隐藏图片",
+        "上一条视频",
+        "下一条视频"
       ],
       "couplings": [
         "DOM-CAP",
@@ -7502,8 +8052,208 @@
         "apps/foundation/src/feed.rs::Article",
         "crates/cavetto-foundation-host/src/lib.rs::Sources",
         "crates/cavetto-foundation-host/src/storage.rs::read_feed",
-        "apps/foundation/app.tsx#start"
-      ]
+        "apps/foundation/app.tsx#start",
+        "apps/foundation/shell.tsx#Destination",
+        "apps/foundation/shell-deck.tsx#DeckDestination",
+        "apps/foundation/home.tsx#HomeState",
+        "apps/foundation/feed-reader.tsx#FeedState",
+        "apps/foundation/staging-board.tsx#BoardState",
+        "apps/foundation/file-manager.tsx#FileState",
+        "apps/foundation/images.tsx#ImageState",
+        "apps/foundation/books.tsx#BookState",
+        "apps/foundation/video.tsx#VideoState",
+        "crates/cavetto-foundation-host/src/providers.rs::ImagesState",
+        "crates/cavetto-foundation-host/src/providers.rs::BooksState",
+        "crates/cavetto-foundation-host/src/providers.rs::VideosState::subtitle",
+        "crates/cavetto-foundation-host/src/providers.rs::HomeState",
+        "crates/cavetto-host-video/src/remote.rs::captions",
+        "crates/cavetto-foundation-host/src/lib.rs::switch_skin_with_probe",
+        "crates/cavetto-foundation-host/src/lib.rs::change_board",
+        "crates/cavetto-foundation-host/src/lib.rs::save_provider",
+        "crates/cavetto-foundation-host/src/lib.rs::Action",
+        "crates/cavetto-foundation-host/src/providers.rs::ImagesState::edit",
+        "crates/cavetto-foundation-host/src/providers.rs::VideosState::step",
+        "crates/cavetto-host-feeds/src/lib.rs::Import::preview",
+        "crates/cavetto-host-feeds/src/lib.rs::Cache::export_opml",
+        "crates/cavetto-host-feeds/src/lib.rs::Cache::refresh_result",
+        "crates/cavetto-host-files/src/local/unix.rs::Local",
+        "crates/cavetto-host-files/src/local/windows.rs::Local",
+        "crates/cavetto-host-files/src/dav.rs::Dav",
+        "crates/cavetto-host-home/src/lib.rs::restore_with",
+        "crates/cavetto-host-images/src/lib.rs::thumbnail",
+        "crates/cavetto-host-images/src/lib.rs::preview",
+        "crates/cavetto-host-books/src/lib.rs::Book::parse",
+        "crates/cavetto-host-video/src/player.rs::Player::launch",
+        "crates/cavetto-host-video/src/remote.rs::fetch",
+        "crates/cavetto-host-video/src/remote.rs::cast"
+      ],
+      "navigation": {
+        "name": "Foundation 工作区与八个内置应用",
+        "entry": "Shell → 切换应用和皮肤",
+        "issues": [
+          58
+        ],
+        "targets": {
+          "Windows": "桌面宿主",
+          "Linux": "桌面宿主",
+          "macOS": "桌面宿主",
+          "Android": "跨目标库",
+          "iOS": "跨目标库",
+          "Web": "浏览器桥接"
+        },
+        "screens": [
+          {
+            "name": "Shell 外壳",
+            "source": "apps/foundation/shell.tsx#Destination",
+            "actions": {
+              "skin-switch": "切换导航布局",
+              "skin-deck": "切换双面板",
+              "nav-reader": "打开订阅阅读器",
+              "nav-board": "打开暂存板",
+              "nav-files": "打开文件管理器",
+              "nav-home": "打开主页",
+              "nav-images": "打开图片库",
+              "nav-books": "打开电子书阅读器",
+              "nav-video": "打开视频播放器"
+            },
+            "implementation": "crates/cavetto-foundation-host/src/lib.rs::switch_skin_with_probe",
+            "test": "crates/cavetto-foundation-host/src/permissions.rs::replaceable_skin_rollback_and_multi_root_deck_isolation"
+          },
+          {
+            "name": "双面板",
+            "source": "apps/foundation/shell-deck.tsx#DeckDestination",
+            "actions": {
+              "skin-switch": "返回单面板",
+              "nav-reader": "打开订阅阅读器",
+              "nav-board": "打开暂存板",
+              "nav-files": "打开文件管理器",
+              "nav-home": "打开主页",
+              "nav-images": "打开图片库",
+              "nav-books": "打开电子书阅读器",
+              "nav-video": "打开视频播放器"
+            },
+            "implementation": "crates/cavetto-foundation-host/src/lib.rs::switch_skin_with_probe",
+            "test": "crates/cavetto-foundation-host/src/permissions.rs::replaceable_skin_rollback_and_multi_root_deck_isolation"
+          },
+          {
+            "name": "主页",
+            "source": "apps/foundation/home.tsx#HomeState",
+            "actions": {
+              "home-add-news": "添加新闻面板",
+              "home-add-files": "添加文件面板",
+              "home-reset": "重置布局",
+              "home-prev": "上一个面板",
+              "home-next": "下一个面板",
+              "home-earlier": "前移",
+              "home-later": "后移",
+              "home-resize": "调整尺寸",
+              "home-hide": "隐藏或显示",
+              "home-duplicate": "复制面板",
+              "home-remove": "移除面板"
+            },
+            "implementation": "crates/cavetto-foundation-host/src/providers.rs::HomeState",
+            "test": "crates/cavetto-foundation-host/src/providers.rs::home_state_machine_saves_previous_and_recovers"
+          },
+          {
+            "name": "订阅阅读器",
+            "source": "apps/foundation/feed-reader.tsx#FeedState",
+            "actions": {
+              "article-prev": "上一篇",
+              "article-next": "下一篇",
+              "article-page": "翻页",
+              "collect": "收集文章"
+            },
+            "implementation": "crates/cavetto-foundation-host/src/storage.rs::read_feed",
+            "test": "crates/cavetto-foundation-host/src/storage.rs::feed_parse_and_invalid_xml_rejected"
+          },
+          {
+            "name": "暂存板",
+            "source": "apps/foundation/staging-board.tsx#BoardState",
+            "actions": {
+              "board-next": "下一项",
+              "board-remove": "移除条目",
+              "save-as": "另存为"
+            },
+            "implementation": "crates/cavetto-foundation-host/src/lib.rs::change_board",
+            "test": "crates/cavetto-foundation-host/src/permissions.rs::only_the_mounted_provider_can_exercise_its_own_authority"
+          },
+          {
+            "name": "文件管理器",
+            "source": "apps/foundation/file-manager.tsx#FileState",
+            "actions": {
+              "save-documents": "保存到文档",
+              "save-archive": "保存到归档",
+              "save-cancel": "取消选择",
+              "save-stop": "中止保存",
+              "storage-cleanup-caches": "清理缓存"
+            },
+            "implementation": "crates/cavetto-foundation-host/src/lib.rs::save_provider",
+            "test": "crates/cavetto-foundation-host/src/permissions.rs::only_the_mounted_provider_can_exercise_its_own_authority"
+          },
+          {
+            "name": "图片库",
+            "source": "apps/foundation/images.tsx#ImageState",
+            "actions": {
+              "image-import": "导入图片",
+              "image-prev": "上一张",
+              "image-next": "下一张",
+              "image-select": "选择图片",
+              "image-rotate": "旋转",
+              "image-mirror": "镜像",
+              "image-mono": "黑白",
+              "image-square": "方形裁剪",
+              "image-favorite": "收藏",
+              "image-tag": "添加固定标签 picked",
+              "image-export": "导出PNG",
+              "image-remove": "移除图片",
+              "image-darker": "调暗图片",
+              "image-brighter": "调亮图片",
+              "image-hidden": "隐藏或恢复图片",
+              "image-hidden-library": "切换图库与已隐藏图片"
+            },
+            "implementation": "crates/cavetto-foundation-host/src/providers.rs::ImagesState",
+            "test": "tests/ts/run-contract-and-parity.ts#verifyFoundationControls"
+          },
+          {
+            "name": "电子书阅读器",
+            "source": "apps/foundation/books.tsx#BookState",
+            "actions": {
+              "book-import": "导入图书",
+              "book-prev": "上一本",
+              "book-next": "下一本",
+              "book-select": "打开图书",
+              "book-page-prev": "上一页",
+              "book-page-next": "下一页",
+              "book-bookmark": "书签",
+              "book-excerpt": "保存书摘",
+              "book-export": "导出首条书摘",
+              "book-remove": "移除图书"
+            },
+            "implementation": "crates/cavetto-foundation-host/src/providers.rs::BooksState",
+            "test": "crates/cavetto-foundation-host/src/providers.rs::books_state_machine_supports_pages_bookmarks_excerpts_and_restart"
+          },
+          {
+            "name": "视频播放器",
+            "source": "apps/foundation/video.tsx#VideoState",
+            "actions": {
+              "video-import": "添加视频",
+              "video-prev": "上一个列表候选项",
+              "video-next": "下一个列表候选项",
+              "video-select": "选择视频",
+              "video-play": "播放",
+              "video-pause": "暂停",
+              "video-back": "后退十秒",
+              "video-forward": "前进十秒",
+              "video-subtitle": "视频字幕校验（内置示例）",
+              "video-remove": "移除视频",
+              "video-playlist-previous": "切换到上一条视频",
+              "video-playlist-next": "切换到下一条视频"
+            },
+            "implementation": "crates/cavetto-foundation-host/src/providers.rs::VideosState::subtitle",
+            "test": "tests/ts/run-contract-and-parity.ts#verifyFoundationControls"
+          }
+        ]
+      }
     },
     {
       "id": "FTR-ECO-003",
@@ -7634,7 +8384,22 @@
         "apps/foundation/src/feed.rs::Article",
         "crates/cavetto-foundation-host/src/lib.rs::Sources",
         "apps/foundation/app.tsx#start"
-      ]
+      ],
+      "navigation": {
+        "name": "阅读、收集与保存本地订阅文章",
+        "entry": "阅读器 → 暂存板 → 文件管理器",
+        "issues": [
+          58
+        ],
+        "targets": {
+          "Windows": "开发宿主",
+          "Linux": "开发宿主",
+          "macOS": "开发宿主",
+          "Android": "模拟器",
+          "iOS": "模拟器",
+          "Web": "开发宿主"
+        }
+      }
     },
     {
       "id": "FTR-ECO-004",
@@ -7716,8 +8481,25 @@
         "crates/cavetto-core/src/install.rs::InstallStore::verify",
         "crates/cavetto-core/src/install.rs::DataPolicy::Retain",
         "crates/cavetto-install/src/lib.rs::InstallError",
-        "crates/cavetto-install/src/foundation/registry.rs::Registry::open"
-      ]
+        "crates/cavetto-install/src/foundation/registry.rs::Registry::open",
+        "crates/cavetto-install/src/foundation/mod.rs::ROLES",
+        "crates/cavetto-install/src/foundation/mod.rs::CONTRACTS"
+      ],
+      "navigation": {
+        "name": "签名版 Foundation 安装与恢复",
+        "entry": "开发命令行 → 签名、安装与恢复",
+        "issues": [
+          58
+        ],
+        "targets": {
+          "Windows": "签名发布",
+          "Linux": "签名发布",
+          "macOS": "签名发布",
+          "Android": "嵌入源码",
+          "iOS": "嵌入源码",
+          "Web": "签名发布"
+        }
+      }
     }
   ],
   "concepts": [
@@ -9644,6 +10426,51 @@
     }
   ],
   "history": [
+    {
+      "id": "PR#167",
+      "kind": "pr",
+      "pr_number": 167,
+      "commit": "80d86b4e49751d02114c929da0dfaa856a611b46",
+      "title": "design(ui): Cavetto Core GUI prototype and project feature inventory",
+      "url": "https://github.com/tims-SP/Cavetto/pull/167",
+      "domains": [
+        "DOM-ECO",
+        "DOM-IFC",
+        "DOM-UIK"
+      ],
+      "concepts": [
+        "CON-DOCS-TRACEABILITY",
+        "CON-DESIGN-SYSTEM",
+        "CON-FOUNDATION-SLICE"
+      ],
+      "features": [
+        "FTR-IFC-006",
+        "FTR-ECO-002",
+        "FTR-UIK-002",
+        "FTR-IFC-001",
+        "FTR-IFC-003"
+      ],
+      "contracts": [
+        "CTR-DOCS-CATALOG-0.1"
+      ],
+      "components": [
+        "CMP-CI-TOOLS",
+        "CMP-FOUNDATION-APPS",
+        "CMP-CLI-MCP-SDK"
+      ],
+      "paths": [
+        "docs/design-system/prototypes/cavetto-core-gui.html",
+        "docs/evidence/CAVETTO_FEATURE_TREE_PR167.zh-CN.md",
+        "docs/FEATURE_MAP.zh-CN.md",
+        "tools/feature_map.py",
+        "tools/tests/test_prototype.py",
+        "docs/README.md",
+        "docs/design-system/prototypes/README.md",
+        "apps/foundation/images.tsx",
+        "apps/foundation/video.tsx",
+        "tests/ts/run-contract-and-parity.ts"
+      ]
+    },
     {
       "id": "COMMIT#f68f36f",
       "kind": "commit",
