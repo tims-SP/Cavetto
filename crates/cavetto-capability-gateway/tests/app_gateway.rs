@@ -387,3 +387,27 @@ fn staged_sessions_never_persist_credential_or_grant_files() {
     assert_eq!(std::fs::read_dir(storage).unwrap().count(), 0);
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn signed_launch_preserves_pending_revocation_until_exclusive_reinstall() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let open =
+        |id| AppGateway::open_declared_with_storage(root, root.join("business"), id, "gen", &[]);
+    let live = open("first").unwrap();
+    assert!(AppGateway::rebind_retained(root, "next").is_err());
+    drop(live);
+
+    let owner = root.join("grant-owner");
+    let pending = root.join("grants.json.revoking");
+    std::fs::remove_file(&owner).unwrap();
+    std::fs::write(&pending, b"interrupted revocation").unwrap();
+    assert!(open("first").is_err());
+    assert!(!owner.exists());
+    assert_eq!(std::fs::read(&pending).unwrap(), b"interrupted revocation");
+
+    AppGateway::rebind_retained(root, "next").unwrap();
+    assert!(!pending.exists());
+    assert!(open("first").is_err());
+    assert!(open("next").is_ok());
+}

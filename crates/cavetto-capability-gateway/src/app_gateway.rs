@@ -71,13 +71,25 @@ impl AppGateway {
         generation: &str,
         declarations: &[String],
     ) -> Result<Self, String> {
-        Self::open_declared_with_storage(
+        // This host-owned path also supports a retained Rust app changing identity.
+        Self::open_installation(
             root,
             root.join("storage"),
             installation,
             generation,
             declarations,
+            true,
         )
+    }
+
+    /// Rotate the owner of a retained sandbox under the installer's exclusive lease.
+    /// Never use a launch request or an update as evidence of a new installation.
+    ///
+    /// # Errors
+    /// Rejects unavailable or unsafe authority files and an already running owner.
+    pub fn rebind_retained(root: &Path, installation: &str) -> Result<(), String> {
+        let _lock = Self::lock_authority(root, installation)?;
+        Self::bind_owner(root, installation, true)
     }
 
     /// Bind the verified installation's declared capabilities. Authorization
@@ -96,11 +108,12 @@ impl AppGateway {
         generation: &str,
         declarations: &[String],
     ) -> Result<Self, String> {
+        Self::open_installation(root, storage, installation, generation, declarations, false)
+    }
+
+    fn lock_authority(root: &Path, installation: &str) -> Result<FileLock, String> {
         if installation.trim().is_empty() {
             return Err("missing installation identity".into());
-        }
-        if generation.trim().is_empty() {
-            return Err("missing app generation".into());
         }
         fs::create_dir_all(root).map_err(|e| e.to_string())?;
         for guarded in [
@@ -123,24 +136,49 @@ impl AppGateway {
             .truncate(false)
             .open(root.join("gateway.lock"))
             .map_err(|e| e.to_string())?;
-        let lock = FileLock::acquire(lock)
-            .map_err(|e| format!("cannot acquire application installation: {e}"))?;
+        FileLock::acquire(lock)
+            .map_err(|e| format!("cannot acquire application installation: {e}"))
+    }
+
+    fn bind_owner(root: &Path, installation: &str, allow_rebind: bool) -> Result<(), String> {
         let owner = root.join("grant-owner");
         let grants = root.join("grants.json");
-        if !owner.try_exists().map_err(|e| e.to_string())?
-            || fs::read_to_string(&owner).map_err(|e| e.to_string())? != installation
-        {
-            // Remove stale authority before binding the new identity. A failed
-            // write can lose grants but cannot assign them to another install.
-            for stale in [&grants, &DynamicPermissionEngine::revocation_path(&grants)] {
-                if stale.try_exists().map_err(|e| e.to_string())? {
+        let pending = DynamicPermissionEngine::revocation_path(&grants);
+        let exists = |path: &Path| path.try_exists().map_err(|e| e.to_string());
+        let bound = exists(&owner)?;
+        if bound && fs::read_to_string(&owner).map_err(|e| e.to_string())? == installation {
+            return Ok(());
+        }
+        if allow_rebind {
+            // Clear old authority before binding a new identity. An interrupted
+            // reinstall cannot assign the old grants to the new installation.
+            for stale in [&grants, &pending] {
+                if exists(stale)? {
                     fs::remove_file(stale).map_err(|e| e.to_string())?;
                 }
             }
-            crate::persistence::sync_parent(&owner).map_err(|e| e.to_string())?;
-            crate::persistence::publish(&owner, installation.as_bytes())
-                .map_err(|e| e.to_string())?;
+        } else if bound || exists(&grants)? || exists(&pending)? {
+            // Only an empty authority store can be initialized on first launch.
+            return Err("application permission owner is missing or inconsistent".into());
         }
+        crate::persistence::sync_parent(&owner).map_err(|e| e.to_string())?;
+        crate::persistence::publish(&owner, installation.as_bytes()).map_err(|e| e.to_string())
+    }
+
+    fn open_installation(
+        root: &Path,
+        storage: std::path::PathBuf,
+        installation: &str,
+        generation: &str,
+        declarations: &[String],
+        allow_rebind: bool,
+    ) -> Result<Self, String> {
+        if generation.trim().is_empty() {
+            return Err("missing app generation".into());
+        }
+        let lock = Self::lock_authority(root, installation)?;
+        Self::bind_owner(root, installation, allow_rebind)?;
+        let grants = root.join("grants.json");
         let credential_owner = declarations
             .iter()
             .any(|id| id == crate::providers::CREDENTIALS)

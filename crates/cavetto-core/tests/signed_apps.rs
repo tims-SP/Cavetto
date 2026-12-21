@@ -799,6 +799,15 @@ fn reinstall_resets_storage_denial_but_keeps_business_data() {
             .invoke("storage.app", "get", &json!({"key":"draft"}))
             .is_err());
     }
+    core.rollback(ID).unwrap();
+    {
+        let app = core.begin_app(ID, &p.public).unwrap();
+        assert_eq!(app.info.version, 1);
+        let (_owner, api) = endpoint(&app);
+        assert!(api
+            .invoke("storage.app", "get", &json!({"key":"draft"}))
+            .is_err());
+    }
     core.uninstall_tiered(ID, UninstallLevel::RetainAppData)
         .unwrap();
     core.import_app(&v2, &p.public).unwrap();

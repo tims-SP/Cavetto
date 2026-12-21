@@ -697,6 +697,16 @@ impl InstallStore {
             };
             record.active = Some(revision.clone());
         }
+        if revision.signed_app()
+            && record.installation.is_none()
+            && matches!(record.data, DataState::Owned(_))
+        {
+            // Only the verified transition out of a retained tombstone may
+            // discard the previous installation's permissions.
+            let installation = Uuid::new_v4().to_string();
+            cavetto_capability_gateway::AppGateway::rebind_retained(&data_root, &installation)?;
+            record.installation = Some(installation);
+        }
         record.latest = revision;
         record.credential_cleanup = None;
         record.data = DataState::Owned(schema);
