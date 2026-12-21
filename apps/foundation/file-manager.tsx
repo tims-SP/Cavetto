@@ -13,7 +13,7 @@ interface SaveReceipt {
 }
 
 interface FileTask {
-  id: string;
+  id: string | number;
   phase: string;
   totalBytes: number;
   preparedBytes?: number;
@@ -62,14 +62,32 @@ function detail(result?: SaveReceipt) {
   }
 }
 
-// The reason can come from the host or a saved record. Never display raw
-// diagnostics. A new attempt starts on Board, with no retained write grant.
+// Scene values are observable too. Only publish receipt fields for this
+// outcome and the two fixed failure categories used by save diagnostics.
+function receiptValue(result?: SaveReceipt) {
+  if (!result) return;
+  const { status, file, bytes, sha256, reason } = result;
+  switch (status) {
+    case "saved":
+    case "recovered": return JSON.stringify({ status, file, bytes, sha256 });
+    case "conflict": return JSON.stringify({ status, file });
+    case "failed":
+      return JSON.stringify(reason === "Destination unavailable" || reason === "I/O failure"
+        ? { status, reason } : { status });
+    case "cancelled": return JSON.stringify({ status });
+    default: return JSON.stringify({ status: "unknown" });
+  }
+}
+
+// A new attempt starts on Board, with no retained write grant.
 function recovery(result?: SaveReceipt) {
   if (result?.status === "cancelled") return "To try again, select the article on Board and choose Save as…";
   if (result?.status !== "failed") return;
   switch (result.reason) {
     case "Destination unavailable":
       return "The folder is unavailable. On Board, choose Save as… and pick a different folder.";
+    case "Save access expired or revoked":
+      return "This save request expired or was revoked. On Board, select the article and choose Save as… again.";
     case "Save access expired or denied":
     case "Board storage access expired":
       return "Check access in Apps before starting a new save from Board.";
@@ -137,6 +155,11 @@ start<FileState>({ files: [] }, (state, request) => {
   const [receiptDetails, setReceiptDetails] = createSignal<string>();
   const receipt = () => state().receipt;
   const saving = () => state().task && state().task?.phase !== "finished";
+  // A held press follows progress on one task, never a replacement save.
+  const cancellableId = () => {
+    const task = state().task;
+    return task?.phase === "waiting" || task?.phase === "preparing" ? task.id : undefined;
+  };
   // The title can repeat across Save As requests. Without a picker ID, keep
   // presses scoped to the host snapshot that presented these destinations.
   const picker = createMemo(() => {
@@ -205,16 +228,23 @@ start<FileState>({ files: [] }, (state, request) => {
       </Show>
       <Show when={state().task}>
         <row gap={10} align="center" flexWrap={true}>
-          <label id="file-task" color={theme().muted} value={JSON.stringify(state().task)}>{taskText(state())}</label>
-          <Show when={state().task?.phase === "waiting" || state().task?.phase === "preparing"}>
-            <Action id="save-stop" onClick={() => request("stop", { id: state().task?.id })}>Cancel save</Action>
+          <label id="file-task" color={theme().muted}
+            value={JSON.stringify(state().task, ["id", "revision", "phase", "preparedBytes", "totalBytes"])}>
+            {taskText(state())}
+          </label>
+          <Show when={cancellableId()} keyed>
+            {id => (
+              <Action id="save-stop" onClick={() => {
+                if (cancellableId() === id) request("stop", { id });
+              }}>Cancel save</Action>
+            )}
           </Show>
         </row>
       </Show>
       <Show when={receipt()}>
         <column gap={8} minWidth={0}>
           <row align="center" flexWrap={true} gap={10}>
-            <label id="file-receipt" role="status" value={JSON.stringify(receipt())}
+            <label id="file-receipt" role="status" value={receiptValue(receipt())}
               width={receipt()?.status === "saved" ? undefined : "full"} minWidth={0}
               color={receipt()?.status === "saved" ? theme().good : theme().ink}>{detail(receipt())}</label>
             <Show when={hasDetails()}>

@@ -10,7 +10,9 @@ import vm from "node:vm";
 
 interface ProviderContext {
   __cavettoReceive?: (message: { type: "drain" | "state"; value?: unknown }) => string;
-  __cavettoDispatchEvent?: (event: { publicId: string; eventType: "click" | "input"; value?: string; inputEpoch?: number }) => void;
+  __cavettoDispatchEvent?: (event: {
+    publicId: string; targetNodeId?: number | undefined; eventType: "click" | "input"; value?: string; inputEpoch?: number;
+  }) => void;
   __cavettoTick?: () => void;
 }
 
@@ -38,9 +40,9 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
     receive({ type: "state", value });
     tick();
   };
-  const act = (publicId: string, expected: Record<string, unknown> | null) => {
+  const act = (publicId: string, expected: Record<string, unknown> | null, targetNodeId?: number) => {
     operations.length = 0;
-    dispatch({ publicId, eventType: "click" });
+    dispatch({ publicId, eventType: "click", targetNodeId });
     tick();
     assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected, publicId);
     assert.equal(JSON.parse(receive({ type: "drain" })), null);
@@ -815,7 +817,8 @@ function verifyHome() {
 }
 
 function verifyFiles() {
-  const { update, act, warnings, created, contains, input } = provider("file-manager");
+  const { update, act, warnings, created, contains, input, operations } = provider("file-manager");
+  const stopNode = () => operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "save-stop")?.[1];
   const base = { files: ["Imports/one.txt", "Documents/two.txt"], canImportFiles: true, canOpenHome: true };
   update(base);
   act("files-import", { action: "import_files" });
@@ -851,14 +854,22 @@ function verifyFiles() {
   act("files-import", null);
   act("save-documents", { action: "documents" });
   update({ ...base, task: { id: "test", phase: "waiting", totalBytes: 42 }, storage: {} });
+  const held = stopNode();
+  assert.ok(typeof held === "number");
   act("storage-cleanup-caches", null);
   act("save-stop", { action: "stop", id: "test" });
-  const task = { id: "retry", totalBytes: 42, preparedBytes: 17, phase: "preparing" };
+  // The failed task's terminal frame may be coalesced before a retry reaches Files.
+  const task = { id: "retry", totalBytes: 42, preparedBytes: 17, phase: "preparing", revision: 2 };
+  update({ ...base, task: { ...task, phase: "waiting", revision: 1, preparedBytes: 0 } });
+  const retry = stopNode();
+  act("save-stop", null, held);
+  assert.ok(typeof retry === "number" && retry !== held);
   update({ ...base, task });
   assert.ok(contains("Preparing file  ·  17 / 42 bytes prepared"));
-  act("save-stop", { action: "stop", id: "retry" });
+  act("save-stop", { action: "stop", id: "retry" }, retry);
   update({ ...base, task: { ...task, phase: "verifying", preparedBytes: 42 } });
   assert.ok(contains("Checking saved file  ·  42 / 42 bytes prepared") && !contains("Export complete"));
+  act("save-stop", null, retry);
   act("save-stop", null);
   update({ ...base, task: { ...task, phase: "finished" }, receipt: { status: "cancelled" } });
   assert.ok(contains("No file was created."));
@@ -868,8 +879,23 @@ function verifyFiles() {
   assert.ok(contains("The folder is unavailable. On Board, choose Save as… and pick a different folder."));
   update({ ...base, receipt: { status: "failed", reason: "I/O failure" } });
   assert.ok(contains("Check storage space and file access. On Board, choose Save as… to try again."));
-  update({ ...base, receipt: { status: "failed", reason: "raw host diagnostic" } });
-  assert.ok(!contains("raw host diagnostic"));
+  const diagnostic = "raw host diagnostic";
+  update({ ...base, task: { ...task, phase: "finished", diagnostic },
+    receipt: { status: "failed", reason: diagnostic, debug: diagnostic } });
+  assert.ok(!JSON.stringify(operations).includes(diagnostic), "Scene attributes must also omit diagnostics");
+  assert.ok(contains("Check your files first. To try again, select the article on Board and choose Save as…"));
+  update({ ...base, backend: "OPFS", receipt: { status: "failed", reason: "Save access expired or revoked" } });
+  assert.ok(contains("This save request expired or was revoked. On Board, select the article and choose Save as… again."));
+  act("save-documents", null);
+  act("save-stop", null);
+  update({ ...base, backend: "OPFS", picker: "Article" });
+  act("save-archive", { action: "archive" });
+  update({ ...base, backend: "OPFS", task: { ...task, id: 1 } });
+  const webStop = stopNode();
+  assert.ok(typeof webStop === "number");
+  update({ ...base, backend: "OPFS", task: { ...task, id: 1, revision: 3, preparedBytes: 28 } });
+  act("save-stop", null, retry);
+  act("save-stop", { action: "stop", id: 1 }, webStop);
   update({ ...base, receipt: { status: "unknown" } });
   assert.ok(contains("Save unconfirmed. Check the destination before retrying."));
   assert.ok(!created("file-recovery") && !contains("Export complete"));
