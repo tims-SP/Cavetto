@@ -122,10 +122,20 @@ fn closing_board_keeps_only_the_admitted_task_and_never_reuses_its_lease() -> Re
 }
 
 fn publish(root: &Path, stage: String) -> Result<(), String> {
+    let use_release = stage == "release-bound";
+    let stage = if use_release {
+        "bound".to_owned()
+    } else {
+        stage
+    };
     let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
     let mut app = Workspace::start_with_spaces(
         &mut runtime,
-        dashboard_sources(),
+        if use_release {
+            release_sources()?
+        } else {
+            dashboard_sources()
+        },
         StorageSpaces::unified(root),
     )?;
     let provider = app.apps[&FILES].subject.clone();
@@ -170,7 +180,12 @@ fn publish(root: &Path, stage: String) -> Result<(), String> {
     let initial = watch.recv_timeout(WAIT)?;
     assert!(!initial.is_terminal());
     assert!(app.take_activity_completion().is_err());
-    let row = open_activity(&mut app, &mut runtime)?;
+    let row = if use_release {
+        release_click(&mut app, &mut runtime, "nav-activity")?;
+        app.workspace_state(&runtime)["tasks"][0].clone()
+    } else {
+        open_activity(&mut app, &mut runtime)?
+    };
     let label = row["id"].as_str().unwrap();
     assert_eq!(label, &id.as_str()[..8]);
     assert_eq!(row["phase"], "waiting");
@@ -501,5 +516,129 @@ fn activity_recovers_only_the_followed_publication_with_live_authority() -> Resu
     assert_eq!(fs::read(&file).unwrap(), ARTICLE);
     assert_eq!(app.core.tasks().history(&files)?.len(), 1);
     app.close(&mut runtime);
+    Ok(())
+}
+
+fn release_sources() -> Result<crate::Sources, String> {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    crate::Sources::load(
+        &repo.join("dist"),
+        "release",
+        &repo.join("apps/foundation/welcome.xml"),
+    )
+}
+
+fn release_click(app: &mut Workspace, runtime: &mut Runtime, id: &str) -> Result<(), String> {
+    let mut event = gesture(app, id, Value::Null);
+    event.public_id = Some(id.into());
+    event.value = None;
+    app.dispatch(runtime, &[event])?;
+    Ok(())
+}
+
+// Real writer exit after Files.finish and before Core.complete. This checks
+// mounted release Scenes with injected clicks, not native window input.
+#[test]
+#[ignore = "requires node tools/build.mjs --foundation"]
+fn release_followed_save_after_provider_publication() -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let writer = child(root, "release-bound", EXIT);
+    let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
+    let mut previous = None;
+    let spaces = StorageSpaces::unified(root);
+    let path = spaces.home_root.join(format!(
+        "Archive/article-{}.txt",
+        &sha256_hex(ARTICLE)[..16]
+    ));
+    let observed: Snapshot =
+        serde_json::from_slice(&fs::read(root.join("observer.json")).unwrap()).unwrap();
+    let accepted = spaces
+        .system_root
+        .join("tasks")
+        .join(format!("{}.json", observed.id.as_str()));
+    let disk: Value = serde_json::from_slice(&fs::read(accepted).unwrap()).unwrap();
+    assert_eq!(disk["snapshot"]["status"], "Accepted");
+    for case in ["verified", "reopened", "changed", "restored", "revoked"] {
+        if case == "changed" {
+            fs::write(&path, changed_article()).unwrap();
+        } else if case == "restored" {
+            fs::write(&path, ARTICLE).unwrap();
+        }
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(
+            bytes,
+            if case == "changed" {
+                changed_article()
+            } else {
+                ARTICLE.to_vec()
+            }
+        );
+        let time = path.metadata().unwrap().modified().unwrap();
+        let sources = release_sources()?;
+        let mut app =
+            Workspace::start_with_spaces(&mut runtime, sources, StorageSpaces::unified(root))?;
+        let files = app.apps[&FILES].subject.clone();
+        let journal = app.core.data_dir(&files)?.join(LAST_SAVE);
+        let raw = fs::read(&journal).unwrap();
+        let record: LastSave = serde_json::from_slice(&raw).unwrap();
+        let task = record.binding.unwrap().task;
+        assert_eq!(task, observed.id);
+        assert_eq!(path, app.core.home_root().join(record.file));
+        if case == "revoked" {
+            app.core.exchange().revoke(
+                &app.apps[&BOARD].subject,
+                &files,
+                crate::Operation::Save,
+                1,
+            );
+        }
+        let text = |app: &Workspace, id: &str| {
+            let scene = app.scene();
+            scene.text_content(
+                scene
+                    .find_by_public_id(id)
+                    .unwrap_or_else(|| panic!("missing {id}")),
+            )
+        };
+        release_click(&mut app, &mut runtime, "nav-activity")?;
+        let watch = if case == "verified" {
+            "activity-watch-update"
+        } else {
+            "activity-watch-selected"
+        };
+        let line = text(&app, watch);
+        assert!(line.ends_with(&format!("{} · Check Files", &task.as_str()[..8])));
+        let activity = text(&app, "activity-result");
+        let verified = !matches!(case, "changed" | "revoked");
+        assert_eq!(
+            activity,
+            if verified {
+                format!("Recovered after interruption · {} bytes", ARTICLE.len())
+            } else {
+                "Check Files".into()
+            }
+        );
+        release_click(&mut app, &mut runtime, "activity-open-files")?;
+        let receipt = text(&app, "file-receipt");
+        assert!(receipt.contains(if verified {
+            "Original save unconfirmed"
+        } else {
+            "Save unconfirmed"
+        }));
+        let rows = app.core.tasks().history(&files)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, task);
+        assert_eq!(rows[0].status, Status::Failed(SaveError::UnknownOutcome));
+        assert_eq!(*previous.get_or_insert(rows[0].clone()), rows[0]);
+        app.close(&mut runtime);
+        assert_eq!(fs::read(journal).unwrap(), raw);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), time);
+        println!(
+            "writer={writer} reader={} {case}: {line} / {activity} / {receipt}",
+            process::id()
+        );
+    }
     Ok(())
 }
