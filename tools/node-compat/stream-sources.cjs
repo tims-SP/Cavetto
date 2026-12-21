@@ -34,6 +34,8 @@ module.exports = function installStreamSources(build) {
         return { contents: source, loader: 'js', resolveDir: path.dirname(real) }
       }
 
+      source = patchChunkHandling(source, isReadable, real)
+
       // Both state constructors must reject explicit invalid encodings.
       source = replaceUnique(source, `  this.defaultEncoding = (options && options.defaultEncoding) || 'utf8'`,
         `  const encodingOption = options?.defaultEncoding ?? 'utf8'
@@ -65,4 +67,47 @@ function replaceUnique(source, from, to, file) {
     throw new Error(`installStreamSources: unique match failed in ${file}`)
   }
   return source.slice(0, idx) + to + source.slice(idx + from.length)
+}
+
+function patchChunkHandling(source, isReadable, real) {
+  const binaryLines =
+    '    } else if (Stream._isUint8Array(chunk)) {\n' +
+    '      chunk = Stream._uint8ArrayToBuffer(chunk)'
+  const patchedBinary =
+    '    } else if (ArrayBuffer.isView(chunk)) {\n' +
+    '      chunk = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)'
+  source = replaceUnique(source, binaryLines, patchedBinary, real)
+
+  if (isReadable) {
+    return source
+  }
+
+  source = replaceUnique(
+    source,
+    "  if (typeof encoding === 'function') {\n" +
+      '    cb = encoding\n' +
+      '    encoding = state.defaultEncoding\n' +
+      '  } else {\n' +
+      '    if (!encoding) encoding = state.defaultEncoding\n' +
+      "    else if (encoding !== 'buffer' && !Buffer.isEncoding(encoding)) throw new ERR_UNKNOWN_ENCODING(encoding)\n" +
+      "    if (typeof cb !== 'function') cb = nop\n" +
+      '  }',
+    "  if (typeof encoding === 'function') {\n" +
+      '    cb = encoding\n' +
+      '    encoding = undefined\n' +
+      '  }\n' +
+      "  if (typeof cb !== 'function') cb = nop\n" +
+      '  if (!state.objectMode) {\n' +
+      '    if (!encoding) encoding = state.defaultEncoding\n' +
+      "    else if ((encoding !== 'buffer' || typeof chunk === 'string') && !Buffer.isEncoding(encoding)) throw new ERR_UNKNOWN_ENCODING(encoding)\n" +
+      '  }', real
+  )
+
+  source = replaceUnique(
+    source,
+    '    onfinishCallbacks[i]()',
+    '    onfinishCallbacks[i](null)', real
+  )
+
+  return source
 }
