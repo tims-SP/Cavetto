@@ -26,6 +26,18 @@ require("./web-esm.mjs").testWebEsmExports();
  bytesView.fill(0);
  check(copied.toString("hex")==="6162610000" && copied.lastIndexOf("a")===2 &&
    copied.indexOf("a",1,2)===-1 && copied.includes("b",0,2), "WASI bounded Buffer operations");
+ const sentinel=Buffer.from([1,0,0,0,0,4]), sentinelView=sentinel.subarray(1,5);
+ sentinelView.writeUInt32BE(0xdeadbeef);
+ check(sentinel[0]===1 && sentinel[5]===4 && sentinelView.toString("hex")==="deadbeef", "WASI numeric writer subarray sentinels");
+ const frac=Buffer.alloc(8);
+ check(frac.writeInt32LE(-5.75,0)===4 && frac.readInt32LE(0)===-5 && frac.writeInt32BE(5,4)===8 && frac.readInt32BE(4)===5, "WASI negative fractional integer");
+ const bigEndian=Buffer.alloc(16);
+ check(bigEndian.writeBigInt64LE(0x0102030405060708n,0)===8 && bigEndian.readBigInt64LE(0)===0x0102030405060708n && bigEndian.writeBigUInt64BE(0x0102030405060708n,8)===16 && bigEndian.readBigUInt64BE(8)===0x0102030405060708n, "WASI BigInt endian");
+ const ieee=Buffer.alloc(8); ieee.writeDoubleLE(-0,0);
+ check(ieee.readDoubleLE(0)===0 && Object.is(ieee.readDoubleLE(0),-0) && ieee.toString("hex")==="0000000000000080", "WASI IEEE negative zero");
+ const guard=Buffer.alloc(6,0xa5); let badOffset=false;
+ try{guard.writeUInt32LE(1,3)}catch(error){badOffset=error.code==="ERR_OUT_OF_RANGE"}
+ check(badOffset && guard.toString("hex")==="a5a5a5a5a5a5", "WASI failed offset leaves bytes unchanged");
  const {inherits,callbackify}=require("node:util");
  function Parent() {}
  function Child() {}

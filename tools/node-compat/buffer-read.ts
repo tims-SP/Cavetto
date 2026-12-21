@@ -35,14 +35,14 @@ const definitions: ReadonlyArray<readonly [ReadName, number | null, Kind]> = [
   ["readBigInt64LE", 8, "big"], ["readBigInt64BE", 8, "big"],
 ];
 
-function invalidArgType(name: string, value: unknown): TypeError {
+export function invalidArgType(name: string, value: unknown): TypeError {
   return Object.assign(
     new TypeError(`The "${name}" argument must be of type number. Received ${received(value)}`),
     {code: "ERR_INVALID_ARG_TYPE"}
   );
 }
 
-function separators(text: string): string {
+export function separators(text: string): string {
   const start = text.startsWith("-") ? 1 : 0;
   let result = "";
   let i = text.length;
@@ -54,7 +54,7 @@ function format(value: number): string {
   return Number.isInteger(value) && Math.abs(value) > 2 ** 32 ? separators(String(value)) : String(value);
 }
 
-function outOfRange(name: string, range: string, value: number): RangeError {
+export function outOfRange(name: string, range: string, value: number): RangeError {
   return Object.assign(
     new RangeError(`The value of "${name}" is out of range. It must be ${range}. Received ${format(value)}`),
     {code: "ERR_OUT_OF_RANGE"}
@@ -83,7 +83,7 @@ function integerArg(name: string, value: unknown): number {
   return number;
 }
 
-function offsetArg(value: unknown, byteLength: number, length: number): number {
+export function offsetArg(value: unknown, byteLength: number, length: number): number {
   const offset = value === undefined ? 0 : integerArg("offset", value);
   const max = length - byteLength;
   if (max < 0) throw outOfBounds();
@@ -91,7 +91,7 @@ function offsetArg(value: unknown, byteLength: number, length: number): number {
   return offset;
 }
 
-function byteLengthArg(value: unknown): number {
+export function byteLengthArg(value: unknown): number {
   if (typeof value === "bigint") {
     throw new TypeError("Cannot convert a BigInt value to a number");
   }
