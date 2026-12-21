@@ -12,15 +12,21 @@ product = runpy.run_path(str(Path(__file__).with_name("run-web-product.py")))
 
 # Change only the copy in this disposable origin. The good bytes and index
 # must come from the actual file chooser, page change and bookmark action.
-INDEX = """async ({operation, original}) => {
+INDEX = """async operation => {
   const {openLibrary} = await import("/cavetto-foundation.js");
   const library = await openLibrary();
   try {
-    if (operation === "restore") await library.store("books.json", original);
-    const index = operation === "aggregate" ? original : await library.read("books.json", null);
-    if (operation === "read") return index;
+    const key = operation === "archive" ? "books.damaged.json" : "books.json";
+    const index = await library.read(key, null);
+    if (operation === "corrupt-copy") {
+      const copy = await library.read("books.previous.json", null);
+      copy.index.positions[index.current] = 0;
+      await library.store("books.previous.json", copy);
+    }
+    if (operation === "no-copy") await library.store("books.previous.json", null);
     if (operation === "aggregate") {
       // Each field fits individually. The full UTF-8 projection exceeds 8 MiB.
+      index.shelf[0].author = "";
       index.excerpts = Array.from({length:500}, (_, i) => ({
         title:"書".repeat(3000), chapter:"章".repeat(3000), text:"Passage",
         passage:i + 1, revision:index.shelf[0].revision,
@@ -84,8 +90,14 @@ def exercise(browser, site, storage, out):
         record["steps"].append(dict(click=key, bounds=box, target=dest, result=target, workers=len(workers())))
         return target["name"]
 
-    def index(operation, original=None):
-        return page.evaluate(INDEX, dict(operation=operation, original=original))
+    def index(operation):
+        return page.evaluate(INDEX, operation)
+
+    def no_copy():
+        click("nav-books", "book-recovery-status", "No verified copy")
+        for key in ("book-restore", "book-import"):
+            assert not page.evaluate(product["LOOKUP"], dict(snapshot=snapshot, id=key, text="", after=0))
+        assert index("inspect") == record["damaged"]
 
     with product["serve"](site, requests) as origin:
         try:
@@ -98,7 +110,6 @@ def exercise(browser, site, storage, out):
             click("book-import", "book-passage", "First page")
             click("book-page-next", "book-passage", "Second page")
             click("book-bookmark", "book-bookmark", "Remove bookmark")
-            original = index("read")
             record["good"] = index("inspect")
             assert record["good"]["backend"] == storage
             record["damaged"] = index("damage")
@@ -110,17 +121,18 @@ def exercise(browser, site, storage, out):
             title = click("article-next", "article-title", "Bring your own")
             size = click("article-larger", "article-size", "20 px")
             page.screenshot(path=out / "reader-before.png")
-            click("nav-books", "nav-books", "Retry Books")
-            click("nav-books", "shell-status", "Restore the index")
+            click("nav-books", "book-recovery-status", "last verified copy")
+            node("book-restore", "Restore previous version")
             assert index("inspect") == record["damaged"]
             page.screenshot(path=out / "damaged.png")
-            record["aggregate"] = index("aggregate", original)
+            record["aggregate"] = index("aggregate")
             assert record["aggregate"]["bytes"] > 8 * 1024 * 1024
-            click("nav-books", "shell-status", "Restore the index")
+            click("nav-books", "book-recovery-status", "last verified copy")
             node("nav-books", "Retry Books")
             assert index("inspect") == record["aggregate"]
-            assert index("restore", original) == record["good"]
-            click("nav-books", "book-passage", "Second page")
+            click("book-restore", "book-passage", "Second page")
+            node("book-chapter", "2 / 2")
+            assert index("archive") == record["aggregate"]
             node("book-bookmark", "Remove bookmark")
             assert index("inspect") == record["good"]
             page.screenshot(path=out / "recovered.png")
@@ -128,6 +140,22 @@ def exercise(browser, site, storage, out):
             assert node("article-size")["name"] == size
             page.screenshot(path=out / "reader-after.png")
             assert set(workers()) == set(current)
+            page.reload()
+            ready()
+            click("nav-books", "book-passage", "Second page")
+            node("book-bookmark", "Remove bookmark")
+            assert index("inspect") == record["good"]
+
+            # A plausible but altered checkpoint and a missing copy both fail closed.
+            assert index("damage") == record["damaged"]
+            index("corrupt-copy")
+            page.reload()
+            ready()
+            click("nav-reader", "article-title", "Save a story")
+            no_copy()
+            index("no-copy")
+            no_copy()
+            click("nav-reader", "article-title", "Save a story")
             assert not page.is_visible("#notice")
             assert not record["errors"] and not any(r.startswith("/bridge/") for r in requests)
             record["passed"] = True

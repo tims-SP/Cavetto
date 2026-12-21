@@ -164,6 +164,7 @@ function previewUri(png) {
 // 900 characters per line and after 2,000 lines. Preserve Unicode code points
 // at page breaks and reject oversized books before modifying the shelf.
 const BOOK_LIMIT = 32 * 1024 * 1024;
+const archiveBooks = Symbol("archive damaged Books index");
 const BOOK_INDEX_LIMIT = 64 * 1024 * 1024;
 const BOOK_EXCERPT_LIMIT = 500;
 function webBook(path, bytes) {
@@ -259,6 +260,8 @@ const STATE_PATHS = {
   "home.previous.json": ["sandboxes", "home", "business", "home.previous.json"],
   "images.json": ["sandboxes", "images", "business", "images.json"],
   "books.json": ["sandboxes", "books", "business", "books.json"],
+  "books.previous.json": ["sandboxes", "books", "business", "books.previous.json"],
+  "books.damaged.json": ["sandboxes", "books", "business", "books.damaged.json"],
   "videos.json": ["sandboxes", "video", "business", "videos.json"],
 };
 const SANDBOX_AREAS = ["storage", "business", "cache"];
@@ -757,6 +760,15 @@ export async function openLibrary(installation, authority) {
     };
     return {
       backend:"OPFS",
+      async [archiveBooks]() {
+        // Copy the original file, including malformed JSON and non-UTF-8 bytes.
+        const dir = await directoryPath(root, statePath("books.json").slice(0, -1), false);
+        const file = await (await dir.getFileHandle("books.json")).getFile();
+        const name = await existing(dir, "books.damaged.json")
+          ? "books.damaged-" + crypto.randomUUID() + ".json" : "books.damaged.json";
+        const copy = await (await write(dir, name, file)).getFile();
+        if (copy.size !== file.size) throw Error("Incomplete Books archive");
+      },
       ...(authority === packages && {[packages]:{
         async ids() {
           const system = await existingDirectory(root, "system");
@@ -966,6 +978,14 @@ export async function openLibrary(installation, authority) {
       },
     }}),
     lock,
+    async [archiveBooks]() {
+      const value = await read("state", idbStateKey("books.json"));
+      if (value === undefined) throw Error("Missing Books index");
+      const first = idbStateKey("books.damaged.json");
+      const prior = await transaction("state", "readonly", t => t.getKey(first));
+      const key = prior === undefined ? first : first.replace(".json", "-" + crypto.randomUUID() + ".json");
+      await transaction("state", "readwrite", t => t.add(value, key));
+    },
     async homeBlob(relative, limit) {
       return new Blob([await this.readHome(relative, limit)]);
     },
@@ -1074,6 +1094,7 @@ function validMediaIndex(key, value) {
           !item.tags.every(tag => mediaString(tag) && tag.length <= 32)) return false;
     } else if (!mediaString(item.title)) return false;
     else if (books) {
+      if (item.author !== undefined && !mediaString(item.author)) return false;
       if (!mediaString(item.revision) || !/^[0-9a-f]{64}$/.test(item.revision) ||
           !item.revision.startsWith(item.id) || !Array.isArray(item.passages) ||
           item.passages.length < 1 || item.passages.length > 120000 ||
@@ -1656,7 +1677,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       selected:images.selected, status, receipt:images.receipt,
     };
   }
-  function bookPayload() {
+  function bookPayload(books) {
     const record = books.shelf.find(book => book.id === books.current);
     let current = null;
     if (record) {
@@ -1674,9 +1695,62 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       status:books.status, receipt:books.receipt,
     };
   }
+  const bookCopyLimit = BOOK_INDEX_LIMIT + 128; // JSON envelope with version and SHA-256.
+  const bookLock = task => navigator.locks ? navigator.locks.request(library.lock + "/books", task) : task();
+  const bookDigest = value => digest(new TextEncoder().encode(JSON.stringify(value)));
+  async function checkedBooks(value) {
+    if (!validMediaIndex(indexes.books, value)) return null;
+    const payload = {...bookPayload(value), available:await library.scanHome(BOOK_EXT, BOOK_LIMIT)};
+    if (recentImport && payload.available.includes(recentImport)) payload.recentImport = recentImport;
+    // Include repeated fields, the import hint and theme in the Worker limit.
+    return vms[6].fitsMailbox({message:stateMessage(payload)}) ? payload : null;
+  }
+  async function previousBooks() {
+    try {
+      const copy = await library.read("books.previous.json", null, bookCopyLimit);
+      if (copy?.version === 1 && typeof copy.sha256 === "string" &&
+          await bookDigest(copy.index) === copy.sha256 && await checkedBooks(copy.index)) return copy;
+    } catch {
+      // A failed read must not authorize replacing the original.
+    }
+    return null;
+  }
+  let offeredBooks, recoveryError = "";
   async function bookStatePayload() {
-    if (unavailable.has("books.json")) return bookPayload();
-    return {...bookPayload(), available:await library.scanHome(BOOK_EXT, BOOK_LIMIT)};
+    if (!unavailable.has(indexes.books)) {
+      const payload = await checkedBooks(books);
+      if (payload) return payload;
+      unavailable.add(indexes.books);
+    }
+    status = "Books needs attention.";
+    offeredBooks = (await previousBooks())?.sha256;
+    return {shelf:[], available:[], current:null, recovery:{
+      available:Boolean(offeredBooks), error:recoveryError,
+    }};
+  }
+  async function restoreBooks() {
+    try {
+      await bookLock(async () => {
+        const copy = await previousBooks();
+        if (!copy || copy.sha256 !== offeredBooks) throw Error("Books copy changed");
+        let current;
+        try {
+          current = await library.read(indexes.books, undefined, BOOK_INDEX_LIMIT);
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+        }
+        if (await checkedBooks(current)) throw Error("Books already repaired");
+        await library[archiveBooks]();
+        await library.store(indexes.books, copy.index, BOOK_INDEX_LIMIT);
+        books = copy.index;
+        unavailable.delete(indexes.books);
+        offeredBooks = undefined;
+        recoveryError = "";
+        status = "Books restored. The damaged index was kept.";
+      });
+    } catch {
+      recoveryError = "Could not restore Books. Retry Books to check the index again.";
+    }
   }
   async function videoPayload() {
     if (unavailable.has("videos.json")) return {...videos, available:[], position:0, playback:"unsupported"};
@@ -1720,8 +1794,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       return data;
     }
     if (index === 4) return homePayload(layout);
-    const media = index === 5 ? await imagePayload() : index === 6 ? await bookStatePayload()
-      : index === 7 ? await videoPayload() : null;
+    if (index === 6) return bookStatePayload();
+    const media = index === 5 ? await imagePayload() : index === 7 ? await videoPayload() : null;
     // A verified copy is a hint only within this provider's own scan.
     if (recentImport && media?.available.includes(recentImport)) media.recentImport = recentImport;
     return media;
@@ -1738,7 +1812,6 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function publish(layout = skin) {
     observe();
     if (!VALID_SKINS.has(layout)) throw Error("Unknown shell layout");
-    const nextStatus = layout === skin ? status : "Skin · " + layout;
     const shellOnly = section !== "home";
     if (!shellOnly && stopped(active)) throw vms[active].signal.reason;
     const companion = companionFor(active, layout);
@@ -1751,23 +1824,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     const mounts = shellOnly ? [] : [{slot:"app-surface", surface:active}];
     if (mounted.length === 2) mounts.push({slot:"aux-surface", surface:aux});
+    const providerStates = await Promise.all(mounted.map(index => providerPayload(index, layout)));
+    const nextStatus = layout === skin ? status : "Skin · " + layout;
     const failed = failedProviders();
     recent = recent.filter(name => !failed.includes(name));
-    const providerStates = await Promise.all(mounted.map(index => providerPayload(index, layout)));
-    // A saved Books index can be much larger than a Worker turn. Check the
-    // projected state (including repeated fields) before dispatching anything.
-    // Keep this VM alive so Retry Books can read a restored index in place.
-    const bookSlot = mounted.indexOf(6);
-    if (resources.open && bookSlot !== -1) {
-      const payload = providerStates[bookSlot];
-      if (payload.shelf.some(item => !mediaString(item.author)) ||
-          !vms[6].fitsMailbox({message:stateMessage(payload)})) {
-        unavailable.add(indexes.books);
-        section = "apps";
-        status = "Could not open the saved library. Restore the index and retry.";
-        return publish(layout);
-      }
-    }
     const nextShell = shellFor(layout);
     const bundle = layout === skin ? null : await loadShellBundle(nextShell);
     const candidate = bundle ? await open(bundle) : null;
@@ -1848,9 +1908,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const key = indexes[request.app];
       const value = await loadMedia(key);
       if (request.app === "images") images = value;
-      if (request.app === "books") books = value;
+      if (request.app === "books") {
+        books = value;
+        recoveryError = "";
+      }
       if (request.app === "video") videos = value;
-      if (unavailable.has(key)) {
+      if (unavailable.has(key) && key !== indexes.books) {
         status = "Could not open the saved library. Restore the index and retry.";
       } else {
         if (picker) cancel();
@@ -1982,6 +2045,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       status = "Home · Layout reset";
     } else if (owner === 5) {
       images = await updateMedia("images.json", images, applyImages, request);
+    } else if (owner === 6 && action === "books_restore" && unavailable.has(indexes.books) && offeredBooks) {
+      if (gesture?.()) await restoreBooks();
+      else recoveryError = "Select Restore previous version directly in this tab.";
     } else if (owner === 6) {
       books = await updateMedia("books.json", books, applyBooks, request);
     } else if (owner === 7) {
@@ -2187,7 +2253,21 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else {
       throw new Error("Operation denied for this provider");
     }
-    return persistMedia("books.json", previous, books);
+    return bookLock(async () => {
+      const saved = await persistMedia(indexes.books, previous, books);
+      if (saved !== books) return saved;
+      // Only checkpoint a committed, readable version. Never copy a failed load.
+      try {
+        if (await checkedBooks(saved)) {
+          await library.store("books.previous.json", {
+            version:1, sha256:await bookDigest(saved), index:saved,
+          }, bookCopyLimit);
+        }
+      } catch {
+        return {...saved, status:"Books saved. Could not update the recovery copy."};
+      }
+      return saved;
+    });
   }
 
   async function applyVideos(previous, {action, path, id, position, text, gesture}) {
@@ -2303,6 +2383,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           first.public_id !== (reader ? "reader-open-feed" : "files-import")) {
         throw Error("File selection requires a direct action on the file button");
       }
+    }
+    if (action?.action === "books_restore" && (owner !== 6 || events.length !== 1 ||
+        events[0].phase !== "target" || events[0].origin_node_id != null ||
+        events[0].event_type !== "click" || events[0].public_id !== "book-restore")) {
+      gesture = undefined;
     }
     if (action?.action === "video_play" && (owner !== 7 || events.length !== 1 ||
         events[0].phase !== "target" || events[0].origin_node_id != null ||

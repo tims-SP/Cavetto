@@ -28,6 +28,7 @@ interface BookCurrent {
 }
 
 interface BookState {
+  recovery?: { available: boolean; error: string };
   shelf: BookSummary[];
   available?: string[];
   recentImport?: string;
@@ -175,7 +176,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     shelf.pin(entry);
     recovery()?.pick(entry.id);
   }
-  return (
+  const desk = () => (
     <column id="books" gap={15} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>E-book reader</Heading>
@@ -300,5 +301,22 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       </row>
       <MediaFeedback id="book" status={state().status} receipt={state().receipt} />
     </column>
+  );
+  return (
+    <Show when={state().recovery} fallback={desk()}>
+      {recovery => (
+        <column id="books-recovery" gap={15} width="full" minWidth={0}>
+          <Heading>Books needs attention</Heading>
+          <label id="book-recovery-status" width="full" color={theme().ink}>
+            {recovery().error || (recovery().available
+              ? "Restore the last verified copy? Newer changes may be lost. The damaged index will be kept."
+              : "No verified copy available. Your library is unchanged. Retry Books to check again.")}
+          </label>
+          <Show when={recovery().available}>
+            <Action id="book-restore" primary onClick={() => request("books_restore")}>Restore previous version</Action>
+          </Show>
+        </column>
+      )}
+    </Show>
   );
 });
