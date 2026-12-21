@@ -1967,12 +1967,13 @@
       "reference_export_count": 8,
       "platform_limits": [],
       "restrictions": [
-        "终端支持基础回显和退格，完整行编辑、历史与通用补全待完善"
+        "终端的完整行编辑、历史、复合表情宽度及多列补全仍未完全验证。应用提供的流不授予对宿主终端的访问权。"
       ],
       "source_refs": [
         "tools/node-compat/readline.ts",
         "tools/node-compat/cursor.ts",
-        "tools/node-compat/events.ts"
+        "tools/node-compat/events.ts",
+        "tools/node-compat/readline-display.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1980,15 +1981,20 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/readline-lines-interop.mts",
         "tools/node-compat/event-watermarks-interop.mts",
-        "tools/node-compat/readline-pause-interop.mts"
+        "tools/node-compat/readline-pause-interop.mts",
+        "tools/node-compat/readline-terminal-interop.mts",
+        "tools/node-compat/readline-display-interop.mts",
+        "tools/node-compat/readline-cursor-interop.mts"
       ],
       "tested_surfaces": [
-        "终端和非终端对 U+2028、U+2029 的不同处理及拆分的 UTF-8 字节",
+        "TERM=dumb 的终端保留 U+2028、U+2029，xterm 及非终端按这两种字符分行，覆盖跨块 UTF-8",
         "CRLF 跨块、尾行和异步迭代",
         "emitKeypressEvents 的监听顺序、移除和重新订阅",
         "REPL 终端回显与 Ctrl+D 退出",
         "共享异步迭代器、提前退出、空首行、背压恢复及 escapeCodeTimeout 参数校验",
-        "两个入口共用暂停、恢复和关闭状态，验证重复调用、覆写和关闭后错误"
+        "两个入口共用暂停、恢复和关闭状态，验证重复调用、覆写和关闭后错误",
+        "共享输入流的终端解码、应用提供的 setRawMode 回调、监听器清理、异步补全结果及错误",
+        "光标位置、组合字符和宽字符，未指定列数的双 Tab 补全，cursorTo 坐标和回调错误优先级，空流与背压"
       ],
       "note": ""
     },
@@ -2001,23 +2007,28 @@
       "reference_export_count": 3,
       "platform_limits": [],
       "restrictions": [
-        "Promise question 子集，不提供交互式终端"
+        "终端的完整行编辑、历史、复合表情宽度及多列补全仍未完全验证。应用提供的流不授予对宿主终端的访问权。"
       ],
       "source_refs": [
         "tools/node-compat/readline.ts",
         "tools/node-compat/cursor.ts",
-        "tools/node-compat/events.ts"
+        "tools/node-compat/events.ts",
+        "tools/node-compat/readline-display.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/readline-pause-interop.mts",
-        "tools/node-compat/event-watermarks-interop.mts"
+        "tools/node-compat/event-watermarks-interop.mts",
+        "tools/node-compat/readline-lines-interop.mts",
+        "tools/node-compat/readline-terminal-interop.mts",
+        "tools/node-compat/readline-display-interop.mts"
       ],
       "tested_surfaces": [
         "非交互输入回答 question",
         "Readline 光标操作的缓存、回滚和提交",
-        "两个入口共用暂停、恢复和关闭状态，验证重复调用、覆写和关闭后错误"
+        "两个入口共用暂停、恢复和关闭状态，验证重复调用、覆写和关闭后错误",
+        "共享输入流的终端解码、应用提供的 setRawMode 回调、监听器清理、异步补全结果及错误"
       ],
       "note": ""
     },
