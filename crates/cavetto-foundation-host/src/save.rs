@@ -16,6 +16,7 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -33,12 +34,123 @@ struct LastSave {
     #[serde(default)]
     bytes: Option<usize>,
     result: Option<Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binding: Option<Binding>,
+}
+
+// Private correlation only. Neither a fingerprint nor a task id grants access.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    task: TaskId,
+    scope: String,
+    access: Option<String>,
+}
+
+impl Binding {
+    fn new(task: TaskId, scope: &str, access: Option<String>) -> Self {
+        let scope = sha256_hex(
+            format!(
+                "{}:{scope}:{}",
+                task.as_str(),
+                access.as_deref().unwrap_or_default()
+            )
+            .as_bytes(),
+        );
+        Self {
+            task,
+            scope,
+            access,
+        }
+    }
+}
+
+// Inspect existing decisions only. Evaluating a new request can consume a
+// one-shot grant. The picker is a veto, never authority to read another path.
+fn access_stamp(core: &Core, caller: &Subject, provider: &Subject) -> Option<String> {
+    let decision = |who: &Subject, cap: &str| {
+        let permissions = core.gateway(who).ok()?.permissions();
+        let (_, _, state) = permissions
+            .list_capabilities()
+            .into_iter()
+            .find(|(d, _, _)| d.id == cap)?;
+        let state = serde_json::to_value(state).ok()?;
+        if state != "granted" && !(cap == "file.picker" && state == "not_requested") {
+            return None;
+        }
+        Some((state, permissions.decision_time(cap)))
+    };
+    let proof = (
+        decision(caller, "storage.app")?,
+        decision(provider, "file.picker")?,
+    );
+    Some(sha256_hex(&serde_json::to_vec(&proof).ok()?))
+}
+
+fn scope(home: &Path, record: &LastSave, caller: &Subject, provider: &Subject) -> String {
+    let fields = (
+        "local-save-v1",
+        (caller.app(), caller.installation(), caller.version()),
+        (provider.app(), provider.installation(), provider.version()),
+        sha256_hex(home.as_os_str().as_encoded_bytes()),
+        &record.file,
+        &record.sha256,
+        record.bytes,
+    );
+    sha256_hex(&serde_json::to_vec(&fields).expect("serializable save identity"))
+}
+
+impl LastSave {
+    // Only Files' durable post-publication receipt establishes that the
+    // target was committed. Matching bytes alone could predate this task.
+    fn bound_status(&self, core: &mut Core, home: &Path, provider: &Subject) -> Option<Status> {
+        let binding = self.binding.as_ref()?;
+        let Some(Receipt::Saved {
+            file,
+            sha256,
+            bytes,
+        }) = &self.result
+        else {
+            return None;
+        };
+        let caller = core.subject(crate::APPS[crate::BOARD]).ok()?;
+        if provider.app() != crate::APPS[crate::FILES]
+            || self.file != *file
+            || self.sha256 != *sha256
+            || self.bytes != Some(*bytes)
+        {
+            return None;
+        }
+        let root = home.canonicalize().ok()?;
+        let expected = scope(&root, self, &caller, provider);
+        if binding.scope
+            != Binding::new(binding.task.clone(), &expected, binding.access.clone()).scope
+        {
+            return None;
+        }
+        let tasks = core.tasks();
+        let row = tasks.snapshot(provider, &binding.task).ok()?;
+        tasks.snapshot(&caller, &binding.task).ok()?;
+        if row.total != *bytes as u64 {
+            return None;
+        }
+        if let Status::Succeeded(receipt) = &row.status {
+            if self.file.split_once('/')?.1 != receipt.name
+                || self.sha256 != receipt.sha256
+                || row.total != receipt.bytes
+            {
+                return None;
+            }
+        }
+        Some(row.status)
+    }
 }
 
 struct LibraryWriter {
     home: PathBuf,
     state_dir: PathBuf,
     record: LastSave,
+    admission: Option<mpsc::Receiver<Binding>>,
     lease: Option<File>,
     authorized: Box<dyn Fn() -> bool + Send>,
 }
@@ -85,6 +197,11 @@ impl SaveJournal for LibraryWriter {
     }
 
     fn begin(&mut self, cancelled: &dyn Fn() -> bool) -> Result<bool, SaveError> {
+        // Core returns the id after spawning this worker. Never write an
+        // unbound intent if the admitting thread disappears.
+        if let Some(admission) = self.admission.take() {
+            self.record.binding = Some(admission.recv().map_err(|_| SaveError::Io)?);
+        }
         // Waiting for the library lock must not outlive the producer's
         // authority or overwrite a previous completion with a stale intent.
         self.lease = self
@@ -135,7 +252,9 @@ pub(super) fn queue_save(
         .data_dir(provider)
         .map_err(|_| "Files storage unavailable")?;
     let owner = caller.clone();
+    let (admit, admission) = mpsc::channel();
     let writer = LibraryWriter {
+        admission: Some(admission),
         authorized: Box::new(move || storage.permits(&owner)),
         home,
         state_dir,
@@ -143,10 +262,13 @@ pub(super) fn queue_save(
             file: file.clone(),
             sha256,
             bytes: Some(data.len()),
+            binding: None,
             result: None,
         },
         lease: None,
     };
+    let scope = scope(&writer.home, &writer.record, caller, provider);
+    let access = access_stamp(core, caller, provider);
     let id = core
         .tasks()
         .save_with_journal(
@@ -158,6 +280,9 @@ pub(super) fn queue_save(
             Some(Box::new(writer)),
         )
         .map_err(|_| "Could not start save")?;
+    // A cancelled worker may already have dropped the receiver. Its task
+    // remains authoritative even then.
+    let _ = admit.send(Binding::new(id.clone(), &scope, access));
     Ok((id, file))
 }
 
@@ -191,6 +316,7 @@ fn reconcile(home: &Path, record: LastSave) -> Receipt {
         sha256,
         bytes,
         result,
+        binding,
     } = record;
     if sha256.len() != 64
         || !sha256
@@ -237,10 +363,21 @@ fn reconcile(home: &Path, record: LastSave) -> Receipt {
     {
         return Receipt::Unknown;
     }
-    let Ok(actual) = verify_saved_file(&target, &sha256) else {
-        return Receipt::Unknown;
+    let actual = if binding.is_some() {
+        // Check the opened handle against the directory entry before reading.
+        let Ok(content) = storage::read_bounded(&target, ARTICLE_LIMIT as u64, true) else {
+            return Receipt::Unknown;
+        };
+        if sha256_hex(&content) != sha256 {
+            return Receipt::Unknown;
+        }
+        content.len()
+    } else {
+        let Ok(actual) = verify_saved_file(&target, &sha256) else {
+            return Receipt::Unknown;
+        };
+        actual as usize
     };
-    let actual = actual as usize;
     if actual == 0 || bytes.is_some_and(|n| n != actual) || saved_bytes.is_some_and(|n| n != actual)
     {
         return Receipt::Unknown;
@@ -267,6 +404,24 @@ pub(super) fn reconcile_startup_receipt(
     provider: &Subject,
 ) -> Result<(Option<Receipt>, String), String> {
     let receipt = match read_record(files_state_dir) {
+        // ProviderState loads before the live exchange grants. Defer an
+        // interrupted bound task to Activity after authorization is restored.
+        Ok(Some(record))
+            if record.binding.is_some()
+                && matches!(
+                    record.result,
+                    None | Some(Receipt::Unknown | Receipt::Saved { .. })
+                ) =>
+        {
+            if matches!(
+                record.bound_status(core, home, provider),
+                Some(Status::Succeeded(_))
+            ) {
+                Some(reconcile(home, record))
+            } else {
+                Some(Receipt::Unknown)
+            }
+        }
         Ok(Some(record)) => Some(reconcile(home, record)),
         Err(_) => Some(Receipt::Unknown),
         Ok(None) => {
@@ -306,12 +461,14 @@ mod tests {
     fn writer(home: &Path, state_dir: &Path) -> LibraryWriter {
         let sha256 = sha256_hex(ARTICLE);
         LibraryWriter {
+            admission: None,
             home: home.to_owned(),
             state_dir: state_dir.to_owned(),
             record: LastSave {
                 file: format!("Archive/article-{}.txt", &sha256[..16]),
                 sha256,
                 bytes: Some(ARTICLE.len()),
+                binding: None,
                 result: None,
             },
             lease: None,

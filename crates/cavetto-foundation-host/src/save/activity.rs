@@ -2,10 +2,15 @@
 //! One explicit Files observation. Only the host can resolve a visible
 //! Activity summary to a task. This never authorizes a save or a retry.
 
-use super::{storage, TaskId, MAX_RECORD_BYTES};
+use super::{
+    access_stamp, read_record, reconcile,
+    storage::{self, Receipt},
+    SaveError, Status, TaskId, MAX_RECORD_BYTES,
+};
 use crate::{
+    provider_access::Link,
     workspace::{ActivityWatch, Section},
-    Workspace, APPS, FILES,
+    Workspace, APPS, BOARD, FILES,
 };
 use cavetto_core::tasks::{Snapshot, TaskCursor, Watch};
 use serde::{Deserialize, Serialize};
@@ -40,6 +45,73 @@ impl Workspace {
         match self.take_activity_completion() {
             Ok(result) => self.dashboard.activity.updated = result.is_some(),
             Err(_) => self.dashboard.activity.error = true,
+        }
+    }
+
+    // Only recheck the private local library already owned by this Files
+    // provider. A picker decision, a task cursor or a Save grant alone is
+    // never a read capability for an arbitrary destination.
+    fn reconcile_followed_save(&mut self, row: &Snapshot, index: &Path) {
+        if self.saving()
+            || !matches!(
+                self.receipt,
+                Some(Receipt::Unknown | Receipt::Recovered { .. })
+            )
+        {
+            return;
+        }
+        let Some(dir) = index.parent() else { return };
+        let Ok(Some(record)) = read_record(dir) else {
+            self.receipt = Some(Receipt::Unknown);
+            return;
+        };
+        let Some(binding) = &record.binding else {
+            return;
+        };
+        self.receipt = Some(Receipt::Unknown);
+        if row.id != binding.task
+            || !matches!(row.status, Status::Failed(SaveError::UnknownOutcome))
+            || !self.provider_allowed(Link::Save)
+            || self.root != self.core.home_root()
+            || !self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
+        {
+            return;
+        }
+        let provider = &self.apps[&FILES].subject;
+        if !matches!(
+            record.bound_status(&mut self.core, &self.root, provider),
+            Some(Status::Failed(SaveError::UnknownOutcome))
+        ) {
+            return;
+        }
+        let Some(expected) = binding.access.clone() else {
+            return;
+        };
+        let authorized = |app: &Self| {
+            access_stamp(
+                &app.core,
+                &app.apps[&BOARD].subject,
+                &app.apps[&FILES].subject,
+            )
+            .is_some_and(|actual| actual == expected)
+        };
+        if !authorized(self) {
+            return;
+        }
+        let verified = reconcile(&self.root, record);
+        if let Receipt::Saved {
+            file,
+            sha256,
+            bytes,
+        } = verified
+        {
+            if authorized(self) && self.provider_allowed(Link::Save) {
+                self.receipt = Some(Receipt::Recovered {
+                    file,
+                    sha256,
+                    bytes,
+                });
+            }
         }
     }
 
@@ -91,7 +163,8 @@ impl Workspace {
             return Err(INVALID.into());
         }
         storage::check_index(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?;
-        save(&path, row.id, &watch)?;
+        save(&path, row.id.clone(), &watch)?;
+        self.reconcile_followed_save(&row, &path);
         self.dashboard.activity = ActivityWatch {
             selected: Some(label.to_owned()),
             pending: !delivered.is_terminal(),
@@ -123,6 +196,7 @@ impl Workspace {
             .tasks()
             .resume(&self.apps[&FILES].subject, &selected.task, &selected.cursor)
             .map_err(|_| INVALID)?;
+        self.reconcile_followed_save(&row, &path);
         self.dashboard.activity.selected = Some(label.clone());
         self.dashboard.activity.pending = !row.is_terminal();
         let Some(completion) = watch.take_initial()? else {

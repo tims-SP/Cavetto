@@ -42,7 +42,7 @@ impl SaveJournal for Interrupt {
             "uncertain" => self
                 .writer
                 .finish(&Status::Failed(SaveError::UnknownOutcome))?,
-            "receipt" => self.writer.finish(status)?,
+            "receipt" | "bound" => self.writer.finish(status)?,
             _ => panic!("unexpected checkpoint"),
         }
         process::exit(EXIT);
@@ -143,6 +143,11 @@ fn publish(root: &Path, stage: String) -> Result<(), String> {
         .to_owned();
     let directory = Folder::Archive.directory(core.home_root()).unwrap();
     let approved = core.authorize_save(&caller, &provider, &directory, &name)?;
+    let (admit, admission) = mpsc::channel();
+    let binding_scope = scope(&writer.home, &writer.record, &caller, &provider);
+    if stage == "bound" {
+        writer.admission = Some(admission);
+    }
     let (release, observed) = mpsc::channel();
     let id = core.tasks().save_with_journal(
         &caller,
@@ -156,6 +161,11 @@ fn publish(root: &Path, stage: String) -> Result<(), String> {
             observed,
         })),
     )?;
+    let _ = admit.send(Binding::new(
+        id.clone(),
+        &binding_scope,
+        access_stamp(core, &caller, &provider),
+    ));
     let mut watch = core.tasks().watch(&provider, &id)?;
     let initial = watch.recv_timeout(WAIT)?;
     assert!(!initial.is_terminal());
@@ -377,6 +387,119 @@ fn release_files_shows_verified_content_without_claiming_a_successful_save() -> 
     assert!(text.contains("Content verified after interruption"));
     assert!(text.contains("Original save unconfirmed"));
     println!("Files receipt in mounted release scene: {text}");
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn activity_recovers_only_the_followed_publication_with_live_authority() -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    child(root, "bound", EXIT);
+    let spaces = StorageSpaces::unified(root);
+    let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces)?;
+    let files = app.apps[&FILES].subject.clone();
+    let state = app.core.data_dir(&files)?;
+    let journal = state.join(LAST_SAVE);
+    let original = fs::read(&journal).unwrap();
+    let record = read_record(&state).unwrap().unwrap();
+    let task = record.binding.as_ref().unwrap().task.clone();
+    let file = app.core.home_root().join(&record.file);
+    let before = file.metadata().unwrap().modified().unwrap();
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    let row = open_activity(&mut app, &mut runtime)?;
+    assert_eq!(row["phase"], "unknown");
+    assert_eq!(row["id"], &task.as_str()[..8]);
+    let view = app.workspace_state(&runtime);
+    assert_eq!(
+        view["latestSave"],
+        json!({"status":"recovered","bytes":ARTICLE.len()})
+    );
+    assert_eq!(view["activityWatch"]["updated"], true);
+    let binding = record.binding.as_ref().unwrap();
+    for private in [
+        task.as_str(),
+        &binding.scope,
+        binding.access.as_deref().unwrap(),
+        &record.file,
+        &record.sha256,
+    ] {
+        assert!(!view.to_string().contains(private));
+    }
+    assert_eq!(app.take_activity_completion()?, None);
+    assert_eq!(fs::read(&journal).unwrap(), original);
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), before);
+    let board = app.apps[&BOARD].subject.clone();
+    app.core
+        .exchange()
+        .revoke(&board, &files, crate::Operation::Save, 1);
+    app.restore_activity_row();
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    app.close(&mut runtime);
+    let mut app = Workspace::start_with_spaces(
+        &mut runtime,
+        dashboard_sources(),
+        StorageSpaces::unified(root),
+    )?;
+    let files = app.apps[&FILES].subject.clone();
+    assert_eq!(open_activity(&mut app, &mut runtime)?["phase"], "unknown");
+    assert!(matches!(app.receipt, Some(Receipt::Recovered { .. })));
+    assert_eq!(
+        app.workspace_state(&runtime)["activityWatch"]["updated"],
+        false
+    );
+    fs::write(&file, changed_article()).unwrap();
+    app.restore_activity_row();
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert_eq!(fs::read(&file).unwrap(), changed_article());
+    fs::write(&file, ARTICLE).unwrap();
+    #[cfg(unix)]
+    {
+        let alias = root.join("alias");
+        fs::hard_link(&file, &alias).unwrap();
+        app.restore_activity_row();
+        assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+        fs::remove_file(alias).unwrap();
+    }
+    let mut altered = record;
+    let key = scope(
+        &app.core.home_root().canonicalize().unwrap(),
+        &altered,
+        &app.apps[&BOARD].subject,
+        &files,
+    );
+    altered.binding = Some(Binding::new(task.clone(), &key, None));
+    fs::write(&journal, serde_json::to_vec(&altered).unwrap()).unwrap();
+    app.restore_activity_row();
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    altered = serde_json::from_slice(&original).unwrap();
+    altered.result = None;
+    fs::write(&journal, serde_json::to_vec(&altered).unwrap()).unwrap();
+    app.restore_activity_row();
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    altered = serde_json::from_slice(&original).unwrap();
+    altered.binding.as_mut().unwrap().scope.clear();
+    fs::write(&journal, serde_json::to_vec(&altered).unwrap()).unwrap();
+    app.restore_activity_row();
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    fs::write(&journal, &original).unwrap();
+    app.restore_activity_row();
+    assert!(matches!(app.receipt, Some(Receipt::Recovered { .. })));
+    app.core
+        .gateway(&files)?
+        .set_os_denied(files.generation(), "file.picker", true)?;
+    app.restore_activity_row();
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    app.core
+        .gateway(&files)?
+        .set_os_denied(files.generation(), "file.picker", false)?;
+    app.restore_activity_row();
+    // Clearing the OS block does not reinstate the revoked decision.
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert_eq!(fs::read(&journal).unwrap(), original);
+    assert_eq!(fs::read(&file).unwrap(), ARTICLE);
+    assert_eq!(app.core.tasks().history(&files)?.len(), 1);
     app.close(&mut runtime);
     Ok(())
 }
