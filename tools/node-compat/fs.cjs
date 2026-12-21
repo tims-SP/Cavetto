@@ -32,6 +32,18 @@ function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf
 function output(d,o){const b=Buffer.from(d.buffer,d.byteOffset,d.byteLength),enc=encoding(o);return enc&&enc!=='buffer'?b.toString(enc):b;}
 function wrap(start,cb,voidResult){if(typeof cb!=='function')throw Object.assign(TypeError('callback required'),{code:'ERR_INVALID_ARG_TYPE'});start().then(v=>voidResult?cb(null):cb(null,v),e=>cb(e));}
 class Stats {
+ static fromMetadata(metadata,options){
+   const stats=new Stats(metadata);
+   for(const key of ['file','directory','symlink','socket']){
+     if(Object.hasOwn(stats,key))Object.defineProperty(stats,key,{enumerable:false});
+   }
+   if(options?.bigint===true){
+     for(const [key,value] of Object.entries(stats)){
+       if(typeof value==='string'||typeof value==='number')stats[key]=BigInt(value);
+     }
+   }
+   return stats;
+ }
  constructor(m,...numbers){
   if(typeof m==='number'){
    const fields=['dev','mode','nlink','uid','gid','rdev','blksize','ino','size','blocks','atimeMs','mtimeMs','ctimeMs','birthtimeMs'];
@@ -108,16 +120,16 @@ function listing(base, entries, options) {
 async function statAsync(op,p,options){
  abort(options?.signal);
  try{
-   const metadata=await a(op,p);
+   const metadata=await a(op,p,options?.bigint===true);
    abort(options?.signal);
-   return new Stats(metadata);
+   return Stats.fromMetadata(metadata,options);
  }catch(e){
    if(options?.throwIfNoEntry===false&&e.code==='ENOENT')return undefined;
    throw e;
  }
 }
 function statOptions(run, options) {
- try {return new Stats(run())} catch(e) {
+ try {return Stats.fromMetadata(run(),options)} catch(e) {
   if(options?.throwIfNoEntry===false && e.code==='ENOENT') return undefined;
   throw e;
  }
@@ -204,8 +216,8 @@ const fs={
  readFileSync(p,o){return output(s('read',p),o)},
  writeFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag||'w',creationMode(o?.mode,0o666)],toBytes(d,o))},
  appendFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag||'a',creationMode(o?.mode,0o666)],toBytes(d,o))},
- statSync(p,o){return statOptions(()=>s('stat',p),o)},
- lstatSync(p,o){return statOptions(()=>s('lstat',p),o)},
+ statSync(p,o){return statOptions(()=>s('stat',p,o?.bigint===true),o)},
+ lstatSync(p,o){return statOptions(()=>s('lstat',p,o?.bigint===true),o)},
  mkdirSync(p,o){return s('mkdir',p,o?.recursive===true,dirMode(o))??undefined},
  readdirSync(p,o){return listing(name(p),s('readdir',p,o?.recursive===true),o)},
  opendirSync(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),s('readdir',p,opts.recursive===true),opts)},

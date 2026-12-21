@@ -195,7 +195,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    chown(uid,gid){return this.#run('fchown',async fd=>{await call('chown',fd,ownership(uid,gid))})}
    chmod(mode){return this.#run('fchmod',async fd=>{await call('chmod',fd,[permissions(mode)])})}
    utimes(at,mt){return this.#run('futimes',async fd=>{await call('utimes',fd,[timestamp(at),timestamp(mt)])})}
-   stat(){return this.#run('fstat',async fd=>new Stats(await call('stat',fd)))}
+   stat(o){return this.#run('fstat',async fd=>Stats.fromMetadata(await call('stat',fd,[o?.bigint===true]),o))}
    truncate(length=0){return this.#run('ftruncate',async fd=>{await call('truncate',fd,[length])})}
    sync(){return this.#run('fsync',async fd=>{await call('sync',fd)})}
    datasync(){return this.#run('fdatasync',async fd=>{await call('datasync',fd)})}
@@ -273,12 +273,12 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      descriptor(fd);const times=[timestamp(at),timestamp(mt)];
      wrapVoid(()=>call('utimes',fd,times),cb);
    },
-   fstatSync(fd){return standardStats(fd)??new Stats(sync('stat',fd))},
+   fstatSync(fd,o){return Stats.fromMetadata(standardStats(fd)??sync('stat',fd,[o?.bigint===true]),o)},
    fstat(fd,o,cb){
      if(typeof o==='function')cb=o;
      const standard=standardStats(fd);
      if(!standard)id(fd);
-     wrap(()=>standard?Promise.resolve(standard):call('stat',fd).then(m=>new Stats(m)),cb);
+     wrap(()=> (standard?Promise.resolve(standard):call('stat',fd,[o?.bigint===true])).then(m=>Stats.fromMetadata(m,o)),cb);
    },
    ftruncateSync(fd,n=0){sync('truncate',fd,[n])},ftruncate(fd,n,cb){if(typeof n==='function'){cb=n;n=0}wrapVoid(()=>call('truncate',fd,[n]),cb)},
    fsyncSync(fd){sync('sync',fd)},fsync(fd,cb){wrapVoid(()=>call('sync',fd),cb)},

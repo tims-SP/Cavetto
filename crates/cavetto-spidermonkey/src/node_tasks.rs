@@ -45,6 +45,10 @@ pub(super) fn ioerr(e: std::io::Error) -> String {
     if e.raw_os_error() == Some(libc::ELOOP) {
         return "ELOOP: too many symbolic links".into();
     }
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::EBADF) {
+        return "EBADF: bad file descriptor".into();
+    }
     let code = match e.kind() {
         std::io::ErrorKind::NotFound => "ENOENT",
         std::io::ErrorKind::PermissionDenied => "EACCES",
@@ -239,6 +243,47 @@ pub(super) fn edit_metadata(file: &cap_std::fs::File, op: &str, args: &Value) ->
         _ => return Err("ENOTSUP: unsupported metadata operation".into()),
     }
     empty(Value::Null)
+}
+
+// Decimal strings preserve the full inode and timestamp precision across
+// the JSON bridge. Directory listings and default stats keep numeric fields.
+pub(super) fn stat_json(m: cap_std::fs::Metadata, bigint: bool) -> Value {
+    if !bigint {
+        return metadata_json(m);
+    }
+    let nanos = |time: std::io::Result<cap_std::time::SystemTime>| {
+        time.map(|t| match t.into_std().duration_since(UNIX_EPOCH) {
+            Ok(d) => d.as_nanos() as i128,
+            Err(e) => -(e.duration().as_nanos() as i128),
+        })
+        .unwrap_or(0)
+    };
+    #[cfg(unix)]
+    let changed = {
+        use cap_std::fs::MetadataExt;
+        i128::from(m.ctime()) * 1_000_000_000 + i128::from(m.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let changed = nanos(m.modified());
+    let times = [
+        ("atime", nanos(m.accessed())),
+        ("mtime", nanos(m.modified())),
+        ("ctime", changed),
+        ("birthtime", nanos(m.created())),
+    ];
+    let mut result = metadata_json(m);
+    if let Some(fields) = result.as_object_mut() {
+        for value in fields.values_mut() {
+            if value.is_number() {
+                *value = Value::String(value.to_string());
+            }
+        }
+    }
+    for (key, ns) in times {
+        result[format!("{key}Ns")] = Value::String(ns.to_string());
+        result[format!("{key}Ms")] = Value::String((ns / 1_000_000).to_string());
+    }
+    result
 }
 
 pub(super) fn metadata_json(m: cap_std::fs::Metadata) -> Value {
@@ -572,7 +617,7 @@ impl Authority {
                         dir.metadata(&p)
                     }
                     .map_err(ioerr)?;
-                    empty(metadata_json(m))
+                    empty(stat_json(m, args[1].as_bool() == Some(true)))
                 }
                 "fs.link" => links::hard_link(dir, &p, args),
                 "fs.symlink" => links::symlink(dir, &p, args),

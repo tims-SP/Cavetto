@@ -4,7 +4,7 @@
 use super::{
     node_io::Metrics,
     node_tasks::{
-        body, bounded, empty, ioerr, metadata_json, open_regular_mode, SyncMode, file_path, TaskResult,
+        body, bounded, empty, ioerr, stat_json, open_regular_mode, SyncMode, file_path, TaskResult,
         FS_CAPABILITY, MAX_BINARY,
     },
 };
@@ -438,7 +438,10 @@ impl FileTable {
             }
             #[cfg(unix)]
             "fs.fd.chmod" | "fs.fd.chown" | "fs.fd.utimes" => super::node_tasks::edit_metadata(&f.file, op, args),
-            "fs.fd.stat" => empty(metadata_json(f.file.metadata().map_err(ioerr)?)),
+            "fs.fd.stat" => empty(stat_json(
+                f.file.metadata().map_err(ioerr)?,
+                args[1].as_bool() == Some(true),
+            )),
             "fs.fd.truncate" => {
                 let size = args[1]
                     .as_u64()
