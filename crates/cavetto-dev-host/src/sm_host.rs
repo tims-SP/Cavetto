@@ -478,6 +478,19 @@ impl App {
     }
 
     fn handle_inner(&mut self, command: JsCmd, #[cfg(feature = "devtools")] pump: Option<&mut paused::Pump<'_>>) {
+        if let JsCmd::EditProvider { permit, .. }
+        | JsCmd::DispatchStoreAction { permit, .. }
+        | JsCmd::InstallHostOverride { permit, .. }
+        | JsCmd::RemoveHostOverride { permit, .. }
+        | JsCmd::StorageCleanup { permit, .. }
+        | JsCmd::StorageExportHome { permit, .. }
+        | JsCmd::StorageUninstall { permit, .. } = &command
+        {
+            if !permit.try_begin() {
+                js_queue::cancel(command, super::UiInputPermit::EXPIRED);
+                return;
+            }
+        }
         match command {
             JsCmd::ControlAttached(attached) => {
                 if let Some(workspace) = &mut self.workspace {
@@ -655,6 +668,7 @@ impl App {
                 field,
                 value,
                 reply,
+                ..
             } => {
                 let _ = reply.send(self.call(
                     c"__cavettoEditProvider",
@@ -666,6 +680,7 @@ impl App {
                 store_id,
                 action,
                 reply,
+                ..
             } => {
                 let _ = reply.send(self.call(
                     c"__cavettoDispatchStoreAction",
@@ -677,6 +692,7 @@ impl App {
                 kind,
                 mut config,
                 reply,
+                ..
             } => {
                 if let Some(map) = config.as_object_mut() {
                     map.entry("kind").or_insert(json!(kind));
@@ -684,7 +700,7 @@ impl App {
                 let _ = reply.send(self.call(c"__cavettoInstallHostOverride", config));
             }
             #[cfg(feature = "devtools")]
-            JsCmd::RemoveHostOverride { id, reply } => {
+            JsCmd::RemoveHostOverride { id, reply, .. } => {
                 let _ = reply.send(
                     self.call(c"__cavettoRemoveHostOverride", json!({"id":id}))
                         .map(|_| ()),
@@ -811,7 +827,7 @@ impl App {
                 };
                 let _ = reply.send(res);
             }
-            JsCmd::StorageCleanup { scope, app, reply } => {
+            JsCmd::StorageCleanup { scope, app, reply, .. } => {
                 let res = match &mut self.workspace {
                     Some(ws) => {
                         let out = ws.cleanup_storage(&scope, app.as_deref());
@@ -828,6 +844,7 @@ impl App {
                 dest_dir,
                 paths,
                 reply,
+                ..
             } => {
                 let res = match &self.workspace {
                     Some(ws) => ws.export_home(&dest_dir, paths.as_deref()),
@@ -835,7 +852,7 @@ impl App {
                 };
                 let _ = reply.send(res);
             }
-            JsCmd::StorageUninstall { app, level, reply } => {
+            JsCmd::StorageUninstall { app, level, reply, .. } => {
                 let res = match &mut self.workspace {
                     Some(ws) => {
                         let before = ws.scene().revision();
@@ -991,6 +1008,42 @@ mod poll_tests {
     use super::{js_queue, Duration, Instant, JsCmd, WorkspacePoll};
 
     #[test]
+    fn management_disconnect_distinguishes_admission_without_retry() {
+        for admitted in [false, true] {
+            let (queue, owner) = js_queue::channel();
+            let caller = queue.clone();
+            let request = std::thread::spawn(move || {
+                caller.management(Duration::from_secs(5), |permit, reply| {
+                    JsCmd::StorageCleanup {
+                        permit,
+                        scope: "synthetic".into(),
+                        app: None,
+                        reply,
+                    }
+                })
+            });
+            let JsCmd::StorageCleanup { permit, reply, .. } =
+                owner.recv_timeout(Duration::from_secs(5)).unwrap()
+            else {
+                panic!("expected cleanup");
+            };
+            if admitted {
+                assert!(permit.try_begin());
+            }
+            drop(reply);
+            let error = request.join().unwrap().unwrap_err();
+            let expected = if admitted {
+                crate::UiInputPermit::UNKNOWN
+            } else {
+                crate::UiInputPermit::EXPIRED
+            };
+            assert_eq!(error, expected);
+            assert!(!permit.try_begin());
+            assert_eq!(queue.telemetry()["pending"], 0);
+        }
+    }
+
+    #[test]
     fn ready_input_gets_one_turn_before_a_due_save_poll() {
         let (sender, rx) = js_queue::channel();
         let mut poll = WorkspacePoll::default();
@@ -1112,6 +1165,8 @@ mod responsiveness {
 
     fn bundle() -> RuntimeBundle {
         let source = r#"
+            globalThis.writes = 0;
+            globalThis.__cavettoDispatchStoreAction = () => JSON.stringify(++writes);
             globalThis.received = [];
             globalThis.__cavettoDispatchEvent = ([{value}]) => {
                 if (value.phase === 'cancel') throw Error('IR dispatch failed');
@@ -1213,6 +1268,70 @@ mod responsiveness {
             .unwrap();
             result
         };
+        // Stall publication after the first mutation. The second request
+        // expires in the real JS queue and must not execute on recovery.
+        let write = |wait| {
+            tx.management(wait, |permit, reply| JsCmd::DispatchStoreAction {
+                permit,
+                store_id: "synthetic".into(),
+                action: json!({}),
+                reply,
+            })
+        };
+        let guard = inspector.lock();
+        let started = write(Duration::from_millis(500));
+        let queued = write(Duration::from_millis(30));
+        drop(guard);
+        let count = eval("JSON.stringify(writes)").recv_timeout(timeout);
+        let next = write(timeout);
+        // Exercise owner-side deadline checks even with a live reply channel.
+        let (reply, replies) = mpsc::channel();
+        let expired = || crate::UiInputPermit::until(Instant::now());
+        let mut rejected = Vec::new();
+        for command in [
+            JsCmd::EditProvider {
+                permit: expired(),
+                provider_id: "synthetic".into(),
+                field: "count".into(),
+                value: json!(1),
+                reply: reply.clone(),
+            },
+            JsCmd::InstallHostOverride {
+                permit: expired(),
+                kind: "synthetic".into(),
+                config: json!({}),
+                reply: reply.clone(),
+            },
+            JsCmd::StorageCleanup {
+                permit: expired(),
+                scope: "synthetic".into(),
+                app: None,
+                reply: reply.clone(),
+            },
+            JsCmd::StorageExportHome {
+                permit: expired(),
+                dest_dir: root.display().to_string(),
+                paths: Some(vec!["synthetic".into()]),
+                reply: reply.clone(),
+            },
+            JsCmd::StorageUninstall {
+                permit: expired(),
+                app: "synthetic".into(),
+                level: "synthetic".into(),
+                reply,
+            },
+        ] {
+            tx.send(command).unwrap();
+            rejected.push(replies.recv_timeout(timeout).unwrap());
+        }
+        let (reply, result) = mpsc::channel();
+        tx.send(JsCmd::RemoveHostOverride {
+            permit: expired(),
+            id: "synthetic".into(),
+            reply,
+        })
+        .unwrap();
+        let removal = result.recv_timeout(timeout).unwrap();
         let initial = shared.0.lock().scene.clone();
         let mut event_seq = 0u64;
         let start_t = Instant::now();
@@ -1334,5 +1453,11 @@ mod responsiveness {
         if root.exists() {
             std::fs::remove_dir_all(root).unwrap();
         }
+        assert_eq!(started.unwrap_err(), crate::UiInputPermit::UNKNOWN);
+        assert_eq!(queued.unwrap_err(), crate::UiInputPermit::EXPIRED);
+        assert_eq!(count.unwrap().unwrap(), "1");
+        assert_eq!(next.unwrap(), json!(2));
+        assert_eq!(rejected, vec![Err(crate::UiInputPermit::EXPIRED.into()); 5]);
+        assert_eq!(removal.unwrap_err(), crate::UiInputPermit::EXPIRED);
     }
 }

@@ -219,22 +219,26 @@ pub enum JsCmd {
         reply: Sender<Result<Value, String>>,
     },
     EditProvider {
+        permit: UiInputPermit,
         provider_id: String,
         field: String,
         value: Value,
         reply: Sender<Result<Value, String>>,
     },
     DispatchStoreAction {
+        permit: UiInputPermit,
         store_id: String,
         action: Value,
         reply: Sender<Result<Value, String>>,
     },
     InstallHostOverride {
+        permit: UiInputPermit,
         kind: String,
         config: Value,
         reply: Sender<Result<Value, String>>,
     },
     RemoveHostOverride {
+        permit: UiInputPermit,
         id: String,
         reply: Sender<Result<(), String>>,
     },
@@ -253,20 +257,47 @@ pub enum JsCmd {
         reply: Sender<Result<Value, String>>,
     },
     StorageCleanup {
+        permit: UiInputPermit,
         scope: String,
         app: Option<String>,
         reply: Sender<Result<Value, String>>,
     },
     StorageExportHome {
+        permit: UiInputPermit,
         dest_dir: String,
         paths: Option<Vec<String>>,
         reply: Sender<Result<Value, String>>,
     },
     StorageUninstall {
+        permit: UiInputPermit,
         app: String,
         level: String,
         reply: Sender<Result<Value, String>>,
     },
+}
+
+impl JsQueue {
+    // The caller and owner race for one admission. Never resubmit an
+    // unconfirmed mutation: the owner may already have committed it.
+    fn management<T>(
+        &self,
+        timeout: Duration,
+        command: impl FnOnce(UiInputPermit, Sender<Result<T, String>>) -> JsCmd,
+    ) -> Result<T, String> {
+        let deadline = Instant::now() + timeout;
+        let permit = UiInputPermit::until(deadline);
+        let (reply, result) = mpsc::channel();
+        self.send(command(permit.clone(), reply))?;
+        result
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| {
+                if permit.cancel() {
+                    UiInputPermit::EXPIRED
+                } else {
+                    UiInputPermit::UNKNOWN
+                }
+            })?
+    }
 }
 
 pub struct LiveBridge {
@@ -1033,56 +1064,51 @@ impl HostDriver for LiveBridge {
 
     #[cfg(feature = "devtools")]
     fn dispatch_state_edit(&self, provider_id: &str, field: &str, value: &Value) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::EditProvider {
+        let val = self.js_tx.management(Duration::from_secs(5), |permit, reply| {
+            JsCmd::EditProvider {
+                permit,
                 provider_id: provider_id.to_string(),
                 field: field.to_string(),
                 value: value.clone(),
-                reply: tx,
-            })?;
-        let val = rx
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "dispatch_state_edit timed out".to_string())??;
+                reply,
+            }
+        })?;
         Ok(val.get("readback").cloned().unwrap_or(val))
     }
 
     #[cfg(feature = "devtools")]
     fn dispatch_store_action(&self, store_id: &str, action: &Value) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::DispatchStoreAction {
+        self.js_tx.management(Duration::from_secs(5), |permit, reply| {
+            JsCmd::DispatchStoreAction {
+                permit,
                 store_id: store_id.to_string(),
                 action: action.clone(),
-                reply: tx,
-            })?;
-        rx.recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "dispatch_store_action timed out".to_string())?
+                reply,
+            }
+        })
     }
 
     #[cfg(feature = "devtools")]
     fn install_host_override(&self, kind: &str, config: &Value) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::InstallHostOverride {
+        self.js_tx.management(Duration::from_secs(5), |permit, reply| {
+            JsCmd::InstallHostOverride {
+                permit,
                 kind: kind.to_string(),
                 config: config.clone(),
-                reply: tx,
-            })?;
-        rx.recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "install_host_override timed out".to_string())?
+                reply,
+            }
+        })
     }
 
     #[cfg(feature = "devtools")]
     fn remove_host_override(&self, id: &str) -> Result<(), String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::RemoveHostOverride {
+        self.js_tx.management(Duration::from_secs(5), |permit, reply| {
+            JsCmd::RemoveHostOverride {
+                permit,
                 id: id.to_string(),
-                reply: tx,
-            })?;
-        rx.recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "remove_host_override timed out".to_string())?
+                reply,
+            }
+        })
     }
 
     fn live_capabilities(&self) -> cavetto_runtime::LiveHostCapabilities {
@@ -1179,16 +1205,14 @@ impl HostDriver for LiveBridge {
     }
 
     fn storage_cleanup(&self, scope: &str, app: Option<&str>) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::StorageCleanup {
+        self.js_tx.management(Duration::from_secs(10), |permit, reply| {
+            JsCmd::StorageCleanup {
+                permit,
                 scope: scope.to_string(),
                 app: app.map(str::to_string),
-                reply: tx,
-            })
-            .map_err(|_| "JS host unavailable".to_string())?;
-        rx.recv_timeout(Duration::from_secs(10))
-            .map_err(|_| "storage.cleanup timed out".to_string())?
+                reply,
+            }
+        })
     }
 
     fn storage_export_home(
@@ -1196,29 +1220,25 @@ impl HostDriver for LiveBridge {
         dest_dir: &str,
         paths: Option<&[String]>,
     ) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::StorageExportHome {
+        self.js_tx.management(Duration::from_secs(10), |permit, reply| {
+            JsCmd::StorageExportHome {
+                permit,
                 dest_dir: dest_dir.to_string(),
                 paths: paths.map(|p| p.to_vec()),
-                reply: tx,
-            })
-            .map_err(|_| "JS host unavailable".to_string())?;
-        rx.recv_timeout(Duration::from_secs(10))
-            .map_err(|_| "storage.export timed out".to_string())?
+                reply,
+            }
+        })
     }
 
     fn storage_uninstall(&self, app: &str, level: &str) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::StorageUninstall {
+        self.js_tx.management(Duration::from_secs(10), |permit, reply| {
+            JsCmd::StorageUninstall {
+                permit,
                 app: app.to_string(),
                 level: level.to_string(),
-                reply: tx,
-            })
-            .map_err(|_| "JS host unavailable".to_string())?;
-        rx.recv_timeout(Duration::from_secs(10))
-            .map_err(|_| "storage.uninstall timed out".to_string())?
+                reply,
+            }
+        })
     }
 }
 
