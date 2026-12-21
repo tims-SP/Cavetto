@@ -22,7 +22,12 @@ self.addEventListener("activate", event => {
     for (const name of await caches.keys()) {
       if (/^cavetto-web-v1-[a-f0-9]{64}$/.test(name) && name !== CACHE) await caches.delete(name);
     }
-    await self.clients.claim();
+    // Firefox can wait for a dedicated Worker blocked in Atomics.wait to
+    // acknowledge the claim. Holding activation also blocks new fetches.
+    void self.clients.claim().catch(() => {
+      // The installed cache remains available to the next navigation.
+      console.warn("Cavetto could not take control of the current page for offline use.");
+    });
   })());
 });
 

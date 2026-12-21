@@ -190,7 +190,7 @@ def check_page(page, report, out, storage, offline):
 
 def exercise(options, engine, profile, out, storage):
     report = {"engine": engine.name, "storage": storage, "steps": [], "screens": {},
-              "errors": [], "unexpectedRequests": []}
+              "errors": [], "unexpectedRequests": [], "navigations": {"online": [], "offline": []}}
     requests = []
     site = options.site
     report["offlineScript"] = hashlib.sha256((site / "offline.js").read_bytes()).hexdigest()
@@ -203,6 +203,8 @@ def exercise(options, engine, profile, out, storage):
         if storage == "IndexedDB":
             context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
         page = context.pages[0]
+        navigations = report["navigations"]["offline" if offline else "online"]
+        page.on("framenavigated", lambda frame: navigations.append(frame.url) if frame == page.main_frame else None)
         page.on("pageerror", lambda err: report["errors"].append(str(err)))
         page.on("console", lambda m: report["errors"].append(m.text) if m.type == "error" else None)
 
@@ -218,8 +220,9 @@ def exercise(options, engine, profile, out, storage):
             assert response and response.ok and response.from_service_worker == offline
             check_page(page, report, out, storage, offline)
             assert not report["errors"] and not report["unexpectedRequests"], report
+            page.wait_for_function("() => navigator.serviceWorker.controller?.state === 'activated'", timeout=45000)
+            assert navigations == [origin], navigations
             if not offline:
-                page.wait_for_function("() => Boolean(navigator.serviceWorker.controller)", timeout=45000)
                 other = context.new_page()
                 other.goto(origin)
                 other.get_by_text("Cavetto is open in another tab.", exact=False).wait_for()
