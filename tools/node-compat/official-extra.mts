@@ -324,7 +324,7 @@ const makeHarness = (exposeInternals:boolean): Plugin => ({
     // The socket test inspects the live session timer via this internal key.
     b.onResolve({filter:/^internal\/timers$/},()=>({path:join(here,"timer-key.ts")}));
     if (exposeInternals) {
-      b.onResolve({filter:/^internal\/fs\/utils$/},()=>({path:join(here,"fs-rmdir.cjs")}));
+      b.onResolve({filter:/^internal\/fs\/utils$/},()=>({path:join(here,"official-fs-utils.cjs")}));
       b.onResolve({filter:/^internal\/assert\/myers_diff$/},()=>({path:join(here,"myers-diff.ts")}));
       b.onResolve({filter:/^internal\/errors$/},()=>({path:join(here,"official-bindings.cjs")}));
     }

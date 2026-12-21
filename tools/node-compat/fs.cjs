@@ -31,49 +31,7 @@ function name(p,label='path'){
 function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):Buffer.from(d.buffer||d,d.byteOffset||0,d.byteLength);}
 function output(d,o){const b=Buffer.from(d.buffer,d.byteOffset,d.byteLength),enc=encoding(o);return enc&&enc!=='buffer'?b.toString(enc):b;}
 function wrap(start,cb,voidResult){if(typeof cb!=='function')throw Object.assign(TypeError('callback required'),{code:'ERR_INVALID_ARG_TYPE'});start().then(v=>voidResult?cb(null):cb(null,v),e=>cb(e));}
-class Stats {
- static fromMetadata(metadata,options){
-   const stats=new Stats(metadata);
-   if(options?.bigint===true){
-     for(const [key,value] of Object.entries(stats)){
-       if(typeof value==='string'||typeof value==='number')stats[key]=BigInt(value);
-     }
-   }
-   return stats;
- }
- constructor(m,...numbers){
-  if(typeof m==='number'){
-   const fields=['dev','mode','nlink','uid','gid','rdev','blksize','ino','size','blocks','atimeMs','mtimeMs','ctimeMs','birthtimeMs'];
-   const values=[m,...numbers];
-   m=Object.fromEntries(fields.map((key,index)=>[key,values[index]??0]));
-   m.file=(m.mode&0o170000)===0o100000;
-   m.directory=(m.mode&0o170000)===0o040000;
-   m.symlink=(m.mode&0o170000)===0o120000;
-
-  }
-  Object.assign(this,m);
-  this.mode=m.mode??(m.directory?0o40700:m.file?0o100600:0);
-  // Native type predicates share one representation with legacy Stats.
-   for(const key of ['file','directory','symlink','socket']){
-     if(Object.hasOwn(this,key))Object.defineProperty(this,key,{enumerable:false});
-   }
- }
- isFile(){return this.file}isDirectory(){return this.directory}isSymbolicLink(){return this.symlink}
- isBlockDevice(){return (Number(this.mode)&0o170000)===0o060000}
- isCharacterDevice(){return (Number(this.mode)&0o170000)===0o020000}
- isFIFO(){return (Number(this.mode)&0o170000)===0o010000}
- isSocket(){return this.socket===true||(Number(this.mode)&0o170000)===0o140000}
-}
-// Dates are materialized on first access. Assigning one earlier must
-// preserve that value and leave the numeric timestamp untouched.
-for(const key of ['atime','mtime','ctime','birthtime']){
- function cache(value){
-   Object.defineProperty(this,key,{value,enumerable:true,writable:true,configurable:true});
-   return value;
- }
- Object.defineProperty(Stats.prototype,key,{enumerable:true,configurable:true,
-   get(){return cache.call(this,new Date(Number(this[key+'Ms'])))},set:cache});
-}
+const {Stats,BigIntStats}=require('./fs-stats.cjs');
 let statsWarned=false;
 function LegacyStats(...args){
  if(!statsWarned){
@@ -403,6 +361,7 @@ const watches = require('./fs-watch.ts');
 // Keep raw bytes for unknown directory entries until lstat has resolved
 // their type. Reuse the same scoped provider as a direct metadata lookup.
 const binding=fs[Symbol.for('cavetto.fs.binding')];
+binding.BigIntStats=BigIntStats;
 binding.readdir=function(path,enc,withTypes,req){
  function pack(entries){
    entries.sort((a,b)=>a.name.localeCompare(b.name));
@@ -430,11 +389,7 @@ function typedListing(path,options,asyncMode){
    oncomplete(error,value){if(error)reject(error);else resolve(value)}
  })).then(convert);
 }
-const polling=watches.polling(fs,bigint=>{
- const empty=Stats.fromMetadata(0,{bigint});
- if(bigint)for(const time of ['atime','mtime','ctime','birthtime'])empty[time+'Ns']=0n;
- return empty;
-});
+const polling=watches.polling(fs,bigint=>Stats.fromMetadata(0,{bigint}));
 fs.watchFile=(path,options,listener)=>polling.watchFile(name(path),options,listener);
 fs.unwatchFile=(path,listener)=>polling.unwatchFile(name(path),listener);
 fs.watch = (path, options, listener) => {assertEncoding(options);return watches.watch(name(path), options, listener)};
