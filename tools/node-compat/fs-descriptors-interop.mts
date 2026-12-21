@@ -694,6 +694,47 @@ async function probeFiles(){
     pairs.push(["promise", fs.lstatSync(link).mtimeMs, fs.statSync(target).mtimeMs]);
     fs.rmSync(base, {recursive:true});
   }
+  {
+    const path = require("node:path");
+    const d="cp-deref";
+    fs.rmSync(d,{recursive:true,force:true});
+    fs.mkdirSync(d);
+    const src=path.join(d,"a"), target=path.join(d,"target"), b=path.join(d,"b");
+    const c=path.join(d,"c"), c2=path.join(d,"c2"), e=path.join(d,"e"), x=path.join(d,"x");
+    fs.writeFileSync(src,"file a");
+    fs.writeFileSync(target,"target");
+    fs.mkdirSync(b);
+    fs.symlinkSync("b",c,"dir");
+    fs.symlinkSync("b",c2,"dir");
+    fs.symlinkSync("target",e,"file");
+    fs.symlinkSync("missing",x);
+    let calledInline=true;
+    const copying=new Promise((resolve,reject)=>fs.cp(src,c,{dereference:false},err=>{
+      if(err)return reject(err);
+      pairs.push(["async-dir-symlink",calledInline,fs.lstatSync(c).isFile(),fs.readFileSync(c,"utf8")]);
+      resolve();
+    }));
+    calledInline=false;
+    await copying;
+    pairs.push(["async-referent-preserved",fs.lstatSync(e).isSymbolicLink(),fs.readFileSync(e,"utf8"),fs.readFileSync(target,"utf8")]);
+    fs.cpSync(src,c2,{dereference:false});
+    pairs.push(["sync-dir-symlink",fs.lstatSync(c2).isFile(),fs.readFileSync(c2,"utf8")]);
+    fs.cpSync(src,e,{dereference:false});
+    pairs.push(["sync-file-symlink-unlinked",fs.lstatSync(e).isFile(),fs.readFileSync(e,"utf8"),fs.readFileSync(target,"utf8")]);
+    fs.symlinkSync("missing",path.join(d,"x2"));
+    let code1=null; try{fs.cpSync(src,path.join(d,"x2"),{dereference:false});}catch(err){code1=err.code;}
+    pairs.push(["sync-dangling-copied",code1??null,fs.lstatSync(path.join(d,"x2")).isFile()]);
+    fs.symlinkSync("missing",path.join(d,"x3"));
+    let code2=null; await new Promise(r=>fs.cp(src,path.join(d,"x3"),{dereference:false,force:false,errorOnExist:true},err=>{code2=err?.code??null;r();}));
+    pairs.push(["async-dangling-force-false",code2,fs.lstatSync(path.join(d,"x3")).isSymbolicLink()]);
+    await fs.promises.cp(src,x,{force:false});
+    pairs.push(["preserved",fs.lstatSync(x).isSymbolicLink()]);
+    fs.cpSync(src,x,{filter:()=>false});
+    pairs.push(["filtered",fs.lstatSync(x).isSymbolicLink()]);
+    await fs.promises.cp(src,x);
+    pairs.push(["replaced",fs.lstatSync(x).isFile(),fs.readFileSync(x,"utf8"),fs.statSync(b).isDirectory()]);
+    fs.rmSync(d,{recursive:true});
+  }
   return pairs;
   }
 function emit(pairs){
@@ -717,7 +758,7 @@ try{
   const ref=run(process.execPath,[probe],dir);
   await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
-  assert.ok(Array.isArray(ref)&&ref.length===226,JSON.stringify(ref));
+  assert.ok(Array.isArray(ref)&&ref.length===235,JSON.stringify(ref));
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 }finally{rmSync(dir,{recursive:true,force:true})}

@@ -5,12 +5,14 @@ import type {Dirent, Stats} from "node:fs";
 
 type Maybe<T> = T | Promise<T>;
 type Copy = {recursive?: boolean; force?: boolean; errorOnExist?: boolean; mode?: number;
-  preserveTimestamps?: boolean; filter?: (src: string, dest: string) => Maybe<boolean>};
+  preserveTimestamps?: boolean; dereference?: boolean;
+  filter?: (src: string, dest: string) => Maybe<boolean>};
 type Glob = {cwd?: string | URL; exclude?: string[] | ((entry: string | Dirent) => boolean); withFileTypes?: boolean};
 type IO = {
   stat(file: string): Maybe<Stats | undefined>;
   list(dir: string): Maybe<Dirent[]>;
   mkdir(dir: string): Maybe<unknown>;
+  unlink(file: string): Maybe<unknown>;
   times(file:string,stat:Stats): Maybe<unknown>;
   copy(src: string,dest: string,mode: number): Maybe<unknown>;
 };
@@ -31,8 +33,11 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
     if (opt.filter && !(yield opt.filter(file,target))) continue;
     const source=(yield io.stat(file)) as Stats | undefined;
     if (!source) throw failure("ENOENT",file);
+    if (source.isSymbolicLink()) throw failure("ENOTSUP",file);
     const existing=(yield io.stat(target)) as Stats | undefined;
-    if (source.isSymbolicLink() || existing?.isSymbolicLink()) throw failure("ENOTSUP",file);
+    if (existing?.isSymbolicLink() && (!source.isFile() || opt.dereference===true)) {
+      throw failure("ENOTSUP",file);
+    }
     if (source.isDirectory()) {
       if (!opt.recursive) throw failure("ERR_FS_EISDIR",file);
       if (existing && !existing.isDirectory()) throw failure("ERR_FS_CP_DIR_TO_NON_DIR",target);
@@ -49,6 +54,8 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
         continue;
       }
       if (!existing) yield io.mkdir(path.dirname(target));
+      // Replace the directory entry, never open the link's referent.
+      if (existing?.isSymbolicLink()) yield io.unlink(target);
       yield io.copy(file,target,opt.mode ?? 0);
       if (opt.preserveTimestamps) yield io.times(target,source);
     }
@@ -95,6 +102,7 @@ export function tree(fs: typeof import("node:fs"),promises: typeof import("node:
     stat:file=>fs.lstatSync(file,{throwIfNoEntry:false}),
     list:dir=>fs.readdirSync(dir,{withFileTypes:true}),
     mkdir:dir=>fs.mkdirSync(dir,{recursive:true}),
+    unlink:file=>fs.unlinkSync(file),
     copy:(src,dest,mode)=>fs.copyFileSync(src,dest,mode),
   };
   const asyncIO: IO={
@@ -105,6 +113,7 @@ export function tree(fs: typeof import("node:fs"),promises: typeof import("node:
     },
     list:dir=>promises.readdir(dir,{withFileTypes:true}),
     mkdir:dir=>promises.mkdir(dir,{recursive:true}),
+    unlink:file=>promises.unlink(file),
     copy:(src,dest,mode)=>promises.copyFile(src,dest,mode),
   };
   function cpSync(src: unknown,dest: unknown,opt: Copy={}) {
