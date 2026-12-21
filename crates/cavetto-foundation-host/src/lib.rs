@@ -278,6 +278,9 @@ enum Action {
         id: String,
         page: usize,
     },
+    ReadCollected {
+        id: String,
+    },
     RetryBoard,
     Collect {
         id: String,
@@ -983,12 +986,9 @@ impl Workspace {
                     .as_slice()
                     .iter()
                     .map(|id| {
-                        let title = self
-                            .articles
-                            .iter()
-                            .find(|a| sharing && a.id == *id)
-                            .map_or("Article unavailable", |a| a.title.as_str());
-                        json!({"id":id,"title":title})
+                        let article = self.articles.iter().find(|a| sharing && a.id == *id);
+                        let title = article.map_or("Article unavailable", |a| a.title.as_str());
+                        json!({"id":id,"title":title,"canRead":article.is_some()})
                     })
                     .collect();
                 Ok(Some(
@@ -1584,6 +1584,15 @@ impl Workspace {
                 if self.skin() != Skin::deck() {
                     self.active = BOARD;
                 }
+            }
+            (BOARD, ReadCollected { id })
+                if !self.board.unavailable()
+                    && self.board.as_slice().contains(&id)
+                    && self.articles.iter().any(|a| a.id == id)
+                    && self.provider_allowed(provider_access::Link::Collect) =>
+            {
+                self.publish_reader(runtime, Some(&id))?;
+                self.open_app(READER)?;
             }
             (BOARD, Remove { id }) if self.board.as_slice().contains(&id) => {
                 self.change_board(

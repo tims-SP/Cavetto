@@ -1329,8 +1329,9 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     return collect(index, await vms[index].dispatch({message}));
   }
   const state = (index, value) => message(index, {type:"state", value:workspace ? {...value, theme} : value});
-  function updateReader() {
+  function updateReader(openArticle) {
     const value = {articles:Array.from(entries.values(), item => item.reader), trackProgress:true, progress};
+    if (openArticle) value.openArticle = openArticle;
     if (feedSource) {
       const notice = feedSource === "override" ? "This session uses the specified feed. Saved articles are unchanged." :
         canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
@@ -1532,7 +1533,11 @@ export async function foundation(boot, open, wake, validate, request, localFiles
   async function providerPayload(index, layout) {
     if (index === 2) {
       if (boardUnavailable) return {items:[], unavailable:true};
-      const items = board.map(id => ({id, title:entries.get(id)?.reader.title ?? "Article unavailable"}));
+      const items = board.map(id => ({
+        id,
+        canRead:entries.has(id),
+        title:entries.get(id)?.reader.title ?? "Article unavailable",
+      }));
       return {items};
     }
     if (index === 3) {
@@ -1686,6 +1691,13 @@ export async function foundation(boot, open, wake, validate, request, localFiles
     } else if (boardUnavailable && ((owner === 1 && action === "collect") || owner === 2)) {
       active = 2;
       status = "Board unavailable. Check the saved collection and retry.";
+    } else if (owner === 2 && action === "read_collected"
+      && board.includes(id) && entries.has(id)) {
+      await updateReader(id);
+      if (picker) cancel();
+      section = "home";
+      active = 1;
+      return "reader";
     } else if (owner === 1 && action === "collect" && entries.has(id)) {
       if (board.length >= boardLimit && !board.includes(id)) {
         status = "The board is full. Remove an article and try again.";

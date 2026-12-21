@@ -546,6 +546,43 @@ async function verifyCaptionsLookup() {
   video.clean();
 }
 
+async function verifyCollectedReading() {
+  const board = open("staging-board");
+  await board.load({ items: [{ id: "a", title: "A", canRead: false }] });
+  await board.click("board-read");
+  await board.load({ items: [{ id: "a", title: "A", canRead: true }], saveBlocked: true });
+  await board.click("board-read", { action: "read_collected", id: "a" });
+
+  const reader = open("feed-reader");
+  const articles = [
+    { id: "a", title: "Same Title", pages: ["a.1", "a.2"] },
+    { id: "b", title: "Same Title", pages: ["b.1", "b.2"] },
+  ];
+  await reader.load({ articles, openArticle: "b", progress: { id: "b", page: 1 } });
+  reader.rendered("b.2");
+  // A manual page change stays put instead of re-jumping to the opened article.
+  await reader.click("article-page-prev");
+  reader.rendered("b.1");
+  await reader.load({ articles, openArticle: "a", progress: { id: "a", page: 8 } });
+  reader.rendered("a.1");
+  const duplicate = articles[1]!;
+  await reader.load({articles: [...articles, duplicate], openArticle: "b"});
+  await reader.click("article-page");
+  reader.rendered("a.2");
+  await reader.load({articles, openArticle: "absent"});
+  await reader.click("article-page-prev");
+  reader.rendered("a.1");
+  board.clean();
+  await reader.load({ articles, feed: { source: "welcome", revision: 0, upgrade: "available", canOpen: false, pending: false } });
+  await reader.click("reader-source-menu");
+  await reader.click("reader-feed-upgrade", { action: "review_feed_update" });
+  await reader.load({ articles, feed: { source: "welcome", revision: 0, upgrade: "confirm", canOpen: false, pending: false } });
+  await reader.load({ articles, feed: { source: "welcome", revision: 0, upgrade: "confirm", canOpen: false, pending: false }, openArticle: "b" });
+  await reader.click("reader-feed-cancel", { action: "cancel_feed_update" });
+  reader.clean();
+}
+
+await verifyCollectedReading();
 await verifyShelfLookup();
 await verifyNotesLookup();
 await verifyTagsLookup();

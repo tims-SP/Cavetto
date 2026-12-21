@@ -443,6 +443,14 @@ impl Workspace {
         &mut self,
         runtime: &mut Runtime,
     ) -> Result<(), String> {
+        self.publish_reader(runtime, None)
+    }
+
+    pub(super) fn publish_reader(
+        &mut self,
+        runtime: &mut Runtime,
+        open_article: Option<&str>,
+    ) -> Result<(), String> {
         let blocked = !self.provider_allowed(super::provider_access::Link::Collect);
         let reader = &self.apps[&READER];
         let progress = super::Position::load(&self.core.data_dir(&reader.subject)?, &self.articles, self.feed.session_only());
@@ -451,6 +459,9 @@ impl Workspace {
         state["value"]["collectBlocked"] = json!(blocked || self.projections.board_denied);
         state["value"]["boardStorageDenied"] = json!(self.projections.board_denied);
         state["value"]["feed"] = self.feed_state();
+        if let Some(id) = open_article {
+            state["value"]["openArticle"] = json!(id);
+        }
         runtime.message(reader.target, &state).map(|_| ())
     }
 

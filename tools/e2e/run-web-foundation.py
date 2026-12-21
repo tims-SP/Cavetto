@@ -204,6 +204,13 @@ def drive(options, browser, *, host, cli, boots, **_):
         assert click("nav-control", "control-identity-reader")["name"] == reader
         click("control-open-reader", "article-title", second)
         click("collect", "board-title", second)
+        click("nav-reader", "article-title", second)
+        click("article-prev", "article-title", first)
+        click("nav-board", "board-title", second)
+        click("board-read", "article-title", second)
+        # Deliberately checkpoint via explicit reader navigation, not openArticle.
+        click("article-prev", "article-title", first)
+        click("article-next", "article-title", second)
         click("nav-files", "files-import")
         assert not canvas.read("files-open-home")
         click("files-import", "files-import-status", "Imported", files=file)

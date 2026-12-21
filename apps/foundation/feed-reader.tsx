@@ -28,6 +28,7 @@ interface FeedState {
   boardStorageDenied?: boolean;
   trackProgress?: boolean;
   progress?: { id: string; page: number } | null;
+  openArticle?: string;
 }
 
 interface ReadingPosition {
@@ -131,9 +132,32 @@ start<FeedState>({ articles: [] }, (state, request) => {
       && (entry.pages?.length ?? 0) === (prior.pages?.length ?? 0)
       && (entry.pages ?? []).every((text, page) => text === prior.pages?.[page]) ? found : -1;
   });
+  let seenPayload: FeedState | undefined;
   createEffect(() => ({
-    current: cursor(), first: articles()[0], position: index(), key: source(),
-  }), ({ current, first, position, key }) => {
+    current: cursor(), first: articles()[0], position: index(), key: source(), payload: state(), entries: articles(),
+  }), ({ current, first, position, key, payload, entries }) => {
+    if (payload !== seenPayload) {
+      seenPayload = payload;
+      const openId = payload.openArticle;
+      if (openId) {
+        const match = entries.find(entry => entry.id === openId);
+        if (match) {
+          const reading = payload.progress;
+          const page = reading && reading.id === match.id
+            && Number.isSafeInteger(reading.page)
+            && reading.page >= 0
+            && reading.page < (match.pages?.length ?? 0) ? reading.page : 0;
+          if (payload.feed && (payload.feed.pending || payload.feed.upgrade === "confirm")) {
+            setPanel("source");
+          } else {
+            setPanel(undefined);
+          }
+          previousSource = key;
+          setCursor({ article: match, page, explicit: true });
+          return;
+        }
+      }
+    }
     if (previousSource !== key || (!current && first)) {
       previousSource = key;
       setPanel(value => value === "source" ? value : undefined);

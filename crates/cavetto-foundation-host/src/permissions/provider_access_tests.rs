@@ -123,6 +123,14 @@ fn access_requires_two_verified_presses_and_does_not_resurrect_retired_leases() 
     assert_eq!(hidden["items"][0]["title"], "Article unavailable");
     assert_eq!(hidden["saveBlocked"], true);
     send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    assert_eq!(hidden["items"][0]["canRead"], false);
+    assert!(send(
+        &mut app,
+        &mut runtime,
+        BOARD,
+        json!({"action": "read_collected", "id": article.id})
+    )
+    .is_err());
     send(
         &mut app,
         &mut runtime,
@@ -179,6 +187,19 @@ fn access_requires_two_verified_presses_and_does_not_resurrect_retired_leases() 
     assert!(reopened.workspace_state(&runtime)["blockedConnection"].is_null());
     desktop(&mut reopened, &mut runtime)?;
     assert_eq!(reopened.workspace_state(&runtime)["blockedConnection"], "save");
+    send(
+        &mut reopened,
+        &mut runtime,
+        SHELL,
+        json!({"action": "board"}),
+    )?;
+    send(
+        &mut reopened,
+        &mut runtime,
+        BOARD,
+        json!({"action": "read_collected", "id": article.id}),
+    )?;
+    assert_eq!(reopened.active, READER);
     apps(&mut reopened, &mut runtime)?;
     act(&mut reopened, &mut runtime, "save", "allow")?;
     act(&mut reopened, &mut runtime, "save", "confirm")?;

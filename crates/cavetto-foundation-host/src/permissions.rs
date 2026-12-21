@@ -173,6 +173,33 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
     denied(
         &mut app,
         &mut core,
+        SHELL,
+        json!({"action":"read_collected","id":article}),
+    );
+    denied(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"read_collected","id":other}),
+    );
+    denied(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"read_collected","id":"unknown"}),
+    );
+    send(
+        &mut app,
+        &mut core,
+        BOARD,
+        json!({"action":"read_collected","id":article}),
+    )?;
+    assert_eq!(app.active, READER);
+    send(&mut app, &mut core, SHELL, json!({"action":"board"}))?;
+    assert_eq!(app.active, BOARD);
+    denied(
+        &mut app,
+        &mut core,
         BOARD,
         json!({"action":"save_as","id":other}),
     );

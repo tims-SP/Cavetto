@@ -10,6 +10,8 @@ In the [Foundation workspace](FTR-ECO-002-foundation-workspace.md), Shell, Reade
 4. Files writes a new UTF-8 file containing the title, an optional link, a blank line and plain text. The host chooses the name from the digest. No application supplies filesystem paths. Completion requires a read-back check. A saved receipt includes relative filename, byte count and SHA-256. Existing files produce a conflict. I/O failures and indeterminate outcomes stay distinct. The Host journals the most recent confirmed save before writing. After restart a saved receipt requires matching bytes. An interrupted request with matching bytes reports recovered content with unconfirmed authorship. Missing or changed content reports an unknown outcome. Recovery never rewrites files. Recovery of multiple concurrent saves remains open.
 5. Switch layouts in the bundled Shell. Selection and Board references survive reload and restart. The mounted application’s input is scoped by host generation, composed revision and node namespace. Reusing local node numbers in separate VMs must never deliver input to another application.
 
+On the Board, choose Open in Reader. This button is disabled when Reader sharing is off or the article is no longer in the current feed. Reader starts at the matching checkpoint when valid, otherwise at the first page, and it does not save automatically.
+
 ## Finding a passage
 
 Choose **Find text** in Reader to search the bodies of all readable articles in the current feed. **Titles** searches titles only. Typing and clearing leave the current article and page in place. **Matches** counts matching pages, including the current page. A phrase spanning two pages counts on the page where it starts. Repeated occurrences on one page count once.
