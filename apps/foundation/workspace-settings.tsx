@@ -1,6 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createSignal, For, Show } from "solid-js";
-import { Action, applications, Heading, theme } from "./app.tsx";
+import { Action, applications, Heading, theme, type Theme } from "./app.tsx";
 import {
   Box, canOpenApplication, providerVersion, runningSummary, runtimeLabel, type InstalledAccessState, type PaneProps, type ShellState,
 } from "./workspace-ui.tsx";
@@ -261,6 +261,11 @@ function MoreSettings(props: SettingsProps) {
 
 export function Settings(props: SettingsProps) {
   const active = () => props.state.workspace?.theme || "dark";
+  function chooseTheme(next: Theme) {
+    // A failed read can leave the fallback theme active. Allow an explicit retry.
+    if (next === active() && !props.state.workspace?.prefsError) return;
+    props.request("appearance", { theme: next });
+  }
   return (
     <row width="full" minWidth={0} flexWrap={true} gap={14} align="start" flexShrink={0}>
       <column width={340} minWidth={224} flexGrow={1} flexShrink={1} gap={14}>
@@ -270,12 +275,14 @@ export function Settings(props: SettingsProps) {
           </label>
           <row gap={6} flexWrap={true}>
             <Action id="theme-dark" primary={active() === "dark"}
-              onClick={() => props.request("appearance", { theme: "dark" })}>Dark</Action>
+              onClick={() => chooseTheme("dark")}>Dark</Action>
             <Action id="theme-light" primary={active() === "light"}
-              onClick={() => props.request("appearance", { theme: "light" })}>Light</Action>
+              onClick={() => chooseTheme("light")}>Light</Action>
           </row>
           <Show when={props.state.workspace?.prefsError}>
-            <label id="appearance-error" color={theme().bad}>Cannot save appearance. Check profile access.</label>
+            <label id="appearance-error" role="alert" width="full" color={theme().bad}>
+              Could not load or save theme preferences. Check your profile and try again.
+            </label>
           </Show>
         </Box>
         <Box title="General">
