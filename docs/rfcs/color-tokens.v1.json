@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "space": "sRGB",
+  "inputs": {
+    "light": {
+      "surface.canvas": "#FFFFFF",
+      "surface.group": "#F6F6F6",
+      "content.primary": "#191919",
+      "content.secondary": "#606060",
+      "border.divider": "#E2E2E2",
+      "border.control": "#787878",
+      "fill.neutral": "#EDEDED",
+      "fill.action": "#335EEA",
+      "signal.warning": "#8A5100",
+      "signal.danger": "#B4232F"
+    },
+    "dark": {
+      "surface.canvas": "#000000",
+      "surface.group": "#161616",
+      "content.primary": "#F5F5F5",
+      "content.secondary": "#AAAAAA",
+      "border.divider": "#333333",
+      "border.control": "#929292",
+      "fill.neutral": "#262626",
+      "fill.action": "#335EEA",
+      "signal.warning": "#FFBE59",
+      "signal.danger": "#FF8585"
+    }
+  },
+  "examples": [
+    {
+      "mode": "light",
+      "surface": "#FFFFFF",
+      "actionSource": "#335EEA",
+      "onFill": "#FFFFFF",
+      "rest": "#335EEA",
+      "hover": "#2E56D8",
+      "hoverReduced": "#315AE1",
+      "pressed": "#294EC5",
+      "link": "#335EEA",
+      "divider": "#E2E2E2"
+    },
+    {
+      "mode": "light",
+      "surface": "#FFFFFF",
+      "actionSource": "#16A34A",
+      "onFill": "#000000",
+      "rest": "#16A34A",
+      "hover": "#139643",
+      "hoverReduced": "#159C47",
+      "pressed": "#11893D",
+      "link": "#11883D",
+      "divider": "#E2E2E2"
+    },
+    {
+      "mode": "light",
+      "surface": "#FFFFFF",
+      "actionSource": "#F5C623",
+      "onFill": "#000000",
+      "rest": "#F5C623",
+      "hover": "#E2B61F",
+      "hoverReduced": "#EBBE21",
+      "pressed": "#CFA71C",
+      "link": "#907310",
+      "divider": "#E2E2E2"
+    },
+    {
+      "mode": "dark",
+      "surface": "#000000",
+      "actionSource": "#335EEA",
+      "onFill": "#FFFFFF",
+      "rest": "#335EEA",
+      "hover": "#3A66EC",
+      "hoverReduced": "#3762EB",
+      "pressed": "#426DED",
+      "link": "#3F6BED",
+      "divider": "#333333"
+    },
+    {
+      "mode": "dark",
+      "surface": "#000000",
+      "actionSource": "#16A34A",
+      "onFill": "#000000",
+      "rest": "#16A34A",
+      "hover": "#32A955",
+      "hoverReduced": "#26A650",
+      "pressed": "#45AE60",
+      "link": "#16A34A",
+      "divider": "#333333"
+    },
+    {
+      "mode": "dark",
+      "surface": "#000000",
+      "actionSource": "#F5C623",
+      "onFill": "#000000",
+      "rest": "#F5C623",
+      "hover": "#F6CA3E",
+      "hoverReduced": "#F5C832",
+      "pressed": "#F6CD52",
+      "link": "#F5C623",
+      "divider": "#333333"
+    }
+  ]
+}
