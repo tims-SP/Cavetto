@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "space": "sRGB",
+  "inputs": {
+    "light": {
+      "surface.canvas": "#FFFFFF",
+      "surface.group": "#F6F6F6",
+      "content.primary": "#191919",
+      "content.secondary": "#606060",
+      "border.divider": "#E2E2E2",
+      "border.control": "#787878",
+      "fill.neutral": "#EDEDED",
+      "fill.action": "#335EEA",
+      "signal.warning": "#8A5100",
+      "signal.danger": "#B4232F"
+    },
+    "dark": {
+      "surface.canvas": "#000000",
+      "surface.group": "#161616",
+      "content.primary": "#F5F5F5",
+      "content.secondary": "#AAAAAA",
+      "border.divider": "#333333",
+      "border.control": "#929292",
+      "fill.neutral": "#262626",
+      "fill.action": "#335EEA",
+      "signal.warning": "#FFBE59",
+      "signal.danger": "#FF8585"
+    }
+  },
+  "examples": [
+    {
+      "mode": "light",
+      "surface": "#FFFFFF",
+      "actionSource": "#335EEA",
+      "onFill": "#FFFFFF",
+      "rest": "#335EEA",
+      "hover": "#2E56D8",
+      "hoverReduced": "#315AE1",
+      "pressed": "#294EC5",
+      "link": "#335EEA",
+      "divider": "#E2E2E2"
+    },
+    {
+      "mode": "light",
+      "surface": "#FFFFFF",
+      "actionSource": "#16A34A",
+      "onFill": "#000000",
+      "rest": "#16A34A",
+      "hover": "#139643",
+      "hoverReduced": "#159C47",
+      "pressed": "#11893D",
+      "link": "#11883D",
+      "divider": "#E2E2E2"
+    },
+    {
+      "mode": "light",
+      "surface": "#FFFFFF",
+      "actionSource": "#F5C623",
+      "onFill": "#000000",
+      "rest": "#F5C623",
+      "hover": "#E2B61F",
+      "hoverReduced": "#EBBE21",
+      "pressed": "#CFA71C",
+      "link": "#907310",
+      "divider": "#E2E2E2"
+    },
+    {
+      "mode": "dark",
+      "surface": "#000000",
+      "actionSource": "#335EEA",
+      "onFill": "#FFFFFF",
+      "rest": "#335EEA",
+      "hover": "#3A66EC",
+      "hoverReduced": "#3762EB",
+      "pressed": "#426DED",
+      "link": "#3F6BED",
+      "divider": "#333333"
+    },
+    {
+      "mode": "dark",
+      "surface": "#000000",
+      "actionSource": "#16A34A",
+      "onFill": "#000000",
+      "rest": "#16A34A",
+      "hover": "#32A955",
+      "hoverReduced": "#26A650",
+      "pressed": "#45AE60",
+      "link": "#16A34A",
+      "divider": "#333333"
+    },
+    {
+      "mode": "dark",
+      "surface": "#000000",
+      "actionSource": "#F5C623",
+      "onFill": "#000000",
+      "rest": "#F5C623",
+      "hover": "#F6CA3E",
+      "hoverReduced": "#F5C832",
+      "pressed": "#F6CD52",
+      "link": "#F5C623",
+      "divider": "#333333"
+    }
+  ],
+  "tints": [
+    { "mode": "light", "q": 1, "fill": "#F0F4FF", "text": "#335EEA" },
+    { "mode": "light", "q": 1.5, "fill": "#E8EFFF", "text": "#335EEA" },
+    { "mode": "light", "q": 1.75, "fill": "#E4EDFF", "text": "#335EEA" },
+    { "mode": "light", "q": 2, "fill": "#E1EAFF", "text": "#325DE8" },
+    { "mode": "light", "q": 3, "fill": "#D5E2FF", "text": "#3058DD" },
+    { "mode": "dark", "q": 1, "fill": "#08153B", "text": "#4E79F0" },
+    { "mode": "dark", "q": 1.5, "fill": "#0C1C48", "text": "#5580F1" },
+    { "mode": "dark", "q": 1.75, "fill": "#0E1F4E", "text": "#5A83F2" },
+    { "mode": "dark", "q": 2, "fill": "#102153", "text": "#5C86F2" },
+    { "mode": "dark", "q": 3, "fill": "#152A65", "text": "#6A92F5" }
+  ],
+  "boundaries": [
+    { "mode": "light", "a": "#FFFFFF", "b": "#335EEA", "lines": ["#000000"] },
+    { "mode": "light", "a": "#555555", "b": "#AAAAAA", "lines": ["#A5A5A5", "#595959"] }
+  ],
+  "overlays": [
+    { "mode": "light", "base": 1, "state": "hover", "adjust": -0.25, "q": 1.75, "fill": "#E4EDFF" },
+    { "mode": "dark", "base": 1, "state": "pressed", "adjust": 0, "q": 3, "fill": "#152A65" },
+    { "mode": "dark", "base": 2, "state": "hover", "adjust": -3, "q": 2, "fill": "#102153" }
+  ],
+  "outlineCases": [
+    { "contrast": "standard", "surface": "#666666", "source": "#000000", "fills": ["#000000", "#010101", "#060606"], "needsOutline": [false, false, false] },
+    { "contrast": "enhanced", "surface": "#666666", "source": "#000000", "fills": ["#000000", "#010101", "#060606"], "needsOutline": [true, true, true] },
+    { "contrast": "standard", "surface": "#666666", "source": "#000000", "hoverValue": "#333333", "fills": ["#000000", "#333333", "#060606"], "needsOutline": [false, true, false] }
+  ]
+}
