@@ -309,6 +309,10 @@ const harness: Plugin = {
       if (/test-readline-(?:csi\.js|promises-csi\.mjs)$/.test(args.importer))
         return {path:join(here,"official-readline.cjs")};
     });
+    b.onResolve({filter:/^internal\/util\/inspect$/},args=>{
+      if (/test-readline-(?:promises-)?(?:interface|tab-complete)\.js$/.test(args.importer))
+        return {path:join(here,"official-width.ts")};
+    });
     // Keep probes that require private event symbols unsupported.
     b.onResolve({filter:/^internal\/event_target$/},args=>{
       if (/test-timers-(timeout|interval|immediate)-promisified\.js$/.test(args.importer))

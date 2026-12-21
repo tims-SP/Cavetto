@@ -2000,6 +2000,7 @@
         "tools/node-compat/readline-edit-interop.mts",
         "tools/node-compat/readline-navigation-interop.mts",
         "tools/node-compat/readline-history-interop.mts",
+        "tools/node-compat/readline-kill-interop.mts",
         "tools/node-compat/readline-words-interop.mts",
         "tools/node-compat/web.cjs",
         "tools/node-compat/readline-question-interop.mts",
@@ -2018,6 +2019,7 @@
         "共享终端行编辑、按词移动和删除、方向键、前缀历史、容量与去重、history 和 line 的顺序",
         "构造器和工厂函数、位置参数、终端推断及补全回调校验",
         "不带 new 的 Interface、tabSize 和 crlfDelay 边界",
+        "按行删除与粘贴轮换、撤销与重做、制表符换行、Unicode 补全分组、Ctrl+C 和 Ctrl+D 中断提问",
         "提问与提示符恢复、重复和重叠提问、取消、EOF、关闭后调用与回调时序",
         "提示符重绘、保留光标、暂停恢复与应用输出流逐次写入",
         "clearLine 清空半行、空历史导航与换行前后的空写入，终端提问的提示符和回调顺序"
@@ -2056,6 +2058,7 @@
         "tools/node-compat/readline-edit-interop.mts",
         "tools/node-compat/readline-navigation-interop.mts",
         "tools/node-compat/readline-history-interop.mts",
+        "tools/node-compat/readline-kill-interop.mts",
         "tools/node-compat/readline-words-interop.mts",
         "tools/node-compat/readline-actions-interop.mts",
         "tools/node-compat/web.cjs",
@@ -2070,6 +2073,7 @@
         "共享终端行编辑、按词移动和删除、方向键、前缀历史、容量与去重、history 和 line 的顺序",
         "构造器和工厂函数、位置参数、终端推断及补全回调校验",
         "Readline 操作队列、rollback、autoCommit、commit 写入回调和同步异常",
+        "按行删除与粘贴轮换、撤销与重做、制表符换行、Unicode 补全分组、Ctrl+C 和 Ctrl+D 中断提问",
         "提问与提示符恢复、重复和重叠提问、取消、EOF、关闭后调用与回调时序",
         "clearLine 清空半行、空历史导航与换行前后的空写入，终端提问的提示符和回调顺序"
       ],
