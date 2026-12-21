@@ -39,10 +39,23 @@ function listen(target: Emitter, name: Name, callback: Listener) {
   return () => target.removeEventListener(name, callback);
 }
 
-export function addAbortListener(signal: AbortSignal, listener: () => void) {
-  if (signal.aborted) queueMicrotask(listener);
-  else signal.addEventListener("abort", listener, {once: true});
-  return {[Symbol.dispose]() { signal.removeEventListener("abort", listener); }};
+export function addAbortListener(signal: AbortSignal, listener: EventListener) {
+  if (typeof signal !== "object" || signal === null || !("aborted" in signal)) {
+    throw invalidArg(`The "signal" argument must be an instance of AbortSignal. Received ${received(signal)}`);
+  }
+  if (typeof listener !== "function") {
+    throw invalidArg(`The "listener" argument must be of type function. Received ${received(listener)}`);
+  }
+  let remove: (() => void) | undefined;
+  if (signal.aborted) queueMicrotask(() => Reflect.apply(listener, undefined, []));
+  else remove = resistAbort(signal, listener);
+  return {
+    __proto__: null,
+    [Symbol.dispose]() {
+      remove?.();
+      remove = undefined;
+    },
+  };
 }
 
 function invalidArg(message: string) {

@@ -2,6 +2,9 @@
 import {checkTargetLimit, setTargetLimit} from "./event-target-limits.ts";
 import {AbortController as BaseController, AbortSignal as BaseSignal} from "abort-controller";
 
+const resistantOption = Symbol("resistant");
+type ResistantOptions = AddEventListenerOptions & {[resistantOption]?: boolean};
+
 // Keep EventTarget listener introspection in sync with once/removal semantics.
 type Handler = EventListenerOrEventListenerObject;
 function trackAbortListeners(signal: EventTarget) {
@@ -9,29 +12,41 @@ function trackAbortListeners(signal: EventTarget) {
   const remove = signal.removeEventListener.bind(signal);
   const entries = new Map<Handler, Map<boolean, EventListener>>();
   let count = 0;
+  let current: Event | undefined;
+  const resistant = new Set<EventListener>();
   function forget(fn: Handler, capture: boolean) {
     const variants = entries.get(fn);
-    if (variants?.delete(capture)) count--;
+    const entry = variants?.get(capture);
+    if (entry && variants?.delete(capture)) {
+      count--;
+      resistant.delete(entry);
+    }
     if (!variants?.size) entries.delete(fn);
   }
+  // onabort may stop dispatch before the first tracked listener runs.
+  add("abort", event => { current = event; }, {once: true});
   Object.defineProperties(signal, {
     listenerCount: {value: (type: string) => type === "abort"
       ? count : 0},
     listeners: {value: (type: string) => type === "abort"
       ? Array.from(entries, ([fn, group]) => Array(group.size).fill(fn)).flat() : []},
-    addEventListener: {value(type: string, fn: Handler | null, opts?: AddEventListenerOptions | boolean) {
+    addEventListener: {value(type: string, fn: Handler | null, opts?: ResistantOptions | boolean) {
       if (type !== "abort" || !fn) return add(type, fn, opts);
       const capture = typeof opts === "boolean" ? opts : !!opts?.capture;
       const once = typeof opts === "object" && !!opts?.once;
+      const isResistant = typeof opts === "object" && !!opts?.[resistantOption];
       const group = entries.get(fn) ?? new Map<boolean, EventListener>();
       if (group.has(capture)) return;
       const invoke = (event: Event) => {
+        // The base dispatcher may have retained a listener removed by an earlier callback.
+        if (entries.get(fn)?.get(capture) !== invoke) return;
         if (once) forget(fn, capture);
         if (typeof fn === "function") fn.call(signal, event);
         else fn.handleEvent(event);
       };
       add(type, invoke, opts);
       group.set(capture, invoke);
+      if (isResistant) resistant.add(invoke);
       entries.set(fn, group);
       count++;
       checkTargetLimit(signal, type, count, "[AbortSignal]");
@@ -39,36 +54,40 @@ function trackAbortListeners(signal: EventTarget) {
     removeEventListener: {value(type: string, fn: Handler | null, opts?: EventListenerOptions | boolean) {
       if (type !== "abort" || !fn) return remove(type, fn, opts);
       const capture = typeof opts === "boolean" ? opts : !!opts?.capture;
-      const invoke = entries.get(fn)?.get(capture);
-      if (invoke) remove(type, invoke, opts);
+      const entry = entries.get(fn)?.get(capture);
+      if (entry) remove(type, entry, opts);
       forget(fn, capture);
     }},
   });
+  return () => {
+    const event = current;
+    current = undefined;
+    if (!event) return;
+    // Ordinary dispatch already removed once listeners. Deliver the original
+    // event only to protected registrations skipped by stopImmediatePropagation.
+    for (const invoke of Array.from(resistant)) {
+      if (!resistant.has(invoke)) continue;
+      remove("abort", invoke);
+      invoke(event);
+    }
+    current = undefined;
+  };
 }
 
-// Ordinary dispatch removes completed waits. Only waits skipped by
-// stopImmediatePropagation remain after the base controller returns.
-const abortFallbacks = new WeakMap<AbortSignal | BaseSignal, Set<() => void>>();
-
-export function resistAbort(signal: AbortSignal, listener: () => void) {
-  let fallbacks = abortFallbacks.get(signal);
-  if (!fallbacks) abortFallbacks.set(signal, fallbacks = new Set());
-  const fallback = () => listener();
-  fallbacks.add(fallback);
-  signal.addEventListener("abort", listener, {once: true});
-  return () => {
-    signal.removeEventListener("abort", listener);
-    fallbacks.delete(fallback);
-  };
+export function resistAbort(signal: AbortSignal, listener: EventListener): () => void {
+  const opts: ResistantOptions = {once: true, [resistantOption]: true};
+  signal.addEventListener("abort", listener, opts);
+  return () => signal.removeEventListener("abort", listener, opts);
 }
 
 // Retain the same signal identity as readable-stream and other bundled packages.
 export class AbortController extends BaseController {
   #reason: unknown;
+  readonly #flushAbort: () => void;
   constructor() {
     super();
     setTargetLimit(this.signal, 0);
-    trackAbortListeners(this.signal as unknown as EventTarget);
+    this.#flushAbort = trackAbortListeners(this.signal as unknown as EventTarget);
     Object.defineProperties(this.signal, {
       reason: {get: () => this.#reason},
       throwIfAborted: {value: () => {
@@ -81,10 +100,7 @@ export class AbortController extends BaseController {
     if (this.signal.aborted) return;
     this.#reason = reason;
     super.abort();
-    const fallbacks = abortFallbacks.get(this.signal);
-    if (!fallbacks) return;
-    abortFallbacks.delete(this.signal);
-    for (const listener of fallbacks) listener();
+    this.#flushAbort();
   }
 }
 
