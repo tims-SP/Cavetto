@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {functionTypes} from "./function-types.ts";
 import {isModuleNamespaceObject} from "./namespace-brand.ts";
 
 export function installTypes(types: object) {
@@ -27,6 +28,7 @@ export function installTypes(types: object) {
       ["isArrayBuffer", [10]],
       ["isSharedArrayBuffer", [11]],
       ["isAnyArrayBuffer", [10, 11]],
+      ["isGeneratorObject", [13]],
     ];
     for (const [name, codes] of predicates) {
       typeRecord[name] = (value: unknown): boolean => {
@@ -73,6 +75,7 @@ export function installTypes(types: object) {
   ]) {
     typeRecord["is" + name] = (value: unknown) => tag(value) === name;
   }
+  Object.assign(typeRecord, functionTypes());
   typeRecord.isProxy = (value: unknown): boolean =>
     builtinClass ? builtinClass(value) === 12 : false;
   typeRecord.isModuleNamespaceObject = isModuleNamespaceObject;
