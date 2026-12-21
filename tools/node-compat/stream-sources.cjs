@@ -6,18 +6,31 @@ module.exports = function installStreamSources(build) {
   const targets = [
     'readable-stream/lib/internal/streams/readable.js',
     'readable-stream/lib/internal/streams/writable.js',
-    'readable-stream/lib/internal/streams/duplexify.js'
+    'readable-stream/lib/internal/streams/duplexify.js',
+    'readable-stream/lib/stream.js'
   ]
 
   for (const request of targets) {
     const real = fs.realpathSync(require.resolve(request))
     const isReadable = request.endsWith('/readable.js')
+    const isStream = request.endsWith('/lib/stream.js')
     const isDuplexify = request.endsWith('/duplexify.js')
 
-    build.onLoad({ filter: /(readable|writable|duplexify)[.]js$/, namespace: 'file' }, (args) => {
+    build.onLoad({ filter: /(readable|writable|stream|duplexify)[.]js$/, namespace: 'file' }, (args) => {
       if (fs.realpathSync(args.path) !== real) return null
 
       let source = fs.readFileSync(real, 'utf8')
+
+      if (isStream) {
+        // compose must return the underlying pipeline result without Readable.from wrapping
+        source = replaceUnique(
+          source,
+          '    return Stream.Readable.from(ReflectApply(op, this, args))',
+          "    if (key === 'compose') return ReflectApply(op, this, args)\n    return Stream.Readable.from(ReflectApply(op, this, args))",
+          real
+        )
+        return { contents: source, loader: 'js', resolveDir: path.dirname(real) }
+      }
 
       if (isDuplexify) {
         // If either side fails the other endpoint must see that error.
