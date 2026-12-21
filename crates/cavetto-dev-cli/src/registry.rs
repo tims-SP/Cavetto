@@ -8,8 +8,8 @@ mod store;
 use anyhow::Result;
 use cavetto_core::app;
 use cavetto_registry_client::{
-    token, Client, Download, Interrupted, Release, BINARY, CATALOG, CATALOG_LIMIT, JSON,
-    REQUEST_TIMEOUT,
+    token, Client, Download, Interrupted, PublishRejection, Release, BINARY, CATALOG, CATALOG_LIMIT,
+    JSON, REQUEST_TIMEOUT,
 };
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
@@ -109,9 +109,19 @@ pub(super) enum Command {
     },
 }
 
-/// Keep the existing stderr and exit-code contract. Prefix interrupted
-/// requests with a stable code so tools need not parse localized messages.
+/// Distinguish an explicit refusal from an interrupted request on stderr
+/// without changing the exit code or exposing remote messages.
 pub(super) fn diagnostic(error: anyhow::Error) -> String {
+    if let Some(rejection) = error.downcast_ref::<PublishRejection>() {
+        let code = match rejection {
+            PublishRejection::Conflict => "REGISTRY_PUBLISH_CONFLICT",
+            PublishRejection::Unauthorized | PublishRejection::Forbidden => {
+                "REGISTRY_PUBLISH_DENIED"
+            }
+            PublishRejection::Other(_) => "REGISTRY_PUBLISH_REJECTED",
+        };
+        return format!("{code}: {rejection}");
+    }
     let code = match error.downcast_ref::<Interrupted>() {
         Some(Interrupted::Catalog) => "REGISTRY_CATALOG_INTERRUPTED",
         Some(Interrupted::Download) => "REGISTRY_DOWNLOAD_INTERRUPTED",

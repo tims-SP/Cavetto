@@ -68,10 +68,14 @@ fn setup(root: &Path) {
 }
 
 fn package(root: &Path, version: u64, label: &str, secret: &str) -> Vec<u8> {
+    package_for(root, ID, version, label, secret)
+}
+
+fn package_for(root: &Path, id: &str, version: u64, label: &str, secret: &str) -> Vec<u8> {
     let source = format!("throw new Error('catalog must not evaluate {label}')");
     let digest = sha256(source.as_bytes());
     let manifest = json!({
-        "artifact_id":ID, "version":version, "name":"Notes", "capabilities":["storage.app"],
+        "artifact_id":id, "version":version, "name":"Notes", "capabilities":["storage.app"],
         "build_profile":"release", "artifact_format":"source_js", "framework":"solid",
         "artifact_digest":digest, "code_revision":format!("rev-{}", &digest[..12]),
         "sourcemap_file":null, "sourcemap_digest":null, "modules":[]
@@ -335,6 +339,77 @@ fn trusted_publish_discover_download_install_and_recover_across_service_restart(
     server.stop();
 }
 
+fn publish_error(output: Output, code: &str, status: u16, hint: &str) {
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.starts_with(&format!("cavetto-dev error: REGISTRY_PUBLISH_{code}: ")));
+    assert!(error.contains(&format!("HTTP {status}")) && error.contains(hint));
+    assert!(!error.contains("Check access and try again"));
+    for private in ["private-", "127.0.0.1", "Bearer ", ".token", ".cavetto"] {
+        assert!(!error.contains(private));
+    }
+    rejected(output);
+}
+
+#[test]
+fn publish_conflict_preserves_the_signed_release_across_restart() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let original = package(root, 1, "original.cavetto", "sign.pk8");
+    package(root, 1, "changed.cavetto", "sign.pk8");
+    let server = Server::new(root);
+    let first = ["--package", "original.cavetto", "--public", PUBLIC];
+    let changed = ["--package", "changed.cavetto", "--public", PUBLIC];
+    let info = data(server.call("publish", PUBLISH, &first));
+    publish_error(
+        server.call("publish", PUBLISH, &changed),
+        "CONFLICT",
+        409,
+        "higher version",
+    );
+    // Never disclose a conflict to a caller without publication rights.
+    publish_error(
+        server.call("publish", READ, &changed),
+        "DENIED",
+        401,
+        "publish token",
+    );
+    // A valid publisher credential alone cannot admit an unregistered ID.
+    package_for(root, "org.example.other", 1, "unlisted.cavetto", "sign.pk8");
+    let unlisted = ["--package", "unlisted.cavetto", "--public", PUBLIC];
+    publish_error(
+        server.call("publish", PUBLISH, &unlisted),
+        "DENIED",
+        403,
+        "operator",
+    );
+    server.stop();
+
+    // Read back before retrying: a fresh upload could hide a missing object.
+    let server = Server::new(root);
+    let get = [
+        "--id",
+        ID,
+        "--version",
+        "1",
+        "--public",
+        PUBLIC,
+        "--out",
+        "saved.cavetto",
+    ];
+    assert_eq!(data(server.call("download", READ, &get)), info);
+    assert_eq!(fs::read(root.join("saved.cavetto")).unwrap(), original);
+    assert_eq!(data(server.call("publish", PUBLISH, &first)), info);
+    let listing = data(server.call("list", READ, &[]));
+    assert_eq!(listing["applications"], json!([info]));
+
+    package(root, 2, "updated.cavetto", "sign.pk8");
+    let update = ["--package", "updated.cavetto", "--public", PUBLIC];
+    assert_eq!(data(server.call("publish", PUBLISH, &update))["version"], 2);
+    server.stop();
+}
+
 #[test]
 fn server_authenticates_bytes_and_never_replaces_an_immutable_version() {
     let work = tempdir().unwrap();
@@ -478,6 +553,33 @@ fn untrusted_response(root: &Path, args: &[&str], headers: &str, bytes: &[u8]) -
         drop(socket);
         request.join().unwrap()
     })
+}
+
+#[test]
+fn publish_rejections_discard_private_response_details() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    package(root, 1, "private-app.cavetto", "sign.pk8");
+    let args = [
+        "publish",
+        "--package",
+        "private-app.cavetto",
+        "--public",
+        PUBLIC,
+    ];
+    for (status, code, hint) in [
+        (409, "CONFLICT", "higher version"),
+        (401, "DENIED", "publish token"),
+        (403, "DENIED", "operator"),
+        (422, "REJECTED", "rejected"),
+    ] {
+        let headers = format!(
+            "HTTP/1.1 {status} private-msg\r\nX: private-header\r\nContent-Length: 12\r\n\r\n"
+        );
+        let output = untrusted_response(root, &args, &headers, b"private-body");
+        publish_error(output, code, status, hint);
+    }
 }
 
 #[test]
