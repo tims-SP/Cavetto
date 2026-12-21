@@ -59,6 +59,11 @@ export class TimerDeadlines {
     }
   }
 
+  firstDue(now: number): number | undefined {
+    const id = this.first();
+    return id !== undefined && this.deadlines.get(id)! <= now ? id : undefined;
+  }
+
   first(): number | undefined {
     return this.heap[0];
   }

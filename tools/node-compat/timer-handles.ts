@@ -42,10 +42,11 @@ export function createTimers(rpc: Control, allocate: () => number) {
     #resource: InstanceType<typeof AsyncResource> | undefined;
     readonly #callback: Callback;
     readonly #args: unknown[];
-    readonly #delay: number;
-    readonly #duration: number;
-    readonly #repeat: boolean;
+    #delay: number;
+    #duration: number;
+    #repeat: boolean;
     readonly #immediate: boolean;
+    declare _repeat: number | null;
 
     constructor(fn: Callback, delay: number, repeat: boolean, args: unknown[], immediate: boolean) {
       this.#callback = fn;
@@ -54,6 +55,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
       this.#repeat = repeat;
       this.#args = args;
       this.#immediate = immediate;
+      if (!immediate) this._repeat = repeat ? delay : null;
       this.#start();
     }
 
@@ -123,6 +125,13 @@ export function createTimers(rpc: Control, allocate: () => number) {
       } finally {
         firing.delete(this);
         if (!this.#repeat) resource.emitDestroy();
+        if (!this.#repeat && !this.#immediate && !this.#closed && !this.#resource && typeof this._repeat === "number" && this._repeat > 0) {
+          this.#duration = coerceDelay(this._repeat);
+          this.#delay = Math.trunc(this.#duration);
+          this.#repeat = true;
+          this.#schedule = allocate();
+          this.#start();
+        }
       }
       // A tick may cancel a later timer already returned in this host batch.
       (globalThis as typeof globalThis & {__cavettoNodeTicks: () => boolean}).__cavettoNodeTicks();
@@ -204,5 +213,14 @@ export function createTimers(rpc: Control, allocate: () => number) {
     }
     return active;
   }
-  return {timer, clear, activeTimers, fire: (id: number) => schedules.get(id)?.()};
+  function flushDue() {
+    if (deadlines.first() === undefined) return;
+    const now = rpc("now");
+    for (;;) {
+      const id = deadlines.firstDue(now);
+      if (id === undefined) break;
+      schedules.get(id)!(true);
+    }
+  }
+  return {timer, clear, activeTimers, fire: (id: number) => schedules.get(id)?.(), flushDue};
 }

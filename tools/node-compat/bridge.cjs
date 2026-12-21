@@ -28,7 +28,7 @@ function cryptoAsync(op,args=[],a=zero,b=zero,c=zero,d=zero){const id=next++;ret
 function cryptoKeyAsync(key,usage,op,args=[],a=zero,b=zero,c=zero,d=zero,derive=null){const id=next++;return new Promise((resolve,reject)=>{try{result(crypto(JSON.stringify({id,op,args,async:true,key,usage,derive}),a,b,c,d));tasks.set(id,{resolve,reject});}catch(e){reject(e)}});}
 
 const sockets=new Map(),servers=new Map(),responses=new Map();let next=1000000;
-const {timer, clear, fire, activeTimers}=require("./timer-handles.ts").createTimers(rpc, () => next++);
+const {timer, clear, fire, activeTimers, flushDue}=require("./timer-handles.ts").createTimers(rpc, () => next++);
 const workerEvents = new Map();
 const clusterEvents=new Map();
 const childEvents=new Map();
@@ -37,6 +37,7 @@ const {dispatchUncaught} = require("./exception-capture.ts");
 function pump(){
  for(const sample of iterations)sample();
  const events=rpc('poll');
+ let timerPhase=false;
  // Rust has already removed terminal request slots while building the
  // batch. Do not allow an earlier write ack to start a new write on one.
  for(const [kind,id] of events){if(kind==='http_done'){const res=responses.get(id);if(res)res._nativeClosed=true}}
@@ -46,7 +47,11 @@ function pump(){
  if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
  if(kind==='worker'){workerEvents.get(id)?.(value[0],value[1]);continue}
  if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
- if(kind==='timer'){fire(id);continue}
+ if(kind==='timer'){
+   // Freeze the cutoff once per poll. Nested timers belong to the next turn.
+   if(!timerPhase){timerPhase=true;flushDue();}
+   fire(id);continue;
+ }
  if(kind==='sigint'){process.emit('SIGINT','SIGINT',2);continue}
  if(kind==='tcp_accept'){const server=servers.get(value.server);if(server)server._accept(id,value);else rpc('command',id,'close');continue}
  if(kind==='tls_trace'){process.stderr.write(value);continue}
