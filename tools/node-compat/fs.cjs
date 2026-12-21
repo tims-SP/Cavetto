@@ -5,7 +5,7 @@ const {taskSync,taskAsync}=require('./bridge.cjs');
 const encoding=o=>typeof o==='string'?o:o?.encoding;
 const {received}=require('./argument-errors.ts');
 function rawPath(p,label='path'){
-  if(p&&typeof p==='object'&&p.protocol==='file:'){if(p.host)throw Error('EACCES: file URL host');p=decodeURIComponent(p.pathname)}
+  if(p instanceof URL)p=require('./url-helpers.ts').fileURLToPath(p);
   if(Buffer.isBuffer(p))p=p.toString();
   if(typeof p!=='string')throw Object.assign(TypeError('The "' + label + '" argument must be of type string or an instance of Buffer or URL. Received ' + received(p)),{code:'ERR_INVALID_ARG_TYPE'});
   if(p.includes('\0'))throw Object.assign(TypeError('Invalid '+label),{code:'ERR_INVALID_ARG_VALUE'});

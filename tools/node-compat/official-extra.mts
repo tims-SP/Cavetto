@@ -344,8 +344,10 @@ const makeHarness = (exposeInternals:boolean): Plugin => ({
       return {path:helper==="index"?"../common":"../common/"+helper,namespace:"extra-helper"};
     });
     b.onResolve({filter:/^internal\/util$/},()=>({path:join(here,"official-util.cjs")}));
-    b.onResolve({filter:/^\.\.\/(?:common|common\/index\.mjs|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
-      ({path:arg.path==="../common/index.mjs"?"../common":arg.path,namespace:"extra-helper"}));
+    b.onResolve({filter:/^\.\.\/(?:\.\.\/test\/)?common(?:\/(?:index\.m?js|(?:tmpdir|fixtures)(?:\.js)?))?$/}, arg => {
+      const helper=arg.path.split("/").pop()!.replace(/\.m?js$/,"");
+      return {path:helper==="index"||helper==="common"?"../common":"../common/"+helper,namespace:"extra-helper"};
+    });
     b.onLoad({filter:/.*/, namespace:"extra-helper"}, args=>({
       resolveDir:here,loader:"js",
       contents:args.path.endsWith("/tmpdir") ?
@@ -403,6 +405,9 @@ try {
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
+    if (text.includes("fixtures.fileURL('a.js')")) {
+      Object.assign(fixtures,{"a.js":readFileSync(join(checkout,"test/fixtures/a.js"),"base64")});
+    }
     for (const file of ["file-to-read-with-bom.txt","file-to-read-without-bom.txt","elipses.txt","printA.js","baz.js","empty.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
       if (text.includes("fixtures.path('"+file+"')")) {
         Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
