@@ -50,6 +50,7 @@ impl Watch {
         Ok(Some(reader))
     }
 
+    #[cfg(feature = "control-server")]
     pub(crate) fn connected(&self) -> bool {
         self.0.lock().is_some_and(|status| status.connected)
     }
