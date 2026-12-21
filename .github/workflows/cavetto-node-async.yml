@@ -173,7 +173,7 @@ jobs:
               readline-pause readline-terminal readline-display readline-cursor \
               readline-construct readline-options readline-edit readline-navigation readline-history readline-words \
               readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix buffer-search \
-              readfile-buffer descriptor directory buffer-concat buffer-fill buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
+              readfile-buffer readfile-path descriptor directory buffer-concat buffer-fill buffer-copy buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
               child-programs child-diagnostics module-import-trace; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
           done

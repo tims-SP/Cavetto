@@ -478,6 +478,7 @@
         "tools/node-compat/buffer-search-interop.mts",
         "tools/node-compat/buffer-read-interop.mts",
         "tools/node-compat/buffer-fill-interop.mts",
+        "tools/node-compat/buffer-copy-interop.mts",
         "tools/node-compat/buffer-write-interop.mts",
         "tools/node-compat/buffer-inspect-interop.mts"
       ],
@@ -1039,7 +1040,8 @@
         "tools/node-compat/bridge.cjs",
         "tools/node-compat/directory-interop.mts",
         "tools/node-compat/descriptor-interop.mts",
-        "tools/node-compat/readfile-buffer-interop.mts"
+        "tools/node-compat/readfile-buffer-interop.mts",
+        "tools/node-compat/readfile-path-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1105,7 +1107,8 @@
         "crates/cavetto-spidermonkey/src/node_tasks/links.rs",
         "tools/node-compat/directory-interop.mts",
         "tools/node-compat/descriptor-interop.mts",
-        "tools/node-compat/readfile-buffer-interop.mts"
+        "tools/node-compat/readfile-buffer-interop.mts",
+        "tools/node-compat/readfile-path-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",

@@ -81,6 +81,8 @@ npm run test:node:engine
 - **跨线程移交**。通过 Worker 启动参数的 transferList、Worker.postMessage 或 parentPort.postMessage 显式移交尚未使用的 BoundSocket。每次移交成功后发送端失效。子线程可返还或关闭句柄，也可用它启动服务器。宿主按线程管理预留句柄、监听器和连接，使用原有的 Rust 网络实现。收发按需分块，每块最多 24 KiB，半关闭由子线程的双工流处理。线程退出时宿主释放剩余资源。子线程尚不能自行绑定端口或拨号。
 
 - **预绑定套接字**。Linux 上 `process.platform` 和 `os.platform()` 返回 `linux`。`net.BoundSocket` 在构造时绑定端口或 Unix 地址，`server.listen(bound)` 和 `new net.Socket({handle:bound})` 移交原套接字。移交或关闭后再次取地址、取描述符或关闭会抛出 `ERR_SOCKET_HANDLE_ADOPTED`。宿主以 `NodeConfig.unix_bindings` 指定额外的应用内路径或以 NUL 开头的 Linux 抽象名称。抽象名称使用 Linux 网络命名空间。TCP 通配地址映射到已授权的回环地址。端口 0 授权只允许重用本代预留或近期释放的端口。撤销权限后，未移交的描述符可在应用不再执行 JS 时释放。
+- [Buffer.copy 对照](../../tools/node-compat/buffer-copy-interop.mts) 覆盖复制范围、重叠视图、整段元素转换和部分字节复制。
+- [readFile 路径对照](../../tools/node-compat/readfile-path-interop.mts) 核对同步、回调、Promise 三种入口的字节路径、空路径、非法参数及预取消时序。路径仍受应用目录权限约束。[字节数组显示](../../tools/node-compat/inspect-typed-interop.mts) 单验默认列宽与截断。
 - **缓冲区填充**。[Buffer.fill 对照](../../tools/node-compat/buffer-fill-interop.mts) 比较编码、范围、返回对象和重叠视图。字符串沿用现有编码器，视图使用底层字节。原生和 Web 共用实现。
 - **读取目标缓冲区**。[readFile 对照](../../tools/node-compat/readfile-buffer-interop.mts) 覆盖同步、回调、Promise 和文件句柄。传入视图或工厂时，在同一虚拟描述符上获取文件大小和读取内容，返回视图共享目标内存并保留未写入的字节。读取仍受应用权限和原生文件服务字节预算约束。Web 未注册文件系统。
 - **文件描述符**。[对照用例](../../tools/node-compat/descriptor-interop.mts) 检验关闭后各操作的错误、重复释放、编码检查、回调时序及向量读写的返回字段。Unix 上用定位读取保持文件游标。传给原生文件服务的位置仍限于 JavaScript 安全整数范围。官方测试需要第二个可读文件时，测试驱动在应用沙盒的虚拟执行路径写入当前 JS 引导程序，宿主可执行文件不对应用开放。
