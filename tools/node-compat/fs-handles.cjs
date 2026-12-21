@@ -342,8 +342,62 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    if(target!==undefined || flags)return bufferedSync(p,o,target,flags);
    return typeof p==='number'?output(readSyncBytes(p),o):readFileSync(p,o);
  };
- fs.writeFileSync=(p,d,o)=>typeof p==='number'?(sync('writeFile',p,[],dataBytes(d,o)),undefined):writeFileSync(p,d,o);
- fs.appendFileSync=(p,d,o)=>typeof p==='number'?fs.writeFileSync(p,d,o):appendFileSync(p,d,o);
+ const checkFlush = (value) => {
+    if (value === undefined || value === null || value === false) return false;
+    if (value === true) return true;
+    throw fail('The "options.flush" property must be of type boolean. Received ' + require('./argument-errors.ts').received(value));
+  };
+
+ // A flushed write owns its descriptor only when given a path. Validate and
+ // gather before opening with truncation, and sync the same descriptor.
+ function validateWrite(d,o,iterable=false){
+   assertEncoding(o);
+   if(typeof d!=='string'&&!ArrayBuffer.isView(d)&&
+     !(iterable&&d&&(typeof d[Symbol.iterator]==='function'||typeof d[Symbol.asyncIterator]==='function')))
+     throw fail('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(d));
+   return checkFlush(o?.flush);
+ }
+ function checkSize(bytes){
+   if(bytes.length>MAX)throw Object.assign(Error('file budget'),{code:'EFBIG'});
+ }
+ function directPath(o){
+   return o?.flag==null||['w','wx','a','ax'].includes(o.flag);
+ }
+ function writeSyncFile(p,d,o,append){
+   const flush=validateWrite(d,o);
+   const own=typeof p!=='number';
+   if(!flush&&own&&directPath(o))return (append?appendFileSync:writeFileSync)(p,d,o);
+   const bytes=dataBytes(d,o);
+   checkSize(bytes);
+   const fd=own?openS(p,o?.flag??(append?'a':'w'),o?.mode):p;
+   try{
+     sync('writeFile',fd,[],bytes);
+     if(flush)fs.fsyncSync(fd);
+   }finally{if(own)fs.closeSync(fd)}
+ }
+ async function writeAsyncFile(p,d,o,append,callback){
+   const flush=callback?o?.flush===true:validateWrite(d,o,true);
+   const own=!callback||typeof p!=='number';
+   if(!flush&&own&&directPath(o))return (append?appendFile:writeFile)(p,d,o);
+   const bytes=await gather(d,o);
+   checkSize(bytes);
+   abort(o?.signal);
+   const fd=own?await openA(p,o?.flag??(append?'a':'w'),o?.mode):p;
+   try{
+     await call('writeFile',fd,[],bytes);
+     if(flush)await invoke(fs,'fsync',fd);
+     abort(o?.signal);
+   }finally{if(own)await call('close',fd)}
+ }
+ function writeCallback(p,d,o,cb,append){
+   if(typeof o==='function'){cb=o;o=undefined}
+   mustCallback(cb);
+   validateWrite(d,o);
+   if(typeof p!=='number'){name(p);checkFlags(o?.flag??(append?'a':'w'))}
+   wrapVoid(()=>writeAsyncFile(p,d,o,append,true),cb);
+ }
+ fs.writeFileSync=(p,d,o)=>writeSyncFile(p,d,o,false);
+ fs.appendFileSync=(p,d,o)=>writeSyncFile(p,d,o,true);
  promises.readFile=async(p,o)=>{
    if(p instanceof FileHandle)return p.readFile(o);
    assertEncoding(o);
@@ -351,8 +405,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    abort(o?.signal);
    return readAsync(readPath(p,false),o,target,readFlags(o));
  };
- promises.writeFile=(p,d,o)=>p instanceof FileHandle?p.writeFile(d,o):writeFile(p,d,o);
- promises.appendFile=(p,d,o)=>p instanceof FileHandle?p.appendFile(d,o):appendFile(p,d,o);
+ promises.writeFile=(p,d,o)=>p instanceof FileHandle?p.writeFile(d,o):writeAsyncFile(p,d,o,false,false);
+ promises.appendFile=(p,d,o)=>p instanceof FileHandle?p.appendFile(d,o):writeAsyncFile(p,d,o,true,false);
  fs.readFile=(p,o,cb)=>{
    if(typeof o==='function'){cb=o;o=undefined}
    assertEncoding(o);
@@ -365,8 +419,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    p=readPath(p,true);
    wrap(()=>readAsync(p,o,target,flags),cb);
  };
- fs.writeFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.writeFile(p,d,o),cb)};
- fs.appendFile=(p,d,o,cb)=>{if(typeof o==='function'){cb=o;o=undefined}wrapVoid(()=>typeof p==='number'?gather(d,o).then(b=>call('writeFile',p,[],b)):promises.appendFile(p,d,o),cb)};
+ fs.writeFile=(p,d,o,cb)=>writeCallback(p,d,o,cb,false);
+ fs.appendFile=(p,d,o,cb)=>writeCallback(p,d,o,cb,true);
  // Stream adapters use the public callback hooks when replaced by the app.
  // Keep the direct Rust-owned buffer path for unmodified reads.
  const nativeRead=fs.read;
