@@ -43,6 +43,7 @@ module.exports = function installStreamSources(build) {
   this.defaultEncoding = encodingOption`, real)
 
       if (isReadable) {
+        source = patchReadableEnd(source, real)
         source = replaceUnique(
           source,
           '    ERR_STREAM_PUSH_AFTER_EOF,\n',
@@ -59,6 +60,42 @@ module.exports = function installStreamSources(build) {
       return { contents: source, loader: 'js', resolveDir: path.dirname(real) }
     })
   }
+}
+
+function patchReadableEnd(source, real) {
+  // Unobserved synchronous EOF owes a single notification to a late listener.
+  // An explicit read consumes it. Keep the flag private to the pinned source.
+  source = replaceUnique(source, '  state.ended = true\n  if (state.sync) {',
+    '  state.ended = true\n  if (state.sync && !state.flowing && !state.needReadable && !stream.listenerCount("readable")) {\n    state[pendingEof] = true\n    return\n  }\n  if (state.sync) {', real)
+  source = replaceUnique(source, '  if (n !== 0) state.state &= ~kEmittedReadable',
+    '  if (n !== 0) {\n    state.state &= ~kEmittedReadable\n    state[pendingEof] = false\n  }', real)
+  source = replaceUnique(source, 'function onEofChunk(stream, state) {',
+    "const pendingEof = Symbol('pendingEof')\nfunction onEofChunk(stream, state) {", real)
+  let out = replaceUnique(
+    source,
+    `  for (const data of buffer) {
+    content += decoder.write(data)
+  }
+  buffer.clear()`,
+    `  for (const data of buffer) {
+    content += decoder.write(data)
+  }
+  if (this._readableState.ended) content += decoder.end()
+  buffer.clear()`,
+    real
+  )
+  out = replaceUnique(
+    out,
+    `      debug('on readable', state.length, state.reading)
+      if (state.length) {
+        emitReadable(this)`,
+    `      debug('on readable', state.length, state.reading)
+      if (state.length || state[pendingEof]) {
+        state[pendingEof] = false
+        emitReadable(this)`,
+    real
+  )
+  return out
 }
 
 function replaceUnique(source, from, to, file) {
