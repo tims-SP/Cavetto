@@ -40,6 +40,7 @@ function makeBoot(web) {
     setup(build) {
       // Public assertion errors expose function and constructor names even
       // when the rest of the bootstrap is minified.
+      require("./stream-sources.cjs")(build);
       const assertionModule=require.resolve("assert/");
       build.onLoad({filter:/assert[.]js$/},args=>{
         if (fs.realpathSync(args.path)!==assertionModule) return;
