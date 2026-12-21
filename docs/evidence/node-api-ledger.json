@@ -2170,14 +2170,17 @@
         "支持异步可迭代输入，消费结果在内存中聚合"
       ],
       "source_refs": [
-        "tools/node-compat/stream-consumers.ts"
+        "tools/node-compat/stream-consumers.ts",
+        "tools/node-compat/web-streams.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/stream-consumers-interop.mts"
       ],
       "tested_surfaces": [
-        "跨块 UTF-8 解码与 JSON 解析"
+        "跨块 UTF-8 解码与 JSON 解析",
+        "blob、arrayBuffer、bytes、buffer、text 和 json 的锁定流拒绝、对象块、迭代器异常与多字节边界"
       ],
       "note": ""
     },
@@ -2218,18 +2221,21 @@
         "tools/node-compat/package.json",
         "tools/node-compat/web-codec.ts",
         "crates/cavetto-spidermonkey/src/node_tasks/web_codec.rs",
-        "tools/node-compat/text-encoding.ts"
+        "tools/node-compat/text-encoding.ts",
+        "tools/node-compat/web-streams.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/encoding-interop.mts"
+        "tools/node-compat/encoding-interop.mts",
+        "tools/node-compat/stream-consumers-interop.mts"
       ],
       "tested_surfaces": [
         "ReadableStream 与普通 Readable 互转",
         "CompressionStream 和 DecompressionStream 的 gzip、deflate、deflate-raw 及 Brotli 往返、错误输入和尾随数据校验",
-        "文本编码流拆分代理对，解码流拆分 BOM 与多字节字符"
+        "文本编码流拆分代理对，解码流拆分 BOM 与多字节字符",
+        "Blob.stream 与 Readable.toWeb 共用构造器。读取锁、释放、选项求值顺序和迭代器覆盖见流消费对照"
       ],
       "note": ""
     },
