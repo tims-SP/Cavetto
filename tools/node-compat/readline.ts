@@ -4,6 +4,10 @@ export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
 import {EventEmitter} from "node:events";
 import {StringDecoder} from "node:string_decoder";
 import {abortError, onLine} from "./events.ts";
+import {columns, displayPosition} from "./readline-display.ts";
+
+type CompleterResult = [string[], string];
+type Completer = (line: string, callback: (error: Error | null, result?: CompleterResult) => void) => void | CompleterResult | Promise<CompleterResult>;
 
 type Options = {
   input: NodeJS.ReadableStream;
@@ -13,6 +17,7 @@ type Options = {
   signal?: AbortSignal;
   crlfDelay?: number;
   escapeCodeTimeout?: number;
+  completer?: Completer;
 };
 
 type QuestionOptions = {signal?: AbortSignal};
@@ -30,6 +35,8 @@ class LineReader extends EventEmitter {
   readonly #crlfDelay: number;
   #crAt = -Infinity;
   #prompt: string;
+  #completer: Completer | undefined;
+  #tabCount = 0;
   #question: {answer: Answer; cancel?: (error: Error) => void; cleanup: () => void} | undefined;
   declare closed?: boolean;
   declare paused?: boolean;
@@ -45,6 +52,7 @@ class LineReader extends EventEmitter {
     this.input = setup.input;
     this.output = setup.output;
     this.#prompt = setup.prompt ?? "> ";
+    this.#completer = setup.completer;
     this.#crlfDelay = Math.max(100, setup.crlfDelay ?? 100);
     this.#signal = setup.signal;
     if (setup.escapeCodeTimeout === undefined) {
@@ -102,8 +110,20 @@ class LineReader extends EventEmitter {
     let start = text[0] === "\n" && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.#crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
     for (let i = start; i < text.length && !this.closed; i++) {
+      if (text[i] !== "\t") this.#tabCount = 0;
       if (this.terminal && (this.#dumb ? text[i] !== "\n" && text[i] !== "\r" : !isBreak(text[i]))) {
         if (text[i] === "\x04") { this.endInput(); return; }
+        if (text[i] === "\t" && this.#completer) {
+          this.#complete();
+          start = i + 1;
+          continue;
+        }
+        if (text[i] === "\x15") {
+          this.line = "";
+          this.output?.write("\r\x1b[0J" + this.#prompt);
+          start = i + 1;
+          continue;
+        }
         if (text[i] === "\x7f" || text[i] === "\b") {
           if (this.line) {
             this.line = Array.from(this.line).slice(0,-1).join("");
@@ -133,6 +153,117 @@ class LineReader extends EventEmitter {
     }
     if (!this.closed) this.line += text.slice(start);
   };
+  #refreshLine() {
+    this.output?.write("\x1b[1G\x1b[0J" + this.#prompt + this.line);
+    const pos = displayPosition(this.#prompt + this.line, this.columns, 8);
+    this.output?.write("\x1b[" + (pos.cols + 1) + "G");
+  }
+  get columns() {
+    const output = this.output as {columns?: number} | undefined;
+    return output?.columns ?? Infinity;
+  }
+  #complete() {
+    if (!this.#completer) return;
+    const line = this.line;
+    this.pause();
+    let settled = false;
+    const settle = (error: Error | null | undefined, result?: CompleterResult) => {
+      if (settled) return;
+      settled = true;
+      this.resume();
+      if (error) {
+        const label = String(error);
+        const stack = error.stack;
+        const detail = !stack || stack.startsWith(label) ? stack || label : label + "\n" + stack;
+        this.output?.write("Tab completion error: " + detail);
+        return;
+      }
+      if (!result) return;
+      const [hits, complete] = result;
+      if (hits.length === 1) {
+        this.#tabCount = 0;
+        const hit = hits[0]!;
+        if (hit.startsWith(complete) && complete === line) {
+          const extra = hit.slice(complete.length);
+          if (extra) {
+            this.line += extra;
+            this.output?.write(extra);
+          }
+          return;
+        }
+        this.line = line.slice(0, line.length - complete.length) + hit;
+        this.#refreshLine();
+        return;
+      }
+      if (hits.length > 1) {
+        let prefix = hits[0]!;
+        for (const hit of hits) {
+          let i = 0;
+          while (i < prefix.length && i < hit.length && prefix[i] === hit[i]) i++;
+          prefix = prefix.slice(0, i);
+        }
+        this.#tabCount++;
+        if (prefix.startsWith(complete) && prefix.length > complete.length) {
+          const extra = prefix.slice(complete.length);
+          this.line += extra;
+          this.output?.write(extra);
+          return;
+        }
+        if (this.#tabCount > 1) {
+          this.#writeCompletions(hits);
+          this.#tabCount = 0;
+        }
+        return;
+      }
+      this.#tabCount = 0;
+    };
+    const callback = (error: Error | null, result?: CompleterResult) => settle(error, result);
+    let returned: void | CompleterResult | Promise<CompleterResult>;
+    try {
+      returned = this.#completer(line, callback);
+    } catch (error) {
+      settle(error as Error);
+      return;
+    }
+    if (returned && !Array.isArray(returned) && typeof returned.then === "function") {
+      returned.then(
+        (result) => settle(null, result),
+        (error) => settle(error as Error),
+      );
+      return;
+    }
+    if (Array.isArray(returned)) settle(null, returned);
+    // A callback-style completer may still be pending here.
+  }
+  #writeCompletions(hits: string[]) {
+    const output = this.output;
+    if (!output) return;
+    output.write("\r\n");
+    const width = this.columns;
+    const sizes = hits.map((hit) => columns(hit));
+    if (width === Infinity) {
+      for (const hit of hits) output.write(hit + "\r\n");
+    } else {
+      const max = sizes.reduce((m, s) => (s > m ? s : m), 0);
+      const step = max + 2;
+      const perRow = Math.max(1, Math.floor(width / step));
+      const last = hits.length - 1;
+      for (let i = 0; i <= last; i++) {
+        output.write(hits[i]!);
+        if (i === last) break;
+        output.write((i + 1) % perRow === 0 ? "\r\n" : " ".repeat(step - sizes[i]!));
+      }
+      output.write("\r\n");
+    }
+    output.write("\r\n");
+    this.#refreshLine();
+  }
+  getCursorPos() {
+    const prompt = this.#prompt;
+    const text = prompt + this.line;
+    const pos = displayPosition(text, this.columns, 8);
+    return {cols: pos.cols, rows: pos.rows};
+  }
   protected endInput() { if (!this.line) this.close(); }
   #onClose = () => this.close();
   close() {
@@ -156,7 +287,11 @@ class LineReader extends EventEmitter {
   setPrompt(prompt: string) { this.#prompt = prompt; }
   getPrompt() { return this.#prompt; }
   prompt() { this.resume(); this.output?.write(this.#prompt); }
-  write(data: string | Buffer) { this.resume(); this.#data(data); }
+  write(data: string | Buffer | null, key?: {ctrl?:boolean; name?:string}) {
+    this.resume();
+    if (this.terminal && key?.ctrl && key.name === "u") this.#data("\x15");
+    else if (data !== null) this.#data(data);
+  }
   pause() {
     if (this.closed) throw Object.assign(new Error("readline was closed"), {code: "ERR_USE_AFTER_CLOSE"});
     if (this.paused) return;
