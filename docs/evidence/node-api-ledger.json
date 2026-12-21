@@ -1056,7 +1056,8 @@
         "tools/node-compat/official-cohorts.json",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/custom-promisifiers-interop.mts",
-        "tools/node-compat/fs-descriptors-interop.mts"
+        "tools/node-compat/fs-descriptors-interop.mts",
+        "tools/node-compat/fs-recursive-watch-interop.mts"
       ],
       "tested_surfaces": [
         "open/close/read/write/readv/writev/fstat/truncate/sync",
@@ -1065,6 +1066,7 @@
         "graceful-fs 真实依赖",
         "目录快照、递归枚举、复制、截断、临时目录、realpath 与删除",
         "快照 watch 变更与创建回调",
+        "Linux 递归 watch 的文件替换、符号链接目标、根删除和 FSEventWrap 引用计数、关闭时序与授权撤销",
         "close 和 rename 同步参数检查、数字打开标志、空文件读取、readdir 及 writev",
         "fs.watch 的十六进制、UTF-8 与 Buffer 文件名，以及同一应用在快照间执行 unlink 的目录通知",
         "虚拟打开标志、同步写入选项和三种 access 接口的只读、缺失文件及权限错误",

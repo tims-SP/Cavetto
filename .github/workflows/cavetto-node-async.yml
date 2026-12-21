@@ -159,6 +159,7 @@ jobs:
           node tools/node-compat/diff-interop.mts "$exe" > results/node-compat/diff-interop.json
           node tools/node-compat/histogram-interop.mts "$exe" > results/node-compat/histogram-interop.json
           node tools/node-compat/sqlite-interop.mts "$exe" > results/node-compat/sqlite-interop.json
+          node tools/node-compat/fs-recursive-watch-interop.mts "$exe" > results/node-compat/fs-recursive-watch-interop.json
           node tools/node-compat/encoding-interop.mts "$exe" > results/node-compat/encoding-interop.json
           node tools/node-compat/events-interop.mts "$exe" > results/node-compat/events-interop.json
           node tools/node-compat/socket-interop.mts "$exe" > results/node-compat/socket-interop.json
@@ -285,7 +286,7 @@ jobs:
             fs-watch-ignore-mixed fs-watch-ignore-recursive-glob fs-watch-ignore-recursive-glob-subdirectories fs-watch-ignore-recursive-mixed fs-watch-ignore-recursive-regexp \
             fs-watch-ignore-regexp fs-watch-recursive-add-file fs-watch-recursive-add-file-to-existing-subfolder fs-watch-recursive-add-file-to-new-folder fs-watch-recursive-add-file-with-url \
             fs-watch-recursive-add-folder fs-watch-recursive-delete fs-watch-recursive-prefix-sibling fs-watch-recursive-symlink fs-watch-recursive-update-file \
-            fs-watch-recursive-validate fs-watch-recursive-watch-file fs-watch-ref-unref fs-watch-stop-async fs-watch-stop-sync > results/node-compat/fs-watch-and-removal.jsonl
+            fs-watch-recursive-linux-directory-watchers fs-watch-recursive-validate fs-watch-recursive-watch-file fs-watch-ref-unref fs-watch-stop-async fs-watch-stop-sync > results/node-compat/fs-watch-and-removal.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" \
             fs-promises-watch fs-watch-recursive-promise fs-watch-recursive-sync-write fs-watchfile-bigint > results/node-compat/fs-watch-options-and-stats.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" \
