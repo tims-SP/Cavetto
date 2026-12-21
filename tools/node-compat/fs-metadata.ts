@@ -6,7 +6,7 @@ export function statfsCounters(input: Record<string,string>, options?: {bigint?:
     [name,options?.bigint ? BigInt(count) : Number(count)]));
 }
 
-function numberInRange(value: unknown, label: string, max: number, min=0) {
+export function numberInRange(value: unknown, label: string, max: number, min=0) {
   if (typeof value !== "number") {
     throw Object.assign(new TypeError(`The "${label}" argument must be of type number. Received ${received(value)}`),
       {code:"ERR_INVALID_ARG_TYPE"});

@@ -735,6 +735,65 @@ async function probeFiles(){
     pairs.push(["replaced",fs.lstatSync(x).isFile(),fs.readFileSync(x,"utf8"),fs.statSync(b).isDirectory()]);
     fs.rmSync(d,{recursive:true});
   }
+  {
+    const promises=fs.promises,base="cp-test";
+    for (const variant of ['sync','promise']) {
+      const call = async (src,dest,opt) => {
+       try { if (variant === 'sync') fs.cpSync(src,dest,opt); else await promises.cp(src,dest,opt); return 'ok'; }
+       catch (e) { return e.code || e.name || 'error'; }
+      };
+      const dir='cp-'+variant;
+      let root = base+'/'+dir;
+      await promises.mkdir(root,{recursive:true});
+      await promises.writeFile(root+'/target-file','source-data');
+      await promises.symlink('target-file', root+'/link');
+      const before = await promises.readlink(root+'/link');
+      const r1 = await call(root+'/target-file', root+'/link');
+      const after1 = await promises.readlink(root+'/link').catch(()=>null);
+      pairs.push(['cp '+variant+' symlink target', r1, before, after1]);
+      await promises.writeFile(root+'/rej-src','a');
+      await promises.symlink('target-file', root+'/rej-link');
+      const r2 = await call(root+'/rej-src', root+'/rej-link', {filter: ()=>false});
+      const after2 = await promises.readlink(root+'/rej-link').catch(()=>null);
+      pairs.push(['cp '+variant+' filter false', r2, after2]);
+      await promises.writeFile(root+'/throw-src','a');
+      await promises.symlink('target-file', root+'/throw-link');
+      const r3 = await call(root+'/throw-src', root+'/throw-link', {filter: ()=>{ throw new Error('filter-boom'); }});
+      const after3 = await promises.readlink(root+'/throw-link').catch(()=>null);
+      pairs.push(['cp '+variant+' filter throws', r3, after3]);
+      await promises.writeFile(root+'/exist-src','a');
+      await promises.writeFile(root+'/exist-dest','b');
+      const before4 = await promises.readFile(root+'/exist-dest','utf8');
+      const r4 = await call(root+'/exist-src', root+'/exist-dest', {force:false, errorOnExist:true});
+      const after4 = await promises.readFile(root+'/exist-dest','utf8');
+      pairs.push(['cp '+variant+' errorOnExist', r4, before4, after4]);
+      await promises.writeFile(root+'/badmode-src','a');
+      await promises.symlink('target-file', root+'/badmode-link');
+      const r5 = await call(root+'/badmode-src', root+'/badmode-link', {force:'invalid'});
+      const after5 = await promises.readlink(root+'/badmode-link').catch(()=>null);
+      const r5b = await call(root+'/badmode-src', root+'/badmode-link', {mode:'invalid'});
+      const after5b = await promises.readlink(root+'/badmode-link').catch(()=>null);
+      pairs.push(['cp '+variant+' invalid options before unlink', r5, after5, r5b, after5b]);
+      await promises.symlink('target-file', root+'/missing-link');
+      const r6 = await call(root+'/missing-src', root+'/missing-link');
+      const after6 = await promises.readlink(root+'/missing-link').catch(()=>null);
+      pairs.push(['cp '+variant+' missing source', r6, after6]);
+    }
+    const src=base+'/source', link=base+'/link';
+    fs.writeFileSync(src,"payload");
+    fs.symlinkSync("source",link);
+    for(const options of [null,[],{force:undefined},{mode:8},{mode:1.5},{filter:null},
+                           {recursive:"yes"},{dereference:true,verbatimSymlinks:true}]){
+      const snapshot=e=>[e.name,e.code,e.message,fs.readlinkSync(link)];
+      try { fs.cp(src,link,options,()=>{throw Error("unexpected callback")}); }
+      catch(e){ pairs.push(["callback-threw",snapshot(e)]); }
+      let inline=true;
+      const copying=promises.cp(src,link,options).catch(e=>pairs.push(["rejection",inline,snapshot(e)]));
+      inline=false;
+      await copying;
+    }
+    await promises.rm(base,{recursive:true});
+  }
   return pairs;
   }
 function emit(pairs){
@@ -758,7 +817,7 @@ try{
   const ref=run(process.execPath,[probe],dir);
   await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
-  assert.ok(Array.isArray(ref)&&ref.length===235,JSON.stringify(ref));
+  assert.ok(Array.isArray(ref)&&ref.length===263,JSON.stringify(ref));
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 }finally{rmSync(dir,{recursive:true,force:true})}

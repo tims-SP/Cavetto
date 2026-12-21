@@ -525,7 +525,8 @@ promises.cp=tree.cp;
 promises.glob=tree.glob;
 fs.cp=(src,dest,options,callback)=>{
  if(typeof options==='function'){callback=options;options=undefined}
- wrap(()=>tree.cp(src,dest,options),callback,true);
+ const checked=tree.normalizeCopy(options);
+ wrap(()=>tree.cpValidated(src,dest,checked),callback,true);
 };
 fs.glob=(pattern,options,callback)=>{
  if(typeof options==='function'){callback=options;options=undefined}
