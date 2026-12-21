@@ -773,6 +773,15 @@ impl Runtime {
                 },
                 match &config.entry {
                     #[cfg(target_os = "linux")]
+                    Some(super::node_host::NodeEntry::TerminalOutput { stderr }) => {
+                        use std::io::IsTerminal;
+                        if stderr.is_terminal() {
+                            Some(stderr.clone())
+                        } else {
+                            None
+                        }
+                    }
+                    #[cfg(target_os = "linux")]
                     Some(super::node_host::NodeEntry::PipedChild { stderr, .. }) => Some(stderr.clone()),
                     _ => None,
                 },

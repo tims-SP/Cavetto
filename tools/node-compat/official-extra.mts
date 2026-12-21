@@ -569,7 +569,12 @@ try {
       ]:[];
     const table=commands.length?join(dir,name+".programs.json"):undefined;
     if(table)writeFileSync(table,JSON.stringify(await programs.compilePrograms(filename,commands)));
-    const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data], {
+    // A real inherited terminal is required on both sides. Never simulate a TTY.
+    const terminal = process.platform === "linux" && process.stderr.isTTY &&
+      (test === "util-styletext" || test === "util-styletext-hex");
+    const run = spawnSync(binary,[join(here,"dist/bootstrap.js"),outfile,data,
+      ...(terminal ? ["--node-compat-terminal"] : [])], {
+      stdio: terminal ? ["pipe","pipe","inherit"] : "pipe",
       env:{...process.env,...tls,BENCH_DENY:"1",BENCH_APP_FILES:"1",
         BENCH_NODE_PROGRAMS:table,
         // Register the absent executable in the private fixture directory.
@@ -602,7 +607,7 @@ try {
     const ref = reference.status !== 0 ? "FAIL" : /#\s*skip/i.test(referenceOutput) ? "SKIP" : "PASS";
     const verdict = run.error?.message.includes("ETIMEDOUT") ? "TIMEOUT" : run.status === 0 ? result.verdict ?? "FAIL" : "FAIL";
     if (verdict !== "PASS" || ref !== "PASS") failures++;
-    console.log(JSON.stringify({name,ref,verdict,reason:ref !== "PASS" ? referenceOutput.slice(0,400) : result.error ?? result.reason ?? run.error?.message ?? run.stderr.slice(-250)}));
+    console.log(JSON.stringify({name,ref,verdict,reason:ref !== "PASS" ? referenceOutput.slice(0,400) : result.error ?? result.reason ?? run.error?.message ?? run.stderr?.slice(-250) ?? ""}));
   }
 } finally { rmSync(dir,{recursive:true,force:true}); }
 if (failures) process.exitCode = 1;

@@ -62,6 +62,11 @@ pub enum NodeEntry {
     },
     Parent { argv: Vec<String>, source: String },
     Child { argv: Vec<String>, stdout: Arc<std::fs::File> },
+    /// A dedicated host role that accepts output written to the operator's
+    /// explicitly supplied terminal stream. It grants no authority to launch
+    /// another child and is never constructed from a path.
+    #[cfg(target_os = "linux")]
+    TerminalOutput { stderr: Arc<std::fs::File> },
     /// A dedicated application child whose operator supplied both output
     /// handles. This role grants no authority to launch another child.
     #[cfg(target_os = "linux")]
@@ -320,6 +325,16 @@ impl NodeHost {
             "entry_piped" => json!(matches!(&self.config.entry, Some(NodeEntry::PipedChild { .. }))),
             #[cfg(not(target_os = "linux"))]
             "entry_piped" => json!(false),
+            #[cfg(target_os = "linux")]
+            "entry_tty" => {
+                use std::io::IsTerminal;
+                match &self.config.entry {
+                    Some(NodeEntry::TerminalOutput { stderr }) if stderr.is_terminal() => json!(2),
+                    _ => json!(0),
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            "entry_tty" => json!(0),
             "entry_argv" => match &self.config.entry {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
@@ -332,7 +347,7 @@ impl NodeHost {
                 #[cfg(target_os = "linux")]
                 Some(NodeEntry::Replaced { argv } | NodeEntry::PipedChild { argv, .. }) => json!(argv),
                 #[cfg(target_os = "linux")]
-                Some(NodeEntry::IsolatedCredentials | NodeEntry::IsolatedSignals) => json!([]),
+                Some(NodeEntry::IsolatedCredentials | NodeEntry::IsolatedSignals | NodeEntry::TerminalOutput { .. }) => json!([]),
                 None => json!([]),
             },
             #[cfg(target_os = "linux")]

@@ -440,8 +440,7 @@ impl Authority {
                 _ => Err("EBADF: unsupported stdout operation".into()),
             }
         } else if op.starts_with("fs.fd.") && args[0].as_u64() == Some(2) {
-            // Only the child gets a write-only pipe. The parent drains it
-            // concurrently and enforces its per-stream output bound.
+            // Write only to the operator-supplied pipe or terminal, never a guest path.
             let guard = self.stderr.as_ref().ok_or("EBADF: stderr unavailable")?
                 .lock().map_err(|_| "EIO: stderr lock")?;
             if op != "fs.fd.write" || !args[1].is_null() {

@@ -1,10 +1,21 @@
 // Spec: docs/specs/node-compat.md
-// An embedded app has a logger and no attached terminal or interactive stdin.
+// Default embedded apps have a logger and no interactive descriptors.
 import {rpc, taskSync} from "./bridge.cjs";
+import {attachTerminal} from "./tty-output.ts";
+import {WriteStream} from "./tty.ts";
 import {Readable, Writable} from "node:stream";
 import {StringDecoder} from "node:string_decoder";
 export function stdio() {
   const piped = rpc("entry_piped");
+  const terminal = !piped && rpc("entry_tty") === 2;
+  function writeDescriptor(fd: number, chunk: Uint8Array) {
+    for (let offset=0; offset<chunk.length;) {
+      const n = taskSync("fs.fd.write",[fd,null],chunk.subarray(offset));
+      if (!Number.isInteger(n) || n<=0) throw new Error("Incomplete descriptor write");
+      offset+=n;
+    }
+  }
+  if (terminal) attachTerminal(chunk => writeDescriptor(2,chunk));
   function output(fd: number, write: (text: string) => void) {
     const decoder = new StringDecoder();
     const stream = new Writable({
@@ -13,11 +24,7 @@ export function stdio() {
         // Only the operator-selected child has these two handles.
         if (piped) {
           try {
-            for (let offset=0; offset<chunk.length;) {
-              const n = taskSync("fs.fd.write",[fd,null],chunk.subarray(offset));
-              if (!Number.isInteger(n) || n<=0) throw new Error("Incomplete child output");
-              offset+=n;
-            }
+            writeDescriptor(fd,chunk);
           } catch (error) {
             done(error instanceof Error ? error : new Error(String(error)));
             return;
@@ -38,6 +45,6 @@ export function stdio() {
     return Object.assign(stream, {fd});
   }
   const stdin = Object.assign(new Readable({read() { this.push(null); }}), {fd:0});
-  return {stdin, stdout: output(1,console.log.bind(console)), stderr: output(2,console.error.bind(console)),
+  return {stdin, stdout: output(1,console.log.bind(console)), stderr: terminal ? new WriteStream(2) : output(2,console.error.bind(console)),
     openStdin: () => stdin.resume()};
 }

@@ -1,7 +1,11 @@
 // Spec: docs/specs/node-compat.md
-// Cavetto uses virtual descriptors. No application descriptor is attached to a TTY.
+// Cavetto uses virtual descriptors. Only native stdio may enable real fd2.
 import * as cursor from "./cursor.ts";
-export function isatty(_fd: unknown): boolean { return false; }
+import {Writable} from "node:stream";
+import {terminalWrite} from "./tty-output.ts";
+export function isatty(fd: unknown): boolean {
+  return fd === 2 && terminalWrite !== undefined;
+}
 
 function rejectDescriptor(fd: number): never {
   if (!Number.isInteger(fd) || fd < 0 || fd > 0x7fffffff) {
@@ -44,8 +48,21 @@ export class ReadStream {
     return this;
   }
 }
-export class WriteStream {
-  constructor(fd: number) { rejectDescriptor(fd); }
+export class WriteStream extends Writable {
+  readonly fd: number;
+  constructor(fd: number) {
+    const output = terminalWrite;
+    if (fd !== 2 || !output) rejectDescriptor(fd);
+    super();
+    // Native bootstrap links this class to net.Socket. Its constructor
+    // discards Writable's write option. A terminal never uses socket I/O.
+    this._write = (chunk: Uint8Array, _encoding, done) => {
+      try { output(chunk); }
+      catch (error) { done(error instanceof Error ? error : new Error(String(error))); return; }
+      done();
+    };
+    this.fd = fd;
+  }
   getWindowSize(this:{columns:number;rows:number}) { return [this.columns,this.rows]; }
   getColorDepth(env:Env = process.env) { return colorDepth(env); }
   hasColors(count?:number|Env,env:Env=process.env) {

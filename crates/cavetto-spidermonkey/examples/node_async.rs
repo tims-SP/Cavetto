@@ -21,7 +21,18 @@ fn main() -> Result<std::process::ExitCode, String> {
     #[cfg(target_os = "linux")]
     let mode = args.next();
     #[cfg(target_os = "linux")]
-    let entry = if mode.as_deref() == Some("--node-compat-replaced") {
+    let entry = if mode.as_deref() == Some("--node-compat-terminal") {
+        use std::io::IsTerminal;
+        use std::os::fd::AsFd;
+        let stream = std::io::stderr();
+        if !stream.is_terminal() {
+            return Err("node-compat-terminal requires fd 2 to be a terminal".into());
+        }
+        let stderr = stream.as_fd().try_clone_to_owned().map_err(|e| e.to_string())?;
+        Some(NodeEntry::TerminalOutput {
+            stderr: std::sync::Arc::new(fs::File::from(stderr)),
+        })
+    } else if mode.as_deref() == Some("--node-compat-replaced") {
         let (argv, values): (Vec<String>, BTreeMap<String, String>) =
             serde_json::from_reader(std::io::stdin().lock()).map_err(|e| e.to_string())?;
         replacement_env = Some(values);

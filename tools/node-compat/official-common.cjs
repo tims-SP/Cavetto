@@ -49,6 +49,12 @@ function expectWarning(type,message,code){
 const allowedGlobals = new Set();
 let checkGlobals = false;
 const common={
+ getTTYfd(){
+  const tty=process.getBuiltinModule("tty");
+  const fd=[1,2,4,5].find(tty.isatty);
+  if(fd===undefined)throw Error("No terminal attached to the official test");
+  return fd;
+ },
  spawnPromisified(...args){
   const child_process=process.getBuiltinModule("child_process");
   return new Promise((resolve,reject)=>{
