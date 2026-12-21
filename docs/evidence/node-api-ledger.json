@@ -540,7 +540,8 @@
         "tools/node-compat/cluster-fork-interop.mts",
         "tools/node-compat/child-programs-interop.mts",
         "tools/node-compat/child-diagnostics-interop.mts",
-        "tools/node-compat/child-stdio-interop.mts"
+        "tools/node-compat/child-stdio-interop.mts",
+        "tools/node-compat/child-print-interop.mts"
       ],
       "tested_surfaces": [
         "Linux 通过 NodeEntry::Programs 按完整参数选择预打包程序。CommonJS、ESM、同步与异步执行、输出、退出时序和参数变更拒绝。",
@@ -550,7 +551,8 @@
         "由 Linux 宿主授权预打包应用入口及完整参数，异步 fork 子进程并观察退出状态",
         "Linux Worker 内的 spawnSync 与 execFileSync、子进程环境继承和显式替换、标准输出、退出码、输出上限和参数拒绝",
         "Linux 固定打包主进程的 spawn 支持前三路 ignore、第四路 ipc，验证 detached 模式的独立进程组",
-        "Linux 明确重定向的应用子进程逐字节对照 stdout、stderr、console.error、退出和关闭顺序。"
+        "Linux 明确重定向的应用子进程逐字节对照 stdout、stderr、console.error、退出和关闭顺序。",
+        "固定 CommonJS 打印命令的运算结果、退出码、无引用 Immediate、参数和源码变更拒绝"
       ],
       "note": ""
     },
@@ -2294,7 +2296,7 @@
       ],
       "restrictions": [
         "原生 ref、unref 和 refresh 维护引用计数。独立脚本在引用归零且其他任务完成后退出，嵌入应用生命周期由宿主控制。重复定时器可合并",
-        "独立宿主仍可能执行没有其他引用的 Immediate，未覆盖全部退出时序。"
+        "独立宿主验证了无引用 Immediate 的退出和引用恢复，尚未覆盖全部 I/O 与微任务交错。"
       ],
       "source_refs": [
         "tools/node-compat/timers.cjs",
@@ -2303,7 +2305,8 @@
         "crates/cavetto-spidermonkey/src/node_io.rs",
         "tools/node-compat/bridge.cjs",
         "tools/node-compat/timer-key.ts",
-        "tools/node-compat/timer-deadlines.ts"
+        "tools/node-compat/timer-deadlines.ts",
+        "crates/cavetto-spidermonkey/examples/node_async.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2312,7 +2315,9 @@
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/timer-refresh-interop.mts",
         "tools/node-compat/timer-delay-interop.mts",
-        "tools/node-compat/timer-promisify-interop.mts"
+        "tools/node-compat/timer-promisify-interop.mts",
+        "tools/node-compat/timer-nexttick-interop.mts",
+        "tools/node-compat/official-util.cjs"
       ],
       "tested_surfaces": [
         "定时器创建/清除/取消与 generation 关闭",
@@ -2320,7 +2325,8 @@
         "活跃资源中的定时器、重复定时器与 immediate 生命周期",
         "相同延迟的首次触发顺序、refresh 重新排队、数字标识、引用状态和回调内取消",
         "首次调度按截止时间与登记顺序分发，小数截断、负数、NaN、溢出警告次数与时序",
-        "promisify 的函数身份与取消，清除函数的类型边界及回调接收者"
+        "promisify 的函数身份与取消，清除函数的类型边界及回调接收者",
+        "同批 Timeout、Interval 和 Immediate 回调之间的 nextTick、递归入队、取消与到期顺序，以及回调内从单次改为重复"
       ],
       "note": ""
     },
@@ -2345,13 +2351,16 @@
         "tools/node-compat/README.md",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/timer-promises-interop.mts",
-        "tools/node-compat/timer-abort-interop.mts"
+        "tools/node-compat/timer-abort-interop.mts",
+        "tools/node-compat/official-event-target.cjs",
+        "tools/node-compat/official-extra.mts"
       ],
       "tested_surfaces": [
         "AbortSignal 取消、setInterval 迭代、setImmediate 和 scheduler.wait/yield",
         "AbortSignal.any 的中止原因与 timeout",
         "Scheduler 构造器和接收者错误、yield 与微任务顺序、wait 取消、计时器选项拒绝和间隔迭代中止",
-        "setTimeout、setImmediate、setInterval 和 scheduler.wait 的阻止传播后取消、原因对象身份与监听器释放"
+        "setTimeout、setImmediate、setInterval 和 scheduler.wait 的阻止传播后取消、原因对象身份与监听器释放",
+        "三个上游 promisified 文件中取消、监听器清理、参数拒绝及子进程无引用时退出"
       ],
       "note": ""
     },

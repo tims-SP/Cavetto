@@ -127,7 +127,7 @@ npm run test:node:engine
 - **Linux 集群**。仅专用宿主可显式设置 `NodeEntry::ClusterParent`，示例入口同时指定 `BENCH_CLUSTER=1` 与 `BENCH_NODE_ENTRY_ARGV`。每次 `cluster.fork` 沿用固定入口、参数校验、进程配额与撤权机制。工作进程使用独立目录和环境，不能继续派生进程。每条 Unix 顺序包通道传送至多 64 KiB 的 JSON 帧，接收队列每路至多 16 个待处理数据帧。额外管道复用该通道，不向应用开放宿主文件描述符。
 - **独立集群主进程**。Linux 宿主可另选 `NodeEntry::ClusterSupervisor`，示例入口以 `BENCH_CLUSTER_PRIMARY=1` 和 `BENCH_NODE_ENTRY_ARGV` 指定完整参数。仅允许用 `spawn` 启动固定入口，前三路 stdio 忽略、第四路用于 IPC。该模式同时最多一个主进程和一个工作进程，两者共用独立进程组，超时和撤权均终止整组。主进程只能使用相同入口和参数派生工作进程，工作进程没有派生权限。没有消息或断开监听时，上行 IPC 不单独延长主进程寿命。
 - **集群监听**。示例宿主另以 `BENCH_CLUSTER_LISTEN=1` 授权工作进程监听回环临时端口。允许回环自连接的两端可以通过通道传递真实监听器引用。连接端按内核地址核对，权限检查和进程有效期仍适用。当前仅覆盖单个监听器的父子互连，不支持通用句柄传递或多个工作进程共享端口调度。见[集群进程对照](../../tools/node-compat/cluster-fork-interop.mts)。
-- **固定子程序**。Linux 宿主可显式选择 `NodeEntry::Programs`，用完整参数数组匹配预打包程序，沿用已有子进程协议、权限、撤销和输出限制。它不给子进程或 Worker 授予再启动权限。[打包工具](../../tools/node-compat/precompiled-programs.cjs) 接受宿主预先指定的 `-e` 或 `--eval` 字面量，可指定 CommonJS 或 ESM。只解析已注册内置依赖，运行时不编译传入文本。未覆盖通用 Node CLI、异步顶层 await 和任意脚本。
+- **固定子程序**。Linux 宿主可显式选择 `NodeEntry::Programs`，用完整参数数组匹配预打包程序，沿用已有子进程协议、权限、撤销和输出限制。它不给子进程或 Worker 授予再启动权限。[打包工具](../../tools/node-compat/precompiled-programs.cjs) 接受宿主预先指定的 `-e` 或 `--eval` 字面量，可指定 CommonJS 或 ESM。[打印命令对照](../../tools/node-compat/child-print-interop.mts) 覆盖固定 CommonJS 的 `-pe` 表达式。打包器也识别 `-p` 和 `--print`，需要最后一条语句是表达式。只解析已注册内置依赖，运行时不编译传入文本。未覆盖通用 Node CLI、异步顶层 await 和任意脚本。
 - **应用子进程**。原生 `process.execPath` 为虚拟路径 `/cavetto`。Linux 专用宿主可用 `NodeEntry::Parent` 指定打包源和完整参数，允许 `spawnSync`、`spawn` 和 `child_process.fork` 启动独立的 SpiderMonkey 进程。默认关闭。宿主必须实现 `--node-compat-child` 启动协议。子进程使用独立临时目录，不继承启动权限和网络授权。标准输出先写入临时文件，经大小和权限检查后再交付到应用文件描述符。输出在进程结束后交付。普通应用重入不支持共享文件偏移、任意脚本路径或 IPC。
 - **工作线程启动应用子进程**。Linux 上的预打包 Worker 允许通过 spawnSync 和 execFileSync 启动宿主指定的应用入口，参数必须与授权一致。主线程和工作线程共用四个进程名额。每轮仅单独计算已启动子进程的原生等待时间，累计最多五秒，JavaScript 执行预算不变。工作线程仍不能启动外部程序或异步子进程。专用宿主需在启动应用前读取并移除临时目录下可选的 environment.json，将字符串键值对填入 NodeConfig.env。操作系统环境保持清空。
 
@@ -208,8 +208,9 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - [工具函数](../../tools/node-compat/util-functions-interop.mts) 核对继承及回调时序，另验 [弃用告警](../../tools/node-compat/util-deprecate-interop.mts) 和 [终端样式](../../tools/node-compat/style-text-interop.mts)。
 - [Buffer 与 ArrayBuffer 对照](../../tools/node-compat/buffer-arraybuffer-interop.mts) 覆盖 `Buffer.from`、旧式调用和构造器的共享视图、偏移与长度转换、无效输入和伪造原型。旧式调用的弃用警告另行跟踪。Linux 官方文件 `assert-checktag` 和 `assert-deep-with-error` 对照内建对象标记以及错误原因缺失、显式 undefined 和嵌套错误的比较与差异输出。
 - [事件水位与逐行读取对照](../../tools/node-compat/event-watermarks-interop.mts) 验证 `events.on` 的高低水位、选项别名、等待中的读取和关闭后排空。`readline` 在同一个接口上复用异步迭代器，排队超过 1024 行时暂停输入，排空时恢复。Linux 官方文件另测嵌套迭代、空行、跨块回车和提前退出。这里只验证 `escapeCodeTimeout` 属性与参数校验，完整终端编辑仍待验证。
-- [延迟与警告](../../tools/node-compat/timer-delay-interop.mts) 区分保留的小数延迟与整毫秒调度。同一进程中负数与 NaN 分别只警告一次，溢出逐次警告。首次截止时间相同时按登记顺序执行。独立宿主在仅剩无引用 Immediate 时仍有退出时序差异。
+- [延迟与警告](../../tools/node-compat/timer-delay-interop.mts) 区分保留的小数延迟与整毫秒调度。同一进程中负数与 NaN 分别只警告一次，溢出逐次警告。首次截止时间相同时按登记顺序执行。独立脚本和普通子进程在仅剩无引用 Immediate 时退出，常驻应用生命周期由宿主控制。
 - [Promise 转换](../../tools/node-compat/timer-promisify-interop.mts) 验证 `setTimeout` 和 `setImmediate` 的转换结果与 Promise 模块入口相同，检查取消原因和跨类型清除。
+- [回调顺序](../../tools/node-compat/timer-nexttick-interop.mts) 检查同一批定时器中的 nextTick、嵌套取消和递归 Immediate。独立测试适配器使用宿主单调时钟测量间隔，按上游要求同步等待。Promise 用例从宿主 EventTarget 读取实际监听器数量。没有向应用发布内部绑定。
 - [定时器刷新](../../tools/node-compat/timer-refresh-interop.mts) 验证首次触发顺序。相同延迟的定时器在刷新后排到队尾，数字标识和引用状态不变。上游诊断通过共享适配文件调用 `setUnrefTimeout`，应用没有新增内部模块入口。
 - [定时器取消](../../tools/node-compat/timer-abort-interop.mts) 覆盖阻止事件传播后的拒绝、原因对象身份及释放。包含三种 Promise 定时器和 `scheduler.wait`。
 - [解码器状态](../../tools/node-compat/decoder-state-interop.mts) 对照跨块字节序列、视图、错误接收者以及结束后复用。验证 `lastChar` 及底层缓冲区的读取，未验证外部修改计数后的行为。
