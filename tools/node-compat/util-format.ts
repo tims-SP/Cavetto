@@ -236,6 +236,10 @@ function displayExpanded(value: unknown, options: InspectOptions): string | unde
 export function display(value:unknown, options:InspectOptions):string {
   if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false) {
     const hook=Reflect.get(value,custom);
+    if (Buffer.isBuffer(value) && typeof hook !== "function") {
+      const typed = displayTypedArray(value,{...options,compact:false,customInspect:false});
+      if (typed !== undefined) return typed;
+    }
     if(typeof hook==="function" && hook!==inspectValue) {
       const result:unknown=Reflect.apply(hook,value,[options.depth ?? 2,options,inspectValue]);
       if(typeof result==="string") return result;
@@ -268,6 +272,11 @@ export function display(value:unknown, options:InspectOptions):string {
   if (expanded!==undefined) return expanded;
   const special = inspectSpecial(value,options);
   if (special !== undefined) return special;
+  if (ArrayBuffer.isView(value) && !(value instanceof DataView) && !Buffer.isBuffer(value) &&
+      value.byteLength === 0 && !options.showHidden && !Reflect.ownKeys(value).length) {
+    const name=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)!.get!.call(value);
+    return name+"(0) []";
+  }
   const typed = displayTypedArray(value,options);
   if (typed !== undefined) return typed;
   const getters = displayGetters(value,options);
