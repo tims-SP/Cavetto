@@ -29,8 +29,9 @@ function device(part:string) {
 // Preserve the package's virtual cwd. Normalize drive-like text in a
 // relative path without allowing it to become an absolute path.
 export function installPathCompat(path:typeof import("node:path")) {
+  const cwd=()=>globalThis.process.cwd();
   for(const api of [path.posix,path.win32]){
-    const {parse,format}=api;
+    const {parse,format,join,normalize,isAbsolute,relative,basename,dirname,extname,resolve}=api;
     api.parse=value=>{
       if(typeof value!=="string")invalid("path","string",value);
       return parse(value);
@@ -38,6 +39,45 @@ export function installPathCompat(path:typeof import("node:path")) {
     api.format=value=>{
       if(value===null||typeof value!=="object")invalid("pathObject","object",value);
       return format(value);
+    };
+    api.join=(...parts)=>{
+      for(const part of parts)if(typeof part!=="string")invalid("path","string",part);
+      return join(...parts);
+    };
+    api.normalize=input=>{
+      if(typeof input!=="string")invalid("path","string",input);
+      return normalize(input);
+    };
+    api.isAbsolute=input=>{
+      if(typeof input!=="string")invalid("path","string",input);
+      return isAbsolute(input);
+    };
+    api.relative=(from,to)=>{
+      if(typeof from!=="string")invalid("from","string",from);
+      if(typeof to!=="string")invalid("to","string",to);
+      return relative(from,to);
+    };
+    api.basename=(input,suffix)=>{
+      if(typeof input!=="string")invalid("path","string",input);
+      if(suffix!==undefined&&typeof suffix!=="string")invalid("suffix","string",suffix);
+      return basename(input,suffix);
+    };
+    api.dirname=input=>{
+      if(typeof input!=="string")invalid("path","string",input);
+      return dirname(input);
+    };
+    api.extname=input=>{
+      if(typeof input!=="string")invalid("path","string",input);
+      return extname(input);
+    };
+    api.resolve=(...paths)=>{
+      // Stop once earlier values cannot affect the root or Windows device.
+      for(let i=paths.length-1;i>=0;i--){
+        const value=paths[i];
+        if(typeof value!=="string")invalid("paths["+i+"]","string",value);
+        if(isAbsolute(value) && (api===path.posix || /^(?:[a-z]:|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/i.test(value)))break;
+      }
+      return api===path ? resolve(cwd(),...paths) : resolve(...paths);
     };
   }
   const {win32}=path;

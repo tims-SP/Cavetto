@@ -45,8 +45,7 @@ const {matchesGlob}=require("./path-glob.ts");
 path.posix.matchesGlob=matchesGlob(false);
 path.win32.matchesGlob=matchesGlob(true);
 path.matchesGlob=path.posix.matchesGlob;
-const resolvePath = path.resolve;
-path.resolve = (...parts) => resolvePath(globalThis.process.cwd(), ...parts);
+
 const {TextEncoderStream, TextDecoderStream} = require("./text-encoding.ts");
 const web = {...require("web-streams-polyfill"), TextEncoderStream, TextDecoderStream};
 const binary = require("./binary.ts");
