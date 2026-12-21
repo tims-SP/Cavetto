@@ -369,6 +369,9 @@ try {
     const name = "test-"+test+(esm ? ".mjs" : ".js");
     const source = join(folder,name);
     const text = readFileSync(source,"utf8");
+    // A test that opens its own checkout-relative name needs the same
+    // relationship between cwd and __filename on both sides.
+    const relativeSource=text.includes("./test/"+basename(folder)+"/"+name);
     const flags = text.match(/^\/\/ Flags: (.+)/m)?.[1]?.trim().split(/\s+/) ?? [];
     const harness = makeHarness(flags.includes("--expose-internals"));
     // The embedded application has no Node CLI. Translate diagnostic
@@ -390,7 +393,7 @@ try {
     const fd = openSync(log,"w");
     let reference;
     try {
-      reference = spawnSync(process.execPath,[...flags,source],{stdio:["ignore",fd,fd],timeout:5000});
+      reference = spawnSync(process.execPath,[...flags,source],{cwd:relativeSource?checkout:undefined,stdio:["ignore",fd,fd],timeout:5000});
     } finally {closeSync(fd);}
     const referenceOutput = readFileSync(log,"utf8");
     const cycles=join(checkout,"test/fixtures/cycles/root.js");
@@ -496,7 +499,7 @@ try {
     // require. Keep the upstream file intact and share the packaged-main
     // factory compiler and dynamic loader with native applications.
     const useFactory=!esm && /\bmodule\.filename\b/.test(text);
-    const sourceDir="/official-source/test/"+basename(folder);
+    const sourceDir=(relativeSource?"":"/official-source")+"/test/"+basename(folder);
     const outfile = join(dir,name);
     const entry = useFactory ? "runCommonJS(h);" : (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
     const childFixture = test==="url-parse-deprecation" ? "/test/fixtures/node_modules/url-deprecations.js" : undefined;
