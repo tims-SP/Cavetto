@@ -296,6 +296,10 @@ promises.mkdtempDisposable=async(prefix,options)=>{
  return {path,remove,[Symbol.asyncDispose]:remove};
 };
 fs.exists=(p,cb)=>promises.access(p).then(()=>cb(true),()=>cb(false));
+// Unlike the error-first Node callbacks, exists reports a single boolean.
+Object.defineProperty(fs.exists,require("util").promisify.custom,{
+  value: path=>new Promise(resolve=>fs.exists(path,resolve))
+});
 fs.realpathSync.native=fs.realpathSync;
 fs.realpath.native=fs.realpath;
 fs.promises=promises;

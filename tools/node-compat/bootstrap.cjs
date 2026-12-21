@@ -227,6 +227,30 @@ if (!__CAVETTO_WEB__) {
     return punycode;
   }});
 }
+function nameCustomPromisifiers(modules) {
+  const { promisify } = modules.util;
+  const custom = promisify.custom;
+  const groups = [
+    [modules.fs?.exists, "exists"],
+    [modules.readline?.Interface?.prototype?.question, "question"],
+    [modules.stream?.finished, "finished"],
+    [modules.stream?.pipeline, "pipeline"],
+    [modules.timers?.setImmediate, "setImmediate"],
+    [modules.timers?.setTimeout, "setTimeout"],
+    [modules.child_process?.exec, "exec"],
+    [modules.child_process?.execFile, "execFile"],
+    [modules.http2?.connect, "connect"],
+  ];
+  // Minification may rename the custom function. Keep the existing function object.
+  for (const [fn, name] of groups) {
+    if (!fn) continue;
+    const customFn = fn[custom];
+    if (typeof customFn === "function" && customFn.name !== name) {
+      Object.defineProperty(customFn, "name", { value: name, configurable: true });
+    }
+  }
+}
+nameCustomPromisifiers(modules);
 Object.defineProperty(globalThis, "__cavettoNodeModules", {
   value: Object.freeze(modules), writable: false, configurable: false,
 });
