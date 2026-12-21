@@ -41,7 +41,7 @@ export function removeAttr(node: SceneNode, key: string): void;
 export function setListener(node: SceneNode, type: string, handler: unknown, enabled?: boolean): void;
 export function swapListener(node: SceneNode, type: string, prevHandler: unknown, nextHandler: unknown): void;
 export function findById(node: SceneNode | null, id: string): SceneNode | null;
-export function dispatchHostEvent(payload: Record<string, unknown>): unknown;
+export function dispatchHostEvent(payload: Record<string, unknown> | readonly Record<string, unknown>[]): boolean;
 export function dispatchEvent(id: string, type?: string): unknown;
 export function getText(node: SceneNode): string;
 export function snapshot(node?: SceneNode | null): unknown;

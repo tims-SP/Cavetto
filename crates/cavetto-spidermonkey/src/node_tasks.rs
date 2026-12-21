@@ -918,6 +918,37 @@ pub struct NodeTasks {
     crypto_workers: Arc<tokio::sync::Semaphore>,
     data: HashMap<u64, (Scope, Vec<u8>)>,
 }
+// Resolve both components from directory handles. A redirected child must
+// never become the ambient root of the application's filesystem authority.
+fn open_node_files(sandbox: &Path) -> Result<Dir, String> {
+    std::fs::create_dir_all(sandbox).map_err(ioerr)?;
+    let mut dir = Dir::open_ambient_dir(sandbox, ambient_authority()).map_err(ioerr)?;
+    for name in ["storage", "node-files"] {
+        match dir.create_dir(name) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(ioerr(error)),
+            _ => {}
+        }
+        let child = cap_primitives::fs::open_dir_nofollow(&dir.into_std_file(), Path::new(name))
+            .map_err(ioerr)?;
+        dir = Dir::from_std_file(child);
+    }
+    Ok(dir)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn node_files_reject_redirected_storage_and_private_directory() {
+    for prefix in ["storage", "storage/node-files"] {
+        let sandbox = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let link = sandbox.path().join(prefix);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(other.path(), link).unwrap();
+        assert!(open_node_files(sandbox.path()).is_err());
+        assert_eq!(std::fs::read_dir(other.path()).unwrap().count(), 0);
+    }
+}
+
 impl NodeTasks {
     #[cfg(target_os = "linux")]
     pub(super) fn socket_parent(&self, path: &str) -> Result<Dir, String> {
@@ -944,12 +975,7 @@ impl NodeTasks {
         wake: Arc<Wake>,
         metrics: Arc<Metrics>,
     ) -> Result<Self, String> {
-        let root = root
-            .map(|root| {
-                std::fs::create_dir_all(root).map_err(ioerr)?;
-                Dir::open_ambient_dir(root, ambient_authority()).map_err(ioerr)
-            })
-            .transpose()?;
+        let root = root.map(open_node_files).transpose()?;
         let (tx, rx) = mpsc::channel();
         Ok(Self {
             databases: sqlite::Databases::default(),

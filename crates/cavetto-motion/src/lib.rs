@@ -1,6 +1,6 @@
 //! Spec: docs/specs/motion.md (CON-MOTION-ENGINE, CON-MOTION-CLOCK, CTR-MOTION-ARCH, CTR-DS-MOTION-P3)
 //! Cavetto Motion Architecture core engine (`M1`):
-//! Platform-independent deterministic runtime compiled identically on Native GPUI and Chrome WASM.
+//! Platform-independent deterministic runtime compiled identically on native and Web hosts.
 
 pub mod clock;
 pub mod domain;
@@ -402,6 +402,17 @@ mod tests {
             Some(CapabilityStatus::Unsupported { .. })
         ));
 
+        // A fallback name is metadata for the caller, not an implementation.
+        let mut fallback = domain.tracks["flip-3d"].descriptor.clone();
+        fallback.track_id = "fallback-3d".into();
+        fallback.declared_fallback = Some("opacity".into());
+        assert!(domain.submit_track(fallback).is_err());
+        assert!(matches!(
+            domain.capability_reports.get("fallback-3d"),
+            Some(CapabilityStatus::DeclaredFallback { fallback, .. }) if fallback == "opacity"
+        ));
+        assert_eq!(domain.tracks["fallback-3d"].state, TrackState::Unsupported);
+
         // H13: SnapshotProxy unsupported vs LiveProxy supported + FLIP bounds interpolation
         let snap_err = domain.start_shared_transition(
             "sess-snap",
@@ -566,39 +577,24 @@ mod tests {
 
     #[test]
     fn compositor_transform2d_and_blur_capabilities_and_tracks() {
-        let base_zed = RendererCapabilities::zed_v1_30_2();
-        assert!(!base_zed.supports_compositor_layers);
-        assert!(!base_zed.supports_content_blur);
-        assert!(!base_zed.supports_backdrop_blur);
-        assert!(!base_zed.supports_subtree_transform_2d);
-        assert!(!base_zed.supports_transform_3d);
-
-        let wgpu_cap = RendererCapabilities::cavetto_gpui_compositor_wgpu();
-        assert!(wgpu_cap.supports_compositor_layers);
-        assert!(wgpu_cap.supports_content_blur);
-        assert!(wgpu_cap.supports_backdrop_blur);
-        assert!(wgpu_cap.supports_subtree_transform_2d);
-        assert!(!wgpu_cap.supports_transform_3d);
-
-        let dx11_cap = RendererCapabilities::cavetto_gpui_compositor_dx11();
-        assert!(dx11_cap.supports_compositor_layers);
-        assert!(dx11_cap.supports_content_blur);
-        assert!(dx11_cap.supports_backdrop_blur);
-        assert!(dx11_cap.supports_subtree_transform_2d);
-        assert!(!dx11_cap.supports_transform_3d);
-
-        let metal_cap = RendererCapabilities::cavetto_gpui_compositor_metal();
-        assert!(metal_cap.supports_compositor_layers);
-        assert!(metal_cap.supports_content_blur);
-        assert!(metal_cap.supports_backdrop_blur);
-        assert!(metal_cap.supports_subtree_transform_2d);
-        assert!(!metal_cap.supports_transform_3d);
-
-        let host_cap = RendererCapabilities::for_host_platform();
-        assert!(host_cap.supports_compositor_layers);
-        assert!(host_cap.supports_content_blur);
-        assert!(host_cap.supports_backdrop_blur);
-        assert!(host_cap.supports_subtree_transform_2d);
+        let host_cap = RendererCapabilities {
+            renderer_id: "test-adapter".into(),
+            supports_compositor_layers: true,
+            supports_content_blur: true,
+            supports_backdrop_blur: true,
+            supports_subtree_transform_2d: true,
+            ..RendererCapabilities::default()
+        };
+        for channel in [
+            MotionPropertyChannel::Transform2D,
+            MotionPropertyChannel::ContentBlur,
+            MotionPropertyChannel::BackdropBlur,
+        ] {
+            assert_eq!(
+                host_cap.check_channel(channel, None),
+                CapabilityStatus::Supported
+            );
+        }
 
         let a = MotionValue::Transform2D(Transform2DValue {
             translate: [0.0, 10.0],
@@ -627,7 +623,7 @@ mod tests {
             other => panic!("expected Transform2D, got {other:?}"),
         }
 
-        let mut domain = MotionDomain::new(wgpu_cap);
+        let mut domain = MotionDomain::new(host_cap);
         domain.clock.set_mode(ClockMode::DeterministicTest);
         domain
             .submit_track(MotionTrackDescriptor {
@@ -692,37 +688,58 @@ mod tests {
     }
 
     #[test]
-    fn unpatched_fallback_capabilities_cannot_claim_patched_features() {
-        let base = RendererCapabilities::zed_v1_30_2();
-        assert_eq!(base.renderer_id, "zed-gpui-v1.30.2");
-        assert!(!base.supports_compositor_layers);
-        assert!(!base.supports_subtree_transform_2d);
-        assert!(!base.supports_transform_3d);
-        assert!(!base.supports_content_blur);
-        assert!(!base.supports_backdrop_blur);
-        assert!(!base.supports_snapshot_proxy);
-        assert!(base.supports_bounds_flip);
-        assert!(base.supports_live_proxy);
-        assert!(base.supports_resource_proxy);
-
-        for patched in [
-            RendererCapabilities::cavetto_gpui_compositor_wgpu(),
-            RendererCapabilities::cavetto_gpui_compositor_dx11(),
-            RendererCapabilities::cavetto_gpui_compositor_metal(),
+    fn missing_mappings_cannot_claim_renderer_support() {
+        use MotionPropertyChannel as Channel;
+        let caps = RendererCapabilities::default();
+        for channel in [
+            Channel::Transform2D,
+            Channel::Transform3D,
+            Channel::ContentBlur,
+            Channel::BackdropBlur,
+            Channel::LinearGradient,
+            Channel::BoxShadow,
+            Channel::PathProgress,
+            Channel::NumericValue,
+            Channel::ScrollOffset,
+            Channel::ZIndex,
+            Channel::ClipRect,
         ] {
-            assert!(patched.supports_compositor_layers);
-            assert!(patched.supports_subtree_transform_2d);
-            assert!(patched.supports_content_blur);
-            assert!(patched.supports_backdrop_blur);
-            assert!(!patched.supports_transform_3d);
-            assert!(!patched.supports_snapshot_proxy);
+            for fallback in [None, Some("  ")] {
+                assert!(matches!(
+                    caps.check_channel(channel, fallback),
+                    CapabilityStatus::Unsupported { .. }
+                ));
+            }
+            assert!(matches!(caps.check_channel(channel, Some("opacity")),
+                CapabilityStatus::DeclaredFallback { fallback, .. } if fallback == "opacity"));
         }
-
-        let host = RendererCapabilities::for_host_platform();
-        assert_eq!(
-            host.supports_compositor_layers,
-            host.renderer_id != "zed-gpui-v1.30.2"
-        );
+        let mut domain = MotionDomain::new(caps);
+        for kind in [
+            ProxyKind::LiveProxy,
+            ProxyKind::ResourceProxy,
+            ProxyKind::SnapshotProxy,
+        ] {
+            let result = domain.start_shared_transition(
+                "transition",
+                "hero",
+                "source",
+                "target",
+                kind,
+                SpringPreset::Smooth,
+            );
+            match kind {
+                ProxyKind::SnapshotProxy => {
+                    assert_eq!(result.unwrap_err(), MotionError::SnapshotProxyUnsupported)
+                }
+                _ => assert!(matches!(
+                    result,
+                    Err(MotionError::UnsupportedCapability { .. })
+                )),
+            }
+            assert_eq!(
+                domain.sessions["transition"].status,
+                SessionStatus::Cancelled
+            );
+        }
     }
 }
-

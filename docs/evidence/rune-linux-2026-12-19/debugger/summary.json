@@ -1,0 +1,32 @@
+{
+  "scope": {
+    "script": "settings-solid:debug",
+    "line": 8253,
+    "stepped": "step_over",
+    "suppressed_revision": 2,
+    "dispatch_seq": 2,
+    "restored_revision": 3
+  },
+  "lease_s": 5,
+  "observed_s": 7.342,
+  "changed_pixels": 568315,
+  "before": 3,
+  "after": 4,
+  "old_generation": "gen-1",
+  "new_generation": "gen-2",
+  "exit": 0,
+  "paused_close_ms": 382.8,
+  "inputs": {
+    "cavetto-dev-host": "1cc9c27cb3f2d60191e16d8ec2b96063540cfb917ed949bbfc80ba9e89e7aef1",
+    "cavetto-dev": "77d912a3820172efdc6483c55f59195d0f9f8146a7797cc298b79a703d5a4861",
+    "settings-solid.debug.js": "6ef7a404d7d6bfd8ca172399c1a7d207db6ddf2ea14cf240d8bdcbeb794c1197",
+    "settings-solid.debug.js.manifest.json": "acfd13423c4f8b29a1ca19d4d885d92ec6a6b99e7b23d2a3fcbf977ec1bb6ec8",
+    "settings-solid.debug.js.map": "79cea52eeb22f318b768b6c37c4c92c138e9fb1bed32e8a421daff8bfef02a25"
+  },
+  "display": "Xvfb + xfwm4",
+  "input": "XTEST",
+  "frames": {
+    "before.png": "0207ff40ed868d44c3b0528b64b6c069b4131095aa952395b35e23ba563b93b4",
+    "after.png": "3252fe7263189f02edd254085db9827f4aaa69d3e3c4474c6a0546c94dc82319"
+  }
+}

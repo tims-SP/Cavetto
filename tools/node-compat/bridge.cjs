@@ -8,16 +8,19 @@ const tasks=new Map();
 function decodeTask(id,r){const v=result(r);if(v.bytes===null)return v.value;const data=read(id,v.bytes,true);if(data===null)throw Object.assign(Error('EACCES: task data unavailable'),{code:'EACCES'});return data;}
 function taskSync(op,args,input){const id=next++;return decodeTask(id,task(JSON.stringify({id,op,args,async:false}),input||new Uint8Array()));}
 const fileQueue=new (require("./file-queue.ts").FileQueue)();
-function taskAsync(op,args,input){
+function taskAsync(op,args,input,beforeStart){
  const id=next++;
  return new Promise((resolve,reject)=>{
   const header=JSON.stringify({id,op,args,async:true});
   const bytes=input||new Uint8Array();
   function start(header,bytes){
+    beforeStart?.();
     result(task(header,bytes));
     tasks.set(id,{resolve,reject,op});
   }
-  if(op.startsWith("fs."))fileQueue.submit({id,op,fd:op.startsWith("fs.fd.")?args[0]:undefined,header,bytes,start,reject});
+  if (op === "fs.fd.writeFile" && typeof input === "function") {
+    fileQueue.prepareWrite({id,op,fd:args[0],header,start,reject}, input).catch(reject);
+  } else if(op.startsWith("fs."))fileQueue.submit({id,op,fd:op.startsWith("fs.fd.")?args[0]:undefined,header,bytes,start,reject});
   else start(header,bytes);
  });
 }

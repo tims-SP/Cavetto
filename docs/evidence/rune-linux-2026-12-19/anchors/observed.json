@@ -1,0 +1,202 @@
+{
+  "host_distribution": "Debian GNU/Linux 13 (trixie)",
+  "arch": "x86_64",
+  "kernel": "6.18.64",
+  "browser": "Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)",
+  "node": "v24.22.3",
+  "bundle_profile": "debug",
+  "bundle_source_snapshot": "a224d269ae619814d66f28e9f29ca48636265aa8",
+  "driver_sources": {
+    "tools/e2e/run-uikit-cli-suite.py": "ab80eae1fed152b9680429cea7d3b6893e0dbc9b86453d4cdda2e3d4c1564f11",
+    "tools/e2e/uikit_anchors.py": "5398bb22d68de3fbc10e91d52f9943f1b4686698a93914b2236d61239fd5f0e3",
+    "tools/e2e/uikit_viewport.py": "2d4df0f75c5e5ca472a7fc76526bbba64f7a94401f6a840e944b51191300d936"
+  },
+  "project_modules": {
+    "shared/scene.js": "1d9bda59b0b2e13ba194e4d24c9d2a3854549541e975b9e549ba246162099acc",
+    "renderers/solid.ts": "5f130062094e645cf566a6cca7aaf64f643446a97f5d750418837dd7a69ff7d4",
+    "renderers/solid.js": "f3d51327df79bfe7b05b593396b50d50e3eab44a5435653e950974a506f9974b",
+    "packages/ui-kit/tokens.ts": "726f1b2e663f4f124247d0286ce0f297daa0f8f76a77b569ae98d0c02008ddeb",
+    "packages/ui-kit/tokens.js": "a86382109629345545505b3ff1e1146a5012f4902c9077fd44152be18ca7ff0c",
+    "packages/ui-kit/solid/base.tsx": "d97c07541d5ad1745529c25680b520e5dca074317c5e915123ba0e98708d17ae",
+    "packages/ui-kit/solid/base.jsx": "5cb2c316213bddf0d6d9d5dabb20c114b6ac2d9feb9cb84464b1df389fd944d2",
+    "packages/ui-kit/solid/inputs.tsx": "03f997e2c3183cf690903a1a9be1c343b5c4253b9abd693f907ee40326a52384",
+    "packages/ui-kit/solid/inputs.jsx": "fcb3066e4a285f2f3eba01350718b35c9ac0a7d8464428ae77d8d3e5206e3f20",
+    "packages/ui-kit/solid/overlays.tsx": "86cd439b58a347e8add2bdddf883ba05a15d5af299c8ed1fa1658985905ad6ff",
+    "packages/ui-kit/solid/overlays.jsx": "33d0bc2b87968816495bc7db861ddfd86ac8191cd9c719f2469ce963539d90d7",
+    "packages/ui-kit/solid/collections.tsx": "9ac9de7c2d0c7340ffeb3e50bb02fce9920eae4a0097f78e50dec2925a015b0f",
+    "packages/ui-kit/solid/collections.jsx": "4b7687fb39e59478b294a10a31d77fa4166c7eef0e399486e8c35b2a7cf40c7c",
+    "packages/ui-kit/solid/calendar.tsx": "1d3f192a8cdcab94f1be3209669126fb7b335f57af2c1baf44e5d8cd7a9217bd",
+    "packages/ui-kit/solid/navigation.tsx": "fa9cd76d89f1532989eac98f7b8f9eb26d641dbc2e092160c955f29e0067c222",
+    "packages/ui-kit/solid/data_content.tsx": "049d9bd65a6dee7b21432e9241254855ad2e8955533b62bc80a386e6502ae83f",
+    "packages/ui-kit/solid/data_content.jsx": "07d20791d0c837b343d1cb0d8447313c33c3f09ff4f83aaef4fdc98c3e1aa4ce",
+    "packages/ui-kit/solid/companions.tsx": "ddb1be2c468b610eda37ed1bbf029b701e819f568b864e33333ae1bd980011a0",
+    "packages/ui-kit/solid/companions.jsx": "10a1ea26b67abcc6b39e709fc6021dd439b4572d747c2c6eb7d6f9b49e029c94",
+    "packages/ui-kit/solid/motion.tsx": "fab9e6dacbe772376a09879f2e0335cadc31db46a0a5a350fd7cbee118fd33ae",
+    "packages/ui-kit/solid/motion.jsx": "29f24a0a87306b730eea15eef7280b198b78afd760f1ea65c6d4dd39bcaf5074",
+    "packages/ui-kit/solid/index.js": "c412da77754a1cfd716bcaceb5d02006c5ffc8840fc455189fefbe661142d869",
+    "apps/uikit-showcase/App.tsx": "9a67e34db0d3db3355a2b01529969c4ffb3565b3e9b2e1502e52d3a3383c6e23",
+    "apps/uikit-showcase/main.tsx": "b8beb262006b203c7466e32ca02e2ea0a30ead84d4ba4968d03b6d0171bcb3e4"
+  },
+  "bundle_sha256": "33ebca5645d113ac9d11df06a0dd4344bf8ba45c1305a55a780c818581dc6f75",
+  "source_manifest_sha256": "66746201396429cdbc75611b4ddc6d6201ecc27696b6ace37f9b7d33deaff6ed",
+  "linux": {
+    "inputs": {
+      "bin/cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+      "bin/cavetto-dev-host": "987de4ce1e3d5f08eeeb03378cd6abc354b55d4a21243f55e0fcc70b1d677121",
+      "dist/uikit-showcase.debug.js": "33ebca5645d113ac9d11df06a0dd4344bf8ba45c1305a55a780c818581dc6f75",
+      "dist/uikit-showcase.debug.js.manifest.json": "66746201396429cdbc75611b4ddc6d6201ecc27696b6ace37f9b7d33deaff6ed",
+      "dist/uikit-showcase.debug.js.map": "d62581147f0e336a6a60b295feb5a33350b5c0a962a9f76eee7c467184e17cd0"
+    },
+    "hash_timestamp_utc": "2026-12-20T00:49:47.957962+00:00",
+    "report_timestamp_utc": "2026-12-20T00:53:35.884523+00:00",
+    "raw_json_sha256_before_removing_output_directory": {
+      "uikit-cli-e2e-report.json": "43856b8f955058c57e0c86ce385b9ed3a92ecd11229d7a4dea6703e88cd241f0",
+      "uikit-cli-screenshots/00-separator.json": "2760a7888b75704b608bf83fd5189c8f57c1f337f3c1923f8bcff814ead37c27",
+      "uikit-cli-screenshots/01-base-inputs.json": "9442adf31093321227327f0a18c534eb48552a6418fd238e3332441fd27c134e",
+      "uikit-cli-screenshots/02-collections-data.json": "6960d61efaf48eaf1a129e0bd1fe8a7a2ad1157ad618b692aa778eb2d6c1b0a4",
+      "uikit-cli-screenshots/03-overlays-sheet.json": "0778dd522b1f13cbba575e00c7bc337469e406bce624d54449b40653b819f85e",
+      "uikit-cli-screenshots/03-popover-closed.json": "f9e3bcba4d9e45c0a03ff21516fd58a6ffd5ae664b2f0c1eb30cd1b93c5ed5c4",
+      "uikit-cli-screenshots/03-popover-open.json": "ff6f64d6839442e83d8eebe6e538b11c39c4d30a064e33799734eba559a0ffe3",
+      "uikit-cli-screenshots/03-tooltip-closed.json": "c4c4164c3aa6400578d940758fe499a2055eed85ce862c42e5af352e4cc0b048",
+      "uikit-cli-screenshots/03-tooltip-open.json": "bd476ce611af6ed5953678064b289312e2cf29c0021791621b2376f22469752a",
+      "uikit-cli-screenshots/04-desktop-mobile.json": "827bf9a5f817c1ae3f2064241904886326aba0b334c9cd47dee76c34f3d87873",
+      "uikit-cli-screenshots/05-motion-lab.json": "6f53c7511cd366fbc09de814c7ae07833e88bf49fde568d25cd6f6b6cddd5488",
+      "uikit-cli-screenshots/05-vector.json": "4b21f65d513e045a599be2c65c59738e189e9a611487aa7ec4f10e14c0faf659",
+      "uikit-cli-screenshots/anchored-press.json": "28579a03cd09f971e1b72629d638b5e221dabc51556ed3b382829491ce949299",
+      "uikit-cli-screenshots/shared-hero.json": "fce087515d02b3723f1247e8f2b134d99d0e3585333f34b661569860c86d57ab"
+    },
+    "result": {
+      "inputs": 58,
+      "scrolls": 12,
+      "overlays": 10,
+      "xtest_anchor_actions": 12,
+      "screens": 12,
+      "tween": {
+        "w0": 110.0,
+        "paused": [
+          150.0,
+          150.0
+        ],
+        "resumed": 180.0,
+        "finished": 260.0,
+        "late_cancel": 260.0,
+        "restarted": 155.0,
+        "cancelled": 110.0,
+        "terminal_events": [
+          "track_completed",
+          "track_cancelled"
+        ]
+      }
+    }
+  },
+  "web": {
+    "inputs": {
+      "bin/cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+      "bin/cavetto-web-bridge": "b9116301cb2ac61a9d3c41558454b775a435c8b0b818429cb9c37ad21bd3c14d",
+      "pkg/cavetto_rune_web_host_bg.wasm": "3bfe254d2f028729ab03b4c6d27d8471fa6bc03ef0918de1852b7b0d05c1c9d3",
+      "pkg/cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+      "pkg/cavetto_rune_web_host.js": "51c915b2a76aff7d9ad18a8b000d66b1ccee9d753e0d9db0ddf6a89eac6b636b",
+      "platforms/web/cavetto-foundation.js": "00af06f20669d2692e5ba63b859fecd23c67098337f6f2962eb3ef393d112e14",
+      "platforms/web/cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495",
+      "platforms/web/cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+      "platforms/web/cavetto-wasi.js": "9e3aa7175d32e1dc1bc581bbb3e84fd26c55234373a4c55c375b6bb3d7db029c",
+      "platforms/web/cavetto-web-runtime.js": "4f7f20bed9739643046d13c591d845f8a8c4f2b2fce9596bbb11c96a92b53454",
+      "platforms/web/cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+      "pkg/Inter-LICENSE.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+      "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+      "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+      "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+      "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+      "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+      "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+      "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+      "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+      "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+      "dist/uikit-showcase.debug.js": "33ebca5645d113ac9d11df06a0dd4344bf8ba45c1305a55a780c818581dc6f75",
+      "dist/uikit-showcase.debug.js.manifest.json": "66746201396429cdbc75611b4ddc6d6201ecc27696b6ace37f9b7d33deaff6ed",
+      "dist/uikit-showcase.debug.js.map": "d62581147f0e336a6a60b295feb5a33350b5c0a962a9f76eee7c467184e17cd0"
+    },
+    "hash_timestamp_utc": "2026-12-20T00:59:00.207570+00:00",
+    "report_timestamp_utc": "2026-12-20T01:01:25.469860+00:00",
+    "raw_json_sha256_before_removing_output_directory": {
+      "uikit-cli-e2e-report.json": "caf49985eda050d6be0cd9247e7842588be556392006dbecfc97e1c643324f4b",
+      "uikit-cli-screenshots/00-separator.json": "67e8dc9dfd6ef0849f1385ed88d2f80add1c7e6dfee10f0c13c9b6a158688e8f",
+      "uikit-cli-screenshots/01-base-inputs.json": "da7cf1f8d2fedac058288c6f802732cd471989b98cb08fd89790f68fbc4e3452",
+      "uikit-cli-screenshots/02-collections-data.json": "89212e838b2c23feee167688e8d0aee9ecdf109e2b4e2e6ef9bce79b181b7aee",
+      "uikit-cli-screenshots/03-overlays-sheet.json": "5cbf4cd896f15a06404d428ec6117914ad43d1013a19b302b823339823b6bb53",
+      "uikit-cli-screenshots/03-popover-closed.json": "2b56a6d6874f859d4695ebce37d60320cf000983c2bd5147771ff96d0b2d31ad",
+      "uikit-cli-screenshots/03-popover-open.json": "098b5fa2c6cd55a450ed2e9ccc8357e69a436c5f40448af136ed0e16dfbf3cf4",
+      "uikit-cli-screenshots/03-tooltip-closed.json": "5b7066158b885a3752614c84875c1f498541533969f75e88f2e77bccad806a94",
+      "uikit-cli-screenshots/03-tooltip-open.json": "d415ef96182fdcbf4bff68fe87c8507480fdb84a403067dabc53cccfc0a71cf4",
+      "uikit-cli-screenshots/04-desktop-mobile.json": "1a2245229e1fb4d4e9e81e2e5a72baed04d9cf871e9877b0162536ed90f5c856",
+      "uikit-cli-screenshots/05-motion-lab.json": "8bc62e8ece408d71bb48fde43dc7949a08ea48d62af5fc4d5d2e842d5c1c3dd2",
+      "uikit-cli-screenshots/05-vector.json": "c1571ef9791358e676cb888c6c9acebd9c3f8f70dc9a2059109770205b72d709",
+      "uikit-cli-screenshots/anchored-press.json": "e1b575b4090dad29a9ff34f1e16312ce18bb7cd8e1d11b7e0c3e51b1ab5f166a",
+      "uikit-cli-screenshots/shared-hero.json": "b045429bd8bf71ed4734a000e83dbb9bfff42e51507f9e6db8188509e49bd751"
+    },
+    "result": {
+      "inputs": 58,
+      "scrolls": 4,
+      "overlays": 10,
+      "xtest_anchor_actions": 12,
+      "screens": 12,
+      "tween": {
+        "w0": 110.0,
+        "paused": [
+          150.0,
+          150.0
+        ],
+        "resumed": 180.0,
+        "finished": 260.0,
+        "late_cancel": 260.0,
+        "restarted": 155.0,
+        "cancelled": 110.0,
+        "terminal_events": [
+          "track_completed",
+          "track_cancelled"
+        ]
+      }
+    }
+  },
+  "method": {
+    "scope": "Developer Host and Web Preview using one identical Solid UI Kit debug bundle and a separate private X server with XFWM4 for each run.",
+    "assets": "The input digests cover the bundle, source map, manifest and CLI for both sessions. The browser input inventory includes snippets present on disk and does not imply all were requested.",
+    "source": "The recorded Git commit identifies the application sources. Independently built native executables and Web runtime artifacts are identified by digest.",
+    "linux": "1280 by 700 logical pixels. RUNE_CPU_FIRST=only and VK_DRIVER_FILES=/dev/null.",
+    "web": "1280 by 1600 Chromium window with the SpiderMonkey WASI Worker and Rune canvas.",
+    "display": "Xvfb, scale 1. XTEST sends click and Escape events to the host window. No physical mouse or device coverage is implied.",
+    "driver": "python3 tools/e2e/run-uikit-cli-suite.py --cli-bin bin/cavetto-dev --expect-engine spidermonkey --screenshots-dir uikit-cli-screenshots --out uikit-cli-e2e-report.json",
+    "linux_args": "--native-host bin/cavetto-dev-host --native-height 700",
+    "web_args": "--bridge-bin bin/cavetto-web-bridge",
+    "changes": "Only the private output directory prefix was removed from JSON path values. All PNG bytes are original.",
+    "limits": "No production package, GPU latency, device or reliability claim. A separate failed attempt is recorded below."
+  },
+  "prior_web_attempts": [
+    {
+      "at": "2026-12-20T00:54:44.174527+00:00",
+      "result": "HOST_ACTION_FAILED, Rune paint timeout",
+      "confirmed_before_timeout": 4,
+      "last_confirmed": "showcase-switch",
+      "log_sha256": "393cfb53784d04f48e54dc2a5eca11ff7ce925a8733c26203f88fd98e5c545c1",
+      "png_sha256": {
+        "00-separator.png": "87132505ecac75782c19a2946819a598d6ceeaec466b2b06e1882c0e0c7a82d9",
+        "01-base-inputs.png": "b82432a87ed4ecb80849c0434d330d507f9b20a731b613af7a1c9f9122fb4b33"
+      },
+      "operation": "tab-collections-btn",
+      "concurrent_sample_load_average_1m": 18.55,
+      "classification": "Unconfirmed draw under concurrent activity. Event delivery unresolved. The next attempt started a new browser with unchanged deadlines."
+    }
+  ]
+}

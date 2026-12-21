@@ -1,16 +1,46 @@
-"""Collect the tested Core host and first-party JS bundles for a local development run."""
+"""Package the development host or build the self-contained Linux desktop."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import zipfile
 
+if __package__:
+    from .rune_web_assets import copy_rune_assets, video_assets
+else:
+    from rune_web_assets import copy_rune_assets, video_assets
+
 DESKTOP = ("windows", "linux", "macos")
-WEB_ASSETS = ("foundation.js", "web-runtime.html", "web-runtime.js", "spidermonkey.js",
+WEB_ASSETS = ("foundation.js", "local-file.js", "video.js", "video-static.js", "video-worker.js",
+              "web-runtime.html", "web-runtime.js", "spidermonkey.js",
               "spidermonkey-worker.js", "wasi.js")
+
+
+def verified_bundle(source: Path) -> tuple[Path, dict]:
+    """Check the exact JS and optional external source map before packaging."""
+    manifest = source.with_name(source.name + ".manifest.json")
+    try:
+        metadata = json.loads(manifest.read_bytes())
+        if not isinstance(metadata, dict) or not source.is_file() or source.stat().st_size == 0:
+            raise ValueError(f"Invalid JavaScript bundle or manifest for {source}")
+        if metadata.get("artifact_digest") != hashlib.sha256(source.read_bytes()).hexdigest():
+            raise ValueError(f"Invalid bundle digest for {source}")
+        map_name = metadata.get("sourcemap_file")
+        if map_name is not None:
+            if map_name != source.name + ".map":
+                raise ValueError(f"Unexpected source map path for {source}")
+            actual = hashlib.sha256(source.with_name(map_name).read_bytes()).hexdigest()
+            if metadata.get("sourcemap_digest") != actual:
+                raise ValueError(f"Invalid source map digest for {source}")
+        elif metadata.get("sourcemap_digest") is not None:
+            raise ValueError(f"Missing source map path for {source}")
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Cannot read bundle assets for {source}: {exc}") from exc
+    return manifest, metadata
 
 
 def launcher(target, motion=False):
@@ -34,16 +64,29 @@ bin\\{host}.exe --listen 127.0.0.1:0 --ready-file "%data%\\ready.json" --data-di
 '''.replace("\n", "\r\n")
     if target == "macos":
         name += ".command"
+    select_feed = '''feed=${1:-"$base/apps/foundation/welcome.xml"}
+case "$feed" in /*) ;; *) feed="$PWD/$feed" ;; esac'''
     if not motion:
-        flags += ' --feed "$feed"'
-        flags += " --profile release" if desktop else " --web-listen 127.0.0.1:8788"
+        if desktop:
+            flags += ' --feed "$feed" --profile release'
+        else:
+            # No argument means use Reader's saved source. An explicit file
+            # must stay one argument after changing to the package directory.
+            select_feed = '''if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ -z "$1" ]; }; then
+  echo "Usage: $0 [local-feed.xml]" >&2
+  exit 2
+fi
+if [ "$#" -eq 1 ]; then
+  case "$1" in /*) feed=$1 ;; *) feed=$PWD/$1 ;; esac
+  set -- --feed "$feed"
+fi'''
+            flags += ' --web-listen 127.0.0.1:8788 "$@"'
     return name, f'''#!/bin/sh
 set -eu
 umask 077
 base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 data="${{XDG_DATA_HOME:-$HOME/.local/share}}/cavetto-core-dev/{key}"
-feed=${{1:-"$base/apps/foundation/welcome.xml"}}
-case "$feed" in /*) ;; *) feed="$PWD/$feed" ;; esac
+{select_feed}
 mkdir -p "$data"
 echo "Ready file in $data/ready.json"
 cd "$base"
@@ -51,7 +94,43 @@ exec ./bin/{host} --listen 127.0.0.1:0 --ready-file "$data/ready.json" --data-di
 '''
 
 
+def _require_video(root: Path) -> None:
+    if not video_assets(root):
+        raise ValueError("Missing Web video reactor. Run python3 tools/build_media.py wasm "
+                         "--out pkg/cavetto_video.wasm before packaging")
+
+
+def stage_web_assets(source: Path, root: Path) -> None:
+    """Publish only a matching host, runtime and static video module."""
+    web = root / "platforms/web"
+    web.mkdir(parents=True, exist_ok=True)
+    for name in WEB_ASSETS:
+        file = source / "platforms/web" / ("cavetto-" + name)
+        if file.is_symlink() or not file.is_file() or file.stat().st_size == 0:
+            raise ValueError(f"Missing or invalid Web runtime asset: {file.name}")
+        shutil.copy2(file, web)
+    pkg = root / "pkg"
+    copy_rune_assets(source / "pkg", pkg)
+    _require_video(pkg)
+    # Inspect the staged bytes. Do not assume CI ran, execute the WASM or
+    # require Node for desktop packaging and the browser benchmark.
+    command = ["node", str(Path(__file__).resolve().with_name("verify-web-abi.mjs")),
+               f"--wasm={pkg / 'cavetto_rune_web_host_bg.wasm'}",
+               f"--binding={pkg / 'cavetto_rune_web_host.js'}",
+               f"--video={pkg / 'cavetto_video.wasm'}",
+               f"--runtime={web / 'cavetto-web-runtime.js'}"]
+    try:
+        check = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(f"Cannot verify the Web ABI with Node.js: {error}") from error
+    if check.returncode:
+        raise ValueError(f"Invalid Web package ABI: {check.stderr.strip()}")
+
+
 def stage(root, target):
+    if target == "web":
+        _require_video(Path("pkg"))
+
     def copy(source, dest=None):
         path = root / (dest if dest else source)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,23 +144,21 @@ def stage(root, target):
     copy("apps/foundation/welcome.xml")
     for app in ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video", "uikit-showcase"):
         source = Path(f"dist/{app}.js")
-        manifest = Path(str(source) + ".manifest.json")
-        metadata = json.loads(manifest.read_bytes())
-        if metadata["artifact_digest"] != hashlib.sha256(source.read_bytes()).hexdigest():
-            raise ValueError(f"Invalid bundle digest for {app}")
+        manifest, metadata = verified_bundle(source)
+        if metadata.get("build_profile") != "release" or metadata.get("sourcemap_file") is not None:
+            raise ValueError(f"Expected release bundle for {app}")
         copy(source)
         copy(manifest)
     if target == "web":
-        for name in WEB_ASSETS:
-            copy("platforms/web/cavetto-" + name)
-        for name in ("gpui_web_host.js", "gpui_web_host_bg.wasm", "spidermonkey.wasm"):
-            copy("pkg/cavetto_" + name)
+        stage_web_assets(Path("."), root)
     for motion in ([False, True] if target in DESKTOP else [False]):
         name, text = launcher(target, motion)
         path = root / name
         path.write_bytes(text.encode())
         path.chmod(0o755)
-    hint = ("After startup open http://127.0.0.1:8788/ in a WebGL browser on this computer."
+    hint = ("After startup open http://127.0.0.1:8788/ in a local browser. Keep the Linux x86_64 bridge running.\n"
+            "In Files, import a local movie and optional SRT or VTT. Open Video, add it and select Play.\n"
+            "The video decoder uses FFmpeg. See pkg/cavetto_video.LICENSE.txt and pkg/cavetto_video.RELINK.txt."
             if target == "web" else "Use the motion launcher for the UI Kit and animation lab.")
     (root / "README.txt").write_text(
         f"Cavetto Core  |  SpiderMonkey  |  {target} development build\n\n"
@@ -129,5 +206,25 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("target", choices=(*DESKTOP, "web", "android-emulator", "ios-simulator"))
     parser.add_argument("--out", type=Path, default=Path("target/core-distribution"))
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--dev-kit", action="store_true",
+                       help="Pack the SDK, native development host and Web Preview together on Linux")
+    modes.add_argument("--release", action="store_true",
+                        help="Build the Linux desktop with embedded release assets and a user installer")
+    parser.add_argument("--deb", action="store_true",
+                        help="Also build and verify a native Debian package (requires --release)")
     args = parser.parse_args()
-    package(args.target, args.out)
+    if args.dev_kit:
+        if args.target != "linux" or args.deb:
+            parser.error("--dev-kit requires linux without --deb")
+        import linux_desktop
+        linux_desktop.package_devkit(args.out, stage_web_assets)
+    elif args.release:
+        if args.target != "linux":
+            parser.error("--release currently packages the Linux desktop")
+        import linux_desktop
+        linux_desktop.package(args.out, args.deb, verified_bundle)
+    elif args.deb:
+        parser.error("--deb requires linux --release")
+    else:
+        package(args.target, args.out)

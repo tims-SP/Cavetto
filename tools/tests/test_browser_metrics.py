@@ -1,9 +1,11 @@
 import importlib.util
 import json
 import os
+import sys
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -53,7 +55,8 @@ class TestWebMetricCells(unittest.TestCase):
             "schema": collect.SUITE_SCHEMA,
             "platform": "web",
             "arch": "wasm32",
-            "backend": "zed-v1.30.2-gpui_web",
+            "backend": "rune",
+            "execution_mode": "web-wasi-worker",
             "framework": "solid",
             "mode": "full",
             "db5_backend": "web_opfs_worker",
@@ -92,9 +95,6 @@ class TestWebMetricCells(unittest.TestCase):
         collect.validate_suite_cell(cell, Path("cell.json"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestUnsupportedCells(unittest.TestCase):
     def _cell(self):
@@ -103,7 +103,8 @@ class TestUnsupportedCells(unittest.TestCase):
             "mode": "full",
             "platform": "web",
             "arch": "wasm32",
-            "backend": "zed-v1.30.2-gpui_web",
+            "backend": "rune",
+            "execution_mode": "web-wasi-worker",
             "framework": "solid",
             "browser": "webkit",
             "status": "unsupported",
@@ -127,3 +128,123 @@ class TestUnsupportedCells(unittest.TestCase):
         cell["first_frame_ms"] = 1200
         with self.assertRaisesRegex(ValueError, "must not report first_frame_ms"):
             collect.validate_suite_cell(cell, Path("cell.json"))
+
+
+class TestWebTrialEvidence(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(sys, "path", [str(REPO_ROOT / "tools/e2e"), *sys.path]):
+            cls.harness = _load("web_chrome_e2e", "tools/e2e/run-web-chrome-e2e.py")
+
+    def test_web_debug_requires_explicit_unsupported_receipts(self):
+        harness = self.harness
+        target = {"scope_debug_supported": False, "source_breakpoints_supported": False,
+                  "engine": "spidermonkey", "execution_mode": "web-wasi-worker",
+                  "backend": "rune", "generation_id": "gen-2"}
+        denied = {"ok": False, "error": {"code": "UNSUPPORTED_CAPABILITY", "message": "private"}}
+        with patch.object(harness.subprocess, "run") as run:
+            run.return_value = Mock(returncode=2, stdout=json.dumps(denied))
+            receipts = harness.check_web_debug("cli", "local", "private", 1, target, "gen-2")
+            self.assertEqual(set(receipts), {"snapshot", "set-variable", "eval-frame", "breakpoint"})
+            self.assertEqual(run.call_count, 4)
+            self.assertNotIn("private", str(receipts))
+            for status, output in [(0, json.dumps(denied)), (1, "private"), (2, "private"),
+                                   (2, '{"ok":true}'), (2, '{"ok":false,"error":{"code":"STALE_PAUSE"}}')]:
+                run.return_value = Mock(returncode=status, stdout=output)
+                with self.assertRaises(AssertionError) as failure:
+                    harness.check_web_debug("cli", "local", "private", 1, target, "gen-2")
+                self.assertNotIn("private", str(failure.exception))
+            for invalid in [{}, dict(target, scope_debug_supported=True),
+                            dict(target, source_breakpoints_supported=None), dict(target, generation_id="gen-1"),
+                            dict(target, engine="spidermonkey-other"), dict(target, execution_mode="headless"),
+                            dict(target, backend="other")]:
+                run.reset_mock()
+                with self.assertRaises(AssertionError):
+                    harness.check_web_debug("cli", "local", "private", 1, invalid, "gen-2")
+                run.assert_not_called()
+
+    @unittest.skipUnless(hasattr(os, "pread"), "The isolated X11 runner uses positional file reads")
+    def test_ready_waits_for_a_complete_record_and_leaves_writer_at_eof(self):
+        with tempfile.TemporaryFile(buffering=0) as stream:
+            stream.write(b'log\nCAVETTO_WEB_BRIDGE_READY:{"engine":"spider')
+            process = Mock()
+
+            def publish():
+                if process.poll.call_count == 2:
+                    stream.write(b'monkey-worker"}\n')
+                return None
+
+            process.poll.side_effect = publish
+            ready = self.harness.bridge_ready(process, stream, timeout=2)
+            self.assertEqual(ready, {"engine": "spidermonkey-worker"})
+            self.assertEqual(stream.tell(), os.fstat(stream.fileno()).st_size)
+
+    @unittest.skipUnless(hasattr(os, "pread"), "The isolated X11 runner uses positional file reads")
+    def test_ready_rejects_partial_invalid_and_oversize_records_without_echoing(self):
+        process = Mock()
+        process.poll.return_value = None
+        for suffix, reason in [(b"", TimeoutError), (b"\n", RuntimeError), (b"x" * 65536, RuntimeError)]:
+            with self.subTest(reason=reason, length=len(suffix)), tempfile.TemporaryFile(buffering=0) as stream:
+                stream.write(b'CAVETTO_WEB_BRIDGE_READY:{"preview_test_key":"private-fixture"' + suffix)
+                with self.assertRaises(reason) as error:
+                    self.harness.bridge_ready(process, stream, timeout=.1)
+                self.assertNotIn("private-fixture", str(error.exception))
+
+    def test_startup_diagnostics_distinguish_missing_layout_without_rpc_payloads(self):
+        state = {"hostErrors": ["private"], "frameSeq": 5, "telemetryCount": 4,
+                 "browserReports": {"workerBooted": True, "firstContentFrame": {"revision": 3},
+                                    "engine": "private", "pageBootId": "private", "sharedArrayBuffer": "private"}}
+        query = {"boundsConsistent": False, "matches": [{"name": "private"}]}
+        summary = self.harness.startup_summary(state, query)
+        self.assertEqual(summary["hostErrorCount"], 1)
+        self.assertTrue(summary["workerBooted"])
+        self.assertEqual(summary["firstContentRevision"], 3)
+        self.assertEqual(summary["matches"], 1)
+        self.assertFalse(summary["positiveBounds"])
+        self.assertNotIn("private", json.dumps(summary))
+        query["matches"][0]["bounds"] = {"width": 5, "height": 2}
+        self.assertTrue(self.harness.startup_summary(state, query)["positiveBounds"])
+        self.assertFalse(self.harness.startup_summary(state, query)["ready"])
+        query.update(totalMatches=1, boundsConsistent=True, sceneRevision=4, renderedSceneRevision=3)
+        self.assertFalse(self.harness.startup_summary(state, query)["ready"])
+        query["renderedSceneRevision"] = 4
+        self.assertTrue(self.harness.startup_summary(state, query)["ready"])
+        query["totalMatches"] = 2
+        self.assertFalse(self.harness.startup_summary(state, query)["ready"])
+        self.assertFalse(self.harness.startup_summary({}, {})["positiveBounds"])
+
+    def test_missing_prerequisite_is_persisted_but_does_not_pass(self):
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "9"}):
+            folder = Path(td)
+            cell = self.harness.record_unavailable(folder, "firefox", "solid", {"sharedArrayBuffer": False}, alive=True)
+            self.assertEqual(cell, json.loads((folder / "web-firefox-wasm32-solid-full.json").read_text()))
+            self.assertEqual(cell["unsupported_reason"], "shared_array_buffer_unavailable")
+            report = collect.collect(folder, None, None, [], "a" * 40, "9")
+            self.assertEqual(report["unsupported"], [cell])
+            self.assertEqual(report["cells"], [])
+
+    def test_canvas_measurement_excludes_browser_and_preview_chrome(self):
+        from PIL import Image
+        geometry = {"screenX": 0, "screenY": 0, "canvasLeft": 0, "canvasTop": 0,
+                    "outerHeight": 240, "innerHeight": 210, "canvasWidth": 320, "canvasHeight": 210}
+        image = Image.new("RGB", (320, 240), "black")
+        image.paste("white", (0, 0, 320, 70))
+        with self.assertRaisesRegex(RuntimeError, "Blank Rune"):
+            self.harness.canvas_measurement(image, geometry)
+        image.paste("white", (40, 120, 160, 152))
+        measured = self.harness.canvas_measurement(image, geometry)
+        self.assertEqual(measured["region"], [8, 78, 312, 232])
+        self.assertEqual(len(measured["rgb_sha256"]), 64)
+        with self.assertRaisesRegex(RuntimeError, "No visible"):
+            self.harness.canvas_measurement(image, {**geometry, "screenX": 512})
+
+    def test_timeout_and_crash_cannot_claim_unsupported(self):
+        with tempfile.TemporaryDirectory() as td:
+            for alive, reports in ((True, {}), (False, {"crossOriginIsolated": False})):
+                with self.subTest(alive=alive), self.assertRaises(RuntimeError):
+                    self.harness.record_unavailable(Path(td), "firefox", "solid", reports, alive=alive)
+            self.assertFalse(list(Path(td).iterdir()))
+
+
+if __name__ == "__main__":
+    unittest.main()

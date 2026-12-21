@@ -19,7 +19,8 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-const LIMIT: u64 = 2 << 20;
+pub(super) const LIMIT: u64 = cavetto_core::file_import::FEED_BYTES as u64;
+pub const ARTICLE_LIMIT: usize = 256 * 1024;
 
 pub fn read_feed(path: &Path) -> Result<Vec<Article>, String> {
     let mut xml = String::new();
@@ -29,18 +30,26 @@ pub fn read_feed(path: &Path) -> Result<Vec<Article>, String> {
     parse_feed(&xml)
 }
 
+pub fn parse_selected_feed(xml: &[u8]) -> Result<Vec<Article>, String> {
+    let channel = cavetto_host_feeds::read_local_feed(xml)?;
+    articles(channel).map_err(|_| "Choose distinct articles up to 256 KiB each.".into())
+}
+
 pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
     if xml.len() > LIMIT as usize {
         return Err("feed exceeds 2 MiB".into());
     }
-    let channel = cavetto_host_feeds::parse_foundation("feed.xml", xml.as_bytes())?;
+    articles(cavetto_host_feeds::parse_foundation("feed.xml", xml.as_bytes())?)
+}
+
+fn articles(channel: cavetto_host_feeds::Channel) -> Result<Vec<Article>, String> {
     let mut out = Vec::new();
-    for story in channel.stories.into_iter().take(64) {
+    if channel.stories.len() > 64 {
+        return Err("feed exceeds 64 articles".into());
+    }
+    for story in channel.stories {
         let title = story.title;
         let body = story.text.trim().to_owned();
-        if body.len() > 256 * 1024 {
-            return Err("article exceeds 256 KiB".into());
-        }
         let link = story.link.trim();
         let link = (!link.is_empty()).then(|| link.to_owned());
         let bytes = match &link {
@@ -48,6 +57,9 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
             None => format!("{title}\n\n{body}\n"),
         }
         .into_bytes();
+        if bytes.len() > ARTICLE_LIMIT {
+            return Err("article export exceeds 256 KiB".into());
+        }
         let id = digest(&bytes);
         if out.iter().any(|existing: &Article| existing.id == id) {
             return Err(format!("duplicate article digest {id}"));
@@ -63,6 +75,68 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Article>, String> {
         return Err("feed contains no articles".into());
     }
     Ok(out)
+}
+
+fn validate_file(meta: &fs::Metadata, limit: u64, private: bool) -> io::Result<()> {
+    if !meta.is_file() || meta.len() > limit {
+        return Err(io::Error::other("invalid or oversized file"));
+    }
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(io::Error::other("linked private file"));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    Ok(())
+}
+
+// Check both the directory entry and the opened file before projecting data.
+// Private indexes are never shared through filesystem links. The public
+// media library can contain several regular names for a user's original.
+pub(super) fn open_regular(path: &Path, limit: u64, private: bool) -> io::Result<File> {
+    let meta = fs::symlink_metadata(path)?;
+    validate_file(&meta, limit, private)?;
+    let file = File::open(path)?;
+    let opened = file.metadata()?;
+    validate_file(&opened, limit, private)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.dev() != opened.dev() || meta.ino() != opened.ino() {
+            return Err(io::Error::other("file changed while opening"));
+        }
+    }
+    Ok(file)
+}
+
+pub(super) fn read_bounded(path: &Path, limit: u64, private: bool) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    open_regular(path, limit, private)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
+        return Err(io::Error::other("file size limit reached"));
+    }
+    Ok(data)
+}
+
+pub(super) fn check_index(path: &Path, limit: u64) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => validate_file(&meta, limit, true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn read_index(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    match read_bounded(path, limit, true) {
+        Ok(data) => Ok(Some(data)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
@@ -124,17 +198,69 @@ pub enum Receipt {
     },
 }
 
+fn export_name(name: &str, prefix: &str, suffix: &str, width: usize) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|value| value.strip_suffix(suffix))
+        .is_some_and(|id| {
+            id.len() == width
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        })
+}
+
+fn import_name(name: &str) -> bool {
+    !name.starts_with('.')
+        && !name.contains('\\')
+        && !name.chars().any(char::is_control)
+        && name.trim() == name
+        && Path::new(name)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .and_then(|ext| super::library::import_limit(&ext.to_ascii_lowercase()))
+            .is_some()
+}
+
+/// Project only the public names in the Files provider's own destinations.
+/// A Home-wide scan would also expose unrelated user and provider files.
+///
+/// # Errors
+///
+/// Returns `PermissionDenied` when a destination is not a directory, propagates
+/// directory read errors, and returns an `other` error above 4096 files.
 pub fn files(root: &Path) -> io::Result<Vec<String>> {
     let mut result = Vec::new();
-    for folder in [Folder::Documents, Folder::Archive] {
-        for entry in fs::read_dir(folder.directory(root)?)? {
+    for folder in [
+        Folder::Documents.name(),
+        Folder::Archive.name(),
+        "Imports",
+        "Documents/books",
+        "Documents/images",
+    ] {
+        let dir = root.join(folder);
+        match dir.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(io::ErrorKind::PermissionDenied.into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+        for entry in fs::read_dir(dir)? {
             let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if entry.file_type()?.is_file()
-                && name.starts_with("article-")
-                && name.ends_with(".txt")
-            {
-                result.push(format!("{}/{name}", folder.name()));
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let valid_name = match folder {
+                "Imports" => import_name(&name),
+                "Documents" | "Archive" => export_name(&name, "article-", ".txt", 16),
+                "Documents/images" => export_name(&name, "image-", ".png", 16),
+                "Documents/books" => export_name(&name, "excerpt-", ".md", 12),
+                _ => false,
+            };
+            if valid_name && entry.file_type()?.is_file() {
+                if result.len() >= 4096 {
+                    return Err(io::Error::other("too many library files"));
+                }
+                result.push(format!("{folder}/{name}"));
             }
         }
     }
@@ -145,6 +271,76 @@ pub fn files(root: &Path) -> io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_only_exact_permitted_public_names() {
+        let root = tempfile::tempdir().unwrap();
+        let books = root.path().join("Documents/books");
+        let images = root.path().join("Documents/images");
+        std::fs::create_dir_all(&books).unwrap();
+        std::fs::create_dir_all(&images).unwrap();
+        let excerpt = "excerpt-0123456789ab.md";
+        let image = "image-0123456789abcdef.png";
+        std::fs::write(books.join(excerpt), b"x").unwrap();
+        std::fs::write(images.join(image), b"x").unwrap();
+        let rejected = [
+            "notes.md",
+            "excerpt-0123456789aB.md",
+            "excerpt-0123456789a.md",
+            "excerpt-0123456789abc.md",
+        ];
+        for name in rejected {
+            std::fs::write(books.join(name), b"x").unwrap();
+        }
+        std::fs::write(images.join("image-0123456789abcde.png"), b"x").unwrap();
+        std::fs::create_dir_all(books.join("sub")).unwrap();
+        std::fs::write(books.join("sub").join(excerpt), b"x").unwrap();
+        assert_eq!(
+            files(root.path()).unwrap(),
+            vec![
+                format!("Documents/books/{excerpt}"),
+                format!("Documents/images/{image}")
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_directory_errors_instead_of_leaking() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Documents")).unwrap();
+        std::fs::create_dir_all(outside.path().join("books")).unwrap();
+        std::fs::write(outside.path().join("books/excerpt-0123456789ab.md"), b"x").unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("books"),
+            root.path().join("Documents/books"),
+        )
+        .unwrap();
+        assert!(files(root.path()).is_err());
+    }
+
+    #[test]
+    fn selected_feed_projects_identical_records_without_echoing_invalid_input() {
+        let bytes = include_bytes!("../../../apps/foundation/welcome.xml");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("welcome.xml");
+        fs::write(&path, bytes).unwrap();
+        let selected = crate::web_feed_bytes(bytes).unwrap();
+        assert_eq!(selected, crate::web_feed(&path).unwrap());
+        assert_eq!(selected.as_array().unwrap().len(), 2);
+        let oversized = vec![b' '; crate::WEB_FEED_LIMIT + 1];
+        for invalid in [
+            oversized.as_slice(),
+            b"",
+            b"\xff",
+            b"<feed/>",
+            b"<!DOCTYPE feed [<!ENTITY x 'private'>]><feed>&x;</feed>",
+        ] {
+            let reason = crate::web_feed_bytes(invalid).unwrap_err();
+            assert!(!reason.contains("private"));
+        }
+    }
 
     #[test]
     fn feed_parse_and_invalid_xml_rejected() {
@@ -158,6 +354,71 @@ mod tests {
         assert!(read_feed(&path).is_err());
         fs::write(&path, "<feed/>").unwrap();
         assert!(read_feed(&path).is_err());
+    }
+
+    #[test]
+    fn feed_limits_include_export_headers_and_do_not_silently_truncate_items() {
+        let rss = |n, body: &str| {
+            let mut xml = String::from("<rss><channel>");
+            for i in 0..n {
+                xml.push_str(&format!(
+                    "<item><guid>{i}</guid><title>T{i}</title><description>{body}</description></item>"
+                ));
+            }
+            xml.push_str("</channel></rss>");
+            xml
+        };
+        assert_eq!(parse_feed(&rss(64, "body")).unwrap().len(), 64);
+        assert!(parse_feed(&rss(65, "body")).is_err());
+        let body = "a".repeat(ARTICLE_LIMIT - "T0\n\n\n".len());
+        assert_eq!(
+            parse_feed(&rss(1, &body)).unwrap()[0].bytes.len(),
+            ARTICLE_LIMIT
+        );
+        assert!(parse_feed(&rss(1, &(body + "a"))).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn imports_list_excludes_links_hidden_names_and_unrelated_files() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        let imports = root.join("Imports");
+        fs::create_dir(&imports).unwrap();
+        fs::write(root.join("private.txt"), b"private").unwrap();
+        fs::create_dir(imports.join("nested.txt")).unwrap();
+        for name in [
+            "cover.png",
+            ".private.txt",
+            "app.js",
+            "bad\nname.txt",
+            "a\\b.txt",
+        ] {
+            fs::write(imports.join(name), b"file").unwrap();
+        }
+        fs::write(
+            imports.join(std::ffi::OsStr::from_bytes(b"bad\xff.png")),
+            b"x",
+        )
+        .unwrap();
+        symlink(root.join("private.txt"), imports.join("link.txt")).unwrap();
+        assert_eq!(files(root).unwrap(), ["Imports/cover.png"]);
+
+        fs::rename(&imports, root.join("moved")).unwrap();
+        symlink(root.join("moved"), imports).unwrap();
+        assert_eq!(
+            files(root).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn browsing_an_empty_library_does_not_create_export_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(files(dir.path()).unwrap().is_empty());
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
     }
 
     #[test]

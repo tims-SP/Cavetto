@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run 4 independent standalone Release benchmark binaries on Linux Xvfb, macOS, or Windows."""
+"""Build and run independent standalone Release benchmark binaries on Linux Xvfb, macOS, or Windows."""
 
 import argparse
 import json
@@ -11,16 +11,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from PIL import Image, ImageStat
+
+from benchmark_evidence import record_identity, source_identity
 
 FRAMEWORKS = ("solid",)
-
-
-def find_free_display() -> str:
-    for n in range(110, 195):
-        if not Path(f"/tmp/.X{n}-lock").exists():
-            return f":{n}"
-    return ":199"
 
 
 def host_platform_and_arch() -> tuple[str, str]:
@@ -42,6 +36,7 @@ def build_standalone_binary(fw: str, pkg_dir: Path, profile: str) -> Path:
     cmd = [
         "cargo",
         "build",
+        "--locked",
         "-p",
         "cavetto-bench-runner",
         "--profile",
@@ -52,7 +47,7 @@ def build_standalone_binary(fw: str, pkg_dir: Path, profile: str) -> Path:
     ]
     subprocess.check_call(cmd, env=env)
     target_sub = "debug" if profile == "dev" else profile
-    built = Path("target") / target_sub / f"cavetto-bench-runner{exe_suffix}"
+    built = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / target_sub / f"cavetto-bench-runner{exe_suffix}"
     assert built.is_file(), f"Missing built binary: {built}"
     pkg_dir.mkdir(parents=True, exist_ok=True)
     out_bin = pkg_dir / f"cavetto-bench-{fw}{exe_suffix}"
@@ -61,57 +56,44 @@ def build_standalone_binary(fw: str, pkg_dir: Path, profile: str) -> Path:
 
 
 def run_linux_xvfb(bin_path: Path, fw: str, out_json: Path, screenshot_dir: Path) -> dict:
-    display = find_free_display()
-    xvfb = subprocess.Popen(
-        ["Xvfb", display, "-screen", "0", "1280x800x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    env = os.environ.copy()
-    env["DISPLAY"] = display
-    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
-    env.setdefault("WINIT_UNIX_BACKEND", "x11")
-    try:
-        time.sleep(0.4)
+    from benchmark_display import private_display, screenshot
+
+    with private_display() as env, tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log:
         proc = subprocess.Popen(
-            [str(bin_path), "--out", str(out_json), "--hold-ms", "1500"],
+            [str(bin_path), "--out", str(out_json), "--hold-ms", "4000"],
             env=env,
-            stdout=subprocess.PIPE,
+            stdout=log,
             stderr=subprocess.STDOUT,
             text=True,
         )
-        png_stats = None
-        screenshot_path = screenshot_dir / f"linux-{fw}.png"
-        deadline = time.time() + 90.0
-        while not out_json.is_file() and time.time() < deadline:
-            if proc.poll() is not None:
-                break
-            time.sleep(0.2)
-        if out_json.is_file() and shutil.which("import"):
-            time.sleep(0.25)
-            subprocess.check_call(["import", "-window", "root", str(screenshot_path)], env=env)
-            im = Image.open(screenshot_path).convert("RGB")
-            max_stddev = round(max(ImageStat.Stat(im).stddev), 2)
-            assert max_stddev > 1.0, f"Linux bench screenshot blank for {fw}: stddev={max_stddev}"
-            png_stats = {"width": im.size[0], "height": im.size[1], "max_stddev": max_stddev}
-        out, _ = proc.communicate(timeout=30)
-        assert proc.returncode == 0, f"{bin_path} exited {proc.returncode}:\n{out}"
-        payload = json.loads(out_json.read_text(encoding="utf-8"))
-        payload["os_smoke"] = {"screenshot": png_stats}
-        out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        return payload
-    finally:
-        xvfb.terminate()
         try:
-            xvfb.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            xvfb.kill()
+            deadline = time.monotonic() + 120
+            while not out_json.is_file() and proc.poll() is None:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"No benchmark output from {bin_path}")
+                time.sleep(.1)
+            stats = None
+            if out_json.is_file() and proc.poll() is None:
+                stats = screenshot(env, proc.pid, screenshot_dir / f"linux-{fw}.png")
+            proc.wait(timeout=30)
+            if proc.returncode or not out_json.is_file():
+                log.seek(0)
+                raise RuntimeError(f"{bin_path} exited {proc.returncode}:\n{log.read()[-3000:]}")
+            payload = json.loads(out_json.read_text(encoding="utf-8"))
+            if "error" in payload:
+                raise RuntimeError(f"Desktop benchmark failed: {payload['error']}")
+            if stats is None:
+                raise RuntimeError("Native benchmark closed without a verified client image")
+            payload["os_smoke"] = {"screenshot": stats}
+            return payload
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
 
 def run_native_desktop(bin_path: Path, fw: str, out_json: Path) -> dict:
     env = os.environ.copy()
-    if platform.system() == "Darwin":
-        env.setdefault("GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK", "1")
     out = subprocess.check_output(
         [str(bin_path), "--out", str(out_json), "--hold-ms", "0"],
         env=env,
@@ -127,8 +109,9 @@ def main() -> int:
     ap.add_argument("--frameworks", default="solid")
     ap.add_argument("--profile", default="bench-release")
     ap.add_argument("--out-dir", default="results/perf-suite")
-    ap.add_argument("--skip-js", "--skip-hbc", dest="skip_js", action="store_true")
+    ap.add_argument("--skip-js", dest="skip_js", action="store_true")
     args = ap.parse_args()
+    source = source_identity()
 
     plat, arch = host_platform_and_arch()
     out_dir = Path(args.out_dir)
@@ -141,6 +124,8 @@ def main() -> int:
         subprocess.check_call(["node", "tools/build_bench.mjs"])
 
     fws = [x.strip() for x in args.frameworks.split(",") if x.strip()]
+    if fws != list(FRAMEWORKS):
+        ap.error("Expected the single Solid workload")
     for fw in fws:
         bin_path = build_standalone_binary(fw, pkg_dir, args.profile)
         out_json = out_dir / f"{plat}-{arch}-{fw}.json"
@@ -150,8 +135,10 @@ def main() -> int:
             payload = run_linux_xvfb(bin_path, fw, out_json, screenshot_dir)
         else:
             payload = run_native_desktop(bin_path, fw, out_json)
-        assert payload.get("schema") == "cavetto-perf-package/v1", f"Bad payload for {fw}: {payload}"
-        assert payload.get("t4_gpu_present_latency_ms") is None
+        record_identity(payload, plat, fw, source)
+        if payload["artifact_bytes"] != bin_path.stat().st_size:
+            raise ValueError("Running binary has unexpected size")
+        out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"DESKTOP_PERF_PASS:{plat}:{arch}:{fw}:bytes={payload.get('artifact_bytes')}:cold_ms={payload.get('cold_start_ms')}:rss_kib={payload.get('peak_rss_kib')}")
     return 0
 

@@ -1,0 +1,1668 @@
+{
+  "feature": "FTR-ECO-005",
+  "environment": "Linux x86_64，调试版正式桌面入口，隔离 Xvfb、xfwm4、D-Bus 和临时用户目录。系统文件选择使用 XDG Desktop Portal GTK，命令行预选场景不调用选择器。本组桌面继承了测试工具的运行库搜索路径，不能用来判定安装版运行库依赖已满足。",
+  "method": "驱动入口在 tools/e2e/。实际 XTEST 鼠标与键盘，应用子进程和客户区原始画面识别，另用公开 CLI 核对签名、所选版本和安装状态。故障试验仅针对独立测试档案。命令参数与环境依赖见 docs/specs/devtools-and-ci-runbook.md 的 Linux 原生签名应用管理。",
+  "scope": "仅使用临时密钥和测试数据。未使用发行签名或生产服务。结果不代表实体屏幕、发行安装包、Wayland、其他平台或完整六端验收。各组对应其实际运行版本，后续驱动可包含额外断言。",
+  "retention": "每组 raw_summary_sha256 指向完整运行记录。events 保留原顺序中的核对事件，省略重复的界面操作和目标名。images 仅列入采样的客户区原始 PNG 及其 SHA-256。图像数量和操作数按各组原始报告统计。未包含密钥、用户目录、文件选择器历史及原应用包。",
+  "runs": {
+    "e2e-5": {
+      "scope": "Linux 管理器完整操作。独立项目和临时签名，工作台 Apps 入口。检查取消、错误公钥、320 × 568 换行指纹、保存、v1 升级 v2、回退、停用和启用、保留数据重装、删除后重装为空，再次删除。",
+      "entry": "run-linux-manager.py",
+      "first_frame_utc": "2026-12-19T23:14:44Z",
+      "summary_written_utc": "2026-12-19T23:26:13Z",
+      "raw_summary_sha256": "80b5c058ff7fdeaef607c46dd68e98c25db5d51c8371e0ed5e730e082cda2503",
+      "desktop_sha256": "8d25bddf5b3632b3fea0365c42129e53b6d4aae4258742baedd3211777821473",
+      "cli_sha256": "3a4c0a26b5158c649c79c5afa54458e9b689a7e0e7fdde7d8575c4413adce234",
+      "sdk_sha256": "6e352fbd37ae9ea9a8ceb90c3f2945ec83b8deab62d21d2281c18e8626fef7e0",
+      "event_count": 155,
+      "event_counts": {
+        "created": 1,
+        "signed": 2,
+        "verified": 1,
+        "frame": 63,
+        "click": 50,
+        "empty": 2,
+        "file": 10,
+        "compact": 1,
+        "trusted-fingerprint": 4,
+        "selected": 16,
+        "edited": 2,
+        "saved": 2,
+        "complete": 1
+      },
+      "events": [
+        {
+          "position": 1,
+          "event": "created",
+          "release_sha256": "f368eac3b49a33cb0126e3c66ecf0cd9918be771c9c7bfce643931bb84c82fed"
+        },
+        {
+          "position": 2,
+          "event": "signed",
+          "version": 1,
+          "sha256": "b620c0f0fb0f3e6bc3ec5a39a22128157b630656377a17189cc1c3f6fd0bd68c"
+        },
+        {
+          "position": 3,
+          "event": "signed",
+          "version": 2,
+          "sha256": "c4b9347b6d4619ff69720d026991bfc21a43044fd6018df7446e48e349949efb"
+        },
+        {
+          "position": 4,
+          "event": "verified",
+          "publisher_sha256": "9a114a20e1f37a6b0d4a09344a8c89d67f4414e61de160536879308576bb020b",
+          "versions": [
+            1,
+            2
+          ]
+        },
+        {
+          "position": 10,
+          "event": "empty"
+        },
+        {
+          "position": 24,
+          "event": "empty"
+        },
+        {
+          "position": 32,
+          "event": "compact",
+          "width": 320,
+          "height": 568,
+          "fingerprint": "9a114a20e1f37a6b0d4a09344a8c89d67f4414e61de160536879308576bb020b"
+        },
+        {
+          "position": 34,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "9a114a20e1f37a6b0d4a09344a8c89d67f4414e61de160536879308576bb020b"
+        },
+        {
+          "position": 37,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": null
+        },
+        {
+          "position": 41,
+          "event": "edited",
+          "characters": 11,
+          "blurred": true
+        },
+        {
+          "position": 43,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 45,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 56,
+          "event": "trusted-fingerprint",
+          "version": 2,
+          "sha256": "9a114a20e1f37a6b0d4a09344a8c89d67f4414e61de160536879308576bb020b"
+        },
+        {
+          "position": 59,
+          "event": "selected",
+          "highest": 2,
+          "version": 2,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": 1
+        },
+        {
+          "position": 63,
+          "event": "edited",
+          "characters": 10,
+          "blurred": true
+        },
+        {
+          "position": 65,
+          "event": "saved",
+          "version": 2
+        },
+        {
+          "position": 67,
+          "event": "selected",
+          "highest": 2,
+          "version": 2,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": 1
+        },
+        {
+          "position": 74,
+          "event": "selected",
+          "highest": 2,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 78,
+          "event": "selected",
+          "highest": 2,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 85,
+          "event": "selected",
+          "highest": 2,
+          "version": 1,
+          "installed": true,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 92,
+          "event": "selected",
+          "highest": 2,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 99,
+          "event": "selected",
+          "highest": 2,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 104,
+          "event": "selected",
+          "highest": 2,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": true,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 115,
+          "event": "trusted-fingerprint",
+          "version": 2,
+          "sha256": "9a114a20e1f37a6b0d4a09344a8c89d67f4414e61de160536879308576bb020b"
+        },
+        {
+          "position": 118,
+          "event": "selected",
+          "highest": 2,
+          "version": 2,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": null
+        },
+        {
+          "position": 122,
+          "event": "selected",
+          "highest": 2,
+          "version": 2,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 129,
+          "event": "selected",
+          "highest": 2,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 140,
+          "event": "trusted-fingerprint",
+          "version": 2,
+          "sha256": "9a114a20e1f37a6b0d4a09344a8c89d67f4414e61de160536879308576bb020b"
+        },
+        {
+          "position": 143,
+          "event": "selected",
+          "highest": 2,
+          "version": 2,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": null
+        },
+        {
+          "position": 147,
+          "event": "selected",
+          "highest": 2,
+          "version": 2,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 154,
+          "event": "selected",
+          "highest": 2,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 155,
+          "event": "complete",
+          "app_removed": true,
+          "private_data_removed": true,
+          "desktop_exit": 0
+        }
+      ],
+      "images": {
+        "e2e-5/wrong-key-rejected.png": "5cfff06f3b5ac48a4bc036c2b02799c0c631c375f137625d282ce546bbf42421",
+        "e2e-5/compact-review.png": "e42264fc19fddddefb4674a0eb04bcba64c150178fccfbbdbb4571a12c311de7",
+        "e2e-5/compact-actions.png": "c4a4dd8de6753927c853280f5755ce3b5d04ec7d0decbc6a2431600901e5c8d2",
+        "e2e-5/first-saved.png": "f145f4a9d7c4e435be290f3792d6c254a85c1d4ed59280ede7205013c67677a4",
+        "e2e-5/updated-opened.png": "75e01bdd2092a3594e8e64607927286d5044d81852d89cd1364913f706bb9f26",
+        "e2e-5/updated-saved.png": "92bbbae7eeb75dea12425780115a81af7c1c3b5e450382e1b832c387626224ee",
+        "e2e-5/rolled-back-opened.png": "461282b7791882fe54d21f5fb4f8ad81674fc4dbd52ad795a0087d97f748667b",
+        "e2e-5/disabled-result.png": "baaf3b554a8a6c509bb50e5d4a08cf487a984de862ac0a8794cf329807a01227",
+        "e2e-5/retained-opened.png": "79a799eb091600b9417e0cfe9bbcaaec1d09bdd5449cf2025af4dd058e6d199a",
+        "e2e-5/empty-opened.png": "43e74e8c18d71132bb937d8e4f280330c9e4641d8e69d4ee064d617f28b00422",
+        "e2e-5/cleanup-result.png": "2dc842640281a5b7c5424ff99e399113bb1723dac1f45635f9779d02af3b2958"
+      }
+    },
+    "registry-1": {
+      "scope": "SDK 新项目经本机受控服务发布和下载 v1、v3，逐份核对签名和回执。独立接收端使用同一用户目录三次启动工作台，两次重启分别读回旧笔记与升级后的新笔记，最后删除应用和私有数据。此次未执行浏览器开发、v2 失败版本或命令行用户流程。",
+      "entry": "run-ecosystem.py 的受控发布和图形安装子流程，独立调用 Distribution 与 install_downloads",
+      "first_frame_utc": "2026-12-19T23:31:11Z",
+      "summary_written_utc": "2026-12-19T23:43:39Z",
+      "raw_summary_sha256": "d4a7f7f8b79bfc874950497018e6dbf405f1ba9e8a531c6b0f7c299857247d0f",
+      "desktop_sha256": "98ceba76502249567d2cd17ae772f33f4a77ce0107b93e87cc687b76bf7b1e54",
+      "cli_sha256": "a18fee354dcd810c3a30ae22957825754715c5ba610b867add6db7d26410e073",
+      "sdk_sha256": "87dce68fb4bc990036de4cc5635ca784d07e3d98fc80a384bcf1559903ad6643",
+      "event_count": 89,
+      "event_counts": {
+        "created": 1,
+        "provisioned": 1,
+        "published": 2,
+        "registry-downloaded": 2,
+        "verified": 1,
+        "download-verified": 2,
+        "frame": 34,
+        "click": 23,
+        "empty": 1,
+        "file": 4,
+        "trusted-fingerprint": 2,
+        "selected": 7,
+        "edited": 2,
+        "saved": 2,
+        "desktop-closed": 3,
+        "downloaded-app-complete": 1,
+        "recovered-target": 1
+      },
+      "events": [
+        {
+          "position": 1,
+          "event": "created",
+          "release_sha256": "07b8cd2ad935609db3bf48cb0cbc41c05b59aa4493c827c2ec05e2b262864664"
+        },
+        {
+          "position": 3,
+          "event": "published",
+          "version": 1,
+          "signed_sha256": "ce8007e98011f2d9ed4d36ae0fd9a7a307b92f95a18f008191b19f34a6ef8f3c",
+          "source_sha256": "288d61ad2dd96cd839411c9f5a37167ba1a32d427dbadb232b3306efc92fc1d2",
+          "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+          "release_sha256": "d938ddd4cefcf1132418bb906c81dd27ca8e530a64bd4a67341514f3edb7aa2a",
+          "failing_trial": false
+        },
+        {
+          "position": 4,
+          "event": "registry-downloaded",
+          "version": 1,
+          "sha256": "ce8007e98011f2d9ed4d36ae0fd9a7a307b92f95a18f008191b19f34a6ef8f3c"
+        },
+        {
+          "position": 5,
+          "event": "published",
+          "version": 3,
+          "signed_sha256": "b2e3570a16f6c434da2037e6fae406abcb4ff7a7188c27e853513a9df5034b0b",
+          "source_sha256": "288d61ad2dd96cd839411c9f5a37167ba1a32d427dbadb232b3306efc92fc1d2",
+          "config_sha256": "26c5f308a34abb3b5857434bd22f1272de19bcf250e29fc94ff070127325c9ee",
+          "release_sha256": "dc56cbbc31053dc57c44006a80d96dd7f27f6e9467041d3f643318e7293e7e99",
+          "failing_trial": false
+        },
+        {
+          "position": 6,
+          "event": "registry-downloaded",
+          "version": 3,
+          "sha256": "b2e3570a16f6c434da2037e6fae406abcb4ff7a7188c27e853513a9df5034b0b"
+        },
+        {
+          "position": 7,
+          "event": "verified",
+          "publisher_sha256": "9b4cbab346f8da0105cecc42fc7f6317c091264203cb5ecdb7ebe4093868a6a1",
+          "versions": [
+            1,
+            3
+          ]
+        },
+        {
+          "position": 8,
+          "event": "download-verified",
+          "version": 1,
+          "signed_sha256": "ce8007e98011f2d9ed4d36ae0fd9a7a307b92f95a18f008191b19f34a6ef8f3c"
+        },
+        {
+          "position": 9,
+          "event": "download-verified",
+          "version": 3,
+          "signed_sha256": "b2e3570a16f6c434da2037e6fae406abcb4ff7a7188c27e853513a9df5034b0b"
+        },
+        {
+          "position": 15,
+          "event": "empty"
+        },
+        {
+          "position": 26,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "9b4cbab346f8da0105cecc42fc7f6317c091264203cb5ecdb7ebe4093868a6a1"
+        },
+        {
+          "position": 29,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": null
+        },
+        {
+          "position": 33,
+          "event": "edited",
+          "characters": 11,
+          "blurred": true
+        },
+        {
+          "position": 35,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 37,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 38,
+          "event": "desktop-closed",
+          "session": "recipient-1",
+          "exit": 0
+        },
+        {
+          "position": 47,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 58,
+          "event": "trusted-fingerprint",
+          "version": 3,
+          "sha256": "9b4cbab346f8da0105cecc42fc7f6317c091264203cb5ecdb7ebe4093868a6a1"
+        },
+        {
+          "position": 61,
+          "event": "selected",
+          "highest": 3,
+          "version": 3,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": 1
+        },
+        {
+          "position": 65,
+          "event": "edited",
+          "characters": 10,
+          "blurred": true
+        },
+        {
+          "position": 67,
+          "event": "saved",
+          "version": 3
+        },
+        {
+          "position": 69,
+          "event": "selected",
+          "highest": 3,
+          "version": 3,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": 1
+        },
+        {
+          "position": 70,
+          "event": "desktop-closed",
+          "session": "recipient-2",
+          "exit": 0
+        },
+        {
+          "position": 79,
+          "event": "selected",
+          "highest": 3,
+          "version": 3,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": 1
+        },
+        {
+          "position": 86,
+          "event": "selected",
+          "highest": 3,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 87,
+          "event": "desktop-closed",
+          "session": "recipient-3",
+          "exit": 0
+        },
+        {
+          "position": 88,
+          "event": "downloaded-app-complete",
+          "versions": [
+            1,
+            3
+          ],
+          "restarts": 2,
+          "app_removed": true,
+          "private_data_removed": true
+        }
+      ],
+      "images": {
+        "registry-1/recipient-1-download-review.png": "b081899a5c56a56955b48e152fb590555ecb27676e738f04c624f4bc2b3b73ec",
+        "registry-1/recipient-1-first-saved.png": "03bc78c217300a3a4c4d9c89dd62ad45d458a6295a71b071a3dcb24183701bcd",
+        "registry-1/recipient-2-restarted-opened.png": "82151310d4ed9e7cba18cb744ef6568336cb1b6221f40885db2c92af93e92132",
+        "registry-1/recipient-2-updated-opened.png": "bbaf13c65932356d9b1fa14bac886bff9b2c278807c3ee3b50e09ae22d553c2f",
+        "registry-1/recipient-2-updated-saved.png": "9e5c5f66bea058b330f3057e7e3d69cff434c011f76f6fca457f3a3b9519da3d",
+        "registry-1/recipient-3-restarted-opened.png": "43039ee892a681f7486d0cebb25432258acac39f8e1475e1635258e050fc930c",
+        "registry-1/recipient-3-delete-result.png": "2dc842640281a5b7c5424ff99e399113bb1723dac1f45635f9779d02af3b2958"
+      }
+    },
+    "replay-1": {
+      "scope": "复用独立签发的公开测试包，两款应用均保存并完成首启。停用第一款后，对其私有临时安装档案翻转一位。另一应用仍可用。管理器只允许原签名包修复，恢复后仍停用，手动启用后读回两款应用各自的原笔记。",
+      "entry": "run-linux-manager.py --repair 的 repair 函数，单字节故障，未执行确认期间替换",
+      "first_frame_utc": "2026-12-19T23:24:21Z",
+      "summary_written_utc": "2026-12-19T23:33:43Z",
+      "raw_summary_sha256": "61db286a7f3e7869386a3384d3ed3daa3d87cea0be6ba1664c361c6aebd75c5b",
+      "desktop_sha256": "98ceba76502249567d2cd17ae772f33f4a77ce0107b93e87cc687b76bf7b1e54",
+      "cli_sha256": "a18fee354dcd810c3a30ae22957825754715c5ba610b867add6db7d26410e073",
+      "sdk_sha256": "6e352fbd37ae9ea9a8ceb90c3f2945ec83b8deab62d21d2281c18e8626fef7e0",
+      "event_count": 64,
+      "event_counts": {
+        "created": 1,
+        "signed": 3,
+        "verified": 1,
+        "frame": 25,
+        "edited": 2,
+        "saved": 2,
+        "confirmed": 2,
+        "damaged": 1,
+        "click": 15,
+        "restored": 3,
+        "file": 4,
+        "rejected": 2,
+        "trusted-fingerprint": 1,
+        "repaired": 1,
+        "complete": 1
+      },
+      "events": [
+        {
+          "position": 1,
+          "event": "created",
+          "release_sha256": "f368eac3b49a33cb0126e3c66ecf0cd9918be771c9c7bfce643931bb84c82fed"
+        },
+        {
+          "position": 2,
+          "event": "signed",
+          "version": 1,
+          "sha256": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67"
+        },
+        {
+          "position": 3,
+          "event": "signed",
+          "version": 2,
+          "sha256": "d7f99271efc859ca18bf8d02b2cd3ecd7a94aeb1617e1db2a6d15f2dca949959"
+        },
+        {
+          "position": 4,
+          "event": "signed",
+          "version": 1,
+          "sha256": "1fb1028c41ac20f45ce4f956ab7dbe6d4b950e35972276cfacf613c1bc00c4d6"
+        },
+        {
+          "position": 5,
+          "event": "verified",
+          "publisher_sha256": "672fc165926955309c8a53853150abfad3cb3d02ebde58855858c7fcc46676ca",
+          "versions": [
+            1,
+            2
+          ]
+        },
+        {
+          "position": 8,
+          "event": "edited",
+          "characters": 11,
+          "blurred": true
+        },
+        {
+          "position": 10,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 11,
+          "event": "confirmed",
+          "id": "org.example.notes",
+          "digest": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67",
+          "publisher": "672fc165926955309c8a53853150abfad3cb3d02ebde58855858c7fcc46676ca"
+        },
+        {
+          "position": 14,
+          "event": "edited",
+          "characters": 10,
+          "blurred": true
+        },
+        {
+          "position": 16,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 17,
+          "event": "confirmed",
+          "id": "org.example.scribe",
+          "digest": "f080310872461b2d3ec7772ee541ed9ed76904655a7cdeadecc7fb7dbb758153",
+          "publisher": "adaa726d8a95b92d064709aff09354cd66dd414df9c6d43a6a866b21214d2cd9"
+        },
+        {
+          "position": 18,
+          "event": "damaged",
+          "id": "org.example.notes",
+          "enabled": false,
+          "sha256": "27101f723013f1dd3ec87ed967b787fc7765622ebe7553558f91916c342d4492"
+        },
+        {
+          "position": 23,
+          "event": "restored",
+          "id": "org.example.scribe",
+          "digest": "f080310872461b2d3ec7772ee541ed9ed76904655a7cdeadecc7fb7dbb758153"
+        },
+        {
+          "position": 34,
+          "event": "rejected",
+          "version": 2,
+          "digest": "d7f99271efc859ca18bf8d02b2cd3ecd7a94aeb1617e1db2a6d15f2dca949959",
+          "unchanged": true
+        },
+        {
+          "position": 40,
+          "event": "rejected",
+          "version": 1,
+          "digest": "1fb1028c41ac20f45ce4f956ab7dbe6d4b950e35972276cfacf613c1bc00c4d6",
+          "unchanged": true
+        },
+        {
+          "position": 46,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "672fc165926955309c8a53853150abfad3cb3d02ebde58855858c7fcc46676ca"
+        },
+        {
+          "position": 49,
+          "event": "repaired",
+          "version": 1,
+          "digest": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67",
+          "enabled": false
+        },
+        {
+          "position": 59,
+          "event": "restored",
+          "id": "org.example.notes",
+          "digest": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67"
+        },
+        {
+          "position": 63,
+          "event": "restored",
+          "id": "org.example.scribe",
+          "digest": "f080310872461b2d3ec7772ee541ed9ed76904655a7cdeadecc7fb7dbb758153"
+        },
+        {
+          "position": 64,
+          "event": "complete",
+          "exact_repair": true,
+          "disabled_preserved": true,
+          "both_notes_restored": true,
+          "desktop_exit": 0
+        }
+      ],
+      "images": {
+        "replay-1/isolated.png": "715735e352ae833aceb8bfa9eed605082311f1ae9d02805da512b45fc55a70fc",
+        "replay-1/review.png": "31a6ccfb348ed38a349cf9869d42f666eb4c79016e782f2b2825608949b77edb",
+        "replay-1/repaired.png": "ff6470abf033d4f0cb48b6c392fbaf20f952eaa5cefc83a18cdb1a02376d807e",
+        "replay-1/recovered-opened.png": "a6fa440c3526e7f6f158608c2569633a67243823865d1460b9d4723df2a61b87",
+        "replay-1/neighbor-opened.png": "a293fae19524110617902287b82db953871bc8e6ccade89762b75a70c8b341f5"
+      }
+    },
+    "over-1": {
+      "scope": "从两个 SDK 新项目分别签发。停用并将第一款已确认的临时档案零扩展到 33,554,497 字节，超过上限一字节。拒绝 v2 及同版本不同摘要的新包。仅原版可修复，恢复前后核对长度与字节、停用状态和两个应用的原笔记。扩展摘要已按原包和所需的零字节独立重算。",
+      "entry": "run-linux-manager.py --repair --oversized",
+      "first_frame_utc": "2026-12-19T23:43:33Z",
+      "summary_written_utc": "2026-12-19T23:51:31Z",
+      "raw_summary_sha256": "0f27f41cec11f462815bcba1448e9d5e41b079db260d75f5a90b701986ece5d2",
+      "desktop_sha256": "124950797c0ee55c54e832ec971014d1c4b557b5feb9e3a0b869b19ae1e9c119",
+      "cli_sha256": "de1e92c439905e81c05a5d633edb5ea0b728774863321889fd146ad680dac17e",
+      "sdk_sha256": "c99ec2087d595545747630f3d443d796cde788d6fe51568074211ab845c3fa6e",
+      "event_count": 64,
+      "event_counts": {
+        "created": 1,
+        "signed": 3,
+        "verified": 1,
+        "frame": 25,
+        "edited": 2,
+        "saved": 2,
+        "confirmed": 2,
+        "damaged": 1,
+        "click": 15,
+        "restored": 3,
+        "file": 4,
+        "rejected": 2,
+        "trusted-fingerprint": 1,
+        "repaired": 1,
+        "complete": 1
+      },
+      "events": [
+        {
+          "position": 1,
+          "event": "created",
+          "release_sha256": "b653d7c4dd9d3be57b05a53599298b32f6af1746255a03c6524481a79f5a9e16"
+        },
+        {
+          "position": 2,
+          "event": "signed",
+          "version": 1,
+          "sha256": "59f957052bfddc4e9f2fbacd2b25894a14e5d583475b321cf508247477543fdb"
+        },
+        {
+          "position": 3,
+          "event": "signed",
+          "version": 2,
+          "sha256": "781cfa4aa9e4b479506c2a2ce543d6098135b4edd1482cef466d456c148f1e6d"
+        },
+        {
+          "position": 4,
+          "event": "signed",
+          "version": 1,
+          "sha256": "0a4383999f5e76aeefecf12e97910d0fdf89130c48c9e942145008aeff1061b0"
+        },
+        {
+          "position": 5,
+          "event": "verified",
+          "publisher_sha256": "a4f132d855da346d16d4e8a353c8ae8f9f63186437edfdfcb26c68e111d42472",
+          "versions": [
+            1,
+            2
+          ]
+        },
+        {
+          "position": 8,
+          "event": "edited",
+          "characters": 11,
+          "blurred": true
+        },
+        {
+          "position": 10,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 11,
+          "event": "confirmed",
+          "id": "org.example.notes",
+          "digest": "59f957052bfddc4e9f2fbacd2b25894a14e5d583475b321cf508247477543fdb",
+          "publisher": "a4f132d855da346d16d4e8a353c8ae8f9f63186437edfdfcb26c68e111d42472"
+        },
+        {
+          "position": 14,
+          "event": "edited",
+          "characters": 10,
+          "blurred": true
+        },
+        {
+          "position": 16,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 17,
+          "event": "confirmed",
+          "id": "org.example.scribe",
+          "digest": "b4281a0270b599e5beae264974445b2be60ebdba21781b7aade66da4f9982373",
+          "publisher": "e38755451d875a870ea84b536f4061d0c7dee4f1b93765fd09c2892740daea20"
+        },
+        {
+          "position": 18,
+          "event": "damaged",
+          "id": "org.example.notes",
+          "enabled": false,
+          "fault": "sparse-zero-extension",
+          "original_sha256": "59f957052bfddc4e9f2fbacd2b25894a14e5d583475b321cf508247477543fdb",
+          "bytes": 33554497,
+          "sha256": "9b1d1ff31dbcbbab26d88624d37ee4bc71fc3ec805232ea3e1d0bf8806585d49"
+        },
+        {
+          "position": 23,
+          "event": "restored",
+          "id": "org.example.scribe",
+          "digest": "b4281a0270b599e5beae264974445b2be60ebdba21781b7aade66da4f9982373"
+        },
+        {
+          "position": 34,
+          "event": "rejected",
+          "version": 2,
+          "digest": "781cfa4aa9e4b479506c2a2ce543d6098135b4edd1482cef466d456c148f1e6d",
+          "unchanged": true
+        },
+        {
+          "position": 40,
+          "event": "rejected",
+          "version": 1,
+          "digest": "0a4383999f5e76aeefecf12e97910d0fdf89130c48c9e942145008aeff1061b0",
+          "unchanged": true
+        },
+        {
+          "position": 46,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "a4f132d855da346d16d4e8a353c8ae8f9f63186437edfdfcb26c68e111d42472"
+        },
+        {
+          "position": 49,
+          "event": "repaired",
+          "version": 1,
+          "digest": "59f957052bfddc4e9f2fbacd2b25894a14e5d583475b321cf508247477543fdb",
+          "enabled": false
+        },
+        {
+          "position": 59,
+          "event": "restored",
+          "id": "org.example.notes",
+          "digest": "59f957052bfddc4e9f2fbacd2b25894a14e5d583475b321cf508247477543fdb"
+        },
+        {
+          "position": 63,
+          "event": "restored",
+          "id": "org.example.scribe",
+          "digest": "b4281a0270b599e5beae264974445b2be60ebdba21781b7aade66da4f9982373"
+        },
+        {
+          "position": 64,
+          "event": "complete",
+          "exact_repair": true,
+          "disabled_preserved": true,
+          "both_notes_restored": true,
+          "desktop_exit": 0
+        }
+      ],
+      "images": {
+        "over-1/isolated.png": "715735e352ae833aceb8bfa9eed605082311f1ae9d02805da512b45fc55a70fc",
+        "over-1/unaffected-opened.png": "143667f556f98ddde27f02a79845531bc29d3db788047388fa0c174cf73128f7",
+        "over-1/update-rejected.png": "22de691159e79d744812de70ccf4720fab1295ba6c7dc3dcc76b26030304aff6",
+        "over-1/same-version-rejected.png": "407791680c4dfec8448e2af0bf796cc10ee1fdc6f7dd1b7c5264964b69525b7b",
+        "over-1/review.png": "b9c3dd4bd173734353f0d25245ff7b81734aa9d95a94055cb0738a7b1828965c",
+        "over-1/repaired.png": "ff6470abf033d4f0cb48b6c392fbaf20f952eaa5cefc83a18cdb1a02376d807e",
+        "over-1/enabled-result.png": "14521f2826db176be5859bf061f36069f3223980bf5e7313168ac516b8c99333",
+        "over-1/recovered-opened.png": "ee746dd857539ee60cafc02552a4886efc382e99061c916f39ea9254643ac65a",
+        "over-1/neighbor-opened.png": "143667f556f98ddde27f02a79845531bc29d3db788047388fa0c174cf73128f7"
+      }
+    },
+    "stale-1": {
+      "scope": "复用与 replay-1 相同的公开测试包，在新用户目录进行故障隔离。确认修复前原子替换故障文件，保持内容、大小与 SHA-256，改变文件身份。旧确认被拒绝，再次验证公钥指纹与签名后恢复，原停用状态保留，手动启用后两份笔记都能读回。",
+      "entry": "run-linux-manager.py --repair 的 repair 函数，确认期间替换",
+      "first_frame_utc": "2026-12-19T23:45:44Z",
+      "summary_written_utc": "2026-12-19T23:53:58Z",
+      "raw_summary_sha256": "6e43e2ad90177df1aab8c74a03ac972df55954d6a02916ce758bc86fef11545a",
+      "desktop_sha256": "124950797c0ee55c54e832ec971014d1c4b557b5feb9e3a0b869b19ae1e9c119",
+      "cli_sha256": "de1e92c439905e81c05a5d633edb5ea0b728774863321889fd146ad680dac17e",
+      "sdk_sha256": "6e352fbd37ae9ea9a8ceb90c3f2945ec83b8deab62d21d2281c18e8626fef7e0",
+      "event_count": 70,
+      "event_counts": {
+        "created": 1,
+        "signed": 3,
+        "verified": 1,
+        "frame": 27,
+        "edited": 2,
+        "saved": 2,
+        "confirmed": 2,
+        "damaged": 1,
+        "click": 17,
+        "restored": 3,
+        "file": 4,
+        "rejected": 2,
+        "trusted-fingerprint": 2,
+        "expired-review-rejected": 1,
+        "repaired": 1,
+        "complete": 1
+      },
+      "events": [
+        {
+          "position": 1,
+          "event": "created",
+          "release_sha256": "f368eac3b49a33cb0126e3c66ecf0cd9918be771c9c7bfce643931bb84c82fed"
+        },
+        {
+          "position": 2,
+          "event": "signed",
+          "version": 1,
+          "sha256": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67"
+        },
+        {
+          "position": 3,
+          "event": "signed",
+          "version": 2,
+          "sha256": "d7f99271efc859ca18bf8d02b2cd3ecd7a94aeb1617e1db2a6d15f2dca949959"
+        },
+        {
+          "position": 4,
+          "event": "signed",
+          "version": 1,
+          "sha256": "1fb1028c41ac20f45ce4f956ab7dbe6d4b950e35972276cfacf613c1bc00c4d6"
+        },
+        {
+          "position": 5,
+          "event": "verified",
+          "publisher_sha256": "672fc165926955309c8a53853150abfad3cb3d02ebde58855858c7fcc46676ca",
+          "versions": [
+            1,
+            2
+          ]
+        },
+        {
+          "position": 8,
+          "event": "edited",
+          "characters": 11,
+          "blurred": true
+        },
+        {
+          "position": 10,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 11,
+          "event": "confirmed",
+          "id": "org.example.notes",
+          "digest": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67",
+          "publisher": "672fc165926955309c8a53853150abfad3cb3d02ebde58855858c7fcc46676ca"
+        },
+        {
+          "position": 14,
+          "event": "edited",
+          "characters": 10,
+          "blurred": true
+        },
+        {
+          "position": 16,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 17,
+          "event": "confirmed",
+          "id": "org.example.scribe",
+          "digest": "f080310872461b2d3ec7772ee541ed9ed76904655a7cdeadecc7fb7dbb758153",
+          "publisher": "adaa726d8a95b92d064709aff09354cd66dd414df9c6d43a6a866b21214d2cd9"
+        },
+        {
+          "position": 18,
+          "event": "damaged",
+          "id": "org.example.notes",
+          "enabled": false,
+          "fault": "bit-flip",
+          "original_sha256": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67",
+          "bytes": 73931,
+          "sha256": "27101f723013f1dd3ec87ed967b787fc7765622ebe7553558f91916c342d4492"
+        },
+        {
+          "position": 23,
+          "event": "restored",
+          "id": "org.example.scribe",
+          "digest": "f080310872461b2d3ec7772ee541ed9ed76904655a7cdeadecc7fb7dbb758153"
+        },
+        {
+          "position": 34,
+          "event": "rejected",
+          "version": 2,
+          "digest": "d7f99271efc859ca18bf8d02b2cd3ecd7a94aeb1617e1db2a6d15f2dca949959",
+          "unchanged": true
+        },
+        {
+          "position": 40,
+          "event": "rejected",
+          "version": 1,
+          "digest": "1fb1028c41ac20f45ce4f956ab7dbe6d4b950e35972276cfacf613c1bc00c4d6",
+          "unchanged": true
+        },
+        {
+          "position": 46,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "672fc165926955309c8a53853150abfad3cb3d02ebde58855858c7fcc46676ca"
+        },
+        {
+          "position": 49,
+          "event": "expired-review-rejected",
+          "same_bytes": true,
+          "changed_identity": true
+        },
+        {
+          "position": 52,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "672fc165926955309c8a53853150abfad3cb3d02ebde58855858c7fcc46676ca"
+        },
+        {
+          "position": 55,
+          "event": "repaired",
+          "version": 1,
+          "digest": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67",
+          "enabled": false
+        },
+        {
+          "position": 65,
+          "event": "restored",
+          "id": "org.example.notes",
+          "digest": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67"
+        },
+        {
+          "position": 69,
+          "event": "restored",
+          "id": "org.example.scribe",
+          "digest": "f080310872461b2d3ec7772ee541ed9ed76904655a7cdeadecc7fb7dbb758153"
+        },
+        {
+          "position": 70,
+          "event": "complete",
+          "exact_repair": true,
+          "disabled_preserved": true,
+          "both_notes_restored": true,
+          "desktop_exit": 0
+        }
+      ],
+      "images": {
+        "stale-1/review.png": "31a6ccfb348ed38a349cf9869d42f666eb4c79016e782f2b2825608949b77edb",
+        "stale-1/expired.png": "ecf8100241283a5e5a5b09cb319307765ec2ee7a80567b1ccb6caba6f9c6630b",
+        "stale-1/review-again.png": "31a6ccfb348ed38a349cf9869d42f666eb4c79016e782f2b2825608949b77edb",
+        "stale-1/repaired.png": "ff6470abf033d4f0cb48b6c392fbaf20f952eaa5cefc83a18cdb1a02376d807e",
+        "stale-1/enabled-result.png": "08bac622c883eba91d40044f0debef617748065f1e35da95c09ebfdeca4bf6f3",
+        "stale-1/recovered-opened.png": "a6fa440c3526e7f6f158608c2569633a67243823865d1460b9d4723df2a61b87",
+        "stale-1/neighbor-opened.png": "a293fae19524110617902287b82db953871bc8e6ccade89762b75a70c8b341f5"
+      }
+    },
+    "broken-1": {
+      "scope": "复用与 replay-1 相同的公开测试包。另一个签名者的公钥和仅更改签名末字节的副本先后被拒绝，安装列表仍为空。重新选择原文件后，核对应用 ID 与完整指纹，再安装、输入、保存、删除应用及数据。本项不包含升级与回退。",
+      "entry": "run-linux-manager.py 的 Manager.review、open、change 子流程",
+      "first_frame_utc": "2026-12-19T23:54:49Z",
+      "summary_written_utc": "2026-12-20T00:03:29Z",
+      "raw_summary_sha256": "ee247a15bc119fbbdd5c80576c493ce60f6ffd42000caeeefbcd057ebfd7af80",
+      "desktop_sha256": "124950797c0ee55c54e832ec971014d1c4b557b5feb9e3a0b869b19ae1e9c119",
+      "cli_sha256": "de1e92c439905e81c05a5d633edb5ea0b728774863321889fd146ad680dac17e",
+      "sdk_sha256": "6e352fbd37ae9ea9a8ceb90c3f2945ec83b8deab62d21d2281c18e8626fef7e0",
+      "event_count": 65,
+      "event_counts": {
+        "created": 1,
+        "signed": 3,
+        "verified": 1,
+        "frame": 24,
+        "click": 17,
+        "empty": 3,
+        "file": 6,
+        "corrupt-copy-rejected": 1,
+        "compact": 1,
+        "trusted-fingerprint": 1,
+        "selected": 3,
+        "opened-selection": 1,
+        "edited": 1,
+        "saved": 1,
+        "complete": 1
+      },
+      "events": [
+        {
+          "position": 1,
+          "event": "created",
+          "release_sha256": "f368eac3b49a33cb0126e3c66ecf0cd9918be771c9c7bfce643931bb84c82fed"
+        },
+        {
+          "position": 2,
+          "event": "signed",
+          "version": 1,
+          "sha256": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67"
+        },
+        {
+          "position": 3,
+          "event": "signed",
+          "version": 2,
+          "sha256": "d7f99271efc859ca18bf8d02b2cd3ecd7a94aeb1617e1db2a6d15f2dca949959"
+        },
+        {
+          "position": 4,
+          "event": "signed",
+          "version": 1,
+          "sha256": "1fb1028c41ac20f45ce4f956ab7dbe6d4b950e35972276cfacf613c1bc00c4d6"
+        },
+        {
+          "position": 5,
+          "event": "verified",
+          "publisher_sha256": "672fc165926955309c8a53853150abfad3cb3d02ebde58855858c7fcc46676ca",
+          "versions": [
+            1,
+            2
+          ]
+        },
+        {
+          "position": 11,
+          "event": "empty"
+        },
+        {
+          "position": 25,
+          "event": "empty"
+        },
+        {
+          "position": 34,
+          "event": "empty"
+        },
+        {
+          "position": 35,
+          "event": "corrupt-copy-rejected",
+          "version": 1,
+          "original": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67",
+          "damaged": "27101f723013f1dd3ec87ed967b787fc7765622ebe7553558f91916c342d4492"
+        },
+        {
+          "position": 43,
+          "event": "compact",
+          "width": 320,
+          "height": 568,
+          "fingerprint": "672fc165926955309c8a53853150abfad3cb3d02ebde58855858c7fcc46676ca"
+        },
+        {
+          "position": 45,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "672fc165926955309c8a53853150abfad3cb3d02ebde58855858c7fcc46676ca"
+        },
+        {
+          "position": 48,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": null
+        },
+        {
+          "position": 50,
+          "event": "opened-selection",
+          "id": "org.example.notes",
+          "version": 1,
+          "digest": "efc3a0411f5d3d957024ca735e003411d0fcf371c6a2e1318d571a85845b6b67"
+        },
+        {
+          "position": 53,
+          "event": "edited",
+          "characters": 11,
+          "blurred": true
+        },
+        {
+          "position": 55,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 57,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 64,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 65,
+          "event": "complete",
+          "app_removed": true,
+          "private_data_removed": true,
+          "desktop_exit": 0
+        }
+      ],
+      "images": {
+        "broken-1/wrong-key-rejected.png": "5cfff06f3b5ac48a4bc036c2b02799c0c631c375f137625d282ce546bbf42421",
+        "broken-1/broken-copy-rejected.png": "fe4964ef5cd32321a8a8dc7b9ac395d5f3e633047b7b92a5806f4cd308753ef2",
+        "broken-1/original-files.png": "86860b11796bffd89503927461aa5dc71b30580243c6469c0e50369bbb0a20b5",
+        "broken-1/compact-review.png": "12dac110067d94abc90674b3a88513f11aac4357b9822437975b455f66ce3f73",
+        "broken-1/first-saved.png": "f145f4a9d7c4e435be290f3792d6c254a85c1d4ed59280ede7205013c67677a4",
+        "broken-1/cleanup-result.png": "2dc842640281a5b7c5424ff99e399113bb1723dac1f45635f9779d02af3b2958"
+      }
+    },
+    "purge-1": {
+      "scope": "复用 over-1 的首个公开原包。通过 --install 和 --publisher-key 预选文件，320 × 568 真窗核对身份及指纹。保存后选择保留数据卸载，先取消清理再显式删除保留数据。关闭管理器，重新安装后应用为空。子应用使用其默认窗口尺寸。",
+      "entry": "cavetto --install --publisher-key 两次独立管理器启动，XTEST 选择与键盘输入",
+      "first_frame_utc": "2026-12-19T23:54:13Z",
+      "summary_written_utc": "2026-12-20T00:00:36Z",
+      "raw_summary_sha256": "76e06a14667e7e875fe020053853d3e795d62841712bf463455fd28568860f68",
+      "desktop_sha256": "5e3640f9e1c8df09666c67616e106dda17832b0a7f2d0d8e125a3327cfb92ae2",
+      "cli_sha256": "ca0fcba4647a4e9cd5522caf7c11902c02218d1086a7068cbb1060500fd3b1ef",
+      "sdk_sha256": "c99ec2087d595545747630f3d443d796cde788d6fe51568074211ab845c3fa6e",
+      "event_count": 64,
+      "event_counts": {
+        "verified": 1,
+        "frame": 27,
+        "empty": 1,
+        "click": 17,
+        "trusted-fingerprint": 2,
+        "selected": 9,
+        "opened-selection": 2,
+        "edited": 1,
+        "saved": 1,
+        "desktop-closed": 2,
+        "complete": 1
+      },
+      "events": [
+        {
+          "position": 1,
+          "event": "verified",
+          "publisher_sha256": "a4f132d855da346d16d4e8a353c8ae8f9f63186437edfdfcb26c68e111d42472",
+          "versions": [
+            1
+          ]
+        },
+        {
+          "position": 3,
+          "event": "empty"
+        },
+        {
+          "position": 6,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "a4f132d855da346d16d4e8a353c8ae8f9f63186437edfdfcb26c68e111d42472"
+        },
+        {
+          "position": 10,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": null
+        },
+        {
+          "position": 12,
+          "event": "opened-selection",
+          "id": "org.example.notes",
+          "version": 1,
+          "digest": "59f957052bfddc4e9f2fbacd2b25894a14e5d583475b321cf508247477543fdb"
+        },
+        {
+          "position": 15,
+          "event": "edited",
+          "characters": 11,
+          "blurred": true
+        },
+        {
+          "position": 17,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 19,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 27,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": true,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 34,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": true,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 39,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 40,
+          "event": "desktop-closed",
+          "session": "initial",
+          "exit": 0
+        },
+        {
+          "position": 42,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 45,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "a4f132d855da346d16d4e8a353c8ae8f9f63186437edfdfcb26c68e111d42472"
+        },
+        {
+          "position": 49,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": null
+        },
+        {
+          "position": 51,
+          "event": "opened-selection",
+          "id": "org.example.notes",
+          "version": 1,
+          "digest": "59f957052bfddc4e9f2fbacd2b25894a14e5d583475b321cf508247477543fdb"
+        },
+        {
+          "position": 54,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 62,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 63,
+          "event": "desktop-closed",
+          "session": "reinstall",
+          "exit": 0
+        },
+        {
+          "position": 64,
+          "event": "complete",
+          "desktop_exit": 0,
+          "app_removed": true,
+          "private_data_removed": true
+        }
+      ],
+      "images": {
+        "purge-1/initial-preselected.png": "bb287bc8cc27a504e4b7602590ee830c47a58de9c7d2b21f9056e00121b4cab3",
+        "purge-1/initial-review.png": "cad2a96b23e0a2fb1603bde41ecba651473973eb0abd94a6cf75d8151e887573",
+        "purge-1/initial-actions.png": "81919b7b606bfa827afc495f4bfe05e4fdcc03c89eed8d518e9716dd1bf56cda",
+        "purge-1/initial-application-saved.png": "e8b211f0fd0b89f3f35a2351cb2d9f92988d1609df1b3be517f1ae6dfb734fa7",
+        "purge-1/initial-keep.png": "f5611b6bcdc7eaa62f9c9223fd7f3699496fdfbc2dd6e581ee37fb38a9d8cf0c",
+        "purge-1/initial-purge-cancel.png": "c546e059772500f3ccd7778d1c86eff844cb4248b36514c5ea4bd55cc2fd5706",
+        "purge-1/initial-purged.png": "f59d6a9ed665091e80074b24585ba49d192c47cc1ee3c0bbc0d279bf30982e34",
+        "purge-1/reinstall-application-opened.png": "02781e9d5fab4e8d210c73ac940c05bfba86ad72f7c7b882da4a1b57a95f546c",
+        "purge-1/reinstall-purged.png": "66a509b0d603dd6f20a754ccee9cec43534d88b86e3e1871beff828994bb126d"
+      }
+    },
+    "narrow-1": {
+      "scope": "用新 SDK 项目和独立临时签名重跑窄窗脚本。管理器使用 320 × 568 客户区，预选文件后显式验证和确认，保存一份笔记。保留卸载并取消清理后确认元数据仍保留，第二次明确清理。进程正常退出后重新安装，新应用中没有旧笔记。",
+      "entry": "run-linux-manager.py --compact",
+      "first_frame_utc": "2026-12-20T00:06:10Z",
+      "summary_written_utc": "2026-12-20T00:10:07Z",
+      "raw_summary_sha256": "1f2421e5e0c20c3b48022c543983417bea0cc77a9e92b98f3a60c375f9168a96",
+      "desktop_sha256": "5e3640f9e1c8df09666c67616e106dda17832b0a7f2d0d8e125a3327cfb92ae2",
+      "cli_sha256": "ca0fcba4647a4e9cd5522caf7c11902c02218d1086a7068cbb1060500fd3b1ef",
+      "sdk_sha256": "4e69657ad0aa4e2ecad00e79870bd1a38279e8ff934fc2fdacfd917cb61f2823",
+      "event_count": 67,
+      "event_counts": {
+        "created": 1,
+        "signed": 2,
+        "verified": 1,
+        "frame": 27,
+        "empty": 1,
+        "click": 17,
+        "trusted-fingerprint": 2,
+        "selected": 9,
+        "opened-selection": 2,
+        "edited": 1,
+        "saved": 1,
+        "desktop-closed": 2,
+        "complete": 1
+      },
+      "events": [
+        {
+          "position": 1,
+          "event": "created",
+          "release_sha256": "8d5682eac27b3abd4155ae2ca3105930af0e3ce67b749cbc95e21fc863b425fc"
+        },
+        {
+          "position": 2,
+          "event": "signed",
+          "version": 1,
+          "sha256": "71f523e5e0ced1fb327babdaaedb9fd554429a346a963467a9021bd85d3612e2"
+        },
+        {
+          "position": 3,
+          "event": "signed",
+          "version": 2,
+          "sha256": "592b464dd8bc968702eada0bf91b66c77c7318a4b8bc3eebe65785fe5aac1906"
+        },
+        {
+          "position": 4,
+          "event": "verified",
+          "publisher_sha256": "dbb4aac6a4a15f48258bcec0a98cd72b262421bb27278006d417d2ac7eafd5ee",
+          "versions": [
+            1
+          ]
+        },
+        {
+          "position": 6,
+          "event": "empty"
+        },
+        {
+          "position": 9,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "dbb4aac6a4a15f48258bcec0a98cd72b262421bb27278006d417d2ac7eafd5ee"
+        },
+        {
+          "position": 13,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": null
+        },
+        {
+          "position": 15,
+          "event": "opened-selection",
+          "id": "org.example.notes",
+          "version": 1,
+          "digest": "71f523e5e0ced1fb327babdaaedb9fd554429a346a963467a9021bd85d3612e2"
+        },
+        {
+          "position": 18,
+          "event": "edited",
+          "characters": 11,
+          "blurred": true
+        },
+        {
+          "position": 20,
+          "event": "saved",
+          "version": 1
+        },
+        {
+          "position": 22,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 30,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": true,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 37,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": true,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 42,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 43,
+          "event": "desktop-closed",
+          "session": "initial",
+          "exit": 0
+        },
+        {
+          "position": 45,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 48,
+          "event": "trusted-fingerprint",
+          "version": 1,
+          "sha256": "dbb4aac6a4a15f48258bcec0a98cd72b262421bb27278006d417d2ac7eafd5ee"
+        },
+        {
+          "position": 52,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": true,
+          "previous": null
+        },
+        {
+          "position": 54,
+          "event": "opened-selection",
+          "id": "org.example.notes",
+          "version": 1,
+          "digest": "71f523e5e0ced1fb327babdaaedb9fd554429a346a963467a9021bd85d3612e2"
+        },
+        {
+          "position": 57,
+          "event": "selected",
+          "highest": 1,
+          "version": 1,
+          "installed": true,
+          "enabled": true,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 65,
+          "event": "selected",
+          "highest": 1,
+          "version": null,
+          "installed": false,
+          "enabled": false,
+          "sandbox_retained": false,
+          "needs_confirmation": false,
+          "previous": null
+        },
+        {
+          "position": 66,
+          "event": "desktop-closed",
+          "session": "reinstall",
+          "exit": 0
+        },
+        {
+          "position": 67,
+          "event": "complete",
+          "desktop_exit": 0,
+          "app_removed": true,
+          "private_data_removed": true
+        }
+      ],
+      "images": {
+        "narrow-1/initial-review.png": "080a009224dc6ccd2f13fcd6d07584e05635b7f65df3d76713736912035e1d38",
+        "narrow-1/initial-confirm.png": "447cd50da82ad4e4b624c92f52ee183aeb8be8c3e460c1c5430a42b6be4341c6",
+        "narrow-1/initial-purge-confirm.png": "0a1f2d3a1073a5a198e55b25e01844f29c760bab0bbe9610a7ca2fc4c369cd2d",
+        "narrow-1/initial-purge-cancel.png": "c546e059772500f3ccd7778d1c86eff844cb4248b36514c5ea4bd55cc2fd5706",
+        "narrow-1/initial-purged.png": "f59d6a9ed665091e80074b24585ba49d192c47cc1ee3c0bbc0d279bf30982e34",
+        "narrow-1/reinstall-application-opened.png": "02781e9d5fab4e8d210c73ac940c05bfba86ad72f7c7b882da4a1b57a95f546c",
+        "narrow-1/reinstall-purged.png": "66a509b0d603dd6f20a754ccee9cec43534d88b86e3e1871beff828994bb126d"
+      }
+    }
+  }
+}

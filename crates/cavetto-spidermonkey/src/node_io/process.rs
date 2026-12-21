@@ -37,11 +37,43 @@ pub(super) struct Launcher {
     slots: Arc<tokio::sync::Semaphore>,
 }
 
+// Keep the trusted bootstrap private to one parent generation. Only a file
+// in a fresh command directory is handed off, never a live JS object or VM.
+struct EntryBootstrap {
+    cache: Arc<crate::stencil::StencilCache>,
+    _directory: tempfile::TempDir,
+}
+
+impl EntryBootstrap {
+    fn new() -> io::Result<Self> {
+        let directory = tempfile::Builder::new()
+            .prefix("cavetto-entry-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        let cache = crate::stencil::StencilCache::in_directory(
+            directory.path().to_owned(),
+            &crate::spidermonkey::version(),
+        );
+        Ok(Self {
+            cache: Arc::new(cache),
+            _directory: directory,
+        })
+    }
+}
+
 pub(crate) struct WorkerEntry {
+    compiled: Option<EntryBootstrap>,
     launcher: Launcher,
     bootstrap: String,
     source: String,
     argv: Vec<String>,
+}
+
+struct LaunchSource<'a> {
+    bootstrap: &'a str,
+    source: &'a str,
+    argv: &'a [String],
+    compiled: Option<&'a EntryBootstrap>,
 }
 
 struct Pending {
@@ -215,6 +247,15 @@ impl NodeIo {
         argv: &[String],
     ) -> Arc<WorkerEntry> {
         Arc::new(WorkerEntry {
+            compiled: match EntryBootstrap::new() {
+                Ok(compiled) => Some(compiled),
+                Err(error) => {
+                    self.metrics
+                        .entry_cache_error
+                        .get_or_init(|| ("create", error.kind()));
+                    None
+                }
+            },
             launcher: self.launcher(),
             bootstrap: bootstrap.into(),
             source: source.into(),
@@ -308,12 +349,22 @@ impl NodeIo {
         bootstrap: &str,
         source: &str,
         argv: &[String],
+        worker: Option<&WorkerEntry>,
         request: &Value,
         synchronous: bool,
     ) -> io::Result<Value> {
         let pending = self
             .launcher()
-            .start_entry(bootstrap, source, argv, request, None)?;
+            .start_entry(
+                LaunchSource {
+                    bootstrap,
+                    source,
+                    argv,
+                    compiled: worker.and_then(|worker| worker.compiled.as_ref()),
+                },
+                request,
+                None,
+            )?;
         self.dispatch(pending, synchronous, None)
     }
 
@@ -359,7 +410,11 @@ impl NodeIo {
         // A failed launch can still enqueue EOF. Do not reuse its channel id.
         let pending = self
             .launcher()
-            .start_entry(bootstrap, source, argv, request, Some((worker, peer, role)))
+            .start_entry(
+                LaunchSource { bootstrap, source, argv, compiled: None },
+                request,
+                Some((worker, peer, role)),
+            )
             .inspect_err(|_| self.next += 1)?;
         self.channels.insert(id, channel);
         self.dispatch(pending, false, Some(reader))
@@ -467,10 +522,23 @@ impl CommandWait {
 }
 
 impl WorkerEntry {
+    pub(crate) fn bootstrap_cache(&self) -> Option<Arc<crate::stencil::StencilCache>> {
+        self.compiled.as_ref().map(|entry| entry.cache.clone())
+    }
+
     pub(crate) fn spawn_sync(&self, request: &Value, wait: &CommandWait) -> Value {
         match self
             .launcher
-            .start_entry(&self.bootstrap, &self.source, &self.argv, request, None)
+            .start_entry(
+                LaunchSource {
+                    bootstrap: &self.bootstrap,
+                    source: &self.source,
+                    argv: &self.argv,
+                    compiled: self.compiled.as_ref(),
+                },
+                request,
+                None,
+            )
         {
             Ok(pending) => wait.measure(|| self.launcher.wait(pending)),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => json!({"error":"EAGAIN"}),
@@ -482,14 +550,12 @@ impl WorkerEntry {
 impl Launcher {
     fn start_entry(
         &self,
-        bootstrap: &str,
-        source: &str,
-        argv: &[String],
+        entry: LaunchSource<'_>,
         request: &Value,
         ipc: Option<(u64, std::os::fd::OwnedFd, ClusterRole)>,
     ) -> io::Result<Pending> {
-        if argv.is_empty()
-            || json!(argv) != request[0]
+        if entry.argv.is_empty()
+            || json!(entry.argv) != request[0]
             || !self
                 .permissions
                 .evaluate(&self.ctx, PROCESS_CAPABILITY, None, None, false)
@@ -512,7 +578,7 @@ impl Launcher {
         }
         self.start(
             Command::new("/proc/self/exe"),
-            Some((bootstrap, source, argv, env)),
+            Some((entry, env)),
             timeout,
             limit,
             ipc,
@@ -522,7 +588,7 @@ impl Launcher {
     fn start(
         &self,
         mut command: Command,
-        entry: Option<(&str, &str, &[String], &Value)>,
+        entry: Option<(LaunchSource<'_>, &Value)>,
         timeout: u64,
         limit: usize,
         ipc: Option<(u64, std::os::fd::OwnedFd, ClusterRole)>,
@@ -544,7 +610,7 @@ impl Launcher {
             builder.tempdir()?
         };
         command.env_clear();
-        let stdout_file = if let Some((bootstrap, source, argv, env)) = entry {
+        let stdout_file = if let Some((entry, env)) = entry {
             // This is application data. Do not install it in the native process
             // environment or expose it on the command line.
             if !env.is_null() {
@@ -553,12 +619,23 @@ impl Launcher {
                     serde_json::to_vec(env)?,
                 )?;
             }
-            std::fs::write(directory.path().join("bootstrap.js"), bootstrap)?;
-            std::fs::write(directory.path().join("entry.js"), source)?;
+            std::fs::write(directory.path().join("bootstrap.js"), entry.bootstrap)?;
+            std::fs::write(directory.path().join("entry.js"), entry.source)?;
+            if let Some(compiled) = entry.compiled {
+                // Linking is optional. The child always receives and checks the source.
+                if let Err(error) = compiled
+                    .cache
+                    .stage_entry_bootstrap(&directory.path().join("state"))
+                {
+                    self.metrics
+                        .entry_cache_error
+                        .get_or_init(|| ("stage", error.kind()));
+                }
+            }
             let out = tempfile::tempfile()?;
             command
                 .args(["bootstrap.js", "entry.js", "state", "--node-compat-child"])
-                .arg(serde_json::to_string(argv)?)
+                .arg(serde_json::to_string(&entry.argv)?)
                 .stdout(Stdio::from(out.try_clone()?));
             Some(out)
         } else {
@@ -668,6 +745,43 @@ impl NodeIo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_bootstrap_verifies_the_private_handoff_without_sharing_app_cache() {
+        let parent = EntryBootstrap::new().unwrap();
+        let child = tempfile::tempdir().unwrap();
+        let state = child.path().join("state");
+        let app = crate::stencil::StencilCache::open(
+            crate::stencil::dir_opt(&state),
+            &crate::spidermonkey::version(),
+        )
+        .unwrap();
+        let name = crate::stencil::NODE_BOOTSTRAP;
+        app.write_atomic(name, "host", b"application").unwrap();
+        let cache = app.entry_bootstrap();
+        assert!(cache.read_verified(name, "host").unwrap().is_none());
+        parent
+            .cache
+            .write_atomic(name, "host", b"compiled")
+            .unwrap();
+        parent.cache.stage_entry_bootstrap(&state).unwrap();
+        assert_eq!(
+            cache.read_verified(name, "host").unwrap().unwrap(),
+            b"compiled"
+        );
+        assert!(cache.read_verified(name, "changed").is_err());
+        assert!(cache.read_verified(name, "host").unwrap().is_none());
+        parent.cache.stage_entry_bootstrap(&state).unwrap();
+        drop(parent);
+        assert_eq!(
+            cache.read_verified(name, "host").unwrap().unwrap(),
+            b"compiled"
+        );
+        assert_eq!(
+            app.read_verified(name, "host").unwrap().unwrap(),
+            b"application"
+        );
+    }
 
     #[test]
     fn command_wait_only_counts_native_time_in_the_current_turn() {

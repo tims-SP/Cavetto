@@ -7,12 +7,12 @@
 
 ## 1. Purpose
 
-Provide a framework-neutral, strongly-typed retained UI `Scene` graph and atomic mutation batch engine shared across JS adapters (`shared/scene.js`) and Rust host runtimes (`crates/cavetto-scene-mutation`). It decouples framework reactivity from [GPUI](../../specs/gpui-backend.md) rendering so malformed batches never leave a half-mutated UI tree visible.
+Provide a framework-neutral, strongly-typed retained UI `Scene` graph and atomic mutation batch engine shared across JS adapters (`shared/scene.js`) and Rust host runtimes (`crates/cavetto-scene-mutation`). It decouples framework reactivity from [Rune](../../specs/rune-backend.md) rendering so malformed batches never leave a half-mutated UI tree visible.
 
 ## 2. Actors & Scenarios
 
 - **Application Framework Renderer**: Translate framework node operations into compact positional JSON arrays (`["create", ...]`) or tagged objects (`{"op": "create", ...}`) via `shared/scene.js` `flush()`.
-- **Native / Mobile / Web Host Runtimes**: Decode incoming batches into [`Mutation`](../../../crates/cavetto-scene-mutation/src/lib.rs#L9-L39) values and apply them transactionally to [`Scene`](../../../crates/cavetto-scene-mutation/src/lib.rs#L201-L205).
+- **Native / Mobile / Web Host Runtimes**: Decode incoming batches into [`Mutation`](../../../crates/cavetto-scene-mutation/src/lib.rs::Mutation) values and apply them transactionally to [`Scene`](../../../crates/cavetto-scene-mutation/src/lib.rs::Scene).
 - **Benchmark Control Runners**: Build deterministic `matched_control_init()` and `matched_control_batch()` workloads directly in Rust.
 
 ## 3. Preconditions
@@ -45,7 +45,7 @@ Provide a framework-neutral, strongly-typed retained UI `Scene` graph and atomic
 ## 6. Failure Semantics & Constraints
 
 - **Atomic Rollback**: Any decode error or mid-batch invariant violation (duplicate ID, unsupported node kind, missing node, self-parenting, ancestor cycle, invalid `before` anchor, `remove` parent mismatch, `text` applied to non-`text`/`comment` node) aborts the entire batch and leaves `nodes`, `root`, and `operations()` unchanged.
-- **Boundary Scope**: `Scene` only records boolean event-listener presence; full listener lifecycle identity, stable public ID projection, and monotonic `Scene` revision tracking for GPUI Host rendering extend on top of this engine under [`FTR-SCN-002`](FTR-SCN-002-cavetto-gpui-host-renderer.md) and [`FTR-INP-003`](../feature-catalog.md#ftr-inp-003).
+- **Boundary Scope**: `Scene` only records boolean event-listener presence; full listener lifecycle identity, stable public ID projection, and monotonic `Scene` revision tracking for Rune Host rendering extend on top of this engine under [`FTR-SCN-002`](FTR-SCN-002-cavetto-rune-host-renderer.md) and [`FTR-INP-003`](../feature-catalog.md#ftr-inp-003).
 
 ## 7. Acceptance Criteria
 

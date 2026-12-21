@@ -2,6 +2,7 @@
 use super::node_server::{NodeServer, LISTEN_CAPABILITY, UNIX_LISTEN};
 #[cfg(feature = "node-compat")]
 use super::node_tasks::{NodeTasks, DNS_CAPABILITY, FS_CAPABILITY};
+mod picker;
 use super::spidermonkey::{self, Input, Worker};
 #[cfg(feature = "devtools")]
 use super::DebugControl;
@@ -24,6 +25,7 @@ use cavetto_core::{
 };
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use mozjs::rust::{JSEngine, JSEngineHandle};
+pub use picker::PickerRequest;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -61,20 +63,7 @@ impl Host {
                 if !active && action == "set" {
                     return Err("cannot write during staged activation".into());
                 }
-                let input = payload
-                    .filter(|s| s.len() <= 65536)
-                    .ok_or("invalid storage request")?;
-                let data: serde_json::Value =
-                    serde_json::from_str(&input).map_err(|_| "invalid storage JSON")?;
-                let key = data["key"]
-                    .as_str()
-                    .filter(|k| !k.is_empty() && k.len() <= 256)
-                    .ok_or("invalid key")?;
-                if action == "set" {
-                    serde_json::json!({"key":key,"value":data.get("value").ok_or("missing value")?})
-                } else {
-                    serde_json::json!({"key":key})
-                }
+                super::project_storage_request(action, payload.as_deref())?
             }
             _ => return Err("capability denied".into()),
         };
@@ -82,13 +71,44 @@ impl Host {
     }
 }
 
+// Installed applications already supply their verified storage directory.
+// Standalone VMs keep the legacy storage base and its node-files subdirectory.
+#[derive(Clone)]
+enum AppStorage {
+    Standalone(PathBuf),
+    Installed(PathBuf),
+    Signed(PathBuf, Arc<cavetto_core::app::InstalledApp>),
+}
+
+impl AppStorage {
+    fn directory(&self) -> &std::path::Path {
+        match self {
+            Self::Standalone(path) | Self::Installed(path) | Self::Signed(path, _) => path,
+        }
+    }
+
+    #[cfg(feature = "node-compat")]
+    fn sandbox(&self) -> &std::path::Path {
+        match self {
+            Self::Standalone(path) => path,
+            Self::Installed(storage) | Self::Signed(storage, _) => {
+                storage.parent().expect("installed storage has a sandbox")
+            }
+        }
+    }
+}
+
+/// Latest inspector values keyed by module for one application turn.
+#[cfg(feature = "devtools")]
+pub type InspectorUpdates = Vec<(String, serde_json::Value)>;
+
 struct Instance {
     target: Target,
     artifact_id: String,
     generation: SourceGeneration,
     worker: Option<Worker>,
     scene: Scene,
-    sandbox_dir: PathBuf,
+    sandbox_dir: AppStorage,
     #[cfg(feature = "node-compat")]
     node_observer: Option<NodeObserver>,
     #[cfg(feature = "node-compat")]
@@ -186,10 +206,15 @@ impl Runtime {
         if turn_budget.is_zero() {
             return Err("a nonzero execution budget is required".into());
         }
+        let acquisition = Instant::now();
         let engine = shared_engine_handle()?;
+        let engine_init_us = acquisition.elapsed().as_micros() as u64;
         let version = spidermonkey::version();
         let cache = Arc::new(StencilCache::open(dir_opt(&spaces.system_root), &version)?);
-        let cache_stats = Arc::new(Mutex::new(StencilCacheStats::default()));
+        let cache_stats = Arc::new(Mutex::new(StencilCacheStats {
+            engine_init_us,
+            ..Default::default()
+        }));
         Ok(Self {
             instances: BTreeMap::new(),
             engine,
@@ -272,7 +297,8 @@ impl Runtime {
     }
 
     pub fn activate(&mut self, bundle: Bundle, declarations: &[&str]) -> Result<Target, String> {
-        self.activate_in_sandbox(bundle, declarations, None)
+        let storage = AppStorage::Standalone(self.app_sandbox_dir(&bundle));
+        self.activate_with_storage(bundle, declarations, storage)
     }
 
     /// Install the trusted configuration factory and the owner's nonblocking wake
@@ -289,11 +315,75 @@ impl Runtime {
         });
     }
 
+    /// Start a verified application in the installed sandbox chosen by the
+    /// trusted host via `Core::app_sandbox_dir`. The VM's temporary grants are
+    /// independent of Core's installation lock and durable grant ownership.
+    ///
+    /// # Errors
+    /// Rejects a missing or redirected sandbox, invalid application, or failed
+    /// worker initialization. No application-supplied path is accepted.
     pub fn activate_in_sandbox(
         &mut self,
         bundle: Bundle,
         declarations: &[&str],
-        sandbox: Option<PathBuf>,
+        sandbox_dir: PathBuf,
+    ) -> Result<Target, String> {
+        let storage = Self::checked_storage(sandbox_dir)?;
+        self.activate_with_storage(bundle, declarations, AppStorage::Installed(storage))
+    }
+
+    /// Start a signed application inside the sandbox recorded by its
+    /// installation, refusing any bundle that does not match that record.
+    ///
+    /// # Errors
+    /// Rejects a bundle whose identity, installation, version, or source
+    /// differs from the installed application, a missing or redirected
+    /// sandbox, an invalid storage directory, or failed worker initialization.
+    pub fn activate_signed_app(
+        &mut self,
+        bundle: Bundle,
+        app: Arc<cavetto_core::app::InstalledApp>,
+    ) -> Result<Target, String> {
+        if bundle.artifact_id != app.info.id
+            || bundle.installation != app.installation
+            || bundle.version != app.info.version
+            || bundle.source != app.source
+        {
+            return Err("bundle does not match the installed application".into());
+        }
+        let storage = Self::checked_storage(app.sandbox_dir.clone())?;
+        let declarations: Vec<&str> = app
+            .info
+            .capabilities
+            .iter()
+            .map(String::as_str)
+            .collect();
+        self.activate_with_storage(
+            bundle,
+            &declarations,
+            AppStorage::Signed(storage, app.clone()),
+        )
+    }
+
+    fn checked_storage(sandbox_dir: PathBuf) -> Result<PathBuf, String> {
+        if !sandbox_dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Err("expected an installed application sandbox".into());
+        }
+        let storage = sandbox_dir.join("storage");
+        match storage.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err("invalid application storage directory".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        Ok(storage)
+    }
+
+    fn activate_with_storage(
+        &mut self,
+        bundle: Bundle,
+        declarations: &[&str],
+        storage: AppStorage,
     ) -> Result<Target, String> {
         let target = Target {
             instance: self.next_instance,
@@ -303,7 +393,8 @@ impl Runtime {
             .next_instance
             .checked_add(1)
             .ok_or("instance id exhausted")?;
-        self.start(target, bundle, declarations, sandbox)
+        let app = self.prepare(target, bundle, declarations, Some(storage))?;
+        Ok(self.install(app))
     }
 
     /// Prepare the new generation before replacing the old one. Access is
@@ -314,6 +405,35 @@ impl Runtime {
         bundle: Bundle,
         declarations: &[&str],
     ) -> Result<Target, String> {
+        let app = self.prepare_reload(old, bundle, declarations)?;
+        Ok(self.install(app))
+    }
+
+    /// Collect the first inspector batch before retiring the current instance.
+    ///
+    /// # Errors
+    /// Identity, startup, inspector or early exit failures discard only the candidate.
+    #[cfg(feature = "devtools")]
+    pub fn reload_with_inspector(
+        &mut self,
+        old: Target,
+        bundle: Bundle,
+        declarations: &[&str],
+    ) -> Result<(Target, InspectorUpdates), String> {
+        let mut app = self.prepare_reload(old, bundle, declarations)?;
+        let updates = app.take_inspector_updates()?;
+        if app.worker.is_none() {
+            return Err("reload candidate exited during inspection".into());
+        }
+        Ok((self.install(app), updates))
+    }
+
+    fn prepare_reload(
+        &mut self,
+        old: Target,
+        bundle: Bundle,
+        declarations: &[&str],
+    ) -> Result<Instance, String> {
         let app = self.lookup(old)?;
         #[cfg(feature = "node-compat")]
         if app.node_observer.is_some() && (!bundle.requires_node() || self.node_apps.is_none()) {
@@ -327,7 +447,7 @@ impl Runtime {
             .generation
             .checked_add(1)
             .ok_or("generation exhausted")?;
-        self.start(
+        self.prepare(
             Target { generation, ..old },
             bundle,
             declarations,
@@ -375,13 +495,14 @@ impl Runtime {
             .next_instance
             .checked_add(1)
             .ok_or("instance id exhausted")?;
-        self.start_inner(
+        let app = self.prepare_inner(
             target,
             bundle,
             &["os.health", "storage.app"],
-            sandbox_dir,
+            sandbox_dir.map(AppStorage::Standalone),
             Some((config, server_contexts)),
-        )
+        )?;
+        Ok(self.install(app))
     }
 
     #[cfg(feature = "node-compat")]
@@ -400,13 +521,14 @@ impl Runtime {
             .generation
             .checked_add(1)
             .ok_or("generation exhausted")?;
-        self.start_inner(
+        let app = self.prepare_inner(
             Target { generation, ..old },
             bundle,
             &["os.health", "storage.app"],
             Some(sandbox_dir),
             Some((config, Vec::new())),
-        )
+        )?;
+        Ok(self.install(app))
     }
 
     #[cfg(feature = "node-compat")]
@@ -536,13 +658,13 @@ impl Runtime {
         }
     }
 
-    fn start(
+    fn prepare(
         &mut self,
         target: Target,
         bundle: Bundle,
         declarations: &[&str],
-        sandbox_override: Option<PathBuf>,
-    ) -> Result<Target, String> {
+        sandbox_override: Option<AppStorage>,
+    ) -> Result<Instance, String> {
         #[cfg(feature = "node-compat")]
         {
             let config = if bundle.requires_node() {
@@ -557,38 +679,47 @@ impl Runtime {
             } else {
                 None
             };
-            self.start_inner(target, bundle, declarations, sandbox_override, config)
+            self.prepare_inner(target, bundle, declarations, sandbox_override, config)
         }
         #[cfg(not(feature = "node-compat"))]
         {
             if bundle.requires_node() {
                 return Err("Node application requires the node-compat host feature".into());
             }
-            self.start_inner(target, bundle, declarations, sandbox_override)
+            self.prepare_inner(target, bundle, declarations, sandbox_override)
         }
     }
 
-    fn start_inner(
+    fn prepare_inner(
         &mut self,
         target: Target,
         bundle: Bundle,
         declarations: &[&str],
-        sandbox_override: Option<PathBuf>,
+        sandbox_override: Option<AppStorage>,
         #[cfg(feature = "node-compat")] node_config: Option<(NodeConfig, Vec<(String, String)>)>,
-    ) -> Result<Target, String> {
+    ) -> Result<Instance, String> {
         let previous = self
             .instances
             .get(&target.instance)
             .map(|old| old.generation.subject());
-        let sandbox_dir = sandbox_override.unwrap_or_else(|| self.app_sandbox_dir(&bundle));
-        let (generation, endpoint) = SourceGeneration::prepare(
-            &bundle.artifact_id,
-            &bundle.installation,
-            bundle.version,
-            previous,
-            sandbox_dir.clone(),
-            declarations,
-        )?;
+        let sandbox_dir = sandbox_override.unwrap_or_else(|| AppStorage::Standalone(self.app_sandbox_dir(&bundle)));
+        let (generation, endpoint) = match &sandbox_dir {
+            AppStorage::Signed(_, app) => {
+                if previous.is_some() {
+                    Err("signed installation cannot be reloaded".to_owned())
+                } else {
+                    SourceGeneration::prepare_installed(app).map_err(|error| error.to_string())
+                }
+            }
+            _ => SourceGeneration::prepare(
+                &bundle.artifact_id,
+                &bundle.installation,
+                bundle.version,
+                previous,
+                sandbox_dir.directory().to_owned(),
+                declarations,
+            ),
+        }?;
         #[cfg(feature = "node-compat")]
         let (node, node_observer) = if let Some((config, server_contexts)) = node_config {
             if self.reactor.is_none() {
@@ -787,9 +918,8 @@ impl Runtime {
             let observer =
                 NodeObserver::new(&io, permissions.clone(), context.generation_id.clone());
             // Keep Node FS strictly inside the owning App Sandbox private `storage/` space.
-            let node_files_root = sandbox_dir.join("storage").join("node-files");
             let tasks = NodeTasks::new(
-                config.app_files.then_some(node_files_root.as_path()),
+                config.app_files.then_some(sandbox_dir.sandbox()),
                 match &config.entry {
                     Some(super::node_host::NodeEntry::Child { stdout, .. }) => Some(stdout.clone()),
                     #[cfg(target_os = "linux")]
@@ -881,9 +1011,21 @@ impl Runtime {
         #[cfg(feature = "node-compat")]
         if let Some(code) = startup.exit_code {
             app.finish_exit(code);
+            // Initial scripts can expose a terminal frame. A reload must
+            // produce a bindable worker, even when recovering after an exit.
+            if previous.is_some() {
+                return Err(format!(
+                    "reload candidate exited during startup (code {code})"
+                ));
+            }
         }
+        Ok(app)
+    }
+
+    fn install(&mut self, app: Instance) -> Target {
+        let target = app.target;
         self.instances.insert(target.instance, app);
-        Ok(target)
+        target
     }
 
     fn lookup(&self, target: Target) -> Result<&Instance, String> {
@@ -1021,44 +1163,76 @@ impl Runtime {
         )
     }
 
+    /// Drain the current inspector batch for the selected live instance.
+    ///
+    /// # Errors
+    /// Rejects a stale target, failed worker turn or malformed inspector batch.
+    #[cfg(feature = "devtools")]
+    pub fn take_inspector_updates(&mut self, target: Target) -> Result<InspectorUpdates, String> {
+        self.lookup_mut(target)?.take_inspector_updates()
+    }
+
     fn turn(&mut self, target: Target, payload: Input) -> Result<String, String> {
         let start = self.send(target, payload)?;
         self.receive(target, start)
     }
 
-    fn send(&mut self, target: Target, payload: Input) -> Result<Instant, String> {
-        let app = self
-            .instances
+    fn lookup_mut(&mut self, target: Target) -> Result<&mut Instance, String> {
+        self.instances
             .get_mut(&target.instance)
-            .filter(|a| a.target == target)
-            .ok_or("stale or closed application target")?;
+            .filter(|app| app.target == target)
+            .ok_or_else(|| "stale or closed application target".into())
+    }
+
+    fn send(&mut self, target: Target, payload: Input) -> Result<Instant, String> {
+        self.lookup_mut(target)?.send(payload)
+    }
+
+    fn receive(&mut self, target: Target, start: Instant) -> Result<String, String> {
+        self.lookup_mut(target)?.receive(start)
+    }
+
+    pub fn close(&mut self, target: Target) -> Result<(), String> {
+        self.lookup(target)?;
+        self.instances.remove(&target.instance);
+        Ok(())
+    }
+}
+
+impl Instance {
+    #[cfg(feature = "devtools")]
+    fn take_inspector_updates(&mut self) -> Result<InspectorUpdates, String> {
+        let start = self.send(Input::Inspector)?;
+        serde_json::from_str(&self.receive(start)?).map_err(|e| e.to_string())
+    }
+
+    fn send(&mut self, payload: Input) -> Result<Instant, String> {
         #[cfg(feature = "node-compat")]
-        if app.exit_code.is_some() {
+        if self.exit_code.is_some() {
             return Err("application exited".into());
         }
         // Transfer ownership for the turn instead of copying an entire Scene.
-        let worker = app
+        let worker = self
             .worker
             .as_ref()
             .ok_or("failed application requires reload")?;
-        let result = worker.send(std::mem::take(&mut app.scene), payload);
+        let result = worker.send(std::mem::take(&mut self.scene), payload);
         if result.is_err() {
-            app.generation.retire();
-            app.worker.take();
+            self.generation.retire();
+            self.worker.take();
         }
         result
     }
 
-    fn receive(&mut self, target: Target, start: Instant) -> Result<String, String> {
+    fn receive(&mut self, start: Instant) -> Result<String, String> {
         // Private send/receive pairs run under the same exclusive Runtime borrow.
-        let app = self.instances.get_mut(&target.instance).unwrap();
-        let worker = app.worker.as_ref().unwrap();
+        let worker = self.worker.as_ref().unwrap();
         match worker.receive(start) {
             Ok(completed) => {
-                app.scene = completed.scene;
+                self.scene = completed.scene;
                 #[cfg(feature = "node-compat")]
                 if let Some(code) = completed.exit_code {
-                    app.finish_exit(code);
+                    self.finish_exit(code);
                 }
                 completed.value
             }
@@ -1066,16 +1240,10 @@ impl Runtime {
                 // A thrown handler may already have changed JS state. Never
                 // keep delivering events to a diverged VM and Scene.
                 // Retain the identity only, so the host can recover via reload.
-                app.generation.retire();
-                app.worker.take();
+                self.generation.retire();
+                self.worker.take();
                 Err(error)
             }
         }
-    }
-
-    pub fn close(&mut self, target: Target) -> Result<(), String> {
-        self.lookup(target)?;
-        self.instances.remove(&target.instance);
-        Ok(())
     }
 }

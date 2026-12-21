@@ -34,6 +34,16 @@ writeFileSync(probe,String.raw`{
     if(native)cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","",line],["insert",1,2,null]]));
     else console.log("result="+line);
   };
+  function rejectReuse(socket) {
+    if (!native) return;
+    try {
+      socket.connect({host: "127.0.0.1", port: server.address().port});
+    } catch (error) {
+      if (error.code === "ENOTSUP") return;
+      throw error;
+    }
+    throw Error("TLS socket reuse accepted");
+  }
   // 1. Pre-dial validation on an unconnected TLSSocket. Node aborts the
   // process if setServername is called on a connected or destroyed socket,
   // so those cases are recorded externally and never invoked here.
@@ -45,6 +55,7 @@ writeFileSync(probe,String.raw`{
   // 2. One real handshake with a payload, then the lifecycle controls.
   const server=tls.createServer(options,s=>{
     s.on("error",fail("server"));
+    rejectReuse(s);
     record("serverSetServername",()=>s.setServername("other"));
     s.end("ok");
   });
@@ -54,6 +65,7 @@ writeFileSync(probe,String.raw`{
     let secure=false,payload="",renegSync=null,renegCode=null,renegCalled=false;
     const s=tls.connect({host:"127.0.0.1",port,ca:${JSON.stringify(chainCA)},servername:"localhost"},()=>{
       secure=true;
+      rejectReuse(s);
       record("disableRenegotiation",()=>s.disableRenegotiation());
       record("renegotiateAfterDisable",()=>{
         let called=false;
@@ -90,10 +102,12 @@ writeFileSync(probe,String.raw`{
       second.on("data",chunk=>{secondPayload+=chunk.toString("utf8")});
       second.on("error",fail("second"));
       second.once("close",()=>{
+        rejectReuse(second);
         result.secondDial=[secondSecure,secondPayload];
         server.close(finish);
       });
       second.connect({host:"127.0.0.1",port,ca:${JSON.stringify(chainCA)}});
+      rejectReuse(second);
     });
   });
 }`);

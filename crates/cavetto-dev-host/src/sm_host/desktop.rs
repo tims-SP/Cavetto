@@ -1,0 +1,293 @@
+//! Spec: docs/specs/runtime-and-core.md, docs/specs/rune-backend.md.
+//! Only a desktop embedding the signed-in user's bundled shell may start
+//! another copy of itself. The shell receives display metadata, never paths,
+//! external commands, verification handles or launch authority.
+use super::{BundleSource, Runtime, Workspace};
+use cavetto_core::install::AppCatalog;
+use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
+use cavetto_scene_mutation::contract::HostEvent;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::{Path, PathBuf},
+    process::{Child, Command},
+    sync::Arc,
+    thread::{Builder, JoinHandle},
+    time::{Duration, Instant},
+};
+
+const DESKTOP: bool = cfg!(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows"
+));
+const INDEX_INTERVAL: Duration = Duration::from_secs(2);
+const WORKER_POLL: Duration = Duration::from_millis(100);
+const APP_POLL: Duration = Duration::from_millis(750);
+
+/// Build only public data on the background thread. A malformed entry cannot
+/// hide healthy neighbors or leave an old release marked launchable.
+fn summaries(catalog: &AppCatalog) -> Vec<InstalledSummary> {
+    catalog
+        .entries()
+        .map(|(info, enabled)| InstalledSummary {
+            id: info.id.clone(),
+            label: info.name.clone(),
+            version: info.version,
+            enabled,
+            running: false,
+            publisher: Some(info.publisher.clone()),
+            capabilities: info.capabilities.clone(),
+            digest: Some(info.digest.clone()),
+        })
+        .collect()
+}
+
+type Scan = io::Result<(AppCatalog, Vec<InstalledSummary>)>;
+
+pub(super) struct Desktop {
+    profile: Option<PathBuf>,
+    context: DesktopContext,
+    catalog: Arc<AppCatalog>,
+    scanning: Option<JoinHandle<Scan>>,
+    next_scan: Instant,
+    children: BTreeMap<Option<String>, Child>,
+    next_poll: Instant,
+}
+
+impl Desktop {
+    pub(super) fn new(source: Option<&BundleSource>, root: &Path) -> Self {
+        let profile = match source {
+            #[cfg(feature = "bundled-desktop")]
+            Some(BundleSource::Bundled { .. }) if DESKTOP => Some(root.to_path_buf()),
+            _ => None,
+        };
+        let _ = root;
+        let context = DesktopContext {
+            platform: std::env::consts::OS.to_owned(),
+            manager_available: profile.is_some(),
+            catalog_loading: profile.is_some(),
+            provider_access_available: DESKTOP && source.is_some(),
+            file_picker_available: DESKTOP
+                && source.is_some()
+                && cavetto_capability_gateway::FileDialog::system_support().select_file,
+            ..DesktopContext::default()
+        };
+        Self {
+            profile,
+            context,
+            catalog: Arc::default(),
+            scanning: None,
+            next_scan: Instant::now(),
+            children: BTreeMap::new(),
+            next_poll: Instant::now(),
+        }
+    }
+
+    pub(super) fn project(
+        &self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+    ) -> Result<(), String> {
+        workspace.set_desktop_context(rt, self.context.clone())
+    }
+
+    pub(super) fn control(
+        &mut self,
+        attached: bool,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+    ) -> Result<(), String> {
+        self.context.control_available = attached;
+        self.project(workspace, rt)
+    }
+
+    pub(super) fn dispatch(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        events: &[HostEvent],
+        user_click: bool,
+    ) -> Result<(), String> {
+        let result = workspace.dispatch(rt, events);
+        let request = workspace.take_desktop_request();
+        result?;
+        let Some(request) = request else {
+            return Ok(());
+        };
+        if !user_click {
+            workspace.report_desktop_error(
+                rt,
+                "Use the visible control in the desktop window to confirm this action.",
+            )?;
+            return Err("desktop request requires a native user action".into());
+        }
+        let result = match request {
+            DesktopRequest::ManageApps => self
+                .launch(None)
+                .and_then(|()| self.refresh(workspace, rt, None)),
+            DesktopRequest::Launch { id } => self
+                .launch(Some(id))
+                .and_then(|()| self.refresh(workspace, rt, None)),
+            DesktopRequest::Reader(request) => workspace.apply_feed_request(rt, request),
+            DesktopRequest::ProviderAccess(request) => workspace.apply_provider_access(rt, request),
+        };
+        if result.is_err() {
+            self.next_scan = Instant::now();
+            workspace.report_desktop_error(
+                rt,
+                "Could not complete this action. Check the current app and try again.",
+            )?;
+        }
+        result
+    }
+
+    /// Merge public verified rows with this host's own child handles. Nothing
+    /// from the OS process table or a hidden app is exposed to the shell.
+    fn refresh(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        scan: Option<(Vec<InstalledSummary>, bool)>,
+    ) -> Result<(), String> {
+        let (mut installed, catalog_incomplete, catalog_loading) = match scan {
+            Some((rows, incomplete)) => (rows, incomplete, false),
+            None => (
+                self.context.installed.clone(),
+                self.context.catalog_incomplete,
+                self.context.catalog_loading,
+            ),
+        };
+        let manager_open = self.children.contains_key(&None);
+        let active: BTreeSet<&str> = self.children.keys().flatten().map(String::as_str).collect();
+        for row in &mut installed {
+            row.running = active.contains(row.id.as_str());
+        }
+        if self.context.installed != installed
+            || self.context.catalog_incomplete != catalog_incomplete
+            || self.context.catalog_loading != catalog_loading
+            || self.context.manager_open != manager_open
+        {
+            let next = DesktopContext {
+                installed,
+                catalog_incomplete,
+                catalog_loading,
+                manager_open,
+                ..self.context.clone()
+            };
+            workspace.set_desktop_context(rt, next.clone())?;
+            self.context = next;
+        }
+        Ok(())
+    }
+
+    fn launch(&mut self, id: Option<String>) -> Result<(), String> {
+        let root = self.profile.as_ref().ok_or("not a bundled desktop")?;
+        if self.children.contains_key(&id) {
+            return Err("application already open".into());
+        }
+        let child = match id.as_deref() {
+            Some(id) => {
+                let digest = self
+                    .catalog
+                    .enabled_digest(id)
+                    .ok_or("unknown or disabled application")?;
+                crate::desktop::launch_app(root, id, digest)
+            }
+            None => Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                .arg("--data-dir")
+                .arg(root)
+                .arg("--apps")
+                .spawn(),
+        }
+        .map_err(|e| e.to_string())?;
+        self.children.insert(id, child);
+        self.next_poll = Instant::now() + APP_POLL;
+        Ok(())
+    }
+
+    // Return the time until the next pending job. A workspace with no open
+    // child and a hidden Apps tab sleeps on its command queue indefinitely.
+    pub(super) fn tick(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+    ) -> Result<Option<Duration>, String> {
+        if self.profile.is_none() {
+            return Ok(None);
+        }
+        let now = Instant::now();
+        let mut wait = None;
+        if !self.children.is_empty() {
+            if now >= self.next_poll {
+                let previous = self.children.len();
+                let mut failed = false;
+                self.children.retain(|_, child| match child.try_wait() {
+                    Ok(None) => true,
+                    result => {
+                        self.next_scan = now;
+                        failed |= !matches!(result, Ok(Some(status)) if status.success());
+                        false
+                    }
+                });
+                self.next_poll = now + APP_POLL;
+                if previous != self.children.len() {
+                    self.refresh(workspace, rt, None)?;
+                }
+                if failed {
+                    workspace.report_desktop_error(
+                        rt,
+                        "The app closed unexpectedly or could not start. Check the version in Apps or choose Manage packages.",
+                    )?;
+                }
+            }
+            if !self.children.is_empty() {
+                wait = Some(self.next_poll.saturating_duration_since(now));
+            }
+        }
+        if self.scanning.as_ref().is_some_and(JoinHandle::is_finished) {
+            let worker = self.scanning.take().expect("checked scanning task");
+            self.next_scan = now + INDEX_INTERVAL;
+            let (next, installed, incomplete) = match worker.join() {
+                Ok(Ok((catalog, installed))) => {
+                    let incomplete = catalog.incomplete();
+                    (catalog, installed, incomplete)
+                }
+                _ => (AppCatalog::default(), Vec::new(), true),
+            };
+            // Never authorize a launch from a stale or partially published
+            // view. Retry a failed publication with the next read-only scan.
+            self.catalog = Arc::default();
+            self.refresh(workspace, rt, Some((installed, incomplete)))?;
+            self.catalog = Arc::new(next);
+        }
+        if workspace.apps_visible() {
+            if self.scanning.is_none() && now >= self.next_scan {
+                let path = self.profile.clone().expect("checked desktop profile");
+                let previous = self.catalog.clone();
+                self.next_scan = now + INDEX_INTERVAL;
+                let worker = Builder::new().name("app-catalog".into()).spawn(move || {
+                    let next = AppCatalog::scan(&path, &previous)?;
+                    let installed = summaries(&next);
+                    Ok((next, installed))
+                });
+                match worker {
+                    Ok(worker) => self.scanning = Some(worker),
+                    Err(error) => {
+                        self.catalog = Arc::default();
+                        self.refresh(workspace, rt, Some((Vec::new(), true)))?;
+                        return Err(error.to_string());
+                    }
+                }
+            }
+            let scan = self.next_scan.saturating_duration_since(now);
+            wait = Some(wait.map_or(scan, |other| other.min(scan)));
+        } else {
+            self.next_scan = now;
+        }
+        if self.scanning.is_some() {
+            return Ok(Some(WORKER_POLL));
+        }
+        Ok(wait)
+    }
+}

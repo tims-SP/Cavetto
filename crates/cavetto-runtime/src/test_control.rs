@@ -168,7 +168,7 @@ impl TestControlEngine {
         let hash = format!("{:x}", hasher.finalize());
 
         let env = EvidenceRecordEnvelope {
-            envelope_version: 1,
+            envelope_version: cavetto_evidence_store::ENVELOPE_VERSION,
             record_id: format!("rec-tc-{}", Uuid::new_v4()),
             record_kind: RecordKind::Event,
             event_name: event_name.to_string(),
@@ -591,7 +591,7 @@ impl TestControlEngine {
         let dep_ctx = ctx.with_span(&span_id);
         // Emit single dependency_call Span start
         let start_env = EvidenceRecordEnvelope {
-            envelope_version: 1,
+            envelope_version: cavetto_evidence_store::ENVELOPE_VERSION,
             record_id: format!("rec-ds-{}", Uuid::new_v4()),
             record_kind: RecordKind::Span,
             event_name: "span.started".into(),
@@ -643,7 +643,7 @@ impl TestControlEngine {
 
         if let Some(ref fid) = fault_trigger_id {
             let fault_ev = EvidenceRecordEnvelope {
-                envelope_version: 1,
+                envelope_version: cavetto_evidence_store::ENVELOPE_VERSION,
                 record_id: format!("rec-flt-{}", Uuid::new_v4()),
                 record_kind: RecordKind::Event,
                 event_name: "test_control.fault.triggered".into(),
@@ -686,7 +686,7 @@ impl TestControlEngine {
             Err(e) => ("error", json!({"outcome": "threw", "error": e})),
         };
         let end_env = EvidenceRecordEnvelope {
-            envelope_version: 1,
+            envelope_version: cavetto_evidence_store::ENVELOPE_VERSION,
             record_id: format!("rec-de-{}", Uuid::new_v4()),
             record_kind: RecordKind::Span,
             event_name: "span.ended".into(),

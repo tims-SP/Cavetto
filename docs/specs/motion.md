@@ -4,9 +4,9 @@
 
 ## 系统位置与跨域耦合
 
-- **分层归属**：`cavetto-motion`（L1 平台无关求解器、时钟、域与属性混合器）、`cavetto-scene-mutation`（L1 动效指令承载）、`cavetto-gpui-host-renderer`（L4 Host 逐帧采样与呈现快照）、`packages/ui-kit/solid/motion.tsx`（L3 Solid 组件原语）、`cavetto-runtime`（L5 检查/时钟控制/评估）。
+- **分层归属**：`cavetto-motion`（L1 平台无关求解器、时钟、域与属性混合器）、`cavetto-scene-mutation`（L1 动效指令承载）、`cavetto-rune-host-renderer`（L4 Host 逐帧采样与呈现快照）、`packages/ui-kit/solid/motion.tsx`（L3 Solid 组件原语）、`cavetto-runtime`（L5 检查/时钟控制/评估）。
 - **必须联检的邻居**：
-  - 改属性通道或渲染变换 → 必须联检 [Scene & Host](scene-and-host.md) 与 [GPUI 后端规范](gpui-backend.md)（确保物理像素/合成与命中测试同帧对齐）。
+  - 改属性通道或渲染变换 → 必须联检 [Scene & Host](scene-and-host.md) 与 [Rune 后端规范](rune-backend.md)（确保物理像素/合成与命中测试同帧对齐）。
   - 改时钟/采样/快照格式 → 必须联检 [Evidence、回放与测试](evidence-replay-and-testing.md)（虚拟时钟确定性与 [`MotionTrace`](../../crates/cavetto-motion/src/clock.rs::MotionClock::advance_us)/[`PresentationSnapshot`](../../crates/cavetto-motion/src/inspector.rs::PresentationSnapshot) 关联）。
   - 视觉令牌定义 → 见 [Design System Motion](../design-system/MOTION.md)。
 - **核心代码符号**：[`MotionClock`](../../crates/cavetto-motion/src/clock.rs::MotionClock)、[`PresentationProxy`](../../crates/cavetto-motion/src/domain.rs::PresentationProxy)、[`MotionIdentity`](../../crates/cavetto-motion/src/graph.rs::MotionIdentity)、[`PropertyMixer`](../../crates/cavetto-motion/src/mixer.rs::PropertyMixer)、[`step_analytical_spring`](../../crates/cavetto-motion/src/solver.rs::step_analytical_spring)、[`MotionGraphView`](../../crates/cavetto-motion/src/inspector.rs::MotionGraphView)、[`MotionGroup`](../../packages/ui-kit/solid/motion.tsx#MotionGroup)、[`SharedElement`](../../packages/ui-kit/solid/motion.tsx#SharedElement)。
@@ -15,7 +15,7 @@
 
 ## 1. 三分离模型与所有权硬约束
 
-1. **三棵分离的场景/数据边界**：应用框架声明 `MotionDescriptor` / `MotionIR`（语义意图），`cavetto-motion` 拥有运行时轨道状态（[`MotionSnapshot`](../../crates/cavetto-motion/src/inspector.rs::MotionSnapshot) / `MotionGraphView`），`cavetto-gpui-host-renderer` 拥有混合后的真实帧呈现（`PresentationSnapshot`）。**预期规则（[`MotionSpec`](../../crates/cavetto-motion/src/clock.rs::MotionClock::advance_us)）绝不能复用被测对象自身作为通过证明**。
+1. **三棵分离的场景/数据边界**：应用框架声明 `MotionDescriptor` / `MotionIR`（语义意图），`cavetto-motion` 拥有运行时轨道状态（[`MotionSnapshot`](../../crates/cavetto-motion/src/inspector.rs::MotionSnapshot) / `MotionGraphView`），`cavetto-rune-host-renderer` 将求解结果（`PresentationSnapshot`）映射到实际绘制。绘制回调与系统呈现时间分别记录。**预期规则（[`MotionSpec`](../../crates/cavetto-motion/src/clock.rs::MotionClock::advance_us)）绝不能复用被测对象自身作为通过证明**。
 2. **不每帧往返 JS**：实时动画由 Host 在渲染帧中直接驱动 [`MotionClock`](../../crates/cavetto-motion/src/clock.rs::MotionClock) 与求解器（解析弹簧/缓动/惯性衰减）逐帧采样；JS 只在声明、打断、手势接管或终态提交时参与。
 3. **稳定身份**：动效目标使用[代次](runtime-and-core.md)安全的 `MotionIdentity`（含应用 `generation`、稳定公共 ID、源映射位置），禁止跨代次裸用内部数字 `node_id`。
 
@@ -42,6 +42,26 @@
 | H10–H12 | 飞行中改变 Spring 目标、多动画同写关联属性、路径/遮罩揭露 | 中断速度连续性、[`PropertyMixer`](../../crates/cavetto-motion/src/mixer.rs::PropertyMixer) 类型化混合、形状裁切通道 |
 | H13–H16 | 3D 卡片空间变换、模糊/玻璃材质、文本重排过渡、过渡中改窗口尺寸 | 透视深度与命中对齐、材质通道与渲染器契约、排版与呈现分离、环境重锚定 |
 | H17–H20 | 虚拟列表源元素卸载、并发新过渡打断旧过渡、多控制器共驱、减弱动态效果 | Proxy 生命周期、Session 抢占交接、统一图混合、保留语义导航结果 |
+
+### Rune 的实时共享过渡
+
+[SharedElement](../../packages/ui-kit/solid/motion.tsx#SharedElement) 两端须在同一根 Scene、同一代次内同时可见，分别使用唯一公开 ID，并声明相同的非空 `sharedId`。发起 `live_proxy` 后保留两个端点直到过渡完成。源与目标互换时继续使用相同的 `sessionId`，以继承上次的位置与速度。
+
+自动过渡按提交批次结束时的实际挂载关系配对。同一批内移动节点保留身份。源节点已卸载时，仅挂载相同 `sharedId` 的新节点不会触发过渡。缓存的 JSX 再次挂载时重新登记其声明，显式卸载或切换代次后旧声明失效。设置 `autoTransition={false}` 的端点只供显式发起的过渡使用。
+
+[Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene::apply_mutations) 按登记节点的数值 ID 回收动效。同一批替换同名节点时，先逐出原节点的姿态、填充值与控制归属，再登记新节点。旧节点迟到的逐出、暂停或取消操作不会影响已移交的轨道。显式全局控制仍可按轨道 ID 操作。共享过渡仅引用两端，不能取得端点所有权。批次校验失败时，归属与事件日志一并回滚。
+
+[MotionGroup](../../packages/ui-kit/solid/motion.tsx#MotionGroup) 由面板节点持有。节点同批移动保留组，改名和卸载只回收仍归该节点的组。另一个节点或全局命令已经接手同名组时，旧节点的清理不会影响新组。缓存面板重新挂载时恢复最新声明。无节点的显式全局注册保留到根场景退役或动效域重置。组回收事件由 Scene 生成，应用不能直接发送。
+
+每次 `motion.snapshot` 按请求顺序列出共享会话，最新请求排在最前。同一个 `sharedId` 发起多次过渡时，`motion.evaluate` 的 `shared_transition` 断言检查当前保留的最新请求。检查指定的早期请求时，按 `snapshot.sessions[].session_id` 查找。绘制层顺序独立于快照。
+
+检查器保留最近结束的 200 个共享会话和最近 200 条代理拒绝诊断，对应 `motion.trace` 默认读取窗口。按会话结束的处理顺序回收，同帧使用稳定的处理顺序。活动、等待捕获和正在收敛的过渡不占用历史额度。会话结束即释放两端布局快照。已完成过渡保留最后的边界数据供检查，已逐出过渡移除代理。清理过期的共享能力记录时保留仍有其他会话或属性轨道使用的键。原有追踪缓冲区独立记录事件与溢出数。
+
+属性轨道在所属节点卸载后使用独立的同等额度。已完成的填充值立即移除，最近 200 个已取消或不支持的轨道可继续检查。保留期间再次取消同一轨道不重复发送事件，超过额度后按未知轨道处理。复用轨道 ID 时清除旧的回收位置。保留最近 200 条已卸载对象的轨道诊断，同一请求重复失败只保留最新一次。已挂载对象的轨道和诊断不受这两个上限影响。路径形状验证失败不会登记无效轨道及其能力。
+
+- [MotionDomain](../../crates/cavetto-motion/src/domain.rs::MotionDomain) 负责时间、弹簧、边界与中断。Rune 在完成绘制后记录真实布局。[实时代理](../../crates/cavetto-rune-host-renderer/src/shared_proxy.rs) 用当前源子树重新布局绘制，源内容变化随帧可见。副本不接收指针、焦点或键盘事件，原 Scene 保留输入所有权。根场景和代次变化会清除旧代理。
+- 代理不能复制其他挂载应用的内容。编辑器、滚动或虚拟列表、浮层、自定义绘制与原生表面不支持复制。同帧一个节点最多参与一次源内容复制。过渡中出现不受支持的内容、失去共享声明或端点冲突时，[拒绝该会话](../../crates/cavetto-motion/src/domain.rs::MotionDomain::reject_proxy)，留下 `MOTION_PROXY_UNSUPPORTED` 诊断和 `SessionEvicted` 轨迹。已有独立属性动画继续运行。未获布局的会话沿用一次捕获机会，超时或卸载后不会因迟到的帧恢复。
+- `render stats` 中的 `render_path.drawn_live_proxies` 只计上一帧实际可见的代理层。时钟返回的 `presentation.proxies` 用于检查求解结果，验收还要比对绘制、像素和点击归属。CPU 与 GPU 仍遵循 [Rune 的渲染路径约束](rune-backend.md)。资源代理、快照代理和独占输入交接尚未支持。
 
 ---
 

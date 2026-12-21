@@ -132,7 +132,7 @@ const names = new Set(registry.registered);
 const webNames = new Set(registry.registered.filter(id => !nativeOnly.has(id)));
 // Share a single table per application realm. Prefix-only modules such as
 // node:sqlite must never shadow an npm package of the same bare name.
-function resolver(available, mainFile = "") { return {
+function resolver(available, mainFile = "", recordInput) { return {
   name: "one-node-module-instance",
   setup(build) {
     build.onResolve({filter: /^(node:|[a-z_])/}, args => {
@@ -150,14 +150,14 @@ function resolver(available, mainFile = "") { return {
       if (id.startsWith("node:") || names.has(key)) return {errors: [{text: "Unsupported builtin " + id}]};
     });
     build.onLoad({filter: /.*/, namespace: "core"}, args => {
-      const esm=args.suffix==='?esm';
-      return {
-        contents: esm ? esmWrapper(args.path) : "module.exports = globalThis.__cavettoNodeModules[" + JSON.stringify(args.path) + "];",
-        loader: "js",
-      };
+      const contents = args.suffix === "?esm" ? esmWrapper(args.path)
+        : "module.exports = globalThis.__cavettoNodeModules[" + JSON.stringify(args.path) + "];";
+      recordInput?.(args.namespace + ":" + args.path + args.suffix, contents);
+      return {contents, loader: "js"};
     });
   },
 }; }
+const applicationPlugin = (web, recordInput) => resolver(web ? webNames : names, "", recordInput);
 const app = resolver(names);
 const webApp = resolver(webNames);
 
@@ -257,7 +257,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
         case "events":return require("events");
       }
     };
-    require("./worker-exit.ts").runEntry(()=>require(${JSON.stringify(path.resolve(entry))}));
+    require(${JSON.stringify(path.resolve(entry))});
     ${after}
   `;
   const result = await esbuild.build({...base, stdin:{contents:start,resolveDir:here},
@@ -295,7 +295,7 @@ async function literalWorkerEntries(entry, text) {
   }
   return entries;
 }
-module.exports = {base, app, webApp, buildBootstrap, entryFactory, mainBanner, workerSource,literalWorkerEntries};
+module.exports = {base, app, webApp, applicationPlugin, buildBootstrap, entryFactory, mainBanner, workerSource,literalWorkerEntries};
 if (require.main === module) (async () => {
   await buildBootstrap(process.argv.includes("--web"));
   if (process.argv.includes("--bootstrap-only")) return;

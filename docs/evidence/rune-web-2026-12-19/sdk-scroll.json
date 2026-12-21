@@ -1,0 +1,338 @@
+{
+  "browser": "156.0.8078.79",
+  "target": "web",
+  "events": [
+    {
+      "event": "created",
+      "target": "web",
+      "release_sha256": "9e4bff73ccf3964e190856fc2fe03cecf8799eaf10e838f22c249e069460f712"
+    },
+    {
+      "event": "access-control",
+      "target": "web",
+      "rejected": {
+        "bridge/source": 403,
+        "bridge/poll": 403,
+        "bridge/preview-inspector": 403,
+        "bridge/project/storage": 403,
+        "bridge/reload": 403,
+        "bridge/queue-cmd": 403,
+        "cavetto.json": 404,
+        "dist/app.debug.js": 404
+      }
+    },
+    {
+      "event": "startup-retried",
+      "target": "web",
+      "extra_tab_blocked": true
+    },
+    {
+      "event": "started",
+      "target": "web",
+      "watch": true,
+      "proof": {
+        "engine": "JavaScript-C153.9.0",
+        "instances": 1,
+        "nodes": 13,
+        "revision": 1
+      },
+      "renderer": "cpu",
+      "fallback": {
+        "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+        "stage": "init"
+      },
+      "generation": 1,
+      "frame": 3
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-a7536e30d741",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": false
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "note-input",
+      "revision": "rev-a7536e30d741",
+      "file": "../src/main.tsx",
+      "line": 31,
+      "reverse": false
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "note-status",
+      "revision": "rev-a7536e30d741",
+      "file": "../src/main.tsx",
+      "line": 34,
+      "reverse": false
+    },
+    {
+      "event": "typed",
+      "target": "web",
+      "fast_keys": 10,
+      "unicode_insert": true
+    },
+    {
+      "event": "saved-and-restored",
+      "target": "web",
+      "length": 13
+    },
+    {
+      "event": "build-rejected",
+      "target": "web",
+      "generation": 1
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-15b3dc492b8d",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": false
+    },
+    {
+      "event": "reloaded",
+      "target": "web",
+      "generation": 2
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-4d11da91961e",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": false
+    },
+    {
+      "event": "reloaded",
+      "target": "web",
+      "generation": 3
+    },
+    {
+      "event": "storage-declaration-removed",
+      "target": "web",
+      "message": "Storage unavailable · DENIED"
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-15b3dc492b8d",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": false
+    },
+    {
+      "event": "reloaded",
+      "target": "web",
+      "generation": 4
+    },
+    {
+      "event": "access-control",
+      "target": "web",
+      "rejected": {
+        "bridge/source": 403,
+        "bridge/poll": 403,
+        "bridge/preview-inspector": 403,
+        "bridge/project/storage": 403,
+        "bridge/reload": 403,
+        "bridge/queue-cmd": 403,
+        "cavetto.json": 404,
+        "dist/app.debug.js": 404
+      }
+    },
+    {
+      "event": "started",
+      "target": "web",
+      "watch": false,
+      "proof": {
+        "engine": "JavaScript-C153.9.0",
+        "instances": 1,
+        "nodes": 13,
+        "revision": 1
+      },
+      "renderer": "cpu",
+      "fallback": {
+        "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+        "stage": "init"
+      },
+      "generation": 1,
+      "frame": 3
+    },
+    {
+      "event": "restarted",
+      "target": "web"
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-15b3dc492b8d",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": false
+    },
+    {
+      "event": "reloaded",
+      "target": "web",
+      "generation": 2
+    },
+    {
+      "event": "button-reloaded",
+      "target": "web",
+      "generation": 2
+    },
+    {
+      "event": "access-control",
+      "target": "web",
+      "rejected": {
+        "bridge/source": 403,
+        "bridge/poll": 403,
+        "bridge/preview-inspector": 403,
+        "bridge/project/storage": 403,
+        "bridge/reload": 403,
+        "bridge/queue-cmd": 403,
+        "cavetto.json": 404,
+        "dist/app.debug.js": 404
+      }
+    },
+    {
+      "event": "started",
+      "target": "web",
+      "watch": false,
+      "proof": {
+        "engine": "JavaScript-C153.9.0",
+        "instances": 1,
+        "nodes": 13,
+        "revision": 1
+      },
+      "renderer": "cpu",
+      "fallback": {
+        "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+        "stage": "init"
+      },
+      "generation": 1,
+      "frame": 3
+    },
+    {
+      "event": "button-respected-lease",
+      "target": "web",
+      "generation": 1
+    },
+    {
+      "event": "stale-map-rejected",
+      "target": "web",
+      "reason": "{'code': 'HOST_ERROR', 'message': 'Debug source map digest mismatch. Rebuild the project', 'retryable': False}"
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-f205480313d9",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": false
+    },
+    {
+      "event": "reloaded",
+      "target": "web",
+      "generation": 2
+    },
+    {
+      "event": "access-control",
+      "target": "web",
+      "rejected": {
+        "bridge/source": 403,
+        "bridge/poll": 403,
+        "bridge/preview-inspector": 403,
+        "bridge/project/storage": 403,
+        "bridge/reload": 403,
+        "bridge/queue-cmd": 403,
+        "cavetto.json": 404,
+        "dist/app.debug.js": 404
+      }
+    },
+    {
+      "event": "started",
+      "target": "web",
+      "watch": false,
+      "proof": {
+        "engine": "JavaScript-C153.9.0",
+        "instances": 1,
+        "nodes": 13,
+        "revision": 1
+      },
+      "renderer": "cpu",
+      "fallback": {
+        "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+        "stage": "init"
+      },
+      "generation": 1,
+      "frame": 3
+    },
+    {
+      "event": "project-isolation",
+      "target": "web",
+      "separate_workspace": true,
+      "native_preserved": true
+    },
+    {
+      "event": "unbound-label-rejected",
+      "target": "web"
+    },
+    {
+      "event": "host-input-typed",
+      "target": "web",
+      "unicode_insert": true
+    },
+    {
+      "event": "framework-invoked",
+      "target": "web",
+      "successive_edits": 2
+    },
+    {
+      "event": "passed",
+      "target": "web"
+    }
+  ],
+  "versions": {
+    "bin/cavetto-web-bridge": "b9116301cb2ac61a9d3c41558454b775a435c8b0b818429cb9c37ad21bd3c14d",
+    "bin/cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+    "pkg/cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+    "pkg/cavetto_rune_web_host_bg.wasm": "3bfe254d2f028729ab03b4c6d27d8471fa6bc03ef0918de1852b7b0d05c1c9d3",
+    "pkg/cavetto_rune_web_host.js": "51c915b2a76aff7d9ad18a8b000d66b1ccee9d753e0d9db0ddf6a89eac6b636b",
+    "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "platforms/web/cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+    "platforms/web/cavetto-web-runtime.js": "4f7f20bed9739643046d13c591d845f8a8c4f2b2fce9596bbb11c96a92b53454",
+    "platforms/web/cavetto-spidermonkey.js": "c3ba6c6d5a17a53db763995e494a77a9d53737836ed6c3639b402b0cdf81c8e4",
+    "platforms/web/cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495",
+    "cavetto-sdk-0.1.0.tgz": "a1a806e559a1dd3d04bb3a59e2771e46b61575ac20eed24a5a95703fafdad3a5"
+  }
+}

@@ -1,6 +1,6 @@
 # Cavetto Design System
 
-- **Status:** P0, P1 (`VISUAL_LANGUAGE.md` / `TOKENS.md`), minimal P2 (`INTERACTION_MODEL.md`), and P3 (`MOTION.md`) established; `PLATFORM_ADAPTATION.md` and P4–P5 specifications pending
+- **Status:** P0 through P3 define visual language, tokens, interaction and motion. The shared interaction model covers [#169](https://github.com/tims-SP/Cavetto/issues/169). Verification on all six target platforms is pending, as are the standalone platform adaptation guide and P4–P5.
 - **Scope:** The visual, interaction, motion, and component design language for Cavetto-owned product experiences.
 - **Design authority:** [Design Philosophy](PHILOSOPHY.md)
 - **Relationship to existing systems:** Extends the existing Cavetto brand identity and governs the design direction consumed by the Cavetto [UI Kit](../ui-kit/README.md).
@@ -26,7 +26,7 @@ It separates product design decisions from their platform-specific implementatio
 | Brand mark, wordmark, brand assets, retained brand palette | [Brand documentation](../brand/README.md) | Protect the Cavetto identity assets |
 | Product design philosophy and cross-platform principles | [PHILOSOPHY.md](PHILOSOPHY.md) | Define design decisions and product scope |
 | Detailed visual, interaction, motion, and component rules | Documents in this directory | Specify the design system |
-| Component implementation, registry, framework adapters, and Host integration | [Cavetto UI Kit](../ui-kit/README.md) | Implement the approved design specifications on the [GPUI](../specs/gpui-backend.md) backend |
+| Component implementation, registry, framework adapters, and Host integration | [Cavetto UI Kit](../ui-kit/README.md) | Apply the design specifications through the [Scene contract](../specs/scene-and-host.md) and [Rune](../specs/rune-backend.md). |
 | Operating-system services and system-owned behavior | Platform capability and host specifications | Preserve native OS behavior and capability boundaries |
 | Feature status and dependency metadata | [Product catalog](../product/catalog.json) | Single source of truth for tracked feature status |
 
@@ -50,7 +50,7 @@ The accepted P0 direction is recorded in [Design Philosophy](PHILOSOPHY.md).
 | P0 | [PHILOSOPHY.md](PHILOSOPHY.md) | Design philosophy, precedence, product scope, platform boundaries | Accepted direction; recorded |
 | P1 | [VISUAL_LANGUAGE.md](VISUAL_LANGUAGE.md) | Geometry, color semantics, typography, icons, spacing, surfaces | Accepted baseline |
 | P1 | [TOKENS.md](TOKENS.md) | Semantic token taxonomy, themes, scales, and implementation mapping | Accepted baseline |
-| P2 | [INTERACTION_MODEL.md](INTERACTION_MODEL.md) | Input capabilities, minimal `FocusScope`/`Focusable`/`Tab`/`Esc`, reserved directional slots | Accepted minimal baseline |
+| P2 | [INTERACTION_MODEL.md](INTERACTION_MODEL.md) | Shared pointer, touch, keyboard, focus, IME and feedback rules with a platform capability matrix | Specification available. Per-platform runtime checks pending. |
 | P2 | `PLATFORM_ADAPTATION.md` | Desktop, tablet, mobile, TV, and system behavior adaptations | Planned |
 | P3 | [MOTION.md](MOTION.md) | Apple-grounded fluid spring dynamics, `(duration, bounce)` tokens, spatial continuity, reduced-motion contract | Accepted baseline |
 | P4 | `COMPONENT_GUIDELINES.md` | Component anatomy, variants, states, accessibility, adaptive presentation | Planned |

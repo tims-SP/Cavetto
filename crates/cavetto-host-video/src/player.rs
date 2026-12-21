@@ -1,300 +1,506 @@
-//! mpv's private, inherited socket is the only control channel. No public socket,
-//! shell invocation, user scripts or automatic companion file lookup.
-#[cfg(unix)]
-use crate::err;
-#[cfg(unix)]
-use serde_json::json;
-use serde_json::Value;
-#[cfg(unix)]
-use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
-use std::process::Child;
-#[cfg(unix)]
-use std::process::Stdio;
-use std::sync::{mpsc, Arc, Mutex};
+//! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
+//! One worker owns a bounded file, decoder, media clock and output device.
+//! No UI thread waits for an audio callback or reads media bytes.
+use crate::{
+    audio::Audio,
+    decoder::{Decoder, Packet},
+    TimedCaptions,
+};
+use std::{
+    collections::VecDeque,
+    fs::File,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
 
-#[derive(Default, Debug, Clone)]
+type Surface = Box<dyn Fn(u32, u32, Arc<[u8]>) -> bool + Send>;
+#[derive(Clone, Debug, Default)]
 pub struct Status {
-    pub loaded: bool,
-    playback_started: bool,
-    pub done: Option<String>,
+    pub paused: bool,
+    pub double_speed: bool,
+    pub finished: bool,
     pub error: Option<String>,
-    props: Value,
+    pub audio_missing: bool,
+    pub caption: Option<String>,
+    pub duration_us: Option<i64>,
+    position: Option<i64>,
+    revision: u64,
 }
-
 impl Status {
-    pub fn seconds(&self) -> f64 {
-        self.props["time-pos"].as_f64().unwrap_or_default()
-    }
-
-    /// file-loaded can precede the initial seek and the first time-pos.
-    /// Never overwrite a saved position with the UI's loading placeholder.
+    /// Only a frame accepted by the bound display can establish a checkpoint.
     pub fn checkpoint_position(&self) -> Option<f64> {
-        if !self.loaded || !self.playback_started {
-            return None;
-        }
-        self.props["time-pos"]
-            .as_f64()
-            .filter(|p| p.is_finite() && *p >= 0.)
-    }
-
-    pub fn prop(&self, name: &str) -> &Value {
-        &self.props[name]
-    }
-
-    pub fn tracks(&self, kind: &str) -> String {
-        self.props["track-list"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|t| t["type"] == kind && t["selected"] == true)
-            .and_then(|t| {
-                ["lang", "title", "codec"]
-                    .iter()
-                    .find_map(|k| t[*k].as_str())
-            })
-            .unwrap_or("Off")
-            .chars()
-            .take(40)
-            .collect()
-    }
-
-    #[cfg(unix)]
-    fn update(&mut self, data: Value) {
-        if let Some(error) = data["error"].as_str().filter(|e| *e != "success") {
-            self.error = Some(format!("Player command failed · {error}"));
-        }
-        match data["event"].as_str() {
-            Some("file-loaded") => self.loaded = true,
-            Some("playback-restart") => self.playback_started = true,
-            Some("end-file") => self.done = data["reason"].as_str().map(String::from),
-            Some("property-change") if !data["data"].is_null() || data["name"] != "time-pos" => {
-                if let Some(name) = data["name"].as_str() {
-                    self.props[name] = data["data"].clone();
-                }
-            }
-            _ => {}
-        }
+        self.position.map(|us| us as f64 / 1_000_000.)
     }
 }
+enum Action {
+    Wake,
+    Pause(bool),
+    DoubleSpeed(bool),
+    Seek(i64),
+    Captions(Option<TimedCaptions>),
+}
 
+/// Commands are bounded. A seek hides the previous clock until its new frame
+/// has been accepted. A retired worker cannot publish to a new session.
 pub struct Player {
-    child: Child,
-    commands: mpsc::SyncSender<Value>,
+    cancel: Arc<AtomicBool>,
+    send: Arc<SyncSender<(u64, Action)>>,
+    revision: u64,
     status: Arc<Mutex<Status>>,
 }
 
 impl Player {
-    #[cfg(not(unix))]
-    pub fn launch(_: &Path, _: f64) -> Result<Self, String> {
-        Err("Playback requires a host with Unix descriptor support and mpv.".into())
-    }
-
-    #[cfg(unix)]
-    pub fn launch(path: &Path, start: f64) -> Result<Self, String> {
-        use std::{os::fd::OwnedFd, os::unix::net::UnixStream};
-        let (ipc, peer) = UnixStream::pair().map_err(err)?;
-        let mut output = ipc.try_clone().map_err(err)?;
-        let mut command = crate::child_command("mpv");
-        command.args([
-            "--no-config",
-            "--load-scripts=no",
-            "--autoload-files=no",
-            "--access-references=no",
-            "--gpu-sw=yes",
-            "--ytdl=no",
-            "--terminal=no",
-            "--input-terminal=no",
-            "--input-ipc-client=fd://0",
-            "--autofit=70%x70%",
-            "--title=Cavetto Video",
-        ]);
-        #[cfg(test)]
-        command.args(["--ao=null", "--vo=null", "--pause"]);
-        let child = command
-            .arg(format!("--start={start:.3}"))
-            .arg("--")
-            .arg(path)
-            .stdin(Stdio::from(OwnedFd::from(peer)))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Could not start mpv · {e}"))?;
-        let (commands, rx) = mpsc::sync_channel::<Value>(16);
+    pub fn launch_file(
+        file: File,
+        start: f64,
+        output: impl Fn(u32, u32, Arc<[u8]>) -> bool + Send + 'static,
+    ) -> Result<Self, String> {
+        let (send, rx) = mpsc::sync_channel(16);
+        let cancel = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new(Status::default()));
-        let target = status.clone();
-        std::thread::spawn(move || {
-            // Subscribe once; ignore high-frequency position changes between UI samples.
-            let props = [
-                "time-pos",
-                "duration",
-                "pause",
-                "speed",
-                "volume",
-                "mute",
-                "audio-device",
-                "audio-device-list",
-                "current-ao",
-                "video-format",
-                "audio-codec-name",
-                "track-list",
-                "width",
-                "height",
-                "sub-text",
-            ];
-            let watch = props
-                .iter()
-                .enumerate()
-                .map(|(i, name)| json!(["observe_property", i, name]));
-            for cmd in watch.chain(rx) {
-                if writeln!(output, "{}", json!({"command":cmd})).is_err() {
-                    break;
+        let player = Self {
+            cancel: cancel.clone(),
+            send: Arc::new(send),
+            revision: 0,
+            status: status.clone(),
+        };
+        let pos = position_us(start)?;
+        std::thread::Builder::new()
+            .name("video playback".into())
+            .stack_size(4 * 1024 * 1024)
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let decoder = Decoder::open(file, cancel.clone())?;
+                    Session::new(decoder, Box::new(output), pos)?.run(rx, &cancel, &status)
+                }))
+                .unwrap_or_else(|_| Err("Playback worker stopped unexpectedly".into()));
+                let mut state = status.lock().unwrap_or_else(|e| e.into_inner());
+                match result {
+                    Ok(()) => state.finished = true,
+                    Err(e) => state.error = Some(e),
                 }
-            }
-        });
-        std::thread::spawn(move || {
-            let mut input = BufReader::new(ipc);
-            let mut line = Vec::new();
-            loop {
-                line.clear();
-                if input
-                    .by_ref()
-                    .take(2_097_152)
-                    .read_until(b'\n', &mut line)
-                    .is_err()
-                    || !line.ends_with(b"\n")
-                {
-                    break;
-                }
-                if let Ok(data) = serde_json::from_slice(&line) {
-                    target.lock().unwrap().update(data);
-                }
-            }
-            target
-                .lock()
-                .unwrap()
-                .done
-                .get_or_insert_with(|| "disconnected".into());
-        });
-        Ok(Self {
-            child,
-            commands,
-            status,
-        })
+            })
+            .map_err(|_| "Cannot start the decoder worker")?;
+        Ok(player)
     }
-
-    pub fn send(&self, cmd: Value) -> Result<(), String> {
-        self.commands
-            .try_send(cmd)
-            .map_err(|_| "Player busy or disconnected".into())
+    fn command(&self, rev: u64, action: Action) -> Result<(), String> {
+        self.send
+            .try_send((rev, action))
+            .map_err(|_| "Playback busy or stopped".to_owned())
     }
-
+    pub fn set_paused(&self, paused: bool) -> Result<(), String> {
+        self.command(self.revision, Action::Pause(paused))
+    }
+    pub fn seek(&mut self, seconds: f64) -> Result<(), String> {
+        let rev = self.revision + 1;
+        self.command(rev, Action::Seek(position_us(seconds)?))?;
+        self.revision = rev;
+        Ok(())
+    }
+    /// Change transport speed and audio pitch together. Drop queued old-rate
+    /// samples by seeking to the current clock on the worker.
+    pub fn set_double_speed(&mut self, enabled: bool) -> Result<(), String> {
+        let rev = self.revision + 1;
+        self.command(rev, Action::DoubleSpeed(enabled))?;
+        self.revision = rev;
+        Ok(())
+    }
+    pub fn set_captions(&self, text: Option<&str>) -> Result<(), String> {
+        self.command(
+            self.revision,
+            Action::Captions(text.map(TimedCaptions::parse).transpose()?),
+        )
+    }
     pub fn status(&self) -> Status {
-        let mut locked = self.status.lock().unwrap();
-        let snapshot = locked.clone();
-        locked.error = None;
+        let mut snapshot = self
+            .status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if snapshot.revision != self.revision {
+            snapshot.position = None;
+            snapshot.caption = None;
+        }
         snapshot
     }
 }
-
 impl Drop for Player {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+fn position_us(seconds: f64) -> Result<i64, String> {
+    if !(0.0..=86400.).contains(&seconds) {
+        return Err("Invalid media position".into());
+    }
+    Ok((seconds * 1_000_000.).round() as i64)
+}
+
+// Round down to stereo frames and clamp before converting to usize on
+// 32-bit devices. A small scheduling delay is not a reason to drop audio.
+fn late_samples(now: i64, start: i64, remaining: usize) -> usize {
+    let lag = i128::from(now) - i128::from(start);
+    if lag <= 100_000 {
+        return 0;
+    }
+    (lag * 48_000 / 1_000_000).min((remaining / 2) as i128) as usize * 2
+}
+
+#[cfg(test)]
+mod tail;
+#[cfg(test)]
+mod tests;
+
+struct Frame {
+    pts: i64,
+    w: u32,
+    h: u32,
+    pixels: Arc<[u8]>,
+}
+struct Sound {
+    pts: i64,
+    samples: Vec<f32>,
+    offset: usize,
+}
+struct Session {
+    decoder: Decoder,
+    display: Surface,
+    audio: Option<Audio>,
+    captions: Option<TimedCaptions>,
+    state: Status,
+    frames: VecDeque<Frame>,
+    sound: VecDeque<Sound>,
+    // The time anchor freezes on pause. On resume, re-anchor at the
+    // confirmed media time instead of charging for the pause interval.
+    anchor: i64,
+    started: Instant,
+    audio_started: bool,
+    ended: bool,
+    last_end: i64,
+}
+impl Session {
+    fn new(decoder: Decoder, display: Surface, position: i64) -> Result<Self, String> {
+        let duration_us = decoder.duration();
+        let mut s = Self {
+            decoder,
+            display,
+            audio: None,
+            captions: None,
+            state: Status {
+                duration_us,
+                ..Status::default()
+            },
+            frames: VecDeque::new(),
+            sound: VecDeque::new(),
+            anchor: 0,
+            started: Instant::now(),
+            audio_started: false,
+            ended: false,
+            last_end: 0,
+        };
+        if position != 0 && !duration_us.is_some_and(|d| position >= d) {
+            s.seek(0, position)?
+        }
+        if s.decoder.has_audio() {
+            s.audio = Audio::open().ok();
+            s.state.audio_missing = s.audio.is_none();
+        }
+        Ok(s)
+    }
+    fn clock(&self) -> i64 {
+        if self.state.paused || self.state.position.is_none() {
+            self.anchor
+        } else {
+            let rate = if self.state.double_speed { 2 } else { 1 };
+            self.anchor + self.started.elapsed().as_micros() as i64 * rate
+        }
+    }
+    fn seek(&mut self, revision: u64, position: i64) -> Result<(), String> {
+        let target = self
+            .state
+            .duration_us
+            .map_or(position, |d| position.min((d - 1).max(0)));
+        if self.audio.as_mut().is_some_and(|a| a.flush().is_err()) {
+            self.lose_audio();
+        }
+        self.audio_started = false;
+        self.sound.clear();
+        self.frames.clear();
+        self.decoder.seek(target)?;
+        self.anchor = target;
+        self.last_end = target;
+        self.ended = false;
+        self.state.position = None;
+        self.state.caption = None;
+        self.state.revision = revision;
+        Ok(())
+    }
+    fn apply(&mut self, (rev, action): (u64, Action)) -> Result<(), String> {
+        match action {
+            Action::Pause(paused) if paused != self.state.paused => {
+                self.anchor = self.clock();
+                if paused && self.audio_started {
+                    if self.audio.as_mut().is_some_and(|a| a.pause().is_err()) {
+                        self.lose_audio();
+                    }
+                    self.audio_started = false;
+                }
+                self.started = Instant::now();
+                self.state.paused = paused;
+            }
+            Action::DoubleSpeed(enabled) => {
+                self.seek(rev, self.clock())?;
+                self.state.double_speed = enabled;
+                if let Some(a) = &mut self.audio {
+                    a.set_double_speed(enabled);
+                }
+            }
+            Action::Wake => {}
+            Action::Seek(pos) => self.seek(rev, pos)?,
+            Action::Captions(c) => self.captions = c,
+            Action::Pause(_) => {}
+        }
+        Ok(())
+    }
+    fn display_due(&mut self) -> Result<(), String> {
+        let now = self.clock();
+        if let Some(first) = self.frames.front() {
+            if self.state.position.is_none() || first.pts <= now {
+                let mut frame = self.frames.pop_front().unwrap();
+                while self.frames.front().is_some_and(|f| f.pts <= now) {
+                    frame = self.frames.pop_front().unwrap();
+                }
+                if !(self.display)(frame.w, frame.h, frame.pixels) {
+                    return Err("Video surface unavailable".into());
+                }
+                if self.state.position.is_none() {
+                    self.anchor = frame.pts;
+                    self.started = Instant::now();
+                }
+                self.state.position = Some(frame.pts);
+            }
+        }
+        if self.state.position.is_some() {
+            let now = self.clock();
+            self.state.caption = self.captions.as_ref().and_then(|c| c.text_at(now));
+        }
+        Ok(())
+    }
+    fn lose_audio(&mut self) {
+        self.audio = None;
+        self.sound.clear();
+        self.audio_started = false;
+        self.state.audio_missing = true;
+    }
+
+    fn pump_audio(&mut self) -> Result<(), String> {
+        if self.state.position.is_none() || self.state.paused {
+            return Ok(());
+        }
+        let now = self.clock();
+        let Some(audio) = &mut self.audio else {
+            return Ok(());
+        };
+        if let Some(chunk) = self.sound.front_mut() {
+            let start = chunk.pts + (chunk.offset as i64 / 2) * 1_000_000 / 48000;
+            let queued = audio.queued_frames() as i64 * 1_000_000 / 48000;
+            // A future packet must not prevent restarting an already-filled ring.
+            if start <= now + queued + 20_000 {
+                chunk.offset += late_samples(now, start, chunk.samples.len() - chunk.offset);
+                if chunk.offset < chunk.samples.len() {
+                    chunk.offset += audio.push(&chunk.samples[chunk.offset..])?;
+                }
+                if chunk.offset == chunk.samples.len() {
+                    self.sound.pop_front();
+                }
+            }
+        }
+        if !self.audio_started && audio.queued_frames() > 0 {
+            audio.play()?;
+            self.audio_started = true;
+        }
+        Ok(())
+    }
+    fn run(
+        mut self,
+        rx: Receiver<(u64, Action)>,
+        cancel: &AtomicBool,
+        status: &Mutex<Status>,
+    ) -> Result<(), String> {
+        let mut last_audio = 0;
+        let mut last_progress = Instant::now();
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            match rx.try_recv() {
+                Ok(_) if cancel.load(Ordering::Acquire) => return Ok(()),
+                Ok(cmd) => {
+                    self.apply(cmd)?;
+                    last_progress = Instant::now();
+                }
+                Err(TryRecvError::Disconnected) => return Ok(()),
+                Err(TryRecvError::Empty) => {}
+            }
+            self.display_due()?;
+            *status.lock().unwrap_or_else(|e| e.into_inner()) = self.state.clone();
+            if self.state.paused && self.state.position.is_some() {
+                if cancel.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                if let Ok(cmd) = rx.recv() {
+                    if cancel.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    self.apply(cmd)?;
+                    last_progress = Instant::now();
+                    continue;
+                }
+                return Ok(());
+            }
+            if self.pump_audio().is_err() {
+                self.lose_audio();
+            }
+            if let Some(device) = &self.audio {
+                let played = device.played_frames();
+                if played != last_audio || device.queued_frames() == 0 {
+                    last_audio = played;
+                    last_progress = Instant::now();
+                }
+                if device.queued_frames() > 0
+                    && self.audio_started
+                    && last_progress.elapsed() > Duration::from_secs(3)
+                {
+                    self.lose_audio();
+                }
+            }
+            // A seek can land beyond the video track but inside the audio
+            // tail. Audio waits for a picture, so never wait for it here.
+            if self.ended && self.frames.is_empty() && self.state.position.is_none() {
+                return Err("No playable video frame at this position".into());
+            }
+            if self.ended && self.frames.is_empty() && self.sound.is_empty() {
+                let end = self
+                    .state
+                    .duration_us
+                    .unwrap_or(self.last_end)
+                    .min(self.last_end + 1_000_000);
+                if self.clock() >= end && self.audio.as_ref().is_none_or(|a| a.queued_frames() == 0)
+                {
+                    return Ok(());
+                }
+            }
+            // Keep interleaved input bounded, including re-ordered video.
+            let full = self.frames.len() >= 6
+                || self.frames.iter().map(|f| f.pixels.len()).sum::<usize>() >= 48 * 1024 * 1024;
+            if self.ended || full || (!self.sound.is_empty() && self.state.position.is_some()) {
+                if let Ok(cmd) = rx.recv_timeout(Duration::from_millis(4)) {
+                    if cancel.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    self.apply(cmd)?;
+                    last_progress = Instant::now();
+                }
+                continue;
+            }
+            match self.decoder.next()? {
+                Packet::Video {
+                    pts,
+                    width,
+                    height,
+                    rgba,
+                } => {
+                    self.last_end = self.last_end.max(pts);
+                    self.frames.push_back(Frame {
+                        pts,
+                        w: width,
+                        h: height,
+                        pixels: rgba,
+                    });
+                }
+                Packet::Audio { pts, samples } => {
+                    self.last_end = self
+                        .last_end
+                        .max(pts + samples.len() as i64 * 1_000_000 / 96000);
+                    if self.audio.is_some() {
+                        // Reordered video may arrive after more than a hardware
+                        // ring of audio. Bound preroll separately and trim at
+                        // the confirmed first frame, never stall the demuxer.
+                        if self.sound.len() >= 256
+                            || self.sound.iter().map(|s| s.samples.len()).sum::<usize>()
+                                >= 4 * 96000
+                        {
+                            self.sound.pop_front();
+                        }
+                        self.sound.push_back(Sound {
+                            pts,
+                            samples,
+                            offset: 0,
+                        });
+                    }
+                }
+                Packet::Again => {}
+                Packet::End => self.ended = true,
+            }
+        }
     }
 }
 
-#[cfg(all(unix, test))]
-mod tests {
-    use super::*;
-    use std::time::{Duration, Instant};
-
-    fn wait(player: &Player, predicate: impl Fn(&Status) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
-            let s = player.status();
-            assert!(s.error.is_none() && Instant::now() < deadline, "{s:?}");
-            if predicate(&s) {
-                break;
+impl Player {
+    /// Give the owner of this playback permission a one-way cancellation
+    /// handle. It can interrupt the worker even during audio-only intervals
+    /// or a pause, without exposing the flag or retaining the decoder.
+    #[must_use = "dropping the guard immediately requests cancellation"]
+    pub fn cancel_on_drop(&self) -> impl Send + Sync + 'static {
+        struct Stop {
+            flag: std::sync::Weak<AtomicBool>,
+            wake: std::sync::Weak<SyncSender<(u64, Action)>>,
+        }
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                if let Some(cancel) = self.flag.upgrade() {
+                    cancel.store(true, Ordering::Release);
+                    // A paused worker blocks in recv. A full queue already
+                    // guarantees a wakeup. Never keep the worker alive here.
+                    if let Some(send) = self.wake.upgrade() {
+                        let _ = send.try_send((0, Action::Wake));
+                    }
+                }
             }
-            std::thread::sleep(Duration::from_millis(20));
+        }
+        Stop {
+            flag: Arc::downgrade(&self.cancel),
+            wake: Arc::downgrade(&self.send),
         }
     }
+}
 
-    #[test]
-    fn loading_cannot_replace_a_checkpoint_but_seeking_to_zero_can() {
-        let mut status = Status::default();
-        let position = |value| json!({"event":"property-change", "name":"time-pos", "data":value});
-        status.update(position(Value::Null));
-        status.update(json!({"event":"file-loaded"}));
-        assert_eq!(status.checkpoint_position(), None);
-        status.update(position(json!(0.0)));
-        assert_eq!(status.checkpoint_position(), None);
-        status.update(position(json!(4.0)));
-        status.update(json!({"event":"playback-restart"}));
-        assert_eq!(status.checkpoint_position(), Some(4.0));
-        status.update(position(Value::Null));
-        assert_eq!(status.checkpoint_position(), Some(4.0));
-        status.update(position(json!(0.0)));
-        assert_eq!(status.checkpoint_position(), Some(0.0));
+#[cfg(test)]
+#[test]
+fn permission_owner_can_cancel_without_a_frame_or_another_player_turn() {
+    fn session() -> Player {
+        Player {
+            cancel: Arc::new(AtomicBool::new(false)),
+            send: Arc::new(mpsc::sync_channel(1).0),
+            revision: 0,
+            status: Arc::new(Mutex::new(Status::default())),
+        }
     }
-
-    #[test]
-    #[ignore = "requires ffmpeg and mpv, see VIDEO.md"]
-    fn real_av_seek_captions_speed_and_completion() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("test video.mp4");
-        assert!(crate::child_command("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=s=160x90:r=20",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=440",
-                "-t",
-                "6",
-                "-c:v",
-                "mpeg4",
-                "-c:a",
-                "aac"
-            ])
-            .arg(&file)
-            .status()
-            .unwrap()
-            .success());
-        let player = Player::launch(&file, 1.).unwrap();
-        wait(&player, |s| {
-            s.loaded
-                && s.prop("pause") == true
-                && s.prop("video-format") == "mpeg4"
-                && s.prop("audio-codec-name") == "aac"
-                && s.seconds() >= 0.9
-        });
-        player
-            .send(json!([
-                "sub-add",
-                "memory://1\n00:00:00,000 --> 00:00:05,900\nText\n",
-                "select",
-                "Captions"
-            ]))
-            .unwrap();
-        player.send(json!(["seek", 3., "absolute+exact"])).unwrap();
-        player.send(json!(["set_property", "speed", 2.0])).unwrap();
-        player.send(json!(["cycle", "pause"])).unwrap();
-        wait(&player, |s| {
-            s.seconds() > 3.1
-                && s.prop("speed") == 2.
-                && s.prop("sub-text") == "Text"
-                && s.prop("audio-device-list").is_array()
-        });
-        player.send(json!(["cycle", "pause"])).unwrap();
-        wait(&player, |s| s.prop("pause") == true);
-        player.send(json!(["cycle", "pause"])).unwrap();
-        wait(&player, |s| s.done.as_deref() == Some("eof"));
-    }
+    let active = session();
+    let next = session();
+    let permission = active.cancel_on_drop();
+    assert!(!active.cancel.load(Ordering::Acquire));
+    drop(permission);
+    assert!(active.cancel.load(Ordering::Acquire));
+    assert!(!next.cancel.load(Ordering::Acquire));
+    let late_stop = active.cancel_on_drop();
+    let obsolete = Arc::downgrade(&active.cancel);
+    drop(active);
+    assert!(obsolete.upgrade().is_none());
+    drop(late_stop);
+    assert!(!next.cancel.load(Ordering::Acquire));
 }

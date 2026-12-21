@@ -1,0 +1,431 @@
+{
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "ime": null,
+  "target": "ecosystem",
+  "events": [
+    {
+      "event": "created",
+      "target": "native",
+      "release_sha256": "ded780e31cc2a84115e120e857b342ea9572e3e0958f507730bc501f6b4c8320"
+    },
+    {
+      "event": "guide-built",
+      "target": "native",
+      "control": "excerpt",
+      "source_sha256": "4a0b5df6cfa7b44f55be5014db9f60a2a832ce56d1040d74afff3f7b8e9c6d8f",
+      "release_sha256": "75fe6351481fb1c6ff20e7b65084700d7886475488a6586e21d7b48cf34b3dfc",
+      "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838"
+    },
+    {
+      "event": "started",
+      "target": "native",
+      "stage": "native",
+      "scale": 1,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 7.63,
+      "bundle_sha256": "314493d9df0eee10009fbd4030b7816667fd133fc32dd0aa2b3172ab2e805b7a"
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "excerpt",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 25,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "books",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 23,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "pages",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 26,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "clip",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 28,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "read-more",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 35,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "reading-guide",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 32,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "guide-copy",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 41,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "title-0",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 17,
+      "reverse": true
+    },
+    {
+      "event": "visible-title",
+      "target": "native",
+      "mounted": "title-0",
+      "excluded": "title-1"
+    },
+    {
+      "event": "copied",
+      "target": "native",
+      "text": "2. 水滴落进茶杯。",
+      "height": 17.5
+    },
+    {
+      "event": "image",
+      "target": "native",
+      "file": "native-pasted.png",
+      "pixels_sha256": "9f40bbf3fe35622d27a1398b9888a0a1d856c1b8306ec15002830c95b15746fa"
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "title-1",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 17,
+      "reverse": true
+    },
+    {
+      "event": "visible-title",
+      "target": "native",
+      "mounted": "title-1",
+      "excluded": "title-0"
+    },
+    {
+      "event": "image",
+      "target": "native",
+      "file": "native-guide.png",
+      "pixels_sha256": "b9961690fd83aed308bc89d675b4e76ee3af3f2be7affbe6ea31f694288b6347"
+    },
+    {
+      "event": "image",
+      "target": "native",
+      "file": "native-dialog.png",
+      "pixels_sha256": "1deb22318e628e9cd3b15267a183cc7e5c4f1e7dd2bb1cdc29d521c3a8791a5e"
+    },
+    {
+      "event": "link",
+      "target": "native",
+      "first_y": 310.5,
+      "last_y": 354.75,
+      "reverse": true,
+      "focus_restored": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "title-0",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 17,
+      "reverse": true
+    },
+    {
+      "event": "visible-title",
+      "target": "native",
+      "mounted": "title-0",
+      "excluded": "title-1"
+    },
+    {
+      "event": "excerpts-passed",
+      "target": "native",
+      "page_boundaries": true,
+      "remounted": true,
+      "cleared": true
+    },
+    {
+      "event": "closed",
+      "target": "native",
+      "stage": "native"
+    },
+    {
+      "event": "access-control",
+      "target": "web",
+      "rejected": {
+        "bridge/source": 403,
+        "bridge/poll": 403,
+        "bridge/preview-inspector": 403,
+        "bridge/project/storage": 403,
+        "bridge/project/picker": 403,
+        "bridge/feed/parse": 403,
+        "bridge/reload": 403,
+        "bridge/queue-cmd": 403,
+        "cavetto.json": 404,
+        "dist/app.debug.js": 404
+      }
+    },
+    {
+      "event": "started",
+      "target": "web",
+      "watch": false,
+      "proof": {
+        "engine": "JavaScript-C153.9.0",
+        "instances": 1,
+        "nodes": 43,
+        "revision": 1
+      },
+      "renderer": "cpu",
+      "fallback": {
+        "reason": "WebGPU adapter unavailable (HTTPS and WebGPU are required): No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl not requested, webgpu found no adapters",
+        "stage": "init"
+      },
+      "generation": 1,
+      "frame": 3
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "excerpt",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 25,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "books",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 23,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "pages",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 26,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "clip",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 28,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "read-more",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 35,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "reading-guide",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 32,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "guide-copy",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 41,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "title-0",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 17,
+      "reverse": true
+    },
+    {
+      "event": "visible-title",
+      "target": "web",
+      "mounted": "title-0",
+      "excluded": "title-1"
+    },
+    {
+      "event": "page-navigation",
+      "target": "web",
+      "previous": false,
+      "following": true
+    },
+    {
+      "event": "page-navigation",
+      "target": "web",
+      "previous": true,
+      "following": true
+    },
+    {
+      "event": "copied",
+      "target": "web",
+      "text": "2. 水滴落进茶杯。",
+      "height": 17.5
+    },
+    {
+      "event": "image",
+      "target": "web",
+      "file": "web-pasted.png",
+      "pixels_sha256": "2c8910743cf4e782f578e67817a25bfb4fb86d55b109d63b8296f836084e26f3"
+    },
+    {
+      "event": "page-navigation",
+      "target": "web",
+      "previous": true,
+      "following": false
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "title-1",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 17,
+      "reverse": true
+    },
+    {
+      "event": "visible-title",
+      "target": "web",
+      "mounted": "title-1",
+      "excluded": "title-0"
+    },
+    {
+      "event": "image",
+      "target": "web",
+      "file": "web-guide.png",
+      "pixels_sha256": "9eeb4a4e109c31fb26135ac7a7fe68e1d714f82cc9fb06a7562ae003c02f1e62"
+    },
+    {
+      "event": "image",
+      "target": "web",
+      "file": "web-dialog.png",
+      "pixels_sha256": "5195b3cd15210cb63e2bf171e700d0c2e3500065bf97ec8fb177b3b0d1dc46ca"
+    },
+    {
+      "event": "link",
+      "target": "web",
+      "first_y": 350.5,
+      "last_y": 394.75,
+      "reverse": true,
+      "focus_restored": true
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "title-0",
+      "revision": "rev-314493d9df0e",
+      "file": "../src/main.tsx",
+      "line": 17,
+      "reverse": true
+    },
+    {
+      "event": "visible-title",
+      "target": "web",
+      "mounted": "title-0",
+      "excluded": "title-1"
+    },
+    {
+      "event": "excerpts-passed",
+      "target": "web",
+      "page_boundaries": true,
+      "remounted": true,
+      "cleared": true
+    },
+    {
+      "event": "same-project-passed",
+      "target": "native",
+      "source_sha256": "4a0b5df6cfa7b44f55be5014db9f60a2a832ce56d1040d74afff3f7b8e9c6d8f",
+      "bundle_sha256": "314493d9df0eee10009fbd4030b7816667fd133fc32dd0aa2b3172ab2e805b7a",
+      "release_sha256": "75fe6351481fb1c6ff20e7b65084700d7886475488a6586e21d7b48cf34b3dfc"
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev-host": "78dae45ed47c817c9ef410edf8cf5ae7d1806c3b28d921435e727a1fa5be3aef",
+    "bin/cavetto-dev": "92cccced9253ceda3ed4437e2338fa073eaff155e9a9077a54ceaec7fb350f0e",
+    "cavetto-sdk-0.1.0.tgz": "2580445227c7b7755a3ea644b4f7b46b65cc6250286c1b5f6be0069e53f415d9",
+    "bin/cavetto-web-bridge": "db5a665d284879969af4ab4135c9dcb7c9f6e5d7ee7b2012ae1bd67e94c978f4",
+    "pkg/cavetto_spidermonkey.wasm": "093ea916fee44369d3794f04c3467fe9afe47cbd7e3e11f88dfb8fc7ea05879e",
+    "pkg/cavetto_rune_web_host_bg.wasm": "179356b87f3892927d8f5cd1baa24e5848e6b4581c3800ff745764ffbb5ca032",
+    "pkg/cavetto_rune_web_host.js": "2b53ff48c10afce5f439f03af68468ad88040ab606859f1ca4f833c1c22493f0",
+    "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/Inter-LICENSE.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+    "pkg/cavetto_video.wasm": "f69f6b055a8481c3fbbeb663ad3a30b7f5706f6a2e56704ae6636de1c3bfdc70",
+    "pkg/cavetto_video.LICENSE.txt": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+    "pkg/cavetto_video.RELINK.txt": "5264bb7963966b4544b0abf6c5cb3cb5ec66708717302933bf29a046abdb6c20",
+    "platforms/web/cavetto-foundation.js": "cc1a699500b4c8d4e8b721150912552628402dd19e324be61137de0587d68c9c",
+    "platforms/web/cavetto-video.js": "6bdecb7dbdee87f4620859b27902e5217fb5fbd27445f7435ab4511017a02cf0",
+    "platforms/web/cavetto-video-static.js": "a89d6be2297cd51858026da6581c6c427b1d3ffb1331dff1c511cacae99073a0",
+    "platforms/web/cavetto-video-worker.js": "49e7d4adc515db36ce41f75d64ac1303d6798af92ec9d81cf95d276d8f2cfbe5",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "platforms/web/cavetto-web-runtime.html": "37b4a64e2221b228ab290d6590e702f0b38aea91e70772f80f98e471e8c18738",
+    "platforms/web/cavetto-web-runtime.js": "f6362ec52666c9f69865004f6f9e6d2d48e79e7bf1e59c9820324a83cb232474",
+    "platforms/web/cavetto-local-file.js": "f25184be4d0a859a4febd7deeafb7f5ef7e6e49bbfdff8f1819ace2ad38c8774",
+    "platforms/web/cavetto-wasi.js": "85ef91a857897a272c9540096be586a47444a5995994b56349f6b3b27a39d2f4",
+    "platforms/web/cavetto-spidermonkey.js": "0efd587a59f3aaf5b5b9c9f90db249778bf0e7a9ee08c8987c3f8812e1aca1f4",
+    "platforms/web/cavetto-spidermonkey-worker.js": "cc1294d259032e0029397d4f5f44dc6f3aa12af1b850a7d948c12554cd25f061"
+  },
+  "browser": "156.0.8078.79"
+}

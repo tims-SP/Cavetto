@@ -52,7 +52,7 @@ fn same_ci(left: &Path, right: &Path) -> bool {
     normalized_components(left) == normalized_components(right)
 }
 
-fn win_leaf(s: &str) -> Result<&str> {
+pub(crate) fn win_leaf(s: &str) -> Result<&str> {
     name(s)?;
     if s.ends_with([' ', '.'])
         || s.contains(['<', '>', ':', '"', '|', '?', '*'])
@@ -65,11 +65,14 @@ fn win_leaf(s: &str) -> Result<&str> {
         .split('.')
         .next()
         .unwrap_or_default()
+        .trim_end()
         .to_ascii_uppercase();
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
-            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    let reserved = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.chars().count() == 4
+        && matches!(stem.chars().last(), Some('1'..='9' | '¹' | '²' | '³')));
     if reserved {
         return Err(Error::other("Reserved Windows device name"));
     }
@@ -99,7 +102,7 @@ fn filetime_ticks(time: windows_sys::Win32::Foundation::FILETIME) -> i64 {
 }
 
 impl Entry {
-    fn from_handle(path: &Path, file: &File) -> Result<Self> {
+    pub(crate) fn from_handle(path: &Path, file: &File) -> Result<Self> {
         let metadata = file.metadata()?;
         if is_reparse(&metadata) || !(metadata.is_dir() || metadata.is_file()) {
             return Err(Error::other("Links and special files are unavailable"));

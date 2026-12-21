@@ -1,6 +1,6 @@
 /**
- * B1 — Isolated JS Engine Microbenchmarks (zero GPUI, zero framework, zero Scene).
- * Identical ES2020 workload executed in Browser-Native JS, Hermes WASM + HBC v99, and Native Hermes.
+ * B1 — Isolated JS Engine Microbenchmarks (no renderer, framework or Scene).
+ * ES2020 workload for browser-native execution or an explicitly identified VM.
  */
 (function (root) {
   function nowMs() {
@@ -205,7 +205,7 @@
 
     var proof = typeof root.cavettoVmProof === "function"
       ? root.cavettoVmProof()
-      : { engine: "native-js", bytecodeVersion: null, inHermesRuntime: false };
+      : { engine: "native-js" };
 
     var subcases = {};
     var totalChecksum = 0;
@@ -253,7 +253,7 @@
     });
   };
 
-  // Async promise/microtask benchmark (called cleanly in both browser native JS and Hermes WASM)
+  // Async promise/microtask benchmark
   root.__cavettoB1RunPromises = function (opts) {
     var cfg = opts || {};
     var rounds = typeof cfg.rounds === "number" ? cfg.rounds : 7;

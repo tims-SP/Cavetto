@@ -37,6 +37,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the pinned parser for Web packaging and architecture tests
+        run: npm ci --no-audit --no-fund --ignore-scripts
       - name: Check feature catalog SSOT, DAG, paths, and markdown links
         run: python3 tools/docs_catalog.py --check
       - name: Install visual test dependencies

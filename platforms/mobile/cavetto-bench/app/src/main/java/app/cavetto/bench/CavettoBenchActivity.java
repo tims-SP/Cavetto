@@ -1,12 +1,9 @@
 package app.cavetto.bench;
 
-import android.app.NativeActivity;
+import dev.rune.RuneActivity;
 
-public class CavettoBenchActivity extends NativeActivity {
+public final class CavettoBenchActivity extends RuneActivity {
     static {
-        try {
-            System.loadLibrary("c++_shared");
-        } catch (UnsatisfiedLinkError ignored) {
-        }
+        System.loadLibrary("c++_shared");
     }
 }

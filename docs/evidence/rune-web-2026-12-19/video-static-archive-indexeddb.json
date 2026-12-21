@@ -1,0 +1,468 @@
+{
+  "profile": "release",
+  "browser": "156.0.8078.79",
+  "boots": [
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 153,
+      "revision": 1,
+      "storage": "IndexedDB",
+      "startup": {
+        "connectMs": 74.10500000044703,
+        "hostAndAppsMs": 16067.920000001788,
+        "modulesMs": 5361.189999997616,
+        "storageCheckMs": 194.22499999776483,
+        "waitForPaintMs": 2155.394999999553,
+        "workerBootMs": 15313.964999999853
+      },
+      "toHostFrameMs": 27208
+    },
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 153,
+      "revision": 1,
+      "storage": "IndexedDB",
+      "startup": {
+        "connectMs": 156.9399999976158,
+        "hostAndAppsMs": 17557.82500000298,
+        "modulesMs": 5165.035000000149,
+        "storageCheckMs": 247.820000000298,
+        "waitForPaintMs": 2556.619999997318,
+        "workerBootMs": 17287.810000002384
+      },
+      "toHostFrameMs": 27661
+    }
+  ],
+  "clicks": [
+    {
+      "id": "nav-files",
+      "point": [
+        625.7734375,
+        199.75
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "files-import"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 2,
+      "committed": 4,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 4,
+      "committed": 6,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 6,
+      "committed": 8,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 8,
+      "committed": 10,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "files-import",
+      "point": [
+        76.515625,
+        254.5
+      ],
+      "before": 10,
+      "committed": 12,
+      "observed": "files-import-status"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        356.90625,
+        115.75
+      ],
+      "before": 12,
+      "committed": 13,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-file-next",
+      "point": [
+        1005.34375,
+        223.0
+      ],
+      "before": 13,
+      "committed": 14,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087.4296875,
+        223.0
+      ],
+      "before": 14,
+      "committed": 15,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087.4296875,
+        223.0
+      ],
+      "before": 15,
+      "committed": 16,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        296.171875,
+        689.25
+      ],
+      "before": 16,
+      "committed": 17,
+      "observed": "video-clear-subtitle"
+    },
+    {
+      "id": "video-caption-next",
+      "point": [
+        188.2734375,
+        689.25
+      ],
+      "before": 17,
+      "committed": 18,
+      "observed": "video-caption-file"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        306.203125,
+        689.25
+      ],
+      "before": 18,
+      "committed": 19,
+      "observed": "video-status"
+    },
+    {
+      "id": "video-caption-next",
+      "point": [
+        188.2734375,
+        689.25
+      ],
+      "before": 19,
+      "committed": 20,
+      "observed": "video-caption-file"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        306.203125,
+        689.25
+      ],
+      "before": 20,
+      "committed": 21,
+      "observed": "video-status"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        58.9296875,
+        545.0
+      ],
+      "before": 22,
+      "committed": 23,
+      "observed": "video-output"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        58.9296875,
+        545.0
+      ],
+      "before": 24,
+      "committed": 26,
+      "observed": "video-pause"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65.3203125,
+        545.0
+      ],
+      "before": 31,
+      "committed": 34,
+      "observed": "video-play"
+    },
+    {
+      "id": "workspace-find",
+      "point": [
+        980.84375,
+        1017.875
+      ],
+      "before": 34,
+      "committed": 35,
+      "observed": "find-close"
+    },
+    {
+      "id": "find-close",
+      "point": [
+        676.5546875,
+        388.5
+      ],
+      "before": 35,
+      "committed": 36,
+      "observed": "workspace-find"
+    },
+    {
+      "id": "video-forward",
+      "point": [
+        223.5625,
+        545.0
+      ],
+      "before": 36,
+      "committed": 37,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-clear-subtitle",
+      "point": [
+        435.875,
+        689.25
+      ],
+      "before": 38,
+      "committed": 39,
+      "observed": "video-subtitle"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        58.9296875,
+        545.0
+      ],
+      "before": 39,
+      "committed": 41,
+      "observed": "video-pause"
+    },
+    {
+      "id": "video-playlist-previous",
+      "point": [
+        351.2421875,
+        545.0
+      ],
+      "before": 41,
+      "committed": 44,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-select",
+      "point": [
+        1009.796875,
+        521.5
+      ],
+      "before": 44,
+      "committed": 45,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-prev",
+      "point": [
+        951.1015625,
+        448.125
+      ],
+      "before": 45,
+      "committed": 46,
+      "observed": "video-title"
+    },
+    {
+      "id": "video-remove",
+      "point": [
+        981.6796875,
+        569.0
+      ],
+      "before": 46,
+      "committed": 47,
+      "observed": "video-remove-confirm"
+    },
+    {
+      "id": "video-remove-confirm",
+      "point": [
+        977.4921875,
+        683.0
+      ],
+      "before": 47,
+      "committed": 48,
+      "observed": "video-count"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        625.7734375,
+        293.75
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        58.9296875,
+        563.0
+      ],
+      "before": 2,
+      "committed": 4,
+      "observed": "video-pause"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        58.9296875,
+        563.0
+      ],
+      "before": 7,
+      "committed": 9,
+      "observed": "video-pause"
+    }
+  ],
+  "captures": {
+    "movie-page": "5d934d53ba952007b9c79691ec33f764974a1765ec1a239c9db48c4a14fb5371",
+    "browser-movie": "915d64308cc1456502e2af9c5b0303c8f123689a7a30cd722c7349bb27918aeb",
+    "movie-modal": "45401fec8f5659efd8d6ee87af86cfab795bad2e2bd499f079b30c15c283dfc4",
+    "movie-clipped": "a9dc79959e43dcf6e4bab2fb1e5a57c9a8bad01bcc0b5c49b2cfa05137b6d0bc",
+    "playlist": "318e117aeed8f987712098479336c0014db6b410904f3a78275e5df1421018ca"
+  },
+  "inputs": {
+    "cavetto-web-bridge": "db5a665d284879969af4ab4135c9dcb7c9f6e5d7ee7b2012ae1bd67e94c978f4",
+    "cavetto-dev": "ac6ef34df99c596c05fac47753617153cd48d5c03db30826b94f61a8d2fac2a7",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "cavetto_video.LICENSE.txt": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+    "cavetto_video.RELINK.txt": "7b4dd788e8d7c96d7d7c5cd0b9b5234963115ba8691b844544155aa162871520",
+    "cavetto_video.wasm": "f69f6b055a8481c3fbbeb663ad3a30b7f5706f6a2e56704ae6636de1c3bfdc70",
+    "cavetto-foundation.js": "7b0ea904df7292f548b6b13ecbfb653afe8dc89f85f7e5853be7fc14fb57bf9e",
+    "cavetto-local-file.js": "f25184be4d0a859a4febd7deeafb7f5ef7e6e49bbfdff8f1819ace2ad38c8774",
+    "cavetto-spidermonkey-worker.js": "cc1294d259032e0029397d4f5f44dc6f3aa12af1b850a7d948c12554cd25f061",
+    "cavetto-spidermonkey.js": "0efd587a59f3aaf5b5b9c9f90db249778bf0e7a9ee08c8987c3f8812e1aca1f4",
+    "cavetto-video-static.js": "a89d6be2297cd51858026da6581c6c427b1d3ffb1331dff1c511cacae99073a0",
+    "cavetto-video-worker.js": "49e7d4adc515db36ce41f75d64ac1303d6798af92ec9d81cf95d276d8f2cfbe5",
+    "cavetto-video.js": "6bdecb7dbdee87f4620859b27902e5217fb5fbd27445f7435ab4511017a02cf0",
+    "cavetto-wasi.js": "f2c2e248c04c40d80643430c5b89a8d75e325cf38e761f9bb1ff0c0dcf4e9696",
+    "cavetto-web-runtime.html": "37b4a64e2221b228ab290d6590e702f0b38aea91e70772f80f98e471e8c18738",
+    "cavetto-web-runtime.js": "f6362ec52666c9f69865004f6f9e6d2d48e79e7bf1e59c9820324a83cb232474",
+    "Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "cavetto_spidermonkey.wasm": "398753e8b17e20c07d74873b631ed9536eef2147f2d38b40d6723256cf48bdc7",
+    "cavetto_rune_web_host.js": "2b53ff48c10afce5f439f03af68468ad88040ab606859f1ca4f833c1c22493f0",
+    "cavetto_rune_web_host_bg.wasm": "d4bcd2f51624584168ba8fa62720a7ad03e0c14e05affcaecce27efb9052b258",
+    "shell.js": "4ef5fdaf06329b7b23ceb019d7c26dcfe18eb5c9d7bc2143eb8b2b1149d4d237",
+    "feed-reader.js": "2a3f5446f9ba3fc4225426daa5f9260677c15824aad5b7409248eaa4797261bf",
+    "staging-board.js": "36c6528437d54c02673b8b0f9c50015de5ef530f2a854f343b3ce659fc5fc07d",
+    "file-manager.js": "25c9e51715380074a1e369339be935a845b821b82e825abbe557ff34ad6a3df0",
+    "home.js": "16c6cbf5d6f23c069623893df16b3bc18fe0b0b2d854320996f7479093cd2175",
+    "images.js": "b2ce82a3a61884bca01b87e97585fc5b5e76f353462c54edb17534d3677d9e80",
+    "books.js": "346e1abdd664d355f60b5281fd42aec2b3a63c4dd01477a2598516c779c43977",
+    "video.js": "e6c756afd4a26db72a6556f60e3e593e74bd38f2ae7b51f284f1f7c062c3164e",
+    "shell-deck.js": "d52fab5b418b0ca08fcc7df4cc55484ebc5e9f7b881ebf64655f39de89932ccc",
+    "start": "770600fbe22b1185984145b13a240bc8e56ace688de37854cec83fb445a47cf3"
+  },
+  "launcher": "start",
+  "deniedReplay": true,
+  "rejectedIncompatibleReactor": true,
+  "playback": {
+    "audioMissing": false,
+    "decoded": 9,
+    "dropped": 6,
+    "engine": "static",
+    "hasAudio": true,
+    "peak": 0.08845236152410507,
+    "phase": "playing",
+    "position": 0.8,
+    "presented": 3,
+    "samples": 32306,
+    "cue": "Cavetto · 字幕",
+    "width": 160,
+    "height": 90,
+    "adapter": "static",
+    "muted": null,
+    "volume": null,
+    "inline": null,
+    "saturatedPixels": 37441,
+    "plane": {
+      "initial": {
+        "x": 22,
+        "y": 292.75,
+        "width": 849.59375,
+        "height": 172
+      },
+      "compact": {
+        "x": 22,
+        "y": 292.75,
+        "width": 664,
+        "height": 172
+      },
+      "scrolled": {
+        "x": 22,
+        "y": 74.75,
+        "width": 664,
+        "height": 172
+      },
+      "clip": "inset(73.25px 0px 0px)",
+      "coveredByDialog": true
+    },
+    "paused": 6.5,
+    "saved": 18.8,
+    "releasedOnSwitch": true,
+    "resumed": true,
+    "background": true,
+    "injectedRevocation": true
+  },
+  "captions": {
+    "replacedSrt": true,
+    "preservedVtt": true,
+    "pausedCue": "After seek"
+  },
+  "originals": {
+    "Imports/a.srt": "5b5b64cba9f3d1557be72ee078474a63db76e4403dc3e01183f2eb77692f6ced",
+    "Imports/b.vtt": "ace6fa08969f423aa8c69d62c94c2af7e477bbf0562e25aa54b95e03679f5815",
+    "Imports/broken.srt": "0de7480db29d59dc262e4f4b0a93e8132c3ac193f850d76fd43380e242233134",
+    "Imports/a.mp4": "fb09d304538888cfb03189cdc7207d5131140bb55f63742dc8df48a724a40dcb",
+    "Imports/b.mp4": "fb09d304538888cfb03189cdc7207d5131140bb55f63742dc8df48a724a40dcb"
+  }
+}

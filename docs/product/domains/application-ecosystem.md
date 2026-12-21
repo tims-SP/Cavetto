@@ -1,6 +1,6 @@
 # DOM-ECO — In-Program Application Ecosystem
 
-The broader architecture remains a proposal. The minimal Rust [Reading desk](../features/FTR-ECO-001-reading-desk.md) uses three provider Scenes, while the [Foundation workspace](../features/FTR-ECO-002-foundation-workspace.md) hosts eight trusted SolidJS applications across desktop and Web. The [SpiderMonkey](../../specs/runtime-and-core.md#1-spidermonkey-js-运行时单一现行引擎) host `cavetto-dev-host` runs [the Foundation article workflow](../features/FTR-ECO-003-article-save.md) and supports [signed release updates and recovery](../features/FTR-ECO-004-signed-install.md) on desktop and Web. Third-party distribution and hot-loading require separate execution isolation and capability contracts.
+The [Reading desk](../features/FTR-ECO-001-reading-desk.md) is a minimal Rust example with three provider Scenes. The [Foundation workspace](../features/FTR-ECO-002-foundation-workspace.md) ships eight Solid applications and uses [SpiderMonkey](../../specs/runtime-and-core.md). Trace an article through [Reader, Board and Files](../features/FTR-ECO-003-article-save.md) to check cross-application ownership and data recovery. Broader proposals below require individual acceptance. Refer to the catalog for each capability and its target-specific evidence.
 
 - **Catalog Entry:** [catalog.json](../catalog.json) (DOM-ECO)
 - **Product direction:** [Built-in Foundation Applications & Open Application Ecosystem Plan](../../rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md)
@@ -9,7 +9,7 @@ The broader architecture remains a proposal. The minimal Rust [Reading desk](../
 
 ## 1. Domain Boundary & Responsibilities
 
-Owns the logical application ecosystem hosted inside one Cavetto Runtime Program ([GPUI](../../specs/gpui-backend.md) UI Host today). Application and Surface ownership are independent of the UI backend; future backend choice does not change the provider contract. See [UI Backend Architecture](../../specs/gpui-backend.md).
+The ecosystem owns application identity, provider contracts and surface selection. The [Rune Host](../../specs/rune-backend.md) presents the current selection. Updating a renderer cannot confer additional storage access or authority on any provider.
 
 The [Shell and Skin proposal](../../rfcs/APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) covers user selection of a home App, recovery and provider widget placement. Host grants remain in [DOM-CAP](platform-capabilities.md) and input routing remains in DOM-INP.
 
@@ -70,7 +70,7 @@ Application A and Application B are logical applications hosted by the same Runt
 
 - Provider-owned Operations and interactive Surfaces.
 - Embeddable Components and independent logical UI roots.
-- Surface lifecycle and active Host composition (GPUI today).
+- Surface lifecycle and active Host composition (Rune today).
 - Composition Blueprint and AI-assisted temporary/saved compositions.
 
 ## 4. Authoritative References

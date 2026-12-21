@@ -1,4 +1,4 @@
-"""Process-tree memory sampling for the Web Preview e2e harness.
+"""Screen coordinates and process-tree memory sampling for Web Preview e2e.
 
 The browser is the process that owns the wasm heap, so `process_rss_kib` from the
 native host driver has no meaning on the Web target. These helpers measure the
@@ -15,6 +15,13 @@ import time
 from pathlib import Path
 
 PROC_ROOT = Path("/proc")
+
+
+def canvas_origin(geometry):
+    """Return the app canvas origin in X11 screen pixels at the harness's 1× scale."""
+    frame = max(0.0, float(geometry["outerHeight"]) - float(geometry["innerHeight"]))
+    return (float(geometry["screenX"]) + float(geometry["canvasLeft"]),
+            float(geometry["screenY"]) + frame + float(geometry["canvasTop"]))
 
 
 def _page_size_kib() -> int:

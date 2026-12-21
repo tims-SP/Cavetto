@@ -54,6 +54,12 @@ pub enum PermissionError {
         /// Missing capability identifier.
         capability_id: String,
     },
+    /// The capability is registered for diagnostics but has no supported provider.
+    #[error("UNSUPPORTED_CAPABILITY: '{capability_id}' is unavailable on this host")]
+    UnsupportedCapability {
+        /// Capability whose provider is unavailable.
+        capability_id: String,
+    },
     /// A pending prompt id was not found or already resolved.
     #[error("pending prompt '{prompt_id}' not found")]
     PromptNotFound {
@@ -165,7 +171,13 @@ pub struct PermissionDecision {
 #[derive(Default, Serialize, Deserialize)]
 struct PersistedGrantsFile {
     grants: BTreeMap<String, StoredGrant>,
+    // Old grants authorized a plaintext file. They cannot authorize a real
+    // keyring, even when the application retains its installation identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential_policy: Option<u8>,
 }
+
+const SECURE_CREDENTIAL_POLICY: u8 = 1;
 
 struct EngineInner {
     registry: BTreeMap<String, CapabilityDescriptor>,
@@ -181,6 +193,26 @@ struct EngineInner {
     lifecycle_phase: AppLifecyclePhase,
     grant_store_path: Option<PathBuf>,
     audit_seq: u64,
+    last_grant_seq: u64,
+    change_waker: Option<std::sync::Weak<dyn Fn(&str) + Send + Sync>>,
+}
+
+impl EngineInner {
+    // Check under the grant / handle insertion lock. A previous grant or a
+    // queued prompt cannot turn an unsupported provider into a working one.
+    fn require_supported(&self, capability_id: &str) -> Result<(), PermissionError> {
+        match self.support.get(capability_id) {
+            Some(CapabilitySupport::Supported { .. }) => Ok(()),
+            Some(CapabilitySupport::Unsupported { .. }) => {
+                Err(PermissionError::UnsupportedCapability {
+                    capability_id: capability_id.into(),
+                })
+            }
+            None => Err(PermissionError::UnknownCapability {
+                capability_id: capability_id.into(),
+            }),
+        }
+    }
 }
 
 pub struct DynamicPermissionEngine {
@@ -213,6 +245,13 @@ impl DynamicPermissionEngine {
                         source,
                     })?;
                 grants = parsed.grants;
+                if parsed.credential_policy != Some(SECURE_CREDENTIAL_POLICY)
+                    && grants
+                        .get(crate::providers::CREDENTIALS)
+                        .is_some_and(|grant| grant.state == PermissionState::Granted)
+                {
+                    grants.remove(crate::providers::CREDENTIALS);
+                }
             }
         }
         Ok(Self {
@@ -228,6 +267,8 @@ impl DynamicPermissionEngine {
                 lifecycle_phase: AppLifecyclePhase::Active,
                 grant_store_path,
                 audit_seq: 0,
+                last_grant_seq: 0,
+                change_waker: None,
             }),
             evidence,
         })
@@ -237,6 +278,18 @@ impl DynamicPermissionEngine {
         let mut g = self.inner.lock();
         g.support.insert(desc.id.clone(), support);
         g.registry.insert(desc.id.clone(), desc);
+    }
+
+    /// Associate this generation with its owner queue. The callback may only
+    /// signal readiness. It cannot call back into the gateway or grant access.
+    pub fn set_change_waker(&self, wake: &Arc<dyn Fn(&str) + Send + Sync>) {
+        self.inner.lock().change_waker = Some(Arc::downgrade(wake));
+    }
+
+    /// A change hint scoped to this engine. A grant for any capability may
+    /// advance it. Callers must still request a fresh handle for every retry.
+    pub fn grant_revision(&self) -> u64 {
+        self.inner.lock().last_grant_seq
     }
 
     pub fn list_capabilities(
@@ -298,6 +351,10 @@ impl DynamicPermissionEngine {
             }
             let file = PersistedGrantsFile {
                 grants: inner.grants.clone(),
+                credential_policy: inner
+                    .grants
+                    .contains_key(crate::providers::CREDENTIALS)
+                    .then_some(SECURE_CREDENTIAL_POLICY),
             };
             let bytes = serde_json::to_vec_pretty(&file).map_err(|source| {
                 PermissionError::Json {
@@ -564,13 +621,19 @@ impl DynamicPermissionEngine {
         capability_id: &str,
         scope: GrantScope,
     ) -> Result<(), PermissionError> {
-        let seq = {
-            let mut g = self.inner.lock();
-            if !g.registry.contains_key(capability_id) {
-                return Err(PermissionError::UnknownCapability {
-                    capability_id: capability_id.to_string(),
-                });
-            }
+        self.grant_locked(self.inner.lock(), ctx, capability_id, scope)
+    }
+
+    fn grant_locked(
+        &self,
+        guard: parking_lot::MutexGuard<'_, EngineInner>,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+        scope: GrantScope,
+    ) -> Result<(), PermissionError> {
+        let (seq, wake) = {
+            let mut g = guard;
+            g.require_supported(capability_id)?;
             g.pending_prompts
                 .retain(|p| p.capability_id != capability_id);
             let stored = StoredGrant {
@@ -600,8 +663,12 @@ impl DynamicPermissionEngine {
             // A replacement grant can narrow scope while an old hop is in flight.
             g.requests.retain(|_, (cap, _, _)| cap != capability_id);
             g.audit_seq += 1;
-            g.audit_seq
+            g.last_grant_seq = g.audit_seq;
+            (g.audit_seq, g.change_waker.as_ref().and_then(std::sync::Weak::upgrade))
         };
+        if let Some(wake) = wake {
+            wake(capability_id);
+        }
         self.emit_audit(
             ctx,
             capability_id,
@@ -614,6 +681,17 @@ impl DynamicPermissionEngine {
         Ok(())
     }
 
+    /// Resolves a pending asynchronous authorization prompt for the current generation.
+    /// Only same-generation prompts can be decided, and a matching request is
+    /// consumed even if later persistence fails.
+    /// A mismatched prompt ID or generation leaves the queue unchanged. A matching
+    /// decision consumes that request and can invalidate other pending requests for
+    /// the same capability.
+    ///
+    /// # Errors
+    /// Returns [`PermissionError::PromptNotFound`] for a non-matching prompt, an error
+    /// for an unknown or unsupported capability, and an error when authorization
+    /// persistence fails.
     pub fn resolve_prompt(
         &self,
         ctx: &ExecutionContext,
@@ -621,28 +699,30 @@ impl DynamicPermissionEngine {
         approve: bool,
         scope: GrantScope,
     ) -> Result<(), PermissionError> {
-        let cap_id = {
-            let mut g = self.inner.lock();
-            let Some(pos) = g
+        let mut guard = self.inner.lock();
+        let prompt = {
+            let Some(pos) = guard
                 .pending_prompts
                 .iter()
-                .position(|p| p.prompt_id == prompt_id)
+                .position(|p| p.prompt_id == prompt_id && p.generation_id == ctx.generation_id)
             else {
                 return Err(PermissionError::PromptNotFound {
                     prompt_id: prompt_id.to_string(),
                 });
             };
-            let Some(prompt) = g.pending_prompts.remove(pos) else {
+            let Some(prompt) = guard.pending_prompts.remove(pos) else {
                 return Err(PermissionError::PromptNotFound {
                     prompt_id: prompt_id.to_string(),
                 });
             };
-            prompt.capability_id
+            prompt
         };
+        let cap_id = prompt.capability_id;
         if approve {
-            self.grant(ctx, &cap_id, scope)
+            self.grant_locked(guard, ctx, &cap_id, scope)
         } else {
-            self.deny_or_revoke(
+            self.deny_locked(
+                guard,
                 ctx,
                 &cap_id,
                 false,
@@ -659,13 +739,24 @@ impl DynamicPermissionEngine {
         os_revoke: bool,
         reason: &str,
     ) -> Result<(), PermissionError> {
+        self.deny_locked(self.inner.lock(), ctx, capability_id, os_revoke, reason)
+    }
+
+    fn deny_locked(
+        &self,
+        guard: parking_lot::MutexGuard<'_, EngineInner>,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+        os_revoke: bool,
+        reason: &str,
+    ) -> Result<(), PermissionError> {
         let next_state = if os_revoke {
             PermissionState::Revoked
         } else {
             PermissionState::Denied
         };
-        let (terminated_handles, cancels, persist_res, seq) = {
-            let mut g = self.inner.lock();
+        let (terminated_handles, cancels, persist_res, seq, wake) = {
+            let mut g = guard;
             g.session_grants.remove(capability_id);
             g.pending_prompts
                 .retain(|p| p.capability_id != capability_id);
@@ -693,10 +784,13 @@ impl DynamicPermissionEngine {
             g.requests.retain(|_, (cap, _, _)| cap != capability_id);
             let persist_res = Self::persist_grants(&g, true);
             g.audit_seq += 1;
-            (dropped, cancels, persist_res, g.audit_seq)
+            (dropped, cancels, persist_res, g.audit_seq, g.change_waker.as_ref().and_then(std::sync::Weak::upgrade))
         };
         for cancel in cancels {
             cancel();
+        }
+        if let Some(wake) = wake {
+            wake(capability_id);
         }
         persist_res?;
         self.emit_audit(
@@ -744,6 +838,7 @@ impl DynamicPermissionEngine {
                 phase: g.lifecycle_phase,
             });
         }
+        g.require_supported(capability_id)?;
         let id = format!("cap-h-{}", Uuid::new_v4());
         g.active_handles.insert(
             id.clone(),
@@ -800,6 +895,7 @@ impl DynamicPermissionEngine {
         if g.lifecycle_phase != AppLifecyclePhase::Active {
             return Err(PermissionError::InactiveApplication);
         }
+        g.require_supported(capability_id)?;
         let grant = g
             .session_grants
             .get(capability_id)

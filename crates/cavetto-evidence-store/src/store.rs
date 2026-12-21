@@ -1,4 +1,6 @@
-use crate::envelope::{EvidenceRecordEnvelope, PersistenceClass, RecordKind};
+use crate::envelope::{
+    EvidenceRecordEnvelope, PersistenceClass, RecordKind, ENVELOPE_VERSION, EVIDENCE_VERSION,
+};
 use chrono::Utc;
 use rusqlite::{params, backup::Backup, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -449,6 +451,10 @@ pub struct SqliteEvidenceStore {
     _writer_thread: Option<JoinHandle<()>>,
 }
 
+// user_version 1 and 2 predate the versioned envelope. Never attach
+// their recordings to a new host or acquire the previous writer's lease.
+const STORE_SCHEMA_VERSION: u32 = 3;
+
 impl SqliteEvidenceStore {
     pub fn open(db_path: impl AsRef<Path>, artifacts_dir: impl AsRef<Path>) -> Result<Self, String> {
         let db_path = db_path.as_ref().to_path_buf();
@@ -456,20 +462,20 @@ impl SqliteEvidenceStore {
         if let Some(parent) = db_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("create store parent: {e}"))?;
         }
+        let mut conn = Connection::open(&db_path).map_err(|e| format!("open sqlite: {e}"))?;
+        Self::initialize(&mut conn)?;
+        Self::configure(&conn)?;
         fs::create_dir_all(artifacts_dir.join("tmp"))
             .map_err(|e| format!("create artifacts tmp dir: {e}"))?;
         fs::create_dir_all(artifacts_dir.join("objects"))
             .map_err(|e| format!("create artifacts objects dir: {e}"))?;
 
-        let mut conn = Self::configure_connection(&db_path)?;
-        Self::migrate(&mut conn)?;
-
         let (store_id, writer_fencing_token, last_seq_val): (String, u64, u64) = {
             let tx = conn.transaction().map_err(|e| e.to_string())?;
             let existing_id: Option<String> = tx
                 .query_row(
-                    "SELECT store_id FROM store_meta WHERE id = 1",
-                    [],
+                    "SELECT store_id FROM store_meta WHERE id = 1 AND schema_version = ?1",
+                    [STORE_SCHEMA_VERSION],
                     |r| r.get(0),
                 )
                 .optional()
@@ -479,8 +485,8 @@ impl SqliteEvidenceStore {
                 None => {
                     let id = Uuid::new_v4().to_string();
                     tx.execute(
-                        "INSERT INTO store_meta (id, store_id, schema_version, created_utc, current_fencing_token) VALUES (1, ?1, 1, ?2, 0)",
-                        params![id, Utc::now().to_rfc3339()],
+                        "INSERT INTO store_meta (id, store_id, schema_version, created_utc, current_fencing_token) VALUES (1, ?1, ?2, ?3, 0)",
+                        params![id, STORE_SCHEMA_VERSION, Utc::now().to_rfc3339()],
                     )
                     .map_err(|e| e.to_string())?;
                     id
@@ -580,21 +586,37 @@ impl SqliteEvidenceStore {
 
     fn configure_connection(path: &Path) -> Result<Connection, String> {
         let conn = Connection::open(path).map_err(|e| format!("open sqlite: {e}"))?;
+        Self::configure(&conn)?;
+        Ok(conn)
+    }
+
+    fn configure(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = FULL;
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;",
         )
-        .map_err(|e| format!("sqlite pragma: {e}"))?;
-        Ok(conn)
+        .map_err(|e| format!("sqlite pragma: {e}"))
     }
 
-    fn migrate(conn: &mut Connection) -> Result<(), String> {
+    fn initialize(conn: &mut Connection) -> Result<(), String> {
         let version: u32 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version == 0 {
+        if version == STORE_SCHEMA_VERSION {
+            return Ok(());
+        }
+        if version != 0 {
+            return Err(format!("unsupported evidence store version {version}, open it with its original host"));
+        }
+        let occupied: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| row.get(0),
+        ).map_err(|e| e.to_string())?;
+        if occupied {
+            return Err("refusing to initialize a nonempty unversioned database".into());
+        }
+        {
             let tx = conn.transaction().map_err(|e| e.to_string())?;
             tx.execute_batch(
                 "
@@ -759,19 +781,6 @@ impl SqliteEvidenceStore {
                     retention_policy TEXT NOT NULL,
                     removed_utc TEXT NOT NULL
                 );
-                PRAGMA user_version = 1;
-                ",
-            )
-            .map_err(|e| format!("sqlite migrate v1: {e}"))?;
-            tx.commit().map_err(|e| e.to_string())?;
-        }
-        let version: u32 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-        if version < 2 {
-            let tx = conn.transaction().map_err(|e| e.to_string())?;
-            tx.execute_batch(
-                "
                 CREATE TABLE IF NOT EXISTS interventions (
                     intervention_id TEXT PRIMARY KEY,
                     kind TEXT NOT NULL,
@@ -910,10 +919,11 @@ impl SqliteEvidenceStore {
                     details_json TEXT NOT NULL,
                     created_utc TEXT NOT NULL
                 );
-                PRAGMA user_version = 2;
                 ",
             )
-            .map_err(|e| format!("sqlite migrate v2: {e}"))?;
+            .map_err(|e| format!("initialize evidence database: {e}"))?;
+            tx.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)
+                .map_err(|e| format!("set evidence database version: {e}"))?;
             tx.commit().map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -1319,7 +1329,7 @@ impl SqliteEvidenceStore {
             rows.into_iter().enumerate()
         {
             let env = EvidenceRecordEnvelope {
-                envelope_version: 1,
+                envelope_version: ENVELOPE_VERSION,
                 record_id: format!("rec-recover-{}-{}", recovery_process_id, Uuid::new_v4()),
                 record_kind: RecordKind::Span,
                 event_name: "span.interrupted".to_string(),
@@ -1404,6 +1414,14 @@ impl SqliteEvidenceStore {
         let out_dir = out_dir.as_ref();
         fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
         let backup_db = out_dir.join("evidence.sqlite");
+        let manifest_path = out_dir.join("manifest.json");
+        // Never replace an earlier diagnostic snapshot, even a dangling link.
+        if out_dir.symlink_metadata().is_ok_and(|m| !m.is_dir())
+            || manifest_path.symlink_metadata().is_ok()
+        {
+            return Err("choose a new diagnostic bundle directory".into());
+        }
+        fs::File::create_new(&backup_db).map_err(|e| format!("create diagnostic database: {e}"))?;
 
         let src = Self::configure_connection(&self.db_path)?;
         let mut dst = Connection::open(&backup_db).map_err(|e| e.to_string())?;
@@ -1413,17 +1431,22 @@ impl SqliteEvidenceStore {
             .map_err(|e| format!("sqlite online backup: {e}"))?;
 
         let manifest = json!({
-            "bundle_version": "0.1",
+            "bundle_version": EVIDENCE_VERSION,
+            "envelope_version": ENVELOPE_VERSION,
+            "schema_version": STORE_SCHEMA_VERSION,
             "store_id": self.store_id,
             "exported_utc": Utc::now().to_rfc3339(),
             "last_committed_store_sequence": self.last_seq.load(Ordering::SeqCst),
             "storage_degraded": self.storage_degraded.load(Ordering::SeqCst),
             "files": ["evidence.sqlite"]
         });
-        let manifest_path = out_dir.join("manifest.json");
         let manifest_json = serde_json::to_string_pretty(&manifest)
             .map_err(|error| format!("serialize diagnostic manifest: {error}"))?;
-        fs::write(&manifest_path, manifest_json).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        let mut file = fs::File::create_new(&manifest_path).map_err(|e| e.to_string())?;
+        file.write_all(manifest_json.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|e| e.to_string())?;
         Ok(out_dir.to_path_buf())
     }
 }
@@ -1467,7 +1490,7 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
     fn health(&self) -> StoreHealth {
         StoreHealth {
             store_id: self.store_id.clone(),
-            schema_version: 1,
+            schema_version: STORE_SCHEMA_VERSION,
             writer_fencing_token: self.writer_fencing_token,
             last_committed_store_sequence: self.last_seq.load(Ordering::SeqCst),
             storage_degraded: self.storage_degraded.load(Ordering::SeqCst),
@@ -1554,6 +1577,7 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
                     let raw: String = r.get(1)?;
                     let env: EvidenceRecordEnvelope =
                         serde_json::from_str(&raw).map_err(|_| rusqlite::Error::InvalidQuery)?;
+                    env.validate().map_err(|_| rusqlite::Error::InvalidQuery)?;
                     Ok(StoredEvent {
                         store_sequence: seq,
                         envelope: env,
@@ -1994,6 +2018,9 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
     }
 
     fn upsert_recording_manifest(&self, rec: &RecordingManifestRecord) -> Result<(), String> {
+        if rec.format_version != ENVELOPE_VERSION {
+            return Err(format!("unsupported recording version {}", rec.format_version));
+        }
         let mut conn = Self::configure_connection(&self.db_path)?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let active_fence: u64 = tx
@@ -2069,10 +2096,13 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
             .map_err(|e| e.to_string())?;
         let out = stmt
             .query_map(params![session_id, limit as i64], |r| {
+                if r.get::<_, u32>(1)? != ENVELOPE_VERSION {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
                 let mj: String = r.get(7)?;
                 Ok(RecordingManifestRecord {
                     recording_id: r.get(0)?,
-                    format_version: r.get::<_, i64>(1)? as u32,
+                    format_version: ENVELOPE_VERSION,
                     session_id: r.get(2)?,
                     app_id: r.get(3)?,
                     generation_id: r.get(4)?,
@@ -2102,10 +2132,13 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
             .map_err(|e| e.to_string())?;
         let mut rows = stmt
             .query_map(params![recording_id], |r| {
+                if r.get::<_, u32>(1)? != ENVELOPE_VERSION {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
                 let mj: String = r.get(7)?;
                 Ok(RecordingManifestRecord {
                     recording_id: r.get(0)?,
-                    format_version: r.get::<_, i64>(1)? as u32,
+                    format_version: ENVELOPE_VERSION,
                     session_id: r.get(2)?,
                     app_id: r.get(3)?,
                     generation_id: r.get(4)?,
@@ -2407,7 +2440,7 @@ pub fn make_event(
     seq: u64,
 ) -> EvidenceRecordEnvelope {
     EvidenceRecordEnvelope {
-        envelope_version: 1,
+        envelope_version: ENVELOPE_VERSION,
         record_id: format!("rec-{}", Uuid::new_v4()),
         record_kind: RecordKind::Event,
         event_name: event_name.to_string(),
@@ -2418,7 +2451,7 @@ pub fn make_event(
             producer_id: producer_id.to_string(),
             instance_id: ctx.runtime_process_instance_id.clone(),
             kind: producer_kind,
-            scope: None,
+            scope: Some(producer_id.into()),
             sequence: seq,
         },
         origin: crate::envelope::OriginInfo { actor, channel },

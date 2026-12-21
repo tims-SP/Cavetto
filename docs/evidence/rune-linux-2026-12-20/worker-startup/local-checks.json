@@ -1,0 +1,31 @@
+{
+  "action-verification": [
+    "uikit_frame PASS 14 runs 67 actions"
+  ],
+  "dynamic-libs": [
+    "libgtk-4.so.1 loaded",
+    "libgraphene-1.0.so.0 loaded",
+    "libharfbuzz-icu.so.0 loaded",
+    "libmanette-0.2.so.0 loaded",
+    "libhyphen.so.0 loaded",
+    "libGLESv2.so.2 loaded",
+    "libhidapi-hidraw.so.0 loaded"
+  ],
+  "fault": [
+    "PASS 9 invalid replies rejected and 1 expected rejection accepted"
+  ],
+  "parity-after": [
+    "sha2 dev: root=3 isolated=3"
+  ],
+  "faultCases": [
+    "unreachable",
+    "WASI exit 42",
+    "Unexpected end of JSON input",
+    "empty error",
+    "unexpected turns",
+    "wrote output",
+    "prefixed diagnostic",
+    "inexact diagnostic",
+    "missing output flag"
+  ]
+}

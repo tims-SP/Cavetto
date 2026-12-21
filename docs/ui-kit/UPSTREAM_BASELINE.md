@@ -2,7 +2,7 @@
 
 - **Status:** Planned reference baseline
 - **Owner:** `DOM-UIK`
-- **Purpose:** Make upstream comparison reproducible without coupling GPUI implementation to upstream runtime dependencies.
+- **Purpose:** Make upstream comparison reproducible without coupling Cavetto components to upstream runtime dependencies.
 
 ## 1. Reference Selection
 
@@ -16,7 +16,7 @@ Initial reference selection:
 | Radix | Secondary comparison only | Cross-check behavior where upstream Base UI differs |
 | Source authority | Immutable commit snapshot | Reproducibility |
 
-This is a design/reference selection, not a dependency decision. Base UI is not installed as a runtime dependency in the GPUI application. The GPUI implementation owns its actual behavior.
+This is a design/reference selection, not a dependency decision. Base UI is not installed as a runtime dependency in a Cavetto application. The Cavetto components owns its actual behavior.
 
 
 
@@ -44,7 +44,7 @@ Before importing or snapshotting any component source, record:
 - source file SHA-256;
 - license and attribution obligations;
 - date captured;
-- GPUI adaptation commit;
+- Cavetto adaptation commit;
 - intentionally changed behavior/API.
 
 Do not use a moving `main` branch as the source identity. Do not invent a commit SHA or claim a baseline is pinned until it is verified.
@@ -70,7 +70,7 @@ Do not mirror the upstream website, documentation application, framework build s
 
 ## 4. Snapshot and Provenance Policy
 
-The repository may retain small, selective source snapshots for comparison, but only after license review. Each snapshot must include provenance metadata and must be clearly marked as upstream reference code, not GPUI implementation.
+The repository may retain small, selective source snapshots for comparison, but only after license review. Each snapshot must include provenance metadata and must be clearly marked as upstream reference code, not Cavetto components.
 
 Recommended per-component provenance fields:
 
@@ -92,11 +92,11 @@ The placeholder values must be replaced with verified data before a source snaps
 
 ## 5. Upstream Update Policy
 
-- Upstream is read-only from the GPUI project's perspective.
+- Upstream is read-only from the Cavetto project's perspective.
 - Update comparison happens intentionally, not automatically.
 - An upstream update does not imply an API or behavior change should be adopted.
 - Every adopted change is recorded in the component adaptation record.
-- GPUI-specific behavior and native APIs remain authoritative.
+- Cavetto’s public component and Host contracts define behavior.
 - Never overwrite the adapted implementation with upstream files.
 
 ## 6. Licensing and Attribution

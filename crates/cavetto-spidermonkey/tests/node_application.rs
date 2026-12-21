@@ -50,12 +50,32 @@ fn manifest_bootstrap_wake_and_reload() {
         .join("storage/node-files/result.txt");
     assert_eq!(std::fs::read(path).unwrap(), b"hello");
 
+    let mut contradictory: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    contradictory["build_profile"] = "debug".into();
+    assert!(Bundle::from_trusted_manifest(&contradictory.to_string(), SOURCE.into()).is_err());
     let source = "throw new Error('candidate failed')";
     let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
     manifest["artifact_digest"] = format!("{:x}", Sha256::digest(source)).into();
     let broken = Bundle::from_trusted_manifest(&manifest.to_string(), source.into()).unwrap();
     assert!(rt.reload(first, broken, &[]).is_err());
     assert!(rt.scene(first).is_ok());
+    let exited =
+        r#"cavettoEmit(JSON.stringify([["create",1,"fragment","",""]])); process.exit(1);"#;
+    manifest["artifact_digest"] = format!("{:x}", Sha256::digest(exited)).into();
+    let candidate = Bundle::from_trusted_manifest(&manifest.to_string(), exited.into()).unwrap();
+    assert!(rt.reload(first, candidate.clone(), &[]).is_err());
+    let exited_target = rt.activate(candidate.clone(), &[]).unwrap();
+    assert_eq!(rt.node_exit_code(exited_target).unwrap(), Some(1));
+    assert!(rt.reload(exited_target, candidate, &[]).is_err());
+    assert_eq!(rt.node_exit_code(exited_target).unwrap(), Some(1));
+    let recovered = rt.reload(exited_target, packaged(), &[]).unwrap();
+    assert!(rt.subject(recovered).unwrap().is_live());
+    rt.close(recovered).unwrap();
+    assert!(rt.subject(first).unwrap().is_live());
+    assert_eq!(
+        rt.scene(first).unwrap().text_content(1),
+        format!("{:x}", Sha256::digest(b"hello"))
+    );
     let next = rt.reload(first, packaged(), &[]).unwrap();
     assert!(!rt.pump_node_ready(first).unwrap());
     // Retire a candidate with pending worker activity before its first pump.

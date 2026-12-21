@@ -1,6 +1,6 @@
 # FTR-ECO-004 — Install and restore a signed Foundation release
 
-This is the first-party deployment path for [the article workflow](FTR-ECO-003-article-save.md). It covers a coordinated update of Shell, Reader, Board and Files. The local operator controls the Host, verification key and installation directory. Each of the four logical applications still has its own source digest and runtime instance.
+This is the first-party deployment path for [the article workflow](FTR-ECO-003-article-save.md). It covers a coordinated update of Shell, Reader, Board, Files, Home, Images, Books and Video. Each application has its own source digest. The optional shell-deck skin shares the signed release. The local operator controls the Host, verification key and installation directory. See the [Foundation CLI workflow](../../../crates/cavetto-dev-cli/README.md#foundation-整组签名与试用) for signing and staging. A developer distributing an [independent SDK application](FTR-ECO-005-independent-apps.md) uses a separate package, trust pin and installation profile.
 
 ## Trust and compatibility
 
@@ -16,7 +16,8 @@ The installer checks format, engine, version, data schema, roles, Feature versio
 - The Host rechecks the archive and loads one immutable in-memory set, including on reload. Trial activation requires a rendered Reader with usable controls. A Web activation needs the local development bridge and browser to remain open through this frame.
 - On an interrupted trial or a damaged candidate the next launch records the failure and returns to the active version. If no active version exists, stage a working package. A damaged active version fails closed. Explicit rollback stages the previous verified release and goes through trial again.
 - Keep the highest confirmed version across rollback and uninstall. Normal updates must exceed it. After uninstall, the same highest digest can also be restored. Rollback only changes the code. It preserves current compatible user data.
-- Uninstall deactivates the installation and retires its Dev Host grant file. It removes verified, content-addressed packages from the managed directory. Retain the installation identity, publisher pin, library, Board references and independent exports. This operation is unsuitable for erasing personal data. Browser library access also requires the same browser profile and origin.
+- Uninstall deactivates the group, advances the grant epoch and removes verified, content-addressed packages from the managed directory. Both levels preserve the publisher pin, version history, installation identity, Cavetto Home and independent exports.
+- The default `retain` level preserves compatible application data for a trusted reinstall. Choose `delete-app-data` explicitly to remove host-managed private data, caches and grant records. If cleanup is interrupted after deactivation, repeat this deletion before staging another release. Browser storage remains tied to the browser profile and origin and must be managed separately.
 
 ## Acceptance
 

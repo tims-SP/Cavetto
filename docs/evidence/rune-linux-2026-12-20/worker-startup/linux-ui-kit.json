@@ -1,0 +1,23 @@
+{
+  "inputs": 58,
+  "scrolls": 10,
+  "overlays": 10,
+  "xtest_anchor_actions": 12,
+  "screens": 12,
+  "tween": {
+    "w0": 110.0,
+    "paused": [
+      150.0,
+      150.0
+    ],
+    "resumed": 180.0,
+    "finished": 260.0,
+    "late_cancel": 260.0,
+    "restarted": 155.0,
+    "cancelled": 110.0,
+    "terminal_events": [
+      "track_completed",
+      "track_cancelled"
+    ]
+  }
+}

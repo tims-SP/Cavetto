@@ -1,8 +1,7 @@
 """Browser launchers for the Web Preview e2e harness.
 
-Chromium is driven with explicit ANGLE/SwiftShader flags. Firefox needs a profile
-with software WebRender plus forced WebGL, and WebKit is only shipped as the
-Playwright build on this image, so it is started through a small Playwright driver.
+Chromium and Firefox use fresh profiles. WebKit runs through the Playwright
+driver. No launcher selects a GPU API or overrides browser capability checks.
 
 Every launcher returns a real on-screen window inside Xvfb: the harness still
 captures with `import` and clicks with `xdotool`, so no browser-specific
@@ -23,22 +22,11 @@ CHROMIUM_FLAGS = [
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-dev-shm-usage",
-    "--enable-webgl",
-    "--ignore-gpu-blocklist",
-    "--use-gl=angle",
-    "--use-angle=swiftshader",
-    "--enable-unsafe-swiftshader",
     "--window-position=0,0",
     "--window-size=1280,800",
 ]
 
 FIREFOX_PREFS = {
-    "webgl.force-enabled": True,
-    "webgl.disabled": False,
-    "webgl.disable-fail-if-major-performance-caveat": True,
-    "gfx.webrender.software": True,
-    "gfx.webrender.all": True,
-    "layers.acceleration.force-enabled": False,
     "browser.shell.checkDefaultBrowser": False,
     "browser.startup.homepage_override.mstone": "ignore",
     "browser.startup.page": 0,
@@ -88,7 +76,7 @@ def launch_browser(name: str, url: str, work_dir: Path, env: dict) -> subprocess
     binary = resolve_browser(name)
     if name == "chromium":
         profile = work_dir / "chrome-profile"
-        cmd = [binary, *CHROMIUM_FLAGS, f"--user-data-dir={profile}", f"--app={url}?backend=webgl"]
+        cmd = [binary, *CHROMIUM_FLAGS, f"--user-data-dir={profile}", f"--app={url}"]
     elif name == "firefox":
         profile = work_dir / "firefox-profile"
         _write_firefox_profile(profile)

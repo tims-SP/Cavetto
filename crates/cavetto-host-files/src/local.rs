@@ -123,11 +123,11 @@ pub fn preview(reader: impl Read) -> Result<String> {
     ))
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod unix;
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use unix::Local;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 #[cfg(windows)]
 pub use windows::Local;

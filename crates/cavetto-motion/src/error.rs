@@ -18,8 +18,8 @@ pub enum MotionError {
         /// Missing track identifier.
         track_id: String,
     },
-    /// SnapshotProxy transitions are not supported by the current Zed rasterizer.
-    #[error("Zed v1.30.2 cannot rasterize SnapshotProxy")]
+    /// The active renderer cannot capture snapshot proxies.
+    #[error("active renderer cannot rasterize SnapshotProxy")]
     SnapshotProxyUnsupported,
     /// Keyframe sampling requires at least one stop.
     #[error("keyframes track must have at least 1 stop")]

@@ -1,0 +1,26 @@
+[
+  {
+    "wasm": "5130491657cbb80b1c1d0282cd5cb4cbf58b14f9926534b3ae695944809d24ae",
+    "failure": "WASI exit 1",
+    "diagnostic": "Error: \"source digest mismatch\"\n",
+    "wroteOutput": false
+  },
+  {
+    "wasm": "969fc893fd960cf37d307502ef6371bc50a9dd72bb586891fb5567d499b94f86",
+    "failure": "WASI exit 1",
+    "diagnostic": "Error: \"source digest mismatch\"\n",
+    "wroteOutput": false
+  },
+  {
+    "wasm": "7c22e1ff961712069c155b732e25f433510082cbcffa39ea79e6179b970d45b3",
+    "failure": "WASI exit 1",
+    "diagnostic": "Error: \"source digest mismatch\"\n",
+    "wroteOutput": false
+  },
+  {
+    "wasm": "7eac41a3edbc0d1401d78c001dd91eff04aed9e20c1ee8112a3057a84e0fa585",
+    "failure": "WASI exit 1",
+    "diagnostic": "Error: \"source digest mismatch\"\n",
+    "wroteOutput": false
+  }
+]

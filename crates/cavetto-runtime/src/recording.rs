@@ -265,6 +265,7 @@ impl RecordingReplayEngine {
         };
         if let Some(obj) = full_manifest.as_object_mut() {
             obj.insert("recording_id".into(), json!(rec_id));
+            obj.insert("format_version".into(), json!(cavetto_evidence_store::ENVELOPE_VERSION));
             obj.insert("app_id".into(), json!(app_id));
             obj.insert("generation_id".into(), json!(ctx.generation_id));
             obj.insert("artifact_digest".into(), json!(artifact_digest));
@@ -272,7 +273,7 @@ impl RecordingReplayEngine {
 
         let rec = RecordingManifestRecord {
             recording_id: rec_id.clone(),
-            format_version: 1,
+            format_version: cavetto_evidence_store::ENVELOPE_VERSION,
             session_id: ctx.session_id.clone(),
             app_id: app_id.to_string(),
             generation_id: ctx.generation_id.clone(),
@@ -464,6 +465,9 @@ impl RecordingReplayEngine {
             .evidence
             .get_recording(recording_id)?
             .ok_or_else(|| format!("unknown recording '{recording_id}'"))?;
+        if manifest.format_version != cavetto_evidence_store::ENVELOPE_VERSION {
+            return Err(format!("unsupported recording version {}", manifest.format_version));
+        }
         let segments = self.evidence.list_recording_segments(recording_id)?;
         let mut all_entries = Vec::new();
         let mut expected_next = 1u64;

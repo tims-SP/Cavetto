@@ -1,0 +1,5 @@
+f9757ce832c1a4f3de6b8f05846329e6c328f2d3108e1c4a05a0f7efba035a29  crates/cavetto-spidermonkey/target/wasm32-wasip1/debug/examples/settings.wasm
+4a69cb706580d046d3517283b882428b5c70a37ad9c8bc6577d6fefd7d90c270  dist/settings-redux.js
+59582d19620759c023b0112e8ec541eca077eb60c2435d7a65b3d687cee3933b  dist/settings-redux.js.manifest.json
+ff792cb4baf200d16efd467debe7e7e8cef58a7ded09a152366d7fb32037a2bb  dist/settings-solid.js
+10d7ea3e8919e6a4223b2dba216f2b3000c951341977843260469f416ea83fd2  dist/settings-solid.js.manifest.json

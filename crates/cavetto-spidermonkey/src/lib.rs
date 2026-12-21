@@ -37,6 +37,8 @@ mod node_hpack;
 mod node_server;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_tasks;
+#[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+mod picker;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_threads;
 mod spidermonkey;
@@ -50,18 +52,66 @@ use sha2::{Digest, Sha256};
 #[cfg(not(target_os = "wasi"))]
 mod stencil;
 #[cfg(not(target_os = "wasi"))]
-pub use stencil::StencilCacheStats;
+pub use stencil::{StencilCacheFailure, StencilCacheStats};
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 mod debug;
 #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
 pub use debug::DebugControl;
+#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+pub use native::InspectorUpdates;
 #[cfg(not(target_os = "wasi"))]
 mod native;
 #[cfg(not(target_os = "wasi"))]
-pub use native::{Runtime, Target};
+pub use native::{PickerRequest, Runtime, Target};
 
 pub const fn devtools_supported() -> bool {
     cfg!(feature = "devtools")
+}
+
+/// Project the same bounded SDK payload for both native and WASI callers.
+/// The host separately verifies the declaration, activation and app identity.
+#[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+fn project_storage_request(
+    action: &str,
+    payload: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let input = payload
+        .filter(|text| text.len() <= 65536)
+        .ok_or("invalid storage request")?;
+    let value: serde_json::Value =
+        serde_json::from_str(input).map_err(|_| "invalid storage JSON")?;
+    let key = value["key"]
+        .as_str()
+        .filter(|key| !key.is_empty() && key.len() <= 256)
+        .ok_or("invalid key")?;
+    match action {
+        "get" => Ok(serde_json::json!({"key":key})),
+        "set" => {
+            Ok(serde_json::json!({"key":key,"value":value.get("value").ok_or("missing value")?}))
+        }
+        _ => Err("capability denied".into()),
+    }
+}
+
+#[cfg(all(test, not(target_os = "wasi")))]
+#[test]
+fn storage_request_projects_only_the_bounded_key_and_value() {
+    use serde_json::json;
+    let data = json!({"key":"笔记", "value":null, "picked_path":"ignored"}).to_string();
+    assert_eq!(
+        project_storage_request("get", Some(&data)).unwrap(),
+        json!({"key":"笔记"})
+    );
+    assert_eq!(
+        project_storage_request("set", Some(&data)).unwrap(),
+        json!({"key":"笔记","value":null})
+    );
+    assert!(project_storage_request("clear", Some(&data)).is_err());
+    assert!(project_storage_request("set", Some(r#"{"key":"x"}"#)).is_err());
+    let long_key = json!({"key":"记".repeat(86)}).to_string();
+    assert!(project_storage_request("get", Some(&long_key)).is_err());
+    let oversized = json!({"key":"x","value":"x".repeat(65536)}).to_string();
+    assert!(project_storage_request("set", Some(&oversized)).is_err());
 }
 
 /// The host must obtain the manifest from a trusted source. A matching digest
@@ -92,6 +142,7 @@ impl Bundle {
         struct Manifest {
             #[serde(default)]
             node_compat: bool,
+            build_profile: Option<String>,
             artifact_id: String,
             artifact_digest: String,
             #[cfg(not(target_os = "wasi"))]
@@ -102,6 +153,22 @@ impl Bundle {
         let m: Manifest = serde_json::from_str(manifest).map_err(|e| e.to_string())?;
         if m.artifact_id.trim().is_empty() || m.artifact_id.contains('\0') {
             return Err("invalid artifact id".into());
+        }
+        if m.node_compat {
+            // Worker-only manifests have no build profile. Application
+            // manifests must agree with the identity pinned by the host.
+            if let Some(profile) = m.build_profile.as_deref() {
+                let (name, suffix) = m
+                    .artifact_id
+                    .split_once(':')
+                    .ok_or("Invalid Node identity")?;
+                if name.is_empty()
+                    || suffix != profile
+                    || !matches!(profile, "debug" | "dev" | "release")
+                {
+                    return Err("Node artifact does not match its build profile".into());
+                }
+            }
         }
         if format!("{:x}", Sha256::digest(source.as_bytes())) != m.artifact_digest {
             return Err("source digest mismatch".into());
@@ -122,9 +189,7 @@ impl Bundle {
 
 fn encode_events(scene: &Scene, events: &[HostEvent]) -> Result<String, String> {
     for ev in events {
-        if ev.scene_revision != scene.revision()
-            || !scene.has_listener(ev.target_node_id, &ev.event_type)
-        {
+        if !scene.accepts_host_event(ev) {
             return Err(format!(
                 "stale scene or missing listener for {} on node {} (input {}, committed {})",
                 ev.event_type,
@@ -170,14 +235,24 @@ impl WebDevCall {
 #[serde(untagged)]
 pub enum WebInput {
     Events(Vec<HostEvent>),
-    Message { message: serde_json::Value },
+    /// Delivered only by the browser application's trusted input coordinator.
+    #[cfg(feature = "devtools")]
+    PickerEvents {
+        picker_events: Vec<HostEvent>,
+    },
+    Message {
+        message: serde_json::Value,
+    },
     #[cfg(feature = "devtools")]
     DevCall {
         dev_call: WebDevCall,
         argument: serde_json::Value,
     },
     #[cfg(feature = "devtools")]
-    DevEval { eval_source: String, url: String },
+    DevEval {
+        eval_source: String,
+        url: String,
+    },
 }
 
 #[cfg(target_os = "wasi")]
@@ -234,6 +309,15 @@ fn run_worker_inner(
             let input = match input {
                 WebInput::Events(events) => {
                     spidermonkey::Input::Events(encode_events(&scene, &events)?)
+                }
+                #[cfg(feature = "devtools")]
+                WebInput::PickerEvents { picker_events } => {
+                    let payload = encode_events(&scene, &picker_events)?;
+                    if picker::direct_button(&scene, &picker_events) {
+                        spidermonkey::Input::PickerEvents(payload)
+                    } else {
+                        spidermonkey::Input::Events(payload)
+                    }
                 }
                 WebInput::Message { message } => spidermonkey::Input::Call {
                     name: c"__cavettoReceive",

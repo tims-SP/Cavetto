@@ -1,13 +1,8 @@
-//! Spec: docs/specs/devtools-and-ci-runbook.md (CON-BENCHMARK-MATRIX, CTR-MATRIX-SPEC-V1, CTR-BROWSER-BENCH-V1)
+//! Spec: docs/specs/devtools-and-ci-runbook.md (CON-BENCHMARK-MATRIX, CTR-MATRIX-SPEC-V2, CTR-BROWSER-BENCH-V2)
 //! `cavetto-bench-runner`: Pure standalone Release benchmark executable (1 framework per binary).
 
+use cavetto_bench_core::start_bench_session;
 use clap::Parser;
-use gpui::{prelude::*, App, WindowOptions};
-#[cfg(not(target_os = "ios"))]
-use gpui::{px, size, WindowBounds};
-use cavetto_bench_core::{start_bench_session, BenchHostView};
-#[cfg(not(target_os = "ios"))]
-use cavetto_bench_core::BENCH_FRAMEWORK;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,7 +11,7 @@ use std::time::Instant;
 #[command(name = "cavetto-bench-runner")]
 struct Args {
     /// Optional external JS bundle override path (defaults to compile-time embedded single framework bundle)
-    #[arg(long, alias = "hbc")]
+    #[arg(long)]
     bundle: Option<PathBuf>,
     /// Output JSON path
     #[arg(long)]
@@ -30,21 +25,7 @@ struct Args {
     height: f32,
 }
 
-fn backend_label() -> &'static str {
-    if cfg!(target_os = "linux") {
-        "zed-v1.30.2-gpui_linux"
-    } else if cfg!(target_os = "macos") {
-        "zed-v1.30.2-gpui_macos"
-    } else if cfg!(target_os = "windows") {
-        "zed-v1.30.2-gpui_windows"
-    } else if cfg!(target_os = "ios") {
-        "official-zed-gpui_ios-v1.30.2"
-    } else {
-        "zed-v1.30.2-gpui"
-    }
-}
-
-fn main() {
+fn main() -> Result<(), String> {
     let process_start = Instant::now();
     let args = Args::parse();
 
@@ -65,53 +46,10 @@ fn main() {
         args.bundle,
         args.out,
         hold_ms,
-        backend_label(),
         Arc::new(|json_line| {
             println!("CAVETTO_PERF_RESULT:{json_line}");
             let _ = std::io::Write::flush(&mut std::io::stdout());
         }),
-    )
-    .expect("start_bench_session");
-
-    #[cfg(not(target_os = "ios"))]
-    let win_w = args.width;
-    #[cfg(not(target_os = "ios"))]
-    let win_h = args.height;
-    #[cfg(target_os = "linux")]
-    let app = if std::env::var_os("DISPLAY").is_some() {
-        gpui_platform::linux(gpui::WindowingModes::X11)
-    } else {
-        gpui_platform::application()
-    };
-    #[cfg(not(target_os = "linux"))]
-    let app = gpui_platform::application();
-
-    app.run(move |cx: &mut App| {
-        let shared_w = session.shared.clone();
-        let js_tx_w = session.js_tx.clone();
-        let wake_rx_w = session.wake_rx.clone();
-        #[cfg(target_os = "ios")]
-        let opts = WindowOptions::default();
-        #[cfg(not(target_os = "ios"))]
-        let opts = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
-                origin: gpui::point(px(0.0), px(0.0)),
-                size: size(px(win_w), px(win_h)),
-            })),
-            show: true,
-            focus: true,
-            ..Default::default()
-        };
-        let wh = cx
-            .open_window(opts, move |_, cx| {
-                cx.new(|cx| BenchHostView::new(shared_w, js_tx_w, wake_rx_w, cx))
-            })
-            .expect("open GPUI benchmark window");
-        #[cfg(not(target_os = "ios"))]
-        let _ = wh.update(cx, |_, window, _| {
-            window.set_window_title(&format!("cavetto-bench-{BENCH_FRAMEWORK}"));
-        });
-        #[cfg(target_os = "ios")]
-        let _ = wh;
-    });
+    )?;
+    session.run(args.width, args.height)
 }

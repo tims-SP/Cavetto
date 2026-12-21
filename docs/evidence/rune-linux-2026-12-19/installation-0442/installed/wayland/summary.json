@@ -1,0 +1,164 @@
+{
+  "desktop_sha256": "99e05b88bd0c0b64d684966431409087509cf7e61a5a53a880b0b66ff3d4dc33",
+  "protocol": "xdg_shell",
+  "input": "Sway seat0 cursor",
+  "display": "nested Sway with Xvfb and Pixman",
+  "size": [
+    1024,
+    768
+  ],
+  "physical_present": null,
+  "sway": "sway version 1.10.1",
+  "frames": [
+    {
+      "image": "home.png",
+      "sha256": "cb2432fd5014bc881e6f4827916132bb77c7da3b89e5b9392dadf5e05b3fb8f5",
+      "click": "Reader",
+      "point": [
+        125,
+        160
+      ]
+    },
+    {
+      "image": "reader.png",
+      "sha256": "4323055f2268e80b6a5b90d038ba54b252c9901b4c7598d61e803f3b28106f2c",
+      "click": "Add to board",
+      "point": [
+        956,
+        218
+      ]
+    },
+    {
+      "image": "board.png",
+      "sha256": "704fe3f7d26c18d1f01b4c6fc88b72484318f170793e5e0e2197b79f340388d7",
+      "click": "Save as",
+      "point": [
+        65,
+        224
+      ]
+    },
+    {
+      "image": "picker.png",
+      "sha256": "265542403319ac6f07d71be8391af59acf585eb7c375031db00e761a91069800",
+      "click": "Documents",
+      "point": [
+        80,
+        223
+      ]
+    },
+    {
+      "image": "saved.png",
+      "sha256": "20d7d793583045cbb8d5872262bc67ec86fd9cfa4c4a862a0ae72e75be95f947"
+    },
+    {
+      "image": "disconnect-home.png",
+      "sha256": "cb7947fb45d4a188e4488cd5650ed80ecaf92716d169f98a54a9da4a5d6ec647",
+      "click": "Files",
+      "point": [
+        554,
+        160
+      ]
+    },
+    {
+      "image": "disconnect-files.png",
+      "sha256": "53a7815161651016c92ec203fe64c454eb3e953ef62a6b409f7cb70ba1a4bc84"
+    },
+    {
+      "image": "reopen-home.png",
+      "sha256": "cb7947fb45d4a188e4488cd5650ed80ecaf92716d169f98a54a9da4a5d6ec647",
+      "click": "Files",
+      "point": [
+        554,
+        160
+      ]
+    },
+    {
+      "image": "reopen-files.png",
+      "sha256": "53a7815161651016c92ec203fe64c454eb3e953ef62a6b409f7cb70ba1a4bc84"
+    },
+    {
+      "image": "mixed-home.png",
+      "sha256": "cb7947fb45d4a188e4488cd5650ed80ecaf92716d169f98a54a9da4a5d6ec647",
+      "click": "Files",
+      "point": [
+        554,
+        160
+      ]
+    },
+    {
+      "image": "mixed-files.png",
+      "sha256": "53a7815161651016c92ec203fe64c454eb3e953ef62a6b409f7cb70ba1a4bc84"
+    },
+    {
+      "image": "inherited-home.png",
+      "sha256": "cb7947fb45d4a188e4488cd5650ed80ecaf92716d169f98a54a9da4a5d6ec647",
+      "click": "Files",
+      "point": [
+        554,
+        160
+      ]
+    },
+    {
+      "image": "inherited-files.png",
+      "sha256": "0aace9596ebc074d9509a4bd02eff21bd902561760c109fcb168d08f5e1a9ba7"
+    }
+  ],
+  "launches": [
+    {
+      "stage": "save",
+      "app_id": "io.github.tims_sp.Cavetto",
+      "shell": "xdg_shell",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "exit": 0
+    },
+    {
+      "stage": "disconnect",
+      "app_id": "io.github.tims_sp.Cavetto",
+      "shell": "xdg_shell",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "exit": 1,
+      "error": "Cavetto: The application window closed unexpectedly: run: OS windowing error: Wayland display read error: Broken pipe (os error 32)"
+    },
+    {
+      "stage": "reopen",
+      "app_id": "io.github.tims_sp.Cavetto",
+      "shell": "xdg_shell",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "exit": 0
+    },
+    {
+      "stage": "mixed",
+      "app_id": "io.github.tims_sp.Cavetto",
+      "shell": "xdg_shell",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "exit": 0
+    },
+    {
+      "stage": "inherited",
+      "app_id": "io.github.tims_sp.Cavetto",
+      "shell": "xdg_shell",
+      "export": {
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "exit": 0
+    }
+  ]
+}

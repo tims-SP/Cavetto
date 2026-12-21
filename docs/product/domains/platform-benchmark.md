@@ -1,33 +1,18 @@
-# DOM-PLT — Platform & Benchmark
+# DOM-PLT — Platform and Benchmark
 
-- **Catalog Entry:** [`catalog.json`](../catalog.json) (`DOM-PLT`)
+[Catalog](../catalog.json) · [Target matrix](../../../tools/matrix_spec.json) · [Build and CI runbook](../../specs/devtools-and-ci-runbook.md)
 
-## 1. Domain Boundary & Responsibilities
+## Platform responsibilities
 
-Owns target OS × architecture support boundaries, official Zed [`v1.30.2`](../../specs/gpui-backend.md) vs bounded Android backend alignment, Release binary/package verification, layered `T0–T3` cross-platform benchmarking (`G1–G5` acceptance gates), and targeted hardware/Metal `T4` diagnostics.
+Each target declares its OS, architecture, execution environment, package format and support scope in the matrix. Build, archive inspection, installed launch, input, persistence and presentation are separate checks. Keep physical hardware, simulators, emulators, headless sessions and virtual displays distinct.
 
-## 2. Explicit Non-Goals
+- [FTR-PLT-001](../feature-catalog.md#ftr-plt-001) covers Release packaging and [independent artifact inspection](../../../tools/verify_package.py). An artifact must launch outside its build directory and ship the runtime assets required by the target.
+- [FTR-PLT-002](../feature-catalog.md#ftr-plt-002) requires [Rune](../../specs/rune-backend.md) rendering and actual input on Linux, Windows, macOS, Android, iOS and Web. Check platform-specific event loops and asset loading with the same application flows.
+- [FTR-PLT-003](../feature-catalog.md#ftr-plt-003) covers the [Android entry point](../../../crates/cavetto-dev-host-android/src/lib.rs), installation, surface recreation, pause and resume, text input and rendering. Record ABI and device separately.
+- [FTR-PLT-006](../feature-catalog.md#ftr-plt-006) verifies [the pinned dependency graph](../../../tools/verify_rune_dependencies.py::verify_graph). Validate the source and transitive graph before attributing results to a renderer.
 
-- Does **not** include physical iOS/Android devices in CI acceptance scope.
-- Does **not** fill unmeasured `T4` (`gpu_present_latency_ms` / `end_to_end_latency_ms`) fields in CI matrix reports (`tools/collect_matrix.py`).
-- Does **not** use `G1–G5` benchmark success as evidence of interactive `Host Renderer` or `Development Runtime` completion.
+## Measurement
 
-## 3. Capabilities
+[FTR-PLT-004](../features/FTR-PLT-004-layered-benchmark-matrix-gate.md) links the native and browser workloads to their reporting formats. Record the commit, packages, target and device for comparable measurements. Release benchmark success alone cannot establish end-user installation or interactive acceptance.
 
-### Cross-Platform Packaging & Backends
-- [`FTR-PLT-001`](../feature-catalog.md#ftr-plt-001): Six-platform Release builds and independent binary/archive inspection (`tools/verify_package.py`, `G1–G2`).
-- [`FTR-PLT-002`](../feature-catalog.md#ftr-plt-002): Official Zed `v1.30.2` backend alignment across Linux, Windows, macOS (including `CVDisplayLink` fallback), Web/WASM, and iOS (`G5`).
-- [`FTR-PLT-003`](../feature-catalog.md#ftr-plt-003): Cavetto Android [`cavetto-gpui-android-backend`](../../specs/gpui-backend.md) ([Zed GPUI](../../specs/gpui-backend.md) and `gpui_wgpu`) backend execution and APK/AAB packaging (`R03`, `G5`).
-
-### Performance & Acceptance Gates
-- [`FTR-PLT-004`](../features/FTR-PLT-004-layered-benchmark-matrix-gate.md): Same-SHA 18-cell live Hermes/GPUI benchmark matrix (`T0→T3`, matched controls, burst coalescing, `G3–G5`).
-- [`FTR-PLT-005`](../feature-catalog.md#ftr-plt-005): Targeted Apple Metal `T4` / compositor handoff diagnostic probe (`t4-gpu-present-probe.yml`).
-
-## 4. Authoritative Contracts & References
-
-- [`EXECUTION_STATUS.md`](../../evidence/EXECUTION_STATUS.md)
-- [`ACCEPTANCE.md`](../../specs/devtools-and-ci-runbook.md)
-- [`ANDROID_GPUI_PORTING.md`](../../specs/gpui-backend.md)
-- [`R07_MACOS_LATENCY_ROOT_CAUSE.md`](../../evidence/R07_MACOS_LATENCY_ROOT_CAUSE.md)
-- [`T4_GPU_PRESENT_VALIDATION.md`](../../evidence/T4_GPU_PRESENT_VALIDATION.md)
-- [`tools/matrix_spec.json`](../../../tools/matrix_spec.json)
+[FTR-PLT-005](../feature-catalog.md#ftr-plt-005) tracks Apple presentation measurements. The retired probe cannot measure the new renderer. A replacement requires an appropriate public timing source and a reproducible physical Mac run. Leave T4 explicitly null in ordinary benchmark reports. Keep any future hardware timings in a separate evidence record with the clock domain and presentation boundary identified.

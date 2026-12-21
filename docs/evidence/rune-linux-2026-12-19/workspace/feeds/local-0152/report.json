@@ -1,0 +1,309 @@
+{
+  "flow": "local-feed",
+  "launches": [
+    {
+      "phase": "fresh",
+      "executable": "de09da997f05a5e17a344a27c86f376cf0762f7bdb8d7ce20a6781a7b51eeb6a",
+      "override": false,
+      "exit": 0
+    },
+    {
+      "phase": "session",
+      "executable": "de09da997f05a5e17a344a27c86f376cf0762f7bdb8d7ce20a6781a7b51eeb6a",
+      "override": true,
+      "exit": 0
+    },
+    {
+      "phase": "restored",
+      "executable": "de09da997f05a5e17a344a27c86f376cf0762f7bdb8d7ce20a6781a7b51eeb6a",
+      "override": false,
+      "exit": 0
+    }
+  ],
+  "frames": [
+    {
+      "name": "fresh-home",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568",
+      "visible": [
+        "Cavetto",
+        "Canvas"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Reader",
+        "at": [
+          118,
+          175
+        ]
+      }
+    },
+    {
+      "name": "reader",
+      "sha256": "13d1a0e395aac057d30eaab83ab950052a6e0c49297e6fedc56ba1afdddb7faa",
+      "visible": [
+        "Save a story for later"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Source",
+        "at": [
+          910,
+          136
+        ]
+      }
+    },
+    {
+      "name": "source",
+      "sha256": "71a1784c0d915e675152ec32c086fa5759c613d0cfcaedd4a51bc6bf233618c0",
+      "visible": [
+        "Welcome feed"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Open feed",
+        "at": [
+          480,
+          237
+        ]
+      },
+      "picker": "cancel"
+    },
+    {
+      "name": "cancel",
+      "sha256": "dfa3c2441464b5de1d8298861e585c706349a133b47941dcaacfed8892c26334",
+      "visible": [
+        "Save a story for later",
+        "Selection cancelled"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Open feed",
+        "at": [
+          480,
+          237
+        ]
+      },
+      "picker": "open"
+    },
+    {
+      "name": "import",
+      "sha256": "6924bc4eae0a5d2ece3a42ddd28b34518f54471b1105221b3778d5900ab91e9c",
+      "visible": [
+        "Local feed",
+        "Autumn harvest",
+        "Fresh apples at the market.",
+        "private copy is saved"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Open feed",
+        "at": [
+          480,
+          237
+        ]
+      },
+      "picker": "open"
+    },
+    {
+      "name": "invalid",
+      "sha256": "420fb7ed1e7938ebbe8ff7a1f6dadb6fd95d6248b8e8704cc25434887b0c8550",
+      "visible": [
+        "valid UTF",
+        "Autumn harvest",
+        "Fresh apples at the market."
+      ],
+      "absent": [],
+      "click": {
+        "label": "Open feed",
+        "at": [
+          480,
+          237
+        ]
+      },
+      "picker": "open"
+    },
+    {
+      "name": "oversized",
+      "sha256": "434b8919707c1f418ef366284d19dda586267e33387dcab574d22ae7e686be6b",
+      "visible": [
+        "no larger than",
+        "Autumn harvest",
+        "Fresh apples at the market."
+      ],
+      "absent": [],
+      "click": {
+        "label": "Close",
+        "at": [
+          915,
+          136
+        ]
+      }
+    },
+    {
+      "name": "read",
+      "sha256": "fc013817e935c5e91dd99b471c8c4b686a8deb671637d08e2434f9d0c87390ff",
+      "visible": [
+        "Autumn harvest",
+        "Fresh apples at the market.",
+        "Source"
+      ],
+      "absent": [
+        "Open feed"
+      ],
+      "click": {
+        "label": "Add to board",
+        "at": [
+          892,
+          218
+        ]
+      }
+    },
+    {
+      "name": "board",
+      "sha256": "d723102188abb994c8e5a65b09b5d1c6ec549e9e359c3005bdf9ee58babe344c",
+      "visible": [
+        "Autumn harvest",
+        "Staging board"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Save as",
+        "at": [
+          65,
+          224
+        ]
+      }
+    },
+    {
+      "name": "destination",
+      "sha256": "94a7962fe9266b21e397f4e2a92930f96f0f826f7a5aca2a71c784ff9d458335",
+      "visible": [
+        "Autumn harvest",
+        "Archive",
+        "Cavetto Home"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Documents",
+        "at": [
+          80,
+          223
+        ]
+      }
+    },
+    {
+      "name": "saved",
+      "sha256": "91d14b84b2d172cc207ea08ffe4e977edf48045414352501b26a989126bf3c5d",
+      "visible": [
+        "Verified",
+        "Show receipt"
+      ],
+      "absent": []
+    },
+    {
+      "name": "session-home",
+      "sha256": "6c306c38152395af8e4095c2a91c82b27538c045f33db3278b04f9be53c7d0c1",
+      "visible": [
+        "Cavetto",
+        "Canvas"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Reader",
+        "at": [
+          118,
+          175
+        ]
+      }
+    },
+    {
+      "name": "override",
+      "sha256": "5fbd5f61b2231e50c7958197a6db4c41271e34e5b5a53f260852280b37b6427d",
+      "visible": [
+        "Spring garden"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Source",
+        "at": [
+          910,
+          136
+        ]
+      }
+    },
+    {
+      "name": "read-only",
+      "sha256": "70d1bb7ff6e1c61c0f837a43ce35d56c42e6e6bdb3264881e6159a6499475ad2",
+      "visible": [
+        "Session feed",
+        "specified feed"
+      ],
+      "absent": [
+        "Open feed"
+      ]
+    },
+    {
+      "name": "restored-home",
+      "sha256": "f98d82089e7b28d17f20ffc8d29c8b009c7c4a3ed5d14f6d40f530a5d62bca45",
+      "visible": [
+        "Cavetto",
+        "Canvas"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Reader",
+        "at": [
+          118,
+          175
+        ]
+      }
+    },
+    {
+      "name": "from-copy",
+      "sha256": "17ba089612e0edf37ea7ff911d9afa3dec1fecb12d6d30d5b6c29b5b3c09ef80",
+      "visible": [
+        "Autumn harvest",
+        "Fresh apples at the market."
+      ],
+      "absent": [],
+      "click": {
+        "label": "Source",
+        "at": [
+          910,
+          136
+        ]
+      }
+    },
+    {
+      "name": "local-source",
+      "sha256": "915dd0090372157d73b50ebed3705dd97e689bb5262f4eb94b16299180b15555",
+      "visible": [
+        "Local feed",
+        "Autumn harvest"
+      ],
+      "absent": [],
+      "click": {
+        "label": "Board",
+        "at": [
+          106,
+          75
+        ]
+      }
+    },
+    {
+      "name": "restored-board",
+      "sha256": "47e79459347b944e40a98fec2fb28b50f969f5c00bb4eaf38d022035acbbb547",
+      "visible": [
+        "Staging board",
+        "Autumn harvest",
+        "Save as"
+      ],
+      "absent": []
+    }
+  ],
+  "receipt": {
+    "bytes": 44,
+    "sha256": "cc15c3f650e557b6c7696f6f6a4730bbac5ef5d1e5e5acd9c246908141aa0e30"
+  },
+  "passed": true
+}

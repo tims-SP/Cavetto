@@ -1,0 +1,51 @@
+{
+  "layout": {
+    "indicator-reader": {
+      "coordinateSpace": "window-logical",
+      "height": 3.0,
+      "scaleFactor": 1.0,
+      "width": 34.0,
+      "x": 23.484375,
+      "y": 96.5
+    },
+    "article-title": {
+      "coordinateSpace": "window-logical",
+      "height": 30.0,
+      "scaleFactor": 1.0,
+      "width": 588.0,
+      "x": 270.0,
+      "y": 162.25
+    },
+    "article-body": {
+      "coordinateSpace": "window-logical",
+      "height": 22.5,
+      "scaleFactor": 1.0,
+      "width": 588.0,
+      "x": 270.0,
+      "y": 274.0
+    }
+  },
+  "scale": 1,
+  "offset": [
+    -0.484375,
+    -0.5
+  ],
+  "article-title": {
+    "area": [
+      270,
+      162,
+      858,
+      192
+    ],
+    "ink": 569
+  },
+  "article-body": {
+    "area": [
+      270,
+      274,
+      858,
+      296
+    ],
+    "ink": 424
+  }
+}

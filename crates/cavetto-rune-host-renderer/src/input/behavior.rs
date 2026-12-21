@@ -1,0 +1,1170 @@
+//! Rune Runtime component tests. These use its own focus, modal, text and key
+//! handling with a recording event sink. OS input belongs in run-native-project.py.
+
+mod anchored_press;
+mod context;
+mod busy;
+
+use crate::{node_key, RuneView};
+use cavetto_scene_mutation::{
+    contract::HostEvent,
+    ui_backend::{UiEventSink, UiHostState},
+    Scene,
+};
+use parking_lot::{Condvar, Mutex};
+use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
+use serde_json::json;
+use std::sync::{mpsc::Sender, Arc};
+
+#[derive(Default)]
+struct Events(Mutex<Vec<HostEvent>>);
+impl UiEventSink for Events {
+    fn dispatch_events(
+        &self,
+        _: u64,
+        events: Vec<HostEvent>,
+        _: Option<Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        self.0.lock().extend(events);
+        Ok(())
+    }
+}
+
+fn runtime() -> (Runtime<RuneView>, Arc<Events>) {
+    runtime_with_entry("input")
+}
+
+fn runtime_with_entry(kind: &str) -> (Runtime<RuneView>, Arc<Events>) {
+    let sink = Arc::new(Events::default());
+    let mut scene = Scene::default();
+    scene
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", kind, ""]),
+            json!(["attr", 2, "id", "entry"]),
+            json!(["attr", 2, "name", "Title"]),
+            json!(["attr", 2, "width", 216]),
+            json!(["attr", 2, "height", 42]),
+            json!(["event", 2, "input", true]),
+            json!(["event", 2, "change", true]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "button", ""]),
+            json!(["attr", 3, "label", "Open"]),
+            json!(["attr", 3, "width", 100]),
+            json!(["attr", 3, "height", 32]),
+            json!(["event", 3, "click", true]),
+            json!(["insert", 1, 3, null]),
+        ])
+        .unwrap();
+    let data = UiHostState {
+        scene,
+        generation: 1,
+        ..Default::default()
+    };
+    let view = RuneView::new(Arc::new((Mutex::new(data), Condvar::new())), sink.clone());
+    let mut rt = Runtime::new(view, crate::view, (360., 220.), Env::new(true, 1.));
+    rt.frame(0.);
+    (rt, sink)
+}
+
+fn key(rt: &mut Runtime<RuneView>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    rt.frame(1. / 60.);
+}
+
+#[test]
+fn rune_keyboard_and_ime_reach_scene_listeners() {
+    let (mut rt, sink) = runtime();
+    key(&mut rt, Key::Tab);
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    let editor = |rt: &Runtime<RuneView>| {
+        rt.elements()
+            .into_iter()
+            .find(|item| item.key.as_deref() == Some(node_key(1, 2).as_str()))
+            .unwrap()
+    };
+    let field = editor(&rt);
+    assert_eq!(field.role, "textbox");
+    assert!(field.focused && field.focus_visible);
+    assert_eq!(field.accessible_name.as_deref(), Some("Title"));
+    rt.ime(Ime::Preedit("nihao".into(), None, Vec::new()));
+    rt.frame(1. / 60.);
+    assert!(sink.0.lock().is_empty());
+    assert!(editor(&rt).preedit_range.is_some());
+    rt.ime(Ime::Commit("你好".into()));
+    rt.frame(1. / 60.);
+    assert!(editor(&rt).preedit_range.is_none());
+    assert_eq!(editor(&rt).text.as_deref(), Some("你好"));
+    rt.paste("一\r\n行");
+    rt.frame(1. / 60.);
+    key(&mut rt, Key::Enter);
+    let events = sink.0.lock();
+    let values: Vec<_> = events
+        .iter()
+        .map(|ev| (ev.event_type.as_str(), ev.text.as_deref(), ev.input_epoch))
+        .collect();
+    assert_eq!(
+        values,
+        vec![
+            ("input", Some("你好"), Some(1)),
+            ("input", Some("你好一行"), Some(2)),
+            ("change", Some("你好一行"), Some(2))
+        ]
+    );
+}
+
+#[test]
+fn pointer_dragging_out_and_cancelling_space_do_not_activate() {
+    let (mut rt, sink) = runtime();
+    let (x, y) = rt.find(&node_key(1, 3)).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(340., 180.);
+    rt.pointer_up(340., 180.);
+    rt.frame(1. / 60.);
+    assert!(sink.0.lock().is_empty());
+    rt.update(|_, tx| tx.focus(node_key(1, 3), true));
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.inputs.focused, Some(3));
+    key(&mut rt, Key::Text(" ".into()));
+    key(&mut rt, Key::Escape);
+    rt.key_up(KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: Mods::default(),
+    });
+    rt.frame(1. / 60.);
+    assert!(sink.0.lock().is_empty());
+    key(&mut rt, Key::Enter);
+    assert_eq!(sink.0.lock().len(), 1);
+    key(&mut rt, Key::Text(" ".into()));
+    assert_eq!(sink.0.lock().len(), 1);
+    rt.key_up(KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: Mods::default(),
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(sink.0.lock().len(), 2);
+}
+
+#[test]
+fn modal_tab_outside_and_escape_permissions_are_independent() {
+    for escape in [false, true] {
+        for outside in [false, true] {
+            let (mut rt, sink) = runtime();
+            rt.update(|_, tx| tx.focus(node_key(1, 3), true));
+            rt.frame(1. / 60.);
+            rt.update(|view, _| {
+                view.shared
+                    .0
+                    .lock()
+                    .scene
+                    .apply_batch(&[
+                        json!(["create", 4, "element", "overlay_scope", ""]),
+                        json!(["attr", 4, "modal", true]),
+                        json!(["attr", 4, "name", "Close draft"]),
+                        json!(["attr", 4, "overlayScope", "modal"]),
+                        json!(["attr", 4, "width", 140]),
+                        json!(["attr", 4, "height", 90]),
+                        json!(["attr", 4, "dismissOnOutside", outside]),
+                        json!(["attr", 4, "dismissOnEscape", escape]),
+                        json!(["event", 4, "dismiss", true]),
+                        json!(["insert", 1, 4, null]),
+                        json!(["create", 5, "element", "button", ""]),
+                        json!(["attr", 5, "label", "Delete"]),
+                        json!(["event", 5, "click", true]),
+                        json!(["insert", 4, 5, null]),
+                        json!(["create", 6, "element", "button", ""]),
+                        json!(["attr", 6, "autoFocus", true]),
+                        json!(["attr", 6, "label", "Cancel"]),
+                        json!(["event", 6, "click", true]),
+                        json!(["insert", 4, 6, null]),
+                    ])
+                    .unwrap();
+                assert!(view.refresh(false));
+            });
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.inputs.focused, Some(6));
+            key(&mut rt, Key::Tab);
+            assert_eq!(rt.state.inputs.focused, Some(5));
+            key(&mut rt, Key::Tab);
+            assert_eq!(rt.state.inputs.focused, Some(6));
+            key(&mut rt, Key::Escape);
+            assert_eq!(sink.0.lock().len(), usize::from(escape));
+            sink.0.lock().clear();
+            let (x, y) = rt.find(&node_key(1, 3)).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+            let events = sink.0.lock();
+            assert_eq!(
+                events.len(),
+                usize::from(outside),
+                "escape={escape} outside={outside}"
+            );
+            if outside {
+                assert_eq!(events[0].event_type, "dismiss");
+            }
+            drop(events);
+            rt.update(|view, _| {
+                view.shared
+                    .0
+                    .lock()
+                    .scene
+                    .apply_batch(&[json!(["remove", 1, 4])])
+                    .unwrap();
+                assert!(view.refresh(false));
+            });
+            rt.frame(1. / 60.);
+            assert_eq!(
+                rt.state.inputs.focused,
+                Some(3),
+                "focus should return to the original trigger"
+            );
+        }
+    }
+}
+
+#[test]
+fn control_typing_obeys_focus_composition_and_field_policy() {
+    use crate::input::type_text;
+
+    let (mut rt, sink) = runtime();
+    assert!(type_text(&mut rt.state, 2, "unfocused").is_err());
+    key(&mut rt, Key::Tab);
+    rt.ime(Ime::Preedit("ni".into(), None, Vec::new()));
+    rt.frame(1. / 60.);
+    assert!(type_text(&mut rt.state, 2, "interference").is_err());
+    rt.ime(Ime::Commit("你".into()));
+    rt.frame(1. / 60.);
+    assert!(type_text(&mut rt.state, 2, "").is_err());
+    assert!(type_text(&mut rt.state, 2, "\n").is_err());
+    assert!(type_text(&mut rt.state, 2, &"界".repeat(22_000)).is_err());
+    type_text(&mut rt.state, 2, "好").unwrap();
+    {
+        let events = sink.0.lock();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].text.as_deref(), Some("你好"));
+        assert_eq!(events[1].input_epoch, Some(2));
+    }
+    for attr in ["readOnly", "disabled"] {
+        rt.update(|view, _| {
+            view.shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[
+                    json!(["attr", 2, "readOnly", false]),
+                    json!(["attr", 2, attr, true]),
+                ])
+                .unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        assert!(type_text(&mut rt.state, 2, "rejected").is_err());
+    }
+    assert_eq!(sink.0.lock().len(), 2);
+}
+
+#[test]
+fn tab_and_radio_groups_start_on_the_selection_and_skip_disabled_items() {
+    for (container, item) in [("radiogroup", "radio"), ("tablist", "tab")] {
+        let (mut rt, sink) = runtime();
+        rt.update(|view, _| {
+            let mut changes = vec![
+                json!(["create", 4, "element", "row", ""]),
+                json!(["attr", 4, "role", container]),
+                json!(["insert", 1, 4, 3]),
+            ];
+            for (id, name) in [(5, "Day"), (6, "Week"), (7, "Month")] {
+                changes.extend([
+                    json!(["create", id, "element", "button", ""]),
+                    json!(["attr", id, "role", item]),
+                    json!(["attr", id, "label", name]),
+                    json!(["attr", id, "selected", id == 7]),
+                    json!(["attr", id, "disabled", id == 6]),
+                    json!(["event", id, "click", true]),
+                    json!(["insert", 4, id, null]),
+                ]);
+            }
+            view.shared.0.lock().scene.apply_batch(&changes).unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(2));
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(7));
+        assert!(sink.0.lock().is_empty());
+        key(&mut rt, Key::Left);
+        assert_eq!(rt.state.inputs.focused, Some(5));
+        {
+            let events = sink.0.lock();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].event_type, "click");
+            assert_eq!(events[0].target_node_id, 5);
+        }
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(3));
+    }
+}
+
+fn open_choices(listbox: bool) -> (Runtime<RuneView>, Arc<Events>) {
+    let (mut rt, sink) = runtime();
+    rt.update(|view, _| {
+        let mut changes = vec![
+            json!(["create", 4, "element", "overlay_scope", ""]),
+            json!(["attr", 4, "overlayScope", "menu"]),
+            json!(["attr", 4, "role", if listbox { "listbox" } else { "menu" }]),
+            json!(["attr", 4, "anchorRef", "entry"]),
+            json!(["event", 4, "dismiss", true]),
+            json!(["insert", 1, 4, null]),
+        ];
+        for (id, name) in [(5, "Copy"), (6, "Clear"), (7, "Paste")] {
+            changes.extend([
+                json!(["create", id, "element", "button", ""]),
+                json!([
+                    "attr",
+                    id,
+                    "role",
+                    if listbox { "option" } else { "menuitem" }
+                ]),
+                json!(["attr", id, "selected", listbox && id == 7]),
+                json!(["attr", id, "label", name]),
+                json!(["attr", id, "disabled", id == 6]),
+                json!(["event", id, "click", true]),
+                json!(["insert", 4, id, null]),
+            ]);
+        }
+        view.shared.0.lock().scene.apply_batch(&changes).unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    (rt, sink)
+}
+
+#[test]
+fn listbox_keeps_its_selection_until_the_focused_option_is_confirmed() {
+    let (mut rt, sink) = open_choices(true);
+    assert_eq!(rt.state.inputs.focused, Some(7));
+    key(&mut rt, Key::Up);
+    assert_eq!(rt.state.inputs.focused, Some(5));
+    assert!(sink.0.lock().is_empty());
+    key(&mut rt, Key::Enter);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_type, "click");
+    assert_eq!(events[0].target_node_id, 5);
+}
+
+#[test]
+fn menu_roves_without_activation_and_escape_ignores_a_passive_toast() {
+    let (mut rt, sink) = open_choices(false);
+    assert_eq!(rt.state.inputs.focused, Some(5));
+    for (button, expected) in [
+        (Key::Down, 7),
+        (Key::Down, 5),
+        (Key::Up, 7),
+        (Key::Home, 5),
+        (Key::End, 7),
+        (Key::Text("c".into()), 5),
+    ] {
+        key(&mut rt, button);
+        assert_eq!(rt.state.inputs.focused, Some(expected));
+        assert!(sink.0.lock().is_empty());
+    }
+    key(&mut rt, Key::Enter);
+    assert_eq!(sink.0.lock()[0].target_node_id, 5);
+    sink.0.lock().clear();
+    key(&mut rt, Key::Escape);
+    assert_eq!(sink.0.lock()[0].target_node_id, 4);
+    sink.0.lock().clear();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["remove", 1, 4]),
+                json!(["create", 8, "element", "overlay_scope", ""]),
+                json!(["attr", 8, "overlayScope", "popover"]),
+                json!(["event", 8, "dismiss", true]),
+                json!(["insert", 1, 8, null]),
+                json!(["create", 9, "element", "overlay_scope", ""]),
+                json!(["attr", 9, "overlayScope", "toast"]),
+                json!(["insert", 1, 9, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    key(&mut rt, Key::Escape);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].target_node_id, 8);
+}
+
+#[test]
+fn anchored_menu_flips_above_a_clipped_trigger_without_reflow() {
+    let (mut rt, _) = runtime();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["create", 4, "element", "column", ""]),
+                json!(["attr", 4, "position", "absolute"]),
+                json!(["attr", 4, "left", 275]),
+                json!(["attr", 4, "top", 174]),
+                json!(["attr", 4, "width", 75]),
+                json!(["attr", 4, "height", 36]),
+                json!(["attr", 4, "overflow", "hidden"]),
+                json!(["insert", 1, 4, null]),
+                json!(["create", 5, "element", "button", ""]),
+                json!(["attr", 5, "id", "menu-trigger"]),
+                json!(["attr", 5, "width", 72]),
+                json!(["attr", 5, "height", 32]),
+                json!(["insert", 4, 5, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    let trigger = rt.find(&node_key(1, 5)).unwrap();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["create", 6, "element", "overlay_scope", ""]),
+                json!(["attr", 6, "overlayScope", "menu"]),
+                json!(["attr", 6, "anchorRef", "menu-trigger"]),
+                json!(["attr", 6, "width", 192]),
+                json!(["attr", 6, "height", 88]),
+                json!(["event", 6, "dismiss", true]),
+                json!(["insert", 4, 6, null]),
+                json!(["create", 7, "element", "button", ""]),
+                json!(["attr", 7, "label", "Copy"]),
+                json!(["attr", 7, "width", 188]),
+                json!(["attr", 7, "height", 36]),
+                json!(["event", 7, "click", true]),
+                json!(["insert", 6, 7, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    assert!(
+        rt.portal_warnings().is_empty(),
+        "{:?}",
+        rt.portal_warnings()
+    );
+    let panels: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|item| item.key.as_deref() == Some(node_key(1, 6).as_str()))
+        .collect();
+    assert_eq!(panels.len(), 1);
+    let panel = &panels[0];
+    assert_eq!(panel.role, "menu");
+    let [x, y, w, h] = panel.visible;
+    assert!(
+        w > 180. && h > 80. && x >= 8. && x + w <= 352. && y >= 8. && y + h <= 174.,
+        "{:?}",
+        panel.visible
+    );
+    assert_eq!(trigger, rt.find(&node_key(1, 5)).unwrap());
+    assert!(rt.find(&node_key(1, 7)).is_some());
+}
+
+#[test]
+fn composed_menu_anchors_and_restores_focus_inside_the_requesting_application() {
+    for anchor in [json!("open"), json!(2)] {
+        let (mut rt, sink) = runtime();
+        let mut shell = Scene::default();
+        shell
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["attr", 2, "id", "open"]),
+                json!(["attr", 2, "width", 64]),
+                json!(["attr", 2, "height", 30]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "column", ""]),
+                json!(["attr", 3, "id", "page"]),
+                json!(["attr", 3, "position", "absolute"]),
+                json!(["attr", 3, "left", 212]),
+                json!(["attr", 3, "top", 64]),
+                json!(["attr", 3, "width", 96]),
+                json!(["attr", 3, "height", 48]),
+                json!(["insert", 1, 3, null]),
+            ])
+            .unwrap();
+        let mut app = Scene::default();
+        app.apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "button", ""]),
+            json!(["attr", 2, "id", "open"]),
+            json!(["attr", 2, "width", 82]),
+            json!(["attr", 2, "height", 30]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "overlay_scope", ""]),
+            json!(["attr", 3, "overlayScope", "menu"]),
+            json!(["attr", 3, "anchorRef", anchor]),
+            json!(["attr", 3, "width", 82]),
+            json!(["attr", 3, "height", 40]),
+            json!(["event", 3, "dismiss", true]),
+            json!(["insert", 1, 3, null]),
+            json!(["create", 4, "element", "button", ""]),
+            json!(["attr", 4, "label", "Share"]),
+            json!(["attr", 4, "height", 32]),
+            json!(["insert", 3, 4, null]),
+        ])
+        .unwrap();
+        let show = |rt: &mut Runtime<RuneView>, app: &Scene, revision| {
+            rt.update(|view, _| {
+                view.shared.0.lock().scene =
+                    shell.mount_surfaces(&[("page", app, 4)], revision).unwrap();
+                assert!(view.refresh(false));
+            });
+            rt.frame(1. / 60.);
+        };
+        show(&mut rt, &app, 2);
+        let prefix = 4u64 << 32;
+        let button = rt.find(&node_key(1, prefix | 2)).unwrap();
+        let menu = rt.find(&node_key(1, prefix | 3)).unwrap();
+        assert!(
+            (button.0 - menu.0).abs() < 1. && button.1 < menu.1,
+            "{button:?} {menu:?}"
+        );
+        key(&mut rt, Key::Escape);
+        assert_eq!(sink.0.lock().last().unwrap().target_node_id, prefix | 3);
+        app.apply_batch(&[json!(["remove", 1, 3])]).unwrap();
+        show(&mut rt, &app, 3);
+        assert_eq!(rt.state.inputs.focused, Some(prefix | 2));
+    }
+}
+
+#[test]
+fn selection_and_readonly_follow_each_keyboard_policy() {
+    use rune::KeyPlatform;
+
+    for platform in [KeyPlatform::Linux, KeyPlatform::Windows, KeyPlatform::Mac] {
+        let (mut rt, sink) = runtime();
+        rt.set_key_platform(platform);
+        key(&mut rt, Key::Tab);
+        let modifier = Mods {
+            logo: platform == KeyPlatform::Mac,
+            ctrl: platform != KeyPlatform::Mac,
+            ..Mods::default()
+        };
+        let shortcut = |rt: &mut Runtime<RuneView>, letter: &str, shift| {
+            rt.key(KeyEvent {
+                key: Key::Text(letter.into()),
+                mods: Mods { shift, ..modifier },
+            });
+            rt.frame(1. / 60.);
+        };
+        let edit = |rt: &Runtime<RuneView>| rt.state.inputs.fields[&2].edit.text.clone();
+        rt.paste("draft 中文");
+        rt.frame(1. / 60.);
+        assert_eq!(edit(&rt), "draft 中文");
+        shortcut(&mut rt, "a", false);
+        shortcut(&mut rt, "c", false);
+        assert_eq!(
+            rt.take_copy_request().as_deref(),
+            Some("draft 中文"),
+            "{platform:?}"
+        );
+        rt.paste("replacement");
+        rt.frame(1. / 60.);
+        assert_eq!(edit(&rt), "replacement");
+        shortcut(&mut rt, "z", false);
+        assert_eq!(edit(&rt), "draft 中文", "{platform:?}");
+        if platform == KeyPlatform::Windows {
+            shortcut(&mut rt, "y", false);
+        } else {
+            shortcut(&mut rt, "z", true);
+        }
+        assert_eq!(edit(&rt), "replacement", "{platform:?}");
+        let epoch = rt.state.inputs.fields[&2].epoch;
+        rt.update(|view, _| {
+            view.shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[
+                    json!(["attr", 2, "value", "replacement"]),
+                    json!(["attr", 2, "inputEpoch", epoch]),
+                    json!(["attr", 2, "readOnly", true]),
+                ])
+                .unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        sink.0.lock().clear();
+        shortcut(&mut rt, "a", false);
+        shortcut(&mut rt, "c", false);
+        assert_eq!(
+            rt.take_copy_request().as_deref(),
+            Some("replacement"),
+            "{platform:?}"
+        );
+        rt.paste("discard");
+        rt.frame(1. / 60.);
+        key(&mut rt, Key::Backspace);
+        assert_eq!(edit(&rt), "replacement", "{platform:?}");
+        assert!(sink.0.lock().is_empty());
+    }
+}
+
+#[test]
+fn drawer_does_not_capture_an_edge_gesture_or_commit_a_cancelled_back() {
+    use rune::{BackGestureEvent, BackSwipeEdge};
+    let (mut rt, sink) = runtime();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["create", 4, "element", "overlay_scope", ""]),
+                json!(["attr", 4, "overlayScope", "drawer"]),
+                json!(["attr", 4, "modal", true]),
+                json!(["attr", 4, "width", 166]),
+                json!(["event", 4, "dismiss", true]),
+                json!(["insert", 1, 4, null]),
+                json!(["create", 5, "element", "button", ""]),
+                json!(["attr", 5, "label", "Close"]),
+                json!(["event", 5, "click", true]),
+                json!(["insert", 4, 5, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    let drawer = rt
+        .elements()
+        .into_iter()
+        .find(|item| item.key.as_deref() == Some(node_key(1, 4).as_str()))
+        .unwrap();
+    assert_eq!(drawer.visible, [0., 0., 166., 220.]);
+    assert_eq!(rt.state.inputs.focused, Some(5));
+    for event in [
+        BackGestureEvent::Started {
+            touch_y: 32.,
+            edge: BackSwipeEdge::Left,
+        },
+        BackGestureEvent::Progressed {
+            progress: 0.6,
+            touch_y: 44.,
+            edge: BackSwipeEdge::Left,
+        },
+        BackGestureEvent::Cancelled,
+    ] {
+        assert!(!rt.back_gesture(event));
+        rt.frame(1. / 60.);
+        assert!(sink.0.lock().is_empty());
+    }
+    // Android's stack sends Escape on committed Back when no gesture handler
+    // consumed it. Exercise both public runtime inputs, not the native OS.
+    assert!(!rt.back_gesture(BackGestureEvent::Committed));
+    key(&mut rt, Key::Escape);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_type, "dismiss");
+    assert_eq!(events[0].target_node_id, 4);
+}
+
+#[test]
+fn textarea_paste_normalizes_mixed_endings_and_preserves_undo() {
+    let (mut rt, sink) = runtime_with_entry("textarea");
+    rt.set_key_platform(rune::KeyPlatform::Linux);
+    key(&mut rt, Key::Tab);
+    rt.paste("first\r\n第二行\rthird\r\r\nlast");
+    rt.frame(1. / 60.);
+    let expected = "first\n第二行\nthird\n\nlast";
+    for (shift, text) in [(false, ""), (true, expected)] {
+        rt.key(KeyEvent {
+            key: Key::Text("z".into()),
+            mods: Mods {
+                shift,
+                ..Mods::CTRL
+            },
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.inputs.fields[&2].edit.text, text);
+    }
+    crate::input::type_text(&mut rt.state, 2, "\rend").unwrap();
+    let events = sink.0.lock();
+    let values: Vec<_> = events
+        .iter()
+        .map(|ev| ev.text.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        values,
+        [expected, "", expected, &format!("{expected}\nend")]
+    );
+}
+
+#[test]
+fn textarea_viewport_keeps_its_bounds_and_routes_focus_wheel_and_readonly_selection() {
+    let (mut rt, sink) = runtime_with_entry("textarea");
+    rt.set_key_platform(rune::KeyPlatform::Linux);
+    rt.set_wheel_glide(false);
+    let viewport = node_key(1, 2);
+    let editor = super::focus_key(&rt.state, 2);
+    let settle = |rt: &mut Runtime<RuneView>| {
+        for _ in 0..8 {
+            rt.frame(1. / 60.);
+        }
+    };
+    let click = |rt: &mut Runtime<RuneView>, x, y| {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    };
+    let field = |rt: &Runtime<RuneView>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let original = field(&rt, &viewport).rect;
+    assert_eq!(original, [0., 0., 216., 42.]);
+    click(&mut rt, 213., 39.);
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    assert!(field(&rt, &editor).focused);
+    click(&mut rt, 300., 180.);
+    assert_eq!(rt.state.inputs.focused, None);
+    key(&mut rt, Key::Tab);
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    let text = "first\n第二行\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nlast";
+    rt.paste(text);
+    settle(&mut rt);
+    assert_eq!(field(&rt, &viewport).rect, original);
+    let content = field(&rt, &editor);
+    assert!(content.rect[3] > 90., "{:?}", content.rect);
+    assert!(content.visible[3] <= 42., "{:?}", content.visible);
+    assert!(rt.scroll_offset_f64(&viewport).unwrap().1 > 30.);
+    crate::frame_drawn(&rt);
+    {
+        let state = rt.state.shared.0.lock();
+        assert_eq!(state.painted_focused, Some(2));
+        assert_eq!(state.painted_bounds[&2].height, original[3]);
+    }
+    assert_eq!(sink.0.lock().len(), 1);
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["attr", 2, "value", text]),
+                json!(["attr", 2, "inputEpoch", 1]),
+                json!(["attr", 2, "readOnly", true]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    settle(&mut rt);
+    key(&mut rt, Key::Tab);
+    assert_eq!(rt.state.inputs.focused, Some(3));
+    for (delta, y, line) in [(500., 15., "first"), (-500., 27., "last")] {
+        rt.wheel(20., 20., delta);
+        settle(&mut rt);
+        let offset = rt.scroll_offset_f64(&viewport).unwrap().1;
+        if delta > 0. {
+            assert_eq!(offset, 0.);
+        } else {
+            assert_eq!(offset, rt.scroll_max_f64(&viewport).unwrap().1);
+        }
+        click(&mut rt, 21., y);
+        assert_eq!(rt.state.inputs.focused, Some(2));
+        key(&mut rt, Key::Home);
+        rt.key(KeyEvent {
+            key: Key::End,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        });
+        settle(&mut rt);
+        let edit = &rt.state.inputs.fields[&2].edit;
+        let (start, end) = edit.range();
+        assert_eq!(&edit.text[start..end], line);
+        rt.paste("ignored");
+        settle(&mut rt);
+        assert_eq!(rt.state.inputs.fields[&2].edit.text, text);
+    }
+    assert_eq!(sink.0.lock().len(), 1);
+}
+
+fn slider(value: f64, step: f64, disabled: bool) -> (Runtime<RuneView>, Arc<Events>) {
+    let (mut rt, sink) = runtime();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["create", 4, "element", "row", ""]),
+                json!(["attr", 4, "id", "gain"]),
+                json!(["attr", 4, "name", "Gain"]),
+                json!(["attr", 4, "role", "slider"]),
+                json!(["attr", 4, "min", -0.3]),
+                json!(["attr", 4, "max", 0.45]),
+                json!(["attr", 4, "value", value]),
+                json!(["attr", 4, "step", step]),
+                json!(["attr", 4, "width", 140]),
+                json!(["attr", 4, "height", 32]),
+                json!(["attr", 4, "align", "center"]),
+                json!(["attr", 4, "disabled", disabled]),
+                json!(["event", 4, "change", true]),
+                json!(["insert", 1, 4, 2]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    (rt, sink)
+}
+
+fn changed_number(sink: &Events, expected: f64) {
+    let mut events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    let event = events.pop().unwrap();
+    assert_eq!(event.target_node_id, 4);
+    assert_eq!(event.public_id.as_deref(), Some("gain"));
+    assert_eq!(event.event_type, "change");
+    assert_eq!(event.value.and_then(|v| v.as_f64()), Some(expected));
+}
+
+#[test]
+fn slider_uses_decimal_steps_and_includes_the_short_final_interval() {
+    for (value, command, expected) in [
+        (-0.3, Key::Right, -0.2),
+        (-0.1, Key::Up, 0.),
+        (0.4, Key::Right, 0.45),
+        (0.45, Key::Left, 0.4),
+        (0.1, Key::Home, -0.3),
+        (-0.2, Key::End, 0.45),
+    ] {
+        let (mut rt, sink) = slider(value, 0.1, false);
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(4));
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+    let (mut rt, sink) = slider(-0.3, 0.1, false);
+    key(&mut rt, Key::Tab);
+    key(&mut rt, Key::Left);
+    assert!(sink.0.lock().is_empty());
+}
+
+#[test]
+fn slider_press_drag_cancel_and_disabled_do_not_leak_previews_to_the_app() {
+    for (step, disabled) in [(0.1, true), (0., false)] {
+        let (mut rt, sink) = slider(0., step, disabled);
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(2));
+        let (x, y) = rt.find(&node_key(1, 4)).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert!(sink.0.lock().is_empty());
+    }
+    let (mut rt, sink) = slider(0., 0.1, false);
+    let (x, y) = rt.find(&node_key(1, 4)).unwrap();
+    for (delta, expected) in [(-68., -0.3), (68., 0.45)] {
+        rt.pointer_down(x + delta, y);
+        rt.frame(1. / 60.);
+        assert!(sink.0.lock().is_empty());
+        assert_eq!(rt.state.inputs.slider_preview.get(&4), Some(&expected));
+        rt.pointer_up(x + delta, y);
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+        assert!(rt.state.inputs.slider_preview.is_empty());
+    }
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 68., y);
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.inputs.slider_preview.get(&4), Some(&0.45));
+    key(&mut rt, Key::Escape);
+    rt.pointer_up(x + 68., y);
+    rt.frame(1. / 60.);
+    assert!(rt.state.inputs.slider_preview.is_empty());
+    assert!(sink.0.lock().is_empty());
+    rt.pointer_down(x + 68., y);
+    rt.pointer_move(x - 68., y);
+    rt.pointer_up(x - 68., y);
+    rt.frame(1. / 60.);
+    changed_number(&sink, -0.3);
+}
+
+#[test]
+fn calendar_grid_is_one_tab_stop_and_arrows_do_not_commit() {
+    let (mut rt, sink) = runtime();
+    rt.update(|view, _| {
+        let mut ops = vec![
+            json!(["create", 4, "element", "column", ""]),
+            json!(["attr", 4, "role", "grid"]),
+            json!(["insert", 1, 4, null]),
+        ];
+        for row in 0..3 {
+            ops.extend([
+                json!(["create", 5 + row, "element", "row", ""]),
+                json!(["attr", 5 + row, "role", "row"]),
+                json!(["insert", 4, 5 + row, null]),
+            ]);
+            for col in 0..3 {
+                let id = 10 + row * 3 + col;
+                ops.extend([
+                    json!([
+                        "create",
+                        id,
+                        "element",
+                        if id == 10 { "column" } else { "button" },
+                        ""
+                    ]),
+                    json!(["attr", id, "role", "gridcell"]),
+                    json!(["attr", id, "width", 46]),
+                    json!(["attr", id, "height", 32]),
+                    json!(["insert", 5 + row, id, null]),
+                ]);
+                if id != 10 {
+                    ops.extend([
+                        json!(["attr", id, "selected", id == 11]),
+                        json!(["attr", id, "disabled", id == 14]),
+                        json!(["attr", id, "label", id.to_string()]),
+                        json!(["event", id, "click", true]),
+                    ]);
+                }
+            }
+        }
+        view.shared.0.lock().scene.apply_batch(&ops).unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    for (k, expected) in [
+        (Key::Tab, 2),
+        (Key::Tab, 3),
+        (Key::Tab, 11),
+        (Key::Left, 11),
+        (Key::Down, 17),
+        (Key::Up, 11),
+        (Key::Right, 12),
+        (Key::Right, 13),
+        (Key::End, 15),
+        (Key::Left, 13),
+        (Key::Right, 15),
+        (Key::Home, 13),
+        (Key::Down, 16),
+        (Key::Down, 16),
+    ] {
+        key(&mut rt, k);
+        assert_eq!(rt.state.inputs.focused, Some(expected));
+    }
+    for (k, expected) in [(Key::Home, 11), (Key::End, 18)] {
+        rt.key(KeyEvent {
+            key: k,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.inputs.focused, Some(expected));
+    }
+    assert!(sink.0.lock().is_empty());
+    key(&mut rt, Key::Enter);
+    assert_eq!(sink.0.lock()[0].target_node_id, 18);
+    key(&mut rt, Key::Tab);
+    assert_eq!(rt.state.inputs.focused, Some(2));
+}
+
+#[test]
+fn a_dynamic_label_shapes_one_run_and_keeps_its_own_name_and_layout() {
+    let (mut rt, _) = runtime();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["create", 4, "element", "label", ""]),
+                json!(["attr", 4, "name", "Reading progress"]),
+                json!(["attr", 4, "width", 224]),
+                json!(["attr", 4, "fontSize", 16]),
+                json!(["insert", 1, 4, null]),
+                json!(["create", 5, "text", "", "Progress:"]),
+                json!(["create", 6, "text", "", " "]),
+                json!(["create", 7, "comment", "", "conditional boundary"]),
+                json!(["create", 8, "text", "", "65"]),
+                json!(["create", 9, "text", "", "%"]),
+                json!(["insert", 4, 5, null]),
+                json!(["insert", 4, 6, null]),
+                json!(["insert", 4, 7, null]),
+                json!(["insert", 4, 8, null]),
+                json!(["insert", 4, 9, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    let read = |rt: &Runtime<RuneView>| {
+        let elements = rt.elements();
+        let title = elements
+            .iter()
+            .find(|item| item.key.as_deref() == Some(&node_key(1, 4)))
+            .unwrap();
+        assert_eq!(title.role, "text");
+        assert_eq!(title.accessible_name.as_deref(), Some("Reading progress"));
+        assert_eq!(
+            elements
+                .iter()
+                .filter(|item| item.accessible_name.as_deref() == Some("Reading progress"))
+                .count(),
+            1
+        );
+        (title.text.clone().unwrap(), title.rect)
+    };
+    let (text, first) = read(&rt);
+    assert_eq!(text, "Progress: 65%");
+    assert_eq!(first[2], 224.);
+    assert!(
+        first[3] >= 14. && first[3] < 32.,
+        "expected one line: {first:?}"
+    );
+    let change = |rt: &mut Runtime<RuneView>, ops: &[serde_json::Value]| {
+        rt.update(|view, _| {
+            view.shared.0.lock().scene.apply_batch(ops).unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        read(rt)
+    };
+    let (value, updated) = change(&mut rt, &[json!(["text", 8, "70"])]);
+    assert_eq!(value, "Progress: 70%");
+    assert_eq!(updated, first);
+    let (value, narrow) = change(&mut rt, &[json!(["attr", 4, "width", 80])]);
+    assert_eq!(value, "Progress: 70%");
+    assert!(narrow[3] > first[3]);
+    let (value, explicit) = change(
+        &mut rt,
+        &[json!(["attr", 4, "width", 224]), json!(["text", 6, "\n  "])],
+    );
+    assert_eq!(value, "Progress:\n  70%");
+    assert!(explicit[3] > first[3]);
+    assert_eq!(rt.state.scene.text_content(4), value);
+}
+
+#[test]
+fn link_activates_on_return_and_pages_only_its_own_scroll_surface_on_space() {
+    let (mut rt, sink) = runtime();
+    rt.update(|view, _| {
+        view.shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[
+                json!(["attr", 3, "role", "link"]),
+                json!(["create", 4, "element", "scroll", ""]),
+                json!(["attr", 4, "width", 140]),
+                json!(["attr", 4, "height", 100]),
+                json!(["insert", 1, 4, null]),
+                json!(["insert", 4, 3, null]),
+                json!(["create", 5, "element", "panel", ""]),
+                json!(["attr", 5, "width", 120]),
+                json!(["attr", 5, "height", 500]),
+                json!(["insert", 4, 5, null]),
+            ])
+            .unwrap();
+        assert!(view.refresh(false));
+    });
+    rt.frame(1. / 60.);
+    key(&mut rt, Key::Tab);
+    key(&mut rt, Key::Tab);
+    assert_eq!(rt.state.inputs.focused, Some(3));
+    let target = node_key(1, 4);
+    let page = |rt: &mut Runtime<RuneView>, shift| {
+        let space = || KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: Mods {
+                shift,
+                ..Mods::default()
+            },
+        };
+        rt.key(space());
+        rt.frame(1. / 60.);
+        rt.key_up(space());
+        rt.frame(1. / 60.);
+        assert!(sink.0.lock().is_empty(), "Space must not follow the link");
+        rt.scroll_offset_f64(&target).unwrap().1
+    };
+    assert!(page(&mut rt, false) > 50.);
+    assert_eq!(page(&mut rt, true), 0.);
+    key(&mut rt, Key::Enter);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].target_node_id, 3);
+}
+
+#[test]
+fn opted_in_plain_text_copies_as_one_run_without_a_tab_stop() {
+    use rune::KeyPlatform;
+    for enabled in [true, false] {
+        let (mut rt, sink) = runtime();
+        rt.set_key_platform(KeyPlatform::Linux);
+        rt.update(|view, _| {
+            view.shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[
+                    json!(["create", 4, "element", "label", ""]),
+                    json!(["attr", 4, "selectable", enabled]),
+                    json!(["attr", 4, "width", 204]),
+                    json!(["attr", 4, "fontSize", 16]),
+                    json!(["insert", 1, 4, null]),
+                    json!(["create", 5, "text", "", "Plan: "]),
+                    json!(["create", 6, "text", "", "65%"]),
+                    json!(["insert", 4, 5, null]),
+                    json!(["insert", 4, 6, null]),
+                ])
+                .unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        let title = rt
+            .elements()
+            .into_iter()
+            .find(|item| item.key.as_deref() == Some(&node_key(1, 4)))
+            .unwrap();
+        assert_eq!(title.text.as_deref(), Some("Plan: 65%"));
+        assert!(!title.focusable);
+        let [x, y, _, h] = title.rect;
+        rt.pointer_down(x + 0.5, y + h / 2.);
+        rt.pointer_move(x + 120., y + h / 2.);
+        rt.pointer_up(x + 120., y + h / 2.);
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("c".into()),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(
+            rt.take_copy_request().as_deref(),
+            enabled.then_some("Plan: 65%")
+        );
+        assert!(sink.0.lock().is_empty());
+    }
+}

@@ -1,0 +1,289 @@
+{
+  "scope": "Fixed outer viewport, CPU. First, reverse and third transitions in one session per host. Does not cover changing ancestor geometry or long runs. Linux Xvfb and Chromium Web Preview, debug UI Kit and tools, optimized Web Rune WASM. Historical local binaries. Not a same-commit build or clean CI. Web observation wrapper records diagnostics only on failure, rethrows.",
+  "method": "Read original PNGs as RGB. Round each reported rectangle edge to nearest integer. Compare pixel bytes row by row across hosts, count source fill there and in equal rectangles shifted by +/-40 pixels. Coordinates are host-local.",
+  "verified": {
+    "linux": {
+      "remount": {
+        "cycles": 3,
+        "screens": 9,
+        "bundle_sha256": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9"
+      }
+    },
+    "web": {
+      "remount": {
+        "cycles": 3,
+        "screens": 9,
+        "bundle_sha256": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9"
+      }
+    }
+  },
+  "pairs": [
+    {
+      "cycle": 1,
+      "delta_y": 40.0,
+      "pixels": 4166,
+      "rgb_sha256": "ddd7a319b79b3226a14cc6e21e33177f59c600361820019bd300cdcd4b19ba01"
+    },
+    {
+      "cycle": 2,
+      "delta_y": 40.0,
+      "pixels": 8337,
+      "rgb_sha256": "284060aca5360fbfe5ca27ca3b1d49c9d0b7245f77318b7b69f74922ece1acf9"
+    },
+    {
+      "cycle": 3,
+      "delta_y": 40.0,
+      "pixels": 4166,
+      "rgb_sha256": "ddd7a319b79b3226a14cc6e21e33177f59c600361820019bd300cdcd4b19ba01"
+    }
+  ],
+  "samples": {
+    "linux": [
+      {
+        "cycle": 1,
+        "source": "hero-thumb",
+        "display_px": [
+          1280,
+          800
+        ],
+        "viewport_origin": [
+          14.0,
+          131.5
+        ],
+        "proxy_bounds": {
+          "height": 34.79639434814453,
+          "width": 129.2252197265625,
+          "x": 402.9729614257813,
+          "y": 213.25
+        },
+        "sample_box": [
+          403,
+          213,
+          532,
+          248
+        ],
+        "click": [
+          648,
+          187
+        ],
+        "source_rgb": [
+          53,
+          55,
+          51
+        ],
+        "pixels": 4166,
+        "controls_y_offset": {
+          "-40": 0,
+          "40": 0
+        },
+        "rgb_sha256": "ddd7a319b79b3226a14cc6e21e33177f59c600361820019bd300cdcd4b19ba01"
+      },
+      {
+        "cycle": 2,
+        "source": "hero-detail",
+        "display_px": [
+          1280,
+          800
+        ],
+        "viewport_origin": [
+          14.0,
+          131.5
+        ],
+        "proxy_bounds": {
+          "height": 45.20360565185547,
+          "width": 200.7747802734375,
+          "x": 361.0270385742187,
+          "y": 213.25
+        },
+        "sample_box": [
+          361,
+          213,
+          562,
+          258
+        ],
+        "click": [
+          641,
+          187
+        ],
+        "source_rgb": [
+          130,
+          157,
+          137
+        ],
+        "pixels": 8337,
+        "controls_y_offset": {
+          "-40": 974,
+          "40": 1494
+        },
+        "rgb_sha256": "284060aca5360fbfe5ca27ca3b1d49c9d0b7245f77318b7b69f74922ece1acf9"
+      },
+      {
+        "cycle": 3,
+        "source": "hero-thumb",
+        "display_px": [
+          1280,
+          800
+        ],
+        "viewport_origin": [
+          14.0,
+          131.5
+        ],
+        "proxy_bounds": {
+          "height": 34.79639434814453,
+          "width": 129.2252197265625,
+          "x": 402.9729614257813,
+          "y": 213.25
+        },
+        "sample_box": [
+          403,
+          213,
+          532,
+          248
+        ],
+        "click": [
+          648,
+          187
+        ],
+        "source_rgb": [
+          53,
+          55,
+          51
+        ],
+        "pixels": 4166,
+        "controls_y_offset": {
+          "-40": 0,
+          "40": 0
+        },
+        "rgb_sha256": "ddd7a319b79b3226a14cc6e21e33177f59c600361820019bd300cdcd4b19ba01"
+      }
+    ],
+    "web": [
+      {
+        "cycle": 1,
+        "source": "hero-thumb",
+        "display_px": [
+          1280,
+          1600
+        ],
+        "viewport_origin": [
+          14.0,
+          171.5
+        ],
+        "proxy_bounds": {
+          "height": 34.79639434814453,
+          "width": 129.2252197265625,
+          "x": 402.9729614257813,
+          "y": 253.25
+        },
+        "sample_box": [
+          403,
+          253,
+          532,
+          288
+        ],
+        "click": [
+          648,
+          227
+        ],
+        "source_rgb": [
+          53,
+          55,
+          51
+        ],
+        "pixels": 4166,
+        "controls_y_offset": {
+          "-40": 0,
+          "40": 0
+        },
+        "rgb_sha256": "ddd7a319b79b3226a14cc6e21e33177f59c600361820019bd300cdcd4b19ba01"
+      },
+      {
+        "cycle": 2,
+        "source": "hero-detail",
+        "display_px": [
+          1280,
+          1600
+        ],
+        "viewport_origin": [
+          14.0,
+          171.5
+        ],
+        "proxy_bounds": {
+          "height": 45.20360565185547,
+          "width": 200.7747802734375,
+          "x": 361.0270385742187,
+          "y": 253.25
+        },
+        "sample_box": [
+          361,
+          253,
+          562,
+          298
+        ],
+        "click": [
+          641,
+          227
+        ],
+        "source_rgb": [
+          130,
+          157,
+          137
+        ],
+        "pixels": 8337,
+        "controls_y_offset": {
+          "-40": 974,
+          "40": 1494
+        },
+        "rgb_sha256": "284060aca5360fbfe5ca27ca3b1d49c9d0b7245f77318b7b69f74922ece1acf9"
+      },
+      {
+        "cycle": 3,
+        "source": "hero-thumb",
+        "display_px": [
+          1280,
+          1600
+        ],
+        "viewport_origin": [
+          14.0,
+          171.5
+        ],
+        "proxy_bounds": {
+          "height": 34.79639434814453,
+          "width": 129.2252197265625,
+          "x": 402.9729614257813,
+          "y": 253.25
+        },
+        "sample_box": [
+          403,
+          253,
+          532,
+          288
+        ],
+        "click": [
+          648,
+          227
+        ],
+        "source_rgb": [
+          53,
+          55,
+          51
+        ],
+        "pixels": 4166,
+        "controls_y_offset": {
+          "-40": 0,
+          "40": 0
+        },
+        "rgb_sha256": "ddd7a319b79b3226a14cc6e21e33177f59c600361820019bd300cdcd4b19ba01"
+      }
+    ]
+  },
+  "path_normalization": "Removed local remount directory prefixes in JSON. PNGs unmodified.",
+  "artifacts": {
+    "dist/uikit-showcase.debug.js": "aa60eb936019eb9f2de5d6d3bb97105285ee93f0c1e019484a918f3c997ff1a9",
+    "target/debug/cavetto-dev": "a889a3613129e36800afa6d41a556113c1b3ecf45985898a39b6eeac47efbf6a",
+    "target/debug/cavetto-web-bridge": "107aca94b4c45067cdbf6a9d2e3a4ce62abd316ff545beaffe8aa8da18aba5bd",
+    "target/debug/cavetto-dev-host": "5cdeeaff79f363a03a60dd65c593ac2f82833afa1bc7d9e272b8bc05125cf2d2",
+    "pkg/cavetto_rune_web_host_bg.wasm": "212ecc710ac4175787a316afd7858bc1df8623a157e4086bb85cf263e13052ea",
+    "pkg/cavetto_spidermonkey.wasm": "5130491657cbb80b1c1d0282cd5cb4cbf58b14f9926534b3ae695944809d24ae"
+  }
+}

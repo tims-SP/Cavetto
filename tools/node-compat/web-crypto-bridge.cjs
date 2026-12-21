@@ -12,15 +12,14 @@ function call(meta,a=zero,b=zero,c=zero,d=zero){
  return r.ok;
 }
 const cryptoSync=(op,args=[],a,b,c,d)=>call({op,args},a,b,c,d);
-// Computation happens at submission so later caller mutations cannot change
-// the bytes. Only callbacks/Promise reactions are deferred in the Worker.
+// The WASI provider computes at submission. Native child Workers defer the
+// computation with a snapshot and stop draining jobs on explicit exit.
 function settle(meta,a,b,c,d){
  if(typeof __CAVETTO_CHILD__!=="undefined"&&__CAVETTO_CHILD__){
    // Snapshot inputs at submission. An explicit exit can cancel queued work
    // before the child reaches its next microtask checkpoint.
-   const {hasExited}=require("./worker-exit.ts");
    const snapshot=[a,b,c,d].map(input=>input===undefined?zero:new Uint8Array(input));
-   return Promise.resolve().then(()=>hasExited()?new Promise(()=>{}):call(meta,...snapshot));
+   return Promise.resolve().then(()=>call(meta,...snapshot));
  }
  try{return Promise.resolve(call(meta,a,b,c,d))}catch(e){return Promise.reject(e)}
 }

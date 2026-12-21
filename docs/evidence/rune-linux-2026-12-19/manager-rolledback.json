@@ -1,0 +1,20 @@
+{
+  "data": {
+    "capabilities": [
+      "storage.app"
+    ],
+    "digest": "2b5924e063a3d8106fff8d33ea4a906ed54f201afcea8266f6940f593135cf22",
+    "enabled": true,
+    "highest": 2,
+    "id": "org.example.logbook",
+    "installed": true,
+    "name": "Field Journal",
+    "needs_confirmation": false,
+    "previous": null,
+    "publisher": "18e34c1fd5f0dbe3a8c98e3761e164636166595d9729e115430c86bb3d31709a",
+    "revoked_through": null,
+    "sandbox_retained": false,
+    "version": 1
+  },
+  "ok": true
+}

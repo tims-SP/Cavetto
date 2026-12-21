@@ -150,7 +150,7 @@ Run `node tools/node-compat/tls-ca-interop.mts "$exe"` to compare seven fresh HT
 
 The [API worklist](api-worklist.csv) retains all 87 original name differences from `991c145`, with scope and validation notes. The inventory still reports excluded names. The optional remaining CSV filters them out and lists prototype members blocked by a missing constructor directly under their parent. Once the constructor exists, the next scan checks these members on its prototype. After reviewing changes, run `python3 tools/node-compat/check-worklist.py runtime-gaps.json --update` to refresh name presence. The check reports newly exposed prototype members for classification and preserves the reviewed scope. Run `node tools/node-compat/directory-interop.mts "$exe"` on Linux to compare recursive directory traversal, buffer sizes and Unix byte names. Dir uses the bounded Rust snapshot taken at open time.
 
-Run `node tools/node-compat/prime-interop.mts "$exe"` for the synchronous and asynchronous prime APIs. The runner also executes the complete upstream prime file, including its inline worker exit. At build time, `literalWorkerEntries(entry, text)` uses the workspace Babel parser to collect literal Worker bodies for the worker banner. Supply the returned entries together with any file workers. Interpolated templates and arbitrary runtime source are unsupported. The worker bridge snapshots deferred crypto inputs and cancels outstanding callbacks at explicit exit.
+Run `node tools/node-compat/prime-interop.mts "$exe"` for the synchronous and asynchronous prime APIs. Run `node tools/node-compat/official-extra.mts "$node_checkout" "$exe" crypto-prime` for the complete upstream file, including its inline worker exit. At build time, `literalWorkerEntries(entry, text)` uses the workspace Babel parser to collect literal Worker bodies for the worker banner. Supply the returned entries together with any file workers. Interpolated templates and arbitrary runtime source are unsupported. The worker bridge snapshots deferred crypto inputs. Explicit exit stops queued jobs after notifying exit listeners. On natural completion, jobs scheduled by exit listeners still run. A nested explicit exit changes the code without a second notification.
 
 For one native Node target, repeat `--node-loader=./hooks.mjs` to package loader hooks before calling `module.register`. This adds an internal worker and rewrites dynamic imports in application JS and TS files handled by the loader plugin. Static imports and JSX handled by other build plugins bypass these hooks. Loader initialization has a 750 ms deadline. The worker accepts JSON-compatible messages within the existing worker budget. Hook-provided JSON, builtin modules and prebundled module entries can be imported. See the [loader contract](../../docs/specs/node-compat.md).
 
@@ -172,17 +172,17 @@ Run `node tools/node-compat/argon2-interop.mts "$exe"` to compare the three Argo
 
 Run `node tools/node-compat/tls-peer-interop.mts "$exe" /path/to/node` with the pinned Node source checkout. Two fresh TLS connections compare the certificate chain on the wire with the detailed legacy chain including the host root. The Node client uses secp384r1 to match the current Rustls build. The probe also checks the negotiated cipher, certificate copies, RSA and EC fields, repeated OU attributes and closed sockets. Server identities must match the host installation. The same probe compares 848 host, email and IP queries including subject fallback and option validation. The offline wildcard fixture covers whole and partial labels, subdomains and multi-label matching.
 
-Four additional upstream HTTPS tests require the agent8 X.509 v1 leaf and currently fail during Rustls server identity loading. Reproduce them by passing `tls-set-default-ca-certificates-{precedence-empty,precedence-bundled,append-https-request,reset-https-request}` to the extra runner in Bash. They are tracked separately from the 489-file suite.
+Four additional upstream HTTPS tests require the agent8 X.509 v1 leaf and currently fail during Rustls server identity loading. Reproduce them by passing `tls-set-default-ca-certificates-{precedence-empty,precedence-bundled,append-https-request,reset-https-request}` to the extra runner in Bash. They are tracked separately from the extra upstream suite.
 
 The inventory loads the public TLS entry before the private modules. Loading `_tls_common` first on the pinned Node version leaves two circular exports undefined. The public entry exposes both `SecureContext` and `createSecureContext` as functions.
 
-The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 489-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator. Only the test adapter maps private imports from `_http_agent`, `_http_common` and `internal/http` to the runtime Agent, parser flags and kOutHeaders symbol.
+The inventory reports missing own exports, kind differences and prototype lookups for 54 public modules. It includes aliases, constants and engine-specific names within mixed modules. Instance fields can appear as missing prototype members. Use the ledger and behavioral tests for compatibility claims. The separate 508-file upstream suite runs stock Node and the native application with isolated storage. A non-pass from either side fails that suite. It does not alter the frozen baseline or its denominator. Only the test adapter maps private imports from `_http_agent`, `_http_common` and `internal/http` to the runtime Agent, parser flags and kOutHeaders symbol.
 
-To verify that asynchronous flush and close wait for earlier writes on the same descriptor while independent files continue to make progress, run the queue tests from the repository root.
+Run the file and Worker stream tests from the repository root to check descriptor ordering, backpressure and disconnect handling. Each Worker channel sends one frame of at most 24 KiB and waits for acknowledgement. The parent ends the output streams after receiving the final Worker events.
 
 ```sh
-tools/node-compat/node_modules/.bin/esbuild tools/node-compat/file-queue.test.mts --bundle --platform=node --outfile=tools/node-compat/dist/file-queue.test.cjs
-node --test tools/node-compat/dist/file-queue.test.cjs
+tools/node-compat/node_modules/.bin/esbuild tools/node-compat/file-queue.test.mts tools/node-compat/worker-stdio.test.mts --bundle --platform=node --outdir=tools/node-compat/dist --out-extension:.js=.cjs
+node --test tools/node-compat/dist/file-queue.test.cjs tools/node-compat/dist/worker-stdio.test.cjs
 ```
 
 All 17 upstream Utf8Stream files run without source edits. The pinned Node.js [stream implementation](vendor/node/UPSTREAM.md) uses the existing Rust file provider. The Linux runner grants one exact child argv for the stdout fixture. Synchronous application re-entry is disabled by default. The child runs the approved bundle under a new SpiderMonkey instance with isolated storage. Its bounded output reaches the parent descriptor after completion.
@@ -213,7 +213,7 @@ The separate `buffer-constants` probe fails on the V8-specific RangeError messag
 
 On Linux, the TCP tests check traffic class on the live socket, reset during and after connection, and event loop references across re-listens and socket timeouts. The runner allows localhost DNS for the net files. Removing a reference keeps the socket in the admission count until its transport closes. The HTTP/2 tests cover invalid fields and status codes, empty header names, and session destruction with requests in flight.
 
-The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The 489-file regression suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
+The additional probe `test-util-format.js` currently fails on the constructor name of an instance after its prototype was cleared. To reproduce it separately, append `util-format` to the `official-extra.mts` command. The extra upstream suite excludes this probe. The portable smoke test checks individual formatting and abort cases without requiring an engine-specific GC hook.
 
 Linux fixed-command grants cover spawn, execFile and their synchronous counterparts. exec and execSync split simple quoted arguments and use the same exact executable and argv grants. No shell is started. Synchronous calls wait on a private completion channel, leaving unrelated Node events queued. Cluster supports primary settings and Worker wrappers. Linux hosts implementing the child entry protocol can also grant asynchronous spawn and child_process.fork of one exact application bundle and argument list. The child receives its own file root. Output is delivered on completion. IPC and cluster.fork remain unavailable. The extra runner prebundles same-file worker entries and checks their completion callbacks independently.
 
@@ -239,7 +239,7 @@ The Linux native runtime reports `linux` through both `process.platform` and `os
 
 List a bound handle in the Worker constructor’s `transferList`, or pass it in the transfer list of `worker.postMessage` or `parentPort.postMessage`. The child can return an unused handle, close it or start a server with it. The host routes each request to the sending thread’s own reservations and connections. Read and write requests use chunks up to 24 KiB. Workers cannot bind or dial independently. The worker services probe checks a 131,173-byte echo, aliases, transfer errors, return to the parent, and port reuse after thread exit. The upstream suite includes `net-boundsocket-transfer-worker`.
 
-Run the additional upstream `net-boundsocket` file separately from the 489 files. It expects unprivileged users to be denied port 1. On Linux hosts allowing unprivileged low ports, the following command uses a private network namespace with the default threshold of 1024. Both runtimes execute the unchanged file as an ordinary user. The command requires user namespaces and iproute2.
+Run the additional upstream `net-boundsocket` file separately from the extra upstream suite. It expects unprivileged users to be denied port 1. On Linux hosts allowing unprivileged low ports, the following command uses a private network namespace with the default threshold of 1024. Both runtimes execute the unchanged file as an ordinary user. The command requires user namespaces and iproute2.
 
 ```sh
 unshare --user --map-root-user --net sh -ec '
@@ -252,23 +252,48 @@ The official runner detects IPv6 on the test host and grants a sandbox path for 
 
 ## Stage A acceptance (A03/A06/A08)
 
-- `official-cohorts.json` is the single predeclared source of official Node sample cohorts: baseline 56, extended 16, R5 8, R6 22, R7 14, R8.1 12 (128 frozen historical cases) plus predeclared R8.2 14 cases (total 142). `official-baseline.cjs` refuses to run if a selected file is missing from the pinned Node source commit, if a denominator drifts, or if a case is reused across cohorts. Per-case Node reference verdicts and Cavetto Core verdicts remain separate fields (`node.verdict` / `core.verdict`); SKIP/UNSUPPORTED/TIMEOUT are never counted as PASS.
-- `run-stage-a.py` is the Linux-first Stage A entry: `--level module` (cohort manifest, docs catalog, API ledger static check), `--level regression` (adds Python node-compat unit tests and JS syntax checks), `--level acceptance` (adds Cavetto Core node-compat cargo tests and `run-linux-ci.sh` when docker is available). Missing prerequisites are recorded as `UNVERIFIED` with a reason instead of passing.
-- `evidence-schema.json` + `validate-evidence.py` define/validate the unified evidence envelope (version/commit, environment, parameters, actual pass/fail/skip/unverified, independent Node reference, performance, peak resources, copy accounting, authorization/revocation, GC/after-close, CI links) and validate `official-baseline.cjs` reports. Example: `python3 tools/node-compat/run-stage-a.py --level regression`; evidence is written to `docs/evidence/node-stage-a-local.json`.
-- Node v24.24.0 is required for `generate-api-ledger.cjs --check` (the `--check` regenerates the reference inventory from the running Node); with another local Node version the runner records `api-ledger-static` as `UNVERIFIED` rather than a false pass or false failure.
+Use Node.js v24.24.0 for the reference inventory and official comparison. Run the checks from the repository root.
+
+```sh
+python3 tools/node-compat/run-stage-a.py --level regression
+```
+
+The runner creates a new `results/node-compat/stage-a-<timestamp>.json`. Use `--output` with a new file to choose the location. Existing evidence is preserved, including [the historical Stage A run](../../docs/evidence/node-stage-a-local.json). Each level includes the checks above it.
+
+| Level | Additional checks |
+| --- | --- |
+| `module` | Validate the case list, documentation catalog and API ledger. The ledger requires the pinned Node version. |
+| `regression` | Run the Node compatibility Python tests and JavaScript syntax checks. |
+| `acceptance` | Run Cargo tests with the optional Node compatibility feature and the Linux workloads when Docker is available. |
+
+Attach a fresh report from [the official comparison](#p0-tests) with `--official-report` at any level. Otherwise this comparison is marked `SKIP`. Missing prerequisites and unresolved coverage remain explicit. A zero exit code means that the checks run without failures. Inspect the skipped and unverified counts before using the result for acceptance.
+
+- [The declared cases](official-cohorts.json) freeze 56 baseline, 16 extended, 8 R5, 22 R6, 14 R7, 12 R8.1 and 14 R8.2 tests. Validation checks every filename against its cohort, the Node commit and the binary version. Historical 128-case artifacts remain readable. Current comparisons require all 142 cases and hashes of the runtime, bootstrap and comparison tools.
+- `official-node-reference` requires at least 80% of the original 56 reference cases to pass and a working Node control for each previously successful pair. `official-core-regression` checks the 31 paired passes in [the frozen run](../../docs/evidence/node-official-baseline-v24.24.0.json) by name. New successes and lost cases are listed independently. A missing control prevents confirming the pair.
+- `official-remaining` is `UNVERIFIED` whenever any test lacks a paired pass. The report preserves each failure, unsupported harness operation, skip and timeout alongside the separate Node and Core verdicts. Sample results describe these cases only.
+- The [Linux results from 2026-12-20](../../docs/evidence/node-utf8-linux-2026-12-20.json) compare two runs each before and after the UTF-8 and file descriptor changes. Both current runs confirm the original 31 pairs plus FileHandle read, FileHandle write, readdir and writev. The other 107 cases still lack paired passes. The report includes all verdicts, input hashes and the unchanged 4 s timeout. Other operating systems and production builds need their own evidence.
+- [Evidence schema v2](evidence-schema.json) records `measured: false` and null copy counters when no metrics are imported. The validator can still read v1 reports. Their integer fields alone cannot establish a zero-copy path.
+
 
 ## Architecture
 
-The permission engine atomically registers a scoped endpoint handle and its trusted nonblocking cancellation callback. Denial, revocation, lifecycle exit and generation teardown invalidate the handle and wake native cancellation. One Tokio reactor per Core drives connect, TLS/STARTTLS, partial writes, reads, and coalesced timers; generation workers never invoke JSAPI from reactor threads. The headless coordinator waits on ready notifications (no fixed-frequency I/O scans). It is not yet wired to GPUI's production scheduler.
+The permission engine atomically registers a scoped endpoint handle and its trusted nonblocking cancellation callback. Denial, revocation, lifecycle exit and generation teardown invalidate the handle and wake native cancellation. One Tokio reactor per Core drives connect, TLS/STARTTLS, partial writes, reads, and coalesced timers; generation workers never invoke JSAPI from reactor threads. The headless coordinator waits on ready notifications (no fixed-frequency I/O scans). This headless run does not exercise the window event loop.
 
 The JS build resolves each Node builtin to a single module instance. Buffer 6.0.3, Events 3.3.0, readable-stream 4.7.0, StringDecoder 1.3.0 and other pure dependencies are pinned in package-lock.json. Driver bundles resolve to that installed registry rather than duplicate these implementations. The native adapter implements only the network/crypto/timer subset needed by the selected applications. GJSify's previously patched sources were lost; benchmarking and replacing the selected pure modules against a new official-test baseline is still required. Async hooks, diagnostics, process, TLS certificate introspection, keepalive/ref and text decoding are limited compatibility surfaces, not full Node implementations. The follow-up P0 provider adds a capability-scoped app filesystem, OS DNS lookup, HTTP(S) client and compression. R5 adds scoped HTTP(S) origin listening and WS(S) upgrades; raw TCP server APIs, complete file descriptor APIs, DNS RR query families and unsupported codecs remain incomplete. The host chooses one exact socket endpoint, trust roots and app-owned environment.
 
 Rust receive allocations transfer to external ArrayBuffers; finalizers return original capacity. Reads have one outstanding credit per socket; external capacity is bounded to 32 MiB with explicit-copy fallback. Async writes take one safe owned copy, total queued bytes are limited to 32 MiB, and per-socket commands to 32. Timers carry sequence identity and coalesce pending repeats. Completion delivery uses a bounded 32,768-event queue; overflow rejects further admissions and fails the generation I/O closed rather than dropping events silently. Socket and timer limits count live native actors as well as guest handles. TLS verification is mandatory. Data already delivered to an app cannot be retracted.
 
+### UTF-8 text and buffers
+
+Native and WASI builds include the same [UTF-8 adapter](host-globals.cjs) in the static JavaScript bundle. It keeps the pinned Buffer constructor and the existing implementations of other encodings. UTF-8 string creation measures the output and writes directly into one byte view. Decoding uses up to 4,096 temporary UTF-16 units. TextEncoder.encodeInto counts UTF-16 units read and bytes written, and leaves a character for the next call if it would overrun the destination. The adapter needs no file or network permission.
+
+Use Node 24.24.0 to run [the deterministic comparison](verify-encoding.cjs). The same [boundary cases](encoding-smoke.cjs) also run in the native file descriptor suite and the WASI test bundle. The Linux x86_64 test covers the embedded SpiderMonkey runtime. Windows and macOS use their native runtime builds. Android and iOS need separate device or emulator runs. The Web build uses a WASI worker and needs browser verification. A bundle build by itself does not verify those hosts. Other encodings, streaming TextDecoder options and the full Node Buffer API remain partially covered.
+
 ## Verify
 
     npm ci --prefix tools/node-compat --no-audit --no-fund
     node tools/node-compat/build.cjs
+    node tools/node-compat/verify-encoding.cjs
     cargo test --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --test node_async --test runtime -- --nocapture
     cargo build --release --locked --features node-compat --manifest-path crates/cavetto-spidermonkey/Cargo.toml --example node_async
     RUNNER_TEMP="$(mktemp -d)" bash tools/node-compat/run-linux-ci.sh
@@ -305,11 +330,18 @@ cargo build --release --locked --features node-compat --manifest-path crates/cav
 bash tools/node-compat/run-p0-ci.sh
 # Run independent lifetime checks with Node 24 and the native example.
 node tools/node-compat/script-lifetime.mts crates/cavetto-spidermonkey/target/release/examples/node_async
-# Official source checkout must match the pinned commit documented by official-baseline.cjs.
-node tools/node-compat/official-baseline.cjs /path/to/node-source crates/cavetto-spidermonkey/target/release/examples/node_async results/node-compat/official
+# Set NODE_SOURCE to a clean Node.js checkout at 5ce7963b998f5e944b6f18def1dbe23e7e2e164d including test/.
+mkdir -p results/node-compat
+out=$(mktemp -d results/node-compat/official-XXXXXXXX)
+runtime=crates/cavetto-spidermonkey/target/release/examples/node_async
+node tools/node-compat/official-baseline.cjs "$NODE_SOURCE" "$runtime" "$out"
+python3 tools/node-compat/validate-evidence.py --check-current --runtime "$runtime" --official-report "$out/report.json"
+python3 tools/node-compat/run-stage-a.py --level regression --official-report "$out/report.json"
 ```
 
-Official baseline uses unchanged official test bodies with a narrow explicitly limited harness, and independently executes each case under actual Node. It is a reproducible stratified subset, not a full official-suite pass rate. Missing internals, skipped cases, timeouts and unsupported harness helpers remain visible. Web tests portable stream/compression only; raw TCP/TLS, DNS and app-directory provider are not exposed to the WASI browser module. Native mobile simulator runs use the same real node-fetch/jsonfile workload.
+Node runs the official test bodies with its own common harness in an isolated copy. Core runs the same bodies with a limited adapter. The runner records a partial report under a unique staging directory until all cases have run and the input hashes match. Publication refuses an existing `report.json`. Use a new directory after a failed run.
+
+Web tests cover portable stream and compression behavior. The WASI browser module does not expose raw TCP/TLS, DNS or the app-directory provider. Native mobile simulators run the node-fetch and jsonfile workloads separately.
 
 
 ## R4 descriptor and codec robustness
@@ -319,6 +351,7 @@ Official baseline uses unchanged official test bodies with a narrow explicitly l
 - File grants are still rooted in cap-std. Parent traversal, Windows device aliases, symlink escape, special files and Unix FIFO opens are checked. Revocation marks file slots immediately and schedules cleanup on one blocking worker per wave; no OS close or engine reentry in the permission lock. In-flight OS I/O may finish but stale data cannot be delivered. Actual descriptor and permission counters must reach zero without further JS turns. Generation teardown closes forgotten handles; do not claim Node's GC warning/finalizer behavior.
 - The pinned browserify-zlib 0.2.0 source is verified by SHA-256 before a small checked build-time patch enforces output, input-work-chunk and allocation limits in the existing codec loops. One-shot inputs/outputs capped at 8 MiB; streaming output capped at 64 MiB (or smaller user limit), with large stream chunks sliced into 1 MiB work units and cancellation checked between chunks. Native one-shot remains flate2. Web uses the bounded portable path. This is an explicit provider resource policy, not unrestricted Node semantics; App userland libraries remain subject to runtime limits.
 - The official Node control now runs from an isolated unmodified test tree. A reference health gate requires at least 80% of the fixed 56 cases to pass under actual Node before interpreting paired results. Source flags are allowlisted; test-source virtual filename and fixture bytes are provided by the harness. An additional predeclared 16-case descriptor/codec cohort is reported separately; the fixed baseline is not replaced. No assertions are removed or simulated.
+- The [shared file argument checks](fs-arguments-smoke.cjs) run in the native descriptor smoke. To compare with Node 24.24.0, pass a disposable, empty directory to the exported function. It creates and removes `arguments.txt`. Callback forms of `readv`, `writev` and `readdir` synchronously reject invalid argument types. Promise forms reject through the returned promise. An explicitly closed handle emits one `close` event. Await `close()` for the native release after accepted I/O drains. Numeric string lengths still face the view and 8 MiB limits. Cavetto rejects oversized values before any 32-bit wraparound. Browser projects cannot acquire these native descriptor capabilities.
 - `node_fs` regression exercises a real graceful-fs dependency, 12 MiB streaming and range I/O, close/descriptor errors, invalid callback admission, descriptor cap, cross-generation isolation, stale pending read suppression, resource revocation and teardown, plus native/portable codec output budgets. Android and iOS run that same test in their actual simulators. Web runs portable stream/compression and output-budget tests only.
 
 Still not supported: raw TCP server/listener APIs, full HTTP client pooling/streaming and graceful close, complete Node FS flag and metadata semantics, watchers and GC-based FileHandle warnings/cleanup, full async OS cancellation, total storage quota, DNS RR resolver and broader codecs. These are explicit unimplemented or constrained paths, not passing stubs. `vm` remains excluded.

@@ -1,0 +1,193 @@
+{
+  "repository": "tims-SP/Cavetto",
+  "branch": "main",
+  "revision": "d3570cc095b9d5b8c6c1c8ae689e320605c059a9",
+  "checkedAt": "2026-12-20T00:34:50Z",
+  "scope": "GitHub 可见记录与该版源码对照。每项为审计判断，保留表示现行实现或规范仍可定位。运行、设备和生产验收另计。",
+  "method": [
+    "本轮在上一份完整快照上逐页刷新清单和新增引用，重新检查全部开放 PR 和待定作业，重跑差异、分支可达性与评论对账。正文与提交页数包含首轮分页。",
+    "遍历 GraphQL 全状态、正文、讨论、审查、线程及时间线至末页。REST 复核评论及四处计数差异，采用可读事件数。",
+    "每个 PR 取 base 与 head 的共同祖先到 head 的差异，核对文件及增删数。逐一验证合入提交可达性，再与主线代码和功能目录对照。",
+    "features 为当前功能或最接近的追溯入口，related 为复核关联项，timelineRefs 为站内时间线引用。上述字段不代表自动关闭关系或功能已验收。",
+    "CI 为各提交可见检查汇总。NO_ROLLUP 表示没有汇总。历史失败可含重复或已修复作业，成功也可含跳过。"
+  ],
+  "coverage": {
+    "pullRequests": {
+      "total": 159,
+      "merged": 143,
+      "closedUnmerged": 12,
+      "open": 4,
+      "draftAmongOpen": 2,
+      "pages": 16,
+      "commitPages": 20
+    },
+    "issues": {
+      "total": 14,
+      "closed": 7,
+      "open": 7,
+      "pages": 2
+    },
+    "comments": 54,
+    "reviews": 0,
+    "reviewThreads": 0,
+    "inlineComments": 0,
+    "directClosingLinks": 0,
+    "timelineEvents": 1537,
+    "restReconciledTimelineCounts": {
+      "52": 40,
+      "55": 24,
+      "63": 47,
+      "167": 16
+    },
+    "diffsMatched": 159,
+    "reachableMerges": 143,
+    "catalogMergesMatched": 139,
+    "catalogMissing": [
+      136,
+      168,
+      170,
+      171
+    ],
+    "branches": {
+      "total": 90,
+      "reachable": 47,
+      "sameStablePatchAsMerge": 21,
+      "unmergedClosedPrHeads": 8,
+      "openPrHeads": 4,
+      "unlinked": 10
+    },
+    "otherBranches": "十条独立分支覆盖 Android 图形与依赖诊断、Apple 刷新、SpiderMonkey 探针、早期 Mutation 对照、临时 Hermes 传输。保留复现思路，未发现应直接合入的现行实现。",
+    "relatedRepository": "tims-SP/github-actions-lab 的 11 个分支属研究参考，可见 PR 与 Issue 均为零。gpui-runtime-lab 旧名指回本仓。"
+  },
+  "ci": {
+    "prCommitEntries": 806,
+    "distinctRevisions": 947,
+    "revisionsWithChecks": 494,
+    "contexts": 5986,
+    "failedChecks": 940,
+    "prHeadRollups": {
+      "NO_ROLLUP": 17,
+      "SUCCESS": 98,
+      "FAILURE": 44
+    },
+    "mergeRollups": {
+      "SUCCESS": 45,
+      "FAILURE": 88,
+      "NO_ROLLUP": 10
+    },
+    "main": {
+      "SUCCESS": 9,
+      "FAILURE": 7,
+      "SKIPPED": 1
+    },
+    "mainFailedJobIds": [
+      155903475727,
+      155903475736,
+      155903475819,
+      155903477946,
+      155903478176,
+      155903478246,
+      155903478248
+    ],
+    "draft162FailedJobId": 155851363776,
+    "pr167PrototypeChecks": {
+      "jobId": 155906865129,
+      "skipped": 17,
+      "cause": "CI 缺少 Playwright 或 Chromium"
+    },
+    "failedChecksWithDetailsRead": 940,
+    "stepsRead": 23109,
+    "annotationsRead": 5489
+  },
+  "baseSnapshot": {
+    "filename": "github-audit-2026-12-19.json",
+    "sha256": "42f897ca264479a9e984b9a95bad8cedadadf6b54b1e9b7f112f9d32d5bc0a7a",
+    "unchangedItems": 172
+  },
+  "items": [
+    {
+      "number": 173,
+      "kind": "PR",
+      "state": "OPEN",
+      "draft": true,
+      "head": "2c7503fcadf9",
+      "files": 2,
+      "ci": {
+        "head": "SUCCESS"
+      },
+      "features": [
+        "FTR-SCN-005",
+        "FTR-SCN-006",
+        "FTR-SCN-002"
+      ],
+      "related": [
+        172
+      ],
+      "assessment": "候选",
+      "finding": "仅登记 Rune Motion 候选和索引，现行动画契约未改，自动验证仅目录与 Python 测试",
+      "recheck": "待独立评审并核对固定版本的公开接口，先做 Lab 对照，再逐项验收 H01–H20 与六端性能"
+    }
+  ],
+  "newPullRequest": {
+    "number": 173,
+    "commits": [
+      {
+        "revision": "cb7428c1d0ad261712c0dfde1252db19eb03968f",
+        "checks": []
+      },
+      {
+        "revision": "2c7503fcadf90f054544c8c0dd845310e3f11b84",
+        "checks": [
+          {
+            "name": "validate-catalog-and-python-tests",
+            "conclusion": "SUCCESS"
+          }
+        ]
+      }
+    ],
+    "changedFiles": [
+      "docs/README.md",
+      "docs/rfcs/RUNE_MOTION_FOUNDATION.zh-CN.md"
+    ],
+    "added": 111,
+    "deleted": 0,
+    "sourceSha256": "bc6d9f542db1a9b0d8574e8164e09dcf5bda596f57fa76364d458643e83d56de",
+    "reviews": 0,
+    "threads": 0,
+    "comments": 0,
+    "proposalOnly": true,
+    "requires": 172,
+    "proposedPhases": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4"
+    ],
+    "approvedPhases": [],
+    "verifiedScenarios": [],
+    "requiredScenarios": [
+      "H01",
+      "H02",
+      "H03",
+      "H04",
+      "H05",
+      "H06",
+      "H07",
+      "H08",
+      "H09",
+      "H10",
+      "H11",
+      "H12",
+      "H13",
+      "H14",
+      "H15",
+      "H16",
+      "H17",
+      "H18",
+      "H19",
+      "H20"
+    ],
+    "checkScope": "目录与工具测试不验证动画行为、性能或六端呈现。"
+  }
+}

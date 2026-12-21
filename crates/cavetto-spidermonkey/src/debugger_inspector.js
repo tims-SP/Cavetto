@@ -1,9 +1,32 @@
 // Trusted Inspector Realm debugger controller for SpiderMonkey SM5.
 // Executes solely in the isolated inspector global; never exposed to target scripts.
 (() => {
-  const dbg = new Debugger(application);
+  // A devtools-capable binary also starts applications without an attached
+  // controller. Do not enable debugger hooks or suspend on a stray debugger
+  // statement in those VMs. The inspector and target remain separate Realms.
+  const dbg = new Debugger();
+  let attached = false;
+  let installed = new WeakMap();
+  function detach() {
+    clearStepHooks();
+    dbg.onEnterFrame = undefined;
+    desiredBreakpoints.clear();
+    installed = new WeakMap();
+    if (attached) {
+      dbg.clearAllBreakpoints();
+      dbg.removeAllDebuggees();
+      attached = false;
+    }
+  }
+
+  function attach() {
+    if (!attached) {
+      dbg.addDebuggee(application);
+      attached = true;
+    }
+  }
+
   const desiredBreakpoints = new Map(); // file -> Set<number>
-  const installedScripts = new WeakSet();
   let inPauseLoop = false;
   let activeStepCleanup = null;
 
@@ -28,8 +51,9 @@
       if (!urlMatches(script.url, file)) continue;
       for (const line of lines) {
         const key = `${file}:${line}`;
-        if (!script.__cavettoInstalled) script.__cavettoInstalled = new Set();
-        if (script.__cavettoInstalled.has(key)) continue;
+        let keys = installed.get(script);
+        if (!keys) installed.set(script, keys = new Set());
+        if (keys.has(key)) continue;
         let offsets = [];
         try {
           offsets = script.getLineOffsets(line);
@@ -46,22 +70,23 @@
           offsets = [];
         }
         if (offsets && offsets.length > 0) {
-          script.__cavettoInstalled.add(key);
           try {
             script.setBreakpoint(offsets[0], {
               hit(frame) {
                 pause(frame, "breakpoint");
               },
             });
+            keys.add(key);
           } catch (_) {}
         }
       }
     }
-    installedScripts.add(script);
   }
 
   function syncBreakpoints(bps) {
     if (!Array.isArray(bps)) return;
+    if (!bps.length && !desiredBreakpoints.size) return;
+    attach();
     desiredBreakpoints.clear();
     for (const [file, line] of bps) {
       if (!desiredBreakpoints.has(file)) desiredBreakpoints.set(file, new Set());
@@ -73,7 +98,7 @@
   }
 
   dbg.onNewScript = script => {
-    installForScript(script);
+    if (desiredBreakpoints.size) installForScript(script);
   };
 
   dbg.onDebuggerStatement = frame => {
@@ -220,10 +245,12 @@
       for (;;) {
         const rawCmd = __cavettoDebugExchangePause(JSON.stringify(pauseSnap));
         if (!rawCmd) {
+          detach();
           return;
         }
         const cmd = JSON.parse(rawCmd);
         if (!cmd || cmd.op === "detach") {
+          detach();
           return;
         }
         if (cmd.op === "sync_breakpoints") {
@@ -360,7 +387,10 @@
     }
   }
 
-  globalThis.__cavettoDebugSync = (bpsJson, pauseNow) => {
+  globalThis.__cavettoDebugSync = (bpsJson, pauseNow, reset) => {
+    if (reset) detach();
+    if (!attached && !pauseNow && bpsJson === "[]") return;
+    if (pauseNow) attach();
     try {
       syncBreakpoints(JSON.parse(bpsJson));
     } catch (_) {}
@@ -375,6 +405,7 @@
   };
 
   globalThis.__cavettoDebugInterrupt = () => {
+    attach();
     const f = dbg.getNewestFrame();
     if (f) {
       pause(f, "interrupt");

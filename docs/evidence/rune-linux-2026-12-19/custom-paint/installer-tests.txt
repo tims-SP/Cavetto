@@ -1,0 +1,20 @@
+test_bad_and_conflicting_switch_records_cannot_change_or_delete_releases (tools.tests.test_linux_desktop.DesktopInstallerTests.test_bad_and_conflicting_switch_records_cannot_change_or_delete_releases) ... ok
+test_desktop_entry_roundtrip_preserves_non_ascii_and_reserved_characters (tools.tests.test_linux_desktop.DesktopInstallerTests.test_desktop_entry_roundtrip_preserves_non_ascii_and_reserved_characters) ... ok
+test_existing_launcher_and_broken_symlinks_are_never_replaced (tools.tests.test_linux_desktop.DesktopInstallerTests.test_existing_launcher_and_broken_symlinks_are_never_replaced) ... ok
+test_external_replacement_and_unrecognized_files_stop_uninstall (tools.tests.test_linux_desktop.DesktopInstallerTests.test_external_replacement_and_unrecognized_files_stop_uninstall) ... ok
+test_failed_update_keeps_the_last_two_working_builds (tools.tests.test_linux_desktop.DesktopInstallerTests.test_failed_update_keeps_the_last_two_working_builds) ... ok
+test_first_install_update_switch_back_and_remove_only_owned_files (tools.tests.test_linux_desktop.DesktopInstallerTests.test_first_install_update_switch_back_and_remove_only_owned_files) ... ok
+test_first_upgrade_interruption_and_recovery_validate_every_retained_version (tools.tests.test_linux_desktop.DesktopInstallerTests.test_first_upgrade_interruption_and_recovery_validate_every_retained_version) ... ok
+test_installer_requires_complete_exact_file_list (tools.tests.test_linux_desktop.DesktopInstallerTests.test_installer_requires_complete_exact_file_list) ... ok
+test_interrupted_rollback_recovers_without_deleting_either_release (tools.tests.test_linux_desktop.DesktopInstallerTests.test_interrupted_rollback_recovers_without_deleting_either_release) ... ok
+test_kill_after_current_preserves_committed_build_and_can_roll_back (tools.tests.test_linux_desktop.DesktopInstallerTests.test_kill_after_current_preserves_committed_build_and_can_roll_back) ... ok
+test_kill_after_previous_restores_original_rollback_choice_and_allows_retry (tools.tests.test_linux_desktop.DesktopInstallerTests.test_kill_after_previous_restores_original_rollback_choice_and_allows_retry) ... ok
+test_no_implicit_path_or_abi_acceptance (tools.tests.test_linux_desktop.DesktopInstallerTests.test_no_implicit_path_or_abi_acceptance) ... ok
+test_previous_pointer_cannot_escape_installation (tools.tests.test_linux_desktop.DesktopInstallerTests.test_previous_pointer_cannot_escape_installation) ... ok
+test_rejects_unowned_or_redirected_base (tools.tests.test_linux_desktop.DesktopInstallerTests.test_rejects_unowned_or_redirected_base) ... ok
+test_tampering_and_failure_to_start_leave_the_current_build_active (tools.tests.test_linux_desktop.DesktopInstallerTests.test_tampering_and_failure_to_start_leave_the_current_build_active) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 102.251s
+
+OK

@@ -1,13 +1,13 @@
 package app.cavetto.devhost;
 
-import android.app.NativeActivity;
+import dev.rune.RuneActivity;
 import android.content.Intent;
 import android.os.Bundle;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 
-public class CavettoDevActivity extends NativeActivity {
+public class CavettoDevActivity extends RuneActivity {
     static {
         try {
             System.loadLibrary("c++_shared");

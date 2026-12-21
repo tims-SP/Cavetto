@@ -289,6 +289,18 @@ impl NodeHost {
         self.entry_map = Some(json!({"name": name, "url": url, "lengths": lengths}));
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn entry_bootstrap_cache(
+        &self,
+        app: Option<&crate::stencil::StencilCache>,
+    ) -> Option<Arc<crate::stencil::StencilCache>> {
+        match &self.config.entry {
+            Some(NodeEntry::Parent { .. }) => self.threads.entry.as_deref()?.bootstrap_cache(),
+            Some(NodeEntry::Child { .. }) => Some(Arc::new(app?.entry_bootstrap())),
+            _ => None,
+        }
+    }
+
     pub(super) fn finish_bootstrap(&mut self) {
         self.bootstrap_complete = Some(self.start.elapsed());
     }
@@ -412,7 +424,10 @@ impl NodeHost {
                     }
                     _ => return Err("EACCES: application re-entry not granted".into()),
                 };
-                self.io.spawn_entry(&self.config.bootstrap, source, argv, a, op == "entry_spawn_sync")
+                self.io.spawn_entry(
+                    &self.config.bootstrap, source, argv, self.threads.entry.as_deref(),
+                    a, op == "entry_spawn_sync",
+                )
                     .map_err(|_| "EACCES: cannot start child application")?
             }
             "tls_get_ca" => json!(self.io.ca_inventory(a[0].as_str().ok_or("EINVAL: CA source")?)?),

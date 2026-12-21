@@ -386,6 +386,9 @@
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/official-baseline.cjs",
+        "tools/node-compat/encoding-smoke.cjs",
+        "tools/node-compat/verify-encoding.cjs",
+        "docs/evidence/node-utf8-linux-2026-12-20.json",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
         "tools/node-compat/encoding-interop.mts",
@@ -399,6 +402,8 @@
         "tools/node-compat/buffer-inspect-interop.mts"
       ],
       "tested_surfaces": [
+        "Linux 对照 Node 24.24.0 验证 UTF-8 的 Buffer.from、byteLength、toString 字节范围和 TextEncoder.encodeInto",
+        "Linux SpiderMonkey 文件流用例覆盖孤立代理项、截断序列和受限目标视图",
         "isUtf8、isAscii、Blob 不可变性和 stream",
         "大块 UTF-8 往返、BOM 保留、孤立代理项替换和字节区间解码",
         "Blob URL 注册、读取和撤销",
@@ -929,6 +934,8 @@
         "tools/node-compat/README.md",
         "docs/evidence/node-r4-final.json",
         "tools/node-compat/fs-handles-smoke.cjs",
+        "tools/node-compat/fs-arguments-smoke.cjs",
+        "docs/evidence/node-utf8-linux-2026-12-20.json",
         "crates/cavetto-spidermonkey/tests/node_fs.rs",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/official-cohorts.json",
@@ -941,6 +948,8 @@
         "FileHandle 与范围读写流、描述符配额",
         "权限撤销、generation 隔离与资源归零",
         "graceful-fs 真实依赖",
+        "Linux 对照 Node 24.24.0 验证 FileHandle.close 单次通知、受限字符串长度读取与非法写入拒绝",
+        "readv、writev 与 readdir 的回调参数同步校验",
         "目录快照、递归枚举、复制、截断、临时目录、realpath 与删除",
         "快照 watch 变更与创建回调",
         "close 和 rename 同步参数检查、数字打开标志、空文件读取、readdir 及 writev",
@@ -1002,6 +1011,8 @@
       "evidence": [
         "tools/node-compat/README.md",
         "docs/evidence/node-r4-final.json",
+        "tools/node-compat/fs-arguments-smoke.cjs",
+        "docs/evidence/node-utf8-linux-2026-12-20.json",
         "crates/cavetto-spidermonkey/tests/node_fs.rs",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/official-cohorts.json",
@@ -1011,6 +1022,7 @@
         "tools/node-compat/file-handle-gc-interop.mts"
       ],
       "tested_surfaces": [
+        "Linux 对照 Node 24.24.0 验证 FileHandle.close 单次通知、受限字符串长度读取与非法写入拒绝",
         "目录快照、递归枚举、复制、截断、临时目录、realpath 与删除",
         "递归 watch 迭代及 AbortSignal 取消",
         "FileHandle 读取、写入与截断，mkdtempDisposable 临时目录清理",

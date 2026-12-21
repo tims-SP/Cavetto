@@ -6,13 +6,13 @@
 
 ## 1. Purpose
 
-Define how a shadcn/ui component is transformed into a GPUI-native component while preserving useful composition and API conventions without inheriting browser implementation details.
+Define how a shadcn/ui component is transformed into a Cavetto component while preserving useful composition and API conventions without inheriting browser implementation details.
 
 The adapted component is the product implementation. The upstream component is evidence and a reference.
 
 ## 2. Preserve, Replace, Remove
 
-| Upstream concept | [GPUI](../specs/gpui-backend.md) adaptation | Decision |
+| Upstream concept | [Rune](../specs/rune-backend.md) adaptation | Decision |
 |---|---|---|
 | Component inventory and taxonomy | Same catalog where useful | Preserve |
 | Root / Trigger / Content / Item composition | Framework-native compound components | Preserve when useful |
@@ -22,18 +22,18 @@ The adapted component is the product implementation. The upstream component is e
 | Theme tokens | Typed [Design Tokens](README.md) | Reimplement |
 | Tailwind classes | Style Recipes and slots | Replace |
 | CVA class generation | Typed variant resolution | Replace |
-| Radix / Base UI DOM primitives | GPUI Native Primitives | Replace |
+| Radix / Base UI DOM primitives | Host Primitives | Replace |
 | DOM elements | Supported host nodes/native primitives | Replace |
-| Portal | GPUI Overlay Host | Replace |
-| z-index | GPUI paint ordering and semantic overlay scopes | Remove from public component contract |
-| CSS transitions/keyframes | GPUI Animation contract | Replace |
+| Portal | Rune Overlay Host | Replace |
+| z-index | Rune paint ordering and semantic overlay scopes | Remove from public component contract |
+| CSS transitions/keyframes | [Cavetto Motion](../specs/motion.md) contract | Replace |
 | DOM refs | Host Node Reference where genuinely required | Replace |
-| DOM events | GPUI Host Input + framework callbacks | Replace |
+| DOM events | Rune Host Input + framework callbacks | Replace |
 | Arbitrary className/CSS overrides | Not supported by default | Remove |
 | HTML attributes | Explicit supported component props | Restrict |
 | asChild | Explicit Slot/Composition contract | Replace; no DOM cloning assumptions |
 
-Do not preserve a browser API merely because it exists in the upstream component. Preserve user-facing intent when it has a valid GPUI equivalent.
+Do not preserve a browser API merely because it exists in the upstream component. Preserve user-facing intent when it has a valid Rune equivalent.
 
 ## 3. Component Contract
 
@@ -63,9 +63,9 @@ Follow [DOM-FRM](../product/domains/framework-runtime.md) for the supported fram
 ## 5. State Ownership
 
 - Framework owns component state such as `open`, `value`, `selected`, and business validation.
-- GPUI owns physical input, hit testing, focus execution, pointer capture, native text input, and presentation.
+- Rune owns physical input, hit testing, focus execution, pointer capture, native text input, and presentation.
 - Host callbacks notify the framework; framework state changes flow back through the normal adapter/[Scene](../../crates/cavetto-scene-mutation/src/lib.rs::Scene) commit path.
-- GPUI may maintain transient interaction machinery (for example, a focus scope or pointer capture) but must not become a second authoritative copy of component state.
+- Rune may maintain transient interaction machinery (for example, a focus scope or pointer capture) but must not become a second authoritative copy of component state.
 - Native interaction must not bypass the framework's controlled state.
 
 ## 6. Styling Contract
@@ -87,4 +87,4 @@ Arbitrary user CSS and arbitrary `className` overrides are intentionally outside
 
 ## 7. Component Acceptance
 
-A component cannot be marked implemented merely because it builds or renders a static snapshot. Acceptance requires all applicable behavior, lifecycle, visual, real GPUI input, and framework conformance tests. Unsupported capabilities must be reported explicitly.
+A component cannot be marked implemented merely because it builds or renders a static snapshot. Acceptance requires all applicable behavior, lifecycle, visual, real Rune input, and framework conformance tests. Unsupported capabilities must be reported explicitly.

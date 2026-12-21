@@ -37,8 +37,8 @@ async function loaderBuild(entries,cwd=process.cwd()){
   }};
   const {workerSource}=require('./build.cjs');
   const source=await workerSource(virtual,{plugins:[virtualPlugin]});
-  const makePlugin=(mainFile='')=>({name:'cavetto-dynamic-import',setup(build){
-    build.onLoad({filter:/[.][cm]?[jt]s$/},args=>{
+  const makePlugin=(mainFile='', recordInput)=>({name:'cavetto-dynamic-import',setup(build){
+    build.onLoad({filter:/[.][cm]?[jt]s$/, namespace:'file'},args=>{
       const real=fs.realpathSync(args.path);
       if(!real.startsWith(realCwd+path.sep)||real.includes(path.sep+"node_modules"+path.sep))return;
       const ts=real.endsWith("ts");
@@ -54,6 +54,7 @@ async function loaderBuild(entries,cwd=process.cwd()){
       const parent=args.path===mainFile
         ? 'globalThis.__cavettoNodeModules.url.pathToFileURL(__filename).href'
         : JSON.stringify(appURL(path.relative(realCwd,real)));
+      recordInput?.(args.path, text);
       let out=text;
       for(const offset of positions.sort((a,b)=>b-a)){
         out=out.slice(0,offset)+'globalThis.__cavettoImport.bind(null,'+parent+')'+out.slice(offset+6);

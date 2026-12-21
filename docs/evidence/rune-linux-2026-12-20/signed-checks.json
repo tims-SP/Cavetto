@@ -1,0 +1,55 @@
+{
+  "linux": {
+    "inputs": 54,
+    "screens": 20,
+    "arch": "x86_64",
+    "engine_version": "JavaScript-C153.9.0",
+    "verified_launches": 5,
+    "reader_ink": [
+      569,
+      424
+    ],
+    "receipt": {
+      "bytes": 79,
+      "file": "Documents/article-b10d88e87da15b18.txt",
+      "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+      "status": "saved"
+    },
+    "pack_inputs": [
+      "4cd4e8f73dbbac7d6d5d96a47456486eab50327c2be1d345e8ccfe94116962fe",
+      "373a65279e64d6cc64c215b2150c94f8b4f0737a35736964dc8ffb8de8df12a8",
+      "139ccadf710b59c22f5ed85d3cfb358d456a83819fcd6ce043f0d781a68d1339"
+    ]
+  },
+  "web": {
+    "inputs": 44,
+    "screens": 17,
+    "arch": "wasm32",
+    "engine_version": "JavaScript-C153.9.0",
+    "verified_launches": 5,
+    "reader_ink": [
+      569,
+      555
+    ],
+    "receipt": {
+      "bytes": 79,
+      "file": "Documents/article-b10d88e87da15b18.txt",
+      "sha256": "b10d88e87da15b188e37f69eccaf31542d33eec538a2725e10e302585a2fa01e",
+      "status": "saved"
+    },
+    "pack_inputs": [
+      "4cd4e8f73dbbac7d6d5d96a47456486eab50327c2be1d345e8ccfe94116962fe",
+      "373a65279e64d6cc64c215b2150c94f8b4f0737a35736964dc8ffb8de8df12a8",
+      "139ccadf710b59c22f5ed85d3cfb358d456a83819fcd6ce043f0d781a68d1339"
+    ],
+    "instances": 8,
+    "version": "156.0.8078.79",
+    "host_frame_ms": [
+      26455,
+      17751,
+      18480,
+      23647,
+      21724
+    ]
+  }
+}

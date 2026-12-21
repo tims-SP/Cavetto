@@ -1,0 +1,27 @@
+{
+  "artifacts": [],
+  "data": {
+    "artifact": {
+      "artifact_id": "art-c50e610fec813a05",
+      "byte_size": 89216,
+      "generation_id": "gen-1",
+      "kind": "frame_png",
+      "mime_type": "image/png",
+      "operation_id": "cli-4449dbd3-bc42-4baf-ae9d-9564489b9c6d",
+      "relative_key": "objects/c5/c50e610fec813a059ffc87c4c3c1d378da29f6f2d8c098abe58c1a5d9d9cf7a2",
+      "session_id": "sess-0e46a018-c1b9-4780-8418-e4f6db294717",
+      "sha256": "c50e610fec813a059ffc87c4c3c1d378da29f6f2d8c098abe58c1a5d9d9cf7a2"
+    },
+    "captureSource": "canvas_readback",
+    "height": 1600,
+    "savedPath": "uikit-cli-screenshots/03-tooltip-open.png",
+    "width": 1280
+  },
+  "diagnostics": [],
+  "ok": true,
+  "operationId": "cli-4449dbd3-bc42-4baf-ae9d-9564489b9c6d",
+  "schemaVersion": "0.2",
+  "sessionId": "sess-0e46a018-c1b9-4780-8418-e4f6db294717",
+  "status": "completed",
+  "summary": "captured 89216 bytes frame artifact art-c50e610fec813a05"
+}

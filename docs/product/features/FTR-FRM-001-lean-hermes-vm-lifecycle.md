@@ -1,9 +1,9 @@
 # FTR-FRM-001 — Full Hermes VM Lifecycle & Eval Boundary
 
-> **Runtime transition:** [SpiderMonkey target architecture](../../specs/runtime-and-core.md) is the accepted next-generation engine decision (FTR-FRM-010); [migration and gates](../../specs/runtime-and-core.md) govern implementation order. The Hermes/HBC/JSI specifics below describe the existing implementation and evidence, not the target engine. Preserve applicable behavior and security boundaries; replace engine-specific mechanisms and re-verify them at cutover.
+> **Historical specification.** These requirements belonged to the retired engine. Apply [FTR-FRM-010](../feature-catalog.md#ftr-frm-010) and the [SpiderMonkey runtime contract](../../specs/runtime-and-core.md) to current builds. Historical evidence applies to its original release only.
 
 - **Catalog Record (SSOT):** [`catalog.json`](../catalog.json) (`FTR-FRM-001`)
-- **Domain:** [`Framework Runtime`](../domains/framework-runtime.md)
+- [Framework Runtime](../domains/framework-runtime.md)
 
 > Do not duplicate status, dependency lists, component paths, or CI evidence tables in this file; [`catalog.json`](../catalog.json) is the sole source of truth for metadata.
 
@@ -44,7 +44,7 @@ Provide a deterministic, thread-affine, in-process **Full Hermes VM** lifecycle 
 - **Honest Timeout Semantics**: Native `EvalWorker` enforces a soft wall-clock timeout by returning `eval_timeout` and detaching/replacing the stuck worker; Web `cavetto-hermes-eval-worker.js` supports hard termination via `worker.terminate()`.
 - **Debugger Feature Gating**: `HERMES_ENABLE_DEBUGGER` remains gated on `scope-debug` (`FTR-DEV-005`) / Web `--enable-debugger`, independent of Full VM compiler support.
 
-## 7. Acceptance Criteria
+## 7. Historical acceptance criteria
 
 - Persistent `SceneRuntime` evaluates `bootstrap.hbc`, framework app HBC, `click.hbc`, `dynamic_step.hbc`, and `matched_step.hbc` across all 6 targets with `live_hermes_vm: true` and `live_jsi_to_gpui: true`.
 - Isolated `EvalRuntime` / `EvalWorker` and Web `cavetto-hermes-eval-worker.js` evaluate dynamic JS source via `eval_source` without exposing `cavettoEmit`, Inspector, or Capability Gateway bindings, while enforcing `withEnableEval`, `max_source_bytes`, heap bounds, and timeout recovery.

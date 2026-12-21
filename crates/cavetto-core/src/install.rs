@@ -3,17 +3,30 @@
 //! must be private to the Host. Only the app's data directory goes to its gateway.
 use crate::storage::{dir_stats_no_follow, AppSandboxUsage, StorageSpaces, SystemUsage};
 use crate::{migration, package::Manifest};
+use cavetto_capability_gateway::CredentialVault;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Weak;
 use uuid::Uuid;
+
+mod catalog;
+pub use catalog::AppCatalog;
+mod launch;
+pub(crate) use launch::AppLease;
+mod repair;
+pub use repair::AppRepair;
+
+mod status;
+pub use status::{InstallInventory, InstallReview, InstallStatus};
 
 pub struct InstallStore {
     root: PathBuf,
     spaces: StorageSpaces,
     _lock: cavetto_install::Lease,
+    launched: BTreeMap<String, Weak<AppLease>>,
     blocked: BTreeMap<PathBuf, String>,
 }
 
@@ -41,15 +54,41 @@ struct Revision {
     sha256: String,
     #[serde(default)]
     manifest: Option<Manifest>,
+    // A signed JS archive stays intact for signature verification on every
+    // launch. Older, host-bound providers store only their opaque payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publisher_key: Option<[u8; 32]>,
 }
 
 impl Revision {
+    fn packaged(manifest: &Manifest, bytes: &[u8], publisher_key: Option<[u8; 32]>) -> Self {
+        Self {
+            version: manifest.version,
+            schema: manifest.schema,
+            sha256: digest(bytes),
+            manifest: Some(manifest.clone()),
+            publisher_key,
+        }
+    }
+
+    fn signed_app(&self) -> bool {
+        self.publisher_key.is_some()
+    }
+
     fn path(&self, dir: &Path) -> PathBuf {
         dir.join(format!("release-{}.bin", self.version))
     }
 
     fn verify(&self, dir: &Path) -> Result<Vec<u8>, String> {
-        let bytes = fs::read(self.path(dir)).map_err(err)?;
+        let path = self.path(dir);
+        if !path.symlink_metadata().map_err(err)?.is_file() {
+            return Err("expected a private release file".into());
+        }
+        let bytes = if self.signed_app() {
+            crate::app::read_package(&path).map_err(err)?
+        } else {
+            fs::read(path).map_err(err)?
+        };
         if digest(&bytes) != self.sha256 {
             return Err("installed artifact integrity check failed".into());
         }
@@ -72,8 +111,21 @@ enum Health {
     Activating,
 }
 
+// Only an explicit sandbox deletion captures a vault. Confirm purging before
+// removing any sandbox files: an interrupted recursive unlink may lose the
+// local binding or gateway.lock before it finishes removing other files.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+enum CredentialCleanup {
+    Pending(CredentialVault),
+    Purged(CredentialVault),
+}
+
 #[derive(Serialize, Deserialize)]
 struct Record {
+    // Stored alongside the checksum, not part of its canonical JSON input.
+    // Format 2 requires readers that honor the app-specific VM lock.
+    #[serde(default, skip_serializing)]
+    format: u8,
     app: String,
     publisher: String,
     // Preserve the publisher and highest version pin even after rollback/removal.
@@ -84,12 +136,16 @@ struct Record {
     data: DataState,
     #[serde(default)]
     health: Health,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    disabled: bool,
     #[serde(default)]
     revoked_through: Option<u64>,
     #[serde(default)]
     business: Option<Uuid>,
     #[serde(default)]
     previous_business: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential_cleanup: Option<CredentialCleanup>,
 }
 
 pub(crate) fn err(e: impl std::fmt::Display) -> String {
@@ -111,6 +167,20 @@ pub(crate) fn validate_app(app: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolve only directories controlled by the host. A missing directory may
+/// be created later, but an existing link must never redirect data or cleanup.
+pub(crate) fn private_dir(path: &Path) -> io::Result<bool> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a private directory without redirection",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
@@ -123,7 +193,14 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
 // A crash before it leaves the old selection plus disposable staging files.
 fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = dir.join(".pending");
-    let mut file = File::create(&tmp)?;
+    // A crash may leave a staging entry. Unlink only its name. Creating
+    // exclusively avoids truncating a linked user file on the next commit.
+    match fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut file = File::create_new(&tmp)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
@@ -131,9 +208,27 @@ fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     sync_dir(dir)
 }
 
+// A record holds at most three revisions with 64 KiB manifests plus
+// their trust pins, storage pointers and cleanup state. Bound both paths
+// so a damaged entry cannot exhaust memory during discovery or recovery.
+const MAX_RECORD_BYTES: usize = 512 * 1024;
+
 impl Record {
     fn read(dir: &Path, data_root: &Path) -> Result<Option<Self>, String> {
-        match fs::read(dir.join("record.json")) {
+        private_dir(dir).map_err(err)?;
+        if private_dir(data_root).map_err(err)? {
+            for name in ["versions", "business", "cache", "storage"] {
+                private_dir(&data_root.join(name)).map_err(err)?;
+            }
+        }
+        let path = dir.join("record.json");
+        match path.symlink_metadata() {
+            Ok(meta) if !meta.is_file() => return Err("invalid installation record file".into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(err(error)),
+            Ok(_) => {}
+        }
+        match crate::app::read_bounded(&path, MAX_RECORD_BYTES) {
             Ok(bytes) => {
                 let record = serde_json::from_slice::<Self>(&bytes).map_err(err)?;
                 let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(err)?;
@@ -165,20 +260,41 @@ impl Record {
                 }
                 // Accept complete legacy records. New records also detect valid
                 // JSON altered by accidental corruption (not authentication).
-                if (json.get("format").is_some() || json.get("checksum").is_some())
-                    && (json["format"] != 1
+                let valid_format =
+                    record.format == 1 || (record.format == 2 && record.latest.signed_app());
+                if (record.latest.signed_app()
+                    || record.credential_cleanup.is_some()
+                    || json.get("format").is_some()
+                    || json.get("checksum").is_some())
+                    && (!valid_format
                         || json["checksum"] != digest(&serde_json::to_vec(&record).map_err(err)?))
                 {
                     return Err("installation record checksum mismatch".into());
                 }
                 if record.installation.is_some() != record.active.is_some()
                     || (record.active.is_none() && record.previous.is_some())
-                    || (record.health != Health::Stable && record.previous.is_none())
+                    || (record.health != Health::Stable
+                        && record.previous.is_none()
+                        && !record.latest.signed_app())
+                    || record
+                        .latest
+                        .publisher_key
+                        .is_some_and(|key| digest(&key) != record.publisher)
+                    || (record.active.is_none() && record.disabled)
+                    || record.active.iter().chain(&record.previous).any(|r| {
+                        r.publisher_key != record.latest.publisher_key
+                            || (r.signed_app() && r.manifest.is_none())
+                    })
+                    || (record.credential_cleanup.is_some() && record.data != DataState::Deleted)
                     || (record.data != DataState::Deleted && !data_root.is_dir())
                     || [record.business, record.previous_business]
                         .into_iter()
                         .flatten()
-                        .any(|id| !migration::path(data_root, Some(id)).is_dir())
+                        .any(|id| {
+                            !migration::path(data_root, Some(id))
+                                .symlink_metadata()
+                                .is_ok_and(|meta| meta.is_dir())
+                        })
                     || record
                         .active
                         .as_ref()
@@ -186,26 +302,58 @@ impl Record {
                 {
                     return Err("invalid installation metadata".into());
                 }
+                if record.latest.signed_app() {
+                    for id in [record.business, record.previous_business]
+                        .into_iter()
+                        .flatten()
+                    {
+                        private_dir(&migration::path(data_root, Some(id)).join("storage"))
+                            .map_err(err)?;
+                    }
+                }
                 Ok(Some(record))
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            // An entry disappearing after it passed the preflight check is a
+            // concurrent change, not evidence of an empty installation.
             Err(e) => Err(err(e)),
         }
     }
 
-    fn commit(&self, dir: &Path, data_root: &Path) -> Result<(), String> {
-        let mut json = serde_json::to_value(self).map_err(err)?;
-        json["format"] = 1.into();
-        json["checksum"] = digest(&serde_json::to_vec(self).map_err(err)?).into();
-        let bytes = serde_json::to_vec(&json).map_err(err)?;
-        publish(dir, &dir.join("record.json"), &bytes).map_err(err)?;
+    fn request_deletion(&mut self, data_root: &Path) -> io::Result<()> {
+        // A retry must never authorize a different, newly created vault.
+        if self.data != DataState::Deleted {
+            self.credential_cleanup =
+                CredentialVault::snapshot(data_root)?.map(CredentialCleanup::Pending);
+            self.data = DataState::Deleted;
+            self.business = None;
+            self.previous_business = None;
+        }
+        Ok(())
+    }
+
+    fn persist(&self, dir: &Path) -> io::Result<()> {
+        let mut json = serde_json::to_value(self)?;
+        json["format"] = if self.latest.signed_app() { 2 } else { 1 }.into();
+        json["checksum"] = digest(&serde_json::to_vec(self)?).into();
+        let bytes = serde_json::to_vec(&json)?;
+        if bytes.len() > MAX_RECORD_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "installation record too large",
+            ));
+        }
+        publish(dir, &dir.join("record.json"), &bytes)
+    }
+
+    fn commit(&mut self, dir: &Path, data_root: &Path) -> Result<(), String> {
+        self.persist(dir).map_err(err)?;
         self.cleanup(dir, data_root)
             .map_err(|e| format!("selection committed, cleanup pending: {e}"))
     }
 
     // Repeatable after interruption. Never traverse the provider's data during
     // normal startup or updates. A committed deletion is retried before reuse.
-    fn cleanup(&self, dir: &Path, data_root: &Path) -> io::Result<()> {
+    fn cleanup(&mut self, dir: &Path, data_root: &Path) -> io::Result<()> {
         for entry in fs::read_dir(dir)? {
             let path = entry?.path();
             if path
@@ -221,8 +369,26 @@ impl Record {
                 fs::remove_file(path)?;
             }
         }
-        if self.data == DataState::Deleted && data_root.try_exists()? {
-            fs::remove_dir_all(data_root)?;
+        if self.data == DataState::Deleted {
+            match self.credential_cleanup {
+                Some(CredentialCleanup::Pending(vault)) => {
+                    CredentialVault::purge(data_root, Some(&vault))?;
+                    self.credential_cleanup = Some(CredentialCleanup::Purged(vault));
+                    self.persist(dir)?;
+                }
+                Some(CredentialCleanup::Purged(vault)) => {
+                    if CredentialVault::snapshot(data_root)?.is_some_and(|found| found != vault) {
+                        return Err(io::Error::other("stale credential cleanup request"));
+                    }
+                }
+                None => CredentialVault::purge(data_root, None)?,
+            }
+            if private_dir(data_root)? {
+                fs::remove_dir_all(data_root)?;
+                if let Some(parent) = data_root.parent() {
+                    sync_dir(parent)?;
+                }
+            }
         } else {
             migration::cleanup(data_root, self.business, self.previous_business)?;
         }
@@ -242,10 +408,11 @@ impl InstallStore {
 
     fn open_with_spaces(spaces: StorageSpaces, _ensure_all: bool) -> Result<Self, String> {
         let root = spaces.system_root.join("installs");
+        private_dir(&root).map_err(err)?;
         fs::create_dir_all(&root).map_err(err)?;
         let mut store = Self {
-            _lock: cavetto_install::Lease::acquire(&root.join("store.lock"))
-                .map_err(|error| error.to_string())?,
+            _lock: cavetto_install::Lease::acquire(&root.join("store.lock")).map_err(err)?,
+            launched: BTreeMap::new(),
             root,
             spaces,
             blocked: BTreeMap::new(),
@@ -287,17 +454,35 @@ impl InstallStore {
             return Err("invalid installation directory".into());
         }
         let data_root = self.data_root_for_install_dir(dir)?;
-        let record = Record::read(dir, &data_root)?.ok_or("installation metadata missing")?;
+        let mut record = Record::read(dir, &data_root)?.ok_or("installation metadata missing")?;
         if self.dir(&record.app)? != dir {
             return Err("installation identity mismatch".into());
         }
-        if record.health == Health::Activating {
-            // The previous process died before confirming successful startup.
-            self.rollback(&record.app)?;
-        } else {
-            if let Some(active) = &record.active {
-                active.verify(dir)?;
+        if record.latest.signed_app() {
+            match self.ensure_idle(&record.app) {
+                // Another process still owns this trial or confirmed VM.
+                // Never recover its files or collect its storage underneath it.
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Err(error) => return Err(err(error)),
+                Ok(()) => {}
             }
+        }
+        let active_check = record.active.as_ref().map(|r| r.verify(dir)).transpose();
+        if record.health == Health::Activating
+            || (record.latest.signed_app()
+                && record.health == Health::Pending
+                && active_check.is_err())
+        {
+            // Both the profile transaction and this app are now idle elsewhere.
+            // A first-ever interrupted trial has no confirmed fallback. Retire
+            // its authority but keep any data and the publisher/version pin.
+            if record.previous.is_some() {
+                self.rollback(&record.app)?;
+            } else {
+                self.remove(&record.app, DataPolicy::Retain, false)?;
+            }
+        } else {
+            active_check?;
             record.cleanup(dir, &data_root).map_err(err)?;
         }
         let pending = dir.join(".pending");
@@ -348,10 +533,12 @@ impl InstallStore {
                 schema,
                 sha256: expected_sha256.into(),
                 manifest: None,
+                publisher_key: None,
             },
             artifact,
             None,
         )
+        .map_err(err)
     }
 
     pub(crate) fn install_package(
@@ -363,15 +550,11 @@ impl InstallStore {
         self.select(
             &manifest.app,
             &manifest.publisher,
-            Revision {
-                version: manifest.version,
-                schema: manifest.schema,
-                sha256: digest(artifact),
-                manifest: Some(manifest.clone()),
-            },
+            Revision::packaged(manifest, artifact, None),
             artifact,
             migrate,
         )
+        .map_err(err)
     }
 
     fn select(
@@ -381,21 +564,28 @@ impl InstallStore {
         revision: Revision,
         artifact: &[u8],
         migrate: Option<migration::Transform<'_>>,
-    ) -> Result<(), String> {
-        let dir = self.dir(app)?;
-        let data_root = self.data_root_for_app(app)?;
+    ) -> crate::app::Result<()> {
+        use crate::app::AppError;
+        let dir = self.dir(app).map_err(AppError::Store)?;
+        let data_root = self.data_root_for_app(app).map_err(AppError::Store)?;
+        self.ensure_idle(app)?;
         if publisher.trim().is_empty() || artifact.is_empty() || digest(artifact) != revision.sha256
         {
-            return Err("missing publisher, empty artifact or invalid SHA-256".into());
+            return Err(AppError::Store(
+                "missing publisher, empty artifact or invalid SHA-256".into(),
+            ));
         }
         let version = revision.version;
         let schema = revision.schema;
-        let prior = Record::read(&dir, &data_root)?;
+        let prior = Record::read(&dir, &data_root).map_err(AppError::Store)?;
         let first = prior.is_none();
-        if first && dir.try_exists().map_err(err)? {
-            return Err("installation metadata missing, recovery required".into());
+        if first && dir.try_exists()? {
+            return Err(AppError::Store(
+                "installation metadata missing, recovery required".into(),
+            ));
         }
         let mut record = prior.unwrap_or_else(|| Record {
+            format: 0,
             app: app.into(),
             publisher: publisher.into(),
             latest: revision.clone(),
@@ -404,96 +594,184 @@ impl InstallStore {
             installation: None,
             data: DataState::Deleted,
             health: Health::Stable,
+            disabled: false,
             revoked_through: None,
             business: None,
             previous_business: None,
+            credential_cleanup: None,
         });
         if record.app != app || record.publisher != publisher {
-            return Err("publisher or app identity mismatch".into());
+            return Err(AppError::Store("publisher or app identity mismatch".into()));
+        }
+        if record.latest.publisher_key != revision.publisher_key {
+            return Err(AppError::Store(
+                "cannot change the installed package type".into(),
+            ));
+        }
+        if revision.signed_app() && record.health == Health::Activating {
+            return Err(AppError::Store(
+                "reopen the store to recover the previous launch".into(),
+            ));
         }
         if record.revoked_through.is_some_and(|floor| version <= floor) {
-            return Err("release revoked".into());
+            return Err(AppError::Store("release revoked".into()));
         }
         let schema_change = matches!(record.data, DataState::Owned(current) if current != schema);
         if schema_change && migrate.is_none() {
-            return Err("provider data migration required".into());
+            return Err(AppError::Store("provider data migration required".into()));
         }
         if migrate.is_some()
             && (!schema_change || record.active.is_none() || record.health != Health::Stable)
         {
-            return Err("migration requires an installed stable release and a new schema".into());
+            return Err(AppError::Store(
+                "migration requires an installed stable release and a new schema".into(),
+            ));
         }
         if record.health != Health::Stable
             && record.previous.as_ref().is_some_and(|r| r.schema != schema)
             && record.active.as_ref() != Some(&revision)
         {
-            return Err("finish the current migration first".into());
+            return Err(AppError::Store("finish the current migration first".into()));
         }
         if let Some(active) = &record.active {
-            active.verify(&dir)?;
+            active.verify(&dir).map_err(AppError::Store)?;
             // A confirmed rollback can select a version below the high-water
             // mark. Reopening those exact bytes is not a new selection.
             if active == &revision {
                 return Ok(());
             }
         }
-        cavetto_install::check_version(version, record.latest.version, record.latest == revision)
-            .map_err(|error| error.to_string())?;
-        fs::create_dir_all(&dir).map_err(err)?;
-        sync_dir(&self.root).map_err(err)?;
+        cavetto_install::check_version(version, record.latest.version, record.latest == revision)?;
+        // The first signed install has no old pointer to recover. Publish
+        // its complete, synced directory in one rename. Interrupted staging
+        // must not create an unrepairable entry in the installation index.
+        let destination = dir;
+        let staging = if first && revision.signed_app() {
+            Some(
+                tempfile::Builder::new()
+                    .prefix(".install-")
+                    .tempdir_in(&self.spaces.system_root)?,
+            )
+        } else {
+            None
+        };
+        let dir = match &staging {
+            Some(temp) => temp.path().to_path_buf(),
+            None => destination.clone(),
+        };
+        fs::create_dir_all(&dir)?;
+        sync_dir(&self.root)?;
         if !first {
-            record.cleanup(&dir, &data_root).map_err(err)?;
+            record.cleanup(&dir, &data_root)?;
         }
         if record.data == DataState::Deleted {
-            if data_root.try_exists().map_err(err)? {
-                if fs::read_dir(&data_root).map_err(err)?.next().is_some() {
-                    return Err("unbound provider data requires recovery".into());
+            if data_root.try_exists()? {
+                if fs::read_dir(&data_root)?.next().is_some() {
+                    return Err(AppError::Store(
+                        "unbound provider data requires recovery".into(),
+                    ));
                 }
             } else {
-                fs::create_dir_all(&data_root).map_err(err)?;
+                fs::create_dir_all(&data_root)?;
+                if let Some(parent) = data_root.parent() {
+                    sync_dir(parent)?;
+                }
             }
         } else if !data_root.is_dir() {
-            return Err("provider data directory missing".into());
+            return Err(AppError::Store("provider data directory missing".into()));
         }
-        if let Some(transform) = migrate {
-            let next = migration::stage(&data_root, record.business, transform)?;
+        // A JS trial owns its own bounded storage snapshot. Sharing the live
+        // directory would let a failing startup overwrite the known-good data.
+        // A later unlaunched import may reuse the still-untouched candidate.
+        let snapshot =
+            revision.signed_app() && record.health == Health::Stable && record.business.is_some();
+        if migrate.is_some() || snapshot {
+            let transform = migrate.unwrap_or_else(|| Box::new(Ok));
+            let next = migration::stage(&data_root, record.business, transform)
+                .map_err(AppError::Store)?;
             record.previous_business = record.business;
             record.business = Some(next);
         } else if record.health == Health::Stable {
             record.previous_business = None;
         }
-        publish(&dir, &revision.path(&dir), artifact).map_err(err)?;
-        revision.verify(&dir)?;
+        publish(&dir, &revision.path(&dir), artifact)?;
+        revision.verify(&dir).map_err(AppError::Store)?;
         if record.active.as_ref() != Some(&revision) {
             // Multiple imports before first launch must keep the last
             // confirmed revision rather than a never-activated intermediate.
             if record.health == Health::Stable {
                 record.previous = record.active.take();
             }
-            record.health = if revision.manifest.is_some() && record.previous.is_some() {
+            record.health = if revision.signed_app()
+                || (revision.manifest.is_some() && record.previous.is_some())
+            {
                 Health::Pending
             } else {
                 Health::Stable
             };
             record.active = Some(revision.clone());
         }
+        if revision.signed_app()
+            && record.installation.is_none()
+            && matches!(record.data, DataState::Owned(_))
+        {
+            // Only the verified transition out of a retained tombstone may
+            // discard the previous installation's permissions.
+            let installation = Uuid::new_v4().to_string();
+            cavetto_capability_gateway::AppGateway::rebind_retained(&data_root, &installation)?;
+            record.installation = Some(installation);
+        }
         record.latest = revision;
+        record.credential_cleanup = None;
         record.data = DataState::Owned(schema);
         record
             .installation
             .get_or_insert_with(|| Uuid::new_v4().to_string());
-        record.commit(&dir, &data_root)
+        record.commit(&dir, &data_root).map_err(AppError::Store)?;
+        if let Some(staging) = staging {
+            fs::rename(staging.path(), destination)?;
+            sync_dir(&self.root)?;
+            sync_dir(&self.spaces.system_root)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn manifest(&self, app: &str) -> Result<Option<Manifest>, String> {
         let (_, _, record) = self.installed(app)?;
+        if record.disabled {
+            return Err("app is disabled".into());
+        }
         Ok(record.active.and_then(|r| r.manifest))
     }
 
     pub(crate) fn begin_activation(&mut self, app: &str) -> Result<bool, String> {
+        self.start_activation(app, false)
+    }
+
+    fn start_activation(&mut self, app: &str, signed_app: bool) -> Result<bool, String> {
         let (dir, data_root, mut record) = self.installed(app)?;
+        if record.latest.signed_app() != signed_app {
+            return Err("incorrect launch path for installed package type".into());
+        }
+        if record.health == Health::Activating {
+            return Err("previous launch unconfirmed, reopen the store to recover".into());
+        }
+        if record.disabled {
+            return Err("app is disabled".into());
+        }
         if record.health != Health::Pending {
+            if signed_app && record.format == 1 {
+                // Older hosts held the profile lease for the entire VM lifetime.
+                // Make them fail closed before this host can release that lease.
+                record.persist(&dir).map_err(err)?;
+            }
             return Ok(false);
+        }
+        if signed_app && record.business.is_none() {
+            // First installation has no data to copy. Creating its initial
+            // generation only after the record exists keeps an interrupted
+            // publication from leaving unbound data that blocks every retry.
+            record.business = Some(migration::stage(&data_root, None, Box::new(Ok))?);
         }
         record.health = Health::Activating;
         record.commit(&dir, &data_root)?;
@@ -503,11 +781,19 @@ impl InstallStore {
     pub(crate) fn confirm_activation(&mut self, app: &str) -> Result<(), String> {
         let (dir, data_root, mut record) = self.installed(app)?;
         record.health = Health::Stable;
+        if record.latest.signed_app() {
+            // After confirmation an explicit compatible code rollback keeps
+            // current user data. Only failed launches restore the older data.
+            record.previous_business = None;
+        }
         record.commit(&dir, &data_root)
     }
 
     pub fn active(&self, app: &str) -> Result<Release, String> {
         let (dir, data_root, record) = self.installed(app)?;
+        if record.disabled {
+            return Err("app is disabled".into());
+        }
         let revision = record.active.ok_or("no active release")?;
         if record.business.is_some() && !migration::path(&data_root, record.business).is_dir() {
             return Err("provider data generation missing".into());
@@ -527,6 +813,7 @@ impl InstallStore {
     }
 
     pub fn data_dir(&self, app: &str) -> Result<PathBuf, String> {
+        self.ensure_idle(app).map_err(err)?;
         let data = self.installed(app)?.1;
         if !data.is_dir() {
             return Err("provider data directory missing".into());
@@ -553,6 +840,7 @@ impl InstallStore {
     }
 
     pub fn rollback(&mut self, app: &str) -> Result<(), String> {
+        self.ensure_idle(app).map_err(err)?;
         let (dir, data_root, mut record) = self.installed(app)?;
         let previous = record.previous.take().ok_or("no previous release")?;
         if record.data != DataState::Owned(previous.schema) {
@@ -565,7 +853,16 @@ impl InstallStore {
             record.business = record.previous_business.take();
             record.data = DataState::Owned(previous.schema);
         }
-        previous.verify(&dir)?;
+        if record.latest.signed_app() {
+            previous
+                .verified_app(&dir, app, &record.publisher)
+                .map_err(err)?;
+            if record.health != Health::Stable {
+                record.business = record.previous_business.take();
+            }
+        } else {
+            previous.verify(&dir)?;
+        }
         record.active = Some(previous);
         record.health = Health::Stable;
         record.commit(&dir, &data_root)
@@ -582,12 +879,15 @@ impl InstallStore {
         policy: DataPolicy,
         revoke: bool,
     ) -> Result<(), String> {
+        self.ensure_idle(app).map_err(err)?;
         let (dir, data_root, mut record) = self.installed(app)?;
         if revoke {
             record.revoked_through = Some(record.latest.version);
         }
         if policy == DataPolicy::Retain && record.health != Health::Stable {
-            if let Some(previous) = &record.previous {
+            if record.latest.signed_app() {
+                record.business = record.previous_business.take();
+            } else if let Some(previous) = &record.previous {
                 if record.data != DataState::Owned(previous.schema) {
                     record.business = record.previous_business.take();
                     record.data = DataState::Owned(previous.schema);
@@ -595,13 +895,12 @@ impl InstallStore {
             }
         }
         record.active = None;
+        record.disabled = false;
         record.health = Health::Stable;
         record.previous = None;
         record.installation = None;
         if policy == DataPolicy::Delete {
-            record.data = DataState::Deleted;
-            record.business = None;
-            record.previous_business = None;
+            record.request_deletion(&data_root).map_err(err)?;
         }
         record.commit(&dir, &data_root)
     }
@@ -610,7 +909,10 @@ impl InstallStore {
         &self.spaces
     }
 
-    pub(crate) fn purge_retained_sandbox(&mut self, app: &str) -> Result<(u64, u64, String), String> {
+    pub(crate) fn purge_retained_sandbox(
+        &mut self,
+        app: &str,
+    ) -> Result<(u64, u64, String), String> {
         let dir = self.dir(app)?;
         let data_root = self.data_root_for_app(app)?;
         let Some(mut record) = Record::read(&dir, &data_root)? else {
@@ -620,9 +922,7 @@ impl InstallStore {
             return Err("cannot purge sandbox while app is still installed".into());
         }
         let (before_bytes, before_files) = dir_stats_no_follow(&data_root)?;
-        record.data = DataState::Deleted;
-        record.business = None;
-        record.previous_business = None;
+        record.request_deletion(&data_root).map_err(err)?;
         record.commit(&dir, &data_root)?;
         Ok((
             before_bytes,
@@ -650,7 +950,16 @@ impl InstallStore {
             let install_state = if record.active.is_some() {
                 "installed"
             } else if record.data == DataState::Deleted {
-                "uninstalled_deleted"
+                if data_root.try_exists().map_err(err)?
+                    || matches!(
+                        record.credential_cleanup,
+                        Some(CredentialCleanup::Pending(_))
+                    )
+                {
+                    "uninstalled_cleanup_pending"
+                } else {
+                    "uninstalled_deleted"
+                }
             } else {
                 "uninstalled_retained"
             };
@@ -659,7 +968,11 @@ impl InstallStore {
             let (ver_bytes, _) = dir_stats_no_follow(&data_root.join("versions"))?;
             let (cache_bytes, _) = dir_stats_no_follow(&data_root.join("cache"))?;
             let (storage_dir_bytes, _) = dir_stats_no_follow(&data_root.join("storage"))?;
-            let business_bytes = biz_bytes.saturating_add(ver_bytes);
+            let business_bytes = if record.latest.signed_app() {
+                0
+            } else {
+                biz_bytes.saturating_add(ver_bytes)
+            };
             let storage_bytes = if data_root.join("storage").is_dir() {
                 storage_dir_bytes
             } else {
@@ -714,21 +1027,30 @@ impl InstallStore {
         })
     }
 
-    pub(crate) fn app_sandbox_dirs(&self) -> Result<Vec<(String, PathBuf)>, String> {
+    /// Check every affected VM before deleting the first cache entry.
+    pub(crate) fn idle_cache_dirs(&self, target: Option<&str>) -> io::Result<Vec<PathBuf>> {
+        let target = target
+            .map(|id| self.dir(id))
+            .transpose()
+            .map_err(io::Error::other)?;
         let mut out = Vec::new();
-        for entry in fs::read_dir(&self.root).map_err(err)? {
-            let entry = entry.map_err(err)?;
-            if entry.file_name() == "store.lock" {
-                continue;
-            }
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
             let dir = entry.path();
-            if !dir.symlink_metadata().map_err(err)?.is_dir() {
+            if entry.file_name() == "store.lock" || target.as_ref().is_some_and(|p| *p != dir) {
                 continue;
             }
-            let data_root = self.data_root_for_install_dir(&dir)?;
-            if let Ok(Some(record)) = Record::read(&dir, &data_root) {
-                out.push((record.app, data_root));
+            let data_root = self
+                .data_root_for_install_dir(&dir)
+                .map_err(io::Error::other)?;
+            let record = Record::read(&dir, &data_root)
+                .map_err(io::Error::other)?
+                .ok_or_else(|| io::Error::other("missing installation record"))?;
+            if self.dir(&record.app).map_err(io::Error::other)? != dir {
+                return Err(io::Error::other("installation identity mismatch"));
             }
+            self.ensure_idle(&record.app)?;
+            out.push(data_root.join("cache"));
         }
         Ok(out)
     }
@@ -888,6 +1210,97 @@ mod tests {
         assert!(reopened.active(APP).is_err());
         assert!(install(&mut reopened, 1, b"app").is_err());
         assert_eq!(fs::read(data).unwrap(), b"state");
+    }
+
+    fn vault_marker(installation: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "vault": Uuid::new_v4(),
+            "installation": installation,
+            "collection": vec![0u8; 32],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn retained_credentials_require_authorized_cleanup_before_sandbox_reuse() {
+        let root = tempdir().unwrap();
+        let mut store = InstallStore::open(root.path()).unwrap();
+        install(&mut store, 1, b"app").unwrap();
+        let data = store.data_dir(APP).unwrap();
+        let dir = store.dir(APP).unwrap();
+        let marker = data.join("credential-vault-v1.json");
+        let installation = store.active(APP).unwrap().installation;
+        let original = vault_marker(&installation);
+        fs::write(&marker, &original).unwrap();
+        // No gateway lock or real service is needed to retain and reinstall.
+        store.uninstall(APP, DataPolicy::Retain).unwrap();
+        install(&mut store, 1, b"app").unwrap();
+        assert_ne!(store.active(APP).unwrap().installation, installation);
+        assert_eq!(fs::read(&marker).unwrap(), original);
+
+        // Absence of the installation lock must block keyring and file deletion.
+        let error = store.uninstall(APP, DataPolicy::Delete).unwrap_err();
+        assert!(error.contains("cleanup pending"));
+        assert!(store.active(APP).is_err());
+        assert_eq!(
+            store.sandbox_inventory().unwrap()[0].install_state,
+            "uninstalled_cleanup_pending"
+        );
+        let pending = Record::read(&dir, &data).unwrap().unwrap();
+        let Some(CredentialCleanup::Pending(vault)) = pending.credential_cleanup else {
+            panic!("missing retry identity");
+        };
+        assert_eq!(Some(vault), CredentialVault::snapshot(&data).unwrap());
+
+        // Neither a repeat request nor automatic recovery can retarget a vault.
+        let other = vault_marker(&Uuid::new_v4().to_string());
+        fs::write(&marker, &other).unwrap();
+        assert!(store
+            .purge_retained_sandbox(APP)
+            .unwrap_err()
+            .contains("stale"));
+        assert!(install(&mut store, 2, b"new").is_err());
+        drop(store);
+        let reopened = InstallStore::open(root.path()).unwrap();
+        assert!(reopened
+            .recovery_issues()
+            .any(|issue| issue.contains("stale")));
+        assert_eq!(fs::read(marker).unwrap(), other);
+    }
+
+    #[test]
+    fn interrupted_sandbox_removal_retries_without_requiring_the_deleted_marker() {
+        let root = tempdir().unwrap();
+        let mut store = InstallStore::open(root.path()).unwrap();
+        install(&mut store, 1, b"app").unwrap();
+        let data = store.data_dir(APP).unwrap();
+        let dir = store.dir(APP).unwrap();
+        let marker = data.join("credential-vault-v1.json");
+        let installation = store.active(APP).unwrap().installation;
+        fs::write(&marker, vault_marker(&installation)).unwrap();
+        store.uninstall(APP, DataPolicy::Retain).unwrap();
+        assert!(store
+            .purge_retained_sandbox(APP)
+            .unwrap_err()
+            .contains("cleanup pending"));
+        let mut pending = Record::read(&dir, &data).unwrap().unwrap();
+        let vault = CredentialVault::snapshot(&data).unwrap().unwrap();
+        // Simulate a crash just after the durable keyring confirmation and
+        // partial filesystem cleanup, without ever contacting a login session.
+        pending.credential_cleanup = Some(CredentialCleanup::Purged(vault));
+        pending.persist(&dir).unwrap();
+        fs::remove_file(&marker).unwrap();
+        fs::write(data.join("remaining"), b"private").unwrap();
+        drop(store);
+        let mut reopened = InstallStore::open(root.path()).unwrap();
+        assert_eq!(reopened.recovery_issues().count(), 0);
+        assert!(!data.exists());
+        install(&mut reopened, 2, b"new").unwrap();
+        assert!(Record::read(&dir, &data)
+            .unwrap()
+            .unwrap()
+            .credential_cleanup
+            .is_none());
     }
 
     #[test]

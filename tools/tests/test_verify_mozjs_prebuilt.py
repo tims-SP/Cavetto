@@ -18,6 +18,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import verify_mozjs_prebuilt as vmp
+from e2e import ios_spidermonkey
 
 MANIFEST_PATH = TOOLS_DIR / "mozjs_prebuilt_manifest.json"
 
@@ -39,6 +40,83 @@ class TestMozjsPrebuiltManifest(unittest.TestCase):
             manifest["targets"]["ios-aarch64"]["sha256"],
             "19b4ff0a56583210227c1f036bea7101d4c0d11f3b1c18281ed5f0df8a90abde",
         )
+        self.assertEqual(manifest["targets"]["ios-aarch64"]["sha256"], ios_spidermonkey.SHA256)
+        self.assertEqual(manifest["targets"]["ios-aarch64"]["asset"], ios_spidermonkey.CRATE + ".crate")
+
+    def test_rejects_wrong_target_route_or_crate_before_accessing_artifacts(self):
+        original = vmp.load_manifest()
+        for target in vmp.REQUIRED_TARGETS:
+            with self.subTest(target=target):
+                data = copy.deepcopy(original)
+                entry = data["targets"][target]
+                entry["kind"] = "prebuilt" if entry["kind"] == "source" else "source"
+                with self.assertRaises(vmp.VerificationError):
+                    vmp.validate_manifest(data)
+        data = copy.deepcopy(original)
+        targets = data["targets"]
+        targets["linux-x86_64"], targets["windows-x86_64"] = (
+            targets["windows-x86_64"], targets["linux-x86_64"]
+        )
+        with self.assertRaises(vmp.VerificationError):
+            vmp.validate_manifest(data)
+        for key, value in (
+            ("crate", "other"),
+            ("version", "1.0.0-0"),
+            ("download_base", "https://example.invalid/"),
+            ("release_url", "https://example.invalid/" + original["release_tag"]),
+        ):
+            with self.subTest(key=key), self.assertRaises(vmp.VerificationError):
+                vmp.validate_manifest({**original, key: value})
+
+    def test_manifest_must_match_both_cargo_resolutions(self):
+        manifest = vmp.load_manifest()
+        expected = manifest["targets"]["ios-aarch64"]["sha256"]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            root_lock = root / "Cargo.lock"
+            isolated_lock = root / "crates/cavetto-spidermonkey/Cargo.lock"
+            isolated_lock.parent.mkdir(parents=True)
+            adapter = ('[[package]]\nname = "cavetto-spidermonkey"\nversion = "0.1.0"\n'
+                       'dependencies = ["mozjs", "cavetto-core"]\n')
+            binding = ('[[package]]\nname = "mozjs"\nversion = "0.29.1"\n'
+                       'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+                       f'checksum = "{"a" * 64}"\ndependencies = ["mozjs_sys"]\n')
+            engine = (f'[[package]]\nname = "mozjs_sys"\nversion = "{manifest["version"]}"\n'
+                      'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+                      f'checksum = "{expected}"\n')
+            entry = adapter + binding + engine
+            with mock.patch.object(vmp, "REPO_ROOT", root):
+                for lock, other in ((isolated_lock, root_lock), (root_lock, isolated_lock)):
+                    other.write_text(entry, encoding="utf-8")
+                    for damaged in (
+                        "", "invalid TOML", entry * 2, entry.replace(expected, "1" * 64),
+                        entry.replace(manifest["version"], "1.0.0-0"),
+                        entry.replace("github.com", "example.invalid"),
+                        entry.removeprefix(adapter), entry + binding,
+                        entry.replace("0.29.1", "0.29.2"), entry.replace("0.1.0", "0.1.1"),
+                        entry.replace("a" * 64, "b" * 64),
+                        entry.replace('["mozjs_sys"]', '[]'), entry.replace('["mozjs",', '['),
+                        entry.replace('["mozjs_sys"]', '"mozjs_sys"'),
+                        entry.replace('version = "0.1.0"', 'version = "0.1.0"\nsource = "git+other"'),
+                    ):
+                        lock.write_text(damaged, encoding="utf-8")
+                        with self.subTest(lock=lock.relative_to(root), damaged=damaged), self.assertRaises(vmp.VerificationError):
+                            vmp.load_manifest(MANIFEST_PATH)
+                    lock.write_text(entry, encoding="utf-8")
+                self.assertEqual(vmp.load_manifest(MANIFEST_PATH), manifest)
+
+    def test_duplicate_or_mismatched_source_digest_cannot_shadow_a_pin(self):
+        text = MANIFEST_PATH.read_text(encoding="utf-8")
+        digest = vmp.load_manifest()["targets"]["ios-aarch64"]["sha256"]
+        with tempfile.TemporaryDirectory() as td:
+            candidate = Path(td) / "manifest.json"
+            for damaged in (
+                text.replace(digest, "0" * 64),
+                text.replace('"sha256":', '"sha256":"bad","sha256":', 1),
+            ):
+                candidate.write_text(damaged, encoding="utf-8")
+                with self.assertRaises(vmp.VerificationError):
+                    vmp.load_manifest(candidate)
 
     def test_rejects_missing_or_extra_target(self):
         manifest = vmp.load_manifest(MANIFEST_PATH)
@@ -183,6 +261,71 @@ class TestMozjsPrebuiltVerification(unittest.TestCase):
                 with self.assertRaisesRegex(vmp.VerificationError, "refusing overwrite"):
                     vmp.fetch_archives(manifest, directory, targets=[target])
 
+    def test_publish_preserves_a_concurrent_winner_and_verifies_its_contents(self):
+        manifest = self._manifest()
+        target = "web-wasm32"
+        entry = manifest["targets"][target]
+        verified = b"valid artifact"
+        entry["sha256"] = hashlib.sha256(verified).hexdigest()
+        for winner in (verified, b"unrelated data"):
+            with self.subTest(winner=winner), tempfile.TemporaryDirectory() as td:
+                directory = Path(td)
+                final = directory / entry["asset"]
+
+                def race(url, part):
+                    part.write_bytes(verified)
+                    final.write_bytes(winner)
+
+                with mock.patch.object(vmp, "_download_to", race):
+                    if winner == verified:
+                        report = vmp.fetch_archives(manifest, directory, targets=[target])
+                        self.assertTrue(report["ok"])
+                        self.assertEqual(report["downloaded"], [])
+                    else:
+                        with self.assertRaisesRegex(vmp.VerificationError, "refusing overwrite"):
+                            vmp.fetch_archives(manifest, directory, targets=[target])
+                self.assertEqual(final.read_bytes(), winner)
+                self.assertEqual(list(directory.iterdir()), [final])
+
+    def test_non_regular_artifact_is_not_missing_even_when_optional(self):
+        manifest = self._manifest()
+        target = "ios-aarch64"
+        with tempfile.TemporaryDirectory() as td:
+            directory = Path(td)
+            (directory / manifest["targets"][target]["asset"]).mkdir()
+            result = vmp.verify_archives(
+                manifest, directory, targets=[target], allow_missing=True, allow_source_missing=True
+            )
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["targets"][target]["status"], "error")
+
+    def test_cached_link_is_neither_followed_nor_replaced(self):
+        manifest = self._manifest()
+        target = "linux-x86_64"
+        entry = manifest["targets"][target]
+        value = b"valid artifact"
+        entry["sha256"] = hashlib.sha256(value).hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            directory = Path(td)
+            original = self._write(directory, "original", value)
+            link = directory / entry["asset"]
+            try:
+                link.symlink_to(original)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314:
+                    self.skipTest("creating symlinks requires Windows Developer Mode")
+                raise
+            for exists in (True, False):
+                if not exists:
+                    original.unlink()
+                with self.subTest(exists=exists), mock.patch.object(vmp, "_download_to") as download:
+                    report = vmp.verify_archives(manifest, directory, targets=[target], allow_missing=True)
+                    self.assertFalse(report["ok"])
+                    with self.assertRaises(vmp.VerificationError):
+                        vmp.fetch_archives(manifest, directory, targets=[target])
+                    download.assert_not_called()
+                    self.assertTrue(link.is_symlink())
+
     def test_remote_manifest_check_detects_digest_drift(self):
         manifest = copy.deepcopy(self._manifest())
         assets = []
@@ -192,12 +335,31 @@ class TestMozjsPrebuiltVerification(unittest.TestCase):
                 assets.append({"name": entry["asset"], "digest": "sha256:" + entry["sha256"]})
         assets[0]["digest"] = "sha256:" + "0" * 64
         response = mock.MagicMock()
-        response.__enter__.return_value = io.BytesIO(json.dumps({"assets": assets}).encode())
+        release = {"tag_name": manifest["release_tag"], "assets": assets}
+        response.__enter__.return_value = io.BytesIO(json.dumps(release).encode())
         with mock.patch.object(vmp, "urlopen", return_value=response):
             result = vmp.check_remote_manifest(manifest)
         self.assertFalse(result["ok"])
         self.assertEqual(len(result["errors"]), 1)
         self.assertIn("remote digest mismatch", result["errors"][0])
+
+    def test_remote_tag_and_unique_asset_identity_are_required(self):
+        manifest = self._manifest()
+        assets = [
+            {"name": entry["asset"], "digest": "sha256:" + entry["sha256"]}
+            for entry in manifest["targets"].values() if entry["kind"] == "prebuilt"
+        ]
+        tag = manifest["release_tag"]
+        for selected, rows in ((tag, assets), ("wrong", assets), (tag, [*assets, assets[0]])):
+            body = json.dumps({"tag_name": selected, "assets": rows}).encode()
+            with self.subTest(tag=selected, count=len(rows)), mock.patch.object(
+                vmp, "urlopen", return_value=io.BytesIO(body)
+            ):
+                if selected == tag and rows == assets:
+                    self.assertTrue(vmp.check_remote_manifest(manifest)["ok"])
+                else:
+                    with self.assertRaises(vmp.VerificationError):
+                        vmp.check_remote_manifest(manifest)
 
     def test_cli_writes_report_and_returns_failure_for_missing_archive(self):
         manifest = copy.deepcopy(self._manifest())

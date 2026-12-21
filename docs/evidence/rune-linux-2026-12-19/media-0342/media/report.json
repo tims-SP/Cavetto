@@ -1,0 +1,1089 @@
+{
+  "bundleProfile": "release",
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "width": 1152,
+  "height": 1050,
+  "scale": 1.0,
+  "inputs": {
+    "cavetto-dev-host": "78dae45ed47c817c9ef410edf8cf5ae7d1806c3b28d921435e727a1fa5be3aef",
+    "cavetto-dev": "92cccced9253ceda3ed4437e2338fa073eaff155e9a9077a54ceaec7fb350f0e",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "shell.js": "d92920556f01fb2ebaefc84dedf49da20f6e015bb75024a26fe8508473c85ab1",
+    "shell-deck.js": "76f9a27303422969aafc2453ac624148d8b55a0a0a6eb7254e2ba54653fe0b1d",
+    "feed-reader.js": "ac5c70ce8a5926d1ca8d4405e3f470f2be547f2fff11c827ef486f1f2cea2bdf",
+    "staging-board.js": "3b41c558f55d9b6faeca58449da57c7deca5b5ace1245d7d8a0f64385c5e1c30",
+    "file-manager.js": "1a9429b325dec1e6af3923d1a8564e0b99d8bd33935211dd821ad108e241f6b1",
+    "home.js": "e43c3e3f32db56da92e08421f2631be82f89b6f1d1a9d8c77bdf946394ece60c",
+    "images.js": "e9bceee00eebbdc0184e8f123dee7818f2aa18c2933267a7c9aa981d3b47fe93",
+    "books.js": "2ec23232b15062eb095013377cdbe953d27fbc5c109dff6c6c1666fb338a9390",
+    "video.js": "440e19f7560096e6f5683844993c605dec5c6a285c58340d29bccc1ea68d408c"
+  },
+  "captures": {
+    "original": "d1e3641b7f465d75e14574f7e3416ec09c4885992803b81ee8cad8e3f2dd0bd5",
+    "edited": "16ac7cbe98e0e40a7d5f8836b5973cf18c445a8bfbc02855c5f37da71771bd6d",
+    "book": "316b41c978d6c0bab935d2e47f4bd896947b32e53aa9a7229605eb8f658b592e",
+    "frame-0": "a1a9185fd25c73062e1e7143c72fa67b75fec83e371d28f6e67ce48e4ea1df1e",
+    "frame-1": "d9b31b1304c4b514a7ad9860443b6d62a835eaf1f1054640da8d8679d86f8cfb",
+    "paused": "7d95e291b412e6bc7755f4fc07dcc552d8ff77fcf7eb91014d4e0ff3466bb143",
+    "paused-still": "7d95e291b412e6bc7755f4fc07dcc552d8ff77fcf7eb91014d4e0ff3466bb143",
+    "cleared": "6329f120048d377497a55ac062f99c11f8f127b0ca55067fb11c5874a107dc44",
+    "seek": "88755a4f2c8932b8d4cb152da1dde6d6bcb531ce2e81db0b53522559b5acdf34",
+    "seek-still": "88755a4f2c8932b8d4cb152da1dde6d6bcb531ce2e81db0b53522559b5acdf34",
+    "playlist": "f61dd5cb83fd146b2a71ffd7b1d6d1535d3b674b4dde71ac06bacd807027fbc3",
+    "restored": "093b8a12dd977a6be9a07a88b304924e13f9728e2816afefff3fadc6e9f87ebc",
+    "restored-playlist": "20c27ff15f2681e8a72dd9f66d22a958e429e4551afbdc0a41df34d1897d4828",
+    "resumed": "a323b1b75633d261dadb5aeeb6fe0a2df3b3d5b31ccbd4ec1f7abfaa127d314c",
+    "restored-pause": "df1cb4cefd8bebc12fb6831346e00931947fac65c99d4b9ebb016b687b4938a5",
+    "restored-pause-still": "df1cb4cefd8bebc12fb6831346e00931947fac65c99d4b9ebb016b687b4938a5",
+    "unpaused": "0394a8d3455c854c56113a1898305e2095a3991bafa518530f4979f641b50cb8"
+  },
+  "clicks": [
+    {
+      "id": "nav-images",
+      "point": [
+        139,
+        254
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "image-candidate"
+    },
+    {
+      "id": "image-file-next",
+      "point": [
+        985,
+        183
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "image-candidate"
+    },
+    {
+      "id": "image-import",
+      "point": [
+        1077,
+        183
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "image-name"
+    },
+    {
+      "id": "image-import",
+      "point": [
+        1077,
+        183
+      ],
+      "before": 6,
+      "committed": 7,
+      "observed": "image-name"
+    },
+    {
+      "id": "image-prev",
+      "point": [
+        75,
+        551
+      ],
+      "before": 7,
+      "committed": 8,
+      "observed": "image-name"
+    },
+    {
+      "id": "image-rotate",
+      "point": [
+        934,
+        351
+      ],
+      "before": 8,
+      "committed": 9,
+      "observed": "image-status"
+    },
+    {
+      "id": "image-mirror",
+      "point": [
+        999,
+        351
+      ],
+      "before": 9,
+      "committed": 10,
+      "observed": "image-mirror"
+    },
+    {
+      "id": "image-mono",
+      "point": [
+        932,
+        392
+      ],
+      "before": 10,
+      "committed": 11,
+      "observed": "image-mono"
+    },
+    {
+      "id": "image-brighter",
+      "point": [
+        934,
+        307
+      ],
+      "before": 11,
+      "committed": 12,
+      "observed": "image-brightness"
+    },
+    {
+      "id": "image-export",
+      "point": [
+        824,
+        232
+      ],
+      "before": 12,
+      "committed": 13,
+      "observed": "image-status"
+    },
+    {
+      "id": "image-export",
+      "point": [
+        824,
+        250
+      ],
+      "before": 13,
+      "committed": 14,
+      "observed": "image-status"
+    },
+    {
+      "id": "image-remove",
+      "point": [
+        961,
+        511
+      ],
+      "before": 14,
+      "committed": 15,
+      "observed": "image-remove-confirm"
+    },
+    {
+      "id": "image-remove-confirm",
+      "point": [
+        978,
+        625
+      ],
+      "before": 15,
+      "committed": 16,
+      "observed": "image-name"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294,
+        76
+      ],
+      "before": 16,
+      "committed": 17,
+      "observed": "book-candidate"
+    },
+    {
+      "id": "book-file-next",
+      "point": [
+        992,
+        183
+      ],
+      "before": 17,
+      "committed": 18,
+      "observed": "book-candidate"
+    },
+    {
+      "id": "book-import",
+      "point": [
+        1081,
+        183
+      ],
+      "before": 18,
+      "committed": 19,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-page-next",
+      "point": [
+        324,
+        418
+      ],
+      "before": 19,
+      "committed": 20,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-bookmark",
+      "point": [
+        1081,
+        256
+      ],
+      "before": 20,
+      "committed": 21,
+      "observed": "book-bookmark"
+    },
+    {
+      "id": "book-excerpt",
+      "point": [
+        547,
+        418
+      ],
+      "before": 21,
+      "committed": 22,
+      "observed": "book-excerpts"
+    },
+    {
+      "id": "book-page-next",
+      "point": [
+        444,
+        418
+      ],
+      "before": 22,
+      "committed": 23,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-bookmark-prev",
+      "point": [
+        346,
+        465
+      ],
+      "before": 23,
+      "committed": 24,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-page-prev",
+      "point": [
+        337,
+        418
+      ],
+      "before": 24,
+      "committed": 25,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-bookmark-next",
+      "point": [
+        334,
+        465
+      ],
+      "before": 25,
+      "committed": 26,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-page-next",
+      "point": [
+        444,
+        418
+      ],
+      "before": 26,
+      "committed": 27,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-excerpt-return",
+      "point": [
+        345,
+        628
+      ],
+      "before": 27,
+      "committed": 28,
+      "observed": "book-passage"
+    },
+    {
+      "id": "book-import",
+      "point": [
+        1081,
+        183
+      ],
+      "before": 28,
+      "committed": 29,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-excerpt",
+      "point": [
+        427,
+        400
+      ],
+      "before": 29,
+      "committed": 30,
+      "observed": "book-excerpts"
+    },
+    {
+      "id": "book-excerpt-prev",
+      "point": [
+        352,
+        566
+      ],
+      "before": 30,
+      "committed": 31,
+      "observed": "book-excerpt-text"
+    },
+    {
+      "id": "book-export",
+      "point": [
+        564,
+        566
+      ],
+      "before": 31,
+      "committed": 32,
+      "observed": "book-status"
+    },
+    {
+      "id": "book-prev",
+      "point": [
+        83,
+        424
+      ],
+      "before": 32,
+      "committed": 33,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-select",
+      "point": [
+        139,
+        527
+      ],
+      "before": 33,
+      "committed": 34,
+      "observed": "book-bookmark"
+    },
+    {
+      "id": "book-excerpt-next",
+      "point": [
+        461,
+        584
+      ],
+      "before": 34,
+      "committed": 35,
+      "observed": "book-excerpt-text"
+    },
+    {
+      "id": "book-excerpt",
+      "point": [
+        547,
+        418
+      ],
+      "before": 35,
+      "committed": 36,
+      "observed": "book-excerpt-text"
+    },
+    {
+      "id": "book-export",
+      "point": [
+        564,
+        584
+      ],
+      "before": 36,
+      "committed": 37,
+      "observed": "book-status"
+    },
+    {
+      "id": "book-next",
+      "point": [
+        176,
+        424
+      ],
+      "before": 37,
+      "committed": 38,
+      "observed": "book-selection"
+    },
+    {
+      "id": "book-remove",
+      "point": [
+        105,
+        575
+      ],
+      "before": 38,
+      "committed": 39,
+      "observed": "book-remove-confirm"
+    },
+    {
+      "id": "book-remove-confirm",
+      "point": [
+        108,
+        706
+      ],
+      "before": 39,
+      "committed": 40,
+      "observed": "book-count"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        357,
+        76
+      ],
+      "before": 40,
+      "committed": 41,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-file-next",
+      "point": [
+        1005,
+        183
+      ],
+      "before": 41,
+      "committed": 42,
+      "observed": "video-candidate"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087,
+        183
+      ],
+      "before": 42,
+      "committed": 43,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-import",
+      "point": [
+        1087,
+        183
+      ],
+      "before": 43,
+      "committed": 44,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        77,
+        520
+      ],
+      "before": 44,
+      "committed": 45,
+      "observed": "video-subtitle-state"
+    },
+    {
+      "id": "video-clear-subtitle",
+      "point": [
+        217,
+        520
+      ],
+      "before": 45,
+      "committed": 46,
+      "observed": "video-status"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        77,
+        520
+      ],
+      "before": 46,
+      "committed": 47,
+      "observed": "video-subtitle-state"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        316
+      ],
+      "before": 47,
+      "committed": 49,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        690
+      ],
+      "before": 52,
+      "committed": 54,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-clear-subtitle",
+      "point": [
+        217,
+        894
+      ],
+      "before": 54,
+      "committed": 55,
+      "observed": "video-status"
+    },
+    {
+      "id": "video-subtitle",
+      "point": [
+        77,
+        869
+      ],
+      "before": 56,
+      "committed": 58,
+      "observed": "video-caption-text"
+    },
+    {
+      "id": "video-forward",
+      "point": [
+        223,
+        690
+      ],
+      "before": 58,
+      "committed": 60,
+      "observed": "video-position"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294,
+        76
+      ],
+      "before": 60,
+      "committed": 61,
+      "observed": "book-bookmark"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        357,
+        76
+      ],
+      "before": 61,
+      "committed": 62,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-playlist-previous",
+      "point": [
+        339,
+        316
+      ],
+      "before": 62,
+      "committed": 63,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-select",
+      "point": [
+        1010,
+        513
+      ],
+      "before": 63,
+      "committed": 64,
+      "observed": "video-current"
+    },
+    {
+      "id": "video-prev",
+      "point": [
+        951,
+        439
+      ],
+      "before": 64,
+      "committed": 65,
+      "observed": "video-title"
+    },
+    {
+      "id": "video-remove",
+      "point": [
+        982,
+        560
+      ],
+      "before": 65,
+      "committed": 66,
+      "observed": "video-remove-confirm"
+    },
+    {
+      "id": "video-remove-confirm",
+      "point": [
+        978,
+        674
+      ],
+      "before": 66,
+      "committed": 67,
+      "observed": "video-count"
+    },
+    {
+      "id": "nav-images",
+      "point": [
+        139,
+        254
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "image-name"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294,
+        76
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "book-passage"
+    },
+    {
+      "id": "nav-video",
+      "point": [
+        357,
+        76
+      ],
+      "before": 5,
+      "committed": 6,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        334
+      ],
+      "before": 6,
+      "committed": 8,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-pause",
+      "point": [
+        65,
+        708
+      ],
+      "before": 10,
+      "committed": 12,
+      "observed": "video-position"
+    },
+    {
+      "id": "video-play",
+      "point": [
+        59,
+        708
+      ],
+      "before": 12,
+      "committed": 14,
+      "observed": "video-position"
+    },
+    {
+      "id": "nav-books",
+      "point": [
+        294,
+        76
+      ],
+      "before": 18,
+      "committed": 19,
+      "observed": "book-bookmark"
+    }
+  ],
+  "exits": [
+    0,
+    0
+  ],
+  "player": "inline",
+  "audioTarget": "ALSA null + FIFO",
+  "audio": {
+    "started": {
+      "samples": 82308480,
+      "nonzero_samples": 115880,
+      "invalid_samples": 0
+    },
+    "paused": {
+      "nonzero_samples": 0,
+      "seconds": 0.9805905729990627
+    },
+    "seek": {
+      "nonzero_samples": 0,
+      "seconds": 1.013266472997202
+    },
+    "resumed": {
+      "samples": 58939200,
+      "nonzero_samples": 117472,
+      "invalid_samples": 0
+    },
+    "restored-pause": {
+      "nonzero_samples": 0,
+      "seconds": 1.5156750319983985
+    },
+    "unpaused": {
+      "samples": 75964800,
+      "nonzero_samples": 193934,
+      "invalid_samples": 0
+    },
+    "total": {
+      "samples": 616090560,
+      "nonzero_samples": 1375850,
+      "invalid_samples": 0,
+      "peak": 0.092247873544693
+    }
+  },
+  "frames": [
+    "b2614ced13cb8673a6763124b3e22f7f8107e96f3b9a5d4b89b2b65345596657",
+    "ad5a3635b21eb8acf869434afc05947766a6d40b9ac890d895ddc670bdc66921"
+  ],
+  "videoSamples": {
+    "frame-0": {
+      "bounds": [
+        22,
+        284,
+        850,
+        360
+      ],
+      "marker": [
+        252,
+        0,
+        0
+      ],
+      "segment": 0,
+      "contrast": 255,
+      "motion": "b2614ced13cb8673a6763124b3e22f7f8107e96f3b9a5d4b89b2b65345596657"
+    },
+    "frame-1": {
+      "bounds": [
+        22,
+        284,
+        850,
+        360
+      ],
+      "marker": [
+        252,
+        0,
+        0
+      ],
+      "segment": 0,
+      "contrast": 255,
+      "motion": "ad5a3635b21eb8acf869434afc05947766a6d40b9ac890d895ddc670bdc66921"
+    },
+    "paused": {
+      "bounds": [
+        22,
+        284,
+        850,
+        360
+      ],
+      "marker": [
+        252,
+        0,
+        0
+      ],
+      "segment": 0,
+      "contrast": 255,
+      "motion": "6f2b645ffb1baec74f7da6c95be7ba0103629b1ba8a1daca17f54981620c4d98"
+    },
+    "paused-still": {
+      "bounds": [
+        22,
+        284,
+        850,
+        360
+      ],
+      "marker": [
+        252,
+        0,
+        0
+      ],
+      "segment": 0,
+      "contrast": 255,
+      "motion": "6f2b645ffb1baec74f7da6c95be7ba0103629b1ba8a1daca17f54981620c4d98"
+    },
+    "seek": {
+      "bounds": [
+        22,
+        284,
+        850,
+        360
+      ],
+      "marker": [
+        0,
+        0,
+        253
+      ],
+      "segment": 1,
+      "contrast": 255,
+      "motion": "b446330b289916a0f4fa0641aca3cf7651e4c0869e3312b0727fd76c0515e993"
+    },
+    "seek-still": {
+      "bounds": [
+        22,
+        284,
+        850,
+        360
+      ],
+      "marker": [
+        0,
+        0,
+        253
+      ],
+      "segment": 1,
+      "contrast": 255,
+      "motion": "b446330b289916a0f4fa0641aca3cf7651e4c0869e3312b0727fd76c0515e993"
+    },
+    "resumed": {
+      "bounds": [
+        22,
+        302,
+        850,
+        360
+      ],
+      "marker": [
+        0,
+        0,
+        252
+      ],
+      "segment": 1,
+      "contrast": 255,
+      "motion": "2eb9aacdf851d28743625a19e09c3242961af2efddf4c6e8f1230e8c685cf5f8"
+    },
+    "restored-pause": {
+      "bounds": [
+        22,
+        302,
+        850,
+        360
+      ],
+      "marker": [
+        0,
+        0,
+        252
+      ],
+      "segment": 1,
+      "contrast": 255,
+      "motion": "6e95624f853ee653473407a4749dc571391acb036652c6a9d87874898dfd1dc0"
+    },
+    "restored-pause-still": {
+      "bounds": [
+        22,
+        302,
+        850,
+        360
+      ],
+      "marker": [
+        0,
+        0,
+        252
+      ],
+      "segment": 1,
+      "contrast": 255,
+      "motion": "6e95624f853ee653473407a4749dc571391acb036652c6a9d87874898dfd1dc0"
+    },
+    "unpaused": {
+      "bounds": [
+        22,
+        302,
+        850,
+        360
+      ],
+      "marker": [
+        0,
+        253,
+        0
+      ],
+      "segment": 2,
+      "contrast": 255,
+      "motion": "02b6c7c2a761e35c8e48acee8fa5768c7c6dc5ea0156da6cc420050f4fe0dc5d"
+    }
+  },
+  "dispatch": [
+    {
+      "failed_dispatches": 0,
+      "stale_dispatches": 0,
+      "failed_publishes": 0,
+      "events": [
+        {
+          "backend": "rune",
+          "host_event_id": "39",
+          "input_kind": "click",
+          "scene_revision": 41,
+          "target_element_id": "video-file-next",
+          "storeSequence": 40
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "40",
+          "input_kind": "click",
+          "scene_revision": 42,
+          "target_element_id": "video-import",
+          "storeSequence": 41
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "41",
+          "input_kind": "click",
+          "scene_revision": 43,
+          "target_element_id": "video-import",
+          "storeSequence": 42
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "42",
+          "input_kind": "click",
+          "scene_revision": 44,
+          "target_element_id": "video-subtitle",
+          "storeSequence": 43
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "43",
+          "input_kind": "click",
+          "scene_revision": 45,
+          "target_element_id": "video-clear-subtitle",
+          "storeSequence": 44
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "44",
+          "input_kind": "click",
+          "scene_revision": 46,
+          "target_element_id": "video-subtitle",
+          "storeSequence": 45
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "45",
+          "input_kind": "click",
+          "scene_revision": 47,
+          "target_element_id": "video-play",
+          "storeSequence": 46
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "46",
+          "input_kind": "click",
+          "scene_revision": 52,
+          "target_element_id": "video-pause",
+          "storeSequence": 47
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "47",
+          "input_kind": "click",
+          "scene_revision": 54,
+          "target_element_id": "video-clear-subtitle",
+          "storeSequence": 48
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "48",
+          "input_kind": "click",
+          "scene_revision": 56,
+          "target_element_id": "video-subtitle",
+          "storeSequence": 49
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "49",
+          "input_kind": "click",
+          "scene_revision": 58,
+          "target_element_id": "video-forward",
+          "storeSequence": 50
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "52",
+          "input_kind": "click",
+          "scene_revision": 62,
+          "target_element_id": "video-playlist-previous",
+          "storeSequence": 53
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "53",
+          "input_kind": "click",
+          "scene_revision": 63,
+          "target_element_id": "video-select",
+          "storeSequence": 54
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "54",
+          "input_kind": "click",
+          "scene_revision": 64,
+          "target_element_id": "video-prev",
+          "storeSequence": 55
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "55",
+          "input_kind": "click",
+          "scene_revision": 65,
+          "target_element_id": "video-remove",
+          "storeSequence": 56
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "56",
+          "input_kind": "click",
+          "scene_revision": 66,
+          "target_element_id": "video-remove-confirm",
+          "storeSequence": 57
+        }
+      ]
+    },
+    {
+      "failed_dispatches": 0,
+      "stale_dispatches": 0,
+      "failed_publishes": 0,
+      "events": [
+        {
+          "backend": "rune",
+          "host_event_id": "4",
+          "input_kind": "click",
+          "scene_revision": 6,
+          "target_element_id": "video-play",
+          "storeSequence": 62
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "5",
+          "input_kind": "click",
+          "scene_revision": 10,
+          "target_element_id": "video-pause",
+          "storeSequence": 63
+        },
+        {
+          "backend": "rune",
+          "host_event_id": "6",
+          "input_kind": "click",
+          "scene_revision": 12,
+          "target_element_id": "video-play",
+          "storeSequence": 64
+        }
+      ]
+    }
+  ],
+  "fixtures": {
+    "b.mp4": "fbc744d8e60bf94472b15097229e47a0e07de04d096bdedbde958f90d3369de1",
+    "a.mp4": "fbc744d8e60bf94472b15097229e47a0e07de04d096bdedbde958f90d3369de1",
+    "captions.srt": "8b7c75adf1128c116ceb7125a011c8b3b37a5147bf97eb2139ac26ab4afc3c8f",
+    "b.txt": "2bc1031339bf3f33122dc86ccc0323ac2efc02c2ed41fec2b5a18b8a85781c2f",
+    "a.txt": "345c23ee3b414228be2a8c237cb5885dbeed6e84f89b2142ce710eb488dddb33",
+    "b.png": "9bc31d2e387be486310a1e94dab6f030175290b93f0e1eed7369ba9f4c2337a9",
+    "a.jpg": "fb4df3c136dcc458315f9fc45f0eb9dfe69a0993c636b757245180cc52872cd9"
+  },
+  "clientSizes": [
+    [
+      1152,
+      1050
+    ],
+    [
+      1152,
+      1050
+    ]
+  ],
+  "engine": "spidermonkey",
+  "engineVersion": "JavaScript-C153.9.0",
+  "host": "native-window",
+  "image-receipt": {
+    "bytes": 77,
+    "file": "Documents/images/image-9bc31d2e387be486.png",
+    "sha256": "01fe2575645f0e2eb26dbb08edcabc90fefe2c7d0cd03e033bd16edd4848776a",
+    "status": "saved"
+  },
+  "book-receipt": {
+    "bytes": 54,
+    "file": "Documents/books/excerpt-f759d5b61190.md",
+    "sha256": "f759d5b611908ddbd81285a30e7ed04678e06e8bb3bda645b4d5ce840c84dcdb",
+    "status": "saved"
+  },
+  "paused": 4.3,
+  "changedCaptionPixels": 682,
+  "seek": 14.3,
+  "playerReleased": true,
+  "restored": 14.3,
+  "resumed": 14.9,
+  "releasedWhilePlaying": true
+}

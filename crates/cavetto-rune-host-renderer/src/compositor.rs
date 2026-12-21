@@ -1,0 +1,396 @@
+//! Spec: docs/specs/rune-backend.md. CPU content filters consume only an
+//! isolated Rune layer. The default GPU path retains its native layer blur.
+use crate::RuneView;
+use cavetto_scene_mutation::Scene;
+use rune::{
+    compose::{CacheTrim, Compositor, CpuEffectSite, CpuFrame, Frame},
+    effect, App, AppSpec, El,
+};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+
+const CONTENT_BLUR: u32 = 1;
+// Rune folds fully opaque groups into the parent. The last representable
+// alpha below one keeps an overlapping subtree isolated without changing
+// its rounded 8-bit coverage. Do not report this as an app opacity request.
+const ISOLATE: f32 = 1.0_f32.next_down();
+const MAX_SIGMA: f32 = 64.0;
+const PIXEL_BUDGET: usize = 2_097_152;
+
+#[derive(Default)]
+pub(super) struct Filters {
+    attached: bool,
+    requested: Cell<usize>,
+    drawn: Cell<usize>,
+    isolated: RefCell<BTreeSet<u64>>,
+}
+
+impl Filters {
+    pub(super) fn reset(&self) {
+        self.requested.set(0);
+        self.drawn.set(0);
+        self.isolated.borrow_mut().clear();
+    }
+
+    pub(super) fn drawn(&self) -> usize {
+        self.drawn.get()
+    }
+
+    pub(super) fn omitted(&self) -> usize {
+        self.requested.get().saturating_sub(self.drawn())
+    }
+
+    pub(super) fn group_opacity(&self, scene: &Scene, node: u64, mut alpha: f32) -> f32 {
+        if alpha >= 1. || alpha <= 0. {
+            return alpha;
+        }
+        let layers = self.isolated.borrow();
+        if layers.is_empty() {
+            return alpha;
+        }
+        // Rune reports the product over the painted ancestry. Undo each
+        // synthetic factor for descendants as well as the filtered node.
+        for id in std::iter::successors(Some(node), |&id| scene.node(id)?.parent).take(129) {
+            if layers.contains(&id) {
+                alpha = (alpha / ISOLATE).min(1.);
+                if alpha >= 1. {
+                    break;
+                }
+            }
+        }
+        alpha
+    }
+
+    pub(super) fn blur(
+        &self,
+        mut el: El,
+        sigma: f32,
+        accepts_children: bool,
+        node: Option<u64>,
+        group_opacity: Option<f32>,
+    ) -> El {
+        self.requested.set(self.requested.get() + 1);
+        if !self.attached || !accepts_children || !(0. < sigma && sigma <= MAX_SIGMA) {
+            return el;
+        }
+        // layer_opacity calls multiply. Never perturb an app's own fade, or
+        // include the adapter's isolation in a later Motion snapshot.
+        if !group_opacity.is_some_and(|alpha| alpha < 1.) {
+            el = el.layer_opacity(ISOLATE);
+            if let Some(node) = node {
+                self.isolated.borrow_mut().insert(node);
+            }
+        }
+        // An absolute, non-interactive slot runs after the subtree. Bleed
+        // accounts for transparent pixels out to the filter's support.
+        let filter = effect(CONTENT_BLUR)
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .effect_data([sigma, 0., 0., 0.])
+            .effect_bleed((sigma * 3.).ceil())
+            .effect_backdrop(true)
+            .effect_backdrop_bounded(true);
+        el.child(filter)
+    }
+}
+
+impl RuneView {
+    /// Attach the same painter to native and Web windows, including benchmarks.
+    /// A raw offscreen Runtime has no compositor and reports omitted filters.
+    pub fn application(mut self, spec: AppSpec<Self>) -> App<Self> {
+        self.filters.attached = true;
+        spec.with_state(self).compositor(Painter::default())
+    }
+}
+
+type Pixel = [u8; 4];
+
+#[derive(Default)]
+struct Painter {
+    pixels: Vec<Pixel>,
+    scratch: Vec<Pixel>,
+}
+
+impl Compositor<RuneView> for Painter {
+    fn render(&mut self, frame: &mut Frame<'_, RuneView>) {
+        frame.draw_ui();
+    }
+
+    fn supports_cpu(&self) -> bool {
+        true
+    }
+
+    fn render_cpu(&mut self, frame: &mut CpuFrame<'_, RuneView>) {
+        if frame.rt.state.filters.requested.get() == 0 {
+            let _ = frame.draw_ui();
+            return;
+        }
+        let mut budget = PIXEL_BUDGET;
+        let mut count = 0;
+        // Rune can retry a failed paint in degraded mode during device loss.
+        // Only a completed draw may contribute to the published count.
+        let result = frame.draw_ui_with(&mut |site| {
+            if site.mark == CONTENT_BLUR && self.blur(site, &mut budget) {
+                count += 1;
+            }
+        });
+        frame
+            .rt
+            .state
+            .filters
+            .drawn
+            .set(if result.is_ok() { count } else { 0 });
+    }
+
+    fn trim_caches(&mut self, trim: CacheTrim) -> bool {
+        if !matches!(trim, CacheTrim::Active) {
+            *self = Self::default();
+        }
+        false // This compositor owns no GPU resources.
+    }
+}
+
+impl Painter {
+    fn blur(&mut self, site: &mut CpuEffectSite<'_>, budget: &mut usize) -> bool {
+        let sigma = site.data[0] * site.scale;
+        let [_, y, w, h] = site.scissor;
+        let Some(source) = site.backdrop else {
+            return false;
+        };
+        if !site.in_layer
+            || source.rect() != site.scissor
+            || !sigma.is_finite()
+            || sigma <= 0.
+            || sigma > MAX_SIGMA
+            || w == 0
+            || h == 0
+        {
+            return false;
+        }
+        let Some(n) = (w as usize).checked_mul(h as usize) else {
+            return false;
+        };
+        if n > *budget {
+            return false;
+        }
+        *budget -= n;
+        self.pixels.clear();
+        self.scratch.clear();
+        if self.pixels.try_reserve_exact(n).is_err() || self.scratch.try_reserve_exact(n).is_err() {
+            return false;
+        }
+        for row in y..y + h {
+            let Some(bytes) = source.row(row) else {
+                return false;
+            };
+            if bytes.len() != w as usize * 4 {
+                return false;
+            }
+            self.pixels.extend_from_slice(bytes.as_chunks::<4>().0);
+        }
+        self.scratch.resize(n, [0; 4]);
+        let width = w as usize;
+        let height = h as usize;
+        if !filter(&mut self.pixels, &mut self.scratch, width, height, sigma) {
+            return false;
+        }
+        for (row, line) in (y..y + h).zip(self.pixels.chunks_exact(width)) {
+            // Rune bounds the slice to the current scissor, including padding
+            // between successive rows in the underlying layer allocation.
+            let Some(target) = site.target.row_mut(row) else {
+                return false;
+            };
+            target.copy_from_slice(line.as_flattened());
+        }
+        true
+    }
+}
+
+// Three separable box filters approximate a Gaussian. Each axis of a
+// discrete box with radius r has variance r*(r+1)/3. Distribute the target
+// variance over the two nearest radii. All channels remain premultiplied.
+fn filter(pixels: &mut [Pixel], scratch: &mut [Pixel], w: usize, h: usize, sigma: f32) -> bool {
+    let variance = sigma * sigma;
+    let low = ((1. + 4. * variance).sqrt() - 1.) * 0.5;
+    let low = low.floor();
+    let larger = ((variance - low * (low + 1.)) * 3. / (2. * (low + 1.))).round() as usize;
+    if low == 0. && larger == 0 {
+        // A whole-pixel box would over-blur a subpixel transition. Use a
+        // three-tap kernel with the requested variance on each axis.
+        let weight = (variance * 0.5 * 65536.).round() as u32;
+        if weight == 0 {
+            return false;
+        }
+        narrow_transpose(pixels, scratch, w, h, weight);
+        narrow_transpose(scratch, pixels, h, w, weight);
+        return true;
+    }
+    for pass in 0..3 {
+        let radius = low as usize + usize::from(pass < larger);
+        if radius > 0 {
+            box_transpose(pixels, scratch, w, h, radius);
+            box_transpose(scratch, pixels, h, w, radius);
+        }
+    }
+    true
+}
+
+fn narrow_transpose(input: &[Pixel], output: &mut [Pixel], w: usize, h: usize, side: u32) {
+    let center = 65_536 - 2 * side;
+    for (y, row) in input.chunks_exact(w).enumerate() {
+        for (x, pixel) in row.iter().enumerate() {
+            let left = row.get(x.wrapping_sub(1)).copied().unwrap_or_default();
+            let right = row.get(x + 1).copied().unwrap_or_default();
+            output[x * h + y] = std::array::from_fn(|i| {
+                let weighted = u32::from(pixel[i]) * center
+                    + (u32::from(left[i]) + u32::from(right[i])) * side;
+                ((weighted + 32_768) >> 16) as u8
+            });
+        }
+    }
+}
+
+// A moving sum keeps work linear in the number of pixels, even for large
+// radii. Samples beyond the isolated layer are transparent, never adjacent UI.
+fn box_transpose(
+    input: &[Pixel],
+    output: &mut [Pixel],
+    width: usize,
+    height: usize,
+    radius: usize,
+) {
+    let divisor = (2 * radius + 1) as u32;
+    for (y, row) in input.chunks_exact(width).enumerate() {
+        let mut sum = [radius as u32; 4];
+        for pixel in row.iter().take(radius) {
+            for c in 0..4 {
+                sum[c] += u32::from(pixel[c]);
+            }
+        }
+        for x in 0..width {
+            if let Some(incoming) = row.get(x + radius) {
+                for c in 0..4 {
+                    sum[c] += u32::from(incoming[c]);
+                }
+            }
+            output[x * height + y] = sum.map(|v| (v / divisor) as u8);
+            if x >= radius {
+                for c in 0..4 {
+                    sum[c] -= u32::from(row[x - radius][c]);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn isolation_does_not_steal_an_app_fade_or_persist_across_views() {
+        let filters = Filters {
+            attached: true,
+            ..Default::default()
+        };
+        for (id, opacity) in [(1, None), (2, Some(ISOLATE)), (3, Some(0.5))] {
+            let _ = filters.blur(rune::el(), 5., true, Some(id), opacity);
+        }
+        let mut scene = Scene::default();
+        assert_eq!(filters.group_opacity(&scene, 1, ISOLATE), 1.);
+        assert_eq!(filters.group_opacity(&scene, 2, ISOLATE), ISOLATE);
+        assert_eq!(filters.group_opacity(&scene, 3, 0.5), 0.5);
+        assert_eq!(filters.omitted(), 3);
+        use serde_json::json;
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "panel", ""]),
+                json!(["create", 3, "element", "panel", ""]),
+                json!(["create", 4, "element", "panel", ""]),
+                json!(["create", 5, "element", "panel", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["insert", 1, 3, null]),
+                json!(["insert", 1, 4, null]),
+                json!(["insert", 4, 5, null]),
+            ])
+            .unwrap();
+        assert_eq!(filters.group_opacity(&scene, 2, ISOLATE * ISOLATE), ISOLATE);
+        assert_eq!(filters.group_opacity(&scene, 3, ISOLATE * 0.5), 0.5);
+        assert_eq!(filters.group_opacity(&scene, 4, ISOLATE), 1.);
+        let _ = filters.blur(rune::el(), 4., true, Some(4), None);
+        assert_eq!(filters.group_opacity(&scene, 5, ISOLATE * ISOLATE), 1.);
+        filters.reset();
+        assert_eq!(filters.group_opacity(&scene, 1, ISOLATE), ISOLATE);
+        assert_eq!(filters.omitted(), 0);
+    }
+
+    #[test]
+    fn moving_window_matches_transparent_padding_for_rectangular_and_tiny_layers() {
+        for (w, h) in [(1, 1), (3, 1), (4, 7), (121, 28)] {
+            let pixels = (0..w * h)
+                .map(|x| [x as u8, (x * 7) as u8, 100, 255])
+                .collect::<Vec<_>>();
+            for radius in [1, 2, 4, 27, 64] {
+                let mut result = vec![[0; 4]; pixels.len()];
+                box_transpose(&pixels, &mut result, w, h, radius);
+                for y in 0..h {
+                    for x in 0..w {
+                        let a = x.saturating_sub(radius);
+                        let b = w.min(x + radius + 1);
+                        let row = &pixels[y * w + a..y * w + b];
+                        let expected = std::array::from_fn(|i| {
+                            let sum = row.iter().map(|p| usize::from(p[i])).sum::<usize>();
+                            ((sum + radius) / (2 * radius + 1)) as u8
+                        });
+                        assert_eq!(result[x * h + y], expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn smooths_the_seam_and_keeps_both_fields_distinct() {
+        let mut pixels = (0..112 * 48)
+            .map(|n| {
+                let intensity = if n % 112 < 56 { 16 } else { 240 };
+                [intensity, intensity, intensity, 255]
+            })
+            .collect::<Vec<_>>();
+        let mut scratch = vec![[0; 4]; pixels.len()];
+        assert!(filter(&mut pixels, &mut scratch, 112, 48, 6.));
+        let at = |x: usize| pixels[24 * 112 + x][0];
+        let near = at(59) - at(53);
+        assert!(near > 0 && near < 179);
+        assert_eq!(at(84) - at(28), 224);
+        assert!(pixels
+            .iter()
+            .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+    }
+
+    #[test]
+    fn subpixel_animation_does_not_jump_to_a_whole_pixel_blur() {
+        let mut pixels = [[0; 4]; 25];
+        pixels[12] = [255; 4];
+        assert!(filter(&mut pixels, &mut [[0; 4]; 25], 5, 5, 0.25));
+        assert!(pixels[12][3] > 200 && pixels[12][3] < 255);
+        assert_eq!(pixels[11], pixels[13]);
+        assert_eq!(pixels[7], pixels[17]);
+        assert!(pixels[11][3] > 0 && pixels[7][3] > 0);
+    }
+
+    #[test]
+    fn idle_trim_releases_the_cpu_buffers() {
+        let mut painter = Painter {
+            pixels: vec![[0; 4]; 64],
+            scratch: vec![[0; 4]; 64],
+        };
+        assert!(!painter.trim_caches(CacheTrim::Rest { all: true }));
+        assert_eq!(
+            (painter.pixels.capacity(), painter.scratch.capacity()),
+            (0, 0)
+        );
+    }
+}

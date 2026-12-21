@@ -1,7 +1,11 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md (CON-DEV-RUNTIME, CTR-DEV-RUNTIME-DESIGN, CTR-AGENT-OP-0.2)
 //! `cavetto-dev` CLI: unified developer & agent control surface over the Runtime protocol.
 
+mod package;
+mod png_output;
+mod registry;
 mod release;
+mod watch;
 
 use base64::Engine as _;
 use cavetto_control::{
@@ -37,8 +41,9 @@ struct Cli {
     /// Select a running host by PID, session, app, engine or Web Preview URL.
     #[arg(long)]
     target: Option<String>,
-    #[arg(long, env = "CAVETTO_DEV_RUNTIME_TOKEN", default_value = "local-dev-token")]
-    token: String,
+    /// Explicit bearer credential. Local sessions can also authenticate automatically.
+    #[arg(long, env = "CAVETTO_DEV_RUNTIME_TOKEN", hide_env_values = true)]
+    token: Option<String>,
     #[arg(long, default_value = "cli-dev")]
     principal: String,
     #[arg(long)]
@@ -49,6 +54,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Sign, verify and manage independent SDK application packages locally.
+    Package {
+        #[command(subcommand)]
+        command: package::Command,
+    },
+    /// Publish and retrieve signed applications using a local registry.
+    Registry {
+        #[command(subcommand)]
+        command: registry::Command,
+    },
     /// Manage signed Foundation packages locally.
     Release {
         #[command(subcommand)]
@@ -59,6 +74,15 @@ enum Cmd {
         prune: bool,
     },
     Status,
+    /// Read the SDK save result, or wait for a newer result in the same session.
+    Watch {
+        /// Opaque data.cursor from a previous watch response.
+        #[arg(long)]
+        after: Option<watch::Cursor>,
+        /// Maximum wait in milliseconds (default 30000).
+        #[arg(long, requires = "after", value_parser = clap::value_parser!(u64).range(1..=120_000))]
+        timeout_ms: Option<u64>,
+    },
     /// Inspect the connected engine and optionally fail on a mismatch.
     Engine {
         #[arg(long, value_parser = ["spidermonkey"])]
@@ -67,6 +91,9 @@ enum Cmd {
     Acquire {
         #[arg(long, default_value = "controller")]
         role: String,
+        /// Request a lease for 5–3600 seconds. Omit to use the Runtime default.
+        #[arg(long, value_parser = clap::value_parser!(i64).range(5..=3600))]
+        ttl_secs: Option<i64>,
     },
     App {
         #[arg(default_value = "status")]
@@ -168,8 +195,8 @@ enum Cmd {
         timeout_ms: u64,
     },
     Capture {
-        #[arg(long, default_value = "window")]
-        mode: String, // window | offscreen
+        #[arg(long, default_value = "window", value_parser = ["window", "offscreen", "render", "annotated"])]
+        mode: String,
         #[arg(long)]
         width: Option<u32>,
         #[arg(long)]
@@ -202,8 +229,10 @@ enum Cmd {
         sub: String, // catalog | read | expand | history
         target: Option<String>,
     },
+    /// Inspect and control a live debugger. Use detach to clear breakpoints and release a pause.
     Debug {
-        sub: String, // targets | pause | stack | step-over | step-into | step-out | continue | breakpoint | snapshot | set-variable | eval-frame
+        /// targets | pause | stack | step-over | step-into | step-out | continue | detach | breakpoint | snapshot | set-variable | eval-frame
+        sub: String,
         arg1: Option<String>,
         arg2: Option<String>,
         arg3: Option<String>,
@@ -347,6 +376,7 @@ enum Cmd {
         failure_code: Option<String>,
     },
     Matrix,
+    /// Query evidence records. --event host.input.dispatched selects host dispatches.
     Trace {
         #[arg(long)]
         op: Option<String>,
@@ -359,12 +389,10 @@ enum Cmd {
         #[arg(long)]
         limit: Option<u64>,
     },
+    /// Inspect host capabilities. Permission changes target the runtime only.
     Cap {
-        sub: String, // list | grant | revoke | invoke
-        id: Option<String>,
-        action: Option<String>,
-        #[arg(long)]
-        host: Option<String>,
+        #[command(subcommand)]
+        action: CapabilityAction,
     },
     State {
         sub: String, // list | read | edit | dispatch
@@ -439,25 +467,92 @@ enum Cmd {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+    /// Inspect actual render statistics from the latest frame.
     Render {
-        sub: String, // stats | blur-algorithm
-        arg1: Option<String>,
+        #[arg(value_parser = ["stats"])]
+        sub: String,
     },
+    /// Inspect and manage the selected workspace. Use package for installed SDK apps.
     Storage {
-        sub: String, // usage | cleanup | export | uninstall | sync-status
-        #[arg(long)]
-        scope: Option<String>,
-        #[arg(long)]
-        app: Option<String>,
-        #[arg(long)]
-        dest: Option<String>,
-        #[arg(long, value_delimiter = ',')]
-        paths: Option<Vec<String>>,
-        #[arg(long, value_parser = ["retain", "delete-app-data"])]
-        level: Option<String>,
+        #[command(subcommand)]
+        action: StorageAction,
     },
     McpStdio,
     Doctor,
+}
+
+#[derive(Subcommand)]
+enum CapabilityAction {
+    /// List runtime permissions and separate SDK project declarations.
+    List,
+    /// Grant a persistent runtime permission. Leaves app permissions unchanged.
+    Grant {
+        id: String,
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Revoke a runtime permission. Leaves app permissions unchanged.
+    Revoke { id: String },
+    /// Invoke a host capability with the active controller lease.
+    Invoke { id: String, action: Option<String> },
+}
+
+#[derive(Subcommand)]
+enum StorageAction {
+    Usage,
+    /// Clean exactly the selected scope. The default clears all caches.
+    Cleanup {
+        #[arg(long, value_parser = ["system_caches", "system", "all_caches", "caches", "app_caches", "apps", "retained_app_sandbox", "retained"], default_value = "all_caches")]
+        scope: String,
+        #[arg(long)]
+        app: Option<String>,
+    },
+    Export {
+        #[arg(long)]
+        dest: String,
+        #[arg(long, value_delimiter = ',')]
+        paths: Option<Vec<String>>,
+    },
+    Uninstall {
+        #[arg(long)]
+        app: String,
+        #[arg(long, value_parser = ["retain", "delete-app-data"], default_value = "retain")]
+        level: String,
+    },
+    #[command(alias = "sync")]
+    SyncStatus,
+}
+
+impl StorageAction {
+    fn request(&self) -> Result<(&'static str, Value), String> {
+        let valid = |s: &str| !s.trim().is_empty() && !s.contains('\0');
+        match self {
+            Self::Usage => Ok(("storage.usage", json!({}))),
+            Self::SyncStatus => Ok(("storage.sync", json!({}))),
+            Self::Cleanup { scope, app } => {
+                if let Some(id) = app {
+                    if !valid(id) || !matches!(scope.as_str(), "app_caches" | "apps" | "retained_app_sandbox" | "retained") {
+                        return Err("--app requires a non-empty ID and --scope app_caches or retained_app_sandbox".into());
+                    }
+                } else if matches!(scope.as_str(), "retained_app_sandbox" | "retained") {
+                    return Err("retained_app_sandbox requires --app".into());
+                }
+                Ok(("storage.cleanup", json!({"scope":scope, "app":app})))
+            }
+            Self::Export { dest, paths } => {
+                if !valid(dest) || paths.as_ref().is_some_and(|paths| paths.iter().any(|path| !valid(path))) {
+                    return Err("storage export requires a non-empty destination and valid paths".into());
+                }
+                Ok(("storage.export", json!({"destDir":dest, "paths":paths})))
+            }
+            Self::Uninstall { app, level } => {
+                if !valid(app) {
+                    return Err("storage uninstall requires a non-empty --app".into());
+                }
+                Ok(("storage.uninstall", json!({"app":app, "level":level})))
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -470,12 +565,7 @@ struct CachedLease {
 }
 
 fn lease_cache_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir).join("cavetto").join("leases");
-        }
-    }
-    std::env::temp_dir().join("cavetto-leases")
+    cavetto_control::runtime_dir().join("leases")
 }
 
 fn lease_cache_path_in(dir: &Path, endpoint: &str, principal: &str) -> PathBuf {
@@ -493,12 +583,17 @@ fn lease_cache_path_in(dir: &Path, endpoint: &str, principal: &str) -> PathBuf {
     dir.join(format!("lease-{hash:016x}.json"))
 }
 
-fn load_cached_lease_in(dir: &Path, endpoint: &str, principal: &str) -> Option<u64> {
+fn load_cached_lease_in(dir: &Path, endpoint: &str, principal: &str, session: Option<&str>) -> Option<u64> {
     let p = lease_cache_path_in(dir, endpoint, principal);
+    let metadata = p.symlink_metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > 65536 {
+        return None;
+    }
     let raw = fs::read_to_string(p).ok()?;
     let cached: CachedLease = serde_json::from_str(&raw).ok()?;
     if cached.endpoint.trim_end_matches('/') == endpoint.trim_end_matches('/')
         && cached.principal == principal
+        && session.is_none_or(|expected| cached.session_id.as_deref() == Some(expected))
     {
         Some(cached.lease_epoch)
     } else {
@@ -513,7 +608,6 @@ fn save_cached_lease_in(
     session_id: Option<&str>,
     lease_epoch: u64,
 ) {
-    let _ = fs::create_dir_all(dir);
     let p = lease_cache_path_in(dir, endpoint, principal);
     let entry = CachedLease {
         endpoint: endpoint.trim_end_matches('/').to_string(),
@@ -522,7 +616,9 @@ fn save_cached_lease_in(
         lease_epoch,
     };
     if let Ok(json) = serde_json::to_string_pretty(&entry) {
-        let _ = fs::write(p, json);
+        if let Err(error) = cavetto_control::write_private_record(&p, json.as_bytes()) {
+            eprintln!("cannot cache controller lease: {error}");
+        }
     }
 }
 
@@ -535,6 +631,17 @@ fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
     // An explicit selector wins over an inherited CAVETTO_DEV_RUNTIME_ENDPOINT.
     if cli.target.is_none() {
         if let Some(ref ep) = cli.endpoint {
+            // Only normalize the operator's explicit localhost spelling.
+            // Never resolve a hostname from project-supplied metadata.
+            for prefix in ["http://", "https://"] {
+                if let Some(raw) = ep.strip_prefix(prefix).and_then(|s| s.strip_prefix("localhost:")) {
+                    let port = raw.trim_end_matches('/').parse::<u16>().map_err(|_| "invalid localhost port")?;
+                    if port == 0 {
+                        return Err("expected a non-zero localhost port".into());
+                    }
+                    return Ok(format!("{prefix}127.0.0.1:{port}"));
+                }
+            }
             return Ok(ep.clone());
         }
         let local_ready = PathBuf::from(".cavetto/runtime-ready.json");
@@ -585,6 +692,73 @@ fn resolve_endpoint(cli: &Cli) -> Result<String, String> {
     }
 }
 
+// A project can supply a ready file, but never a credential destination.
+// Explicit remote access requires an independently selected HTTPS endpoint.
+fn local_registration(cli: &Cli, endpoint: &str) -> Option<RuntimeReadyDescriptor> {
+    if let Some(path) = &cli.ready_file {
+        load_ready_file(path).filter(|d| d.rpc_endpoint == endpoint)
+    } else {
+        discover_ready_targets(&default_ready_dir(), false).into_iter()
+            .find(|d| d.rpc_endpoint == endpoint.trim_end_matches('/'))
+    }
+}
+
+fn control_credential(cli: &Cli, endpoint: &str) -> Result<String, String> {
+    let local = cavetto_control::is_local_endpoint(endpoint);
+    if !local {
+        let explicit = cli.target.is_none() && cli.ready_file.is_none()
+            && cli.endpoint.as_deref() == Some(endpoint);
+        let secure = reqwest::Url::parse(endpoint).is_ok_and(|url| {
+            url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty()
+                && url.password().is_none() && url.query().is_none() && url.fragment().is_none()
+        });
+        if !explicit || !secure {
+            return Err("select a remote HTTPS target explicitly with --endpoint".into());
+        }
+    }
+    if let Some(token) = &cli.token {
+        if token.is_empty() || token.len() > 1024 || !token.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("invalid control credential".into());
+        }
+        return Ok(token.clone());
+    }
+    let registered = local_registration(cli, endpoint);
+    registered.as_ref().and_then(cavetto_control::local_credential)
+        .ok_or_else(|| "no private credential for this session. Check the selected target or supply CAVETTO_DEV_RUNTIME_TOKEN".into())
+}
+
+fn control_client(endpoint: &str, deadline: Duration) -> Result<reqwest::blocking::Client, String> {
+    let mut builder = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(deadline);
+    if cavetto_control::is_local_endpoint(endpoint) {
+        builder = builder.no_proxy()
+            .danger_accept_invalid_certs(allow_loopback_certificate(endpoint));
+    }
+    builder.build().map_err(|e| e.to_string())
+}
+
+fn local_source_map(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    const LIMIT: u64 = 16 << 20;
+    let invalid = || format!("Expected a regular UTF-8 source map up to 16 MiB at {}", path.display());
+    let io_error = |e: io::Error| format!("Cannot read {}: {e}", path.display());
+    if !path.symlink_metadata().map_err(io_error)?.is_file() {
+        return Err(invalid());
+    }
+    let file = fs::File::open(path).map_err(io_error)?;
+    let metadata = file.metadata().map_err(io_error)?;
+    if !metadata.is_file() || metadata.len() > LIMIT {
+        return Err(invalid());
+    }
+    let mut raw = String::new();
+    file.take(LIMIT + 1).read_to_string(&mut raw).map_err(io_error)?;
+    if raw.len() as u64 > LIMIT {
+        return Err(invalid());
+    }
+    Ok(raw)
+}
+
 fn rpc(cli: &Cli, method: &str, params: Value) -> Result<Value, String> {
     rpc_at(cli, &resolve_endpoint(cli)?, method, params)
 }
@@ -595,20 +769,20 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
         if method == "session.lease.acquire" {
             None
         } else {
-            load_cached_lease_in(&lease_dir, endpoint, &cli.principal)
+            let target = local_registration(cli, endpoint);
+            load_cached_lease_in(&lease_dir, endpoint, &cli.principal, target.as_ref().map(|d| d.session_id.as_str()))
         }
     });
     // Module updates can fall back to a cold reload of isolated Web Workers.
     // Keep ordinary inspection and input on the shorter RPC deadline.
     let timeout_secs = match method {
         "app.reload" | "app.update.reload" | "app.update.module" => 40,
+        "ui.wait" => params.get("timeoutMs").and_then(Value::as_u64)
+            .unwrap_or(8_000).min(120_000).div_ceil(1000) + 5,
         _ => 15,
     };
-    let client = reqwest::blocking::Client::builder()
-        .danger_accept_invalid_certs(allow_loopback_certificate(endpoint))
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let token = control_credential(cli, endpoint)?;
+    let client = control_client(endpoint, Duration::from_secs(timeout_secs))?;
     let body = RuntimeRequest {
         request_id: format!("cli-{}", uuid::Uuid::new_v4()),
         principal_id: cli.principal.clone(),
@@ -616,22 +790,8 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
         method: method.to_owned(),
         params,
     };
-    let url = rpc_url(endpoint);
-    let resp = client
-        .post(url)
-        .header("Authorization", format!("Bearer {}", cli.token))
-        .json(&body)
-        .send()
-        .map_err(|e| format!("failed reaching {endpoint}: {e}"))?;
-    let status = resp.status();
-    let mut val = resp.json::<Value>().map_err(|e| format!("HTTP {status}: {e}"))?;
-    if !status.is_success() {
-        if !val.is_object() {
-            return Err(format!("HTTP {status}: {val}"));
-        }
-        val["ok"] = json!(false);
-        val["httpStatus"] = json!(status.as_u16());
-    }
+    let request = client.post(rpc_url(endpoint)).bearer_auth(&token);
+    let val = send_rpc(request, endpoint, &body)?;
     if method == "session.lease.acquire" && val.get("ok").and_then(Value::as_bool) == Some(true) {
         if let Some(ep) = val["data"]["lease_epoch"].as_u64() {
             save_cached_lease_in(
@@ -642,6 +802,27 @@ fn rpc_at(cli: &Cli, endpoint: &str, method: &str, params: Value) -> Result<Valu
                 ep,
             );
         }
+    }
+    Ok(val)
+}
+
+fn send_rpc(
+    request: reqwest::blocking::RequestBuilder,
+    endpoint: &str,
+    body: &RuntimeRequest,
+) -> Result<Value, String> {
+    let resp = request
+        .json(body)
+        .send()
+        .map_err(|e| format!("failed reaching {endpoint}: {e}"))?;
+    let status = resp.status();
+    let mut val = resp.json::<Value>().map_err(|e| format!("HTTP {status}: {e}"))?;
+    if !status.is_success() {
+        if !val.is_object() {
+            return Err(format!("HTTP {status}: {val}"));
+        }
+        val["ok"] = json!(false);
+        val["httpStatus"] = json!(status.as_u16());
     }
     Ok(val)
 }
@@ -729,6 +910,16 @@ fn source_bundle(path: &Path, revision: Option<&str>, target: &Value) -> Result<
     }))
 }
 
+/// A pipeline consumer may finish before we do. A closed pipe is normal,
+/// but a full filesystem or a failed flush must be reported to the caller.
+fn output_line(mut destination: impl Write, line: &str) -> io::Result<bool> {
+    match writeln!(destination, "{line}").and_then(|()| destination.flush()) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn main() {
     let builder = std::thread::Builder::new()
         .name("cavetto-dev-cli".to_string())
@@ -739,7 +930,10 @@ fn main() {
             match run(&cli) {
                 Ok(val) => {
                     if !matches!(cli.cmd, Cmd::McpStdio) {
-                        println!("{}", render(&val, cli.format));
+                        if let Err(err) = output_line(io::stdout().lock(), &render(&val, cli.format)) {
+                            let _ = writeln!(io::stderr().lock(), "cavetto-dev output error: {err}");
+                            return 1;
+                        }
                     }
                     if val.get("ok").and_then(Value::as_bool) == Some(false) {
                         2
@@ -748,7 +942,7 @@ fn main() {
                     }
                 }
                 Err(err) => {
-                    eprintln!("cavetto-dev error: {err}");
+                    let _ = writeln!(io::stderr().lock(), "cavetto-dev error: {err}");
                     1
                 }
             }
@@ -760,8 +954,18 @@ fn main() {
     }
 }
 
+fn acquire_params(role: &str, ttl_secs: Option<i64>) -> Value {
+    let mut params = json!({ "role": role });
+    if let Some(ttl) = ttl_secs {
+        params["ttlSecs"] = ttl.into();
+    }
+    params
+}
+
 fn run(cli: &Cli) -> Result<Value, String> {
     match &cli.cmd {
+        Cmd::Package { command } => package::run(command).map_err(|error| format!("{error:#}")),
+        Cmd::Registry { command } => registry::run(command).map_err(registry::diagnostic),
         Cmd::Release { command } => release::run(command),
         Cmd::Targets { prune } => {
             let live = discover_ready_targets(&default_ready_dir(), *prune);
@@ -770,7 +974,8 @@ fn run(cli: &Cli) -> Result<Value, String> {
         }
         Cmd::Engine { expect } => checked_target(cli, &resolve_endpoint(cli)?, expect.as_deref()),
         Cmd::Status => rpc(cli, "session.status", json!({})),
-        Cmd::Acquire { role } => rpc(cli, "session.lease.acquire", json!({ "role": role })),
+        Cmd::Watch { after, timeout_ms } => watch::run(cli, after.as_ref(), timeout_ms.unwrap_or(30_000)),
+        Cmd::Acquire { role, ttl_secs } => rpc(cli, "session.lease.acquire", acquire_params(role, *ttl_secs)),
         Cmd::Capabilities => rpc(cli, "session.capabilities", json!({})),
         Cmd::App { sub, source_file: Some(path), revision, .. } => {
             let method = match sub.as_str() {
@@ -995,48 +1200,24 @@ fn run(cli: &Cli) -> Result<Value, String> {
             scale,
             out,
         } => {
-            let mut res = if mode == "offscreen" || mode == "render" {
-                rpc(
-                    cli,
-                    "capture.render",
-                    json!({
-                        "width": width,
-                        "height": height,
-                        "scaleFactor": scale,
-                    }),
-                )?
-            } else if mode == "annotated" {
-                rpc(
-                    cli,
-                    "capture.annotated",
-                    json!({
-                        "width": width,
-                        "height": height,
-                        "scaleFactor": scale,
-                    }),
-                )?
-            } else {
-                rpc(cli, "ui.capture_frame", json!({}))?
+            let (method, kind) = match mode.as_str() {
+                "window" => ("ui.capture_frame", "frame_png"),
+                "offscreen" | "render" => ("capture.render", "render_png"),
+                "annotated" => ("capture.annotated", "annotated_png"),
+                _ => return Err(format!("unknown capture mode '{mode}'")),
             };
-            if let Some(p) = out {
-                if let Some(rel_key) = res["data"]["artifact"]["relative_key"].as_str() {
-                    let read_res = rpc(cli, "evidence.artifact.read", json!({ "relativeKey": rel_key }))?;
-                    if let Some(b64) = read_res["data"]["bytesBase64"].as_str() {
-                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
-                            if let Some(parent) = p.parent() {
-                                if !parent.as_os_str().is_empty() {
-                                    let _ = fs::create_dir_all(parent);
-                                }
-                            }
-                            fs::write(p, &bytes).map_err(|e| format!("write PNG '{}': {e}", p.display()))?;
-                            if let Some(obj) = res["data"].as_object_mut() {
-                                obj.insert("savedPath".into(), json!(p.to_string_lossy()));
-                            }
-                        }
-                    }
+            let params = if mode == "window" {
+                if width.is_some() || height.is_some() || scale.is_some() {
+                    return Err("window capture uses actual dimensions; omit --width, --height and --scale".into());
                 }
-                let txt = serde_json::to_string_pretty(&res).unwrap();
-                let _ = fs::write(p.with_extension("json"), txt);
+                json!({})
+            } else {
+                json!({ "width": width, "height": height, "scaleFactor": scale })
+            };
+            let mut res = rpc(cli, method, params)?;
+            if let Some(path) = out {
+                png_output::save(cli, &mut res, path, kind)
+                    .map_err(|e| format!("save capture '{}': {e:#}", path.display()))?;
             }
             Ok(res)
         }
@@ -1051,7 +1232,15 @@ fn run(cli: &Cli) -> Result<Value, String> {
             max_channel_diff,
             max_mismatch_ratio,
         } => {
-            let res = match sub.as_str() {
+            if sub == "update" && out_diff.is_some() {
+                return Err("golden update has no diff output; use compare or diff".into());
+            }
+            if let Some(output) = out_diff {
+                for input in [expected, actual, manifest].into_iter().flatten() {
+                    png_output::protect_input(output, input).map_err(|e| e.to_string())?;
+                }
+            }
+            let mut res = match sub.as_str() {
                 "compare" => rpc(
                     cli,
                     "golden.compare",
@@ -1060,6 +1249,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                         "entryName": entry,
                         "actualPath": actual.as_ref().map(|p| p.to_string_lossy().into_owned()),
                         "allowMismatch": *allow_mismatch,
+                        "persistArtifacts": out_diff.is_some(),
                     }),
                 )?,
                 "diff" => rpc(
@@ -1083,20 +1273,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 )?,
                 other => return Err(format!("unknown golden subcommand '{other}' (expected compare|diff|update)")),
             };
-            if let Some(p) = out_diff {
-                if let Some(rel_key) = res["data"]["diffArtifact"]["relative_key"].as_str() {
-                    let read_res = rpc(cli, "evidence.artifact.read", json!({ "relativeKey": rel_key }))?;
-                    if let Some(b64) = read_res["data"]["bytesBase64"].as_str() {
-                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
-                            if let Some(parent) = p.parent() {
-                                if !parent.as_os_str().is_empty() {
-                                    let _ = fs::create_dir_all(parent);
-                                }
-                            }
-                            fs::write(p, &bytes).map_err(|e| format!("write diff PNG '{}': {e}", p.display()))?;
-                        }
-                    }
-                }
+            if let Some(path) = out_diff {
+                png_output::save(cli, &mut res, path, "golden_diff_png")
+                    .map_err(|e| format!("save diff '{}': {e:#}", path.display()))?;
             }
             Ok(res)
         }
@@ -1177,7 +1356,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 rpc(
                     cli,
                     "debug.sourcemap.load",
-                    json!({ "mapPath": mp.to_string_lossy().into_owned() }),
+                    json!({ "mapJson": local_source_map(mp)? }),
                 )
             } else {
                 rpc(
@@ -1379,6 +1558,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
         Cmd::Debug { sub, arg1, arg2, arg3, revision } => match sub.as_str() {
             "targets" => rpc(cli, "debug.targets.list", json!({})),
             "pause" => rpc(cli, "debug.pause", json!({})),
+            "detach" => rpc(cli, "debug.detach", json!({})),
             "stack" => rpc(cli, "debug.stack", json!({ "pauseId": arg1 })),
             "step-over" => rpc(cli, "debug.step_over", json!({ "pauseId": arg1, "commandSeq": 2 })),
             "step-into" => rpc(cli, "debug.step_into", json!({ "pauseId": arg1, "commandSeq": 2 })),
@@ -1389,7 +1569,8 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "debug.breakpoints.set",
                 json!({
                     "file": arg1,
-                    "line": arg2.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(1)
+                    "line": arg2.as_deref().unwrap_or("1").parse::<u32>()
+                        .map_err(|_| "debug breakpoint expects a positive line number".to_owned())?
                 }),
             ),
             "snapshot" => rpc(cli, "debug.snapshot", json!({})),
@@ -1413,7 +1594,8 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "debug.eval_frame",
                 json!({
                     "pauseId": arg1,
-                    "frameIndex": arg2.as_deref().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                    "frameIndex": arg2.as_deref().unwrap_or("0").parse::<u32>()
+                        .map_err(|_| "debug eval-frame expects a nonnegative frame index".to_owned())?,
                     "expression": arg3,
                     "expectedCodeRevision": revision,
                 }),
@@ -1437,27 +1619,21 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 "limit": limit
             }),
         ),
-        Cmd::Cap {
-            sub,
-            id,
-            action,
-            host,
-        } => match sub.as_str() {
-            "list" => rpc(cli, "capability.list", json!({})),
-            "grant" => {
+        Cmd::Cap { action } => match action {
+            CapabilityAction::List => rpc(cli, "capability.list", json!({})),
+            CapabilityAction::Grant { id, host } => {
                 let scope = match host {
                     Some(h) => json!({"kind": "host_locked", "hosts": [h]}),
                     None => json!({"kind": "persistent"}),
                 };
                 rpc(cli, "capability.grant", json!({ "capabilityId": id, "scope": scope }))
             }
-            "revoke" => rpc(cli, "capability.revoke", json!({ "capabilityId": id })),
-            "invoke" => rpc(
+            CapabilityAction::Revoke { id } => rpc(cli, "capability.revoke", json!({ "capabilityId": id })),
+            CapabilityAction::Invoke { id, action } => rpc(
                 cli,
                 "capability.invoke",
                 json!({ "capabilityId": id, "action": action.as_deref().unwrap_or("invoke"), "args": {} }),
             ),
-            other => Err(format!("unknown cap subcommand '{other}'")),
         },
         Cmd::State { sub, target, arg1, arg2, expected_revision, file } => match sub.as_str() {
             "list" => rpc(cli, "state.list", json!({})),
@@ -1640,70 +1816,16 @@ fn run(cli: &Cli) -> Result<Value, String> {
             }
             other => Err(format!("unknown motion subcommand '{other}'")),
         },
-        Cmd::Render { sub, arg1 } => match sub.as_str() {
-            "stats" => rpc(cli, "render.stats", json!({})),
-            "blur-algorithm" | "blur_algorithm" | "blur" => rpc(
-                cli,
-                "render.set_blur_override",
-                json!({ "algorithm": arg1.as_deref().unwrap_or("auto") }),
-            ),
-            other => Err(format!("unknown render subcommand '{other}' (expected stats | blur-algorithm)")),
-        },
-        Cmd::Storage {
-            sub,
-            scope,
-            app,
-            dest,
-            paths,
-            level,
-        } => match sub.as_str() {
-            "usage" => rpc(cli, "storage.usage", json!({})),
-            "cleanup" => rpc(
-                cli,
-                "storage.cleanup",
-                json!({
-                    "scope": scope.as_deref().unwrap_or("all_caches"),
-                    "app": app,
-                }),
-            ),
-            "export" => {
-                let dest_dir = dest
-                    .as_deref()
-                    .ok_or("storage export requires --dest <dir>")?;
-                rpc(
-                    cli,
-                    "storage.export",
-                    json!({
-                        "destDir": dest_dir,
-                        "paths": paths,
-                    }),
-                )
-            }
-            "uninstall" => {
-                let target_app = app
-                    .as_deref()
-                    .ok_or("storage uninstall requires --app <id>")?;
-                rpc(
-                    cli,
-                    "storage.uninstall",
-                    json!({
-                        "app": target_app,
-                        "level": level.as_deref().unwrap_or("retain"),
-                    }),
-                )
-            }
-            "sync-status" | "sync" => rpc(cli, "storage.sync", json!({})),
-            other => Err(format!(
-                "unknown storage subcommand '{other}' (expected usage | cleanup | export | uninstall | sync-status)"
-            )),
-        },
+        Cmd::Render { sub: _ } => rpc(cli, "render.stats", json!({})),
+        Cmd::Storage { action } => {
+            let (method, params) = action.request()?;
+            rpc(cli, method, params)
+        }
         Cmd::McpStdio => {
             let endpoint = resolve_endpoint(cli)?;
             let url = mcp_url(&endpoint);
-            let client = reqwest::blocking::Client::builder()
-                .danger_accept_invalid_certs(allow_loopback_certificate(&endpoint))
-                .build()
-                .map_err(|e| e.to_string())?;
+            let token = control_credential(cli, &endpoint)?;
+            let client = control_client(&endpoint, Duration::from_secs(60))?;
             let stdin = io::stdin();
             let mut stdout = io::stdout();
             for line in stdin.lock().lines() {
@@ -1712,39 +1834,35 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     continue;
                 }
                 let req: Value = serde_json::from_str(&l).unwrap_or(json!({}));
-                match client
+                let reply = match client
                     .post(&url)
-                    .header("Authorization", format!("Bearer {}", cli.token))
+                    .bearer_auth(&token)
                     .json(&req)
                     .send()
                     .and_then(|r| r.text())
                 {
                     Ok(txt) if txt.is_empty() => continue,
-                    Ok(txt) => {
-                        let _ = writeln!(stdout, "{txt}");
-                        let _ = stdout.flush();
-                    }
-                    Err(e) => {
-                        let _ = writeln!(stdout, "{}", json!({"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":e.to_string()}}));
-                        let _ = stdout.flush();
-                    }
+                    Ok(txt) => txt,
+                    Err(e) => json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32000,"message":e.to_string()}}).to_string(),
+                };
+                if !output_line(&mut stdout, &reply).map_err(|e| format!("writing MCP reply: {e}"))? {
+                    break;
                 }
             }
             Ok(json!({ "ok": true }))
         }
         Cmd::Doctor => {
-            let zed = PathBuf::from(".zed-source/Cargo.toml").exists();
-            let xvfb = std::env::var("DISPLAY").ok();
             let live = discover_ready_targets(&default_ready_dir(), false);
-            let resolved = resolve_endpoint(cli).ok();
-            let status = resolved.as_ref().map(|ep| {
-                rpc_at(cli, ep, "session.status", json!({}))
-                    .unwrap_or_else(|e| json!({"ok": false, "error": e}))
-            }).unwrap_or(Value::Null);
+            let resolved = resolve_endpoint(cli);
+            let status = resolved.as_ref().map_err(Clone::clone)
+                .and_then(|ep| rpc_at(cli, ep, "session.status", json!({})))
+                .unwrap_or_else(|e| json!({"ok": false, "error": e}));
             Ok(json!({
-                "zed_v1_30_2_staged": zed,
-                "display": xvfb,
-                "resolved_endpoint": resolved,
+                "display": std::env::var("DISPLAY").ok(),
+                "wayland_display": std::env::var("WAYLAND_DISPLAY").ok(),
+                "resolved_endpoint": resolved.ok().filter(|ep| reqwest::Url::parse(ep).is_ok_and(|url|
+                    url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none()
+                )),
                 "session_id": status["sessionId"],
                 "preview_url": status["data"]["app"]["preview_url"],
                 "target": status["data"]["target"],
@@ -1759,6 +1877,75 @@ fn run(cli: &Cli) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_stops_when_the_reader_leaves_and_reports_other_failures() {
+        struct FailingWriter(io::ErrorKind, bool);
+        impl Write for FailingWriter {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.1 { Ok(bytes.len()) } else { Err(self.0.into()) }
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(self.0.into())
+            }
+        }
+        let mut bytes = Vec::new();
+        assert!(output_line(&mut bytes, "one").unwrap());
+        assert_eq!(bytes, b"one\n");
+        for flush in [true, false] {
+            assert!(!output_line(FailingWriter(io::ErrorKind::BrokenPipe, flush), "two").unwrap());
+            let failure = output_line(FailingWriter(io::ErrorKind::StorageFull, flush), "three");
+            assert_eq!(failure.unwrap_err().kind(), io::ErrorKind::StorageFull);
+        }
+    }
+
+    #[test]
+    fn doctor_explains_missing_targets_and_never_echoes_endpoint_secrets() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("absent.json");
+        let cli = Cli::parse_from(["cli", "--ready-file", missing.to_str().unwrap(), "doctor"]);
+        let diagnosis = run(&cli).unwrap();
+        assert!(diagnosis["connection_error"].as_str().unwrap().contains("ready file"));
+        assert!(diagnosis["target"].is_null() && diagnosis["resolved_endpoint"].is_null());
+        assert!(diagnosis.get("zed_v1_30_2_staged").is_none());
+        let cli = Cli::parse_from(["cli", "--endpoint", "https://example.invalid/?key=private-value", "doctor"]);
+        let diagnosis = run(&cli).unwrap();
+        assert!(diagnosis["resolved_endpoint"].is_null());
+        assert!(!diagnosis.to_string().contains("private-value"));
+    }
+
+    #[test]
+    fn acquire_keeps_default_ttl_and_allows_short_preview_leases() {
+        let parse = |args: &[&str]| {
+            let cli = Cli::try_parse_from(args).unwrap();
+            let Cmd::Acquire { role, ttl_secs } = cli.cmd else { panic!("expected acquire") };
+            acquire_params(&role, ttl_secs)
+        };
+        assert_eq!(parse(&["cli", "acquire"]), json!({"role":"controller"}));
+        assert_eq!(
+            parse(&["cli", "acquire", "--ttl-secs", "5"]),
+            json!({"role":"controller", "ttlSecs":5}),
+        );
+        assert_eq!(
+            parse(&["cli", "acquire", "--role", "owner", "--ttl-secs=3600"]),
+            json!({"role":"owner", "ttlSecs":3600}),
+        );
+        for ttl in ["0", "4", "-1", "3601", "1.5", "abc"] {
+            assert!(Cli::try_parse_from(["cli", "acquire", "--ttl-secs", ttl]).is_err());
+        }
+    }
+
+    #[test]
+    fn capability_changes_reject_unused_targets() {
+        for args in [
+            vec!["grant", "storage.app", "board"],
+            vec!["revoke", "storage.app", "board"],
+            vec!["revoke", "storage.app", "--host", "example.org"],
+            vec!["grant"],
+        ] {
+            assert!(Cli::try_parse_from(["cli", "cap"].into_iter().chain(args)).is_err());
+        }
+    }
 
     #[test]
     fn source_options_are_unambiguous() {
@@ -1795,13 +1982,60 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cavetto-cli-lease-test-{}", uuid::Uuid::new_v4()));
         save_cached_lease_in(&dir, "https://127.0.0.1:41234/", "cli-dev", Some("sess-1"), 7);
         assert_eq!(
-            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "cli-dev"),
+            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "cli-dev", Some("sess-1")),
             Some(7)
         );
         assert_eq!(
-            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "other-user"),
+            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "other-user", None),
             None
         );
-        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            load_cached_lease_in(&dir, "https://127.0.0.1:41234", "cli-dev", Some("sess-2")),
+            None
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reject_unclear_storage_changes_before_rpc() {
+        let check = |args: &[&str]| {
+            let Ok(Cli { cmd: Cmd::Storage { action }, .. }) =
+                Cli::try_parse_from(["cli","storage"].iter().chain(args).copied()) else { return None };
+            action.request().ok()
+        };
+        for bad in [
+            &["cleanup", "--app", "images"][..],
+            &["cleanup", "--scope", "system", "--app", "files"],
+            &["cleanup", "--scope", "retained"],
+            &["cleanup", "--paths", "Home"],
+            &["usage", "--app", "files"],
+            &["export", "--dest", "/dest", "--paths", "file,"],
+            &["export", "--dest", "/dest", "--scope", "app_caches"],
+            &["uninstall", "--app", " "],
+        ] {
+            assert!(check(bad).is_none(), "{bad:?}");
+        }
+        assert_eq!(check(&["cleanup", "--scope", "apps", "--app", "images"]).unwrap().1,
+                   json!({"app":"images","scope":"apps"}));
+        assert_eq!(check(&["sync"]).unwrap().0, "storage.sync");
+    }
+
+    #[test]
+    fn explicit_credentials_require_a_trusted_destination() {
+        let mut cli = Cli::try_parse_from(["cli","--endpoint","http://localhost:8790/","--token","chosen","acquire"]).unwrap();
+        let local = resolve_endpoint(&cli).unwrap();
+        assert_eq!(local, "http://127.0.0.1:8790");
+        assert_eq!(control_credential(&cli, &local).unwrap(), "chosen");
+        for target in ["http://example.org", "https://owner@example.org", "https://example.org/?token", "https://example.org/#id"] {
+            cli.endpoint = Some(target.into());
+            assert!(control_credential(&cli, target).is_err(), "{target}");
+        }
+        let remote = "https://example.org";
+        cli.endpoint = Some(remote.into());
+        assert!(control_credential(&cli, remote).is_ok());
+        cli.ready_file = Some("project.json".into());
+        assert!(control_credential(&cli, remote).is_err());
+        cli.token = Some("not a bearer".into());
+        assert!(control_credential(&cli, &local).is_err());
     }
 }

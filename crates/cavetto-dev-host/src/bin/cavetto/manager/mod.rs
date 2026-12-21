@@ -1,0 +1,453 @@
+//! Spec: docs/specs/runtime-and-core.md, docs/specs/rune-backend.md.
+//! Native installation authority. A separate window and process isolate the
+//! confirmation buttons from application JS, RPC and developer hot reload.
+mod model;
+mod registry;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use super::DESKTOP_ID;
+use anyhow::{bail, ensure, Context, Result};
+use cavetto_capability_gateway::{FileDialog, FileDialogResult, InstallationFile};
+use cavetto_dev_host::desktop::{launch_app, matches_visible_click};
+use cavetto_install::Lease;
+use cavetto_rune_host_renderer::RuneUiBackend;
+use cavetto_scene_mutation::{
+    contract::HostEvent,
+    ui_backend::{publish_ui_host_state, UiBackendHost, UiEventSink, UiHostState, UiWindowSpec},
+    Scene,
+};
+use model::{Change, Draft, Entry, Pending};
+use parking_lot::{Condvar, Mutex};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Child,
+    sync::{mpsc, Arc},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy)]
+enum Action {
+    Library,
+    Add,
+    Browse,
+    ToggleUpdates,
+    Registry(registry::Action),
+    Select(InstallationFile),
+    Verify,
+    Approve,
+    Details(usize),
+    Open(usize),
+    Storage,
+    Request(Change),
+    Confirm,
+    Cancel,
+}
+
+enum Page {
+    Library,
+    Unavailable,
+    Registry(Box<registry::Browser>),
+    Review(Box<Draft>),
+    Details {
+        index: usize,
+        pending: Option<Pending>,
+    },
+}
+
+const CLOSE_APP: &str = "Close this app to make changes.";
+
+struct Manager {
+    root: PathBuf,
+    library: Vec<Entry>,
+    unavailable: usize,
+    page: Page,
+    dialog: Option<FileDialog>,
+    children: BTreeMap<String, Child>,
+    notice: String,
+    error: bool,
+}
+
+impl Manager {
+    fn new(root: PathBuf, package: Option<&Path>, key: Option<&Path>) -> Result<Self> {
+        let (library, unavailable) = Entry::list(&root)?;
+        let page = match package {
+            Some(path) => Page::Review(Box::new(Draft::from_paths(path, key)?)),
+            None => Page::Library,
+        };
+        Ok(Self {
+            root,
+            library,
+            unavailable,
+            page,
+            dialog: None,
+            children: BTreeMap::new(),
+            notice: String::new(),
+            error: false,
+        })
+    }
+
+    fn reload(&mut self) -> Result<()> {
+        // Never render stale action buttons or an empty inventory as a
+        // successful refresh after an I/O error or conflicting writer.
+        self.page = Page::Unavailable;
+        self.library.clear();
+        self.unavailable = 0;
+        (self.library, self.unavailable) = Entry::list(&self.root)?;
+        self.page = Page::Library;
+        Ok(())
+    }
+
+    fn act(&mut self, action: Action) -> Result<()> {
+        self.notice.clear();
+        self.error = false;
+        if self.dialog.is_some() {
+            ensure!(
+                matches!(action, Action::Cancel),
+                "Finish the current file selection."
+            );
+            self.dialog = None;
+            return Ok(());
+        }
+        match (action, &mut self.page) {
+            (Action::Library, _) => self.reload()?,
+            (Action::Add, Page::Library) => self.page = Page::Review(Box::default()),
+            (Action::Browse, Page::Library) if FileDialog::can_select_for_installation() => {
+                self.page = Page::Registry(Box::default());
+            }
+            (Action::ToggleUpdates, Page::Registry(browser)) => {
+                browser.toggle_updates(&self.library)?;
+            }
+            (Action::Registry(action), Page::Registry(browser)) => browser.act(action)?,
+            (Action::Select(kind), Page::Registry(browser)) if browser.accepts(kind) => {
+                self.dialog =
+                    Some(FileDialog::select_for_installation(kind).map_err(anyhow::Error::msg)?);
+            }
+            (Action::Select(kind), Page::Review(_)) if kind != InstallationFile::RegistryAccess => {
+                self.dialog =
+                    Some(FileDialog::select_for_installation(kind).map_err(anyhow::Error::msg)?);
+            }
+            (Action::Verify, Page::Review(draft)) => draft.verify(&self.root)?,
+            (Action::Approve, Page::Review(draft)) => {
+                ensure!(
+                    !draft
+                        .review()
+                        .is_some_and(|review| self.children.contains_key(&review.app().id)),
+                    CLOSE_APP
+                );
+                self.notice = draft.commit(&self.root)?.into();
+                self.reload()?;
+            }
+            (Action::Details(index), Page::Library) if index < self.library.len() => {
+                self.page = Page::Details {
+                    index,
+                    pending: None,
+                };
+            }
+            (Action::Open(index), Page::Library) => {
+                let entry = self
+                    .library
+                    .get(index)
+                    .context("Refresh the list before opening this app.")?;
+                let app = entry
+                    .info
+                    .as_ref()
+                    .context("Cannot verify the installed app.")?;
+                ensure!(
+                    entry.status.enabled && !self.children.contains_key(&app.id),
+                    "The app is disabled or already open."
+                );
+                let child = launch_app(&self.root, &app.id, &app.digest)?;
+                self.children.insert(app.id.clone(), child);
+                self.notice = "Opening in a separate window…".into();
+            }
+            (Action::Storage | Action::Request(_), Page::Details { index, pending })
+                if pending.is_none() =>
+            {
+                let entry = self
+                    .library
+                    .get(*index)
+                    .context("Refresh the application list.")?;
+                ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
+                *pending = Some(if let Action::Request(change) = action {
+                    entry.request(&self.root, change)?
+                } else {
+                    entry.review_storage(&self.root)?
+                });
+            }
+            (Action::Cancel, Page::Details { pending, .. }) => *pending = None,
+            (Action::Confirm, Page::Details { index, pending }) => {
+                let change = pending
+                    .take()
+                    .context("Review the action before confirming.")?;
+                let entry = self
+                    .library
+                    .get(*index)
+                    .context("Refresh the list before changing this app.")?;
+                ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
+                self.notice = entry.apply(&self.root, change)?.into();
+                self.reload()?;
+            }
+            _ => bail!("This action has expired. Refresh the application list."),
+        }
+        Ok(())
+    }
+
+    fn waiting(&self) -> bool {
+        self.dialog.is_some() || matches!(&self.page, Page::Registry(browser) if browser.busy())
+    }
+
+    fn poll(&mut self) -> Result<bool> {
+        if let Some(dialog) = self.dialog.as_mut() {
+            let kind = dialog.installation_kind().context("Invalid selection.")?;
+            let result = dialog.poll_for_installation();
+            if matches!(result, Ok(None)) {
+                return Ok(false);
+            }
+            self.dialog = None;
+            let selected = result.map_err(|error| {
+                match &mut self.page {
+                    Page::Review(draft) => draft.clear(kind),
+                    Page::Registry(browser) => browser.clear(kind),
+                    _ => {}
+                }
+                anyhow::Error::msg(error)
+            })?;
+            match (selected, &mut self.page) {
+                (Some(FileDialogResult::Selected(path)), Page::Review(draft)) => {
+                    draft.select(kind, &path)?;
+                }
+                (Some(FileDialogResult::Selected(path)), Page::Registry(browser)) => {
+                    browser.select(kind, &path)?;
+                }
+                (Some(FileDialogResult::Cancelled), _) => {}
+                _ => bail!("The file selector did not return a file."),
+            }
+            return Ok(true);
+        }
+        if let Page::Registry(browser) = &mut self.page {
+            if browser.busy() {
+                match browser.poll(&self.root)? {
+                    registry::Update::Pending => return Ok(false),
+                    registry::Update::Listed => {}
+                    registry::Update::Review(draft) => self.page = Page::Review(draft),
+                }
+                return Ok(true);
+            }
+        }
+        let count = self.children.len();
+        let mut failed = false;
+        let mut selected = match self.page {
+            Page::Details {
+                index,
+                pending: None,
+            } => self.library.get(index).map(|entry| entry.status.id.clone()),
+            _ => None,
+        };
+        let mut closed = None;
+        self.children.retain(|id, child| match child.try_wait() {
+            Ok(None) => true,
+            result => {
+                failed |= !matches!(result, Ok(Some(status)) if status.success());
+                if selected.as_ref() == Some(id) {
+                    closed = selected.take();
+                }
+                false
+            }
+        });
+        if self.children.len() == count {
+            return Ok(false);
+        }
+        // Never replace the selected record behind a confirmation.
+        let library = matches!(self.page, Page::Library);
+        if library || closed.is_some() {
+            self.reload()?;
+            if let Some(id) = closed {
+                if let Some(index) = self.library.iter().position(|entry| entry.status.id == id) {
+                    self.page = Page::Details {
+                        index,
+                        pending: None,
+                    };
+                }
+            }
+        }
+        if failed {
+            bail!(
+                "Could not start the app, or it closed unexpectedly. Check the selected version."
+            );
+        }
+        if library {
+            self.error = false;
+            self.notice = "App closed.".into();
+        }
+        Ok(true)
+    }
+
+    fn fault(&mut self, error: &anyhow::Error) {
+        self.error = true;
+        // Never put untrusted strings or full local paths in window titles.
+        self.notice = format!("{error}")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(230)
+            .collect();
+    }
+}
+
+type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
+struct Gesture {
+    received: Instant,
+    generation: u64,
+    scene: Scene,
+    events: Vec<HostEvent>,
+}
+struct Sink(mpsc::SyncSender<Gesture>);
+
+impl UiEventSink for Sink {
+    fn dispatch_native_events(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        if events
+            .first()
+            .is_some_and(|event| event.event_type == "click")
+        {
+            self.0
+                .try_send(Gesture {
+                    received: Instant::now(),
+                    generation,
+                    scene: origin.clone(),
+                    events,
+                })
+                .map_err(|_| "The application manager is busy or closed.")?;
+        }
+        Ok(())
+    }
+
+    fn dispatch_events(
+        &self,
+        _: u64,
+        _: Vec<HostEvent>,
+        _: Option<mpsc::Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        Err("Only trusted window input can control the application manager.".into())
+    }
+}
+
+// A fast second click at the position of Verify or Uninstall can land on
+// a new screen. Ignore that continuation, including queued input delivered
+// after a long verification. A distinct pointer gesture remains immediate.
+fn repeated_activation(
+    last: Option<(Instant, Option<[f32; 2]>)>,
+    now: Instant,
+    point: Option<[f32; 2]>,
+) -> bool {
+    last.is_some_and(|(then, prior)| {
+        now.saturating_duration_since(then) < Duration::from_millis(500)
+            && match (point, prior) {
+                (Some([x, y]), Some([a, b])) => (x - a).hypot(y - b) <= 8.,
+                (None, None) => true,
+                _ => false,
+            }
+    })
+}
+
+fn serve(
+    mut manager: Manager,
+    shared: Shared,
+    rx: mpsc::Receiver<Gesture>,
+    wake: async_channel::Sender<()>,
+) -> Result<()> {
+    let mut generation = 0u64;
+    let mut last = None;
+    loop {
+        let (scene, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
+        generation = generation.checked_add(1).context("Too many updates.")?;
+        publish_ui_host_state(&shared, &scene, generation, |_| {});
+        let _ = wake.try_send(());
+        loop {
+            let message = if manager.waiting() || !manager.children.is_empty() {
+                let wait = if manager.waiting() { 50 } else { 500 };
+                match rx.recv_timeout(Duration::from_millis(wait)) {
+                    Ok(input) => Some(input),
+                    Err(mpsc::RecvTimeoutError::Timeout) => match manager.poll() {
+                        Ok(false) => continue,
+                        Ok(true) => break,
+                        Err(error) => {
+                            manager.fault(&error);
+                            break;
+                        }
+                    },
+                    Err(mpsc::RecvTimeoutError::Disconnected) => None,
+                }
+            } else {
+                rx.recv().ok()
+            };
+            let Some(input) = message else { return Ok(()) };
+            if input.generation != generation
+                || !input.scene.same_snapshot(&scene)
+                || !matches_visible_click(&shared.0.lock(), &scene, generation, &input.events)
+            {
+                continue;
+            }
+            let Some(action) = actions.get(&input.events[0].target_node_id) else {
+                continue;
+            };
+            let point = input.events[0].point;
+            let repeated = repeated_activation(last, input.received, point);
+            last = Some((input.received, point));
+            if matches!(
+                action,
+                Action::Approve
+                    | Action::Confirm
+                    | Action::Registry(registry::Action::Connect | registry::Action::Download)
+            ) && repeated
+            {
+                continue;
+            }
+            if let Err(error) = manager.act(*action) {
+                manager.fault(&error);
+            }
+            break;
+        }
+    }
+}
+
+pub(super) fn show(root: PathBuf, package: Option<&Path>, key: Option<&Path>) -> Result<()> {
+    super::ensure_profile(&root)?;
+    let _lease = Lease::acquire(&root.join("app-manager.lock"))
+        .context("Close the other application manager for this profile.")?;
+    let manager = Manager::new(root, package, key)?;
+    let host = UiHostState {
+        started_at: Some(Instant::now()),
+        ..Default::default()
+    };
+    let shared = Arc::new((Mutex::new(host), Condvar::new()));
+    let (wake, channel) = async_channel::bounded(1);
+    let (sink, input) = mpsc::sync_channel(8);
+    let worker = std::thread::Builder::new()
+        .name("app-manager".into())
+        .spawn({
+            let shared = shared.clone();
+            move || serve(manager, shared, input, wake)
+        })?;
+    let result = RuneUiBackend::for_application(DESKTOP_ID).run_window(
+        UiWindowSpec {
+            title: "Manage apps — Cavetto".into(),
+            width_px: 820.,
+            height_px: 680.,
+            status_bar_dark: true,
+        },
+        shared.clone(),
+        Arc::new(Sink(sink)),
+        channel,
+    );
+    worker
+        .join()
+        .map_err(|_| anyhow::anyhow!("Application manager stopped unexpectedly."))??;
+    result.map_err(|error| super::window_error(error, shared.0.lock().frame_seq))
+}

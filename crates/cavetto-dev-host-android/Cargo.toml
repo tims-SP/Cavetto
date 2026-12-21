@@ -10,9 +10,9 @@ owner_domain = "DOM-PLT"
 component = "CMP-PLATFORM-MOBILE"
 role = "Android 宿主组装入口"
 
-specs = ["docs/specs/devtools-and-ci-runbook.md", "docs/specs/gpui-backend.md"]
+specs = ["docs/specs/devtools-and-ci-runbook.md", "docs/specs/rune-backend.md"]
 contracts = ["CTR-DEV-RUNTIME-DESIGN", "CTR-REMOTE-DEBUG"]
-concepts = ["CON-BENCHMARK-MATRIX", "CON-ANDROID-GPUI"]
+concepts = ["CON-BENCHMARK-MATRIX", "CON-ANDROID-RUNE"]
 [lib]
 name = "cavetto_dev_host_android"
 crate-type = ["cdylib", "rlib"]
@@ -24,10 +24,9 @@ control-server = ["cavetto-dev-host/control-server"]
 spidermonkey = ["cavetto-dev-host/spidermonkey"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-android-activity = { version = "0.6", features = ["native-activity"] }
+rune.workspace = true
 cavetto-dev-host = { path = "../cavetto-dev-host", default-features = false }
-cavetto-gpui-android-backend = { path = "../cavetto-gpui-android-backend" }
-cavetto-gpui-host-renderer = { path = "../cavetto-gpui-host-renderer" }
+cavetto-rune-host-renderer = { path = "../cavetto-rune-host-renderer" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 log = "0.4"
 

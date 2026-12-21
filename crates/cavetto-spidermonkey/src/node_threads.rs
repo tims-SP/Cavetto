@@ -409,7 +409,11 @@ fn run_child(
         wake.notify();
         Ok::<_, anyhow::Error>(())
     };
-    let call = |name, argument| {
+    enum Turn {
+        Returned(String),
+        Exited(u8),
+    }
+    let call = |name, argument| -> Result<Turn> {
         #[cfg(target_os = "linux")]
         wait.reset();
         let started = worker
@@ -419,15 +423,25 @@ fn run_child(
         let reply = worker.receive_with_wait(started, || wait.elapsed());
         #[cfg(not(target_os = "linux"))]
         let reply = worker.receive(started);
-        reply
-            .map_err(anyhow::Error::msg)?
-            .value
-            .map_err(anyhow::Error::msg)
+        let completed = reply.map_err(anyhow::Error::msg)?;
+        if let Some(code) = completed.exit_code {
+            return Ok(Turn::Exited(code as u8));
+        }
+        completed.value.map(Turn::Returned).map_err(anyhow::Error::msg)
     };
     send(json!(["online", null]))?;
-    call(c"__cavettoThreadStart", data)?;
+    let mut pending = Some((c"__cavettoThreadStart", data));
+    let mut checkpoint = None;
     while !stopped.load(Ordering::Acquire) {
-        let result = call(c"__cavettoThreadTake", "null".into())?;
+        if let Some((name, argument)) = pending.take() {
+            if let Turn::Exited(code) = call(name, argument)? {
+                return Ok(code);
+            }
+        }
+        let result = match call(c"__cavettoThreadTake", "null".into())? {
+            Turn::Returned(result) => result,
+            Turn::Exited(code) => return Ok(code),
+        };
         if result.len() > 1 << 20 {
             bail!("worker output exceeds budget");
         }
@@ -441,11 +455,25 @@ fn run_child(
         if batch["done"] == true {
             return Ok(batch["exitCode"].as_u64().unwrap_or(0) as u8);
         }
+        // Each natural exit notification can schedule jobs. Poll once after
+        // each stage, in order, before sleeping for more service frames.
+        if let Some(stage) = batch.get("checkpoint") {
+            checkpoint = match (checkpoint, stage.as_str()) {
+                // Previously bundled workers request a single turn with true.
+                // They cannot start a second checkpoint before receiving input.
+                (None, None) if stage == true => Some("legacy"),
+                (None, Some("beforeExit")) => Some("beforeExit"),
+                (Some("beforeExit"), Some("exit")) => Some("exit"),
+                _ => bail!("unexpected worker exit checkpoint"),
+            };
+            continue;
+        }
+        checkpoint = None;
         let Ok(message) = incoming.recv() else { break };
-        match message {
-            Inbox::Message(value) => call(c"__cavettoThreadReceive", value)?,
-            Inbox::Service(value) => call(c"__cavettoThreadService", value)?,
-        };
+        pending = Some(match message {
+            Inbox::Message(value) => (c"__cavettoThreadReceive", value),
+            Inbox::Service(value) => (c"__cavettoThreadService", value),
+        });
     }
     Ok(0)
 }

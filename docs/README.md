@@ -41,7 +41,7 @@ python3 tools/docs_catalog.py --impact CMP-FOUNDATION-APPS
 | [runtime-and-core.md](specs/runtime-and-core.md) | SpiderMonkey JS 运行时、WASI 调试边界、SM0–SM7、Core 协调与三空间存储 |
 | [scene-and-host.md](specs/scene-and-host.md) | Scene 事务协议、`Mutation`、Host 节点/属性/事件与 GCP 语义投影 |
 | [motion.md](specs/motion.md) | Motion 引擎四正交轴、H01–H20 架构硬场景与 DevTools 时钟/评估 |
-| [gpui-backend.md](specs/gpui-backend.md) | UI 后端自治边界、Zed GPUI `v1.30.2` 固定基线、合成器/2D 变换/模糊 |
+| [rune-backend.md](specs/rune-backend.md) | Rune 官方依赖、Host 渲染与输入边界、变换和合成效果的逐端验收 |
 | [capability-and-platform.md](specs/capability-and-platform.md) | Capability Registry、动态权限、Network Gateway、Environment 与 Android 适配 |
 | [dev-runtime-control-plane.md](specs/dev-runtime-control-plane.md) | DevTools 控制面、Session/Lease、实时介入、热更新与远程调试 |
 | [evidence-replay-and-testing.md](specs/evidence-replay-and-testing.md) | SQLite Evidence Store、事件目录、确定性回放、覆盖账本与 Debug-First 测试标准 |
@@ -52,6 +52,6 @@ python3 tools/docs_catalog.py --impact CMP-FOUNDATION-APPS
 
 - **产品目录（SSOT）**：[`product/catalog.json`](product/catalog.json)（只读汇总与引用矩阵：[`product/feature-catalog.md`](product/feature-catalog.md) · [`product/README.md`](product/README.md) · [`product/feature-inbox.md`](product/feature-inbox.md)）
 - **品牌、设计与组件体系**：[`brand/`](brand) · [`design-system/`](design-system) · [`ui-kit/`](ui-kit)
-- **非规范目录（不约束现行实现）**：[`rfcs/`](rfcs)（含生态、Shell、TV 等提案）· [`research/`](research)（研究交接）· [`evidence/`](evidence)（历史验证快照与基线数据）· [`archive/`](archive)（已退役 Hermes 与旧设计归档）
+- **非规范目录（不约束现行实现）**：[`rfcs/`](rfcs)（待转正生态/Shell/TV 提案）· [`research/`](research)（研究交接）· [`evidence/`](evidence)（历史验证快照与基线数据，含 [2026-12-19 GitHub 全量核对](evidence/github-audit-2026-12-19.json)）· [`archive/`](archive)（已退役 Hermes 与旧设计归档）
 - 通用颜色 Token 提案 — [设计目标](rfcs/COLOR_TOKEN_DESIGN_GOALS.md) · [v1 规则、计算与组合场景](rfcs/COLOR_TOKENS.md) · [明暗输入、配对与状态样本](rfcs/color-tokens.v1.json)
 - [Agent 指令与 MCP 设计对照](research/AGENTS_AND_MCP.zh-CN.md) — 平台加载规则、开源项目实例、Cavetto 工具清单实测与验收示例（调研）

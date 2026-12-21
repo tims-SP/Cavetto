@@ -4,7 +4,7 @@
 
 - **Status:** Frozen M0 feasibility & Zed GPUI `v1.30.2` capability audit (`.zed-source` commit `610ea4b8de`)
 - **Scope:** Unified gate merging [Rendering Roadmap P0.1/P0.6](../specs/scene-and-host.md), [Motion Architecture M0–M7](../specs/motion.md), and [Design System P3 Motion](../design-system/MOTION.md)
-- **Authoritative Host files:** [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs), [`host_state.rs`](../../crates/cavetto-gpui-host-renderer/src/host_state.rs), [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs)
+- **Authoritative Host files:** [`contract.rs`](../../crates/cavetto-scene-mutation/src/contract.rs), [`host_state.rs`](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/crates/cavetto-gpui-host-renderer/src/host_state.rs), [`renderer.rs`](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/crates/cavetto-gpui-host-renderer/src/renderer.rs)
 
 ---
 
@@ -27,7 +27,7 @@
 
 ### What Was Fixed in M0 (Interim Scalar Baseline)
 - Fixed the repeated-render reset defect (`sync_with_scene()` no longer resets `started_at = now` on unchanged `AnimationCommand`).
-- Wired `SpringConfig::step` velocity-preserving retargeting, `Pause`/`Resume`/`Cancel`/`Finish`, `reduce_motion` honor, and `window.request_animation_frame()` driving `opacity` / `width` / `height` / `top` / `left` / `radius` / `padding` / `borderWidth` / `fontSize` / `gap` in [`renderer.rs`](../../crates/cavetto-gpui-host-renderer/src/renderer.rs#L574-L595).
+- Wired `SpringConfig::step` velocity-preserving retargeting, `Pause`/`Resume`/`Cancel`/`Finish`, `reduce_motion` honor, and `window.request_animation_frame()` driving `opacity` / `width` / `height` / `top` / `left` / `radius` / `padding` / `borderWidth` / `fontSize` / `gap` in [`renderer.rs`](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/crates/cavetto-gpui-host-renderer/src/renderer.rs#L574-L595).
 
 ### What Must Be Replaced Cleanly in M1–M2 (`AGENTS.md §0`)
 1. **Replace `AnimationCommand` (`["anim", ...]`)** with structured `MotionProtocol` (`MotionIdentity` registration, `MotionDescriptor` / `MotionTrackDescriptor`, typed `MotionValue`, `InterruptionPolicy`, `Gesture`/`Scroll` bindings, `TransitionSession`).

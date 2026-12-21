@@ -4,7 +4,7 @@
 - **Date:** 2026-12-05
 - **Scope:** Android TV / Google TV and Apple TV (tvOS)
 - **Parent roadmap:** [Agent-Native GPUI Framework Runtime Implementation Plan](../specs/dev-runtime-control-plane.md)
-- **Related platform baseline:** [Android GPUI Porting](../specs/gpui-backend.md), [Architecture Decision](../archive/ARCHITECTURE_DECISION.md)
+- **Related platform baseline:** [Android GPUI Porting](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/docs/specs/gpui-backend.md), [Architecture Decision](../archive/ARCHITECTURE_DECISION.md)
 - **Product intake:** [Feature Inbox](../product/feature-inbox.md)
 
 ## 1. Goal and boundary
@@ -57,7 +57,7 @@ The inspected example manifest is a phone-oriented NativeActivity example; it do
 
 Relevant source references:
 
-- [Android GPUI Porting decision](../specs/gpui-backend.md)
+- [Android GPUI Porting decision](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/docs/specs/gpui-backend.md)
 - [gpui-mobile Android keyboard mapping at the pinned evaluation snapshot](https://github.com/itsbalamurali/gpui-mobile/blob/5fd54f455426/src/android/keyboard.rs)
 - [gpui-mobile Android input delivery at the pinned evaluation snapshot](https://github.com/itsbalamurali/gpui-mobile/blob/5fd54f455426/src/android/window.rs)
 - [gpui-mobile example manifest at the pinned evaluation snapshot](https://github.com/itsbalamurali/gpui-mobile/blob/5fd54f455426/example/android/gradle/app/src/main/AndroidManifest.xml)
@@ -287,7 +287,7 @@ Android TV should be the first production target because the inspected Android b
 ## 8. Evidence and reference sources
 
 - Project baseline: [ARCHITECTURE_DECISION.md](../archive/ARCHITECTURE_DECISION.md)
-- Android backend boundary: [ANDROID_GPUI_PORTING.md](../specs/gpui-backend.md)
+- Android backend boundary: [ANDROID_GPUI_PORTING.md](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/docs/specs/gpui-backend.md)
 - Current support matrix: [tools/matrix_spec.json](../../tools/matrix_spec.json)
 - Android TV app requirements: [Android Developers — Create and run a TV app](https://developer.android.com/training/tv/get-started/create)
 - Android TV hardware requirements: [Android Developers — Handle TV hardware](https://developer.android.com/training/tv/get-started/hardware)

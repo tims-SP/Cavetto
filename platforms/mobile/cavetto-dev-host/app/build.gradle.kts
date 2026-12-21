@@ -1,8 +1,12 @@
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.android")
 }
 
+apply(from = rootProject.file("../rune-sources.gradle.kts"))
+
 android {
+    sourceSets.getByName("main").java.srcDir(project.extra["runeJavaSource"])
     namespace = "app.cavetto.devhost"
     compileSdk = 35
 

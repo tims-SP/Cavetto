@@ -1,0 +1,284 @@
+{
+  "profile": "release",
+  "browser": "156.0.8078.79",
+  "boots": [
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 153,
+      "revision": 1,
+      "storage": "OPFS",
+      "startup": {
+        "connectMs": 39.59499999880791,
+        "hostAndAppsMs": 10528.625,
+        "modulesMs": 4953.984999999404,
+        "storageCheckMs": 4307.394999999553,
+        "waitForPaintMs": 976.855000000447,
+        "workerBootMs": 10305.329999998212
+      },
+      "toHostFrameMs": 18507
+    },
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 153,
+      "revision": 1,
+      "storage": "OPFS",
+      "startup": {
+        "connectMs": 57.11000000312925,
+        "hostAndAppsMs": 10476.089999999853,
+        "modulesMs": 2718.589999999851,
+        "storageCheckMs": 1692.5999999977648,
+        "waitForPaintMs": 1546.059999998659,
+        "workerBootMs": 9951.95000000298
+      },
+      "toHostFrameMs": 16713
+    },
+    {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 8,
+      "nodes": 153,
+      "revision": 1,
+      "storage": "OPFS",
+      "startup": {
+        "connectMs": 90.6900000013411,
+        "hostAndAppsMs": 6989.54999999702,
+        "modulesMs": 2866.705000001937,
+        "storageCheckMs": 1494.144999999553,
+        "waitForPaintMs": 1429.8800000026822,
+        "workerBootMs": 6843.114999998361
+      },
+      "toHostFrameMs": 12613
+    }
+  ],
+  "clicks": [
+    {
+      "id": "nav-reader",
+      "point": [
+        139.5546875,
+        199.75
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "article-title"
+    },
+    {
+      "id": "reader-source-menu",
+      "point": [
+        1102.2421875,
+        175.875
+      ],
+      "before": 2,
+      "committed": 3,
+      "observed": "reader-feed-source"
+    },
+    {
+      "id": "reader-open-feed",
+      "point": [
+        576.0,
+        277.375
+      ],
+      "before": 5,
+      "committed": 7,
+      "observed": "reader-feed-status"
+    },
+    {
+      "id": "reader-open-feed",
+      "point": [
+        576.0,
+        277.375
+      ],
+      "before": 7,
+      "committed": 9,
+      "observed": "reader-feed-status"
+    },
+    {
+      "id": "reader-open-feed",
+      "point": [
+        576.0,
+        277.375
+      ],
+      "before": 9,
+      "committed": 11,
+      "observed": "reader-feed-status"
+    },
+    {
+      "id": "reader-open-feed",
+      "point": [
+        576.0,
+        277.375
+      ],
+      "before": 11,
+      "committed": 13,
+      "observed": "reader-feed-status"
+    },
+    {
+      "id": "reader-open-feed",
+      "point": [
+        576.0,
+        277.375
+      ],
+      "before": 13,
+      "committed": 15,
+      "observed": "reader-feed-status"
+    },
+    {
+      "id": "reader-open-feed",
+      "point": [
+        576.0,
+        277.375
+      ],
+      "before": 15,
+      "committed": 17,
+      "observed": "reader-feed-status"
+    },
+    {
+      "id": "reader-open-feed",
+      "point": [
+        576.0,
+        277.375
+      ],
+      "before": 17,
+      "committed": 19,
+      "observed": "reader-feed-status"
+    },
+    {
+      "id": "reader-source-menu",
+      "point": [
+        1106.5546875,
+        175.875
+      ],
+      "before": 19,
+      "committed": 20,
+      "observed": "article-title"
+    },
+    {
+      "id": "article-next",
+      "point": [
+        172.0,
+        224.375
+      ],
+      "before": 20,
+      "committed": 21,
+      "observed": "article-title"
+    },
+    {
+      "id": "nav-reader",
+      "point": [
+        139.5546875,
+        199.75
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "article-title"
+    },
+    {
+      "id": "reader-source-menu",
+      "point": [
+        1102.2421875,
+        175.875
+      ],
+      "before": 2,
+      "committed": 3,
+      "observed": "reader-feed-source"
+    },
+    {
+      "id": "nav-reader",
+      "point": [
+        139.5546875,
+        199.75
+      ],
+      "before": 1,
+      "committed": 2,
+      "observed": "article-title"
+    },
+    {
+      "id": "reader-source-menu",
+      "point": [
+        576.6796875,
+        179.25
+      ],
+      "before": 2,
+      "committed": 3,
+      "observed": "reader-feed-source"
+    },
+    {
+      "id": "reader-source-menu",
+      "point": [
+        576.6796875,
+        179.25
+      ],
+      "before": 3,
+      "committed": 4,
+      "observed": "article-resume"
+    },
+    {
+      "id": "article-resume",
+      "point": [
+        1064.234375,
+        179.25
+      ],
+      "before": 4,
+      "committed": 5,
+      "observed": "article-title"
+    }
+  ],
+  "captures": {
+    "rss": "be5860529c1ff58e8fb14dc0ec379a15a9eb3908e23d7e9af6400fbea77b6991",
+    "rejected": "4ffb44350fa7bc4ad340d6dd97a636a96d4e6ed8fdc17fe1459cbc8ee3f5a694",
+    "atom": "e0d48fc0c03c493db64a9bd2dfaacebdb54461fe654f66574410100967dab4c5",
+    "override": "1cb46309d4aa8cc4a978ec92cc815316ed0e8c8021ebc9638182a6f39083cc7e",
+    "resumed": "c38394e2798ca0fae2a92720e20c7e141406b9632c10aae3733fe469d25516bd"
+  },
+  "inputs": {
+    "cavetto-web-bridge": "a38c7712f5b896aa08ca8bc2787d568794943392e7f6d0d403e3dd588f13c866",
+    "cavetto-dev": "77d912a3820172efdc6483c55f59195d0f9f8146a7797cc298b79a703d5a4861",
+    "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+    "cavetto-foundation.js": "1423d0559963457d614e68dde0ec3b15aa9d2e3455069c6ea301a071c6be6cb8",
+    "cavetto-local-file.js": "4c176d4898f9b8c1597fbd5f3d332882fe4b278d6efe0172a9fd7aba56f7dcd7",
+    "cavetto-spidermonkey-worker.js": "30a7c7037604f54d0f2961ac701aeb7c8e9a21d8fc1acd955d503c095e551495",
+    "cavetto-spidermonkey.js": "761c1831a39efae3165e102acebb865f0eaaa742aac44e7925ce1302e9c1c8c9",
+    "cavetto-wasi.js": "9e3aa7175d32e1dc1bc581bbb3e84fd26c55234373a4c55c375b6bb3d7db029c",
+    "cavetto-web-runtime.html": "839f4b3dd38a76f76acbc23e5c0e64fba6495bf9fa8d21eedba5c895daa70a03",
+    "cavetto-web-runtime.js": "689c64f97db87b6049f03df4156658d738a21439bbd7c427f079b3b547db35c1",
+    "Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "cavetto_spidermonkey.wasm": "b2441813c88f05a0d58032f594c831fbe3b9929e39abefc7f870a7fb4e215ad1",
+    "cavetto_rune_web_host.js": "d43a98b0c7b090753f9d046c33275ced1076ed4401047220428b51535aae5864",
+    "cavetto_rune_web_host_bg.wasm": "e0b47ed9cc3f11b00f1af82c6d112dc14ad24264ca01076f9871f69a94b5ef09",
+    "shell.js": "23f91eb7f1f0eeebdb6ee540e6730307796c231daa15baed58473097e1a7979b",
+    "feed-reader.js": "8fd566b96518400529f6ce424aeea882085b12f6197101b75c903f8a7ce3ea84",
+    "staging-board.js": "12a8b80016501f0b148df6d48bce81478f34032d437417e39c8de39ac9f4ad05",
+    "file-manager.js": "a4c075f54f9aab1433d83e479c1be09560054f8225b12afc46d36b1bc906f30a",
+    "home.js": "4b45140f25a02172e1523dda3b00da851397c39a4f9086904d41128d79c421a6",
+    "images.js": "abdf616df2b24a843057368d95cf0a0dd330fa284de0434db82d3ace3dcd8df3",
+    "books.js": "10c082776527c7ceca8fb73c392fdfc6a59b69f197c9a96b372ebc56fdb1ba27",
+    "video.js": "b63dc27df54d5ebbda3214fe51ebc89ad3e8a9b8c462a6db27058b4ce6e1eedb",
+    "shell-deck.js": "78a4ebe7d93ce13bd13aa8023a897cb96679bf01f9c560643a30e34c9cba78bc"
+  },
+  "reader": {
+    "choices": 7,
+    "parseRequests": 4,
+    "externalRequests": 0,
+    "resumed": "4a0552682043b9dd706e8639e8e4b710c62481f4a4aad012ccd60328377fbfea"
+  }
+}

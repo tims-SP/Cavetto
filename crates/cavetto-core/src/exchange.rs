@@ -169,18 +169,30 @@ impl Exchange {
         Ok(())
     }
 
+    /// Inspect the current grant for this exact caller, provider and contract.
+    /// A positive read does not create or extend a resource lease. Each use
+    /// must still validate live authority at execution time.
+    pub fn has_grant(
+        &self,
+        caller: &Subject,
+        provider: &Subject,
+        op: Operation,
+        version: u32,
+    ) -> bool {
+        caller.is_live()
+            && provider.is_live()
+            && self
+                .grants
+                .contains(&(caller.clone(), provider.clone(), op, version))
+    }
+
     pub(crate) fn authorize(
         &self,
         caller: &Subject,
         provider: &Subject,
         op: Operation,
     ) -> Result<(), String> {
-        if !caller.is_live()
-            || !provider.is_live()
-            || !self
-                .grants
-                .contains(&(caller.clone(), provider.clone(), op, 1))
-        {
+        if !self.has_grant(caller, provider, op, 1) {
             return Err("operation denied".into());
         }
         Ok(())
@@ -491,6 +503,10 @@ mod tests {
         assert!(x.grant(&board, &other, Save, 1).is_err());
         x.register(&other, Save, 2).unwrap();
         x.grant(&board, &other, Save, 2).unwrap();
+        assert!(x.has_grant(&board, &other, Save, 2));
+        assert!(!x.has_grant(&board, &other, Save, 1));
+        assert!(!x.has_grant(&board, &other, Collect, 2));
+        assert!(!x.has_grant(&feed, &other, Save, 2));
         assert_eq!(x.resolve(Save, 1, None).unwrap(), files);
         assert!(x.resolve(Save, 1, Some(&other)).is_err());
         assert!(x.resolve(Save, 3, None).is_err());
@@ -506,6 +522,7 @@ mod tests {
         let request = x.request_save(&board, &files, &lease).unwrap();
         assert!(x.accept_save(&other, request).is_err());
         x.retire(&files);
+        assert!(!x.has_grant(&board, &files, Save, 1));
         assert!(x.resolve(Save, 1, Some(&files)).is_err());
         assert_eq!(x.resolve(Save, 1, None).unwrap(), other);
         assert!(x.request_save(&board, &other, &lease).is_err());
@@ -537,7 +554,9 @@ mod tests {
         x.delegate_save(&feed, &lease, &files).unwrap();
         let stale = x.request_save(&board, &files, &lease).unwrap();
         x.revoke(&board, &files, Save, 1);
+        assert!(!x.has_grant(&board, &files, Save, 1));
         x.grant(&board, &files, Save, 1).unwrap();
+        assert!(x.has_grant(&board, &files, Save, 1));
         assert!(x.request_save(&board, &files, &lease).is_err());
         x.delegate_save(&feed, &lease, &files).unwrap();
         assert!(x.accept_save(&files, stale).is_err());
@@ -552,6 +571,7 @@ mod tests {
     fn fresh_generation_of_same_app_has_no_rights_to_previous_leases() {
         let (mut x, feed, board, files, _, lease) = setup();
         let reopened = Subject::test("board");
+        assert!(!x.has_grant(&reopened, &files, Save, 1));
         x.delegate_save(&feed, &lease, &files).unwrap();
         let pending = x.request_save(&board, &files, &lease).unwrap();
         x.register(&reopened, Collect, 1).unwrap();

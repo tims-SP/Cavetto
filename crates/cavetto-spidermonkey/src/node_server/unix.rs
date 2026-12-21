@@ -363,6 +363,9 @@ async fn serve_unix(
                     }
                 };
                 metrics.tls_handshakes.fetch_add(1, Ordering::Relaxed);
+                if !grant.valid() {
+                    return;
+                }
                 let name = stream.get_ref().1.server_name().map(str::to_owned);
                 if let Some((raw, guard)) = acceptor {
                     let mut info =

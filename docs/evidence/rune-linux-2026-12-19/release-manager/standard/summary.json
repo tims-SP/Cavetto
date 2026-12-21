@@ -1,0 +1,1265 @@
+{
+  "desktop_sha256": "25878af665347750618fcccbafb92c4cf97494de0d9a8df02e0d633426ce1abf",
+  "display": "Linux Xvfb",
+  "chooser": "XDG GTK",
+  "target": "linux-manager",
+  "events": [
+    {
+      "event": "created",
+      "target": "linux-manager",
+      "release_sha256": "b69fb03c1e8e4e594e9cfcc2c3ae519b86b8d932495b8e7f43116a0581e66eaa"
+    },
+    {
+      "event": "signed",
+      "target": "linux-manager",
+      "version": 1,
+      "file": "Journal 1.cavetto",
+      "sha256": "619a58eb3e145a67f597e1d86e5423758c638714b57faa6ff9d84c73fe1afa6c"
+    },
+    {
+      "event": "signed",
+      "target": "linux-manager",
+      "version": 2,
+      "file": "Journal 2.cavetto",
+      "sha256": "54e2d52db23de435740975b4895c001fddb191f782c35fdcae9f9db7d809feb4"
+    },
+    {
+      "event": "verified",
+      "target": "linux-manager",
+      "publisher_sha256": "a8feb39890244a8db8d24669d8d2d0eebbf23c418e97c9c651c26adaddfd3892",
+      "versions": [
+        1,
+        2
+      ],
+      "desktop_environment": "isolated-x11",
+      "rendering": "default"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "apps.png",
+      "sha256": "091e178c72023ee9e1d5c2d250323761d021bcbd9d7d4717f318dd615d109568"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Apps",
+      "point": [
+        374,
+        28
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "manage-packages.png",
+      "sha256": "68e0e455c9a25fcf4104e37cb6ebbf845fac870dbc86772118a0fdb6f81c61d8"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Manage packages",
+      "point": [
+        875,
+        86
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "library.png",
+      "sha256": "2535f66c7419a20f14d62df697daffa83b9849d0fad5d08e600eeeb4896ee622"
+    },
+    {
+      "event": "empty",
+      "target": "linux-manager"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Install or update",
+      "point": [
+        91,
+        92
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "install-select.png",
+      "sha256": "5dd8bb68f3bd278a489f55cf8a0918eb15c7ec007d84be8d0adec477840b098a"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "cancelled"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "cancelled.png",
+      "sha256": "39e13e80bb6e7f9aedc552c09098ba7373d0644de0896f32197e367b0c4c61d1"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose package",
+      "point": [
+        110,
+        202
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "Journal 1.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "install-chosen.png",
+      "sha256": "374177a98b328ea463d89b604973f4d76d2ca1280cfea855ad0c398fe86abf7e"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose public key",
+      "point": [
+        115,
+        314
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "other.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "wrong-key.png",
+      "sha256": "eda0541fa21800029ac770699e3d7917cdf6685f587b31893499f2fd855f950b"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "wrong-key-rejected.png",
+      "sha256": "5cfff06f3b5ac48a4bc036c2b02799c0c631c375f137625d282ce546bbf42421"
+    },
+    {
+      "event": "empty",
+      "target": "linux-manager"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose public key",
+      "point": [
+        115,
+        348
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "install-files.png",
+      "sha256": "86860b11796bffd89503927461aa5dc71b30580243c6469c0e50369bbb0a20b5"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "Broken.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "broken-copy.png",
+      "sha256": "158faae93d4508fec8dc3b72b34ec1c7b0b7d63abb9c9c63ae25a15bbf56bf38"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "broken-copy-rejected.png",
+      "sha256": "fe4964ef5cd32321a8a8dc7b9ac395d5f3e633047b7b92a5806f4cd308753ef2"
+    },
+    {
+      "event": "empty",
+      "target": "linux-manager"
+    },
+    {
+      "event": "corrupt-copy-rejected",
+      "target": "linux-manager",
+      "version": 1,
+      "original": "619a58eb3e145a67f597e1d86e5423758c638714b57faa6ff9d84c73fe1afa6c",
+      "damaged": "dbae4167ddffa1c0f3b58a8e225c4aee38ae1672a866829b118622b3db8f6cc0"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose package",
+      "point": [
+        110,
+        202
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "Journal 1.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "original-files.png",
+      "sha256": "86860b11796bffd89503927461aa5dc71b30580243c6469c0e50369bbb0a20b5"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "install-review.png",
+      "sha256": "d0a00321396bfa503b5d3eb93de5683599dd846d7e0edf53a64940fdd2f9bb38"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "compact-review.png",
+      "sha256": "e5ccc6cb88ffa660f8ca5da571e19eead68b2094446d5f1c2f8c3a064bdca949"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "compact-actions.png",
+      "sha256": "36e32f6ccbeed09b9d0454d0deb8e09eed99ed42a8ae9f0d7fc4b2885329fe17"
+    },
+    {
+      "event": "compact",
+      "target": "linux-manager",
+      "width": 320,
+      "height": 568,
+      "fingerprint": "a8feb39890244a8db8d24669d8d2d0eebbf23c418e97c9c651c26adaddfd3892"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "restored-review.png",
+      "sha256": "d0a00321396bfa503b5d3eb93de5683599dd846d7e0edf53a64940fdd2f9bb38"
+    },
+    {
+      "event": "trusted-fingerprint",
+      "target": "linux-manager",
+      "version": 1,
+      "sha256": "a8feb39890244a8db8d24669d8d2d0eebbf23c418e97c9c651c26adaddfd3892"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Trust and install",
+      "point": [
+        174,
+        424
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "install-installed.png",
+      "sha256": "1c68ed7575f25c881c86dd9b1f394e29ecee6952fa6350ed52b6a23823c1eb1b"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-manager",
+      "id": "org.example.notes",
+      "version": 1,
+      "digest": "619a58eb3e145a67f597e1d86e5423758c638714b57faa6ff9d84c73fe1afa6c"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "first-opened.png",
+      "sha256": "02781e9d5fab4e8d210c73ac940c05bfba86ad72f7c7b882da4a1b57a95f546c"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "first-edited.png",
+      "sha256": "60c1a33498a09f1c9b632718cd67495b2ac7b3254e425789e850077628f69b67"
+    },
+    {
+      "event": "edited",
+      "target": "linux-manager",
+      "characters": 11,
+      "blurred": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "first-saved.png",
+      "sha256": "e8b211f0fd0b89f3f35a2351cb2d9f92988d1609df1b3be517f1ae6dfb734fa7"
+    },
+    {
+      "event": "saved",
+      "target": "linux-manager",
+      "version": 1
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "first-closed.png",
+      "sha256": "2883fe4c84121e6d28971a10dcd3410a22b3d749d592cff402348a5fc10c92a8"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 1,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Install or update",
+      "point": [
+        91,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "update-select.png",
+      "sha256": "5dd8bb68f3bd278a489f55cf8a0918eb15c7ec007d84be8d0adec477840b098a"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "Journal 2.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "update-chosen.png",
+      "sha256": "86c79f9e9862398b56687a20b0bda5b13e18a1db0c853948b1beb239f77ce1f3"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose public key",
+      "point": [
+        115,
+        314
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "update-files.png",
+      "sha256": "c32d428ff82c939a88a57315d10e0f860e86b3a08c76780a045d322df4cf9198"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "update-review.png",
+      "sha256": "0891b24f388ed07c8db57ea280da6dbcff0e82270461428fe47935a0f5ec8ad1"
+    },
+    {
+      "event": "trusted-fingerprint",
+      "target": "linux-manager",
+      "version": 2,
+      "sha256": "a8feb39890244a8db8d24669d8d2d0eebbf23c418e97c9c651c26adaddfd3892"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Trust and update",
+      "point": [
+        178,
+        452
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "update-installed.png",
+      "sha256": "b5a9b2e4bbac865303db9f3a95a91a3407bf314ea5f3534be8e32a47b23b9f2f"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": 1
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-manager",
+      "id": "org.example.notes",
+      "version": 2,
+      "digest": "54e2d52db23de435740975b4895c001fddb191f782c35fdcae9f9db7d809feb4"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "updated-opened.png",
+      "sha256": "9004049c4d91a6601e8a0f6e8de7bb90da225bc44142dafed986c274c4bf3344"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "updated-edited.png",
+      "sha256": "142242a5dc604bd4d15b70dd603df3c4ac18184c68b18a34b58306b6a1a929b0"
+    },
+    {
+      "event": "edited",
+      "target": "linux-manager",
+      "characters": 10,
+      "blurred": true
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "updated-saved.png",
+      "sha256": "7e1733dae39e4d58d742a1436cb166bb5c442c426c5e86a8a9886f2fc1ae71b1"
+    },
+    {
+      "event": "saved",
+      "target": "linux-manager",
+      "version": 2
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "updated-closed.png",
+      "sha256": "1812e36a9c652a74ea924842a2149e0b6d68956f0143d521934a1ff11a221c59"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": 1
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Manage",
+      "point": [
+        164,
+        256
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "rollback-settings.png",
+      "sha256": "6651a72182ef9f41724c151242ce3ecc847f3371e96540c6b9ab17c223c59f65"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Restore previous version",
+      "point": [
+        288,
+        343
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "rollback-confirm.png",
+      "sha256": "80cef452c3e4a206b904052836e9382f57698392248b63f140f4b44d1c307e04"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Restore previous version",
+      "point": [
+        204,
+        417
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "rollback-result.png",
+      "sha256": "69bad245a19dfd413215de008c540c12f7b57c4fc35812d954d733300498a0f6"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-manager",
+      "id": "org.example.notes",
+      "version": 1,
+      "digest": "619a58eb3e145a67f597e1d86e5423758c638714b57faa6ff9d84c73fe1afa6c"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "rolled-back-opened.png",
+      "sha256": "ff1228e228ea633f99fcfb27992b938b0b9fbe6a34465b9922e7951cdb182781"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "rolled-back-closed.png",
+      "sha256": "2883fe4c84121e6d28971a10dcd3410a22b3d749d592cff402348a5fc10c92a8"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Manage",
+      "point": [
+        164,
+        256
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "disabled-settings.png",
+      "sha256": "698be87d695f247ce6a256d851b5a4bf5fd31d7eb0054fbab1d3ff1686c42e47"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Disable",
+      "point": [
+        146,
+        343
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "disabled-confirm.png",
+      "sha256": "bed85c095c9b1fd7ea74734432eab1766c4464f59b09a039f3ca37d106f9d1d1"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Disable",
+      "point": [
+        146,
+        417
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "disabled-result.png",
+      "sha256": "baaf3b554a8a6c509bb50e5d4a08cf487a984de862ac0a8794cf329807a01227"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 1,
+      "installed": true,
+      "enabled": false,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Manage",
+      "point": [
+        80,
+        256
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "enabled-settings.png",
+      "sha256": "1dd76add57868483ff1870dc45faecefbbf66cf9e35325b97b17379bb24c69ad"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Enable",
+      "point": [
+        146,
+        343
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "enabled-confirm.png",
+      "sha256": "674232e1005036e5626f8b39d6c61f38d26df52f3a19b9a1cb133bc72d325318"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Enable",
+      "point": [
+        146,
+        417
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "enabled-result.png",
+      "sha256": "cda558cefc9ee18e266e289d7d63130b7e6a33da7605ef9d8f6603c8c1d1479e"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Manage",
+      "point": [
+        164,
+        256
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "keep-settings.png",
+      "sha256": "698be87d695f247ce6a256d851b5a4bf5fd31d7eb0054fbab1d3ff1686c42e47"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Uninstall and keep data",
+      "point": [
+        115,
+        397
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "keep-confirm.png",
+      "sha256": "3816bc213613c08465f4f15cbeee7bcd3eced9034f417836bba8cf9caddc0c3d"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Cancel",
+      "point": [
+        62,
+        417
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "keep-cancelled.png",
+      "sha256": "698be87d695f247ce6a256d851b5a4bf5fd31d7eb0054fbab1d3ff1686c42e47"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 1,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Uninstall and keep data",
+      "point": [
+        115,
+        397
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "keep-retry.png",
+      "sha256": "3816bc213613c08465f4f15cbeee7bcd3eced9034f417836bba8cf9caddc0c3d"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Uninstall and keep data",
+      "point": [
+        199,
+        417
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "keep-result.png",
+      "sha256": "2a3469c5659f6a23e68dec29e80c5c83a242d33c84995b5aee5f3e548a2d012f"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": null,
+      "installed": false,
+      "enabled": false,
+      "sandbox_retained": true,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Install or update",
+      "point": [
+        91,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "reinstall-select.png",
+      "sha256": "5dd8bb68f3bd278a489f55cf8a0918eb15c7ec007d84be8d0adec477840b098a"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "Journal 2.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "reinstall-chosen.png",
+      "sha256": "86c79f9e9862398b56687a20b0bda5b13e18a1db0c853948b1beb239f77ce1f3"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose public key",
+      "point": [
+        115,
+        314
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "reinstall-files.png",
+      "sha256": "c32d428ff82c939a88a57315d10e0f860e86b3a08c76780a045d322df4cf9198"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "reinstall-review.png",
+      "sha256": "acd9b3d4e90719785a093fd819afff3cce374c147de8e49fd8c7f4b254bd4eb2"
+    },
+    {
+      "event": "trusted-fingerprint",
+      "target": "linux-manager",
+      "version": 2,
+      "sha256": "a8feb39890244a8db8d24669d8d2d0eebbf23c418e97c9c651c26adaddfd3892"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Trust and install",
+      "point": [
+        174,
+        452
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "reinstall-installed.png",
+      "sha256": "a33bf0f129e135bcecce77f69599958b9136b588988365a94001f9991d586cb8"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-manager",
+      "id": "org.example.notes",
+      "version": 2,
+      "digest": "54e2d52db23de435740975b4895c001fddb191f782c35fdcae9f9db7d809feb4"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "retained-opened.png",
+      "sha256": "485dfae8111f38d0214fea3795c7a01eb9a8ec24079ced6fd2fa97e833e761f9"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "retained-closed.png",
+      "sha256": "1812e36a9c652a74ea924842a2149e0b6d68956f0143d521934a1ff11a221c59"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Manage",
+      "point": [
+        164,
+        256
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "delete-settings.png",
+      "sha256": "daa23b81f1cb341e1b7471cd3cd84a6279ffc2d0930d77ee409831e67ba1ab92"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Uninstall and delete data",
+      "point": [
+        310,
+        397
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "delete-confirm.png",
+      "sha256": "7ea632849ded42c6f83d74f721b1fc943ed7613e8e036d7e3f5710b123887fe7"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Uninstall and delete data",
+      "point": [
+        203,
+        417
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "delete-result.png",
+      "sha256": "2dc842640281a5b7c5424ff99e399113bb1723dac1f45635f9779d02af3b2958"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": null,
+      "installed": false,
+      "enabled": false,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Install or update",
+      "point": [
+        91,
+        126
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "fresh-select.png",
+      "sha256": "5dd8bb68f3bd278a489f55cf8a0918eb15c7ec007d84be8d0adec477840b098a"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose package",
+      "point": [
+        110,
+        168
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "Journal 2.cavetto"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "fresh-chosen.png",
+      "sha256": "86c79f9e9862398b56687a20b0bda5b13e18a1db0c853948b1beb239f77ce1f3"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Choose public key",
+      "point": [
+        115,
+        314
+      ]
+    },
+    {
+      "event": "file",
+      "target": "linux-manager",
+      "selection": "publisher.pub"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "fresh-files.png",
+      "sha256": "c32d428ff82c939a88a57315d10e0f860e86b3a08c76780a045d322df4cf9198"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Verify package",
+      "point": [
+        172,
+        384
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "fresh-review.png",
+      "sha256": "8c8ff7fbae07239d5bca8e08c79bac2e7cc04bdeb47e2468d69afb6a24efa980"
+    },
+    {
+      "event": "trusted-fingerprint",
+      "target": "linux-manager",
+      "version": 2,
+      "sha256": "a8feb39890244a8db8d24669d8d2d0eebbf23c418e97c9c651c26adaddfd3892"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Trust and install",
+      "point": [
+        174,
+        424
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "fresh-installed.png",
+      "sha256": "a33bf0f129e135bcecce77f69599958b9136b588988365a94001f9991d586cb8"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": true,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Open",
+      "point": [
+        78,
+        256
+      ]
+    },
+    {
+      "event": "opened-selection",
+      "target": "linux-manager",
+      "id": "org.example.notes",
+      "version": 2,
+      "digest": "54e2d52db23de435740975b4895c001fddb191f782c35fdcae9f9db7d809feb4"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "empty-opened.png",
+      "sha256": "71bccbce57eaccfb3043831a63f90eaa62ec705624e71624c5004c67f0116c84"
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "empty-closed.png",
+      "sha256": "1812e36a9c652a74ea924842a2149e0b6d68956f0143d521934a1ff11a221c59"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": 2,
+      "installed": true,
+      "enabled": true,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Manage",
+      "point": [
+        164,
+        256
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "cleanup-settings.png",
+      "sha256": "daa23b81f1cb341e1b7471cd3cd84a6279ffc2d0930d77ee409831e67ba1ab92"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Uninstall and delete data",
+      "point": [
+        310,
+        397
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "cleanup-confirm.png",
+      "sha256": "7ea632849ded42c6f83d74f721b1fc943ed7613e8e036d7e3f5710b123887fe7"
+    },
+    {
+      "event": "click",
+      "target": "linux-manager",
+      "button": "Uninstall and delete data",
+      "point": [
+        203,
+        417
+      ]
+    },
+    {
+      "event": "frame",
+      "target": "linux-manager",
+      "image": "cleanup-result.png",
+      "sha256": "2dc842640281a5b7c5424ff99e399113bb1723dac1f45635f9779d02af3b2958"
+    },
+    {
+      "event": "selected",
+      "target": "linux-manager",
+      "highest": 2,
+      "version": null,
+      "installed": false,
+      "enabled": false,
+      "sandbox_retained": false,
+      "needs_confirmation": false,
+      "previous": null
+    },
+    {
+      "event": "complete",
+      "target": "linux-manager",
+      "app_removed": true,
+      "private_data_removed": true,
+      "desktop_exit": 0
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev": "a33ebb3ec664920e989e0b4ef0299ad748a5bffcca59869fa13e85aaa6cf586b",
+    "cavetto-sdk-0.1.0.tgz": "79599cecf39a32e02b0698debcc91fc2f0a4f1a1685dddd2e07f5ab0d17c3655"
+  }
+}

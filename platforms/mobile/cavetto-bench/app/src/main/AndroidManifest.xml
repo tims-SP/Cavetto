@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-feature android:glEsVersion="0x00020000" android:required="true" />
 
     <application
         android:allowBackup="false"
@@ -12,7 +11,7 @@
             android:launchMode="singleTask"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode">
             <meta-data
-                android:name="android.app.lib_name"
+                android:name="dev.rune.lib_name"
                 android:value="cavetto_bench_android" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

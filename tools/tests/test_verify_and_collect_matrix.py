@@ -1,20 +1,10 @@
-import json
 import struct
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-import importlib.util
-
-ROOT = Path(__file__).resolve().parents[1]
-
-def load_mod(name: str, filename: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / filename)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-vp = load_mod("verify_package", "verify_package.py")
+from tools import verify_package as vp
+from tools.tests.android_fixture import android_library
 
 
 class TestVerifyAndCollectMatrix(unittest.TestCase):
@@ -39,8 +29,8 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
     def test_verify_android_apk_and_aab(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            elf_arm = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + struct.pack("<H", 0xB7) + b"\x00" * 44
-            elf_x64 = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + struct.pack("<H", 0x3E) + b"\x00" * 44
+            elf_arm = android_library(183)
+            elf_x64 = android_library(62)
             apk = t / "solid.apk"
             with zipfile.ZipFile(apk, "w") as zf:
                 zf.writestr("lib/x86_64/libcavetto_bench_android.so", elf_x64)
@@ -56,195 +46,17 @@ class TestVerifyAndCollectMatrix(unittest.TestCase):
             res_aab = vp.verify_android_aab(aab, ["arm64-v8a", "x86_64"])
             self.assertEqual(res_aab["abis"], {"arm64-v8a": "aarch64", "x86_64": "x86_64"})
 
-    @staticmethod
-    def _make_valid_cell(
-        framework: str,
-        sha: str = "deadbeef",
-        platform: str = "linux",
-        triple: str = "x86_64-unknown-linux-gnu",
-        pkg_var: str = "linux-x86_64-release",
-        **overrides,
-    ) -> dict:
-        doc = {
-            "schema": "gpui-render-replay/v1",
-            "platform": platform,
-            "framework": framework,
-            "build_profile": "release",
-            "live_js_vm": True,
-            "live_jsi_to_gpui": True,
-            "scheduled_updates": 120,
-            "applied_updates": 120,
-            "render_callbacks_with_pending_update": 120,
-            "p50_us": 1000,
-            "p95_us": 1500,
-            "p99_us": 2000,
-            "gpu_present_latency_ms": None,
-            "end_to_end_latency_ms": None,
-            "provenance": {
-                "commit_sha": sha,
-                "rust_target_triple": triple,
-                "rust_profile": "release",
-                "package_variant": pkg_var,
-                "android_build_variant": "release" if platform == "android" else None,
-            },
-        }
-        for k, v in overrides.items():
-            if k == "provenance":
-                doc["provenance"].update(v)
-            else:
-                doc[k] = v
-        return doc
-
-    def test_patch_zed_macos_idempotent(self) -> None:
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location(
-            "patch_zed_macos",
-            Path(__file__).resolve().parents[1] / "patch_zed_macos.py",
-        )
-        mod = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        spec.loader.exec_module(mod)
-
+    def test_both_packaged_libraries_require_valid_load_alignment_and_abi(self):
         with tempfile.TemporaryDirectory() as tmp:
-            win_rs = Path(tmp) / "window.rs"
-            win_rs.write_text("let metal_frames = MetalFrameSource::is_available().then(Rc::<MetalFrames>::default);\n")
-            self.assertTrue(mod.patch_gpui_macos_window(win_rs))
-            self.assertFalse(mod.patch_gpui_macos_window(win_rs))
-            self.assertIn("GPUI_MACOS_DISABLE_METAL_DISPLAY_LINK", win_rs.read_text())
-
-    def test_patch_zed_apple_present_idempotent(self) -> None:
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location(
-            "patch_zed_apple_present",
-            Path(__file__).resolve().parents[1] / "patch_zed_apple_present.py",
-        )
-        mod = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        spec.loader.exec_module(mod)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            src_dir = Path(tmp)
-            (src_dir / "gpui_apple.rs").write_text("pub mod metal_renderer;\n")
-            mr = src_dir / "metal_renderer.rs"
-            mr.write_text(
-                "    pub fn draw(&mut self, scene: &Scene) {\n"
-                "        let layer = match &self.layer {\n"
-                "        if self.presents_with_transaction {\n"
-            )
-            self.assertTrue(mod.patch_metal_renderer(mr))
-            self.assertFalse(mod.patch_metal_renderer(mr))
-            self.assertIn("GPUI_APPLE_PROBE_PRESENT", (src_dir / "present_probe.rs").read_text())
-            self.assertIn("targetPresentationTimestamp", (src_dir / "present_probe.rs").read_text())
-            self.assertIn("GPUStartTime", (src_dir / "present_probe.rs").read_text())
-            self.assertIn("mod present_probe;", (src_dir / "gpui_apple.rs").read_text())
-            self.assertIn("crate::present_probe::attach(", mr.read_text())
-
-    def test_extract_apple_present_probe(self) -> None:
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location(
-            "extract_apple_present",
-            Path(__file__).resolve().parents[1] / "extract_apple_present.py",
-        )
-        mod = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        spec.loader.exec_module(mod)
-
-        replay = self._make_valid_cell("solid", platform="macos", triple="aarch64-apple-darwin")
-        replay["driver"] = "gpui-timer-repeated-framework-click-hbc"
-        replay["metric"] = "jsi_mutation_to_render_callback_us_NOT_GPU_present"
-        replay["hermes_mutation_batches"] = 127
-        replay["latency_layers"] = {
-            "t0_to_t1_scene_apply_us": {"count": 120, "p50_us": 1500, "p95_us": 2100, "p99_us": 2500},
-            "t0_to_t2_jsi_to_render_entry_us": {"count": 120, "p50_us": 8200, "p95_us": 16700, "p99_us": 17300},
-            "t2_to_t3_render_body_us": {"count": 120, "p50_us": 210, "p95_us": 280, "p99_us": 320},
-            "t0_to_t3_jsi_to_render_complete_us": {"count": 120, "p50_us": 8475, "p95_us": 16824, "p99_us": 17615},
-            "t4_gpu_present_latency_ms": None,
-            "end_to_end_latency_ms": None,
-        }
-        probe = {
-            "submitted_frames": 150,
-            "gpu_completed_callbacks": 150,
-            "presented_callbacks": 150,
-            "completed_pairs": 150,
-            "presents_with_transaction_count": 0,
-            "presented_time_nonzero_count": 0,
-            "presented_time_zero_count": 150,
-            "last_presented_time_s": None,
-            "last_drawable_id": 149,
-            "draw_to_encode_us": {"count": 150, "p50_us": 90, "p95_us": 160, "p99_us": 200, "max_us": 300},
-            "draw_to_gpu_complete_us": {"count": 150, "p50_us": 450, "p95_us": 800, "p99_us": 950, "max_us": 1400},
-            "draw_to_present_handler_us": {"count": 150, "p50_us": 8200, "p95_us": 16100, "p99_us": 16800, "max_us": 17500},
-            "gpu_complete_to_present_handler_us": {"count": 150, "p50_us": 7750, "p95_us": 15400, "p99_us": 16000, "max_us": 16900},
-            "inter_present_interval_us": {"count": 0, "p50_us": None, "p95_us": None, "p99_us": None, "max_us": None},
-        }
-        log = "\n".join([
-            "CAVETTO_REPLAY_BENCH_RESULT:" + json.dumps(replay),
-            "CAVETTO_REPLAY_BENCH_PASS:solid",
-            "GPUI_APPLE_PRESENT_PROBE:" + json.dumps(probe),
-        ])
-        out = mod.build_present_probe_report(
-            raw_log=log,
-            framework="solid",
-            platform="macos",
-            target_triple="aarch64-apple-darwin",
-            commit_sha="deadbeef",
-        )
-        self.assertTrue(out["distinguishes_render_from_present"])
-        self.assertFalse(out["hardware_presented_time_available"])
-        self.assertTrue(out["t4_present_handler_supported"])
-
-        # Simulator / driver lacking addPresentedHandler: selector must not fake T4
-        probe_no_ph = dict(probe)
-        probe_no_ph["supports_add_presented_handler"] = False
-        probe_no_ph["presented_callbacks"] = 0
-        probe_no_ph["completed_pairs"] = 0
-        probe_no_ph["draw_to_present_handler_us"] = {"count": 0, "p50_us": None, "p95_us": None, "p99_us": None, "max_us": None}
-        probe_no_ph["gpu_complete_to_present_handler_us"] = {"count": 0, "p50_us": None, "p95_us": None, "p99_us": None, "max_us": None}
-        log_no_ph = "\n".join([
-            "CAVETTO_REPLAY_BENCH_RESULT:" + json.dumps(replay),
-            "CAVETTO_REPLAY_BENCH_PASS:solid",
-            "GPUI_APPLE_PRESENT_PROBE:" + json.dumps(probe_no_ph),
-        ])
-        out_no_ph = mod.build_present_probe_report(
-            raw_log=log_no_ph,
-            framework="solid",
-            platform="ios",
-            target_triple="aarch64-apple-ios-sim",
-            commit_sha="deadbeef",
-        )
-        self.assertFalse(out_no_ph["t4_present_handler_supported"])
-        self.assertFalse(out_no_ph["scheduled_target_presentation_available"])
-        self.assertFalse(out_no_ph["distinguishes_render_from_present"])
-        self.assertEqual(
-            out_no_ph["hardware_presented_time_status"],
-            "unsupported_missing_MTLDrawable_addPresentedHandler_selector",
-        )
-
-        # Simulator with UIWindow exposing addPresentScheduledHandler + targetPresentationTimestamp still distinguishes non-scanout T4
-        probe_sim_sched = dict(probe_no_ph)
-        probe_sim_sched["target_presentation_nonzero_count"] = 449
-        log_sim_sched = "\n".join([
-            "CAVETTO_REPLAY_BENCH_RESULT:" + json.dumps(replay),
-            "CAVETTO_REPLAY_BENCH_PASS:solid",
-            "GPUI_APPLE_PRESENT_PROBE:" + json.dumps(probe_sim_sched),
-        ])
-        out_sim_sched = mod.build_present_probe_report(
-            raw_log=log_sim_sched,
-            framework="solid",
-            platform="ios",
-            target_triple="aarch64-apple-ios-sim",
-            commit_sha="deadbeef",
-        )
-        self.assertFalse(out_sim_sched["t4_present_handler_supported"])
-        self.assertTrue(out_sim_sched["scheduled_target_presentation_available"])
-        self.assertFalse(out_sim_sched["distinguishes_render_from_present"])
-        self.assertEqual(
-            out_sim_sched["hardware_presented_time_status"],
-            "simulator_scheduled_target_presentation_only_count_449",
-        )
+            apk = Path(tmp) / "invalid.apk"
+            for invalid in ("libcavetto_bench_android.so", "libc++_shared.so"):
+                for payload in (android_library(183), android_library(alignment=4096), android_library()[:-1]):
+                    with self.subTest(library=invalid):
+                        with zipfile.ZipFile(apk, "w") as zf:
+                            for name in ("libcavetto_bench_android.so", "libc++_shared.so"):
+                                zf.writestr(f"lib/x86_64/{name}", payload if invalid == name else android_library())
+                        with self.assertRaises(ValueError):
+                            vp.verify_android_apk(apk, "x86_64", "app.cavetto.bench.solid")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,185 @@
+{
+  "source": {
+    "snapshot_base": "e4e6084ed3d30611bf1165fdbe196c70ae83647b",
+    "patch_sha256": "59341a31108fe18ca5d2890c650c649a24d33785673f3d34fddf4162ce2c8e30",
+    "addition": {
+      "tools/e2e/wayland_socket.py": "ec14913cbe6a41d281fee95e863e6ede714f0324cfbfe2ce9a78ff74f7d4ceea"
+    },
+    "source_digest_list_sha256": "d7cd1144761f7f4eebd9f1304e9ae58044c56824e2af204858aa061d2ddb78ca",
+    "source_files": 776,
+    "unexpected_files": [],
+    "comparison": {
+      "revision": "22d0c3aad96a1e937be7db49e796fe6b3742c509",
+      "differences": [
+        "packages/cavetto-sdk/README.md",
+        "tests/ts/run-app-sdk.ts",
+        "tools/e2e/project_sdk.py",
+        "tools/e2e/run-ecosystem.py",
+        "tools/e2e/run-project-context.py",
+        "tools/tests/test_ecosystem.py",
+        "tools/tests/test_linux_desktop_wayland.py"
+      ]
+    },
+    "source_date_epoch": 1797729021,
+    "cargo_started_epoch": 1797729429,
+    "latest_source_mtime": 1797729428.6070094,
+    "latest_asset_mtime": 1797729418.9471202,
+    "app_bundle_sha256": "9a97f4b0b814d9ed7f3544540c9ddcceef999193890bfbaec0f42bef74c3ce03",
+    "module_counts": {
+      "shell": 77,
+      "shell-deck": 77,
+      "feed-reader": 72,
+      "staging-board": 72,
+      "file-manager": 71,
+      "home": 53,
+      "images": 74,
+      "books": 74,
+      "video": 74
+    },
+    "modules_verified": 644,
+    "assets": {
+      "apps/foundation/welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+      "dist/shell.js": "b70f5be9411ddd77788d9d47a44e6b32cb3c85f112d2b8d5d4e30b14f6bdcce3",
+      "dist/shell.js.manifest.json": "534497e803766b49bc13e36529806d3f2ba02f2c50fe053f5d16d7b721c107a0",
+      "dist/shell-deck.js": "13d5f2063679be651bc063da38addafef491ede463aef84a802894b42df19ea2",
+      "dist/shell-deck.js.manifest.json": "2ec650746f41b0e52cfec3d5c4416a2fb9233877dbfd542bc69eaa62dd43513d",
+      "dist/feed-reader.js": "a9d5b320dd1604fac41cf7dc321fb6e0ca73588ca655aaeb9891ae39a49cac71",
+      "dist/feed-reader.js.manifest.json": "067b2d91136c3896506a2c8b37981f5cf67753d5f418cf15d32e4c602f417172",
+      "dist/staging-board.js": "73f845ccb0fb7a9d481a6c101d9cefbfda73787f22adcee4a53ad6b0577c16ff",
+      "dist/staging-board.js.manifest.json": "1721e1b6cf9f2a721767f64c90a689c68f82fc40e54eeb346c5e344307b73c82",
+      "dist/file-manager.js": "d228ad1399549177fa683f5ba1c337a005c267b923fd0e7aa5de556d474e9d6c",
+      "dist/file-manager.js.manifest.json": "96d90f93342c2c61b77852a8de8dffc75b5ae159a531f5ed687e174b660aefcf",
+      "dist/home.js": "0fdd733117f7197479a92a662e93d31e53ee9da9b93f1773c5deabec1a328fde",
+      "dist/home.js.manifest.json": "16b4917a5d8c84f40e2ae7cace52daf182b81a09118b62fced637b61629fe7d5",
+      "dist/images.js": "4f0f208bf3e94499dd61766e529e394f73fd7f9552fcc2269e39fb5c20f1a499",
+      "dist/images.js.manifest.json": "c4d0edb1a8119c69d299a9665a504143b82ac816f681f4c55e85310541337ec7",
+      "dist/books.js": "5603245b38f2c9b4d027e346b30a496d87e517f0ec5d41da09864ef01ff10a06",
+      "dist/books.js.manifest.json": "469b39ea0dc532857450d49a324fa9a43366d00adb87ee6100efa9bb0b7ce4eb",
+      "dist/video.js": "03ca0d7ea4ef7b34836a17c87d321a920dc74fdb03333f3c8ea2089b565d25ec",
+      "dist/video.js.manifest.json": "539b160a9f2f115eeb5eca396965f837ae992b7884c68f89549126dd82766ff7"
+    }
+  },
+  "cargo": [
+    "build",
+    "--locked",
+    "--offline",
+    "--release",
+    "-j2",
+    "-p",
+    "cavetto-dev-host",
+    "--no-default-features",
+    "--features",
+    "bundled-desktop",
+    "--bin",
+    "cavetto"
+  ],
+  "source_date_epoch": "1797729021",
+  "runtime_elf": {
+    "sha256": "7706c4bdb708e3fab4bfca2baa41a25b937b6180948e20efb8bc0190009b28f7",
+    "bytes": 101241576,
+    "build_id": "63d040e42d4a8c1843ef62d4a816628ba1595933",
+    "needed": [
+      "libstdc++.so.6",
+      "libz.so.1",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libc.so.6",
+      "ld-linux-x86-64.so.2"
+    ],
+    "private_library_paths": false,
+    "debug_info": false,
+    "symtab": false
+  },
+  "source_rust_files_from_cargo": 155,
+  "rust_dependencies_use_frozen_tree": true,
+  "direct_observations": {
+    "cavetto": {
+      "crate_type": "bin",
+      "entry": "crates/cavetto-dev-host/src/bin/cavetto.rs",
+      "entry_sha256": "9358809687cb7f56be8c727bfdf330d91de20817078862af02bdec41c302b7d8",
+      "features": [
+        "bundled-desktop",
+        "spidermonkey"
+      ],
+      "rustc_codegen_options": [
+        "opt-level=3",
+        "embed-bitcode=no",
+        "metadata=6088f03e6bb92996",
+        "strip=symbols"
+      ],
+      "fingerprint_sha256": "29740d7aec9a2aace5064cf5ed7e83f402492662fb300be76e1e8ee68b9ece2e",
+      "profile": 13553542702367140643,
+      "output_subdirectory": "build/cavetto-dev-host/b9a72762b7202361/out",
+      "fingerprint_matches_cargo_output": true
+    },
+    "cavetto_dev_host": {
+      "crate_type": "lib",
+      "entry": "crates/cavetto-dev-host/src/lib.rs",
+      "entry_sha256": "19a624b050b606d5ba883ccb4b67acd7005e3d343a01dc011d266e4642d2dba2",
+      "features": [
+        "bundled-desktop",
+        "spidermonkey"
+      ],
+      "rustc_codegen_options": [
+        "opt-level=3",
+        "embed-bitcode=no",
+        "metadata=95048b9988f35db6",
+        "extra-filename=-de78677225a039d9",
+        "strip=symbols"
+      ],
+      "fingerprint_sha256": "9e471d0cb6e22f789258a0e7ea5841795ab773792fa6f089a4fbba740e288307",
+      "profile": 13553542702367140643,
+      "output_subdirectory": "build/cavetto-dev-host/de78677225a039d9/out",
+      "fingerprint_matches_cargo_output": true
+    },
+    "spidermonkey_adapter_features": [
+      "devtools"
+    ],
+    "mozjs": {
+      "fingerprints": {
+        "lib-cavetto_spidermonkey": "583f3ec61a4baabd",
+        "lib-mozjs": "136ca0908aac1537",
+        "lib-mozjs_sys": "106ca1eb3accc350",
+        "run-build-script-build-script-build": "f025fdf872e277fc"
+      },
+      "asset": {
+        "status": "verified",
+        "kind": "prebuilt",
+        "asset": "libmozjs-x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "a8b13b584ad1ad54fa105f8dd989a9324a9cafd70d2fdd713b0d05f370e89580",
+        "bytes": 19041386
+      },
+      "version": "153.9.0-0",
+      "release_tag": "mozjs-sys-v153.9.0-0",
+      "unpacked": {
+        "js/src/build/libjs_static.a": {
+          "length": 71476870,
+          "sha256": "26e71bf258bdabbefd1a7da0f3297e2cabc067c1d3bf4d204cf50b01c13eb802"
+        },
+        "libjsapi.a": {
+          "length": 1383750,
+          "sha256": "37e2f4e194fa485a33949b9f10fe8056fc6c22b0e045e28bcd934cdca7cae1ac"
+        },
+        "libjsglue.a": {
+          "length": 2325598,
+          "sha256": "2b095dc9c59ba1ea448672f839444a3d91fb1d634414261cd1e77222307d3e13"
+        },
+        "jsapi.rs": {
+          "length": 1433576,
+          "sha256": "650788bcd5da105885c0d4631f4a3d7ba4b3d845d4c13bc40c19487e5844ce72"
+        },
+        "gluebindings.rs": {
+          "length": 57360,
+          "sha256": "69557c390d5964ed93bf946193e709d7b6157b09de3104b8d928c9579cedcbcc"
+        }
+      },
+      "links": [
+        "cargo:rustc-link-lib=static=js_static",
+        "cargo:rustc-link-lib=static=jsapi",
+        "cargo:rustc-link-lib=static=jsglue"
+      ]
+    }
+  },
+  "codegen_source": "Read-only observation of the nominated cargo and rustc child processes, matched against the frozen tree, dependency file, package fingerprints, linked Cargo output and actual embedded bytes.",
+  "checked_assets": 19
+}

@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Official Zed gpui_ios (v1.30.2) iOS Simulator Thin Launcher -> Unified TS Runtime & Benchmark Suite."""
+"""Cavetto Rune iOS Simulator Thin Launcher -> Unified TS Runtime & Benchmark Suite."""
 
 import argparse
 import json
-import os
-import plistlib
 import shutil
 import socket
 import subprocess
@@ -14,6 +12,9 @@ import tempfile
 from pathlib import Path
 from PIL import Image, ImageStat
 
+from ios_bundle import write_plist
+from dev_credentials import control_env, session_token
+
 
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -22,11 +23,11 @@ def free_port() -> int:
 
 
 def run_cli(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: str) -> dict:
-    cmd = [cli_bin, "--endpoint", endpoint, "--token", token]
+    cmd = [cli_bin, "--endpoint", endpoint]
     if epoch is not None:
         cmd.extend(["--lease-epoch", str(epoch)])
     cmd.extend(args)
-    out = subprocess.check_output(cmd, text=True, timeout=25)
+    out = subprocess.check_output(cmd, env=control_env(token), text=True, timeout=25)
     return json.loads(out)
 
 
@@ -67,19 +68,8 @@ def package_ios_app(exe_path: Path, app_dir: Path, bundle_id: str, device: bool 
     app_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(exe_path, app_dir / "cavetto_dev_host_ios")
 
-    plist_src = Path(".zed-source/crates/gpui_ios/examples/ios/app/Info.plist")
-    with open(plist_src, "rb") as fh:
-        plist_data = plistlib.load(fh)
-    plist_data["CFBundleExecutable"] = "cavetto_dev_host_ios"
-    plist_data["CFBundleIdentifier"] = bundle_id
-    plist_data["CFBundleName"] = "CavettoDevHost"
-    plist_data["CFBundleDisplayName"] = "Cavetto Dev Host"
-    plist_data["MinimumOSVersion"] = "16.0"
-    plist_data["UIDeviceFamily"] = [1, 2]
-    if device:
-        plist_data["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
-    with open(app_dir / "Info.plist", "wb") as fh:
-        plistlib.dump(plist_data, fh)
+    write_plist(app_dir, "cavetto_dev_host_ios", bundle_id, "CavettoDevHost", "Cavetto Dev Host",
+                device=device)
 
     subprocess.check_call(["codesign", "--force", "--sign", "-", str(app_dir)])
 
@@ -111,14 +101,14 @@ def run_framework(
     engine: str,
 ) -> dict:
     port = free_port()
-    token = "local-dev-token"
+    token = session_token()
     scheme = "https" if tls else "http"
     endpoint = f"{scheme}://127.0.0.1:{port}"
     ready_target = "tab-overlays-btn" if framework == "uikit" else "save-settings-btn"
 
     subprocess.run(["xcrun", "simctl", "terminate", udid, bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    child_env = os.environ.copy()
+    child_env = control_env()
     child_env["SIMCTL_CHILD_CAVETTO_FRAMEWORK"] = framework
     child_env["SIMCTL_CHILD_CAVETTO_LISTEN"] = f"127.0.0.1:{port}"
     child_env["SIMCTL_CHILD_CAVETTO_DEV_RUNTIME_TOKEN"] = token
@@ -168,17 +158,16 @@ def run_framework(
             "tools/run-ts.mjs",
             "tests/ts/run-runtime-suite.ts",
             "--endpoint", endpoint,
-            "--token", token,
             "--framework", framework,
             "--mode", "full",
             "--platform", "ios",
             "--arch", "arm64-sim",
-            "--backend", "official-zed-gpui_ios-v1.30.2",
+
             "--steps", str(steps),
             "--replays", str(replays if framework != "uikit" else 0),
             "--smoke-json", json.dumps(smoke_info),
             "--out", str(out_json),
-        ])
+        ], env=control_env(token))
         return json.loads(out_json.read_text(encoding="utf-8"))
     finally:
         subprocess.run(["xcrun", "simctl", "terminate", udid, bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -222,7 +211,7 @@ def main() -> int:
         [sys.executable, "tools/build_mobile_bundles.py", "--out-dir", "target/dev-sm-bundles"],
         text=True,
     )
-    build_env = os.environ.copy()
+    build_env = control_env()
     build_env.setdefault("IPHONEOS_DEPLOYMENT_TARGET", "16.0")
     for line in bundle_env.splitlines():
         if "=" in line:

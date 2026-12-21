@@ -1,4 +1,4 @@
-//! P0 GPUI Framework Host Contract: node categories, typed layout/visual/recipe
+//! Scene Host Contract v0.1: node categories, typed layout/visual/recipe
 //! properties, overlay scopes, animation tracks, virtual lists, custom paint /
 //! native surfaces, diagnostics, Target+Bubble events, and GCP 0.1 projection.
 
@@ -218,6 +218,11 @@ pub fn parse_color(val: &Value) -> Result<RgbaColor, String> {
         .ok_or_else(|| format!("color must be string, got {val}"))?
         .trim();
     if let Some(hex) = s.strip_prefix('#') {
+        // Short forms are indexed one digit at a time. Reject invalid UTF-8
+        // boundaries and signs before treating any byte offset as a digit.
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("invalid hex color: {s}"));
+        }
         match hex.len() {
             3 => {
                 let d = |i| u8::from_str_radix(&hex[i..i + 1], 16).map(|v| (v * 17) as f32 / 255.0);
@@ -255,29 +260,25 @@ pub fn parse_color(val: &Value) -> Result<RgbaColor, String> {
             _ => return Err(format!("invalid hex color length: {s}")),
         }
     }
-    if let Some(inner) = s.strip_prefix("rgb(").and_then(|x| x.strip_suffix(')')) {
-        let parts: Vec<&str> = inner.split(',').collect();
-        if parts.len() == 3 {
-            let p = |t: &str| t.trim().parse::<f32>().map_err(|_| format!("invalid rgb: {s}"));
-            return Ok(RgbaColor {
-                r: (p(parts[0])? / 255.0).clamp(0.0, 1.0),
-                g: (p(parts[1])? / 255.0).clamp(0.0, 1.0),
-                b: (p(parts[2])? / 255.0).clamp(0.0, 1.0),
-                a: 1.0,
-            });
+    if let Some((function @ ("rgb" | "rgba"), inner)) =
+        s.strip_suffix(')').and_then(|value| value.split_once('('))
+    {
+        let invalid = || format!("invalid {function}: {s}");
+        let mut parts = inner.split(',');
+        let mut channel = |max: f32| {
+            let value = parts.next()?.trim().parse::<f32>().ok()?;
+            value.is_finite().then(|| (value / max).clamp(0., 1.))
+        };
+        let color = RgbaColor {
+            r: channel(255.).ok_or_else(invalid)?,
+            g: channel(255.).ok_or_else(invalid)?,
+            b: channel(255.).ok_or_else(invalid)?,
+            a: if function == "rgba" { channel(1.).ok_or_else(invalid)? } else { 1. },
+        };
+        if parts.next().is_some() {
+            return Err(invalid());
         }
-    }
-    if let Some(inner) = s.strip_prefix("rgba(").and_then(|x| x.strip_suffix(')')) {
-        let parts: Vec<&str> = inner.split(',').collect();
-        if parts.len() == 4 {
-            let p = |t: &str| t.trim().parse::<f32>().map_err(|_| format!("invalid rgba: {s}"));
-            return Ok(RgbaColor {
-                r: (p(parts[0])? / 255.0).clamp(0.0, 1.0),
-                g: (p(parts[1])? / 255.0).clamp(0.0, 1.0),
-                b: (p(parts[2])? / 255.0).clamp(0.0, 1.0),
-                a: p(parts[3])?.clamp(0.0, 1.0),
-            });
-        }
+        return Ok(color);
     }
     match s.to_ascii_lowercase().as_str() {
         "transparent" => Ok(RgbaColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }),
@@ -362,6 +363,9 @@ pub struct LayoutProps {
     pub flex_shrink: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flex_wrap: Option<bool>,
+    /// Preferred width divided by height, when one dimension is automatic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f32>,
     pub gap: Option<f32>,
     pub padding: Option<[f32; 4]>,
     pub align: Option<AlignProp>,
@@ -411,6 +415,9 @@ pub struct BoxShadowSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct FocusProps {
     pub focusable: Option<bool>,
+    /// Initial focus inside a newly opened modal, never a global focus request.
+    #[serde(default)]
+    pub auto_focus: bool,
     pub tab_index: Option<i32>,
     pub focus_scope: bool,
     pub restore_focus: Option<bool>,
@@ -428,14 +435,6 @@ pub enum BlendModeProp {
     Normal,
     Multiply,
     Screen,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum BlurAlgorithmProp {
-    #[default]
-    Gaussian,
-    DualKawase,
 }
 
 fn default_scale_one() -> f32 {
@@ -504,7 +503,6 @@ pub struct VisualProps {
     pub blend_mode: Option<BlendModeProp>,
     pub transform_2d: Option<Transform2DSpec>,
     pub content_blur: Option<f32>,
-    pub blur_algorithm: Option<BlurAlgorithmProp>,
     pub backdrop_blur: Option<f32>,
     pub backdrop_tint: Option<RgbaColor>,
     pub font_size: Option<f32>,
@@ -548,6 +546,12 @@ pub enum MotionOp {
     },
     RegisterGroup {
         group: cavetto_motion::CompositionNode,
+    },
+    // Only the committed Scene can retire a group. A delayed client cleanup
+    // cannot address a newer panel which happens to use the same group ID.
+    #[serde(skip)]
+    RetireGroup {
+        group_id: String,
     },
     StateMachine {
         #[serde(default)]
@@ -760,7 +764,12 @@ pub struct GcpElement {
 pub struct HostEvent {
     pub event_id: u64,
     pub event_type: String,
+    /// Registered listener. For a bubbling event this may be an ancestor.
     pub target_node_id: u64,
+    /// Original node inside the same mounted root. Metadata for JS delegation
+    /// only. Never use this field to grant host authority or user activation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_node_id: Option<u64>,
     pub public_id: Option<String>,
     pub window_id: String,
     pub scene_revision: u64,
@@ -822,11 +831,50 @@ pub fn parse_padding(val: &Value) -> Result<[f32; 4], String> {
     Err(format!("invalid padding value: {val}"))
 }
 
+/// A controlled horizontal slider. Values use the same JSON numbers on every host.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SliderProps {
+    /// Inclusive lower endpoint.
+    pub min: f64,
+    /// Inclusive upper endpoint.
+    pub max: f64,
+    /// Increment for one arrow key press.
+    pub step: f64,
+    /// Current application value.
+    pub value: f64,
+}
+
+/// Parse the attributes of a `role="slider"` track.
+///
+/// # Errors
+/// The track cannot accept input if its numeric domain is missing, invalid,
+/// or too fine to advance by one representable step at either endpoint.
+pub fn parse_slider_props(attrs: &Map<String, Value>) -> Result<SliderProps, &'static str> {
+    let number = |key: &str| {
+        attrs.get(key).and_then(Value::as_f64).filter(|v| v.is_finite())
+            .ok_or("slider requires finite numeric min, max, step and value")
+    };
+    let (min, max) = (number("min")?, number("max")?);
+    let (step, value) = (number("step")?, number("value")?);
+    if min >= max || !(max - min).is_finite() {
+        return Err("slider requires a finite positive range");
+    }
+    if step <= 0. || min + step <= min || max - step >= max {
+        return Err("slider requires a positive representable step");
+    }
+    if !(min..=max).contains(&value) {
+        return Err("slider value is outside its range");
+    }
+    Ok(SliderProps { min, max, step, value })
+}
+
 pub fn parse_focus_props(attrs: &Map<String, Value>) -> FocusProps {
     let mut focus = FocusProps::default();
     if let Some(b) = attrs.get("focusable").and_then(Value::as_bool) {
         focus.focusable = Some(b);
     }
+    focus.auto_focus = attrs.get("autoFocus").or_else(|| attrs.get("auto_focus"))
+        .and_then(Value::as_bool).unwrap_or(false);
     if let Some(ti) = attrs
         .get("tabIndex")
         .or_else(|| attrs.get("tab_index"))
@@ -894,7 +942,7 @@ fn parse_linear_gradient(val: &Value) -> Result<LinearGradientSpec, String> {
         .as_object()
         .ok_or_else(|| format!("gradient must be an object: {val}"))?;
     if obj.get("kind").and_then(Value::as_str) == Some("radial") {
-        return Err("radial gradient is unsupported in pinned GPUI v1.30.2".to_string());
+        return Err("Scene v0.1 supports only linear gradients".to_string());
     }
     let angle = obj
         .get("angle")
@@ -1115,21 +1163,63 @@ pub fn parse_layout_and_visual(
     attrs: &Map<String, Value>,
     diagnostics: &mut Vec<HostDiagnostic>,
 ) -> (LayoutProps, VisualProps, Option<OverlaySpec>, StyleRecipe) {
+    parse_with_text_context(node_id, public_id, attrs, diagnostics, None)
+}
+
+// Callers without a node retain the v0.1 unknown-property behavior. With a
+// Scene, only an independently laid out plain text run can own selection.
+pub(super) fn parse_with_text_context(
+    node_id: u64,
+    public_id: Option<&str>,
+    attrs: &Map<String, Value>,
+    diagnostics: &mut Vec<HostDiagnostic>,
+    plain_text: Option<bool>,
+) -> (LayoutProps, VisualProps, Option<OverlaySpec>, StyleRecipe) {
     let mut layout = LayoutProps::default();
     let mut visual = VisualProps::default();
     let mut recipe = StyleRecipe::default();
     let mut overlay: Option<OverlaySpec> = None;
+    let slider = attrs.get("role").is_some_and(|role| role == "slider");
+    if slider {
+        if let Err(explanation) = parse_slider_props(attrs) {
+            diagnostics.push(HostDiagnostic {
+                code: DiagnosticCode::InvalidPropertyType,
+                severity: DiagnosticSeverity::Warning,
+                scene_node_id: Some(node_id),
+                public_id: public_id.map(str::to_owned),
+                target: "slider".into(),
+                explanation: explanation.into(),
+            });
+        }
+    }
 
     for (k, v) in attrs {
         match k.as_str() {
+            "min" | "max" | "step" if slider => {}
+            "selectable" if plain_text.is_some() => {
+                if !v.is_boolean() || plain_text == Some(false) {
+                    let (code, message) = if v.is_boolean() {
+                        (DiagnosticCode::UnsupportedProperty, "selectable requires a plain text element")
+                    } else {
+                        (DiagnosticCode::InvalidPropertyType, "selectable must be a boolean")
+                    };
+                    diagnostics.push(HostDiagnostic {
+                        code,
+                        severity: DiagnosticSeverity::Warning,
+                        scene_node_id: Some(node_id),
+                        public_id: public_id.map(str::to_owned),
+                        target: k.clone(),
+                        explanation: message.into(),
+                    });
+                }
+            }
             "id" | "testId" | "testid" | "role" | "name" | "label" | "placeholder"
             | "description" | "value" | "checked" | "selected" | "disabled" | "readOnly"
             | "expanded" | "busy" | "required" | "invalid" | "inputType" | "src" | "alt"
             | "inputEpoch" | "itemOffset" | "fit" | "theme" | "surfaceId" | "paintCommands" | "itemCount" | "itemHeight"
             | "overscan" | "scrollToIndex" | "focusable" | "tabIndex" | "tab_index"
-            | "focusScope" | "focus_scope" | "restoreFocus" | "restore_focus"
+            | "autoFocus" | "auto_focus" | "focusScope" | "focus_scope" | "restoreFocus" | "restore_focus"
             | "focusUp" | "focusDown" | "focusLeft" | "focusRight"
-            | "dismissOnEscape" | "dismiss_on_escape" | "dismissOnOutside" | "dismiss_on_outside"
             | "sharedId" | "shared_id" | "motionScope" | "motion_scope"
             | "motionGroup" | "motion_group" | "motionId" | "motion_id" => {}
             "hidden" => {
@@ -1209,6 +1299,10 @@ pub fn parse_layout_and_visual(
             "flexGrow" => layout.flex_grow = v.as_f64().map(|n| n as f32),
             "flexShrink" => layout.flex_shrink = v.as_f64().map(|n| n as f32),
             "flexWrap" => layout.flex_wrap = v.as_bool(),
+            "aspectRatio" => {
+                layout.aspect_ratio = v.as_f64().map(|n| n as f32)
+                    .filter(|n| n.is_finite() && *n > 0.0);
+            }
             "gap" => layout.gap = v.as_f64().map(|n| n as f32),
             "padding" | "p" => match parse_padding(v) {
                 Ok(p) => layout.padding = Some(p),
@@ -1293,7 +1387,7 @@ pub fn parse_layout_and_visual(
                 scene_node_id: Some(node_id),
                 public_id: public_id.map(str::to_string),
                 target: k.clone(),
-                explanation: "radial gradient is unsupported in pinned GPUI v1.30.2".into(),
+                explanation: "Scene v0.1 supports only linear gradients".into(),
             }),
             "boxShadow" | "shadow" => match parse_box_shadows(v) {
                 Ok(shadows) => visual.box_shadow = Some(shadows),
@@ -1436,7 +1530,7 @@ pub fn parse_layout_and_visual(
                 scene_node_id: Some(node_id),
                 public_id: public_id.map(str::to_string),
                 target: k.clone(),
-                explanation: "3D perspective transforms are unsupported in GPUI G1-G6 2D compositor".into(),
+                explanation: "Scene v0.1 supports only 2D transforms".into(),
             }),
             "contentBlur" | "content_blur" | "blurRadius" | "blur" => match v.as_f64() {
                 Some(n) if n.is_finite() && n >= 0.0 => visual.content_blur = Some(n as f32),
@@ -1449,18 +1543,14 @@ pub fn parse_layout_and_visual(
                     explanation: "contentBlur expects a non-negative finite number".into(),
                 }),
             },
-            "blurAlgorithm" | "blur_algorithm" => match v.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-                Some("gaussian" | "gaussian_separable") => visual.blur_algorithm = Some(BlurAlgorithmProp::Gaussian),
-                Some("dual_kawase" | "kawase") => visual.blur_algorithm = Some(BlurAlgorithmProp::DualKawase),
-                _ => diagnostics.push(HostDiagnostic {
-                    code: DiagnosticCode::UnsupportedProperty,
-                    severity: DiagnosticSeverity::Warning,
-                    scene_node_id: Some(node_id),
-                    public_id: public_id.map(str::to_string),
-                    target: k.clone(),
-                    explanation: "blurAlgorithm expects 'gaussian' or 'dual_kawase'".into(),
-                }),
-            },
+            "blurAlgorithm" | "blur_algorithm" => diagnostics.push(HostDiagnostic {
+                code: DiagnosticCode::UnsupportedProperty,
+                severity: DiagnosticSeverity::Warning,
+                scene_node_id: Some(node_id),
+                public_id: public_id.map(str::to_string),
+                target: k.clone(),
+                explanation: "the active renderer selects its blur implementation".into(),
+            }),
             "backdropBlur" | "backdrop_blur" => match v.as_f64() {
                 Some(n) if n.is_finite() && n >= 0.0 => visual.backdrop_blur = Some(n as f32),
                 _ => diagnostics.push(HostDiagnostic {
@@ -1515,7 +1605,8 @@ pub fn parse_layout_and_visual(
                     }
                 }
             }
-            "overlay_scope" | "overlayScope" | "modal" | "open" | "anchor_ref" | "anchorRef" => {
+            "overlay_scope" | "overlayScope" | "modal" | "open" | "anchor_ref" | "anchorRef"
+            | "dismissOnEscape" | "dismiss_on_escape" | "dismissOnOutside" | "dismiss_on_outside" => {
                 let spec = overlay.get_or_insert_with(|| OverlaySpec {
                     open: true,
                     dismiss_on_outside: true,
@@ -1541,6 +1632,12 @@ pub fn parse_layout_and_visual(
                     "open" => {
                         if let Some(b) = v.as_bool() { spec.open = b; }
                     }
+                    "dismissOnEscape" | "dismiss_on_escape" => {
+                        if let Some(b) = v.as_bool() { spec.dismiss_on_escape = b; }
+                    }
+                    "dismissOnOutside" | "dismiss_on_outside" => {
+                        if let Some(b) = v.as_bool() { spec.dismiss_on_outside = b; }
+                    }
                     "anchor_ref" | "anchorRef" => {
                         spec.anchor_ref = v.as_str().map(str::to_string);
                         spec.anchor_node_id = v.as_u64();
@@ -1563,4 +1660,117 @@ pub fn parse_layout_and_visual(
         }
     }
     (layout, visual, overlay, recipe)
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn invalid_colors_report_the_field_without_interrupting_the_scene() {
+        for value in [
+            "#蓝", "#0蓝", "#🟦", "#+12345", "#xyz", "rgb(1,2,3,4)",
+            "rgb(NaN, 0, 1)", "rgba(0,0,0,inf)", "rgba(1e999,0,0,1)", "rgba(1,2,3)",
+        ] {
+            let attrs = json!({"background": value, "color": "#0af", "width": 32});
+            let mut diagnostics = Vec::new();
+            let (layout, visual, _, _) = parse_layout_and_visual(
+                7, Some("tile"), attrs.as_object().unwrap(), &mut diagnostics,
+            );
+            assert_eq!(diagnostics.len(), 1, "{value}");
+            assert_eq!(diagnostics[0].code, DiagnosticCode::InvalidColor);
+            assert_eq!(diagnostics[0].target, "background");
+            assert_eq!(layout.width, Some(LengthValue::Px(32.)));
+            assert_eq!(visual.background, None);
+            assert_eq!(visual.color, Some(RgbaColor::from_hex_u32(0x00aaff, 1.)));
+        }
+    }
+
+    #[test]
+    fn colors_preserve_shorthand_alpha_and_clamp_finite_channels() {
+        for (short, full) in [
+            ("#eA3", "#eeaa33"), ("#a0f8", "#aa00ff88"),
+            ("rgb(255, -8, 300)", "#ff00ff"), ("rgba(1,2,3,2)", "#010203ff"),
+        ] {
+            assert_eq!(parse_color(&json!(short)).unwrap(), parse_color(&json!(full)).unwrap());
+        }
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    #[test]
+    fn slider_requires_a_well_defined_numeric_range() {
+        let valid = serde_json::json!({
+            "role": "slider", "min": -1.25, "max": 0.75, "step": 0.05, "value": -0.15
+        });
+        let attrs = valid.as_object().unwrap();
+        let props = parse_slider_props(attrs).unwrap();
+        assert_eq!(props.step, 0.05);
+        let mut diagnostics = Vec::new();
+        let _ = parse_layout_and_visual(7, Some("rate"), attrs, &mut diagnostics);
+        assert!(diagnostics.is_empty());
+        for (key, value) in [
+            ("step", Value::from(0)),
+            ("step", Value::from(-1)),
+            ("step", Value::from(1e-25)),
+            ("min", Value::from("0")),
+            ("max", Value::from(-1.25)),
+            ("value", Value::Null),
+            ("value", Value::from(1)),
+        ] {
+            let mut bad = attrs.clone();
+            bad.insert(key.into(), value);
+            assert!(parse_slider_props(&bad).is_err());
+            diagnostics.clear();
+            let _ = parse_layout_and_visual(7, Some("rate"), &bad, &mut diagnostics);
+            assert_eq!(diagnostics.len(), 1);
+            assert_eq!(diagnostics[0].code, DiagnosticCode::InvalidPropertyType);
+            assert_eq!(diagnostics[0].target, "slider");
+        }
+    }
+
+    #[test]
+    fn autofocus_is_opt_in_and_requires_a_boolean() {
+        let mut attrs = Map::new();
+        assert!(!parse_focus_props(&attrs).auto_focus);
+        for key in ["autoFocus", "auto_focus"] {
+            attrs.insert(key.into(), Value::Bool(true));
+            assert!(parse_focus_props(&attrs).auto_focus);
+            let mut diagnostics = Vec::new();
+            let _ = parse_layout_and_visual(1, None, &attrs, &mut diagnostics);
+            assert!(diagnostics.is_empty());
+            attrs.insert(key.into(), Value::String("true".into()));
+            assert!(!parse_focus_props(&attrs).auto_focus);
+            attrs.clear();
+        }
+    }
+
+    #[test]
+    fn dismiss_policies_are_independent_and_default_to_allowed() {
+        for (escape, outside) in [
+            ("dismissOnEscape", "dismissOnOutside"),
+            ("dismiss_on_escape", "dismiss_on_outside"),
+        ] {
+            let mut attrs = Map::new();
+            attrs.insert("overlayScope".into(), "modal".into());
+            let parse = |attrs: &Map<String, Value>| {
+                let mut diagnostics = Vec::new();
+                let spec = parse_layout_and_visual(1, None, attrs, &mut diagnostics).2.unwrap();
+                assert!(diagnostics.is_empty());
+                assert_eq!(spec.scope, OverlayIntent::Modal);
+                (spec.dismiss_on_escape, spec.dismiss_on_outside)
+            };
+            assert_eq!(parse(&attrs), (true, true));
+            attrs.insert(outside.into(), false.into());
+            assert_eq!(parse(&attrs), (true, false));
+            attrs.insert(escape.into(), false.into());
+            assert_eq!(parse(&attrs), (false, false));
+            attrs.insert(outside.into(), true.into());
+            assert_eq!(parse(&attrs), (false, true));
+        }
+    }
 }

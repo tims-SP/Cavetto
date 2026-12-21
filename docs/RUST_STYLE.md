@@ -4,22 +4,16 @@
 
 - **Status:** 现行工程规范；适用于新增和修改的 Rust 代码，存量代码按清理计划逐步收敛，不做无差别全仓重写。
 - **范围：** 根 workspace 的 Rust crate/app，以及独立 workspace `crates/cavetto-spidermonkey`。
-- **参考归档（仅作候选规则来源）：** [references/rust/README.md](references/rust/README.md) 收录的 Microsoft Pragmatic Rust Guidelines、Google Rust Style Guide、Rust API Guidelines，并结合 Zed 的现有工程实践。
+- **参考归档（仅作候选规则来源）：** [references/rust/README.md](references/rust/README.md) 收录的 Microsoft Pragmatic Rust Guidelines、Google Rust Style Guide、Rust API Guidelines。
 - **与架构规则的关系：** 本文件约束代码风格；依赖方向和分层由 [architecture-policy.json](architecture-policy.json) 与 [ARCHITECTURE_MAP.zh-CN.md](ARCHITECTURE_MAP.zh-CN.md) 约束；方向与工程原则以 [AGENTS.md](../AGENTS.md) 为准。
 
 上游规范只作为候选规则来源，逐条按 Cavetto 的实际需要取舍，不整体照搬，也不把上游或 Chromium 的特定限制升级为本项目约束。规则优先由现有 Rust 工具链执行；尚不能机械检查的条目由代码评审执行。
-
-### 不采用的参考条款
-
-- 不采用 Google Rust Style Guide 的 Chromium `[chrome]` 条款：**“Don’t use `async` / `.await`”**、**“Don’t start new threads through the Rust standard library”**、Chromium 的 flat file layout / small-crate 构建约定，以及 Fuchsia 的 `fuchsia_sync::Mutex` 规则。Cavetto 明确允许 `async`/`await`、`tokio`、GPUI executor 和 `std::thread`，并沿用 Cargo 常规目录结构。
-- 不采用 Microsoft Pragmatic Rust Guidelines 中与 Cavetto 架构取舍冲突的绝对化条目：如“宁多勿少拆 crate”（按架构策略按职责拆分，不预建推测性 crate）、“所有项目都使用 mimalloc”、“新 crate 一律立即使用最新 edition”（当前 workspace 统一 2021，升级单独评估），以及与本项目无关的特定生态规则。
-- 不把 Google Rust Style Guide 的 `[chrome]` 导入机制、Fuchsia 专属规则、Chrome/Fuchsia 测试框架约定搬入本项目。
 
 ### 明确不采用的条款
 
 以下条款直接从参考材料中剔除，不作为 Cavetto 规则：
 
-- **Google Rust Style Guide 的 Chromium `[chrome]` 条款：** 禁止 `async`/`.await`、禁止通过标准库起线程、Chromium flat file layout / small-crate 约定、Chrome/Fuchsia 测试框架与专用导入机制。Cavetto 明确允许 `async`/`await`、`tokio`、GPUI executor 和 `std::thread`。
+- **Google Rust Style Guide 的 Chromium `[chrome]` 条款：** 禁止 `async`/`.await`、禁止通过标准库起线程、Chromium flat file layout / small-crate 约定、Chrome/Fuchsia 测试框架与专用导入机制。Cavetto 允许 `async`/`await`、`tokio` 和 `std::thread`，沿用 Cargo 常规目录结构。
 - **Fuchsia 专属内容：** `fuchsia_sync::Mutex` 等平台特定类型与约定。
 - **Microsoft Pragmatic Rust Guidelines 的绝对化条目：** “宁多勿少拆 crate”、所有项目默认 mimalloc、新 crate 一律立即升级最新 edition，以及特定生态/平台工具链约定。Cavetto 按架构职责拆 crate，当前 workspace 统一 edition 2021，升级单独评估。
 - **Rust API Guidelines 中不适用于内部代码的条目：** 不要求应用内部/私有模块凑齐全部 checklist 或常用 trait；只为真实公共契约实现必要 trait，不为“规范完整”增加抽象。
@@ -48,9 +42,8 @@
 
 ## 3. async/await、并发与取消
 
-- 使用项目现有执行器：
-  - 通用异步 I/O、服务和任务使用 `tokio`；
-  - UI 相关任务使用 GPUI 的 foreground/background executor，并遵守其线程归属。
+- 每层复用其已有的执行环境。已有异步服务和通用 I/O 可继续使用 `tokio`。Core、Scene 与应用通过宿主契约传递命令和事件，不依赖窗口线程或 UI 执行器。
+- [Rune 适配器](specs/rune-backend.md)在 L4 遵守窗口与渲染线程的归属。通过公开的事件循环和帧回调更新视图。L6 负责组装各平台入口。浏览器主线程处理界面，Worker 运行应用代码。不要向低层 API 泄露 Rune 类型。
 - 对外异步 API 优先写成 `async fn`，避免无缘由地手写返回 `Future` 的签名（需要组合器控制、对象安全或明确抽象时除外）。跨 `.await` 持有的公开 Future 和相关类型尽量满足 `Send`，以保证 `tokio` 等执行器兼容；确实只能在单线程/平台线程使用的类型要限制在其边界内。
 - 不自行实现 executor/runtime，不平行引入第二套 async runtime（如 `async-std`、`smol`）而不做架构评审。需要创建 runtime 时，由拥有启动与关闭生命周期的宿主/服务入口负责，不在高频调用路径里临时创建。
 - **任务所有权：** 每个 `spawn` 出来的任务都要有明确所有者，并保留可等待、可取消的句柄或取消信号；禁止没有关闭路径的孤儿后台任务。
@@ -67,10 +60,10 @@
   - 失败原因对调用方无区分价值、只需表示“不存在/不匹配”时可用 `Option<T>`；
   - 需要携带错误上下文、可恢复或跨层传播的失败返回 `Result<T, E>`，优先用 `?` 并保留错误上下文；
   - 程序 bug、违反不变量或明确不可恢复的内部错误使用 `panic!`，不用来替代正常的可恢复错误处理。
-- **错误处理采用 Zed 工程实践（`anyhow` + `thiserror` + `ResultExt`）：**
+- **按调用方需要保留错误链与分类。**
   - 应用、工具、适配器与模块内部的错误传播优先使用 `anyhow::Result<T>`；需要补充失败操作或资源上下文时使用 `.context("...")` / `.with_context(|| ...)` 保留错误链，禁止用 `map_err(|e| format!("...{e}"))` 手工压平底层错误。
   - 公共/跨 crate 边界需要调用方分类处理时，使用 `thiserror::Error` 定义错误枚举或结构，按需使用 `#[source]` / `#[from]` 保留来源链并实现 `std::error::Error`；只有失败原因对调用方无区分价值时才使用字符串错误，且不得把敏感上下文拼入用户可见消息。
-  - 禁止在非测试代码中静默丢弃可失败结果（例如对 `io`/`serde`/通道/锁等操作使用 `let _ =`）；应优先用 `?` 传播，或用 `match` / `if let Err(err)` 显式处理。确实需要忽略但保留可见性的错误，使用项目 `ResultExt` 的 `log_err` / `warn_on_err` 等价机制（参考 Zed `gpui_util::ResultExt` 语义），不在库代码里改用 `eprintln!`。
+  - 禁止在非测试代码中静默丢弃可失败结果（例如对 `io`/`serde`/通道/锁等操作使用 `let _ =`）；应优先用 `?` 传播，或用 `match` / `if let Err(err)` 显式处理。允许继续运行时，由负责恢复的调用方通过现有诊断通道记录操作和错误类别，避免输出密钥、用户内容或完整路径。库代码不直接调用 `eprintln!`。
   - 非测试代码避免裸 `.unwrap()`；确属不可失败的不变量时用 `.expect("不变量说明")` 写清原因，或优先用模式匹配/`let else` 让编译器证明安全性。测试和示例可以使用 `.unwrap()`/`assert!`。
 - `panic!`、`unreachable!` 只用于真正的不变量违反，并说明原因；合并后的非测试代码不得保留 `dbg!`、`todo!`、`unimplemented!`。
 - 错误在跨层传播时保持可分类性：调用方需要区分错误种类时，不要把结构化错误过早压平成字符串。公共/跨 crate 错误类型按需要实现 `std::error::Error`，通过 `source()` 保留错误链，不把敏感上下文直接拼进用户可见消息。
@@ -107,7 +100,9 @@
 - 新增或修改代码不得引入新的编译警告；覆盖项目级 lint 时优先使用 `#[expect(lint, reason = "...")]`，不要用无理由的 `#[allow]`（生成代码/宏等无法使用 `#[expect]` 的场景除外），禁止无理由的长期 `#[allow(dead_code)]`。
 - 提交前按改动边界运行相关 `cargo test` / `cargo check`；跨平台或引擎边界改动按仓库现有验证流程补充对应目标检查。
 
-### 7.1 真实工具链验证基线（2026-12-16，Linux x86_64）
+### 7.1 历史工具链验证基线（2026-12-16，Linux x86_64）
+
+以下命令与数值对应当时的 GPUI 工作区，保留用于历史追溯。旧脚本和 crate 已移除。当前构建与实测分别见 [DevTools 与 CI 手册](specs/devtools-and-ci-runbook.md)和 [Rune Linux 验证记录](evidence/rune-linux-2026-12-19.md)。
 
 在 Ubuntu 22.04 / x86_64 上安装 Rust 1.100.1（rustup minimal，含 `rustfmt`、`clippy`）、Linux/GPUI 系统依赖，并用 `python3 tools/prepare_gpui_source.py --fetch --profile android` 拉取固定 Zed commit `610ea4b8de1c6e887f03563f067278002f41256e` 及补丁后，执行了真实 Cargo 检查（均在 `arch/direction-derived-governance` 当前提交上）：
 

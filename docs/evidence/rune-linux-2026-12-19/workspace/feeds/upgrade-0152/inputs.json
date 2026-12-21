@@ -1,0 +1,46 @@
+{
+  "build_utc": "2026-12-20 01:52 build batch",
+  "scope": [
+    "Linux x86_64, ordinary desktop entry point, debug ELF with embedded production JS. This does not establish release package acceptance.",
+    "Private Xvfb and xfwm4. X11 XTEST input, real GTK chooser when requested. All recorded screenshots show the Cavetto client only.",
+    "One new profile reused across three launches. No developer control service or profile edits.",
+    "The driver ran under a read-only busctl observer. Its portal monitor retained message types and response codes but no selected paths.",
+    "The original report lists every client capture and SHA-256. See duplicate_frames for byte-identical files.",
+    "This archived run predates the stricter repaint gate. The frame named restored is byte-identical to allow. Its Revoke text belongs to the other connection. It cannot prove the new approval.",
+    "Approval is visible on return, followed by the unchanged second title and enabled Add to board on same-position. The stale update notice was revised after this build.",
+    "The 0152 host resolved Reader gestures via the containing node. It did not support directly mounted root controls. Commit 0f6caa3 subsequently added dedicated surface matching. These captures do not cover that later revision."
+  ],
+  "replay": "python3 tools/e2e/run-linux-feeds.py --desktop <0152>/cavetto --previous <0120>/cavetto --portal-prefix <xdg-root> --out <fresh-directory>",
+  "desktop_sha256": "de09da997f05a5e17a344a27c86f376cf0762f7bdb8d7ce20a6781a7b51eeb6a",
+  "previous_sha256": "a1900eb11ece385d38d350f72806bf5953cfdfce55c2d9bcc2e15197af0edf1a",
+  "dist_sha256": {
+    "dist/books.js": "5603245b38f2c9b4d027e346b30a496d87e517f0ec5d41da09864ef01ff10a06",
+    "dist/books.js.manifest.json": "469b39ea0dc532857450d49a324fa9a43366d00adb87ee6100efa9bb0b7ce4eb",
+    "dist/feed-reader.js": "8fd566b96518400529f6ce424aeea882085b12f6197101b75c903f8a7ce3ea84",
+    "dist/feed-reader.js.manifest.json": "f2cff606982d4660879d66413d6ead58f04c285943ab6e67a0c5c5173625c98e",
+    "dist/file-manager.js": "d228ad1399549177fa683f5ba1c337a005c267b923fd0e7aa5de556d474e9d6c",
+    "dist/file-manager.js.manifest.json": "96d90f93342c2c61b77852a8de8dffc75b5ae159a531f5ed687e174b660aefcf",
+    "dist/home.js": "0fdd733117f7197479a92a662e93d31e53ee9da9b93f1773c5deabec1a328fde",
+    "dist/home.js.manifest.json": "16b4917a5d8c84f40e2ae7cace52daf182b81a09118b62fced637b61629fe7d5",
+    "dist/images.js": "4f0f208bf3e94499dd61766e529e394f73fd7f9552fcc2269e39fb5c20f1a499",
+    "dist/images.js.manifest.json": "c4d0edb1a8119c69d299a9665a504143b82ac816f681f4c55e85310541337ec7",
+    "dist/shell-deck.js": "13d5f2063679be651bc063da38addafef491ede463aef84a802894b42df19ea2",
+    "dist/shell-deck.js.manifest.json": "2ec650746f41b0e52cfec3d5c4416a2fb9233877dbfd542bc69eaa62dd43513d",
+    "dist/shell.js": "b70f5be9411ddd77788d9d47a44e6b32cb3c85f112d2b8d5d4e30b14f6bdcce3",
+    "dist/shell.js.manifest.json": "534497e803766b49bc13e36529806d3f2ba02f2c50fe053f5d16d7b721c107a0",
+    "dist/staging-board.js": "73f845ccb0fb7a9d481a6c101d9cefbfda73787f22adcee4a53ad6b0577c16ff",
+    "dist/staging-board.js.manifest.json": "1721e1b6cf9f2a721767f64c90a689c68f82fc40e54eeb346c5e344307b73c82",
+    "dist/uikit-showcase.js": "f56f877716bad5d9ae2e8abaefc6245f0110f4e8997d0dbe7c90a170ece0e870",
+    "dist/uikit-showcase.js.manifest.json": "f8a79f7d19cb302bf10aec38da19c4cd2f6fdbe39691c543352d68fc781bcf75",
+    "dist/video.js": "03ca0d7ea4ef7b34836a17c87d321a920dc74fdb03333f3c8ea2089b565d25ec",
+    "dist/video.js.manifest.json": "539b160a9f2f115eeb5eca396965f837ae992b7884c68f89549126dd82766ff7"
+  },
+  "duplicate_frames": {
+    "upgrade-home.png": "previous-home.png",
+    "consent.png": "review.png",
+    "restored.png": "allow.png",
+    "enabled-home.png": "previous-home.png",
+    "version-kept.png": "previous-role.png"
+  },
+  "original_report_sha256": "f8488c3ba5559f6aa2f30f49a55fdb5056f90ab20de0867252a150e1c13de37f"
+}

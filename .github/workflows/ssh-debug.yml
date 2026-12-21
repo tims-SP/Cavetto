@@ -55,12 +55,7 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - name: Pre-stage pinned Zed GPUI source (prep_mode != none)
-        if: ${{ inputs.prep_mode != 'none' }}
-        shell: bash
-        run: python3 tools/prepare_gpui_source.py --fetch --profile base
-
-      - name: Setup Rust 1.100.1 & patches (prep_mode != none)
+      - name: Setup Rust 1.100.1 (prep_mode != none)
         if: ${{ inputs.prep_mode != 'none' }}
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
@@ -73,20 +68,12 @@ jobs:
           prefix-key: cavetto-ssh-debug-sm
           cache-on-failure: false
 
-      - uses: Swatinem/rust-cache@v2
-        if: ${{ inputs.prep_mode != 'none' && inputs.runner == 'macos-15' }}
-        with:
-          workspaces: .zed-source
-          prefix-key: v1.30.2-ios-t4-probe
-          cache-on-failure: false
-
-      - name: Prepare Apple patches & target extras
+      - name: Prepare target extras
         if: ${{ inputs.prep_mode != 'none' }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ "${{ runner.os }}" == "macOS" ]]; then
-            python3 tools/prepare_gpui_source.py --profile macos-ci,apple-present
             if [[ "${{ inputs.prep_mode }}" == "target_ready" ]]; then
               rustup target add aarch64-apple-ios-sim aarch64-apple-darwin || true
               udid="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((x["udid"] for g in d["devices"].values() for x in g if x["isAvailable"] and x["name"].startswith("iPhone")), ""))')"
@@ -100,14 +87,14 @@ jobs:
             sudo apt-get install -y --no-install-recommends \
               build-essential pkg-config clang cmake ninja-build \
               libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-              libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev \
+              libwayland-dev libfontconfig1-dev fonts-noto-cjk libfreetype6-dev libasound2-dev \
               libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth
           fi
           if command -v npm >/dev/null 2>&1; then
             npm ci && npm run build
             if [[ "${{ inputs.prep_mode }}" == "target_ready" ]]; then
               node tools/build.mjs --all --profile=debug
-              cargo build -p cavetto-dev-cli -p cavetto-dev-host
+              cargo build --locked -p cavetto-dev-cli -p cavetto-dev-host
             fi
           fi
 

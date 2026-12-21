@@ -21,13 +21,21 @@ use std::{
 
 type Reply = Result<Completed, String>;
 
-// Engine creation, self-hosting and host bootstrap run before application JS,
-// so they need their own startup allowance instead of the turn budget.
+// A single wall-clock cap covers engine creation, host bootstrap, inert
+// Stencil work AND the first JS turn. The turn also has its own shorter cap.
 const INITIALIZATION_TIMEOUT: Duration = Duration::from_secs(30);
+const INIT_EXPIRED: &str = "SpiderMonkey initialization budget exceeded";
+const TURN_EXPIRED: &str = "SpiderMonkey execution budget exceeded";
+
+fn first_deadline(init_deadline: Instant, started: Instant, budget: Duration) -> Instant {
+    started
+        .checked_add(budget)
+        .map_or(init_deadline, |end| end.min(init_deadline))
+}
 
 pub(crate) struct Worker {
     commands: Option<SyncSender<(Scene, Input)>>,
-    replies: Receiver<Reply>,
+    replies: Receiver<(Instant, Reply)>,
     interrupt: Arc<Interrupt>,
     #[cfg(feature = "devtools")]
     debug: Arc<DebugSession>,
@@ -136,6 +144,7 @@ impl Worker {
         cache: Option<Arc<StencilCache>>,
         cache_stats: Option<Arc<Mutex<StencilCacheStats>>>,
     ) -> Result<(Self, Completed), String> {
+        let init_deadline = Instant::now() + INITIALIZATION_TIMEOUT;
         let (tx, commands) = sync_channel(1);
         let (replies, rx) = sync_channel(1);
         let (ready_tx, ready_rx) = sync_channel(1);
@@ -178,7 +187,7 @@ impl Worker {
                 let child = match init.map(super::worker_data::Child::new).transpose() {
                     Ok(child) => child,
                     Err(err) => {
-                        drop(replies.send(Err(err)));
+                        drop(replies.send((Instant::now(), Err(err))));
                         return;
                     }
                 };
@@ -197,6 +206,7 @@ impl Worker {
                     }),
                     host,
                     active: Cell::new(false),
+                    picker: Default::default(),
                     interrupt: stop,
                     cache,
                     cache_stats,
@@ -215,22 +225,38 @@ impl Worker {
                     &state,
                     name,
                     source,
-                    move || ready_tx.send(()).map_err(|_| "runtime closed".to_string()),
+                    || {
+                        // Anchor on the owning thread. Descheduling the receiver
+                        // cannot grant extra JS time or admit an expired worker.
+                        let deadline = first_deadline(init_deadline, Instant::now(), budget);
+                        if Instant::now() >= init_deadline {
+                            return Err(INIT_EXPIRED.into());
+                        }
+                        ready_tx.send(deadline).map_err(|_| "runtime closed")?;
+                        if state.interrupt.requested.load(Ordering::Acquire)
+                            || Instant::now() >= deadline
+                        {
+                            return Err(TURN_EXPIRED.into());
+                        }
+                        Ok(())
+                    },
                     |scene| {
-                        replies.send(Ok(scene)).map_err(|_| "runtime closed")?;
+                        replies
+                            .send((Instant::now(), Ok(scene)))
+                            .map_err(|_| "runtime closed")?;
                         Ok(commands.recv().ok())
                     },
                 ) {
                     #[cfg(feature = "node-compat")]
                     if let Some(code) = state.exit_code.get() {
-                        let _ = replies.send(Ok(Completed {
+                        let _ = replies.send((Instant::now(), Ok(Completed {
                             scene: state.scene.take(),
                             value: Ok(String::new()),
                             exit_code: Some(code),
-                        }));
+                        })));
                         return;
                     }
-                    let _ = replies.send(Err(e));
+                    let _ = replies.send((Instant::now(), Err(e)));
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -243,28 +269,47 @@ impl Worker {
             budget,
             thread: Some(thread),
         };
-        match ready_rx.recv_timeout(budget.max(INITIALIZATION_TIMEOUT)) {
-            Ok(()) => {
-                let scene = worker.receive(Instant::now())?;
-                Ok((worker, scene))
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                match worker.replies.recv_timeout(Duration::from_secs(1)) {
-                    Ok(Err(error)) => Err(error),
-                    _ => Err("SpiderMonkey initialization failed".into()),
+        let deadline =
+            match ready_rx.recv_timeout(init_deadline.saturating_duration_since(Instant::now())) {
+                Ok(deadline) => deadline,
+                Err(RecvTimeoutError::Disconnected) => {
+                    // Before JS, the worker sends the actual bootstrap/compiler
+                    // error before closing its readiness channel.
+                    return match worker.replies.try_recv() {
+                        Ok((_, Err(error))) => Err(error),
+                        _ => Err("SpiderMonkey initialization failed".into()),
+                    };
                 }
-            }
-            Err(RecvTimeoutError::Timeout) => {
+                Err(RecvTimeoutError::Timeout) => {
+                    worker.interrupt.request();
+                    drop(ready_rx);
+                    return Err(INIT_EXPIRED.into());
+                }
+            };
+        // No debugger handle exists until publication. Neither pauses nor a
+        // late wake of the receiving thread may extend the first turn. Use
+        // the worker's completion time to classify an already queued reply.
+        match worker
+            .replies
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            Ok((finished, result)) if finished < deadline => Ok((worker, result?)),
+            Err(RecvTimeoutError::Disconnected) => Err("SpiderMonkey worker exited".into()),
+            _ => {
                 worker.interrupt.request();
-                // Dropping the receiver makes the late ready signal fail so the
-                // worker exits before evaluating application source.
-                drop(ready_rx);
-                Err("SpiderMonkey initialization budget exceeded".into())
+                Err(if deadline == init_deadline {
+                    INIT_EXPIRED
+                } else {
+                    TURN_EXPIRED
+                }
+                .into())
             }
         }
     }
 
     pub(crate) fn send(&self, scene: Scene, payload: Input) -> Result<Instant, String> {
+        #[cfg(feature = "devtools")]
+        self.debug.begin_turn();
         let start = Instant::now();
         self.commands
             .as_ref()
@@ -274,44 +319,48 @@ impl Worker {
         Ok(start)
     }
 
+    fn execution_time(&self, start: Instant, end: Instant) -> Duration {
+        #[cfg(feature = "devtools")]
+        return self.debug.execution_time(start, end);
+        #[cfg(not(feature = "devtools"))]
+        end.saturating_duration_since(start)
+    }
+
     pub(crate) fn receive(&self, start: Instant) -> Reply {
         self.receive_with_wait(start, || Duration::ZERO)
     }
 
     pub(crate) fn receive_with_wait(
         &self,
-        #[cfg_attr(not(feature = "devtools"), allow(unused_mut))] mut start: Instant,
+        start: Instant,
         native_wait: impl Fn() -> Duration,
     ) -> Reply {
+        // Only the worker's bounded synchronous child wait is credited.
+        // It can start after recv_timeout was armed. Recheck on both paths,
+        // while the debugger clock continues to charge running JS.
+        let limit = || self.budget.saturating_add(native_wait());
         loop {
-            let budget = self.budget.saturating_add(native_wait());
             #[cfg(feature = "devtools")]
-            let wait_for = if self.debug.is_paused_flag() {
-                Duration::from_millis(50)
-            } else {
-                budget
-                    .saturating_sub(start.elapsed())
-                    .min(Duration::from_millis(50))
-            };
+            let remaining = self.debug.wait_budget(start, limit());
             #[cfg(not(feature = "devtools"))]
-            let wait_for = budget.saturating_sub(start.elapsed());
-
-            match self.replies.recv_timeout(wait_for) {
-                Ok(result) => return result,
+            let remaining = limit().saturating_sub(start.elapsed());
+            match self.replies.recv_timeout(remaining) {
+                Ok((finished, result)) if self.execution_time(start, finished) < limit() => {
+                    return result;
+                }
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err("SpiderMonkey worker exited".into());
                 }
-                Err(RecvTimeoutError::Timeout) => {
+                Err(RecvTimeoutError::Timeout)
+                    if self.execution_time(start, Instant::now()) < limit() =>
+                {
+                    continue;
+                }
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {
+                    self.interrupt.request();
                     #[cfg(feature = "devtools")]
-                    if self.debug.is_paused_flag() {
-                        start = Instant::now();
-                        continue;
-                    }
-                    // A native wait can begin after recv_timeout was armed.
-                    if start.elapsed() >= self.budget.saturating_add(native_wait()) {
-                        self.interrupt.request();
-                        return Err("SpiderMonkey execution budget exceeded".into());
-                    }
+                    self.debug.expire_turn();
+                    return Err(TURN_EXPIRED.into());
                 }
             }
         }
@@ -364,5 +413,24 @@ impl Interrupt {
             // thread while that context exists.
             unsafe { js::JS_RequestInterruptCallback(target.0.as_ptr()) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_never_stacks_its_allowance_with_the_first_turn() {
+        let began = Instant::now();
+        let limit = began + INITIALIZATION_TIMEOUT;
+        let turn = Duration::from_secs(3);
+        assert_eq!(first_deadline(limit, began, turn), began + turn);
+        assert_eq!(
+            first_deadline(limit, limit - Duration::from_millis(20), turn),
+            limit
+        );
+        assert_eq!(first_deadline(limit, limit, turn), limit);
+        assert_eq!(first_deadline(limit, began, Duration::MAX), limit);
     }
 }

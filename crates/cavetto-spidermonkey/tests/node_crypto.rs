@@ -114,7 +114,7 @@ fn run(core: &mut Runtime, source: &str, crypto: bool) -> Result<(), String> {
     let begin = Instant::now();
     let mut gc = false;
     loop {
-        core.node_wait(target, Duration::from_millis(50))?;
+        // The initial script may already request GC. Pumping first can drain the jobs under test.
         let status = core.scene(target)?.text_content(1);
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&status) {
             if v["status"] == "READY_GC" && !gc {
@@ -165,6 +165,7 @@ fn run(core: &mut Runtime, source: &str, crypto: bool) -> Result<(), String> {
         if begin.elapsed() > Duration::from_secs(20) {
             return Err(format!("crypto timeout: {status}"));
         }
+        core.node_wait(target, Duration::from_millis(50))?;
     }
     if crypto {
         // The source has finished; its dropped keys and hash handles should

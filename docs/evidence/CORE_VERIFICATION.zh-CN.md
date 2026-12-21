@@ -10,7 +10,7 @@
 
 | 来源 | 在本体中的作用 | 本次处理 |
 |---|---|---|
-| #44 `32e2000` | [UI 边界](../specs/gpui-backend.md) | 保留完整 GPUI 渲染，Host 契约沿用已接受的 v0.1 |
+| #44 `32e2000` | [UI 边界](https://github.com/tims-SP/Cavetto/blob/d3570cc095b9d5b8c6c1c8ae689e320605c059a9/docs/specs/gpui-backend.md) | 保留完整 GPUI 渲染，Host 契约沿用已接受的 v0.1 |
 | #45 `124e7b6` | [Shell 与 Skin](../rfcs/APPLICATION_SHELL_AND_SKIN_ARCHITECTURE.md) | 将选择、挂载和恢复归于各自的责任方，与 #44 的应用所有权合并 |
 | #46，合入 `68883c6` | [SpiderMonkey 迁移](../specs/runtime-and-core.md) | 保留主干的[独立引擎探针](SPIDERMONKEY_RUNTIME_PROBE.md)及修复后的链接。原有 Hermes 路径保留到 SM7 替换条件满足 |
 | #47、#49，主干快照 `048a000` | [响应性研究](../research/RESPONSIVENESS_ARCHITECTURE_RESEARCH.md) 和架构评审已合入主干 | 将逻辑提交、实际绘制、物理显示与输入分别取证 |
@@ -49,6 +49,8 @@ cargo build --locked -p cavetto-dev-host --bin cavetto-dev-host --no-default-fea
 ```
 
 [Servo 预编译归档](https://github.com/servo/mozjs/releases/tag/mozjs-sys-v153.9.0-0) 的六个 Cavetto 目标已固定到 [tools/mozjs_prebuilt_manifest.json](../../tools/mozjs_prebuilt_manifest.json)，由 [tools/verify_mozjs_prebuilt.py](../../tools/verify_mozjs_prebuilt.py) 校验。iOS 没有对应预编译归档，继续使用 iOS-only 源码构建（见 [tools/e2e/ios_spidermonkey.py](../../tools/e2e/ios_spidermonkey.py)），清单同时固定源码 crate 的 SHA-256。
+
+校验器还检查根工作区和独立 Worker 工作区的 Cargo.lock。两者都必须从本地 cavetto-spidermonkey 经同一份 crates.io mozjs 绑定解析到固定的 mozjs_sys。允许目标特性和宿主依赖不同。锁文件只能验证构建输入，运行版本、代次和同源应用行为另由[双宿主联测](../product/features/FTR-ECO-005-independent-apps.md#one-project-from-development-to-installation)检查。
 
 | Cavetto 目标 | 来源 | 资产 / 源码 crate | SHA-256 |
 |---|---|---|---|
