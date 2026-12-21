@@ -222,6 +222,8 @@ Linux fixed-command grants cover spawn, execFile and their synchronous counterpa
 After building `node_async` and `npm run build:node`, run the following with a Node.js v24.24.0 source checkout.
 
 ```sh
+node tools/node-compat/async-stores-interop.mts crates/cavetto-spidermonkey/target/debug/examples/node_async
+node tools/node-compat/file-handle-gc-interop.mts crates/cavetto-spidermonkey/target/debug/examples/node_async
 node tools/node-compat/rsa-provider-cases.mts node-official crates/cavetto-spidermonkey/target/debug/examples/node_async
 node tools/node-compat/rsa-vectors.mts node-official crates/cavetto-spidermonkey/target/debug/examples/node_async
 node tools/node-compat/rsa-vectors.mts node-official crates/cavetto-spidermonkey/target/debug/examples/node_async --ec
