@@ -12,7 +12,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::super::tests::{signed, APP};
+use super::super::{
+    tests::{choose, shows, signed, APP},
+    Manager, Page,
+};
 
 struct Fixture {
     root: PathBuf,
@@ -191,6 +194,139 @@ fn cancelled_and_late_responses_cannot_replace_a_retried_listing() -> Result<()>
     Ok(())
 }
 
+fn wait_for_change(manager: &mut Manager) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !manager.poll()? {
+        ensure!(Instant::now() < deadline, "Manager did not receive a reply.");
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
+#[test]
+fn cancelling_refresh_keeps_the_visible_page_until_a_new_catalog_arrives() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let root = &fixture.root;
+    cavetto_install::foundation::generate_key(&root.join("secret"), &root.join("publisher.pub"))
+        .map_err(anyhow::Error::msg)?;
+    let mut offers = Vec::new();
+    for version in 1..=4 {
+        offers.push(signed(root, version)?.0);
+    }
+    let catalog = serde_json::to_vec(&json!({"applications":offers}))?;
+    let mut browser = Browser::default();
+    fixture.select(&mut browser)?;
+    fixture.list(&mut browser, &catalog)?;
+    let mut manager = Manager::new(root.join("profile"), None, None)?;
+    manager.page = Page::Registry(Box::new(browser));
+    choose(&mut manager, "Next")?;
+    assert!(shows(&manager, "Choose v1")?);
+    choose(&mut manager, "Refresh catalog")?;
+    let late = fixture.request("/v1/apps")?;
+    assert!(!shows(&manager, "Choose v1")?);
+    choose(&mut manager, "Cancel")?;
+    assert!(shows(&manager, "Previous")?);
+    assert!(shows(&manager, "Choose v1")?);
+    assert!(!shows(&manager, "Choose v4")?);
+    choose(&mut manager, "Refresh catalog")?;
+    drop(respond(late, "application/json", br#"{"applications":[]}"#));
+    respond(fixture.request("/v1/apps")?, "application/json", &catalog)?;
+    wait_for_change(&mut manager)?;
+    assert!(shows(&manager, "Next")?);
+    assert!(shows(&manager, "Choose v4")?);
+    assert!(!shows(&manager, "Choose v1")?);
+
+    // An explicit denial must retire the previous rows.
+    choose(&mut manager, "Refresh catalog")?;
+    fixture.request("/v1/apps")?.write_all(
+        b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    )?;
+    let denial = wait_for_change(&mut manager).unwrap_err();
+    manager.fault(&denial);
+    assert!(shows(&manager, "HTTP 401")?);
+    assert!(!shows(&manager, "Refresh catalog")?);
+    assert!(shows(&manager, "Choose access file")?);
+    assert!(!shows(&manager, "Choose v4")?);
+    Ok(())
+}
+
+#[test]
+fn switching_sources_discards_a_completed_download_before_review() -> Result<()> {
+    let first = Fixture::new()?;
+    let second = Fixture::new()?;
+    for source in [&first, &second] {
+        cavetto_install::foundation::generate_key(
+            &source.root.join("secret"),
+            &source.root.join("publisher.pub"),
+        )
+        .map_err(anyhow::Error::msg)?;
+    }
+    // Same ID, name and version, independently signed on two listeners.
+    let (old, bytes) = signed(&first.root, 1)?;
+    let (new, replacement) = signed(&second.root, 1)?;
+    assert_ne!(old.publisher, new.publisher);
+    let mut browser = Browser::default();
+    first.select(&mut browser)?;
+    first.list(
+        &mut browser,
+        &serde_json::to_vec(&json!({"applications":[old]}))?,
+    )?;
+    browser.act(Action::Choose(0))?;
+    browser.select(
+        InstallationFile::PublisherKey,
+        &first.root.join("publisher.pub"),
+    )?;
+    browser.act(Action::Download)?;
+    respond(
+        first.request(&format!("/v1/apps/{APP}/1"))?,
+        "application/octet-stream",
+        &bytes,
+    )?;
+    // The worker has a verified reply, but the UI has not consumed it yet.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while browser.work.as_ref().is_some_and(|work| !work.finished()) {
+        ensure!(Instant::now() < deadline, "Download did not finish.");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(second.select(&mut browser).is_err());
+    browser.act(Action::Cancel)?;
+    browser.act(Action::Back)?;
+    second.select(&mut browser)?;
+    assert!(browser.list().is_none() && !browser.has_key());
+    assert!(browser.act(Action::Choose(0)).is_err());
+    second.list(
+        &mut browser,
+        &serde_json::to_vec(&json!({"applications":[new]}))?,
+    )?;
+    browser.act(Action::Choose(0))?;
+    assert!(browser.act(Action::Download).is_err());
+    browser.select(
+        InstallationFile::PublisherKey,
+        &second.root.join("publisher.pub"),
+    )?;
+    assert!(second.download(&mut browser, 1, &bytes).is_err());
+    let profile = second.root.join("profile");
+    assert!(!profile.exists());
+    let mut manager = Manager::new(profile.clone(), None, None)?;
+    manager.page = Page::Registry(Box::new(browser));
+    choose(&mut manager, "Download and verify")?;
+    respond(
+        second.request(&format!("/v1/apps/{APP}/1"))?,
+        "application/octet-stream",
+        &replacement,
+    )?;
+    wait_for_change(&mut manager)?;
+    let Page::Review(draft) = &manager.page else {
+        bail!("Expected the second source's review.");
+    };
+    assert_eq!(draft.origin(), Some(second.listener.local_addr()?));
+    assert_eq!(draft.review().unwrap().app(), &new);
+    assert!(Core::open_apps(&profile)?.review_installation(APP)?.is_none());
+    choose(&mut manager, "Trust and install")?;
+    assert_eq!(Core::open_apps(&profile)?.trusted_app_info(APP)?, new);
+    Ok(())
+}
+
 #[test]
 fn every_selection_requires_review_and_neither_back_nor_download_installs() -> Result<()> {
     let fixture = Fixture::new()?;
@@ -287,8 +423,13 @@ fn updates_preserve_catalog_identity_and_never_reuse_a_key() -> Result<()> {
     assert_eq!(draft.review().unwrap().app(), &three);
     browser.act(Action::Back)?;
     assert!(!browser.has_key());
+    browser.act(Action::Connect)?;
+    let pending = fixture.request("/v1/apps")?;
+    browser.act(Action::Cancel)?;
+    drop(pending);
     assert!(browser.updates_only());
     assert_eq!(browser.start(), PAGE_SIZE);
+    assert_eq!(browser.page().next().unwrap().1.version, 3);
     browser.toggle_updates(&installed)?;
     assert_eq!(browser.count(), 8);
     assert_eq!(browser.start(), 0);
@@ -324,10 +465,7 @@ fn registry_update_keeps_new_requests_ungranted() -> Result<()> {
 }
 
 fn check_update(download: bool) -> Result<()> {
-    use super::super::{
-        tests::{choose, shows, signed_source},
-        Manager, Page,
-    };
+    use super::super::tests::signed_source;
     use cavetto_core::execution::SourceGeneration;
     let fixture = Fixture::new()?;
     let root = &fixture.root;
@@ -368,11 +506,7 @@ fn check_update(download: bool) -> Result<()> {
                 "application/octet-stream",
                 &newer,
             )?;
-            let deadline = Instant::now() + Duration::from_secs(15);
-            while !manager.poll()? {
-                ensure!(Instant::now() < deadline, "Download did not reach review");
-                thread::sleep(Duration::from_millis(5));
-            }
+            wait_for_change(&mut manager)?;
         } else {
             manager.act(super::super::Action::Add)?;
             let Page::Review(draft) = &mut manager.page else {

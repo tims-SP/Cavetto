@@ -188,9 +188,8 @@ impl Browser {
         }
         match action {
             Action::Connect if self.selected.is_none() => {
-                self.catalog = None;
-                self.updates = None;
-                self.start = 0;
+                // The busy view hides the previous page. Keep it intact if
+                // the user cancels before accepting a refresh result.
                 self.request(Request::List)?;
             }
             Action::Previous if self.selected.is_none() && self.start >= PAGE_SIZE => {
@@ -226,12 +225,19 @@ impl Browser {
         if !self.work.as_ref().is_some_and(Work::finished) {
             return Ok(Update::Pending);
         }
-        match self
+        let result = self
             .work
             .take()
             .context("Registry request expired.")?
-            .finish()?
-        {
+            .finish();
+        // Only a catalog request runs without a selection. Retire its old
+        // rows on completion, including denials and invalid responses.
+        if self.selected.is_none() {
+            self.catalog = None;
+            self.updates = None;
+            self.start = 0;
+        }
+        match result? {
             Reply::List(mut list) => {
                 list.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| b.version.cmp(&a.version)));
                 self.catalog = Some(list);
