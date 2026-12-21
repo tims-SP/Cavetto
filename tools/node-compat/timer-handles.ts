@@ -124,6 +124,8 @@ export function createTimers(rpc: Control, allocate: () => number) {
         firing.delete(this);
         if (!this.#repeat) resource.emitDestroy();
       }
+      // A tick may cancel a later timer already returned in this host batch.
+      (globalThis as typeof globalThis & {__cavettoNodeTicks: () => boolean}).__cavettoNodeTicks();
     }
 
     #reference(value: boolean) {
