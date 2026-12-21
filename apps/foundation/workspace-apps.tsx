@@ -185,8 +185,22 @@ function related(link: Connection, id: BuiltIn["id"]) {
     || (id === "files" && link.capability === "save");
 }
 
+// Host actions identify the capability only. Never render interchangeable
+// approval controls for ambiguous rows or infer recipients from the catalog.
+function connections(state: PaneProps["state"]) {
+  const access = state.workspace?.access;
+  if (!access || access.unreadable) return [];
+  const saves = access.links.filter(link => link.capability === "save");
+  const [save] = saves;
+  if (saves.length === 1 && save?.version === 1
+    && save.caller === "staging-board" && save.provider === "file-manager") return access.links;
+  return access.links.filter(link => link.capability === "collect");
+}
+
 function Connections(props: PaneProps & { app?: BuiltIn }) {
   const access = () => props.state.workspace?.access;
+  const links = createMemo(() => connections(props.state));
+  const files = () => props.state.workspace?.apps.find(app => app.name === "files");
   return (
     <Box title={props.app ? props.app.label + " connections" : "App connections"}>
       <Show when={access()?.unreadable}>
@@ -194,7 +208,13 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           Connections are paused. Check profile access before reopening Cavetto.
         </label>
       </Show>
-      <For each={access()?.links.filter(link => !props.app || related(link, props.app.id)) ?? []}>
+      <Show when={access() && !access()?.unreadable && props.app?.id !== "reader"
+        && !links().some(link => link.capability === "save")}>
+        <label id="provider-save-unavailable" role="status" width="full" color={theme().warn}>
+          Board has no available Save v1 recipient. Check Board and Files, then review access again.
+        </label>
+      </Show>
+      <For each={links().filter(link => !props.app || related(link, props.app.id))}>
         {(link: Connection) => {
           const collect = link.capability === "collect";
           const prefix = "provider-" + link.capability + "-";
@@ -222,6 +242,14 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
               </row>
               <Show when={access()?.available && link.confirming && !link.allowed}>
                 <column id={prefix + "review"} minWidth={0} padding={12} gap={10} radius={10} background={theme().group}>
+                  <Show when={!collect && files()}>
+                    {recipient => (
+                      <label id="provider-save-recipient" width="full" color={theme().ink}>
+                        {["Save v1", link.provider, providerVersion(recipient()), runtimeIdentity(recipient())]
+                          .filter(Boolean).join(" · ")}
+                      </label>
+                    )}
+                  </Show>
                   <label color={theme().ink}>
                     {collect
                       ? "Allow Board to read the articles you add from Reader, including their titles and text?"
@@ -253,6 +281,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
 
 function BuiltInApps(props: PaneProps & { review: (app: BuiltIn) => void }) {
   const [expanded, setExpanded] = createSignal("");
+  const links = createMemo(() => connections(props.state));
   const mounted = (id: string) => props.state.workspace?.apps.find(app => app.name === id);
   return (
     <row flexWrap={true} minWidth={0} width="full" align="start" gap={14} flexShrink={0}>
@@ -285,14 +314,14 @@ function BuiltInApps(props: PaneProps & { review: (app: BuiltIn) => void }) {
                           </label>
                         )}
                       </Show>
-                      <For each={props.state.workspace?.access?.links.filter(link => related(link, item.id)) ?? []}>
+                      <For each={links().filter(link => related(link, item.id))}>
                         {link => (
                           <label color={theme().muted} fontSize={13}>
                             {link.capability + " · " + (link.allowed ? "Allowed" : "Not allowed")}
                           </label>
                         )}
                       </For>
-                      <Show when={props.state.workspace?.access?.links.some(link => related(link, item.id))
+                      <Show when={links().some(link => related(link, item.id))
                         && !props.state.workspace?.access?.links.some(link => link.confirming)}>
                         <row>
                           <Action id={"builtin-connections-" + item.id} compact onClick={() => props.review(item)}>
@@ -319,7 +348,7 @@ function AppList(props: PaneProps) {
   const [selected, setSelected] = createSignal<BuiltIn | undefined>(previous => {
     const workspace = props.state.workspace;
     return previous && workspace?.apps.some(app => app.name === previous.id)
-      && workspace.access?.links.some(link => related(link, previous.id)) ? previous : undefined;
+      && connections(props.state).some(link => related(link, previous.id)) ? previous : undefined;
   });
   function back() {
     if (props.state.workspace?.access?.links.some(link => link.confirming)) {

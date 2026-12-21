@@ -319,18 +319,28 @@ impl Workspace {
 
     pub(super) fn provider_state(&mut self) -> Value {
         let mut rows = Vec::new();
+        let mut review_visible = false;
         for link in Link::ALL {
             let Ok(connection) = link.resolve(&self.core, &self.apps) else {
                 continue;
             };
+            let allowed = connection.allowed(&mut self.core);
+            let confirming = !allowed && self.access.confirmation.as_ref() == Some(&connection);
+            review_visible |= confirming;
             rows.push(json!({
                 "capability": link,
                 "version": VERSION,
                 "caller": connection.caller.app(),
                 "provider": connection.provider.app(),
-                "allowed": connection.allowed(&mut self.core),
-                "confirming": self.access.confirmation.as_ref() == Some(&connection),
+                "allowed": allowed,
+                "confirming": confirming,
             }));
+        }
+        // A disappearing endpoint must not leave a hidden review blocking
+        // Find or resurrect the confirmation when it registers again.
+        if self.access.reviewing() && !review_visible {
+            self.access.dismiss();
+            self.status = "Connection changed. Review access again.".into();
         }
         json!({
             "links": rows,
@@ -458,3 +468,6 @@ impl Workspace {
         self.cancel_transfer();
     }
 }
+
+#[cfg(test)]
+mod tests;
