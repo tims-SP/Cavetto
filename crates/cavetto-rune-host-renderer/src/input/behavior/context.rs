@@ -163,3 +163,90 @@ fn a_cancelled_secondary_press_must_not_retarget_the_next_generation() {
     rt.frame(1. / 60.);
     assert_menu(&sink, 3);
 }
+
+#[test]
+fn context_pointer_respects_a_translated_rounded_clip_but_keyboard_keeps_its_anchor() {
+    let (mut rt, sink) = runtime();
+    change(
+        &mut rt,
+        &[
+            json!(["create", 4, "element", "panel", ""]),
+            json!(["attr", 4, "width", 100]),
+            json!(["attr", 4, "height", 32]),
+            json!(["attr", 4, "clip", true]),
+            json!(["attr", 4, "radius", 16]),
+            json!(["attr", 4, "transform2d", {"translateX":48}]),
+            json!(["insert", 1, 4, null]),
+            json!(["insert", 4, 3, null]),
+            json!(["event", 3, "contextmenu", true]),
+        ],
+    );
+    let (x, y) = rt.find(&node_key(1, 3)).unwrap();
+    // One point inside the rectangular bounds, outside the painted radius.
+    let corner = (x - 49., y - 15.);
+    for start in [corner, (x, y)] {
+        rt.secondary_down(start.0, start.1);
+        rt.secondary_up(corner.0, corner.1);
+        rt.frame(0.);
+        assert!(sink.0.lock().is_empty(), "masked release from {start:?}");
+    }
+    secondary(&mut rt, 3, 3);
+    assert_menu(&sink, 3);
+    rt.update(|_, tx| tx.focus(node_key(1, 3), true));
+    rt.frame(0.);
+    key(&mut rt, Key::ContextMenu);
+    assert_menu(&sink, 3);
+}
+
+#[test]
+fn passive_popover_content_blocks_the_button_behind_it() {
+    let (mut rt, sink) = runtime();
+    change(
+        &mut rt,
+        &[
+            json!(["event", 3, "contextmenu", true]),
+            json!(["create", 4, "element", "overlay_scope", ""]),
+            json!(["attr", 4, "overlayScope", "popover"]),
+            json!(["attr", 4, "anchorRef", 2]),
+            json!(["attr", 4, "width", 72]),
+            json!(["attr", 4, "height", 40]),
+            json!(["attr", 4, "background", "#334455"]),
+            json!(["event", 4, "dismiss", true]),
+            json!(["insert", 1, 4, null]),
+            json!(["create", 5, "element", "label", ""]),
+            json!(["attr", 5, "label", "Content"]),
+            json!(["insert", 4, 5, null]),
+        ],
+    );
+    let (x, y) = rt.find(&node_key(1, 3)).unwrap();
+    assert!(rt.contains(&node_key(1, 4), x, y));
+    secondary(&mut rt, 3, 3);
+    assert!(
+        sink.0.lock().is_empty(),
+        "right click reached the covered button"
+    );
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert!(
+        sink.0.lock().is_empty(),
+        "primary click reached the covered button"
+    );
+    // The portal's own controls must still win over its background.
+    change(
+        &mut rt,
+        &[
+            json!(["create", 6, "element", "button", ""]),
+            json!(["attr", 6, "label", "Foreground"]),
+            json!(["attr", 6, "width", 64]),
+            json!(["attr", 6, "height", 20]),
+            json!(["event", 6, "contextmenu", true]),
+            json!(["insert", 4, 6, 5]),
+        ],
+    );
+    secondary(&mut rt, 6, 6);
+    assert_menu(&sink, 6);
+    change(&mut rt, &[json!(["attr", 4, "open", false])]);
+    secondary(&mut rt, 3, 3);
+    assert_menu(&sink, 3);
+}

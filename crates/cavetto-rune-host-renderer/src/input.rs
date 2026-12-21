@@ -413,11 +413,19 @@ fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
     }
     let generation = view.generation;
     let scene = view.scene.clone();
-    el.on_secondary_press(move |view: &mut RuneView, point, _| {
-        if view.generation == generation && view.scene.same_snapshot(&scene) {
-            view.emit(id, "contextmenu", |event| {
-                event.point = Some([point.x, point.y])
-            });
+    el.on_secondary_press(move |view: &mut RuneView, point, tx| {
+        if view.generation != generation || !view.scene.same_snapshot(&scene) {
+            return;
+        }
+        let point = [point.x, point.y];
+        let open = move |view: &RuneView, point| {
+            view.emit(id, "contextmenu", |event| event.point = Some(point));
+        };
+        // Keyboard and accessibility requests use a synthetic edge anchor.
+        if tx.press_clicks() == 0 {
+            open(view, point);
+        } else {
+            crate::renderer::if_inside_rounded_clips(view, id, point, tx, open);
         }
     })
 }

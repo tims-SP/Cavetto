@@ -313,6 +313,11 @@ fn behavior(
             dismiss_overlay(view, id);
         }
     };
+    // Passive content needs a pointer target too. Keep the panel's own role,
+    // focus policy and handlers while blocking presses on covered controls.
+    if !spec.modal && matches!(spec.scope, OverlayIntent::Popover | OverlayIntent::Tooltip) {
+        el = el.chain_on_background_press(|_: &mut RuneView| {});
+    }
     el = match spec.scope {
         OverlayIntent::Menu => {
             let role = if node.attrs.get("role").is_some_and(|r| r == "listbox") {

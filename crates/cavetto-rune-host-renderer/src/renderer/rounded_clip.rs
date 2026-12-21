@@ -19,6 +19,18 @@ fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
 }
 
 pub(super) fn press(view: &RuneView, id: u64, point: [f32; 2], tx: &mut Tx) {
+    if_inside_rounded_clips(view, id, point, tx, move |view, point| {
+        activate(view, id, Some(point))
+    });
+}
+
+pub(crate) fn if_inside_rounded_clips(
+    view: &RuneView,
+    id: u64,
+    point: [f32; 2],
+    tx: &mut Tx,
+    commit: impl FnOnce(&RuneView, [f32; 2]) + 'static,
+) {
     let generation = view.generation;
     let mut masks = Vec::new();
     let mut next = Some(id);
@@ -56,7 +68,7 @@ pub(super) fn press(view: &RuneView, id: u64, point: [f32; 2], tx: &mut Tx) {
         masks.push((key, corners, size));
     }
     if masks.is_empty() {
-        return activate(view, id, Some(point));
+        return commit(view, point);
     }
     let scene = view.scene.clone();
     tx.elements_at(point[0], point[1], move |view: &mut RuneView, hits, tx| {
@@ -70,7 +82,7 @@ pub(super) fn press(view: &RuneView, id: u64, point: [f32; 2], tx: &mut Tx) {
                     .is_some_and(|(hit, size)| contains(hit.local(), size, *corners))
             })
         {
-            activate(view, id, Some(point));
+            commit(view, point);
         }
     });
 }
