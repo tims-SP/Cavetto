@@ -2,7 +2,7 @@
 // Public identity check on a parsed peer certificate. Native handshake
 // verification and the host trust store are independent of this helper.
 import {isIP,isIPv6,SocketAddress} from "./net-address.ts";
-import {domainToASCII} from "./url-helpers.ts";
+import {strictHostname} from "./url-domain.ts";
 
 type Certificate={subjectaltname?:string;subject?:{CN?:string|readonly string[]}};
 function withoutDot(value:string) {return value.endsWith(".")?value.slice(0,-1):value;}
@@ -80,7 +80,7 @@ export function checkServerIdentity(hostname:string,cert:Certificate) {
     }
   }
   if(ip) return ips.includes(ip)?undefined:mismatch("IP: "+host+" is not in the cert's list: "+ips.join(", "));
-  const normalized=host.endsWith(".") ? host : domainToASCII(host);
+  const normalized=host.endsWith(".") ? host : strictHostname(host);
   if(isIP(normalized)) return mismatch("Host is a non-canonical IP address");
   const labels=(normalized || host).toLowerCase().split(".");
   if(dns.length) return dns.some(name=>matches(labels,name))?undefined:

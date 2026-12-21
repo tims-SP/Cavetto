@@ -95,6 +95,17 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
   const dnsOrder=flags.find(f=>f.startsWith("--dns-result-order="))?.split("=")[1];
   const badFlag=flags.find(f=>!allowedFlags.has(f));
   const node=badFlag?{status:null,error:'REFERENCE_FLAG_UNSUPPORTED',output:'unsupported Node test flag '+badFlag}:run(process.execPath,[...flags,reference],{NODE_TEST_DIR:dataRoot},4000);
+  const exposeGc=flags.includes('--expose-gc');
+  const gcBootstrap=exposeGc?`
+   (()=>{
+    let gcSequence=0;
+    // The native test driver collects between turns. No GC control is
+    // published in ordinary applications or in tests without --expose-gc.
+    Object.defineProperty(globalThis,'gc',{configurable:true,writable:true,value(){
+      const request={status:'OFFICIAL_BODY_DONE',gcSequence:++gcSequence};
+      cavettoEmit(JSON.stringify([['text',2,JSON.stringify(request)]]));
+    }});
+   })();`:'';
   let core;
   const harness={name:'official-common-adapter',setup(b){
     if(flags.includes('--expose-internals')){
@@ -163,8 +174,8 @@ function run(command,args,env,timeout){const r=cp.spawnSync(command,args,{encodi
       globalThis.__cavettoThreadTake=()=>{const result=take();if(JSON.parse(result).done)h.finish(0,true);return result};`});
     banner={js:'// cavetto-workers '+JSON.stringify({[filename]:child}).replaceAll('\u2028','\\u2028').replaceAll('\u2029','\\u2029')};
    }
-   await esbuild.build({...base,banner,stdin:{contents:`const h=require(${JSON.stringify(shimPath)});try{process.execArgv=${JSON.stringify(flags)};h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(fs.readFileSync(source).toString('base64'))});${dnsOrder?'require("dns").setDefaultResultOrder('+JSON.stringify(dnsOrder)+');':''}require(${JSON.stringify(source)});h.bodyDone()}catch(e){h.fail(e)}`,resolveDir:here},outfile:target,define:{__filename:JSON.stringify('/official-source/'+name),__dirname:JSON.stringify('/official-source')},plugins:[harness,app],logLevel:'silent'});
-   const r=run(exe,[path.join(here,'dist/bootstrap.js'),target,path.join(dataRoot,name)],{...tlsEnv,...(process.platform==='linux'&&/\bPIPE\b/.test(sourceText)?{BENCH_UNIX_LISTEN:'/official-tmp/node.sock'}:{}),BENCH_DENY:'1',BENCH_UDP_LOCAL:/^test-(dns-|https-autoselectfamily)/.test(name)?'1':'0',BENCH_OFFICIAL_LISTEN:(r5Selection.includes(name)||/^test-(?:https?\-|async-local-storage-http)/.test(name))?'1':'0',BENCH_APP_FILES:'1',BENCH_DNS_HOSTS:'localhost',BENCH_TEST_IPV6:hasIPv6?'1':'0',BENCH_TEST_PLATFORM:process.platform},4000);
+   await esbuild.build({...base,banner,stdin:{contents:`const h=require(${JSON.stringify(shimPath)});try{${gcBootstrap}process.execArgv=${JSON.stringify(flags)};h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(fs.readFileSync(source).toString('base64'))});${dnsOrder?'require("dns").setDefaultResultOrder('+JSON.stringify(dnsOrder)+');':''}require(${JSON.stringify(source)});h.bodyDone()}catch(e){h.fail(e)}`,resolveDir:here},outfile:target,define:{__filename:JSON.stringify('/official-source/'+name),__dirname:JSON.stringify('/official-source')},plugins:[harness,app],logLevel:'silent'});
+   const r=run(exe,[path.join(here,'dist/bootstrap.js'),target,path.join(dataRoot,name)],{...tlsEnv,BENCH_EXPOSE_GC:exposeGc?'1':'0',...(process.platform==='linux'&&/\bPIPE\b/.test(sourceText)?{BENCH_UNIX_LISTEN:'/official-tmp/node.sock'}:{}),BENCH_DENY:'1',BENCH_UDP_LOCAL:/^test-(dns-|https-autoselectfamily)/.test(name)?'1':'0',BENCH_OFFICIAL_LISTEN:(r5Selection.includes(name)||/^test-(?:https?\-|async-local-storage-http)/.test(name))?'1':'0',BENCH_APP_FILES:'1',BENCH_DNS_HOSTS:'localhost',BENCH_TEST_IPV6:hasIPv6?'1':'0',BENCH_TEST_PLATFORM:process.platform},4000);
    const item=r.output.match(/^result=(\{.*\})$/m);
    let result;try{result=item?JSON.parse(item[1]):null}catch{}
    core={status:r.status,verdict:result?.verdict==='PASS'&&r.status!==0?'FAIL_RESOURCE':result?.verdict||(r.error==='ETIMEDOUT'?'TIMEOUT':'FAIL'),result,output:r.output.slice(-2000)};

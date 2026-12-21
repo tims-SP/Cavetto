@@ -6,7 +6,7 @@ export function statfsCounters(input: Record<string,string>, options?: {bigint?:
     [name,options?.bigint ? BigInt(count) : Number(count)]));
 }
 
-function numberInRange(value: unknown, label: string, max: number, min=0) {
+export function numberInRange(value: unknown, label: string, max: number, min=0) {
   if (typeof value !== "number") {
     throw Object.assign(new TypeError(`The "${label}" argument must be of type number. Received ${received(value)}`),
       {code:"ERR_INVALID_ARG_TYPE"});
@@ -29,6 +29,10 @@ export function permissions(mode: unknown) {
   }
   return numberInRange(mode,"mode",0xffffffff) & 0o777;
 }
+export function lengthOption(value: unknown=0) {
+  return Math.max(0,numberInRange(value,"len",Number.MAX_SAFE_INTEGER,Number.MIN_SAFE_INTEGER));
+}
+
 export function timestamp(value: unknown) {
   if (value instanceof Date && Number.isFinite(value.getTime())) return value.getTime()/1000;
   if (typeof value === "string" && Number.isFinite(Number(value))) return Number(value);

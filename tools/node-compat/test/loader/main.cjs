@@ -51,6 +51,20 @@ const parentURL = pathToFileURL(__filename).href;
   const builtin=await import("node:path");
   observations.builtin=builtin.default===process.getBuiltinModule("path") && builtin.join("a","b")==="a/b";
   observations.jsonValue = ns1.default;
+  const { isModuleNamespaceObject, isProxy } = process.getBuiltinModule("util/types");
+  const proxied = new Proxy(ns1, {});
+  const forged = Object.create(null);
+  Object.defineProperty(forged, Symbol.toStringTag, { value: "Module" });
+  observations.namespaces = [
+    isModuleNamespaceObject(ns1),
+    isModuleNamespaceObject(ns2),
+    isModuleNamespaceObject(builtin),
+    isModuleNamespaceObject(ns1.default),
+    isModuleNamespaceObject(proxied),
+    isModuleNamespaceObject(forged),
+    isProxy(ns1),
+    isProxy(proxied)
+  ];
 
   observations.asyncFulfilled = resolvedSync;
   observations.errors.push("async-observed");

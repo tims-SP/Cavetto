@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {checkTargetLimit, setTargetLimit} from "./event-target-limits.ts";
 import {received} from "./argument-errors.ts";
+import {resistAbort} from "./abort.ts";
 import {DomError} from "./dom-exception.ts";
 
 function required(name:string):never {
@@ -9,48 +10,72 @@ function required(name:string):never {
 type Init = {bubbles?:boolean; cancelable?:boolean; composed?:boolean};
 type State = {target:unknown; current:unknown; cancelled:boolean; stopped:boolean};
 const states = new WeakMap<Event,State>();
+function eventState(target:Event):State {
+  const state=states.get(target);
+  if (!state) throw Object.assign(new TypeError('Value of "this" must be of type Event'),{code:"ERR_INVALID_THIS"});
+  return state;
+}
 export class Event {
-  get type() { return this.#type; }
+  get type() { eventState(this); return this.#type; }
   #type:string;
-  get bubbles() { return this.#bubbles; }
+  get bubbles() { eventState(this); return this.#bubbles; }
   #bubbles:boolean;
-  get cancelable() { return this.#cancelable; }
+  get cancelable() { eventState(this); return this.#cancelable; }
   #cancelable:boolean;
-  get composed() { return this.#composed; }
+  get composed() { eventState(this); return this.#composed; }
   #composed:boolean;
   get isTrusted() { return false; }
-  get timeStamp() { return this.#timeStamp; }
+  get timeStamp() { eventState(this); return this.#timeStamp; }
   readonly #timeStamp=globalThis.performance?.now() ?? Date.now();
   constructor(type:string,opts:Init={}) {
-    if (!arguments.length) required("Event");
+    if (!arguments.length) {
+      throw Object.assign(new TypeError('The "type" argument must be specified'),{code:"ERR_MISSING_ARGS"});
+    }
+    options(arguments[1]);
     this.#type=`${type}`;
     this.#bubbles=!!opts?.bubbles;
     this.#cancelable=!!opts?.cancelable;
     this.#composed=!!opts?.composed;
     states.set(this,{target:null,current:null,cancelled:false,stopped:false});
   }
-  get target() { return states.get(this)?.target; }
-  get currentTarget() { return states.get(this)?.current; }
-  get srcElement() { return this.target; }
-  get eventPhase() { return this.currentTarget ? 2 : 0; }
-  get defaultPrevented() { return states.get(this)?.cancelled; }
-  composedPath() { return this.currentTarget ? [this.currentTarget] : []; }
-  preventDefault() { if (this.cancelable) states.get(this)!.cancelled=true; }
+  get target() { return eventState(this).target; }
+  get currentTarget() { return eventState(this).current; }
+  get srcElement() { return eventState(this).target; }
+  get eventPhase() { return eventState(this).current ? 2 : 0; }
+  get defaultPrevented() { return eventState(this).cancelled; }
+  composedPath() { const state=eventState(this); return state.current ? [state.current] : []; }
+  preventDefault() { const state=eventState(this); if (this.#cancelable) state.cancelled=true; }
   #stopped=false;
-  get cancelBubble() { return this.#stopped; }
-  set cancelBubble(value:boolean) { if(value) this.#stopped=true; }
-  get returnValue() { return !this.defaultPrevented; }
+  get cancelBubble() { eventState(this); return this.#stopped; }
+  set cancelBubble(value:boolean) { eventState(this); if(value) this.#stopped=true; }
+  get returnValue() { return !eventState(this).cancelled; }
   initEvent(type:string,bubbles=false,cancelable=false) {
-    if(this.currentTarget) return;
+    if (!arguments.length) {
+      throw Object.assign(new TypeError('The "type" argument must be specified'),{code:"ERR_MISSING_ARGS"});
+    }
+    const state=eventState(this);
+    if(state.current) return;
     this.#type=`${type}`;
     this.#bubbles=!!bubbles;
     this.#cancelable=!!cancelable;
     this.#composed=false;
     this.#stopped=false;
-    states.set(this,{current:null,target:null,cancelled:false,stopped:false});
+    state.current=null;
+    state.target=null;
+    state.cancelled=false;
+    state.stopped=false;
   }
-  stopPropagation() { this.cancelBubble=true; }
-  stopImmediatePropagation() { this.stopPropagation();states.get(this)!.stopped=true; }
+  stopPropagation() { eventState(this); this.cancelBubble=true; }
+  stopImmediatePropagation() { const state=eventState(this); this.stopPropagation(); state.stopped=true; }
+  [Symbol.for("nodejs.util.inspect.custom")](depth:number,options:{depth?:number|null},inspect:typeof import("node:util").inspect) {
+    const state=eventState(this);
+    const name=this.constructor.name;
+    if(depth<0) return name;
+    if(depth===0) return name+" [Object]";
+    const opts={...options};
+    if(typeof opts.depth==="number") opts.depth--;
+    return name+" "+inspect({type:this.#type,defaultPrevented:state.cancelled,cancelable:this.#cancelable,timeStamp:this.#timeStamp},opts);
+  }
   get [Symbol.toStringTag]() { return "Event"; }
 }
 
@@ -140,14 +165,54 @@ export class CloseEvent extends Event {
 
 type Listener = ((e:MessageEvent)=>void)|{handleEvent(e:MessageEvent):void};
 export let eventTargetSnapshots: (target: unknown, type: string) => Listener[] | undefined;
-type Registration = {listener:Listener;once:boolean;capture:boolean;detach?:()=>void};
+type Registration = {once:boolean;capture:boolean} & (
+  {listener:Listener;owner?:undefined} | {listener:WeakRef<Listener>;owner:WeakRef<object>}
+);
+const keepAlive=new WeakMap<object,WeakMap<Registration,Listener>>();
+const weakHandler=Symbol.for("cavetto.events.weakHandler");
+function live(r:Registration):Listener|undefined { return r.owner ? r.listener.deref() : r.listener; }
+// Retain only while both the resource and this specific registration live.
+const deadRegistry = new FinalizationRegistry<WeakRef<Set<Registration>>>(ref=>{
+  const list=ref.deref();
+  if(!list) return;
+  for(const r of list) if(!live(r)){
+    list.delete(r);
+  }
+});
+// Each signal option registers its own one-shot hook, even on duplicate
+// adds. A removed listener can be added again before the signal aborts.
+// Keep neither endpoint alive while the signal is pending.
+type AbortHook = {signal:WeakRef<AbortSignal>;handler:WeakRef<()=>void>};
+const abortHooks = new FinalizationRegistry<AbortHook>(({signal,handler})=>{
+  const remove=handler.deref();
+  if(!remove) return;
+  abortHooks.unregister(remove);
+  signal.deref()?.removeEventListener("abort",remove);
+});
+function onAbort(target:WeakRef<EventTarget>, type:string, callback:WeakRef<Listener>, capture:boolean, signal:AbortSignal) {
+  const handler = () => {
+    abortHooks.unregister(handler);
+    const t = target.deref();
+    const listener = callback.deref();
+    if (t && listener) t.removeEventListener(type, listener, capture);
+  };
+  resistAbort(signal, handler);
+  const held = {signal:new WeakRef(signal),handler:new WeakRef(handler)};
+  abortHooks.register(target.deref()!, held, handler);
+  abortHooks.register(callback.deref()!, held, handler);
+}
 export class EventTarget {
   constructor() { setTargetLimit(this); }
   static {
     eventTargetSnapshots = (target, type) => {
       if (!(target instanceof EventTarget)) return;
       const list = target.#listeners.get(type);
-      return list ? Array.from(list, entry => entry.listener) : [];
+      const result: Listener[] = [];
+      if (list) for(const entry of list) {
+        const callback = live(entry);
+        if(callback) result.push(callback);
+      }
+      return result;
     };
   }
   #listeners=new Map<string,Set<Registration>>();
@@ -170,14 +235,24 @@ export class EventTarget {
     const capture=typeof opts==="boolean"?opts:!!opts?.capture;
     const once=typeof opts!=="boolean" && !!opts?.once;
     const signal=typeof opts!=="boolean" ? opts?.signal : undefined;
-    if (signal?.aborted) return;
+    if (signal!==undefined) {
+      if (typeof signal!=="object" || signal===null || !("aborted" in signal)) {
+        throw Object.assign(new TypeError('The "options.signal" property must be an instance of AbortSignal. Received '+received(signal)),{code:"ERR_INVALID_ARG_TYPE"});
+      }
+      if (signal.aborted) return;
+      onAbort(new WeakRef(this),type,new WeakRef(listener),capture,signal);
+    }
     const list=this.#listeners.get(type)??new Set<Registration>();
-    for(const r of list) if(r.listener===listener && r.capture===capture)return;
-    const entry:Registration={listener,capture,once};
-    if (signal) {
-      const remove=()=>this.removeEventListener(type,listener,capture);
-      signal.addEventListener("abort",remove,{once:true});
-      entry.detach=()=>signal.removeEventListener("abort",remove);
+    for(const r of list) if(live(r)===listener && r.capture===capture)return;
+    const resource=typeof opts==="boolean" ? undefined : (opts as { [weakHandler]?: object } | null | undefined)?.[weakHandler];
+    const entry:Registration = resource
+      ? {listener:new WeakRef(listener),capture,once,owner:new WeakRef(resource)}
+      : {listener,capture,once};
+    if (resource) {
+      let map=keepAlive.get(resource);
+      if(!map) { map=new WeakMap(); keepAlive.set(resource,map); }
+      map.set(entry,listener);
+      deadRegistry.register(listener,new WeakRef(list),entry);
     }
     list.add(entry);
     this.#listeners.set(type,list);
@@ -190,8 +265,12 @@ export class EventTarget {
     const capture=typeof opts==="boolean"?opts:!!opts?.capture;
     const list=this.#listeners.get(type);
     if (!list) return;
-    for(const r of list) if(r.listener===listener && r.capture===capture) {
-      r.detach?.();
+    for(const r of list) if(live(r)===listener && r.capture===capture) {
+      if(r.owner) {
+        deadRegistry.unregister(r);
+        const owner=r.owner.deref();
+        if(owner) keepAlive.get(owner)?.delete(r);
+      }
       list.delete(r);
     }
     if (!list.size) this.#listeners.delete(type);
@@ -207,9 +286,11 @@ export class EventTarget {
       for(const r of [...list??[]]) {
         if (state.stopped) break;
         if (!list?.has(r)) continue;
-        if (r.once) this.removeEventListener(event.type,r.listener,r.capture);
-        if(typeof r.listener==="function") r.listener.call(this,event as MessageEvent);
-        else r.listener.handleEvent(event as MessageEvent);
+        const callback=live(r);
+        if(!callback)continue;
+        if (r.once) this.removeEventListener(event.type,callback,r.capture);
+        if(typeof callback==="function") callback.call(this,event as MessageEvent);
+        else callback.handleEvent(event as MessageEvent);
       }
     } finally { state.current=null;state.stopped=false; }
     return !state.cancelled;

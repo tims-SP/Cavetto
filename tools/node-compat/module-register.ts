@@ -6,6 +6,7 @@ import {createRequire} from "./module.ts";
 import {mainURLs} from "./module-main.ts";
 import {moduleError} from "./module-errors.ts";
 import {tracingChannel} from "./diagnostics.ts";
+import {markNamespace} from "./namespace-brand.ts";
 import type {Worker} from "./worker-threads.ts";
 
 type Options={parentURL?:string|URL,data?:unknown,transferList?:readonly unknown[]};
@@ -86,6 +87,7 @@ function namespace(record:Loaded,attributes:Record<string,string>){
     Object.assign(ns,createRequire("/app/index.js")(fileURLToPath(url)));
   }else throw moduleError("ERR_UNKNOWN_MODULE_FORMAT","Only prepackaged code and JSON may be loaded");
   Object.freeze(ns);
+  markNamespace(ns);
   namespaces.set(url,ns);
   return ns;
 }

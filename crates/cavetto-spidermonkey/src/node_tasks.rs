@@ -45,6 +45,10 @@ pub(super) fn ioerr(e: std::io::Error) -> String {
     if e.raw_os_error() == Some(libc::ELOOP) {
         return "ELOOP: too many symbolic links".into();
     }
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::EBADF) {
+        return "EBADF: bad file descriptor".into();
+    }
     let code = match e.kind() {
         std::io::ErrorKind::NotFound => "ENOENT",
         std::io::ErrorKind::PermissionDenied => "EACCES",
@@ -158,6 +162,7 @@ pub(super) fn open_regular_mode(
         return Err("ENOTSUP: synchronous flags unavailable".into());
     }
     match dir.metadata(path) {
+        Ok(m) if m.is_dir() => return Err("EISDIR: illegal operation on a directory".into()),
         Ok(m) if !m.is_file() => return Err("ENOTSUP: not a regular file".into()),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(ioerr(e)),
         _ => {}
@@ -178,7 +183,11 @@ pub(super) fn open_regular_mode(
         options.custom_flags(libc::O_NONBLOCK | sync);
     }
     let file = dir.open_with(path, options).map_err(ioerr)?;
-    if !file.metadata().map_err(ioerr)?.is_file() {
+    let metadata = file.metadata().map_err(ioerr)?;
+    if metadata.is_dir() {
+        return Err("EISDIR: illegal operation on a directory".into());
+    }
+    if !metadata.is_file() {
         return Err("ENOTSUP: not a regular file".into());
     }
     Ok(file)
@@ -234,6 +243,47 @@ pub(super) fn edit_metadata(file: &cap_std::fs::File, op: &str, args: &Value) ->
         _ => return Err("ENOTSUP: unsupported metadata operation".into()),
     }
     empty(Value::Null)
+}
+
+// Decimal strings preserve the full inode and timestamp precision across
+// the JSON bridge. Directory listings and default stats keep numeric fields.
+pub(super) fn stat_json(m: cap_std::fs::Metadata, bigint: bool) -> Value {
+    if !bigint {
+        return metadata_json(m);
+    }
+    let nanos = |time: std::io::Result<cap_std::time::SystemTime>| {
+        time.map(|t| match t.into_std().duration_since(UNIX_EPOCH) {
+            Ok(d) => d.as_nanos() as i128,
+            Err(e) => -(e.duration().as_nanos() as i128),
+        })
+        .unwrap_or(0)
+    };
+    #[cfg(unix)]
+    let changed = {
+        use cap_std::fs::MetadataExt;
+        i128::from(m.ctime()) * 1_000_000_000 + i128::from(m.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let changed = nanos(m.modified());
+    let times = [
+        ("atime", nanos(m.accessed())),
+        ("mtime", nanos(m.modified())),
+        ("ctime", changed),
+        ("birthtime", nanos(m.created())),
+    ];
+    let mut result = metadata_json(m);
+    if let Some(fields) = result.as_object_mut() {
+        for value in fields.values_mut() {
+            if value.is_number() {
+                *value = Value::String(value.to_string());
+            }
+        }
+    }
+    for (key, ns) in times {
+        result[format!("{key}Ns")] = Value::String(ns.to_string());
+        result[format!("{key}Ms")] = Value::String((ns / 1_000_000).to_string());
+    }
+    result
 }
 
 pub(super) fn metadata_json(m: cap_std::fs::Metadata) -> Value {
@@ -567,7 +617,7 @@ impl Authority {
                         dir.metadata(&p)
                     }
                     .map_err(ioerr)?;
-                    empty(metadata_json(m))
+                    empty(stat_json(m, args[1].as_bool() == Some(true)))
                 }
                 "fs.link" => links::hard_link(dir, &p, args),
                 "fs.symlink" => links::symlink(dir, &p, args),
@@ -639,6 +689,10 @@ impl Authority {
                     use cap_std::fs::OpenOptionsExt;
                     use cap_std::fs::MetadataExt;
                     let meta = dir.symlink_metadata(&p).map_err(ioerr)?;
+                    #[cfg(target_os = "linux")]
+                    if op == "fs.lutimes" && meta.file_type().is_symlink() {
+                        return links::lutimes(dir, &p, args, &meta);
+                    }
                     if p == Path::new(".") || !(meta.is_dir() || meta.is_file()) {
                         return Err("ENOTSUP: private file or subdirectory required".into());
                     }
@@ -776,7 +830,16 @@ impl Authority {
                     if p == Path::new(".") {
                         return Err("EACCES: protected root".into());
                     }
-                    dir.remove_dir(&p).map_err(ioerr)?;
+                    // Recursive rmdir accepts directory targets only. Keep
+                    // files and symlinks out of the generic rm path.
+                    if args[1].as_bool() == Some(true) {
+                        if !dir.symlink_metadata(&p).map_err(ioerr)?.is_dir() {
+                            return Err("ENOTDIR: not a directory".into());
+                        }
+                        dir.remove_dir_all(&p).map_err(ioerr)?;
+                    } else {
+                        dir.remove_dir(&p).map_err(ioerr)?;
+                    }
                     empty(Value::Null)
                 }
                 "fs.rename" => {

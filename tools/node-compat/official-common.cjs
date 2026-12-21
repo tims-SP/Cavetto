@@ -74,6 +74,17 @@ const common={
  localhostIPv4:"127.0.0.1",
  get inFreeBSDJail(){return platform==="freebsd"?unsupported("inFreeBSDJail"):false},
  skipIfSQLiteMissing(){if(!process.getBuiltinModule("node:sqlite")?.DatabaseSync) common.skip("missing SQLite")},
+ escapePOSIXShell(cmdParts,...args){
+  if(common.isWindows)return [String.raw({raw:cmdParts},...args)];
+  const env={...process.env};
+  let cmd=cmdParts[0];
+  for(let i=0;i<args.length;i++){
+   const key='ESCAPED_'+i;
+   env[key]=args[i];
+   cmd+='${'+key+'}'+cmdParts[i+1];
+  }
+  return [cmd,{env}];
+ },
  allowGlobals(...values){
   if(!checkGlobals)for(const key of Object.keys(globalThis))allowedGlobals.add(globalThis[key]);
   checkGlobals=true;
@@ -85,8 +96,19 @@ const common={
  mustNotMutateObjectDeep,
  mustCall:must,mustCallAtLeast:(fn,n)=>must(fn,n,true),
  mustNotCall:(msg)=>function mustNotCall(){throw Error(msg||'mustNotCall callback invoked')},
+ runWithInvalidFD(fn){
+   const fs=process.getBuiltinModule('fs');
+   for(let fd=1<<30;fd>0;fd--){
+     try{fs.fstatSync(fd)}catch(error){
+       if(error.code==='EBADF')return fn(fd);
+       throw error;
+     }
+   }
+   throw new Error('No invalid descriptor available');
+ },
  mustSucceed:(fn,n)=>must(function(e,...args){assert.ifError(e);return fn?.apply(this,args)},n),
  expectsError:(expected,n)=>must(e=>{assert.throws(()=>{throw e},expected);return true},n),
+ getBufferSources(buf){return [...common.getArrayBufferViews(buf),new Uint8Array(buf).buffer]},
  getArrayBufferViews({buffer,byteOffset,byteLength}){
   const types=[Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,Int32Array,Uint32Array,
     globalThis.Float16Array,Float32Array,Float64Array,BigInt64Array,BigUint64Array,DataView];

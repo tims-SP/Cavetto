@@ -4,7 +4,7 @@
 use super::{
     node_io::Metrics,
     node_tasks::{
-        body, bounded, empty, ioerr, metadata_json, open_regular_mode, SyncMode, file_path, TaskResult,
+        body, bounded, empty, ioerr, stat_json, open_regular_mode, SyncMode, file_path, TaskResult,
         FS_CAPABILITY, MAX_BINARY,
     },
 };
@@ -328,6 +328,15 @@ impl FileTable {
             // permission lifetime of a regular fd. Resolve it under the same
             // directory capability, without exposing an ambient OS fd.
             let file = if flag.as_u64() == Some(0) && root.metadata(&path).is_ok_and(|m| m.is_dir()) {
+                // cap-std directory capabilities may use O_PATH on Linux.
+                // fsync needs a readable directory fd, still scoped to root.
+                #[cfg(target_os = "linux")]
+                {
+                    use cap_std::fs::OpenOptionsExt;
+                    options.custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK);
+                    root.open_with(&path, &options).map_err(ioerr)?
+                }
+                #[cfg(not(target_os = "linux"))]
                 File::from_std(root.open_dir(&path).map_err(ioerr)?.into_std_file())
             } else {
                 open_regular_mode(root, &path, &mut options, synchronous)?
@@ -407,6 +416,14 @@ impl FileTable {
                 let n = amount(&args[1])?;
                 let pos = position(&args[2])?;
                 let mut buf = vec![0; n];
+                // Positioned read avoids seek offset limits and preserves the cursor.
+                #[cfg(unix)]
+                let n = match pos {
+                    Some(offset) => cap_std::fs::FileExt::read_at(&f.file, &mut buf, offset),
+                    None => f.file.read(&mut buf),
+                }
+                .map_err(ioerr)?;
+                #[cfg(not(unix))]
                 let n = at_position(&mut f.file, pos, |file| file.read(&mut buf)).map_err(ioerr)?;
                 buf.truncate(n);
                 body(buf)
@@ -417,7 +434,12 @@ impl FileTable {
                 let n = at_position(&mut f.file, pos, |file| file.write(&input)).map_err(ioerr)?;
                 empty(json!(n))
             }
-            "fs.fd.readFile" => bounded(&mut f.file),
+            "fs.fd.readFile" => {
+                if f.file.metadata().map_err(ioerr)?.is_dir() {
+                    return Err("EISDIR: illegal operation on a directory".into());
+                }
+                bounded(&mut f.file)
+            }
             "fs.fd.writeFile" => {
                 check_write(f, None, input.len())?;
                 f.file.write_all(&input).map_err(ioerr)?;
@@ -425,7 +447,10 @@ impl FileTable {
             }
             #[cfg(unix)]
             "fs.fd.chmod" | "fs.fd.chown" | "fs.fd.utimes" => super::node_tasks::edit_metadata(&f.file, op, args),
-            "fs.fd.stat" => empty(metadata_json(f.file.metadata().map_err(ioerr)?)),
+            "fs.fd.stat" => empty(stat_json(
+                f.file.metadata().map_err(ioerr)?,
+                args[1].as_bool() == Some(true),
+            )),
             "fs.fd.truncate" => {
                 let size = args[1]
                     .as_u64()

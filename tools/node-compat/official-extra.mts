@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {createRequire} from "node:module";
 // Independent from the frozen 142-file baseline. Use the upstream files intact.
 import {execFileSync, spawnSync} from "node:child_process";
 import {writeFileSync, existsSync, openSync, closeSync, mkdirSync, mkdtempSync, readFileSync, statSync, rmSync} from "node:fs";
@@ -9,8 +10,9 @@ import config from "./build.cjs";
 import programs from "./precompiled-programs.cjs";
 import loaderConfig from "./loader-build.cjs";
 
-const [, , checkout, executable, ...selection] = process.argv;
-if (!checkout || !executable) throw Error("Expected Node checkout and node_async executable");
+const [, , sourceRoot, executable, ...selection] = process.argv;
+if (!sourceRoot || !executable) throw Error("Expected Node checkout and node_async executable");
+const checkout = resolve(sourceRoot);
 const binary = resolve(executable);
 const here = import.meta.dirname;
 const manifest = JSON.parse(readFileSync(join(here,"official-cohorts.json"),"utf8"));
@@ -260,7 +262,7 @@ if (!selection.length) {
     seen.add(test);
   }
 }
-const harness: Plugin = {
+const makeHarness = (exposeInternals:boolean): Plugin => ({
   name: "extra-upstream-helpers",
   setup(b) {
     // These files gate their public API assertions on the reference
@@ -315,31 +317,48 @@ const harness: Plugin = {
     });
     // Keep probes that require private event symbols unsupported.
     b.onResolve({filter:/^internal\/event_target$/},args=>{
-      if (/test-timers-(timeout|interval|immediate)-promisified\.js$/.test(args.importer))
+      if (/test-timers-(timeout|interval|immediate)-promisified\.js$/.test(args.importer) ||
+          (exposeInternals && /test-(?:events-(?:customevent|on-async-iterator|static-geteventlisteners)|eventtarget-brandcheck)\.js$/.test(args.importer)))
         return {path:join(here,"official-event-target.cjs")};
     });
     // The socket test inspects the live session timer via this internal key.
     b.onResolve({filter:/^internal\/timers$/},()=>({path:join(here,"timer-key.ts")}));
+    if (exposeInternals) {
+      b.onResolve({filter:/^internal\/fs\/utils$/},()=>({path:join(here,"official-fs-utils.cjs")}));
+      b.onResolve({filter:/^internal\/assert\/myers_diff$/},()=>({path:join(here,"myers-diff.ts")}));
+      b.onResolve({filter:/^internal\/errors$/},()=>({path:join(here,"official-bindings.cjs")}));
+    }
     b.onResolve({filter:/^internal\/test\/binding$/},args=>{
       if (/test-timers-(ordering|immediate-queue)\.js$/.test(args.importer))
         return {path:"timers",namespace:"extra-timers-binding"};
+      if (exposeInternals) return {path:join(here,"official-bindings.cjs")};
     });
     b.onLoad({filter:/.*/,namespace:"extra-timers-binding"},()=>({contents:'exports.internalBinding=name=>{if(name!=="timers")throw Error("Unsupported internalBinding: "+name);return {getLibuvNow:()=>Number(process.hrtime.bigint()/1000000n)};};',loader:"js"}));
     b.onResolve({filter:/^\.\.\/common\/countdown$/},()=>({path:join(checkout,"test/common/countdown.js")}));
     b.onResolve({filter:/^\.\/$/},args=>args.importer===join(checkout,"test/common/countdown.js")?{path:"../common",namespace:"extra-helper"}:undefined);
+    // Keep Node's watch helper intact, resolving its relative imports to
+    // the same virtual common, fixtures and tmpdir as the test itself.
+    b.onResolve({filter:/^\.\/(index|fixtures|tmpdir)\.js$/}, args=>{
+      if (args.importer!==join(checkout,"test/common/watch.js")) return;
+      const helper=args.path.slice(2,-3);
+      return {path:helper==="index"?"../common":"../common/"+helper,namespace:"extra-helper"};
+    });
     b.onResolve({filter:/^internal\/util$/},()=>({path:join(here,"official-util.cjs")}));
-    b.onResolve({filter:/^\.\.\/(?:common|common\/index\.mjs|common\/tmpdir|common\/fixtures|\.\.\/test\/common\/fixtures)$/}, arg =>
-      ({path:arg.path==="../common/index.mjs"?"../common":arg.path,namespace:"extra-helper"}));
+    b.onResolve({filter:/^\.\.\/(?:\.\.\/test\/)?common(?:\/(?:index\.m?js|(?:tmpdir|fixtures)(?:\.js)?))?$/}, arg => {
+      const helper=arg.path.split("/").pop()!.replace(/\.m?js$/,"");
+      return {path:helper==="index"||helper==="common"?"../common":"../common/"+helper,namespace:"extra-helper"};
+    });
     b.onLoad({filter:/.*/, namespace:"extra-helper"}, args=>({
       resolveDir:here,loader:"js",
       contents:args.path.endsWith("/tmpdir") ?
-        'const path="/official-tmp";if(process.argv.length>2)require("fs").mkdirSync(path,{recursive:true});module.exports={path,resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
+        'const path="/official-tmp";if(process.argv.length>2)require("fs").mkdirSync(path,{recursive:true});module.exports={path,fileURL:(...names)=>require("url").pathToFileURL(require("path").resolve(path,...names)),resolve:(...parts)=>require("path").resolve(path,...parts),refresh:()=>require("fs").mkdirSync(path,{recursive:true})}'
         : args.path.endsWith("fixtures")
-        ? 'module.exports={fixturesDir:"/test/fixtures",readKey:(file,encoding)=>require("fs").readFileSync(require("path").join("/test/fixtures/keys",file),encoding),fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/test/fixtures",...names)),path:(...names)=>require("path").join("/test/fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/test/fixtures",name),encoding)}'
+        ? 'module.exports={utf8TestText:'+JSON.stringify(utf8TestText)+',fixturesDir:"/test/fixtures",readKey:(file,encoding)=>require("fs").readFileSync(require("path").join("/test/fixtures/keys",file),encoding),fileURL:(...names)=>require("url").pathToFileURL(require("path").join("/test/fixtures",...names)),path:(...names)=>require("path").join("/test/fixtures",...names),readSync:(name,encoding)=>require("fs").readFileSync(require("path").join("/test/fixtures",name),encoding)}'
         : 'module.exports=require("./official-common.cjs").common',
     }));
   }
-};
+});
+const {utf8TestText}=createRequire(import.meta.url)(join(checkout,"test/common/fixtures.js"));
 const dir = mkdtempSync(join(tmpdir(),"cavetto-official-extra-"));
 let failures = 0;
 try {
@@ -350,7 +369,11 @@ try {
     const name = "test-"+test+(esm ? ".mjs" : ".js");
     const source = join(folder,name);
     const text = readFileSync(source,"utf8");
+    // A test that opens its own checkout-relative name needs the same
+    // relationship between cwd and __filename on both sides.
+    const relativeSource=text.includes("./test/"+basename(folder)+"/"+name);
     const flags = text.match(/^\/\/ Flags: (.+)/m)?.[1]?.trim().split(/\s+/) ?? [];
+    const harness = makeHarness(flags.includes("--expose-internals"));
     // The embedded application has no Node CLI. Translate diagnostic
     // startup flags to their public setters before running the test body.
     const reports = new Map([
@@ -370,7 +393,7 @@ try {
     const fd = openSync(log,"w");
     let reference;
     try {
-      reference = spawnSync(process.execPath,[...flags,source],{stdio:["ignore",fd,fd],timeout:5000});
+      reference = spawnSync(process.execPath,[...flags,source],{cwd:relativeSource?checkout:undefined,stdio:["ignore",fd,fd],timeout:5000});
     } finally {closeSync(fd);}
     const referenceOutput = readFileSync(log,"utf8");
     const cycles=join(checkout,"test/fixtures/cycles/root.js");
@@ -385,7 +408,15 @@ try {
       {"qrde-r-oracle.json":readFileSync(join(checkout,"test/fixtures/qrde-r-oracle.json"),"base64")} :
       test === "util-parse-env" ?
       {"dotenv/valid.env":readFileSync(join(checkout,"test/fixtures/dotenv/valid.env"),"base64")} : {};
-    for (const file of ["elipses.txt","printA.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
+    if (text.includes("fixtures.path('keys')")) {
+      // Preserve the non-empty directory in the upstream fixture tree.
+      const file = "keys/agent1-cert.pem";
+      Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
+    }
+    if (text.includes("fixtures.fileURL('a.js')")) {
+      Object.assign(fixtures,{"a.js":readFileSync(join(checkout,"test/fixtures/a.js"),"base64")});
+    }
+    for (const file of ["a.js","file-to-read-with-bom.txt","file-to-read-without-bom.txt","elipses.txt","printA.js","baz.js","empty.js","loop.js","empty.txt","x.txt","person-large.jpg"]) {
       if (text.includes("fixtures.path('"+file+"')")) {
         Object.assign(fixtures,{[file]:readFileSync(join(checkout,"test/fixtures",file),"base64")});
       }
@@ -468,7 +499,7 @@ try {
     // require. Keep the upstream file intact and share the packaged-main
     // factory compiler and dynamic loader with native applications.
     const useFactory=!esm && /\bmodule\.filename\b/.test(text);
-    const sourceDir="/official-source/test/"+basename(folder);
+    const sourceDir=(relativeSource?"":"/official-source")+"/test/"+basename(folder);
     const outfile = join(dir,name);
     const entry = useFactory ? "runCommonJS(h);" : (esm ? "await import" : "require") + "("+JSON.stringify(source)+");";
     const childFixture = test==="url-parse-deprecation" ? "/test/fixtures/node_modules/url-deprecations.js" : undefined;
@@ -502,9 +533,15 @@ try {
         default:return globalThis.require(id);
       }
     };` : "";
+    // The guest executable path is virtual. Stage its actual JS bootstrap in
+    // app storage for tests needing a second readable file, never the host binary.
+    const execFixture = /\bfs\.open\(process\.execPath\b/.test(text)
+      ? `process.getBuiltinModule("fs").writeFileSync(process.execPath,Buffer.from(${JSON.stringify(readFileSync(join(here,"dist/bootstrap.js"),"base64"))},"base64"));`
+      : "";
     const contents = `const h=require("./official-common.cjs");
       try {
         h.init(${JSON.stringify(fixtures)},${JSON.stringify(name)},${JSON.stringify(Buffer.from(text).toString("base64"))},"/test/fixtures",${JSON.stringify(sourceDir)});
+        ${execFixture}
         ${needsCycle?`process.getBuiltinModule("fs").utimesSync("/test/fixtures/cycles/root.js",0,${statSync(cycles).mtimeMs/1000});`:""}
         if (${flags.includes("--pending-deprecation")}) process.execArgv.push("--pending-deprecation");
         for (const key of ${JSON.stringify(reportSettings)}) process.report[key]=true;
@@ -637,7 +674,7 @@ try {
         BENCH_DNS_HOSTS:test.startsWith("net-") ? "localhost" : process.env.BENCH_DNS_HOSTS,
         BENCH_UDP_LOCAL:test.startsWith("dgram-") ? "1" : "0",
         BENCH_TEST_IPV6:(test.startsWith("dgram-") || test==="net-boundsocket") && hasIPv6 ? "1" : "0",
-        BENCH_OFFICIAL_LISTEN:((clusterEntry && test.startsWith("cluster-")) || tls.BENCH_SERVER_CERT || test === "process-execve-socket" || test === "net-server-blocklist" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-beforeexit" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test === "timers-unrefed-in-callback" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
+        BENCH_OFFICIAL_LISTEN:((clusterEntry && test.startsWith("cluster-")) || tls.BENCH_SERVER_CERT || test === "process-execve-socket" || test === "net-server-blocklist" || test === "stream-destroy" || test.startsWith("http-") || test.startsWith("https-") || test.startsWith("http2-compat-") || test.startsWith("http2-respond-file") || headerListeners.has(test) || test === "process-beforeexit" || test === "process-getactiveresources-track-active-handles" || test === "runner-root-after-with-refed-handles" || test === "timers-unrefed-in-callback" || test.startsWith("net-")) ? "1" : "0"},encoding:"utf8",timeout:5000,
     });
     const line = run.stdout.match(/^result=(\{.*\})$/m)?.[1];
     const result = line ? JSON.parse(line) : {};

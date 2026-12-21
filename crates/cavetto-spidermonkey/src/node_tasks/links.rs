@@ -152,3 +152,75 @@ mod owners {
 }
 #[cfg(target_os = "linux")]
 pub(super) use owners::{file as fchown, path as chown};
+
+#[cfg(target_os = "linux")]
+pub(super) fn lutimes(
+    dir: &Dir,
+    p: &Path,
+    args: &Value,
+    meta: &cap_std::fs::Metadata,
+) -> TaskResult {
+    use cap_std::fs::MetadataExt;
+    use rustix::fs::{AtFlags, Mode, OFlags, Timespec, Timestamps, fstat, openat, utimensat};
+
+    fn seconds(value: &Value) -> Result<Timespec, String> {
+        let value = value.as_f64().ok_or("EINVAL: invalid timestamp")?;
+        let span = std::time::Duration::try_from_secs_f64(value.abs())
+            .map_err(|_| "EINVAL: invalid timestamp")?;
+        // The kernel expects a non-negative fraction, also for dates before 1970.
+        let nanos = if value < 0.0 {
+            -(span.as_nanos() as i128)
+        } else {
+            span.as_nanos() as i128
+        };
+        Ok(Timespec {
+            tv_sec: nanos
+                .div_euclid(1_000_000_000)
+                .try_into()
+                .map_err(|_| "EINVAL: timestamp out of range")?,
+            tv_nsec: nanos.rem_euclid(1_000_000_000) as _,
+        })
+    }
+
+    let times = Timestamps {
+        last_access: seconds(&args[1])?,
+        last_modification: seconds(&args[2])?,
+    };
+    if p == Path::new(".") {
+        return Err("EACCES: protected root".into());
+    }
+    if !meta.file_type().is_symlink() || meta.nlink() != 1 {
+        return Err("EACCES: linked or replaced symlink".into());
+    }
+    let leaf = p.file_name().ok_or("EACCES: protected root")?;
+    let parent = p
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = dir.open_dir(parent).map_err(ioerr)?;
+    // Pin the final link, including a dangling link. A concurrent rename
+    // must not redirect the update to a replacement or to its target.
+    let fd = openat(
+        &parent,
+        leaf,
+        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|e| ioerr(e.into()))?;
+    let held = fstat(&fd).map_err(|e| ioerr(e.into()))?;
+    if held.st_dev != meta.dev()
+        || held.st_ino != meta.ino()
+        || held.st_nlink != 1
+        || (held.st_mode & libc::S_IFMT) != libc::S_IFLNK
+    {
+        return Err("EACCES: linked or replaced symlink".into());
+    }
+    utimensat(
+        &fd,
+        "",
+        &times,
+        AtFlags::EMPTY_PATH | AtFlags::SYMLINK_NOFOLLOW,
+    )
+    .map_err(|e| ioerr(e.into()))?;
+    empty(Value::Null)
+}

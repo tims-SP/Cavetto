@@ -278,6 +278,10 @@ fn main() -> Result<std::process::ExitCode, String> {
     let mut final_result = None;
     let mut pre_blocked = None;
     let mut official_quiet = 0;
+    // Only the standalone test runner accepts requests for manual GC.
+    // Run JS_GC through Core between turns, outside guest/native callbacks.
+    let expose_gc = !child && env::var("BENCH_EXPOSE_GC").as_deref() == Ok("1");
+    let mut gc_sequence = 0;
     let report_listening = env::var("BENCH_REPORT_LISTEN").as_deref() == Ok("1");
     let mut listening_reported = false;
     let mut official =
@@ -356,6 +360,15 @@ fn main() -> Result<std::process::ExitCode, String> {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
             if v["status"] == "OFFICIAL_BODY_DONE" {
                 official = true;
+                if expose_gc {
+                    let request = v["gcSequence"].as_u64().unwrap_or(0);
+                    if request > gc_sequence {
+                        gc_sequence = request;
+                        core.collect_node_garbage(target)?;
+                        official_quiet = 0;
+                        continue;
+                    }
+                }
                 let snap = observer.snapshot();
                 if !advanced && idle(&snap) {
                     official_quiet += 1;

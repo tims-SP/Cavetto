@@ -671,6 +671,7 @@ pub(super) fn run(
             (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
             (c"__cavettoMarkPromise", mark_promise, 1),
+            (c"__cavettoBuiltinClass", node_builtin_class, 1),
             (c"__cavettoCallSites", call_sites::capture, 1),
             (c"structuredClone", structured_clone, 1),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
@@ -699,6 +700,7 @@ pub(super) fn run(
             (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
             (c"__cavettoMarkPromise", mark_promise, 1),
+            (c"__cavettoBuiltinClass", node_builtin_class, 1),
             (c"__cavettoCallSites", call_sites::capture, 1),
             (c"structuredClone", structured_clone, 1),
         ] {
@@ -718,6 +720,7 @@ pub(super) fn run(
             ),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
             (c"__cavettoMarkPromise", mark_promise, 1),
+            (c"__cavettoBuiltinClass", node_builtin_class, 1),
             (c"__cavettoCallSites", call_sites::capture, 1),
             (c"structuredClone", structured_clone, 1),
         ] {
@@ -1705,6 +1708,63 @@ fn crypto_operation(
     }
 }
 // Marking a promise must not consult user-defined .then or Symbol.species.
+// SAFETY: This JSNative is registered only on a Node realm. JSAPI provides
+// the owning context and its live argument vector for the entire call.
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
+unsafe extern "C" fn node_builtin_class(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    fn handle(_: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), String> {
+        let value = args.get(0).get();
+        let mut class = js::ESClass::Other;
+        if value.is_object() {
+            rooted!(&in(cx) let object = value.to_object());
+            // SAFETY: The object is rooted and remains alive in this realm; the
+            // raw JSObject is used only transiently and not held across calls.
+            let clasp = unsafe { mozjs::rust::get_object_class(object.get()) };
+            // SAFETY: get_object_class returns a non-null JSClass pointer for
+            // a valid JSObject, and its name field is a valid C string.
+            let (name, flags) =
+                unsafe { (CStr::from_ptr((*clasp).name).to_bytes(), (*clasp).flags) };
+            let is_proxy = (flags & js::JSCLASS_IS_PROXY) != 0 && name == b"Proxy";
+            if is_proxy {
+                args.rval().set(mozjs::jsval::Int32Value(12));
+                return Ok(());
+            }
+            if name == b"Generator" || name == b"AsyncGenerator" {
+                args.rval().set(mozjs::jsval::Int32Value(13));
+                return Ok(());
+            }
+            // SAFETY: The object is rooted in this realm and GetBuiltinClass
+            // inspects only its native class without invoking user code,
+            // consuming iterators, or touching promise handling.
+            if !unsafe { api::GetBuiltinClass(cx, object.handle(), &mut class) } {
+                return Err("Failed to inspect built-in class".into());
+            }
+        }
+        use js::ESClass as Brand;
+        let code: i32 = match class {
+            Brand::Date => 1,
+            Brand::RegExp => 2,
+            Brand::Error => 3,
+            Brand::Promise => 4,
+            Brand::Arguments => 5,
+            Brand::Map => 6,
+            Brand::Set => 7,
+            Brand::MapIterator => 8,
+            Brand::SetIterator => 9,
+            Brand::ArrayBuffer => 10,
+            Brand::SharedArrayBuffer => 11,
+            _ => 0,
+        };
+        args.rval().set(mozjs::jsval::Int32Value(code));
+        Ok(())
+    }
+    // SAFETY: The native call frame is live and callback contains Rust panics.
+    unsafe { callback(cx, argc, vp, handle) }
+}
+
 // SAFETY: This JSNative is registered only on a Node realm. JSAPI provides
 // the owning context and its live argument vector for the entire call.
 #[cfg(any(

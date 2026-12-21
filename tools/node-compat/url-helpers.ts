@@ -3,7 +3,8 @@
 import {Buffer} from "node:buffer";
 import {posix, win32} from "node:path";
 import {received} from "./argument-errors.ts";
-const {toUnicode}: typeof import("node:punycode") = require("punycode/");
+import {domainToUnicode} from "./url-domain.ts";
+export {domainToASCII, domainToUnicode} from "./url-domain.ts";
 
 type PathOptions = {windows?: boolean};
 
@@ -38,19 +39,6 @@ function encodeFileUrlPath(text: string): string {
     }
   }
   return out;
-}
-
-export function domainToASCII(domain: string): string {
-  if (!domain || /[/?#@]/.test(domain)) return "";
-  try { return new URL("http://" + domain + "/").hostname; }
-  catch (error) {
-    if (error instanceof TypeError) return "";
-    throw error;
-  }
-}
-
-export function domainToUnicode(domain: string): string {
-  return toUnicode(domainToASCII(domain));
 }
 
 export function pathToFileURL(input: string, options?: PathOptions | null): URL {
@@ -113,24 +101,32 @@ export function fileURLToPathBuffer(input: string | URL, options?: PathOptions |
 }
 
 export function urlToHttpOptions(url: URL): Record<string, unknown> {
-  if (typeof url !== "object" || url === null) {
+  if ((typeof url !== "object" && typeof url !== "function") || url === null) {
     throw invalid("ERR_INVALID_ARG_TYPE", `The "url" argument must be of type object. Received ${received(url)}`);
   }
-  const {protocol, hostname, hash, search, pathname, href, username, password, port} = url as Partial<URL>;
-  const options: Record<string, unknown> = Object.assign(Object.create(null), url, {
-    protocol,
-    hostname: typeof hostname === "string" ? hostname.replace(/^\[|\]$/g, "") : hostname,
-    hash,
-    search,
-    pathname,
-    path: (pathname ?? "") + (search ?? ""),
-    href,
-  });
+  // Read these fields before copying own properties. Accessors can observe the order.
+  const hostname = url.hostname;
+  const pathname = url.pathname;
+  const port = url.port;
+  const username = url.username;
+  const password = url.password;
+  const search = url.search;
+  const options: Record<string, unknown> = {
+    __proto__: null,
+    ...url,
+  };
+  options.protocol = url.protocol;
+  options.hostname = typeof hostname === "string" && hostname.startsWith("[") ? hostname.slice(1, -1) : hostname;
+  options.hash = url.hash;
+  options.search = search;
+  options.pathname = pathname;
+  options.path = `${pathname || ""}${search || ""}`;
+  options.href = url.href;
   if (port !== "") {
     options.port = Number(port);
   }
   if (username || password) {
-    options.auth = decodeURIComponent(username ?? "") + ":" + decodeURIComponent(password ?? "");
+    options.auth = decodeURIComponent(username) + ":" + decodeURIComponent(password);
   }
   return options;
 }

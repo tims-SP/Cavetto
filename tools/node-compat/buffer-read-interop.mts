@@ -31,6 +31,10 @@ function capture(fn){
 }
 function run(){
   const state={};
+  state.sizes=[-1, -0.5, NaN, Infinity, -Infinity, 0, 1.5].map(size=>
+    [n=>Buffer(n),n=>new Buffer(n),Buffer.alloc,Buffer.allocUnsafe,Buffer.allocUnsafeSlow]
+      .map(make=>capture(()=>make(size).length)));
+  state.legacy=capture(()=>new Buffer(42,'utf8'));
   const data=Buffer.from([0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0a]);
   const input=[Object.assign(Object.create(null),{x:1}),undefined,'','0',null,{},[],()=>{},true,false,NaN,1.01,-1,Infinity,-Infinity,-4294967295,10,4294967296,'x',1.5,2**33,-(2**40),1e21,-0];
   const weird=[Symbol('s'),1n,new Number(1),Object.create(null)];

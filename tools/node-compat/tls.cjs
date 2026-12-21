@@ -79,6 +79,11 @@ class TLSSocket extends Socket{
   if(cb)this.once('secureConnect',cb);
   return dial(this,o,this.#servername);
  }
+ _read(){
+  // Socket.hostConnected replays demand after the secureConnect listeners.
+  if(this.connecting){this._wantRead=true;return}
+  super._read();
+ }
  enableTrace(){
   if(this.destroyed)return null;
   this._trace=true;

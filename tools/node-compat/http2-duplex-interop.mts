@@ -18,7 +18,7 @@ const handoff=String.raw`
   const pending=JSON.stringify({status:"OFFICIAL_BODY_DONE"});
   cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"text","",pending],["insert",1,2,null]]));
 `;
-const script=String.raw`'use strict';
+function scenario(promisified:boolean){return String.raw`'use strict';
 const http2=require("node:http2");
 const fs=require("node:fs");
 const {duplexPair}=require("node:stream");
@@ -52,9 +52,10 @@ try{
   });
   const [clientSide,serverSide]=duplexPair();
   server.emit("connection",serverSide);
-  const client=http2.connect("http://localhost:80",{
-    createConnection:()=>clientSide
-  });
+  const options={createConnection:()=>clientSide};
+  const usePromise=${promisified};
+  const connect=usePromise ? require("node:util").promisify(http2.connect) : http2.connect;
+  let client=connect("http://localhost:80",options);
   function request(path,onDone){
     const req=client.request({":path":path});
     req.on("response",(headers)=>{
@@ -81,7 +82,15 @@ try{
     clientSide.end();
     remember(state);
   }
-  requestNext(0);
+  if (usePromise) {
+    client.then(session=>{
+      client=session;
+      state.connected=!session.connecting;
+      requestNext(0);
+    },err=>remember({error:String(err)}));
+  } else {
+    requestNext(0);
+  }
   function requestNext(i){
     if(i>=4){
       request("/missing.txt",()=>{
@@ -93,7 +102,7 @@ try{
   }
 }catch(err){remember({error:String(err)});}
 const watchdog=setTimeout(()=>{throw Error("http2-duplex-interop watchdog timeout");},60000);
-watchdog.unref();`;
+watchdog.unref();`;}
 
 function run(cmd:string,args:string[],cwd:string){
   const r=spawnSync(cmd,args,{cwd,encoding:"utf8",timeout:20000,
@@ -106,18 +115,25 @@ function run(cmd:string,args:string[],cwd:string){
 }
 
 try{
-  writeFileSync(probe,script);
-  const ref=run(process.execPath,[probe],dir);
-  await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
-  const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
-  assert.equal(ref.requests,4);
-  assert.deepEqual(ref.statuses,[200,200,200,200]);
-  assert.deepEqual(ref.datas,[true,true,true,true]);
-  assert.equal(ref.ends,4);
-  assert.equal(ref.missingStatus,404);
-  assert.equal(ref.missingCode,"ENOENT");
-  assert.equal(ref.missingBody,"missing");
-  assert.equal(ref.fileMatch,true);
-  assert.deepEqual(actual,ref);
-  console.log(JSON.stringify({status:"PASS",requests:ref.requests,statuses:ref.statuses,ends:ref.ends,missingStatus:ref.missingStatus,missingCode:ref.missingCode,missingBody:ref.missingBody}));
+  const results=[];
+  for (const promisified of [false,true]) {
+    const script=scenario(promisified);
+    writeFileSync(probe,script);
+    const ref=run(process.execPath,[probe],dir);
+    await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
+    const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
+    assert.equal(ref.requests,4);
+    assert.deepEqual(ref.statuses,[200,200,200,200]);
+    assert.deepEqual(ref.datas,[true,true,true,true]);
+    assert.equal(ref.ends,4);
+    assert.equal(ref.missingStatus,404);
+    assert.equal(ref.missingCode,"ENOENT");
+    assert.equal(ref.missingBody,"missing");
+    assert.equal(ref.fileMatch,true);
+    assert.deepEqual(actual,ref);
+    if (promisified) assert.equal(ref.connected,true);
+    results.push(ref);
+  }
+  const ref=results[0];
+  console.log(JSON.stringify({status:"PASS",promisified:results[1].connected,requests:ref.requests,statuses:ref.statuses,ends:ref.ends,missingStatus:ref.missingStatus,missingCode:ref.missingCode,missingBody:ref.missingBody}));
 }finally{rmSync(dir,{recursive:true,force:true})}
