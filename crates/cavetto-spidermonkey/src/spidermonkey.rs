@@ -1725,7 +1725,8 @@ unsafe extern "C" fn node_builtin_class(cx: *mut RawJSContext, argc: u32, vp: *m
             let clasp = unsafe { mozjs::rust::get_object_class(object.get()) };
             // SAFETY: get_object_class returns a non-null JSClass pointer for
             // a valid JSObject, and its name field is a valid C string.
-            let (name, flags) = unsafe { (CStr::from_ptr((*clasp).name).to_bytes(), (*clasp).flags) };
+            let (name, flags) =
+                unsafe { (CStr::from_ptr((*clasp).name).to_bytes(), (*clasp).flags) };
             let is_proxy = (flags & js::JSCLASS_IS_PROXY) != 0 && name == b"Proxy";
             if is_proxy {
                 args.rval().set(mozjs::jsval::Int32Value(12));
