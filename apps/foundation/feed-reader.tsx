@@ -79,9 +79,13 @@ function findPages(articles: readonly Article[], term: string) {
 
 function PassageSearch(props: ReadingPosition & {
   articles: readonly Article[];
+  open: boolean;
+  disabled: boolean;
+  onOpenChange: (open: boolean) => void;
   select: (index: number, page: number) => void;
 }) {
   const [query, setQuery] = createSignal("");
+  createEffect(() => props.open, open => { if (!open) setQuery(""); });
   const matches = createMemo(() => findPages(props.articles, searchKey(query().trim())));
   const current = createMemo(() =>
     matches().findIndex(hit => hit.index === props.index && hit.page === props.page));
@@ -95,10 +99,25 @@ function PassageSearch(props: ReadingPosition & {
     if (target) props.select(target.index, target.page);
   }
   return (
-    <column width="full" minWidth={0} gap={8} padding={10} radius={12} background={theme().group}>
-      <Input id="passage-search" autoFocus theme={theme().name} name="Search article text"
-        placeholder="Search article text" value={query()} onInput={setQuery} />
-      <Show when={query()}>
+    <column width={444} minWidth={0} maxWidth="full" gap={8}>
+      <row align="center" gap={8}>
+        <column minWidth={0} flexGrow={1} flexShrink={1}>
+          <Input id="passage-search" theme={theme().name} name="Search article text" disabled={props.disabled}
+            placeholder={props.open ? "Search article text" : "Article text"} value={query()} onInput={text => {
+              if (!props.open) props.onOpenChange(true);
+              setQuery(text);
+            }} />
+        </column>
+        {/* When the focused action leaves this row, Rune hands focus to its surviving field. */}
+        <Show when={props.open} fallback={
+          <Action id="article-find" compact quiet disabled={props.disabled}
+            onClick={() => props.onOpenChange(true)}>Find text</Action>
+        }>
+          <Action id="article-find" compact quiet disabled={props.disabled}
+            onClick={() => props.onOpenChange(false)}>Close search</Action>
+        </Show>
+      </row>
+      <Show when={props.open && query()}>
         <row flexWrap={true} align="center" gap={8}>
           <FilterSummary id="passage" count={matches().length} onClear={() => setQuery("")} />
           <Show when={current() >= 0}>
@@ -243,9 +262,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Feed reader</Heading>
         <Show when={article()}>
-          <Action id="article-find" compact quiet disabled={choosing()} onClick={() => toggle("text")}>
-            {panel() === "text" ? "Close search" : "Find text"}
-          </Action>
+          <PassageSearch articles={articles()} index={index()} page={page()} select={select}
+            disabled={choosing()} open={panel() === "text"} onOpenChange={open => setPanel(open ? "text" : undefined)} />
         </Show>
         <Show when={feed()}>
           <Action id="reader-source-menu" compact disabled={choosing()} onClick={() => toggle("source")}>
@@ -304,9 +322,6 @@ start<FeedState>({ articles: [] }, (state, request) => {
           </column>
         </Show>
       }>
-        <Show when={panel() === "text"}>
-          <PassageSearch articles={articles()} index={index()} page={page()} select={select} />
-        </Show>
         <row id="reading-desk" minWidth={0} width="full" gap={12} flexWrap={true} align="start">
           <Show when={articles().length > 1}>
             <column minWidth={236} width={260} flexGrow={1} flexShrink={1} radius={12}
