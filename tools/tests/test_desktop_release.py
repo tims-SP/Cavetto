@@ -1,0 +1,234 @@
+"""Archive and header fixtures only. No simulated desktop or platform signing."""
+import json
+from pathlib import Path
+import plistlib
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from tools import verify_package as verify
+
+
+def pe(cpu=0x8664, flags=2):
+    data = bytearray(512)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 60, 128)
+    struct.pack_into("<4sHH12xHHH", data, 128, b"PE\0\0", cpu, 1, 240, flags, 0x20B)
+    return bytes(data)
+
+
+def macho(cpu):
+    return struct.pack("<8I", 0xFEEDFACF, cpu, 0, 2, 1, 8, 0, 0) + bytes(8)
+
+
+def universal():
+    return (struct.pack(">II", 0xCAFEBABE, 2)
+            + struct.pack(">5I", 0x01000007, 0, 48, 40, 3)
+            + struct.pack(">5I", 0x0100000C, 0, 88, 40, 3)
+            + macho(0x01000007) + macho(0x0100000C))
+
+
+class DesktopReleaseTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="Cavetto 桌面 ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.app = self.root / "Cavetto.app"
+        self.plist = self.app / "Contents/Info.plist"
+        self.mac = self.app / "Contents/MacOS/Cavetto"
+        self.mac.parent.mkdir(parents=True)
+        self.plist.write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "app.cavetto.desktop", "CFBundleExecutable": "Cavetto",
+            "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.1.0",
+            "CFBundleVersion": "1", "CFBundleSupportedPlatforms": ["MacOSX"],
+        }))
+        self.mac.write_bytes(universal())
+        self.mac.chmod(0o755)
+
+    def inspect(self, kind, path, *args):
+        command = Path(verify.__file__).resolve()
+        result = subprocess.run([sys.executable, command, "--kind", kind, "--path", path, "--desktop", *args],
+                                capture_output=True, check=True, cwd=self.root, timeout=10)
+        return json.loads(result.stdout.split(b":", 1)[1])
+
+    def test_windows_inspection_is_distinct_from_dev_host_and_signing(self):
+        (self.root / "cavetto-dev-host.exe").write_bytes(pe())
+        with self.assertRaisesRegex(ValueError, "Cavetto.exe"):
+            verify.verify_desktop_dir(self.root, "windows", ["x86_64"])
+        exe = self.root / "Cavetto.exe"
+        exe.write_bytes(pe())
+        report = self.inspect("windows", self.root)
+        self.assertEqual(report["arch"], "x86_64")
+        self.assertEqual(report["signature"], "unchecked")
+        for invalid in (pe(flags=0x2002), pe(cpu=0xAA64), pe()[:154]):
+            exe.write_bytes(invalid)
+            with self.assertRaises(ValueError):
+                verify.verify_desktop_dir(self.root, "windows", ["x86_64"])
+
+    def test_macos_inspects_slices_and_identity(self):
+        report = self.inspect("macos", self.app, "--arches", "arm64,x86_64")
+        self.assertEqual(report["arches"], ["x86_64", "arm64"])
+        for index in (8, 16, 20, 36, 52, 60):
+            data = bytearray(universal())
+            struct.pack_into("<I", data, index, 0)
+            self.mac.write_bytes(data)
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                verify.verify_desktop_dir(self.app, "macos", report["arches"])
+        self.mac.write_bytes(macho(0x0100000C))
+        self.assertEqual(self.inspect("macos", self.app)["arches"], ["arm64"])
+        info = plistlib.loads(self.plist.read_bytes())
+        info["CFBundleIdentifier"] = "app.cavetto.devhost"
+        self.plist.write_bytes(plistlib.dumps(info))
+        with self.assertRaisesRegex(ValueError, "Info.plist"):
+            verify.verify_desktop_dir(self.app, "macos", ["arm64"])
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable mode")
+    def test_macos_rejects_unlaunchable_and_redirected_executables(self):
+        self.mac.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "executable mode"):
+            verify.verify_desktop_dir(self.app, "macos", ["arm64", "x86_64"])
+        other = self.mac.rename(self.root / "outside")
+        other.chmod(0o755)
+        self.mac.symlink_to(other)
+        with self.assertRaisesRegex(ValueError, "redirected"):
+            verify.verify_desktop_dir(self.app, "macos", ["arm64", "x86_64"])
+
+
+class DesktopBuildTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="Cavetto 桌面 ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+
+    def test_cargo_receipt_rejects_devtools_or_missing_static_media(self):
+        from tools import desktop_release as desktop
+
+        binary = self.root / "cavetto.exe"
+        binary.write_bytes(pe())
+        def artifact(name, crate, entry, features, kind):
+            root = desktop.ROOT / "crates" / crate
+            return {"reason": "compiler-artifact", "package_id": crate,
+                    "target": {"name": name, "src_path": str(root / "src" / entry), "kind": [kind]},
+                    "manifest_path": str(root / "Cargo.toml"), "features": features}
+
+        engine = artifact("cavetto_spidermonkey", "cavetto-spidermonkey", "lib.rs", [], "lib")
+        media = artifact("cavetto_host_video", "cavetto-host-video", "lib.rs", [], "lib")
+        linked = {"reason": "build-script-executed", "package_id": media["package_id"],
+                  "linked_libs": ["static=" + lib for lib in ("cavetto_media", *desktop.build_media.LIBS)]}
+        app = artifact("cavetto", "cavetto-dev-host", "bin/cavetto.rs", ["spidermonkey", "bundled-desktop"], "bin")
+        app.update(profile={"opt_level": "3", "test": False, "debug_assertions": False}, executable=str(binary))
+        done = {"reason": "build-finished", "success": True}
+        def parse(records):
+            return desktop.cargo_binary("\n".join(map(json.dumps, records)), binary)
+        rows = [engine, media, linked, app, done]
+        self.assertEqual(parse(rows), binary)
+        for index, invalid in ((0, dict(engine, features=["devtools"])), (2, dict(linked, linked_libs=[])),
+                               (3, dict(app, executable="cavetto-dev-host.exe")), (4, dict(done, success=False))):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                parse([*rows[:index], invalid, *rows[index+1:]])
+
+    def test_release_inputs_and_embedded_assets_are_bound_to_the_build(self):
+        from tools import desktop_release as desktop
+        from tools.package_core import verified_bundle
+        from unittest.mock import patch
+
+        entry = self.root / "apps/foundation/shell.tsx"
+        entry.parent.mkdir(parents=True)
+        entry.write_bytes(b"source")
+        entry.with_name("welcome.xml").write_bytes(b"<feed/>")
+        asset = self.root / "dist/shell.js"
+        asset.parent.mkdir()
+        asset.write_bytes(b"script")
+        metadata = {"artifact_digest": desktop.build_media.digest(asset), "artifact_id": "shell:release",
+                    "build_profile": "release", "framework": "shell", "artifact_format": "source_js",
+                    "modules": [{"module_id": "apps/foundation/shell.tsx", "digest": desktop.build_media.digest(entry)}]}
+        asset.with_name("shell.js.manifest.json").write_bytes(json.dumps(metadata).encode())
+        with patch.object(desktop, "ROOT", self.root), patch.object(desktop, "ROLES", ["shell"]):
+            assets = desktop.release_assets(verified_bundle)
+            image = self.root / "embedded"
+            contents = b"".join(path.read_bytes() for path in assets)
+            image.write_bytes(contents)
+            desktop.check_embedded(image, assets)
+            for invalid in (contents[1:], contents + b"__cavettoDebugEvalWithPermit"):
+                image.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    desktop.check_embedded(image, assets)
+            entry.write_bytes(b"edited")
+            with self.assertRaisesRegex(ValueError, "Stale"):
+                desktop.release_assets(verified_bundle)
+
+    def test_round_trip_desktop_archive_members_and_app_metadata(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        for system, arch, header, folder in (("windows", "x86_64", pe(), "Cavetto"),
+                                             ("macos", "arm64", macho(0x0100000C), "Cavetto.app")):
+            with self.subTest(system=system):
+                input_binary = self.root / "input"
+                input_binary.write_bytes(header)
+                root = self.root / folder
+                # No download of FFmpeg just to exercise the archive and plist.
+                with patch.object(desktop.subprocess, "run") as notices:
+                    desktop.stage(root, system, [input_binary], "0.1.0")
+                self.assertIn("--offline", notices.call_args.args[0])
+                out = self.root / system
+                out.mkdir()
+                unpacked = desktop.archive_and_unpack(root, system, self.root / (system + ".archive"), out)
+                report = verify.verify_desktop_dir(unpacked, system, [arch])
+                self.assertEqual(report["binary_bytes"], len(header))
+                self.assertEqual((unpacked / desktop.EXE[system]).read_bytes(), header)
+
+    def test_command_refuses_wrong_os_or_option_before_build(self):
+        from tools import desktop_release as desktop
+
+        command = desktop.ROOT / "tools/package_core.py"
+        output = self.root / "release"
+        for system in ("windows", "macos"):
+            if sys.platform != desktop.HOSTS[system]:
+                result = subprocess.run([sys.executable, command, system, "--release", "--out", output],
+                                        capture_output=True, cwd=self.root, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"native {system} build host".encode(), result.stderr)
+        for args in (["macos", "--release", "--deb"], ["windows", "--universal"], ["web", "--release"]):
+            result = subprocess.run([sys.executable, command, *args, "--out", output],
+                                    capture_output=True, cwd=self.root, timeout=10)
+            self.assertEqual(result.returncode, 2)
+        self.assertFalse(output.exists())
+
+    def test_signed_inputs_reject_extra_members_and_changed_notices_before_launch(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        inputs = self.root / "input"
+        inputs.mkdir()
+        (inputs / "Cavetto.exe").write_bytes(pe())
+        def notices(path, *args):
+            for name in ("README.txt", "FFmpeg.LICENSE.txt", "FFmpeg.RELINK.txt", "miniaudio.LICENSE.txt"):
+                (path / name).write_text(name)
+        notices(inputs)
+        extra = inputs / "unexpected.dll"
+        extra.write_bytes(b"untrusted")
+        with patch.object(desktop, "write_notices", side_effect=notices):
+            with self.assertRaisesRegex(ValueError, "Unexpected signed"):
+                desktop.signed_tree(inputs, self.root / "stage", "windows", "0.1.0")
+            extra.unlink()
+            (inputs / "README.txt").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Changed documentation"):
+                desktop.signed_tree(inputs, self.root / "stage", "windows", "0.1.0")
+            notices(inputs)
+            desktop.signed_tree(inputs, self.root / "good", "windows", "0.1.0")
+        self.assertEqual((self.root / "good/Cavetto.exe").read_bytes(), pe())
+
+    def test_signer_is_required_and_source_is_never_trusted_off_platform(self):
+        from tools import desktop_release as desktop
+
+        for system in desktop.HOSTS:
+            with self.subTest(system=system), self.assertRaisesRegex(ValueError, "independent publisher"):
+                desktop.package(system, self.root, None, signed_from=self.root)
+            with self.assertRaises(ValueError):
+                desktop.verify_signer(self.root, system, "not an identity")
+            if desktop.HOSTS[system] != sys.platform:
+                with self.assertRaisesRegex(ValueError, "requires"):
+                    desktop.verify_signer(self.root, system, "A" * (10 if system == "macos" else 64))

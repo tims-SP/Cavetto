@@ -244,7 +244,10 @@ class TestMediaTargets(unittest.TestCase):
         self.assertEqual(native.archive("avcodec"), "libavcodec.a")
         for abi, compiler, archive in (("msvc", "cl", "avcodec.lib"), ("gnu", "gcc", "libavcodec.a")):
             win = m.select_target(f"x86_64-pc-windows-{abi}", linux)
-            self.assertNotIn("source_path", win.key())
+            if abi == "msvc":
+                self.assertEqual(win.key()["source_path"], ".")
+            else:
+                self.assertNotIn("source_path", win.key())
             self.assertEqual(win.compiler, compiler)
             self.assertEqual(win.archive("avcodec"), archive)
             self.assertIn("--enable-w32threads", win.flags)
@@ -288,10 +291,30 @@ class TestMediaTargets(unittest.TestCase):
                                      ("x86_64-apple-ios", "iphonesimulator", "x86_64-apple-ios13.0-simulator"),
                                      ("aarch64-apple-darwin", "macosx", "arm64-apple-macos11.0")):
                 target = m.select_target(triple)
+                self.assertEqual(target.in_tree, sdk == "macosx")
                 self.assertEqual(target.compiler, f"/{sdk}/clang")
                 self.assertIn("--sysroot=/" + sdk + "/sdk", target.flags)
                 for kind in ("cflags", "ldflags"):
                     self.assertIn(f"--extra-{kind}=-target {abi}", target.flags)
+
+    def test_msvc_configure_in_a_cache_with_spaces_uses_relative_paths(self):
+        class Configured(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory(prefix="Cavetto 本机 ") as directory:
+            cache = Path(directory).resolve()
+            archive = cache / "source.tar.xz"
+            with tarfile.open(archive, "w:xz") as tar:
+                entry = tarfile.TarInfo(f"{m.FFMPEG}/configure")
+                tar.addfile(entry, io.BytesIO())
+            target = m.select_target("x86_64-pc-windows-msvc")
+            with mock.patch.object(m, "run", side_effect=Configured) as run:
+                with self.assertRaises(Configured):
+                    m.library(cache, target, archive, 2)
+            self.assertEqual(run.call_args.kwargs["cwd"].name, m.FFMPEG)
+            command = run.call_args.args[0]
+            self.assertEqual(command[:3], ["sh", "./configure", "--prefix=install"])
+            self.assertIn("--toolchain=msvc", command)
 
     def test_validate_features_reads_actual_generated_headers(self):
         linux = "x86_64-unknown-linux-gnu"

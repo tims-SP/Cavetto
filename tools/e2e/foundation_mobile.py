@@ -234,6 +234,8 @@ class TestDevice:
             self.tool = ["xcrun", "simctl"]
             self.udid = args.ios_udid
             self.fresh_install = args.ios_system
+            self.ios_out = args.out if self.fresh_install else None
+            self.launch_number = 0
             container = self.execute("get_app_container", self.udid, PACKAGE, "data").decode().strip()
             self.root = Path(container, "Documents/cavetto-dev-host-ios-foundation/apps/foundation")
             self.platform = "ios-simulator"
@@ -303,13 +305,21 @@ class TestDevice:
                        SIMCTL_CHILD_CAVETTO_LISTEN=listen, SIMCTL_CHILD_CAVETTO_TLS="0",
                        SIMCTL_CHILD_CAVETTO_DEV_RUNTIME_TOKEN=self.token)
             previous = getattr(self, "pid", None)
-            # A newly created --ios-system simulator has no process to terminate.
-            # On restarts and pre-existing simulators insist on a cold launch.
-            flags = [] if self.fresh_install and previous is None else ["--terminate-running-process"]
+            if self.fresh_install:
+                if __package__:
+                    from .ios_simulator import launched
+                else:
+                    from ios_simulator import launched
+                self.launch_number += 1
+                directory = self.ios_out / f"ios-launch-{self.launch_number}"
+                with launched(self.udid, PACKAGE, directory, env, previous=previous) as self.pid:
+                    yield "http://" + listen
+                return
+            flags = ["--terminate-running-process"]
             try:
                 launch = self.execute("launch", *flags, self.udid, PACKAGE, env=env)
             except subprocess.TimeoutExpired:
-                print(f"simctl launch timed out for {PACKAGE} on {self.udid}; capturing diagnostics and retrying once", flush=True)
+                print(f"simctl launch timed out for {PACKAGE} on {self.udid}; retrying once", flush=True)
                 subprocess.run([*self.tool, "terminate", self.udid, PACKAGE], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 subprocess.run([*self.tool, "bootstatus", self.udid, "-b"], check=False, timeout=60)
                 time.sleep(2)

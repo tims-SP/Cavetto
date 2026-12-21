@@ -855,6 +855,7 @@ dependencies = [
  "cavetto-evidence-store",
  "cavetto-platform-core",
  "chrono",
+ "libc",
  "oo7",
  "parking_lot",
  "reqwest",
@@ -867,6 +868,7 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+ "winapi-util",
 ]
 
 [[package]]

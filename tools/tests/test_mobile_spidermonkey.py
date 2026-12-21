@@ -237,10 +237,10 @@ class IosSystemFlowTest(unittest.TestCase):
         from types import SimpleNamespace
 
         with patch.object(TestDevice, "execute", return_value=b"/test"):
-            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=False))
 
         expected = iter([
-            [self.created],
+            ["--terminate-running-process", self.created],
             ["--terminate-running-process", self.created],
             ["--terminate-running-process", self.existing],
         ])
@@ -270,7 +270,7 @@ class IosSystemFlowTest(unittest.TestCase):
         from types import SimpleNamespace
 
         with patch.object(TestDevice, "execute", return_value=b"/test"):
-            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=False))
 
         calls = []
 
@@ -286,7 +286,7 @@ class IosSystemFlowTest(unittest.TestCase):
             with device.launch():
                 self.assertEqual(device.pid, 412)
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0][1], (self.created, PACKAGE))
+        self.assertEqual(calls[0][1], ("--terminate-running-process", self.created, PACKAGE))
         self.assertEqual(calls[1][1], ("--terminate-running-process", self.created, PACKAGE))
         self.assertEqual(cleanup.call_count, 2)
 
@@ -294,7 +294,7 @@ class IosSystemFlowTest(unittest.TestCase):
         from tools.e2e.foundation_mobile import TestDevice
         from types import SimpleNamespace
         with patch.object(TestDevice, "execute", return_value=b"/test"):
-            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True))
+            device = TestDevice(SimpleNamespace(android_serial=None, ios_udid=self.created, ios_system=True, out=Path(".")))
         device.pid = 381
         with patch.object(device, "screenshot"), \
              patch.object(device, "execute", side_effect=[b"com.apple.Preferences: 77", b"app.cavetto.devhost: 382"]):

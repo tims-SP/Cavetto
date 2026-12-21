@@ -196,13 +196,26 @@ def manager_evidence(folder, target, elf, versions):
     trusted = [(e["version"], e["sha256"]) for e in events if e["event"] == "trusted-fingerprint"]
     require(trusted == [(v, publisher) for v in ([1, 1] if compact else [1, 2, 2, 2])],
             "Manager trust review is missing or belongs to another publisher")
-    signed = {e["version"]: e["sha256"] for e in events if e["event"] == "signed"}
-    opened = [(e["version"], e["digest"]) for e in events if e["event"] == "opened-selection"]
-    require(set(signed) == {1, 2} and signed[1] != signed[2]
-            and opened == [(v, signed[v]) for v in ([1, 1] if compact else [1, 2, 1, 2, 2])],
-            "The desktop did not open the selected signed packages in order")
+    releases = [e for e in events if e["event"] == "signed"]
+    signed = {e["version"]: e["sha256"] for e in releases}
+    require(len(releases) == 2 and set(signed) == {1, 2} and signed[1] != signed[2],
+            "Expected two distinct signed releases")
+    # Storage denial and restoration each launch the same installed v1 again.
+    # Bind the pictures to those launches so extra opens cannot stand in for consent.
+    sequence = ([1, "initial-application-saved.png", "initial-purge-cancel.png",
+                 1, "reinstall-application-opened.png"] if compact else [
+        1, "first-saved.png", "storage-cancelled.png", "storage-blocked.png",
+        1, "storage-denied.png", "storage-allowed.png", 1, "storage-restored-opened.png",
+        2, "updated-saved.png", 1, "rolled-back-opened.png", 2, "retained-opened.png", 2, "empty-opened.png",
+    ])
+    observed = []
     frames = set()
     for event in events:
+        if event["event"] == "opened-selection":
+            version = event["version"]
+            require(event["id"] == "org.example.notes" and version in signed and event["digest"] == signed[version],
+                    "The desktop opened a different signed application or release")
+            observed.append(version)
         if event["event"] != "frame":
             continue
         image = folder / event["image"]
@@ -210,11 +223,12 @@ def manager_evidence(folder, target, elf, versions):
                 and not image.is_symlink() and image.name not in frames and sha256(image) == event["sha256"],
                 "Missing, duplicate or changed manager screenshot")
         frames.add(image.name)
-    expected = ({"initial-application-saved.png", "initial-purge-cancel.png", "reinstall-application-opened.png"}
-                if compact else {"wrong-key-rejected.png", "broken-copy-rejected.png", "first-saved.png",
-                                 "updated-saved.png", "rolled-back-opened.png", "retained-opened.png",
-                                 "empty-opened.png"})
-    require(expected <= frames, "Missing manager acceptance screenshots")
+        if image.name in sequence:
+            observed.append(image.name)
+    require(observed == sequence, "Missing or out-of-order manager launches and screenshots")
+    if not compact:
+        require({"wrong-key-rejected.png", "broken-copy-rejected.png"} <= frames,
+                "Missing manager rejection screenshots")
     return {"summary_sha256": sha256(path), "frames": len(frames), "publisher_sha256": publisher}
 
 

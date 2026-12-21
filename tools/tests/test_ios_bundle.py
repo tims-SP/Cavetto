@@ -22,3 +22,9 @@ class TestIosBundle(unittest.TestCase):
                     self.assertEqual(info["CFBundleSupportedPlatforms"], [target])
                     self.assertEqual(info["CFBundlePackageType"], "APPL")
                     self.assertEqual(info["MinimumOSVersion"], "16.0")
+                    scenes = info["UIApplicationSceneManifest"]
+                    self.assertIs(scenes["UIApplicationSupportsMultipleScenes"], False)
+                    role = scenes["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"]
+                    self.assertEqual(len(role), 1)
+                    self.assertEqual(role[0]["UISceneDelegateClassName"], "RuneIosSceneDelegate")
+                    self.assertIs(info["UIApplicationSupportsIndirectInputEvents"], True)

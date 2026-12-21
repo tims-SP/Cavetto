@@ -11,11 +11,18 @@ function digest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/** @param {string} file */
-function workspaceRenderer(file) {
-  if (file.startsWith(path.resolve("apps/solid") + path.sep)) return "./solid-renderer.js";
-  const relative = path.relative(path.dirname(file), path.resolve("renderers/solid.js")).replaceAll("\\", "/");
-  return relative.startsWith(".") ? relative : "./" + relative;
+/**
+ * @param {string} file
+ * @param {string} [root]
+ * @param {typeof path} [paths]
+ * @returns {string}
+ */
+export function workspaceRenderer(file, root = process.cwd(), paths = path) {
+  if (file.startsWith(paths.resolve(root, "apps/solid") + paths.sep)) return "./solid-renderer.js";
+  const renderer = paths.resolve(root, "renderers/solid.js");
+  const specifier = paths.relative(paths.dirname(file), renderer).replaceAll("\\", "/");
+  // Windows returns an absolute path when the source and renderer are on different drives.
+  return paths.isAbsolute(specifier) || specifier.startsWith(".") ? specifier : "./" + specifier;
 }
 
 // Solid universal preserves the source position of the JSX tag, but creates

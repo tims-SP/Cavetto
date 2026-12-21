@@ -705,12 +705,12 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         events = [dict(event="signed", version=v, sha256=f"signed-{v}") for v in (1, 2)]
         events.append(dict(event="verified", versions=[1], publisher_sha256="publisher",
                            desktop_environment="isolated-x11", rendering="default"))
-        for _ in range(2):
+        for labels in (("initial-application-saved", "initial-purge-cancel"), ("reinstall-application-opened",)):
             events.append(dict(event="trusted-fingerprint", version=1, sha256="publisher"))
-            events.append(dict(event="opened-selection", version=1, digest="signed-1"))
-        for label in ("initial-application-saved", "initial-purge-cancel", "reinstall-application-opened"):
-            image = self.file(label + ".png", label.encode())
-            events.append(dict(event="frame", image=image.name, sha256=installed.sha256(image)))
+            events.append(dict(event="opened-selection", id="org.example.notes", version=1, digest="signed-1"))
+            for label in labels:
+                image = self.file(label + ".png", label.encode())
+                events.append(dict(event="frame", image=image.name, sha256=installed.sha256(image)))
         events.append(dict(event="complete", desktop_exit=0, app_removed=True, private_data_removed=True))
 
         def verify(**overrides):
@@ -733,6 +733,62 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         image.write_bytes(b"changed")
         with self.assertRaisesRegex(AssertionError, "screenshot"):
             verify()
+
+    def test_manager_binds_permission_changes_to_the_original_signed_app(self):
+        target = "linux-manager"
+        events = [dict(event="signed", version=v, sha256=f"signed-{v}") for v in (1, 2)]
+        events.append(dict(event="verified", versions=[1, 2], publisher_sha256="publisher",
+                           desktop_environment="isolated-x11", rendering="default"))
+
+        def trust(version):
+            events.append(dict(event="trusted-fingerprint", version=version, sha256="publisher"))
+
+        def launch(version):
+            events.append(dict(event="opened-selection", id="org.example.notes", version=version,
+                               digest=f"signed-{version}"))
+            return events[-1]
+
+        def frame(label):
+            image = self.file(label + ".png", label.encode())
+            events.append(dict(event="frame", image=image.name, sha256=installed.sha256(image)))
+            return events[-1]
+
+        frame("wrong-key-rejected")
+        frame("broken-copy-rejected")
+        trust(1)
+        launch(1)
+        frame("first-saved")
+        frame("storage-cancelled")
+        frame("storage-blocked")
+        blocked = launch(1)
+        denial = frame("storage-denied")
+        frame("storage-allowed")
+        launch(1)
+        restored = frame("storage-restored-opened")
+        for version, label in ((2, "updated-saved"), (1, "rolled-back-opened"),
+                               (2, "retained-opened"), (2, "empty-opened")):
+            if version == 2:
+                trust(version)
+            launch(version)
+            frame(label)
+        events.append(dict(event="complete", desktop_exit=0, app_removed=True, private_data_removed=True))
+
+        def verify(rows):
+            data = dict(target=target, versions={}, desktop_sha256="installed",
+                        events=[dict(item, target=target) for item in rows])
+            (self.root / "summary.json").write_text(json.dumps(data))
+            return installed.manager_evidence(self.root, target, "installed", {})
+
+        self.assertEqual(verify(events)["frames"], 12)
+        for item in (blocked, denial, restored):
+            with self.subTest(item=item), self.assertRaisesRegex(AssertionError, "Missing"):
+                verify([row for row in events if row is not item])
+        for change in (dict(id="org.example.other"), dict(digest="signed-2"), dict(version=2, digest="signed-2")):
+            with self.subTest(change=change), patch.dict(blocked, change), self.assertRaises(AssertionError):
+                verify(events)
+        swapped = [denial if row is restored else restored if row is denial else row for row in events]
+        with self.assertRaisesRegex(AssertionError, "out-of-order"):
+            verify(swapped)
 
     def test_manager_invocations_use_the_installed_binary_and_separate_evidence(self):
         tools = self.file("kit/bin/cavetto-dev", b"cli")

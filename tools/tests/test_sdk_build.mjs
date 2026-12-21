@@ -4,7 +4,16 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildApplication } from "../app-build.mjs";
+import { buildApplication, workspaceRenderer } from "../app-build.mjs";
+
+test("workspace JSX keeps an absolute renderer import across Windows drives", () => {
+  const root = "D:\\a\\Cavetto\\Cavetto";
+  const renderer = file => workspaceRenderer(file, root, path.win32);
+  assert.equal(renderer("C:\\Temp\\Cavetto 编译\\guide.tsx"), "D:/a/Cavetto/Cavetto/renderers/solid.js");
+  assert.equal(renderer(path.win32.join(root, "src/guide.tsx")), "../renderers/solid.js");
+  assert.equal(renderer(path.win32.join(root, "guide.tsx")), "./renderers/solid.js");
+  assert.equal(renderer(path.win32.join(root, "apps/solid/App.tsx")), "./solid-renderer.js");
+});
 
 async function project(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "Cavetto 编译 "));

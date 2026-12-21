@@ -819,6 +819,10 @@ impl MacosHostBackend {
 }
 
 impl CapabilityBackend for MacosHostBackend {
+    fn file_dialog_report(&self) -> crate::FileDialogReport {
+        crate::FileDialogReport::desktop(self.platform_name(), "macos-choose-file")
+    }
+
     fn platform_name(&self) -> &'static str {
         self.composed.platform_name()
     }
@@ -1105,6 +1109,10 @@ impl WindowsHostBackend {
 }
 
 impl CapabilityBackend for WindowsHostBackend {
+    fn file_dialog_report(&self) -> crate::FileDialogReport {
+        crate::FileDialogReport::desktop(self.platform_name(), "windows-open-file-dialog")
+    }
+
     fn platform_name(&self) -> &'static str {
         self.composed.platform_name()
     }
