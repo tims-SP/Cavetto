@@ -378,14 +378,26 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    if(o==null)o={};
    if(typeof o==='string')o={encoding:o};
    if(typeof o!=='object')throw fail('Expected stream options');
+   assertEncoding(o);
    if(o.signal!==undefined&&!(o.signal instanceof AbortSignal))throw fail('Invalid signal');
    if(!reading&&o.flush!=null&&typeof o.flush!=='boolean')throw fail('Invalid flush');
+   const {invalidType}=require("./module-errors.ts");
+   const fd=o.fd;
+   if(fd!==undefined&&fd!==null){
+    const valid=typeof fd==='number'||fd instanceof FileHandle;
+    if(!valid)throw invalidType('options.fd','number or an instance of FileHandle',fd);
+    if(typeof fd==='number'){
+      if(!Number.isInteger(fd))throw rangeError('fd','It must be an integer.',fd);
+      if(fd<0||fd>2147483647)throw rangeError('fd','It must be >= 0 && <= 2147483647.',fd);
+    }
+   }
    if(o.fs){
      const methods=reading?['read']:typeof o.fs.writev==='function'?[]:['write'];
      if(o.fd==null)methods.push('open');
      if(o.autoClose!==false)methods.push('close');
      if(o.flush)methods.push('fsync');
-     for(const method of methods)if(typeof o.fs[method]!=='function')throw fail('Expected fs.'+method);
+     if(!reading&&o.fs.writev!=null)methods.push('writev');
+     for(const method of methods)if(typeof o.fs[method]!=='function')throw invalidType('options.fs.'+method,'function',o.fs[method]);
    }
    return o;
  }
