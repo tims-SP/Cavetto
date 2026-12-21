@@ -71,6 +71,31 @@ impl AppGateway {
         generation: &str,
         declarations: &[String],
     ) -> Result<Self, String> {
+        Self::open_declared_with_storage(
+            root,
+            root.join("storage"),
+            installation,
+            generation,
+            declarations,
+        )
+    }
+
+    /// Bind the verified installation's declared capabilities. Authorization
+    /// files and their lock stay under the stable `root`, while only the
+    /// application's private data lives under `storage`. A declaration selects
+    /// the host backend and never grants access by itself.
+    ///
+    /// # Errors
+    /// Returns an error when the installation identity is missing, the
+    /// installation cannot be exclusively opened, its grant state cannot be
+    /// recovered, or the host cannot be initialized.
+    pub fn open_declared_with_storage(
+        root: &Path,
+        storage: std::path::PathBuf,
+        installation: &str,
+        generation: &str,
+        declarations: &[String],
+    ) -> Result<Self, String> {
         if installation.trim().is_empty() {
             return Err("missing installation identity".into());
         }
@@ -78,6 +103,19 @@ impl AppGateway {
             return Err("missing app generation".into());
         }
         fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        for guarded in [
+            root.join("gateway.lock"),
+            root.join("grant-owner"),
+            root.join("grants.json"),
+            DynamicPermissionEngine::revocation_path(&root.join("grants.json")),
+        ] {
+            match fs::symlink_metadata(&guarded) {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => return Err("unsafe application installation state".into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("cannot inspect application installation state".into()),
+            }
+        }
         let lock = File::options()
             .read(true)
             .write(true)
@@ -108,7 +146,7 @@ impl AppGateway {
             .any(|id| id == crate::providers::CREDENTIALS)
             .then_some(installation);
         Self::bind(
-            root.join("storage"),
+            storage,
             generation,
             Some(grants),
             Some(lock),

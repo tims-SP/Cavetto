@@ -43,7 +43,7 @@ impl BundleSource {
                 return Ok(RuntimeBundle::App(Box::new(super::AppBundle {
                     script: Bundle::from_trusted_manifest(&app.manifest, app.source)?,
                     declarations: app.info.capabilities.clone(),
-                    sandbox: None,
+                    installed: None,
                     metadata: super::BuildMetadata {
                         artifact: Some(serde_json::from_str(&app.manifest).map_err(|e| e.to_string())?),
                         declarations: app.info.capabilities,
@@ -60,7 +60,7 @@ impl BundleSource {
                 return Ok(RuntimeBundle::App(Box::new(super::AppBundle {
                     script: Bundle::from_trusted_manifest(&app.manifest_json(), app.source.clone())?,
                     declarations: app.info.capabilities.clone(),
-                    sandbox: Some(app.sandbox_dir.clone()),
+                    installed: Some(app.clone()),
                     metadata: super::BuildMetadata::default(),
                 })));
             }
@@ -412,7 +412,7 @@ impl App {
         let authorize = || commit.send(()).map_err(|_| "hot reload cancelled");
         match bundle {
             RuntimeBundle::App(bundle) if self.workspace.is_none() => {
-                if bundle.sandbox.is_some() {
+                if bundle.installed.is_some() {
                     return Err("Installed releases require a verified update".into());
                 }
                 let declarations: Vec<_> = bundle.declarations.iter().map(String::as_str).collect();
@@ -871,8 +871,8 @@ pub(super) fn spawn(
                 let (workspace, target) = match bundle {
                     RuntimeBundle::App(bundle) => {
                         let declarations: Vec<_> = bundle.declarations.iter().map(String::as_str).collect();
-                        let target = match bundle.sandbox {
-                            Some(dir) => core.activate_in_sandbox(bundle.script, &declarations, dir)?,
+                        let target = match bundle.installed {
+                            Some(app) => core.activate_signed_app(bundle.script, app)?,
                             None => core.activate(bundle.script, &declarations)?,
                         };
                         (None, target)

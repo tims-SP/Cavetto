@@ -77,12 +77,13 @@ impl Host {
 enum AppStorage {
     Standalone(PathBuf),
     Installed(PathBuf),
+    Signed(PathBuf, Arc<cavetto_core::app::InstalledApp>),
 }
 
 impl AppStorage {
     fn directory(&self) -> &std::path::Path {
         match self {
-            Self::Standalone(path) | Self::Installed(path) => path,
+            Self::Standalone(path) | Self::Installed(path) | Self::Signed(path, _) => path,
         }
     }
 
@@ -90,7 +91,9 @@ impl AppStorage {
     fn sandbox(&self) -> &std::path::Path {
         match self {
             Self::Standalone(path) => path,
-            Self::Installed(storage) => storage.parent().expect("installed storage has a sandbox"),
+            Self::Installed(storage) | Self::Signed(storage, _) => {
+                storage.parent().expect("installed storage has a sandbox")
+            }
         }
     }
 }
@@ -325,6 +328,44 @@ impl Runtime {
         declarations: &[&str],
         sandbox_dir: PathBuf,
     ) -> Result<Target, String> {
+        let storage = Self::checked_storage(sandbox_dir)?;
+        self.activate_with_storage(bundle, declarations, AppStorage::Installed(storage))
+    }
+
+    /// Start a signed application inside the sandbox recorded by its
+    /// installation, refusing any bundle that does not match that record.
+    ///
+    /// # Errors
+    /// Rejects a bundle whose identity, installation, version, or source
+    /// differs from the installed application, a missing or redirected
+    /// sandbox, an invalid storage directory, or failed worker initialization.
+    pub fn activate_signed_app(
+        &mut self,
+        bundle: Bundle,
+        app: Arc<cavetto_core::app::InstalledApp>,
+    ) -> Result<Target, String> {
+        if bundle.artifact_id != app.info.id
+            || bundle.installation != app.installation
+            || bundle.version != app.info.version
+            || bundle.source != app.source
+        {
+            return Err("bundle does not match the installed application".into());
+        }
+        let storage = Self::checked_storage(app.sandbox_dir.clone())?;
+        let declarations: Vec<&str> = app
+            .info
+            .capabilities
+            .iter()
+            .map(String::as_str)
+            .collect();
+        self.activate_with_storage(
+            bundle,
+            &declarations,
+            AppStorage::Signed(storage, app.clone()),
+        )
+    }
+
+    fn checked_storage(sandbox_dir: PathBuf) -> Result<PathBuf, String> {
         if !sandbox_dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return Err("expected an installed application sandbox".into());
         }
@@ -335,7 +376,7 @@ impl Runtime {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.to_string()),
         }
-        self.activate_with_storage(bundle, declarations, AppStorage::Installed(storage))
+        Ok(storage)
     }
 
     fn activate_with_storage(
@@ -619,14 +660,23 @@ impl Runtime {
             .get(&target.instance)
             .map(|old| old.generation.subject());
         let sandbox_dir = sandbox_override.unwrap_or_else(|| AppStorage::Standalone(self.app_sandbox_dir(&bundle)));
-        let (generation, endpoint) = SourceGeneration::prepare(
-            &bundle.artifact_id,
-            &bundle.installation,
-            bundle.version,
-            previous,
-            sandbox_dir.directory().to_owned(),
-            declarations,
-        )?;
+        let (generation, endpoint) = match &sandbox_dir {
+            AppStorage::Signed(_, app) => {
+                if previous.is_some() {
+                    Err("signed installation cannot be reloaded".to_owned())
+                } else {
+                    SourceGeneration::prepare_installed(app)
+                }
+            }
+            _ => SourceGeneration::prepare(
+                &bundle.artifact_id,
+                &bundle.installation,
+                bundle.version,
+                previous,
+                sandbox_dir.directory().to_owned(),
+                declarations,
+            ),
+        }?;
         #[cfg(feature = "node-compat")]
         let (node, node_observer) = if let Some(config) = node_config {
             if self.reactor.is_none() {

@@ -252,6 +252,8 @@ pub struct InstalledApp {
     pub source: String,
     /// Private directory for the VM's host-provided storage adapter.
     pub sandbox_dir: PathBuf,
+    /// Stable installation authority root; kept separate from versioned business directories.
+    pub(crate) authority_root: PathBuf,
     protected_profile: Option<PathBuf>,
     /// Whether this launch needs a first-frame confirmation.
     pub needs_confirmation: bool,
@@ -395,6 +397,7 @@ impl Core {
             "artifact_format": "source_js",
         })
         .to_string();
+        let authority_root = self.store.data_dir(id).map_err(AppError::Store)?;
         let (lease, needs_confirmation) = self.store.start_app(id)?;
         let sandbox_dir = self.store.business_dir(id).map_err(AppError::Store)?;
         Ok(InstalledApp {
@@ -402,6 +405,7 @@ impl Core {
             installation: release.installation,
             source: verified.source.to_owned(),
             sandbox_dir,
+            authority_root,
             protected_profile: self
                 .spaces()
                 .system_root

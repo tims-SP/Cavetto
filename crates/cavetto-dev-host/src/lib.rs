@@ -86,7 +86,8 @@ struct BuildMetadata {
 pub struct AppBundle {
     script: cavetto_spidermonkey::Bundle,
     declarations: Vec<String>,
-    sandbox: Option<PathBuf>,
+    /// Holds the signed app lease for the lifetime of this bundle.
+    installed: Option<Arc<cavetto_core::app::InstalledApp>>,
     metadata: BuildMetadata,
 }
 
@@ -101,7 +102,7 @@ impl From<cavetto_spidermonkey::Bundle> for RuntimeBundle {
         Self::App(Box::new(AppBundle {
             script,
             declarations: Vec::new(),
-            sandbox: None,
+            installed: None,
             metadata: BuildMetadata::default(),
         }))
     }
