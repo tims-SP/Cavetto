@@ -10,9 +10,19 @@ const motion = (x: number, y: number) =>
   (y ? csi + Math.abs(y) + (y < 0 ? "A" : "B") : "");
 const erase = (dir: number) => csi + (dir < 0 ? "1K" : dir > 0 ? "0K" : "2K");
 
+function coded(ErrorClass: new (message?: string) => Error, name: string, code: string, message: string) {
+  const error = Object.assign(new ErrorClass(message), {code});
+  Object.defineProperty(error, "toString", {
+    value: () => `${name} [${code}]: ${message}`,
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  });
+  return error;
+}
 function invalid(name: string, expected: string, value: unknown) {
-  return Object.assign(new TypeError(`The "${name}" ${name.includes(".") ? "property" : "argument"} must be ${expected}. Received ${received(value)}`),
-    {code: "ERR_INVALID_ARG_TYPE"});
+  return coded(TypeError, "TypeError", "ERR_INVALID_ARG_TYPE",
+    `The "${name}" ${name.includes(".") ? "property" : "argument"} must be ${expected}. Received ${received(value)}`);
 }
 function write(stream: Stream | null, data: string, cb?: Callback) {
   if (cb !== undefined && typeof cb !== "function") throw invalid("callback", "of type function", cb);
@@ -26,13 +36,13 @@ export function cursorTo(stream: Stream | null, x: number, y?: number | Callback
   if (cb !== undefined && typeof cb !== "function") throw invalid("callback", "of type function", cb);
   if (typeof y === "function") { cb = y; y = undefined; }
   if (typeof x === "number" && Number.isNaN(x)) {
-    throw Object.assign(new TypeError(`The argument 'x' is invalid. Received NaN`), {code:"ERR_INVALID_ARG_VALUE"});
+    throw coded(TypeError, "TypeError", "ERR_INVALID_ARG_VALUE", `The argument 'x' is invalid. Received NaN`);
   }
   if (typeof y === "number" && Number.isNaN(y)) {
-    throw Object.assign(new TypeError(`The argument 'y' is invalid. Received NaN`), {code:"ERR_INVALID_ARG_VALUE"});
+    throw coded(TypeError, "TypeError", "ERR_INVALID_ARG_VALUE", `The argument 'y' is invalid. Received NaN`);
   }
   if (typeof x !== "number" && typeof y === "number" && stream != null) {
-    throw Object.assign(new TypeError("Cannot set cursor row without setting its column"), {code:"ERR_INVALID_CURSOR_POS"});
+    throw coded(TypeError, "TypeError", "ERR_INVALID_CURSOR_POS", "Cannot set cursor row without setting its column");
   }
   return write(stream, typeof x === "number" ? column(x,y) : "",cb);
 }
@@ -50,8 +60,8 @@ function integer(name: string, value: number, min = Number.MIN_SAFE_INTEGER, max
   if (typeof value !== "number") throw invalid(name,"of type number",value);
   if (!Number.isSafeInteger(value) || value < min || value > max) {
     const expected = Number.isInteger(value) ? `>= ${min} && <= ${max}` : "an integer";
-    throw Object.assign(new RangeError(`The value of "${name}" is out of range. It must be ${expected}. Received ${value}`),
-      {code: "ERR_OUT_OF_RANGE"});
+    throw coded(RangeError, "RangeError", "ERR_OUT_OF_RANGE",
+      `The value of "${name}" is out of range. It must be ${expected}. Received ${value}`);
   }
 }
 

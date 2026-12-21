@@ -305,6 +305,10 @@ const harness: Plugin = {
     b.onLoad({filter:/.*/,namespace:"extra-agent"},()=>({contents:'exports.Agent=process.getBuiltinModule("http").Agent'}));
     b.onResolve({filter:/^internal\/http$/},()=>({path:join(here,"http-symbols.ts")}));
     b.onResolve({filter:/^_http_common$/},()=>({path:join(here,"http-validation.ts")}));
+    b.onResolve({filter:/^internal\/readline\/utils$/},args=>{
+      if (/test-readline-(?:csi\.js|promises-csi\.mjs)$/.test(args.importer))
+        return {path:join(here,"official-readline.cjs")};
+    });
     // Keep probes that require private event symbols unsupported.
     b.onResolve({filter:/^internal\/event_target$/},args=>{
       if (/test-timers-(timeout|interval|immediate)-promisified\.js$/.test(args.importer))
