@@ -109,29 +109,39 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   const visible = createMemo(() => state().items.filter(entry => matches(entry, view())));
   const images = createCursor(visible, image => image.id, () => state().selected);
   const item = images.item;
-  const removal = createRemoval(item, id => request("images_remove", { id }));
+  // Keep the same controls across thumbnail refreshes, but retire both the
+  // listener and its confirmation when the displayed image or candidate changes.
+  const displayedId = createMemo(() => item()?.id);
+  const candidate = createMemo(files.item);
+  const removal = createMemo(() => {
+    const id = displayedId(), path = candidate();
+    return createRemoval(
+      () => displayedId() === id && candidate() === path ? item() : undefined,
+      target => request("images_remove", { id: target }),
+    );
+  });
   function importImage() {
     const path = files.item();
     if (!path) return;
-    removal.cancel();
+    removal().cancel();
     setView("Images");
     images.follow();
     request("images_import", { path });
   }
   function choose(entry: ImageItem) {
-    removal.cancel();
+    removal().cancel();
     images.pin(entry);
     request("images_select", { id: entry.id });
   }
   function switchView(group: View) {
     const target = state().items.find(entry => matches(entry, group));
-    removal.cancel();
+    removal().cancel();
     images.follow();
     setView(group);
     if (target && target.id !== state().selected) request("images_select", { id: target.id });
   }
   function move(step: -1 | 1) {
-    removal.cancel();
+    removal().cancel();
     const target = images.move(step);
     if (target) request("images_select", { id: target.id });
   }
@@ -139,7 +149,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     "rotate" | "brightness_up" | "brightness_down" | "hidden" | "favorite") {
     const image = item();
     if (!image) return;
-    removal.cancel();
+    removal().cancel();
     request("images_edit", { id: image.id, edit: operation });
   }
   return (
@@ -222,14 +232,18 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
               <Action id="image-favorite" compact onClick={() => edit("favorite")}>{item()?.favorite ? "Unfavorite" : "Favorite"}</Action>
               <Action id="image-hidden" compact onClick={() => edit("hidden")}>{item()?.hidden ? "Unhide" : "Hide"}</Action>
             </row>
-            <Show when={!removal.pending() && item()?.id} keyed>
+            <Show when={!removal().pending() && item()?.id} keyed>
               {id => (
                 <ImageTags tags={item()?.tags ?? []}
                   toggle={tag => item()?.id === id && request("images_tag", { id, tag })} />
               )}
             </Show>
-            <RemoveItem id="image" removal={removal} label="Remove image"
-              warning={"Remove edits and library copy of " + item()?.name + "? The original in Home stays."} />
+            <Show when={removal()} keyed>
+              {current => (
+                <RemoveItem id="image" removal={current} label="Remove image"
+                  warning={"Remove edits and library copy of " + item()?.name + "? The original in Home stays."} />
+              )}
+            </Show>
             <Show when={images.count() > 1}>
               <WorkList id="image" items={visible()} selected={item()}
                 title={(entry: ImageItem) => entry.name} keywords={(entry: ImageItem) => entry.tags}
