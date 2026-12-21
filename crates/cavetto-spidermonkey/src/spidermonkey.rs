@@ -1720,6 +1720,19 @@ unsafe extern "C" fn node_builtin_class(cx: *mut RawJSContext, argc: u32, vp: *m
         let mut class = js::ESClass::Other;
         if value.is_object() {
             rooted!(&in(cx) let object = value.to_object());
+            // SAFETY: The object is rooted and remains alive in this realm; the
+            // raw JSObject is used only transiently and not held across calls.
+            let clasp = unsafe { mozjs::rust::get_object_class(object.get()) };
+            // SAFETY: get_object_class returns a non-null JSClass pointer for
+            // a valid JSObject, and its name field is a valid C string.
+            let is_proxy = unsafe {
+                ((*clasp).flags & js::JSCLASS_IS_PROXY) != 0
+                    && CStr::from_ptr((*clasp).name).to_bytes() == b"Proxy"
+            };
+            if is_proxy {
+                args.rval().set(mozjs::jsval::Int32Value(12));
+                return Ok(());
+            }
             // SAFETY: The object is rooted in this realm and GetBuiltinClass
             // inspects only its native class without invoking user code,
             // consuming iterators, or touching promise handling.
