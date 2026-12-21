@@ -1,0 +1,280 @@
+import babel from "@babel/core";
+import { build, transform } from "esbuild";
+import path from "node:path";
+import vm from "node:vm";
+
+const t = babel.types;
+const macroFile = /\.macro\.(?:[cm]?ts|[cm]?js)$/;
+const globals = new Set([
+  "Math", "Date", "JSON", "Number", "String", "Boolean", "BigInt",
+  "Array", "Object", "Map", "Set", "RegExp", "Error", "TypeError",
+  "Uint8Array", "ArrayBuffer", "DataView", "parseInt", "parseFloat", "isNaN",
+  "Infinity", "NaN", "undefined", "Promise",
+]);
+
+export const isMacroFile = file => macroFile.test(file);
+const inside = (p, root) => p === root || Boolean(p.findParent(parent => parent === root));
+const isMarker = p => p.isCallExpression() && p.get("callee").isIdentifier({ name: "comptime" }) &&
+  !p.scope.getBinding("comptime");
+
+function error(file, p, message) {
+  const loc = p.node?.loc?.start;
+  return new Error(`[comptime] ${file}:${loc?.line ?? 1}:${(loc?.column ?? 0) + 1}: ${message}`);
+}
+
+// Only immutable scalar initializers from application scope may be captured.
+// Babel evaluates the approved subset; never execute arbitrary application initializers.
+function unwrapType(p) {
+  while (p.isTSAsExpression() || p.isTSSatisfiesExpression() || p.isTSTypeAssertion() ||
+      p.isTSNonNullExpression() || p.isParenthesizedExpression()) p = p.get("expression");
+  return p;
+}
+
+function staticExpression(p, seen = new Set()) {
+  p = unwrapType(p);
+  if (p.isNumericLiteral() || p.isStringLiteral() || p.isBooleanLiteral() || p.isNullLiteral()) return true;
+  if (p.isIdentifier()) {
+    const b = p.scope.getBinding(p.node.name);
+    if (!b || b.kind !== "const" || !b.constant || !b.path.isVariableDeclarator() ||
+        !b.path.get("id").isIdentifier() || !b.path.node.init || seen.has(b) ||
+        b.path.node.start >= p.node.start) return false;
+    seen.add(b);
+    const ok = staticExpression(b.path.get("init"), seen);
+    seen.delete(b);
+    return ok;
+  }
+  if (p.isUnaryExpression()) {
+    return ["+", "-", "~", "!"].includes(p.node.operator) && staticExpression(p.get("argument"), seen);
+  }
+  if (p.isBinaryExpression() || p.isLogicalExpression()) {
+    return !["in", "instanceof"].includes(p.node.operator) &&
+      staticExpression(p.get("left"), seen) && staticExpression(p.get("right"), seen);
+  }
+  if (p.isConditionalExpression()) {
+    return ["test", "consequent", "alternate"].every(key => staticExpression(p.get(key), seen));
+  }
+  if (p.isTemplateLiteral()) return p.get("expressions").every(q => staticExpression(q, seen));
+  return false;
+}
+
+function capturedValue(file, ref, binding) {
+  if (!binding || binding.kind !== "const" || !binding.constant ||
+      !binding.path.isVariableDeclarator() || !binding.path.get("id").isIdentifier() ||
+      !binding.path.node.init || binding.path.node.start >= ref.node.start ||
+      !staticExpression(binding.path.get("init"))) {
+    throw error(file, ref, `'${ref.node.name}' is a runtime variable; use a static scalar or move the computation into comptime()`);
+  }
+  const v = unwrapType(binding.path.get("init")).evaluate();
+  if (!v.confident || !(v.value === null || ["number", "string", "boolean"].includes(typeof v.value))) {
+    throw error(file, ref, `'${ref.node.name}' is not a statically known scalar`);
+  }
+  return v.value;
+}
+
+function resultNode(value, seen = new Set()) {
+  if (value === undefined) return t.unaryExpression("void", t.numericLiteral(0));
+  if (value === null || ["number", "boolean", "string", "bigint"].includes(typeof value)) return t.valueToNode(value);
+  if (typeof value !== "object" || seen.has(value)) throw new Error("Macro result must be a literal data value, without cycles or shared identity");
+  seen.add(value);
+  if (Array.isArray(value)) {
+    if (Reflect.ownKeys(value).length !== value.length + 1) throw new Error("Macro result must be a dense array without extra properties");
+    const elements = [];
+    for (let i = 0; i < value.length; i++) {
+      const d = Object.getOwnPropertyDescriptor(value, String(i));
+      if (!d || !("value" in d) || !d.enumerable) throw new Error("Macro result must be a dense data array");
+      elements.push(resultNode(d.value, seen));
+    }
+    return t.arrayExpression(elements);
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (!proto || Object.getPrototypeOf(proto) !== null) throw new Error("Macro result must be a plain object");
+  return t.objectExpression(Reflect.ownKeys(value).map(key => {
+    const d = Object.getOwnPropertyDescriptor(value, key);
+    if (typeof key !== "string" || !d.enumerable || !("value" in d)) throw new Error("Macro result must have enumerable string data properties");
+    return t.objectProperty(t.stringLiteral(key), resultNode(d.value, seen), key === "__proto__");
+  }));
+}
+
+export function createComptime() {
+  const modules = new Map();
+  const dependencies = new Map();
+  const token = Math.random().toString(36).slice(2);
+
+  async function loadModule(file) {
+    if (!modules.has(file)) {
+      modules.set(file, (async () => {
+        const out = await build({
+          entryPoints: [file], bundle: true, platform: "node", format: "esm",
+          target: "node22", write: false, metafile: true, logLevel: "silent",
+        });
+        dependencies.set(file, Object.keys(out.metafile.inputs).map(input => path.resolve(input)));
+        // Fully bundled TS/JS build code. No macro import reaches application runtime.
+        const code = out.outputFiles[0].text + `\n// comptime ${token} ${file}\n`;
+        return import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+      })());
+    }
+    return modules.get(file);
+  }
+
+  async function evaluate(expression, bindings, file, allowAsync) {
+    const compiled = await transform(`(${expression})`, { loader: "ts", target: "node22", sourcefile: file, logLevel: "silent" });
+    // Runs explicitly trusted build code, not a security sandbox.
+    const value = vm.runInNewContext(compiled.code, bindings, { timeout: 3000, filename: file });
+    if (value && typeof value.then === "function") {
+      if (!allowAsync) {
+        Promise.resolve(value).catch(() => {});
+        throw new Error("An async macro requires await or an explicit comptime(async () => ...)");
+      }
+      let timer;
+      try {
+        return await Promise.race([
+          value,
+          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Macro promise timed out")), 3000); }),
+        ]);
+      } finally { clearTimeout(timer); }
+    }
+    return value;
+  }
+
+  return async function compileComptime(source, file, sourceMaps = false) {
+    if (!source.includes("comptime") && !source.includes(".macro.")) return null;
+    const parserPlugins = [];
+    if (/\.[cm]?tsx?$/.test(file)) parserPlugins.push("typescript");
+    if (/\.[jt]sx$/.test(file)) parserPlugins.push("jsx");
+    const config = { filename: file, babelrc: false, configFile: false };
+    const ast = babel.parseSync(source, { ...config, parserOpts: { plugins: parserPlugins } });
+    const imports = [];
+    const macroBindings = new Map();
+    const calls = [];
+    const inline = new Set();
+
+    babel.traverse(ast, {
+      ImportDeclaration(p) {
+        const name = p.node.source.value;
+        if (!macroFile.test(name)) return;
+        if (p.node.importKind === "type") return;
+        if (!/^\.\.?\//.test(name) || p.node.specifiers.length === 0) throw error(file, p, "Use a relative named/default macro import");
+        const module = path.resolve(path.dirname(file), name);
+        for (const spec of p.get("specifiers")) {
+          if (spec.node.importKind === "type" || !(spec.isImportSpecifier() || spec.isImportDefaultSpecifier())) {
+            throw error(file, spec, "Only named/default macro value imports are supported");
+          }
+          const binding = p.scope.getBinding(spec.node.local.name);
+          const name = spec.isImportDefaultSpecifier() ? "default" : spec.node.imported.name ?? spec.node.imported.value;
+          macroBindings.set(binding, { module, name });
+        }
+        imports.push(p);
+      },
+      CallExpression(p) {
+        if (!isMarker(p)) return;
+        if (p.node.arguments.length !== 1 ||
+            !(p.get("arguments.0").isArrowFunctionExpression() || p.get("arguments.0").isFunctionExpression()) ||
+            p.get("arguments.0").node.params.length !== 0) {
+          throw error(file, p, "comptime expects one zero-argument function");
+        }
+        if (p.findParent(isMarker)) throw error(file, p, "Nested comptime calls are not supported");
+        inline.add(p);
+      },
+    });
+
+    const withinInline = p => Boolean(p.findParent(q => inline.has(q)));
+    for (const [binding] of macroBindings) {
+      for (const ref of binding.referencePaths) {
+        if (withinInline(ref)) continue;
+        if (!ref.parentPath.isCallExpression() || ref.parentPath.node.callee !== ref.node) {
+          throw error(file, ref, "A macro import must be called directly or used inside comptime()");
+        }
+      }
+      if (binding.constantViolations.length) throw error(file, binding.path, "Cannot reassign a macro import");
+    }
+
+    babel.traverse(ast, {
+      ReferencedIdentifier(p) {
+        if (p.node.name === "comptime" && !p.scope.getBinding("comptime") && !isMarker(p.parentPath)) {
+          throw error(file, p, "comptime is a compile-time marker, not a runtime value");
+        }
+      },
+      CallExpression: {
+        exit(p) {
+          if (inline.has(p)) calls.push({ p });
+          else if (!withinInline(p) && p.get("callee").isIdentifier()) {
+            const macro = macroBindings.get(p.scope.getBinding(p.node.callee.name));
+            if (macro) calls.push({ p, macro });
+          }
+        },
+      },
+    });
+
+    if (!imports.length && !calls.length) return null;
+    const watchFiles = new Set();
+    const macroValue = async ({ module, name }) => {
+      const exports = await loadModule(module);
+      for (const dependency of dependencies.get(module)) watchFiles.add(dependency);
+      if (!Object.hasOwn(exports, name)) throw new Error(`No macro export '${name}' in ${module}`);
+      return exports[name];
+    };
+
+    for (const { p, macro } of calls) {
+      const bindings = Object.create(null);
+      const captures = new Map();
+      const inspect = (ref, root) => {
+        if (ref.findParent(q => q.isTSType())) return;
+        const name = ref.node.name;
+        const binding = ref.scope.getBinding(name);
+        if (binding && inside(binding.path, root)) return;
+        if (!binding && globals.has(name)) return;
+        captures.set(name, { ref, binding });
+      };
+      const roots = macro ? p.get("arguments") : [p.get("arguments.0")];
+      for (const root of roots) {
+        if (root.isThisExpression() || root.isSuper() || root.isMetaProperty()) {
+          throw error(file, root, "Cannot capture application this/super/meta properties");
+        }
+        if (root.isReferencedIdentifier()) inspect(root, root);
+        const checkWrites = (p, target) => {
+          for (const name of Object.keys(t.getBindingIdentifiers(target.node))) {
+            const b = p.scope.getBinding(name);
+            if (!b || !inside(b.path, root)) throw error(file, target, `Cannot write application variable '${name}' during comptime`);
+          }
+        };
+        if (root.isAssignmentExpression()) checkWrites(root, root.get("left"));
+        if (root.isUpdateExpression()) checkWrites(root, root.get("argument"));
+        root.traverse({
+          AssignmentExpression(p) { checkWrites(p, p.get("left")); },
+          UpdateExpression(p) { checkWrites(p, p.get("argument")); },
+          "ForInStatement|ForOfStatement"(p) {
+            if (!p.get("left").isVariableDeclaration()) checkWrites(p, p.get("left"));
+          },
+          ReferencedIdentifier(ref) { inspect(ref, root); },
+          ThisExpression(ref) { throw error(file, ref, "Cannot capture application this"); },
+          Super(ref) { throw error(file, ref, "Cannot capture application super"); },
+          MetaProperty(ref) { throw error(file, ref, "Cannot capture application meta properties"); },
+        });
+      }
+      for (const [name, { ref, binding }] of captures) {
+        const imported = macroBindings.get(binding);
+        bindings[name] = imported ? await macroValue(imported) : capturedValue(file, ref, binding);
+      }
+      try {
+        let expression;
+        if (macro) {
+          const name = p.scope.generateUidIdentifier("comptimeMacro").name;
+          const fn = await macroValue(macro);
+          if (typeof fn !== "function") throw new Error("Macro export must be a function");
+          bindings[name] = fn;
+          expression = `${name}(${roots.map(root => root.toString()).join(", ")})`;
+        } else {
+          expression = `(${roots[0].toString()})()`;
+        }
+        const awaited = macro && p.parentPath.isAwaitExpression() && p.parentPath.node.argument === p.node;
+        const result = await evaluate(expression, bindings, file, !macro || awaited);
+        (awaited ? p.parentPath : p).replaceWith(resultNode(result));
+      } catch (cause) {
+        throw error(file, p, cause instanceof Error ? cause.message : String(cause));
+      }
+    }
+    for (const p of imports) p.remove();
+    const result = babel.transformFromAstSync(ast, source, { ...config, sourceMaps });
+    return { code: result.code, map: result.map, watchFiles: [...watchFiles] };
+  };
+}

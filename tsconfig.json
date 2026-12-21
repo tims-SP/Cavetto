@@ -32,6 +32,8 @@
     "packages/*/src/**/*.ts",
     "packages/*/*.d.ts",
     "tests/ts/**/*.ts",
+    "tests/comptime/**/*.ts",
+    "tests/comptime/**/*.tsx",
     "apps/solid/**/*.tsx",
     "apps/settings-solid/**/*.tsx",
     "apps/settings-redux/**/*.tsx",

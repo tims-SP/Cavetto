@@ -3,6 +3,7 @@ import babel from "@babel/core";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {createHash} from "node:crypto";
+import {createComptime, isMacroFile} from "./comptime.mjs";
 
 const args = process.argv.slice(2);
 const profileArg = args.find((a) => a.startsWith("--profile="))?.split("=")[1] || "release";
@@ -14,8 +15,21 @@ const isRelease = profileArg === "release";
 const solidPlugin={
   name:"solid-universal-jsx",
   setup(build){
-    build.onLoad({filter:/\.(jsx|tsx)$/},async({path:file})=>{
+    const compileComptime = createComptime();
+    build.onLoad({filter:/\.(?:[cm]?[jt]s|[jt]sx)$/},async({path:file})=>{
+      const jsx = /\.[jt]sx$/.test(file);
+      const dependency = file.split(path.sep).includes("node_modules");
+      if (dependency && !jsx) return;
+      if (!dependency && isMacroFile(file)) throw new Error(`Macro module reached runtime bundle: ${file}`);
       const source=await fs.readFile(file,"utf8");
+      const macro = dependency ? null : await compileComptime(source, file, !isRelease);
+      if (!jsx) {
+        if (!macro) return;
+        const map = macro.map ? "\n//# sourceMappingURL=data:application/json;base64," +
+          Buffer.from(JSON.stringify(macro.map)).toString("base64") : "";
+        return {contents:macro.code + map,loader:/\.[cm]?ts$/.test(file)?"ts":"js",
+          resolveDir:path.dirname(file),watchFiles:macro.watchFiles};
+      }
       const solidRoot = path.resolve("apps/solid");
       let moduleName = "./solid-renderer.js";
       if (!file.startsWith(solidRoot + path.sep)) {
@@ -23,7 +37,8 @@ const solidPlugin={
         if (!rel.startsWith(".")) rel = "./" + rel;
         moduleName = rel;
       }
-      const compiled=await babel.transformAsync(source,{
+      const compiled=await babel.transformAsync(macro?.code ?? source,{
+        ...(macro?.map ? {inputSourceMap:macro.map} : {}),
         filename:file,
         sourceFileName:path.basename(file),
         sourceMaps:!isRelease,
@@ -38,7 +53,7 @@ const solidPlugin={
         const b64 = Buffer.from(JSON.stringify(compiled.map)).toString("base64");
         code += `\n//# sourceMappingURL=data:application/json;base64,${b64}\n`;
       }
-      return {contents:code,loader:"js",resolveDir:path.dirname(file)};
+      return {contents:code,loader:"js",resolveDir:path.dirname(file),...(macro ? {watchFiles:macro.watchFiles} : {})};
     });
   }
 };
@@ -55,7 +70,12 @@ const demoTargets = [
 ];
 
 // Keep the integration fixture outside the default application list.
-const testTargets = [["node-smoke", "tests/node/application.ts", []]];
+const testTargets = [
+  ["node-smoke", "tests/node/application.ts", []],
+  ["comptime-smoke", "tests/comptime/positive/main.tsx", [solidPlugin]],
+  ["comptime-bad-ts", "tests/comptime/negative/dynamic.ts", [solidPlugin]],
+  ["comptime-bad-tsx", "tests/comptime/negative/dynamic.tsx", [solidPlugin]],
+];
 let selected = baselineTargets;
 if (targetArg) {
   selected = [...baselineTargets, ...demoTargets, ...testTargets].filter(([n]) => n === targetArg);
