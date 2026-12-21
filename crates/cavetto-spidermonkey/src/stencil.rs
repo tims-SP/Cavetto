@@ -423,6 +423,29 @@ pub(super) fn execute_stencil(
 #[cfg(feature = "node-compat")]
 pub(crate) const NODE_BOOTSTRAP: &str = "node-compat-bootstrap.js";
 
+// The public JS version omits the mozjs_sys release suffix and build options.
+// Bind both the cache envelope and SpiderMonkey XDR to the pinned engine and
+// this embedding. Bump the domain when changing incompatible compile options.
+pub(super) fn engine_tag(version: &str) -> sha2::digest::Output<Sha256> {
+    let mut hash = Sha256::new();
+    hash.update(b"cavetto-stencil-engine-v2\0");
+    hash.update(version.as_bytes());
+    hash.update(b"\0");
+    hash.update(env!("CAVETTO_STENCIL_TARGET"));
+    hash.update([
+        0,
+        usize::BITS as u8,
+        cfg!(target_endian = "little") as u8,
+        cfg!(debug_assertions) as u8,
+        cfg!(feature = "devtools") as u8,
+        cfg!(feature = "node-compat") as u8,
+    ]);
+    hash.update(include_bytes!(
+        "../../../tools/mozjs_prebuilt_manifest.json"
+    ));
+    hash.finalize()
+}
+
 pub(crate) struct StencilCache {
     dir: PathBuf,
     engine_tag: [u8; 32],
@@ -446,20 +469,9 @@ impl StencilCache {
     }
 
     pub(crate) fn in_directory(cache_dir: PathBuf, engine_version: &str) -> Self {
-        let mut h = Sha256::new();
-        h.update(b"cavetto-stencil-engine-v1\0");
-        h.update(engine_version.as_bytes());
-        h.update(b"\0");
-        h.update(&(usize::BITS as u32).to_le_bytes());
-        h.update(if cfg!(target_endian = "little") {
-            b"le"
-        } else {
-            b"be"
-        });
-        let engine_tag: [u8; 32] = h.finalize().into();
         Self {
             dir: cache_dir,
-            engine_tag,
+            engine_tag: engine_tag(engine_version).into(),
         }
     }
 

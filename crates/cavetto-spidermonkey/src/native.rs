@@ -262,11 +262,16 @@ extern "C" {
     fn atexit(func: extern "C" fn()) -> std::os::raw::c_int;
 }
 
-// SAFETY: Registered as the global SpiderMonkey build-id callback; it matches
-// the C ABI, never touches the output pointer, and always reports success so
-// SpiderMonkey accepts its built-in build id.
-unsafe extern "C" fn cavetto_build_id_op(_build_id: *mut mozjs::jsapi::BuildIdCharVector) -> bool {
-    true
+// Prepare the ASCII identifier outside the FFI callback, before engine startup.
+static STENCIL_BUILD_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+unsafe extern "C" fn cavetto_build_id_op(build_id: *mut mozjs::jsapi::BuildIdCharVector) -> bool {
+    let Some(id) = STENCIL_BUILD_ID.get() else {
+        return false;
+    };
+    // SAFETY: SpiderMonkey supplies a writable vector for this callback.
+    // SetBuildId copies the static ASCII bytes and reports allocation failure.
+    unsafe { mozjs::glue::SetBuildId(build_id, id.as_ptr().cast(), id.len()) }
 }
 
 fn shared_engine_handle() -> Result<JSEngineHandle, String> {
@@ -276,9 +281,11 @@ fn shared_engine_handle() -> Result<JSEngineHandle, String> {
     if let Some(holder) = guard.as_ref() {
         return Ok(holder.0.handle());
     }
+    STENCIL_BUILD_ID
+        .get_or_init(|| format!("{:x}", super::stencil::engine_tag(&spidermonkey::version())));
     // SAFETY: The shared engine mutex guarantees this process-global callback is
     // installed once before `JSEngine::init`, and `cavetto_build_id_op` matches
-    // the C ABI without dereferencing its output parameter.
+    // the C ABI and uses the initialized, process-lifetime identifier.
     unsafe {
         mozjs::jsapi::SetProcessBuildIdOp(Some(cavetto_build_id_op));
     }
