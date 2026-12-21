@@ -567,8 +567,16 @@ try {
         ["--input-type","commonjs","--eval",'const assert = require("assert");\nassert.ok(0 === 2);\n'],
         ["--input-type","module","--eval",'import assert from "assert";\nassert.ok(0 === 2);\n'],
       ]:[];
-    const table=commands.length?join(dir,name+".programs.json"):undefined;
-    if(table)writeFileSync(table,JSON.stringify(await programs.compilePrograms(filename,commands)));
+    const timerWarning=test==="timers-negative-duration-warning"||test==="timers-nan-duration-warning";
+    const table=timerWarning||commands.length?join(dir,name+".programs.json"):undefined;
+    if (table && timerWarning) {
+      // These upstream tests run their own packaged main with one of three literal arguments.
+      const source=readFileSync(outfile,"utf8");
+      const children=["timeout","interval","refresh"].map(mode=>[[filename,mode],source]);
+      writeFileSync(table,JSON.stringify([filename,children]));
+    } else if (table) {
+      writeFileSync(table,JSON.stringify(await programs.compilePrograms(filename,commands)));
+    }
     // A real inherited terminal is required on both sides. Never simulate a TTY.
     const terminal = process.platform === "linux" && process.stderr.isTTY &&
       (test === "util-styletext" || test === "util-styletext-hex");
