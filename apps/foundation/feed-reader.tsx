@@ -339,8 +339,13 @@ start<FeedState>({ articles: [] }, (state, request) => {
             </label>
             <row justify="between" align="center" flexWrap={true} gap={8}>
               <ReadingSize id="article" size={size()} onChange={setSize} />
-              <Action id="collect" primary compact disabled={state().collectBlocked === true}
-                onClick={() => request("collect", { id: article()?.id })}>Add to board</Action>
+              {/* Retire held presses across a storage or sharing decision, keeping the reading cursor. */}
+              <Show when={state().collectBlocked ? "blocked" : "ready"} keyed>
+                {access => (
+                  <Action id="collect" primary compact disabled={access === "blocked"}
+                    onClick={() => request("collect", { id: article()?.id })}>Add to board</Action>
+                )}
+              </Show>
             </row>
             <Show when={state().collectBlocked === true}>
               <label id="collect-blocked" width="full" color={theme().warn}>

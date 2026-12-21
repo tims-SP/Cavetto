@@ -142,9 +142,18 @@ start<BoardState>({ items: [] }, (state, request) => {
                 {item()?.title}
               </label>
               <row flexWrap={true} gap={8} align="center" justify="between">
-                <Action id="board-read" disabled={item()?.canRead !== true}
-                  onClick={() => { const entry = item(); if (entry) readCollected(entry); }}>Open in Reader</Action>
-                <Action id="save-as" primary disabled={state().saveBlocked === true} onClick={saveAs}>Save as…</Action>
+                {/* Each connection retires its own button without resetting the selected reference. */}
+                <Show when={item()?.canRead === true ? "ready" : "blocked"} keyed>
+                  {access => (
+                    <Action id="board-read" disabled={access === "blocked"}
+                      onClick={() => { const entry = item(); if (entry) readCollected(entry); }}>Open in Reader</Action>
+                  )}
+                </Show>
+                <Show when={state().saveBlocked ? "blocked" : "ready"} keyed>
+                  {access => (
+                    <Action id="save-as" primary disabled={access === "blocked"} onClick={saveAs}>Save as…</Action>
+                  )}
+                </Show>
                 <Action id="board-remove" danger onClick={() => request("remove", { id: item()?.id })}>Remove from board</Action>
               </row>
               <Show when={item()?.canRead !== true}>
