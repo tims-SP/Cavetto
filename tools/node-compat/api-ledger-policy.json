@@ -2472,18 +2472,22 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "接受已有实例与线性内存，不开放动态编译。预打开目录仅支持名称和长度查询。未实现的路径、套接字、轮询和文件操作返回 ENOSYS。"
+        "接受已有实例与线性内存，不开放动态编译。预打开目录仅支持名称和长度查询。定位、同步和元数据操作限应用传入的虚拟文件描述符。定位读写和调整长度受文件服务预算约束。未实现的路径、套接字、轮询和文件操作返回 ENOSYS。"
       ],
       "source_refs": [
-        "tools/node-compat/wasi.ts"
+        "tools/node-compat/wasi.ts",
+        "crates/cavetto-spidermonkey/src/node_files.rs"
       ],
       "evidence": [
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/wasi-descriptors-interop.mts",
+        "tools/node-compat/fs-handles-smoke.cjs"
       ],
       "tested_surfaces": [
         "选项校验、启动与初始化、参数和环境编码、内存增长、时钟、随机数、退出码",
-        "finalizeBindings 可显式绑定导入内存"
+        "finalizeBindings 可显式绑定导入内存",
+        "Linux 对照 preview1 和 unstable 的 fd_seek、fd_tell、fd_pread、fd_pwrite、fd_filestat_get、fd_filestat_set_size、fd_sync、fd_datasync，验证撤权后拒绝访问"
       ],
       "note": ""
     },

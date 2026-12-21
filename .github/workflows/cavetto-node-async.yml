@@ -165,6 +165,7 @@ jobs:
           node tools/node-compat/module-interop.mts "$exe" > results/node-compat/module-interop.json
           node tools/node-compat/async-stores-interop.mts "$exe" > results/node-compat/async-stores.json
           node tools/node-compat/file-handle-gc-interop.mts "$exe" > results/node-compat/file-handle-gc.json
+          node tools/node-compat/wasi-descriptors-interop.mts "$exe" > results/node-compat/wasi-descriptors-interop.json
           node tools/node-compat/rsa-provider-cases.mts node-official "$exe" > results/node-compat/provider-assertions.jsonl
           node tools/node-compat/http-interop.mts "$exe" > results/node-compat/http-interop.json
           node tools/node-compat/http2-interop.mts "$exe" > results/node-compat/http2-interop.json
