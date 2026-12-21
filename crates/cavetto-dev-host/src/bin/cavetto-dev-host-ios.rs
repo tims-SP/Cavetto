@@ -24,6 +24,32 @@ fn data_directory(
         .join(format!("cavetto-dev-host-ios-{framework}")))
 }
 
+// Use a unique file inside this Simulator install. The test only supplies a nonce,
+// never an output path. No app data or control connection descriptors are logged.
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+fn attempt_path(home: &Path, nonce: &str) -> Option<PathBuf> {
+    (home.is_absolute() && nonce.len() == 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| home.join("tmp").join(format!("cavetto-{nonce}.launch")))
+}
+
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+fn simulator_marker(stage: &str, frame: Option<u64>) {
+    use std::{fs::File, io::Write, sync::OnceLock};
+    static TRACE: OnceLock<Option<File>> = OnceLock::new();
+    let trace = TRACE.get_or_init(|| {
+        let home = std::env::var_os("HOME")?;
+        let nonce = std::env::var("CAVETTO_IOS_ATTEMPT").ok()?;
+        let path = attempt_path(Path::new(&home), &nonce)?;
+        File::options().write(true).create_new(true).open(path).ok()
+    });
+    let suffix = frame.map_or_else(String::new, |n| format!(":{n}"));
+    let line = format!("CAVETTO_IOS_{stage}:{}{suffix}\n", std::process::id());
+    if let Some(mut file) = trace.as_ref() {
+        let _ = file.write_all(line.as_bytes());
+    }
+    let _ = std::io::stderr().write_all(line.as_bytes());
+}
+
 #[cfg(target_os = "ios")]
 fn ios_main() -> Result<(), &'static str> {
     use cavetto_dev_host::{start_host, BundleSource};
@@ -32,7 +58,7 @@ fn ios_main() -> Result<(), &'static str> {
     use std::sync::Arc;
 
     #[cfg(target_abi = "sim")]
-    eprintln!("CAVETTO_IOS_START:{}", std::process::id());
+    simulator_marker("START", None);
     let home = std::env::var_os("HOME").map(PathBuf::from);
     #[cfg(all(feature = "bundled-desktop", not(feature = "control-server")))]
     let (source, framework, profile, data_dir, title) = (
@@ -73,15 +99,21 @@ fn ios_main() -> Result<(), &'static str> {
     .map_err(|_| "iOS runtime initialization failed")?;
 
     #[cfg(target_abi = "sim")]
-    eprintln!("CAVETTO_IOS_RUNTIME:{}", std::process::id());
+    simulator_marker("RUNTIME", None);
     #[cfg(feature = "control-server")]
-    let _control = cavetto_dev_host::control::ControlOptions {
+    let control = cavetto_dev_host::control::ControlOptions {
         listen: std::env::var("CAVETTO_LISTEN").ok(),
         tls: std::env::var("CAVETTO_TLS").ok().as_deref() == Some("1"),
         ..Default::default()
     }
     .attach(&init, &data_dir)
     .map_err(|_| "iOS control attachment failed")?;
+    #[cfg(all(target_abi = "sim", feature = "control-server"))]
+    if control.is_some() {
+        simulator_marker("CONTROL", None);
+    }
+    #[cfg(feature = "control-server")]
+    let _control = control;
     let open = || {
         init.ui_backend.run_window(
             UiWindowSpec {
@@ -97,7 +129,7 @@ fn ios_main() -> Result<(), &'static str> {
     };
     #[cfg(target_abi = "sim")]
     let result = if workspace {
-        eprintln!("CAVETTO_IOS_WINDOW:{}", std::process::id());
+        simulator_marker("WINDOW", None);
         observe_simulator_window(&init.shared, open)
     } else {
         open()
@@ -131,7 +163,7 @@ fn observe_simulator_window(
                 if first_frame && host.frame_seq > 0 {
                     first_frame = false;
                     drop(host);
-                    eprintln!("CAVETTO_IOS_FRAME:{}", std::process::id());
+                    simulator_marker("FRAME", None);
                     host = lock.lock();
                     continue;
                 }
@@ -148,7 +180,7 @@ fn observe_simulator_window(
                 {
                     let frame = host.frame_seq;
                     drop(host);
-                    eprintln!("CAVETTO_IOS_HOME_DRAWN:{}:{frame}", std::process::id());
+                    simulator_marker("HOME_DRAWN", Some(frame));
                     return;
                 }
                 if painted.wait_until(&mut host, deadline).timed_out() {
@@ -168,6 +200,8 @@ fn observe_simulator_window(
 fn main() -> std::process::ExitCode {
     #[cfg(target_os = "ios")]
     if let Err(stage) = ios_main() {
+        #[cfg(target_abi = "sim")]
+        simulator_marker("ERROR", None);
         eprintln!("CAVETTO_IOS_ERROR: {stage}");
         return std::process::ExitCode::FAILURE;
     }
@@ -177,6 +211,20 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simulator_receipt_is_scoped_to_the_current_container() {
+        let root = std::env::current_dir().unwrap();
+        let nonce = "d16997fc658a4dce88609ba5d5fde194";
+        assert_eq!(
+            attempt_path(&root, nonce).unwrap(),
+            root.join("tmp").join(format!("cavetto-{nonce}.launch"))
+        );
+        for bad in ["", "..", "/tmp/output", "../997fc658a4dce88609ba5d5fde194"] {
+            assert_eq!(attempt_path(&root, bad), None);
+        }
+        assert!(attempt_path(Path::new("relative"), nonce).is_none());
+    }
 
     #[test]
     fn failed_window_start_does_not_leave_the_observer_waiting() {
