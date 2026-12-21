@@ -417,6 +417,8 @@ const watches = require('./fs-watch.ts');
 // their type. Reuse the same scoped provider as a direct metadata lookup.
 const binding=fs[Symbol.for('cavetto.fs.binding')];
 binding.BigIntStats=BigIntStats;
+const {getDirent,getDirents}=require('./fs-dirents.cjs').createDirents(fs,Dirent);
+Object.assign(binding,{getDirent,getDirents});
 binding.readdir=function(path,enc,withTypes,req){
  function pack(entries){
    entries.sort((a,b)=>a.name.localeCompare(b.name));
@@ -430,19 +432,14 @@ binding.readdir=function(path,enc,withTypes,req){
 function typedListing(path,options,asyncMode){
  const base=name(path),enc=encoding(options);
  const parent=binaryPaths.has(base)?Buffer.from(base.unixBytes,'base64'):base;
- function convert([names,types]){
-   return names.map((leaf,i)=>{
-     const filename=encoded(leaf,options);
-     if(types[i])return new Dirent(filename,types[i],parent);
-     const full=Buffer.concat([Buffer.from(parent),Buffer.from('/'),Buffer.from(leaf)]);
-     const metadata=fs.lstatSync(full);
-     return new Dirent({...metadata,file:metadata.isFile(),directory:metadata.isDirectory(),symlink:metadata.isSymbolicLink()},parent,filename);
-   });
- }
- if(!asyncMode)return convert(binding.readdir(base,enc,true));
+ const encode=leaf=>encoded(leaf,options);
+ if(!asyncMode)return getDirents(parent,binding.readdir(base,enc,true),null,encode);
  return new Promise((resolve,reject)=>binding.readdir(base,enc,true,{
-   oncomplete(error,value){if(error)reject(error);else resolve(value)}
- })).then(convert);
+   oncomplete(error,value){
+     if(error)return reject(error);
+     getDirents(parent,value,(err,entries)=>err?reject(err):resolve(entries),encode);
+   }
+ }));
 }
 const polling=watches.polling(fs,bigint=>Stats.fromMetadata(0,{bigint}));
 fs.watchFile=(path,options,listener)=>polling.watchFile(name(path),options,listener);
