@@ -257,6 +257,41 @@ pub(crate) fn dismiss_overlay(view: &RuneView, id: u64) {
     }
 }
 
+// Match the current Scene and Motion sample. Rune's layer opacity affects
+// paint only, so a transparent group can still offer a keyboard target.
+fn transparent(view: &RuneView, node: &SceneNode) -> bool {
+    let (mut layout, mut visual, _, _) = view.scene.parse_node_layout(node, &mut Vec::new());
+    view.stream
+        .apply_to_node(&view.scene, node, &mut visual, &mut layout);
+    visual.opacity == Some(0.) || visual.group_opacity == Some(0.)
+}
+
+// Omitting focus_return alone lets Rune rescue focus onto the same invisible
+// opener. Prefer the next available sibling, then the previous one. Rune still
+// checks the target in the closing frame and retains any new outside focus.
+fn return_target(view: &RuneView, anchor: u64) -> Option<u64> {
+    let scene = &view.scene;
+    let trigger = scene.node(anchor)?;
+    if !transparent(view, trigger) {
+        return Some(anchor);
+    }
+    let siblings = &scene.node(trigger.parent?)?.children;
+    let at = siblings.iter().position(|&id| id == anchor)?;
+    siblings[at + 1..]
+        .iter()
+        .chain(siblings[..at].iter().rev())
+        .copied()
+        .find(|&id| {
+            scene.same_surface(anchor, id)
+                && scene.input_path(id, id)
+                && scene.node(id).is_some_and(|node| {
+                    super::focusable(node)
+                        && parse_focus_props(&node.attrs).tab_index.unwrap_or(0) >= 0
+                        && !transparent(view, node)
+                })
+        })
+}
+
 fn behavior(
     view: &RuneView,
     node: &SceneNode,
@@ -264,7 +299,10 @@ fn behavior(
     spec: &OverlaySpec,
     anchor: Option<u64>,
 ) -> El {
-    if !spec.open {
+    // A fading popover can outlive its last visible frame. Retire its Tab
+    // stops and Escape handler together, but keep a modal's background trap.
+    let modal = is_modal(spec);
+    if !spec.open || (!modal && transparent(view, node)) {
         return el.inert();
     }
     let id = node.id;
@@ -294,15 +332,14 @@ fn behavior(
         _ if node.attrs.get("role").is_some_and(|r| r == "alertdialog") => el.role("alertdialog"),
         _ => el.role("dialog"),
     };
-    let modal = is_modal(spec);
     // An informational toast has no close listener. Installing a no-op Escape
     // handler would swallow dismissal of an underlying interactive popover.
     if !view.scene.has_listener(id, "dismiss") {
         return if modal { el.modal_trap() } else { el };
     }
     if parse_focus_props(&node.attrs).restore_focus != Some(false) {
-        if let Some(anchor) = anchor {
-            el = el.focus_return(super::focus_key(view, anchor));
+        if let Some(target) = anchor.and_then(|id| return_target(view, id)) {
+            el = el.focus_return(super::focus_key(view, target));
         }
     }
     if modal && spec.dismiss_on_escape {
