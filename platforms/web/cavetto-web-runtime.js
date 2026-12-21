@@ -1140,7 +1140,9 @@ function initPreviewHud() {
   }
   if (reloadBtn) {
     reloadBtn.addEventListener("click", async () => {
-      reloadBtn.disabled = true;
+      // Native disabled blurs the button. Keep keyboard focus and ignore repeat activations.
+      if (reloadBtn.getAttribute("aria-disabled") === "true") return;
+      reloadBtn.setAttribute("aria-disabled", "true");
       try {
         const response = await previewRequest("/bridge/reload", {
           method: "POST",
@@ -1155,7 +1157,7 @@ function initPreviewHud() {
       } catch (error) {
         showHostErrorBanner(String(error), "reload");
       } finally {
-        reloadBtn.disabled = false;
+        reloadBtn.removeAttribute("aria-disabled");
       }
     });
   }
