@@ -1031,11 +1031,13 @@ async function populateDynamicBundles() {
     // The menu lists debug artifacts. A running release/dev bundle may not
     // be in that list, but a reload must keep the current app and profile.
     if (desired) {
-      if (!list.some(item => item.path === desired)) {
+      const listed = list.some(item => item.path === desired);
+      if (!listed) {
         sel.add(new Option(desired.split("/").pop(), desired));
       }
       sel.value = desired;
       activeBundlePath = desired;
+      return listed;
     }
   } catch (err) {
     console.warn("populateDynamicBundles failed:", err);
@@ -1130,7 +1132,6 @@ function initPreviewHud() {
   });
 
   if (bundleSel) {
-    populateDynamicBundles().catch(() => {});
     bundleSel.addEventListener("change", () => {
       const nextUrl = new URL(window.location.href);
       nextUrl.searchParams.set("bundle", bundleSel.value);
@@ -1346,7 +1347,7 @@ function handleCapabilityCallFromWorker(reqJson) {
     });
 }
 
-function bootWorker(bundleUrl) {
+function bootWorker(bundleUrl, candidate, deadline) {
   if (!window.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
     const msg = "CrossOriginIsolated + SharedArrayBuffer required (COOP/COEP headers missing)";
     showHostErrorBanner(msg);
@@ -1357,6 +1358,9 @@ function bootWorker(bundleUrl) {
   ctrlI32 = new Int32Array(sharedBuffer, 0, 8);
   sharedU8 = new Uint8Array(sharedBuffer);
   runtimeWorker = new SpiderMonkeyWorker((batches, reset) => {
+    if (!workerReady && deadline != null && performance.now() > deadline) {
+      throw new Error("Preview initialization timed out");
+    }
     cavetto_web_validate_batches(JSON.stringify(batches), reset);
   }, {
     supported:Array.isArray(frameSnapshot().mediaSlots),
@@ -1515,7 +1519,7 @@ function bootWorker(bundleUrl) {
       }
     };
 
-    runtimeWorker.postMessage({type: "init", sourceUrl: sourceUrl(bundleUrl)});
+    runtimeWorker.postMessage({type: "init", sourceUrl: sourceUrl(bundleUrl), candidate});
   });
 }
 
@@ -2263,6 +2267,22 @@ function startMemoryReporting() {
   setInterval(sample, 2000);
 }
 
+// An SDK source read stages a generation. Only overlap the read for an
+// ordinary debug bundle explicitly listed by this Preview host.
+async function preloadDebugSource(preparing, signal) {
+  // The optional menu must not hold up a ready engine.
+  const listed = await Promise.race([populateDynamicBundles(), preparing.then(() => false)]);
+  if (!listed) return;
+  try {
+    const response = await previewRequest(sourceUrl(bundleUrl), {cache:"no-store", signal});
+    const candidate = await response.json();
+    if (!candidate) throw new Error("Missing preview source");
+    return candidate;
+  } catch (cause) {
+    throw new Error("Could not load the preview bundle. Check the local build and try again.", {cause});
+  }
+}
+
 async function main() {
   const connecting = performance.now();
   startupStatus.textContent = "Connecting to the local preview host…";
@@ -2281,7 +2301,7 @@ async function main() {
   const started = performance.now();
   // The diagnostics database is separate from the application's storage.
   // Compile both modules while the browser opens it, before booting Workers.
-  const [modulesReady, storage] = await Promise.all([
+  const preparing = Promise.all([
     Promise.all([
       initWasm().catch(cause => {
         throw Error("Could not initialize Rune WebAssembly. Check the Web Preview kit and try again.", {cause});
@@ -2292,6 +2312,13 @@ async function main() {
     ]).then(() => performance.now()),
     probeDb5Storage().then(probe => ({probe, ready:performance.now()})),
   ]);
+  // Share one source read even when compilation finishes first. Charge any
+  // remaining wait to the original 30 s initialization budget.
+  const preload = new AbortController();
+  const signal = AbortSignal.any([preload.signal, AbortSignal.timeout(30000)]);
+  const [[modulesReady, storage], candidate] = await Promise.all([
+    preparing, preloadDebugSource(preparing, signal),
+  ]).finally(() => preload.abort());
   latestBrowserReports.db5Probe = storage.probe;
   document.addEventListener("runegpufallback", ({detail}) => {
     latestBrowserReports.gpuFallback = {stage:detail?.stage, reason:detail?.reason};
@@ -2315,7 +2342,8 @@ async function main() {
 
   startupStatus.textContent = "Opening application workers…";
   const opening = performance.now();
-  const readyMsg = await bootWorker(bundleUrl);
+  const deadline = candidate && Math.max(modulesReady, storage.ready) + 30000;
+  const readyMsg = await bootWorker(bundleUrl, candidate, deadline);
   const workersReady = performance.now();
   latestBrowserReports.spiderMonkeyProof = readyMsg.proof || null;
   latestBrowserReports.debuggerSupported = Boolean(readyMsg.debuggerSupported);
