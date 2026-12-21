@@ -1993,7 +1993,9 @@
         "tools/node-compat/readline-navigation-interop.mts",
         "tools/node-compat/readline-history-interop.mts",
         "tools/node-compat/readline-words-interop.mts",
-        "tools/node-compat/web.cjs"
+        "tools/node-compat/web.cjs",
+        "tools/node-compat/readline-question-interop.mts",
+        "tools/node-compat/readline-prompt-interop.mts"
       ],
       "tested_surfaces": [
         "TERM=dumb 的终端保留 U+2028、U+2029，xterm 及非终端按这两种字符分行，覆盖跨块 UTF-8",
@@ -2006,7 +2008,9 @@
         "光标位置、组合字符和宽字符，未指定列数的双 Tab 补全，cursorTo 坐标和回调错误优先级，空流与背压",
         "共享终端行编辑、按词移动和删除、方向键、前缀历史、容量与去重、history 和 line 的顺序",
         "构造器和工厂函数、位置参数、终端推断及补全回调校验",
-        "不带 new 的 Interface、tabSize 和 crlfDelay 边界"
+        "不带 new 的 Interface、tabSize 和 crlfDelay 边界",
+        "提问与提示符恢复、重复和重叠提问、取消、EOF、关闭后调用与回调时序",
+        "提示符重绘、保留光标、暂停恢复与应用输出流逐次写入"
       ],
       "note": ""
     },
@@ -2044,7 +2048,8 @@
         "tools/node-compat/readline-history-interop.mts",
         "tools/node-compat/readline-words-interop.mts",
         "tools/node-compat/readline-actions-interop.mts",
-        "tools/node-compat/web.cjs"
+        "tools/node-compat/web.cjs",
+        "tools/node-compat/readline-question-interop.mts"
       ],
       "tested_surfaces": [
         "非交互输入回答 question",
@@ -2053,7 +2058,8 @@
         "共享输入流的终端解码、应用提供的 setRawMode 回调、监听器清理、异步补全结果及错误",
         "共享终端行编辑、按词移动和删除、方向键、前缀历史、容量与去重、history 和 line 的顺序",
         "构造器和工厂函数、位置参数、终端推断及补全回调校验",
-        "Readline 操作队列、rollback、autoCommit、commit 写入回调和同步异常"
+        "Readline 操作队列、rollback、autoCommit、commit 写入回调和同步异常",
+        "提问与提示符恢复、重复和重叠提问、取消、EOF、关闭后调用与回调时序"
       ],
       "note": ""
     },
