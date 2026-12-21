@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {isWritable} from "node:stream";
 import {received} from "./argument-errors.ts";
 type Stream = NodeJS.WritableStream;
 type Callback = (error?: Error | null) => void;
@@ -10,7 +11,7 @@ const motion = (x: number, y: number) =>
 const erase = (dir: number) => csi + (dir < 0 ? "1K" : dir > 0 ? "0K" : "2K");
 
 function invalid(name: string, expected: string, value: unknown) {
-  return Object.assign(new TypeError(`The "${name}" argument must be ${expected}. Received ${received(value)}`),
+  return Object.assign(new TypeError(`The "${name}" ${name.includes(".") ? "property" : "argument"} must be ${expected}. Received ${received(value)}`),
     {code: "ERR_INVALID_ARG_TYPE"});
 }
 function write(stream: Stream | null, data: string, cb?: Callback) {
@@ -59,36 +60,44 @@ export class Readline {
   readonly #auto: boolean;
   #pending: string[] = [];
   constructor(stream: Stream, options: {autoCommit?: boolean} = {}) {
-    if (!stream || typeof stream.write !== "function") throw invalid("stream","an instance of Writable",stream);
-    if (options?.autoCommit !== undefined && typeof options.autoCommit !== "boolean") {
-      throw invalid("options.autoCommit","of type boolean",options.autoCommit);
+    if (!isWritable(stream)) throw invalid("stream","an instance of Writable",stream);
+    if (options?.autoCommit != null) {
+      if (typeof options.autoCommit !== "boolean") {
+        throw invalid("options.autoCommit","of type boolean",options.autoCommit);
+      }
+      this.#auto = options.autoCommit;
+    } else {
+      this.#auto = false;
     }
     this.#stream = stream;
-    this.#auto = options?.autoCommit ?? false;
   }
   #push(data: string) {
-    if (data && this.#auto) process.nextTick(() => this.#stream.write(data));
-    else if (data) this.#pending.push(data);
+    if (data) {
+      if (this.#auto) process.nextTick(() => this.#stream.write(data));
+      else this.#pending.push(data);
+    }
     return this;
   }
   cursorTo(x: number,y?: number) {
     integer("x",x);
-    if (y !== undefined) integer("y",y);
-    return this.#push(column(x,y));
+    if (y != null) integer("y",y);
+    return this.#push(column(x,y ?? undefined));
   }
   moveCursor(dx: number,dy: number) {
-    integer("dx",dx);
-    integer("dy",dy);
-    return this.#push(motion(dx,dy));
+    if (dx || dy) {
+      integer("dx",dx);
+      integer("dy",dy);
+      return this.#push(motion(dx,dy));
+    }
+    return this;
   }
   clearLine(dir: number) { integer("dir",dir,-1,1); return this.#push(erase(dir)); }
   clearScreenDown() { return this.#push(csi+"0J"); }
   rollback() { this.#pending = []; return this; }
   commit() {
-    const data = this.#pending.join("");
-    this.#pending = [];
-    return new Promise<void>((resolve,reject) => {
-      this.#stream.write(data,error => error ? reject(error) : resolve());
+    return new Promise<Error | null | undefined>((resolve) => {
+      this.#stream.write(this.#pending.join(""),resolve);
+      this.#pending = [];
     });
   }
 }
