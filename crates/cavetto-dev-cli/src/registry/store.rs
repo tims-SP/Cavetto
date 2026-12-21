@@ -19,6 +19,7 @@ pub(super) struct Store {
     root: PathBuf,
     pins: BTreeMap<String, Vec<u8>>,
     entries: BTreeMap<Release, AppInfo>,
+    unconfirmed: Option<Release>,
     used: u64,
     _lease: Lease,
 }
@@ -75,6 +76,7 @@ impl Store {
             root,
             pins,
             entries: BTreeMap::new(),
+            unconfirmed: None,
             used: 0,
             _lease: lease,
         };
@@ -101,22 +103,39 @@ impl Store {
                 continue;
             }
             let release = from_filename(&name).context("invalid registry filename")?;
-            let bytes = app::read_package(&file.path())?;
-            ensure!(
-                store.has_capacity(&bytes),
-                "registry storage limit exceeded"
-            );
-            let public = store
-                .pins
-                .get(release.id())
-                .context("missing publisher pin for stored application")?;
-            let info = release
-                .verify(&bytes, public)
-                .context("stored release failed verification")?;
-            store.used += bytes.len() as u64;
-            store.entries.insert(release, info);
+            store.index_object(release, &file.path())?;
         }
         Ok(store)
+    }
+
+    fn index_object(&mut self, release: Release, path: &Path) -> Result<()> {
+        let bytes = app::read_package(path)?;
+        ensure!(self.has_capacity(&bytes), "registry storage limit exceeded");
+        let public = self
+            .pins
+            .get(release.id())
+            .context("missing publisher pin for stored application")?;
+        let info = release
+            .verify(&bytes, public)
+            .context("stored release failed verification")?;
+        self.used += bytes.len() as u64;
+        self.entries.insert(release, info);
+        Ok(())
+    }
+
+    // Writes are serialized under the store lease. Resolve the previous
+    // uncertain write before allocating space, even for a different release.
+    fn reconcile(&mut self, requested: &Release) -> Result<()> {
+        let release = self.unconfirmed.as_ref().unwrap_or(requested);
+        let path = self.root.join(filename(release));
+        if path.try_exists()? {
+            // persist_noclobber may have succeeded before directory sync failed.
+            #[cfg(unix)]
+            fs::File::open(&self.root)?.sync_all()?;
+            self.index_object(release.clone(), &path)?;
+        }
+        self.unconfirmed = None;
+        Ok(())
     }
 
     fn has_capacity(&self, bytes: &[u8]) -> bool {
@@ -153,6 +172,10 @@ impl Store {
         let info = release
             .verify(bytes, pin)
             .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+        if !self.entries.contains_key(&release) {
+            self.reconcile(&release)
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
         if let Some(existing) = self.entries.get(&release) {
             if existing != &info {
                 return Err(StatusCode::CONFLICT);
@@ -165,11 +188,16 @@ impl Store {
         if !self.has_capacity(bytes) {
             return Err(StatusCode::INSUFFICIENT_STORAGE);
         }
-        write_new(&self.root.join(filename(&release)), bytes)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if write_new(&self.root.join(filename(&release)), bytes).is_err() {
+            self.unconfirmed = Some(release);
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
         let digest = info.digest.clone();
         self.used += bytes.len() as u64;
         self.entries.insert(release, info);
         Ok((StatusCode::CREATED, digest))
     }
 }
+
+#[cfg(test)]
+mod tests;
