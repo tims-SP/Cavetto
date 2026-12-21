@@ -9,7 +9,16 @@ const MAX=8*1024*1024;
 const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
 const mode=(v,def=0o666)=>{if(v===undefined||v===null)return def;if(typeof v!=='number'&&typeof v!=='string')throw fail('invalid file mode');if(typeof v==='string'&&/^[0-7]+$/.test(v))v=parseInt(v,8);if(!Number.isInteger(v)||v<0||v>0o777)throw fail('invalid file mode','ERR_INVALID_ARG_VALUE');return v};
 const {stringToFlags:checkFlags}=require('./fs-flags.ts');
+const rangeError=(name,suffix,received)=>Object.assign(RangeError('The value of "'+name+'" is out of range. '+suffix+' Received '+received),{code:'ERR_OUT_OF_RANGE'});
 const pos=v=>v===undefined||v===null||v===-1?null:(Number.isSafeInteger(v)&&v>=0?v:(()=>{throw fail('invalid file position','ERR_OUT_OF_RANGE')})());
+function readPosition(value){
+ if(value==null||value===-1||value===-1n)return null;
+ if(typeof value!=='number'&&typeof value!=='bigint')throw fail('The "position" argument must be of type bigint or integer. Received '+require('./argument-errors.ts').received(value));
+ // The native provider carries file offsets as exact JSON integers.
+ if(typeof value==='number'&&!Number.isInteger(value))throw rangeError('position','It must be an integer.',value);
+ if(value<0||value>Number.MAX_SAFE_INTEGER)throw rangeError('position','It must be >= -1 && <= '+Number.MAX_SAFE_INTEGER+'.',value);
+ return Number(value);
+}
 const id=v=>{if(typeof v!=='number')throw fail('The "fd" argument must be of type number. Received '+require('./argument-errors.ts').received(v));if(!Number.isSafeInteger(v)||(v<3&&v!==1))throw fail('invalid file descriptor','EBADF');return v};
 const view=v=>{if(!ArrayBuffer.isView(v))throw fail('The "buffer" argument must be a Buffer or ArrayBufferView');return Buffer.from(v.buffer,v.byteOffset,v.byteLength)};
 const mustCallback=cb=>{if(typeof cb!=='function')throw fail('callback required');return cb};
@@ -21,9 +30,18 @@ function checkRange(b,offset,length){
 function readArgs(buffer,offset,length,position){
  if(buffer&&typeof buffer==='object'&&!ArrayBuffer.isView(buffer)){const o=buffer;buffer=o.buffer??Buffer.alloc(16384);offset=o.offset;length=o.length;position=o.position}
  else if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
- const bytes=view(buffer);offset=offset??0;length=Number(length??bytes.length-offset);
+ if(!ArrayBuffer.isView(buffer))throw fail('The "buffer" argument must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(buffer));
+ const bytes=view(buffer);
+ offset??=0;
+ if(typeof offset!=='number')throw fail('The "offset" argument must be of type number. Received '+require('./argument-errors.ts').received(offset));
+ if(!Number.isInteger(offset))throw rangeError('offset','It must be an integer.',offset);
+ if(offset<0)throw rangeError('offset','It must be >= 0.',offset);
+ length=Number(length??bytes.length-offset);
+ if(!Number.isInteger(length))throw rangeError('length','It must be an integer.',length);
+ if(length<0)throw rangeError('length','It must be >= 0.',length);
  if(!bytes.length&&length>0)throw fail("The argument 'buffer' is empty and cannot be written. Received "+require('util').inspect(buffer),'ERR_INVALID_ARG_VALUE');
- checkRange(bytes,offset,length);return {buffer,bytes,offset,length,position:pos(position)};
+ if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset>bytes.length||length>bytes.length-offset||length>MAX)throw rangeError('length','It must be <= '+Math.min(MAX,Math.max(bytes.length-offset,0))+'.',length);
+ return {buffer,bytes,offset,length,position:readPosition(position)};
 }
 function writeArgs(data,offset,length,position){
  if(typeof data==='string'){
@@ -94,14 +112,18 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  Object.assign(fs,{
    openSync:openS,open(p,flags,m,cb){if(typeof flags==='function'){cb=flags;flags='r';m=undefined}else if(typeof m==='function'){cb=m;m=undefined}mustCallback(cb);p=name(p);flags=checkFlags(flags??'r');m=mode(m);wrap(()=>openA(p,flags,m),cb)},
    closeSync(fd){sync('close',fd)},close(fd,cb){id(fd);wrapVoid(()=>call('close',fd),cb)},
-   readSync(fd,buffer,offset,length,position){return readS(fd,readArgs(buffer,offset,length,position))},
+   readSync(fd,buffer,offset,length,position){
+     if(arguments.length===3&&offset!=null&&(typeof offset!=='object'||Array.isArray(offset)))throw fail('The "options" argument must be of type object. Received '+require('./argument-errors.ts').received(offset));
+     return readS(fd,readArgs(buffer,offset,length,position));
+   },
    read(fd,buffer,offset,length,position,cb){
      // Node supports positional form, (fd, buffer, options, cb),
      // (fd, options, cb) and (fd, cb).
+     id(fd);
      if(typeof buffer==='function'){cb=buffer;buffer=Buffer.alloc(16384)}
      else if(typeof offset==='function'){cb=offset;offset=undefined;buffer??=Buffer.alloc(16384)}
      else if(typeof length==='function'){cb=length;length=undefined}
-     else if(typeof position==='function'){cb=position;position=undefined}
+     else if(arguments.length===5&&typeof position==='function'){cb=position;position=undefined}
      wrap(()=>readA(fd,readArgs(buffer,offset,length,position)),cb,r=>[r.bytesRead,r.buffer]);
    },
    writeSync(fd,data,offset,length,position){return writeS(fd,writeArgs(data,offset,length,position))},
