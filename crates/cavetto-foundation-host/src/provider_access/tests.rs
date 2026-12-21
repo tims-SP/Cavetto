@@ -127,3 +127,5 @@ fn save_review_expires_when_the_declared_recipient_disappears() -> Result<(), St
     app.close(&mut runtime);
     Ok(())
 }
+
+mod negotiated;

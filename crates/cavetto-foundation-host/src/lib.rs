@@ -636,9 +636,11 @@ struct ProviderState {
 impl ProviderState {
     fn load(core: &mut Core, root: &Path, apps: &Applications) -> Result<Self, String> {
         let board = BoardState::load(&core.data_dir(&apps[&BOARD].subject)?);
-        let provider = core.resolve_dependency(&apps[&BOARD].subject, Operation::Save, 1)?;
-        let state_dir = core.data_dir(&provider)?;
-        let (receipt, status) = reconcile_startup_receipt(root, &state_dir, core, &provider)?;
+        // History belongs to the mounted receiver, even if Board now
+        // negotiates another dependency. Never open a fallback's journal.
+        let provider = &apps[&FILES].subject;
+        let state_dir = core.data_dir(provider)?;
+        let (receipt, status) = reconcile_startup_receipt(root, &state_dir, core, provider)?;
         let home = HomeState::load(&core.data_dir(&apps[&HOME].subject)?)?;
         Ok(Self {
             board,
@@ -1361,7 +1363,7 @@ impl Workspace {
 
     fn save_provider(&self) -> Result<Subject, String> {
         let board = self.collect_provider()?;
-        self.core.resolve_dependency(&board, Operation::Save, 1)
+        self.mounted_save_recipient(&board)
     }
 
     // Bind input to the provider snapshot used by composition. Looking up the

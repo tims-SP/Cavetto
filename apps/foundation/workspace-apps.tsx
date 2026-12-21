@@ -182,17 +182,31 @@ type BuiltIn = (typeof applications)[number];
 
 function related(link: Connection, id: BuiltIn["id"]) {
   return id === "board" || (id === "reader" && link.capability === "collect")
-    || (id === "files" && link.capability === "save");
+    || (id === "files" && link.capability === "save" && link.provider === "file-manager");
 }
 
-// Host actions identify the capability only. Never render interchangeable
-// approval controls for ambiguous rows or infer recipients from the catalog.
+// A selection refers to a live Host offer. Never derive it from a catalog
+// ID, a display name or the order of registered providers.
+function saveChoice(link: Connection) {
+  if (link.capability !== "save" || !("choice" in link)) return undefined;
+  const choice = link.choice;
+  return Array.isArray(choice) && choice.length === 32
+    && choice.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255) ? choice : undefined;
+}
+
 function connections(state: PaneProps["state"]) {
   const access = state.workspace?.access;
   if (!access || access.unreadable) return [];
   const saves = access.links.filter(link => link.capability === "save");
+  // Core negotiates one recipient. An additional registration must neither
+  // replace it nor acquire a second copy of its approval controls.
+  const offers = saves.filter(link => link.version === 1 && link.caller === "staging-board"
+    && link.provider && saveChoice(link));
+  if (offers.length === 1) {
+    return access.links.filter(link => link.capability === "collect" || link === offers[0]);
+  }
   const [save] = saves;
-  if (saves.length === 1 && save?.version === 1
+  if (saves.length === 1 && save?.version === 1 && !("choice" in save)
     && save.caller === "staging-board" && save.provider === "file-manager") return access.links;
   return access.links.filter(link => link.capability === "collect");
 }
@@ -218,13 +232,18 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
         {(link: Connection) => {
           const collect = link.capability === "collect";
           const prefix = "provider-" + link.capability + "-";
+          const choice = saveChoice(link);
+          const recipient = link.provider === "file-manager" ? "Files" : link.provider;
           const ask = (change: "allow" | "confirm" | "revoke") =>
-            props.request("provider_access", { capability: link.capability, change });
+            props.request("provider_access", {
+              capability: link.capability,
+              change: change === "allow" && choice ? { select: choice } : change,
+            });
           return (
             <column minWidth={0} gap={8}>
               <row gap={8} align="center" flexWrap={true}>
                 <column width={300} minWidth={0} flexGrow={1} flexShrink={1} gap={4}>
-                  <Heading level={3}>{collect ? "Reader to Board" : "Board to Files"}</Heading>
+                  <Heading level={3}>{collect ? "Reader to Board" : "Board to " + recipient}</Heading>
                   <label color={theme().muted} fontSize={13}>
                     {link.caller + " → " + link.provider + " · " + link.capability + " v" + link.version}
                   </label>
@@ -234,7 +253,9 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                 </label>
                 <Show when={access()?.available && !link.confirming}>
                   <Show when={link.allowed} fallback={
-                    <Action id={prefix + "allow"} compact onClick={() => ask("allow")}>Review access</Action>
+                    <Action id={prefix + "allow"} compact onClick={() => ask("allow")}>
+                      {choice ? "Review " + recipient : "Review access"}
+                    </Action>
                   }>
                     <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>Revoke</Action>
                   </Show>
@@ -242,7 +263,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
               </row>
               <Show when={access()?.available && link.confirming && !link.allowed}>
                 <column id={prefix + "review"} minWidth={0} padding={12} gap={10} radius={10} background={theme().group}>
-                  <Show when={!collect && files()}>
+                  <Show when={!collect && link.provider === "file-manager" && files()}>
                     {recipient => (
                       <label id="provider-save-recipient" width="full" color={theme().ink}>
                         {["Save v1", link.provider, providerVersion(recipient()), runtimeIdentity(recipient())]
@@ -253,7 +274,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   <label color={theme().ink}>
                     {collect
                       ? "Allow Board to read the articles you add from Reader, including their titles and text?"
-                      : "Allow Files to receive the selected article from Board after you choose a save location?"}
+                      : "Allow " + recipient + " to receive the selected article from Board after you choose a save location?"}
                   </label>
                   <label color={theme().muted} fontSize={13}>
                     Access applies to these installed versions. Revoking it does not delete existing files.

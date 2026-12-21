@@ -269,9 +269,9 @@ impl Staged {
         }
         let reader = &apps[&READER].subject;
         let board = &apps[&BOARD].subject;
-        let files = &apps[&FILES].subject;
         core.exchange().register(board, Operation::Collect, 1)?;
-        core.exchange().register(files, Operation::Save, 1)?;
+        // Core activation registers the manifest's Save features. Occupying
+        // the Files slot alone must never manufacture a Save v1 candidate.
         let resources = self
             .articles
             .iter_mut()

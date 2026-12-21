@@ -7,6 +7,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 const VERSION: u32 = 1;
@@ -48,10 +49,10 @@ impl Link {
         // Do not turn a registry change, fallback or a JS-provided application
         // name into an implicit change of recipient.
         let (from, to) = self.roles();
-        let caller = &apps[&from].subject;
+        let caller = &apps.get(&from).ok_or(DENIED)?.subject;
         let provider = core.resolve_dependency(caller, self.operation(), VERSION)?;
         if !caller.is_live()
-            || provider != apps[&to].subject
+            || provider != apps.get(&to).ok_or(DENIED)?.subject
             || caller.app() != APPS[from]
             || provider.app() != APPS[to]
         {
@@ -69,6 +70,7 @@ impl Link {
 #[serde(rename_all = "lowercase")]
 pub(super) enum Change {
     Allow,
+    Select([u8; 32]),
     Confirm,
     Revoke,
 }
@@ -76,7 +78,7 @@ pub(super) enum Change {
 impl Change {
     fn button(self, link: Link) -> String {
         let verb = match self {
-            Self::Allow => "allow",
+            Self::Allow | Self::Select(_) => "allow",
             Self::Confirm => "confirm",
             Self::Revoke => "revoke",
         };
@@ -92,6 +94,16 @@ struct Connection {
 }
 
 impl Connection {
+    // A public correlation value, never a grant. Core generations identify
+    // individual incarnations without exposing installation or instance IDs.
+    fn choice(&self) -> [u8; 32] {
+        Sha256::new()
+            .chain_update(self.caller.generation())
+            .chain_update(self.provider.generation())
+            .finalize()
+            .into()
+    }
+
     fn allowed(&self, core: &mut Core) -> bool {
         core.exchange()
             .has_grant(&self.caller, &self.provider, self.link.operation(), VERSION)
@@ -263,7 +275,16 @@ impl ProviderAccess {
         });
         let mut grants = Vec::new();
         for link in Link::ALL {
-            let connection = link.resolve(core, apps)?;
+            let connection = match link.resolve(core, apps) {
+                Ok(connection) => connection,
+                // An optional dependency can resolve to a provider without
+                // a mounted receiver. Leave Reader and Board usable.
+                Err(_) if link == Link::Save => {
+                    *policy.rule(link) = Rule::Revoked;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let expected = Rule::current(runtime, apps, link)?;
             let rule = policy.rule(link);
             if initial || *rule == expected {
@@ -295,6 +316,14 @@ impl ProviderAccess {
 }
 
 impl Workspace {
+    pub(super) fn mounted_save_recipient(&self, board: &Subject) -> Result<Subject, String> {
+        let connection = Link::Save.resolve(&self.core, &self.apps)?;
+        if *board != connection.caller {
+            return Err(DENIED.into());
+        }
+        Ok(connection.provider)
+    }
+
     pub(super) fn provider_allowed(&mut self, link: Link) -> bool {
         link.resolve(&self.core, &self.apps)
             .is_ok_and(|connection| connection.allowed(&mut self.core))
@@ -327,14 +356,18 @@ impl Workspace {
             let allowed = connection.allowed(&mut self.core);
             let confirming = !allowed && self.access.confirmation.as_ref() == Some(&connection);
             review_visible |= confirming;
-            rows.push(json!({
+            let mut row = json!({
                 "capability": link,
                 "version": VERSION,
                 "caller": connection.caller.app(),
                 "provider": connection.provider.app(),
                 "allowed": allowed,
                 "confirming": confirming,
-            }));
+            });
+            if link == Link::Save {
+                row["choice"] = json!(connection.choice());
+            }
+            rows.push(row);
         }
         // A disappearing endpoint must not leave a hidden review blocking
         // Find or resurrect the confirmation when it registers again.
@@ -357,7 +390,32 @@ impl Workspace {
         if !self.dashboard.provider_management() || self.access.policy.is_none() {
             return Err(DENIED.into());
         }
-        let connection = link.resolve(&self.core, &self.apps)?;
+        // Expire an observed withdrawal even if a new frame has not yet
+        // replaced the old confirmation control.
+        let current = link.resolve(&self.core, &self.apps);
+        if let Some(review) = &self.access.confirmation {
+            if review.link == link && current.as_ref().ok() != Some(review) {
+                self.access.dismiss();
+            }
+        }
+        let connection = current?;
+        match change {
+            Change::Select(choice) if link != Link::Save || choice != connection.choice() => {
+                return Err(DENIED.into());
+            }
+            // Legacy Shells can open a review only for an exact dependency.
+            Change::Allow if link == Link::Save => {
+                let manifest = self.core.manifest(connection.caller.app())?;
+                if !manifest.dependencies.iter().any(|dep| {
+                    dep.feature == super::Feature::new(Operation::Save, VERSION)
+                        && dep.provider == connection.provider.app()
+                        && dep.alternatives.is_empty()
+                }) {
+                    return Err(DENIED.into());
+                }
+            }
+            _ => {}
+        }
         let allowed = connection.allowed(&mut self.core);
         let confirming = self.access.confirmation.as_ref() == Some(&connection);
         if allowed != (change == Change::Revoke)
@@ -404,7 +462,7 @@ impl Workspace {
             self.publish(runtime)?;
             return Err(DENIED.into());
         }
-        if request.change == Change::Allow {
+        if matches!(request.change, Change::Allow | Change::Select(_)) {
             self.access.confirmation = Some(request.connection);
             self.status = "Review this connection before allowing access.".into();
             return self.publish(runtime);
