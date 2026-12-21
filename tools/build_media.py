@@ -241,6 +241,24 @@ def publish(build: Path, source: Path, target: Target, root: Path):
             raise
 
 
+def msvc_makefiles(build: Path):
+    # Native Windows make can collapse the backslash pair in FFmpeg's
+    # inline awk regex. Keep the program out of the shell command line.
+    (build / "cavetto-msvc.awk").write_text(
+        r'/including/ { sub(/^.*file: */, ""); sub(/\r$/, ""); gsub(/\\/, "/"); if (!/ /) print obj ":", $0 }' + "\n",
+        encoding="ascii", newline="\n")
+    # Only replace dependency recipes that use cl's -showIncludes. Keep
+    # configure's tool and flags, including distinct host/assembler choices.
+    (build / "cavetto-msvc.mak").write_text("".join(
+        f"ifneq (,$(findstring -showIncludes,$({tool}DEP_FLAGS)))\n"
+        f"{tool}DEP = $(DEP$(1)) $(DEP$(1)FLAGS) $($(1)DEP_FLAGS) $< 2>&1 "
+        "| awk -v obj=$@ -f cavetto-msvc.awk > $(@:.o=.d)\n"
+        "endif\n"
+        for tool in ("CC", "CXX", "HOSTCC", "AS")
+    ), encoding="ascii", newline="\n")
+    return ["-f", "Makefile", "-f", "cavetto-msvc.mak"]
+
+
 def library(cache, target, archive, jobs):
     root = destination(cache, target)
     if not root.exists():
@@ -258,7 +276,8 @@ def library(cache, target, archive, jobs):
             configure = "./configure" if target.in_tree else src / "configure"
             run(["sh", configure, f"--prefix={prefix}", *COMMON, *target.flags], cwd=build)
             validate_components(build, target)
-            run(["make", f"-j{jobs}", "install-libs", "install-headers"], cwd=build)
+            makefiles = msvc_makefiles(build) if target.msvc else []
+            run(["make", *makefiles, f"-j{jobs}", "install-libs", "install-headers"], cwd=build)
             publish(build, src, target, root)
     if json.loads((root / "receipt.json").read_text("utf-8")) != receipt(root, target):
         raise ValueError(f"Changed FFmpeg cache at {root}")

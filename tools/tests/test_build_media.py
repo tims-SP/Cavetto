@@ -1,6 +1,7 @@
 import hashlib
 import io
 import os
+import shutil
 import tarfile
 import tempfile
 import unittest
@@ -235,6 +236,23 @@ class TestBuildMediaFetch(unittest.TestCase):
 
 class TestMediaTargets(unittest.TestCase):
     """These check the build recipe only. Target binaries need separate runs."""
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("make", "sh", "awk")), "needs make, sh and awk")
+    def test_msvc_dependency_filter_preserves_separators(self):
+        with tempfile.TemporaryDirectory(prefix="media deps ") as directory:
+            build = Path(directory)
+            (build / "includes").write_bytes(
+                b"Note: including file:   .\\libavutil\\version.h\r\n"
+                b"Note: including file: C:\\Program Files\\SDK\\shared.h\r\n"
+                b"unrelated compiler message\r\n")
+            (build / "scan").write_bytes(b'test "$1" = "-showIncludes" && cat "$2" >&2\n')
+            (build / "Makefile").write_bytes(
+                b"SHELL = sh\nDEPCC = sh scan\nCCDEP_FLAGS = -showIncludes\nCCDEP = false\n"
+                b"ASDEP_FLAGS = -MD\nASDEP = unchanged\n"
+                b"av1.o allformats.o: includes\n\t$(call CCDEP,CC)\n\ttest $(ASDEP) = unchanged\n")
+            m.run(["make", *m.msvc_makefiles(build), "-j2", "av1.o", "allformats.o"], cwd=build)
+            for obj in ("av1", "allformats"):
+                self.assertEqual((build / f"{obj}.d").read_text(), f"{obj}.o: ./libavutil/version.h\n")
 
     def test_desktop_toolchains_do_not_mix_archives_or_thread_apis(self):
         linux = "x86_64-unknown-linux-gnu"
