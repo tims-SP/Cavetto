@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Retry a Reader checkpoint through the static Web canvas and real OPFS (FTR-ECO-003)."""
+import argparse
+import hashlib
+import importlib
+import json
+from pathlib import Path
+import shutil
+import tempfile
+
+from playwright.sync_api import sync_playwright
+
+product = importlib.import_module("run-web-product")
+BODY = "Northern river. " * 20 + "Southern river. " * 20 + "Harbour lights."
+RSS = (f"<rss><channel><item><title>Rivers</title><description>{BODY}</description>"
+       "</item></channel></rss>").encode()
+DIGEST = hashlib.sha256(f"Rivers\n\n{BODY}\n".encode()).hexdigest()
+
+
+def drive(page, out, report, restart):
+    page.wait_for_function("() => startup.hidden || !retry.hidden", timeout=70000)
+    assert page.locator("#startup").is_hidden(), page.locator("#status").inner_text()
+    assert page.evaluate("crossOriginIsolated && !document.querySelector('#cavetto-preview-hud')")
+    snapshot = page.evaluate_handle("async () => (await import('/pkg/cavetto_rune_web_host.js')).cavetto_web_snapshot")
+
+    def node(key, text="", after=0):
+        params = {"snapshot": snapshot, "id": key, "text": text, "after": after}
+        result = page.wait_for_function(product.LOOKUP, arg=params, timeout=15000)
+        try:
+            return result.json_value()
+        finally:
+            result.dispose()
+
+    def click(key, target, text=""):
+        before = node(key)
+        box = before["bounds"]
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        assert page.evaluate("([x,y]) => !!document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')", [x, y])
+        if key == "reader-open-feed":
+            with page.expect_file_chooser() as chooser:
+                page.mouse.click(x, y)
+            chooser.value.set_files({"name": "rivers.xml", "mimeType": "application/xml", "buffer": RSS})
+        else:
+            page.mouse.click(x, y)
+        result = node(target, text, before["revision"])
+        assert result["frame"] > before["frame"]
+        report["steps"].append([key, target, result["name"], result["revision"]])
+
+    def check(label, expected, position=None):
+        status = node("shell-status")["name"]
+        report[label] = status
+        page.screenshot(path=out / (label + ".png"))
+        if position is not None:
+            saved = page.evaluate("""async () => {
+              const {openLibrary} = await import('/cavetto-foundation.js');
+              const lib = await openLibrary();
+              try { return await lib.read('reader-progress.json', null, 4096); }
+              finally { lib.close?.(); }
+            }""")
+            report[label + "Checkpoint"] = saved
+            assert saved == {"id": DIGEST, "page": position}, saved
+        assert status == expected, (label, status)
+
+    click("nav-reader", "article-title", "Rivers" if restart else "Save a story")
+    if restart:
+        click("article-resume", "article-body", "Southern river")
+        check("resumed", "Ready", 1)
+        return
+    click("reader-source-menu", "reader-open-feed")
+    click("reader-open-feed", "reader-feed-status", "Local feed saved")
+    click("reader-source-menu", "article-body", "Northern river")
+    private = page.evaluate_handle("""async () => {
+      let dir = await navigator.storage.getDirectory();
+      for (const part of ['cavetto-foundation', 'sandboxes', 'feed-reader', 'business'])
+        dir = await dir.getDirectoryHandle(part);
+      return dir;
+    }""")
+    private.evaluate("async dir => { await dir.getDirectoryHandle('reader-progress.json', {create:true}); }")
+    click("article-page", "article-body", "Southern river")
+    check("blocked", "Could not save the reading position.")
+    private.evaluate("dir => dir.removeEntry('reader-progress.json')")
+    click("article-page", "article-body", "Harbour lights")
+    check("saved", "Ready", 2)
+
+    click("collect", "board-title", "Rivers")
+    click("save-as", "picker-title", "Rivers")
+    click("save-documents", "file-receipt-toggle")
+    click("nav-board", "board-title", "Rivers")
+    click("save-as", "picker-title", "Rivers")
+    click("save-documents", "file-receipt", "exists")
+    assert json.loads(node("file-receipt")["value"])["status"] == "conflict"
+    click("nav-reader", "article-body", "Harbour lights")
+    click("article-page-prev", "article-body", "Southern river")
+    check("unrelated", "Already exists. Existing file unchanged.", 1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--site", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--executable", default=shutil.which("chromium"))
+    args = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError("Use Python with assertions enabled")
+    args.out.mkdir(parents=True)
+    report = {"steps": [], "errors": []}
+    with sync_playwright() as pw, tempfile.TemporaryDirectory() as profile, product.serve(args.site, []) as origin:
+        for restart in (False, True):
+            context = pw.chromium.launch_persistent_context(
+                profile, executable_path=args.executable, viewport={"width": 1152, "height": 1040})
+            report["browser"] = context.browser.version
+            page = context.pages[0]
+            page.on("pageerror", lambda error: report["errors"].append(str(error)))
+            try:
+                page.goto(origin, wait_until="domcontentloaded")
+                drive(page, args.out, report, restart)
+                assert not report["errors"], report["errors"]
+                page.close()
+            finally:
+                context.close()
+                (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

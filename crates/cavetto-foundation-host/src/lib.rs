@@ -1619,13 +1619,16 @@ impl Workspace {
     }
 
     fn read_progress(&mut self, id: String, page: usize) -> Result<(), String> {
+        const SAVE_ERROR: &str = "Could not save the reading position.";
         let progress = Position { id, page };
         if !progress.valid(&self.articles) {
             return Err("invalid reading position".into());
         }
         let dir = self.core.data_dir(&self.apps[&READER].subject)?;
         if progress.save(&dir, self.feed.session_only()).is_err() {
-            self.status = "Could not save the reading position.".into();
+            self.status = SAVE_ERROR.into();
+        } else if self.status == SAVE_ERROR {
+            self.status = "Ready".into();
         }
         Ok(())
     }

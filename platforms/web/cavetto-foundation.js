@@ -1961,11 +1961,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else if (owner === 1 && action === "open_feed") {
       await selectFeed(gesture);
     } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
+      const saveError = "Could not save the reading position.";
       try {
         if (persistProgress) await library.store("reader-progress.json", {id, page:request.page}, 4096);
         progress = {id, page:request.page};
+        if (status === saveError) status = "Ready";
       } catch {
-        status = "Could not save the reading position.";
+        status = saveError;
       }
     } else if (owner === 2 && action === "retry_board") {
       status = await restoreBoard() ? "Board recovered" : "Board unavailable. Check the saved collection.";
