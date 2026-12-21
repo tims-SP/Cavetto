@@ -483,3 +483,169 @@ fn restored_split_view_keeps_independent_article_and_board_selections() -> Resul
     app.close(&mut runtime);
     Ok(())
 }
+
+#[test]
+fn media_exports_keep_the_home_result_when_the_private_index_is_blocked() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("library");
+    let spaces = Workspace::native_spaces(home.clone(), dir.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces)?;
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([40, 90, 170, 255]))
+        .save(home.join("proof.png"))
+        .unwrap();
+    fs::write(home.join("proof.txt"), "Passage for export.\n").unwrap();
+
+    for (owner, source) in [(IMAGES, "proof.png"), (BOOKS, "proof.txt")] {
+        let role = APPS[owner];
+        send(&mut app, &mut runtime, SHELL, json!({"action":role}))?;
+        send(
+            &mut app,
+            &mut runtime,
+            owner,
+            json!({"action":format!("{role}_import"),"path":source}),
+        )?;
+        let state = app.provider_payload(owner)?.unwrap();
+        let (prepare, export) = if owner == IMAGES {
+            let id = &state["selected"];
+            (
+                json!({"action":"images_edit","id":id,"edit":"rotate"}),
+                json!({"action":"images_export","id":id}),
+            )
+        } else {
+            let revision = &state["current"]["revision"];
+            (
+                json!({"action":"books_excerpt","revision":revision,"position":0,"index":0}),
+                json!({"action":"books_export","index":0}),
+            )
+        };
+        send(&mut app, &mut runtime, owner, prepare)?;
+        // A blocked Home destination is a write failure, not an index warning.
+        let documents = home.join("Documents");
+        fs::create_dir_all(&documents).unwrap();
+        let blocked = documents.join(role);
+        fs::write(&blocked, b"not a directory").unwrap();
+        send(&mut app, &mut runtime, owner, export.clone())?;
+        let failed = &app.provider_payload(owner)?.unwrap()["receipt"];
+        assert_eq!(failed, &json!({"status":"failed","reason":"write_failed"}));
+        assert_eq!(fs::read(&blocked).unwrap(), b"not a directory");
+        fs::remove_file(blocked).unwrap();
+
+        let index = app
+            .core
+            .data_dir(&app.apps[&owner].subject)?
+            .join(format!("{role}.json"));
+        let backup = index.with_extension("backup");
+        let original = fs::read(&index).unwrap();
+        fs::rename(&index, &backup).unwrap();
+        fs::create_dir(&index).unwrap();
+
+        send(&mut app, &mut runtime, owner, export.clone())?;
+        let state = app.provider_payload(owner)?.unwrap();
+        let receipt = &state["receipt"];
+        let file = receipt["file"].as_str().unwrap();
+        let bytes = fs::read(home.join(file)).unwrap();
+        assert_eq!(receipt["status"], "saved");
+        assert_eq!(receipt["bytes"], bytes.len());
+        assert_eq!(receipt["sha256"], format!("{:x}", Sha256::digest(&bytes)));
+        assert_eq!(receipt["warning"], "index_update_failed");
+        assert!(state["status"].as_str().unwrap().contains("index"));
+        assert!(app.status.contains("index") && !app.status.contains("Export failed"));
+        assert!(!receipt.to_string().contains(dir.path().to_str().unwrap()));
+        if owner == IMAGES {
+            let png = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap();
+            assert_eq!((png.width(), png.height()), (2, 3));
+        } else {
+            assert_eq!(
+                bytes,
+                "Passage for export.\n\n— proof.txt · proof.txt · passage 1\n".as_bytes()
+            );
+        }
+
+        // A user may have edited the exported copy before retrying.
+        fs::write(home.join(file), b"user edits").unwrap();
+        send(&mut app, &mut runtime, owner, export.clone())?;
+        let conflict = &app.provider_payload(owner)?.unwrap()["receipt"];
+        assert_eq!(conflict["status"], "conflict");
+        assert_eq!(conflict["warning"], "index_update_failed");
+        assert_eq!(fs::read(home.join(file)).unwrap(), b"user edits");
+        assert_eq!(fs::read(&backup).unwrap(), original);
+
+        fs::remove_dir(&index).unwrap();
+        fs::rename(&backup, &index).unwrap();
+        send(&mut app, &mut runtime, owner, export)?;
+        let clean = json!({"status":"conflict","file":file});
+        assert_eq!(app.provider_payload(owner)?.unwrap()["receipt"], clean);
+        let saved: Value = serde_json::from_slice(&fs::read(index).unwrap()).unwrap();
+        assert_eq!(saved["receipt"], clean);
+        assert_eq!(fs::read(home.join(file)).unwrap(), b"user edits");
+    }
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires node tools/build.mjs --foundation --profile=release"]
+fn release_media_exports_show_saved_receipts_and_index_warnings() -> Result<(), String> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sources = Sources::load(
+        &root.join("dist"),
+        "release",
+        &root.join("apps/foundation/welcome.xml"),
+    )?;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("library");
+    let spaces = Workspace::native_spaces(home.clone(), dir.path().join("system"))?;
+    image::RgbImage::new(3, 2)
+        .save(home.join("proof.png"))
+        .unwrap();
+    fs::write(home.join("proof.txt"), "Passage for export.\n").unwrap();
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces)?;
+    for (owner, prefix, edit) in [
+        (IMAGES, "image", "image-rotate"),
+        (BOOKS, "book", "book-excerpt"),
+    ] {
+        let role = APPS[owner];
+        let index = app
+            .core
+            .data_dir(&app.apps[&owner].subject)?
+            .join(format!("{role}.json"));
+        for id in [
+            format!("nav-{role}"),
+            format!("{prefix}-import"),
+            edit.into(),
+            format!("{prefix}-export"),
+        ] {
+            if id.ends_with("-export") {
+                fs::rename(&index, index.with_extension("backup")).unwrap();
+                fs::create_dir(&index).unwrap();
+            }
+            let mut event = gesture(&app, &id, Value::Null);
+            event.public_id = Some(id);
+            event.value = None;
+            app.dispatch(&mut runtime, &[event])?;
+        }
+        let scene = app.scene();
+        for id in [format!("{prefix}-status"), "shell-status".into()] {
+            let text = scene.text_content(scene.find_by_public_id(&id).unwrap());
+            assert!(
+                text.contains("index") && !text.contains("Export failed"),
+                "{text}"
+            );
+        }
+        let id = scene
+            .find_by_public_id(&format!("{prefix}-receipt"))
+            .unwrap();
+        let node = scene.node(id).unwrap();
+        let receipt: Value = serde_json::from_str(node.attrs["value"].as_str().unwrap()).unwrap();
+        let bytes = fs::read(home.join(receipt["file"].as_str().unwrap())).unwrap();
+        assert_eq!(receipt["status"], "saved");
+        assert_eq!(receipt["warning"], "index_update_failed");
+        assert_eq!(receipt["bytes"], bytes.len());
+        assert_eq!(receipt["sha256"], format!("{:x}", Sha256::digest(&bytes)));
+        assert!(scene.text_content(id).contains("Saved to"));
+    }
+    app.close(&mut runtime);
+    Ok(())
+}

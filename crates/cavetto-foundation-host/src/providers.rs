@@ -220,6 +220,43 @@ fn write_state<T: Serialize>(dir: &Path, file: &str, state: &T) -> Result<(), St
     storage::write_private(&dir.join(file), &bytes).map_err(err_msg)
 }
 
+fn write_export(core: &Core, file: &str, bytes: &[u8], saved: String) -> (String, Option<Value>) {
+    let (status, receipt) = match core.write_home_file(file, bytes) {
+        Ok(entry) => (
+            saved,
+            json!({"status":"saved","file":entry.relative_path,"bytes":entry.bytes,"sha256":entry.sha256}),
+        ),
+        Err(error) if error.starts_with("conflict:") => (
+            "Already exists. Existing file unchanged.".into(),
+            json!({"status":"conflict","file":file}),
+        ),
+        Err(_) => (
+            "Export failed".into(),
+            json!({"status":"failed","reason":"write_failed"}),
+        ),
+    };
+    (status, Some(receipt))
+}
+
+// The private index is written after Home has settled the export. Its failure
+// cannot undo publication or turn a no-clobber conflict into a failed write.
+fn finish_export(
+    index: Result<(), String>,
+    status: &mut String,
+    receipt: Option<&mut Value>,
+) -> Result<(), String> {
+    if let Err(error) = index {
+        let Some(result) =
+            receipt.filter(|r| matches!(r["status"].as_str(), Some("saved" | "conflict")))
+        else {
+            return Err(error);
+        };
+        result["warning"] = json!("index_update_failed");
+        status.push_str(" · Could not update the library index.");
+    }
+    Ok(())
+}
+
 fn load_state<T: for<'de> Deserialize<'de> + Default>(dir: &Path, file: &str) -> Result<T, String> {
     match read_index(dir, file)? {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(err_msg),
@@ -591,23 +628,9 @@ impl ImagesState {
         let data = record.read(business)?;
         let png = export_png(&data, &Self::entry(&record))?;
         let file = format!("Documents/images/image-{}.png", record.id);
-        match core.write_home_file(&file, &png) {
-            Ok(entry) => {
-                self.receipt = Some(
-                    json!({"status":"saved","file":entry.relative_path,"bytes":entry.bytes,"sha256":entry.sha256}),
-                );
-                self.status = format!("Exported · {}", record.name);
-            }
-            Err(error) if error.starts_with("conflict:") => {
-                self.receipt = Some(json!({"status":"conflict","file":file}));
-                self.status = "Already exists. Existing file unchanged.".into();
-            }
-            Err(error) => {
-                self.receipt = Some(json!({"status":"failed","reason":error}));
-                self.status = "Export failed".into();
-            }
-        }
-        self.save(business)
+        (self.status, self.receipt) =
+            write_export(core, &file, &png, format!("Exported · {}", record.name));
+        finish_export(self.save(business), &mut self.status, self.receipt.as_mut())
     }
 
     pub fn remove(&mut self, business: &Path, id: &str) -> Result<(), String> {
@@ -917,23 +940,9 @@ impl BooksState {
             "Documents/books/excerpt-{}.md",
             &digest(text.as_bytes())[..12]
         );
-        match core.write_home_file(&name, text.as_bytes()) {
-            Ok(entry) => {
-                self.receipt = Some(
-                    json!({"status":"saved","file":entry.relative_path,"bytes":entry.bytes,"sha256":entry.sha256}),
-                );
-                self.status = "Excerpt exported".into();
-            }
-            Err(error) if error.starts_with("conflict:") => {
-                self.receipt = Some(json!({"status":"conflict","file":name}));
-                self.status = "Already exists. Existing file unchanged.".into();
-            }
-            Err(reason) => {
-                self.receipt = Some(json!({"status":"failed","reason":reason}));
-                self.status = "Export failed".into();
-            }
-        }
-        self.save(business)
+        (self.status, self.receipt) =
+            write_export(core, &name, text.as_bytes(), "Excerpt exported".into());
+        finish_export(self.save(business), &mut self.status, self.receipt.as_mut())
     }
 
     pub fn remove(&mut self, business: &Path, id: &str) -> Result<(), String> {
