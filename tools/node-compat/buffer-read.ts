@@ -1,8 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Node validates Buffer read offsets explicitly. buffer@6 coerces them with
 // >>> 0 and reports its own RangeError messages.
-import {Buffer} from "buffer";
-import {inspect} from "node:util";
+import {received} from "./argument-errors.ts";
 
 type Reader = (this: Uint8Array, ...args: unknown[]) => unknown;
 type ReadName =
@@ -35,28 +34,6 @@ const definitions: ReadonlyArray<readonly [ReadName, number | null, Kind]> = [
   ["readBigUInt64LE", 8, "big"], ["readBigUInt64BE", 8, "big"],
   ["readBigInt64LE", 8, "big"], ["readBigInt64BE", 8, "big"],
 ];
-
-function received(value: unknown): string {
-  if (value === null) return "null";
-  if (value === undefined) return "undefined";
-  switch (typeof value) {
-    case "string": return "type string ('" + value + "')";
-    case "function": return "function " + value.name;
-    case "object": {
-      const record = value as {constructor?: {name?: string}};
-      const name = record.constructor?.name;
-      if (name) return "an instance of " + name;
-      if (Object.keys(value).length === 0 && Object.getOwnPropertySymbols(value).length === 0) {
-        return "[Object: null prototype] {}";
-      }
-      return inspect(value).replace(/\n/g, " ");
-    }
-    case "number": return String(value);
-    case "bigint": return "type bigint (" + value + "n)";
-    case "symbol": return "type symbol (" + String(value) + ")";
-    default: return "type " + typeof value + " (" + String(value) + ")";
-  }
-}
 
 function invalidArgType(name: string, value: unknown): TypeError {
   return Object.assign(

@@ -32,7 +32,7 @@ function capture(fn){
 function run(){
   const state={};
   const data=Buffer.from([0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0a]);
-  const input=[undefined,'','0',null,{},[],()=>{},true,false,NaN,1.01,-1,Infinity,-Infinity,-4294967295,10,4294967296,'x',1.5,2**33,-(2**40),1e21,-0];
+  const input=[Object.assign(Object.create(null),{x:1}),undefined,'','0',null,{},[],()=>{},true,false,NaN,1.01,-1,Infinity,-Infinity,-4294967295,10,4294967296,'x',1.5,2**33,-(2**40),1e21,-0];
   const weird=[Symbol('s'),1n,new Number(1),Object.create(null)];
   const fixed=['readUInt8','readUint8','readUInt16BE','readUInt16LE','readUInt32BE','readUInt32LE','readInt8','readInt16BE','readInt16LE','readInt32BE','readInt32LE','readFloatBE','readFloatLE','readDoubleBE','readDoubleLE','readBigUInt64BE','readBigUInt64LE','readBigUint64LE','readBigInt64BE','readBigInt64LE'];
   state.fixed={};
