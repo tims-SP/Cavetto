@@ -4,6 +4,19 @@ const crypto=require('node:crypto');
 const {AsyncLocalStorage}=require('node:async_hooks'),jose=require('jose'),{AsyncLocalStorageContextManager}=require('@opentelemetry/context-async-hooks'),otel=require('@opentelemetry/api');
 const check=(v,m)=>{if(!v)throw Error(m)};
 {
+  const {addAbortListener} = require("node:events");
+  const qs = require("node:querystring");
+  const ac = new AbortController();
+  let calls = 0, original, second;
+  ac.signal.addEventListener('abort', e => { original = e; e.stopImmediatePropagation(); });
+  const disposable = addAbortListener(ac.signal, e => { calls++; second = e; });
+  ac.abort();
+  check(original?.target === ac.signal && original === second && calls === 1, "addAbortListener target");
+  disposable[Symbol.dispose]();
+  check(qs.parse("aaab=cc","aab","=").aaab === "cc", "querystring partial delimiter");
+  check(qs.parse("a+b=c+d",undefined,undefined,{decodeURIComponent:s=>s})["a%20b"]==="c%20d", "querystring decode");
+}
+{
   const {PassThrough} = require('node:stream');
   const {createInterface} = require('node:readline');
   const {stripVTControlCharacters} = require('node:util');
