@@ -418,7 +418,7 @@ impl Tree {
         self.text(card, &description, 14, INK);
     }
 
-    fn package(&mut self, parent: u64, draft: &Draft) {
+    fn package(&mut self, parent: u64, draft: &Draft, running: bool) {
         if let Some(review) = draft.review() {
             let card = self.card(parent);
             self.text(
@@ -460,6 +460,12 @@ impl Tree {
                 self.text(card, "Restore the exact installed file. This keeps the selected version, settings and private data.", 14, INK);
             }
             self.text(parent, "Check the full fingerprint against a source you trust before continuing. A valid signature alone cannot identify a publisher.", 15, INK);
+            if running {
+                self.text(parent, super::CLOSE_APP, 15, DIM);
+                let row = self.row(parent);
+                self.button(row, "Cancel", Action::Library, Tone::Normal);
+                return;
+            }
             let row = self.row(parent);
             self.button(row, "Cancel", Action::Library, Tone::Normal);
             let label = match review {
@@ -518,7 +524,7 @@ impl Tree {
         }
     }
 
-    fn details(&mut self, parent: u64, entry: &Entry, pending: Option<Change>) {
+    fn details(&mut self, parent: u64, entry: &Entry, pending: Option<Change>, running: bool) {
         let status = &entry.status;
         let card = self.card(parent);
         if let Some(info) = &entry.info {
@@ -535,6 +541,12 @@ impl Tree {
             } else {
                 self.text(card, "Uninstalled. Private app data was kept.", 14, DIM);
             }
+        }
+        if running {
+            self.text(parent, super::CLOSE_APP, 15, DIM);
+            let row = self.row(parent);
+            self.button(row, "Back", Action::Library, Tone::Primary);
+            return;
         }
         if let Some(change) = pending {
             self.text(parent, change.label(status), 18, INK);
@@ -652,12 +664,22 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
                 let row = tree.row(root);
                 tree.button(row, "Try again", Action::Library, Tone::Primary);
             }
-            Page::Review(draft) => tree.package(root, draft),
-            Page::Details { index, pending } => tree.details(
+            Page::Review(draft) => tree.package(
                 root,
-                manager.library.get(*index).ok_or("missing selection")?,
-                pending.as_ref().map(|request| request.change),
+                draft,
+                draft
+                    .review()
+                    .is_some_and(|review| manager.children.contains_key(&review.app().id)),
             ),
+            Page::Details { index, pending } => {
+                let entry = manager.library.get(*index).ok_or("missing selection")?;
+                tree.details(
+                    root,
+                    entry,
+                    pending.as_ref().map(|request| request.change),
+                    manager.children.contains_key(&entry.status.id),
+                )
+            }
         }
     }
     let mut scene = Scene::default();

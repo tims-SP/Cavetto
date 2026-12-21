@@ -56,6 +56,8 @@ enum Page {
     },
 }
 
+const CLOSE_APP: &str = "Close this app to make changes.";
+
 struct Manager {
     root: PathBuf,
     library: Vec<Entry>,
@@ -128,6 +130,12 @@ impl Manager {
             }
             (Action::Verify, Page::Review(draft)) => draft.verify(&self.root)?,
             (Action::Approve, Page::Review(draft)) => {
+                ensure!(
+                    !draft
+                        .review()
+                        .is_some_and(|review| self.children.contains_key(&review.app().id)),
+                    CLOSE_APP
+                );
                 self.notice = draft.commit(&self.root)?.into();
                 self.reload()?;
             }
@@ -159,6 +167,7 @@ impl Manager {
                     .library
                     .get(*index)
                     .context("Refresh the application list.")?;
+                ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
                 *pending = Some(entry.request(&self.root, change)?);
             }
             (Action::Cancel, Page::Details { pending, .. }) => *pending = None,
@@ -170,6 +179,7 @@ impl Manager {
                     .library
                     .get(*index)
                     .context("Refresh the list before changing this app.")?;
+                ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
                 self.notice = entry.apply(&self.root, change)?.into();
                 self.reload()?;
             }
@@ -222,10 +232,21 @@ impl Manager {
         }
         let count = self.children.len();
         let mut failed = false;
-        self.children.retain(|_, child| match child.try_wait() {
+        let mut selected = match self.page {
+            Page::Details {
+                index,
+                pending: None,
+            } => self.library.get(index).map(|entry| entry.status.id.clone()),
+            _ => None,
+        };
+        let mut closed = None;
+        self.children.retain(|id, child| match child.try_wait() {
             Ok(None) => true,
             result => {
                 failed |= !matches!(result, Ok(Some(status)) if status.success());
+                if selected.as_ref() == Some(id) {
+                    closed = selected.take();
+                }
                 false
             }
         });
@@ -234,8 +255,16 @@ impl Manager {
         }
         // Never replace the selected record behind a confirmation.
         let library = matches!(self.page, Page::Library);
-        if library {
+        if library || closed.is_some() {
             self.reload()?;
+            if let Some(id) = closed {
+                if let Some(index) = self.library.iter().position(|entry| entry.status.id == id) {
+                    self.page = Page::Details {
+                        index,
+                        pending: None,
+                    };
+                }
+            }
         }
         if failed {
             bail!(

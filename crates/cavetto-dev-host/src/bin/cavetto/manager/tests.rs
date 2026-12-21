@@ -171,3 +171,49 @@ fn a_double_click_is_not_a_second_confirmation() {
     ));
     assert!(repeated_activation(Some((now, None)), now, None));
 }
+
+#[test]
+fn a_running_child_must_be_closed_before_removal_and_poll_clears_it() -> Result<()> {
+    let root = profile();
+    let file = save(&root, "keep");
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .arg("--list")
+        .stdout(std::process::Stdio::null())
+        .spawn()?;
+    child.wait()?;
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    manager.act(Action::Details(0))?;
+    manager.children.insert(APP.into(), child);
+    // A still-running child leaves the cached entry stale in memory.
+    manager.library[0].status.needs_confirmation = true;
+
+    let (_, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
+    assert!(!actions
+        .values()
+        .any(|action| matches!(action, Action::Request(_))));
+    assert!(manager
+        .act(Action::Request(Change::Remove(
+            UninstallLevel::RetainAppData
+        )))
+        .is_err());
+    assert_eq!(fs::read_to_string(&file)?, "keep");
+
+    assert!(manager.poll()?);
+    assert!(manager.children.is_empty());
+    // Polling re-reads the profile and refreshes the stale in-memory entry.
+    assert!(!manager.library[0].status.needs_confirmation);
+    let (_, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
+    assert!(actions
+        .values()
+        .any(|action| matches!(action, Action::Request(_))));
+
+    // The refreshed entry accepts a valid removal request that stays unapplied.
+    manager.act(Action::Request(Change::Remove(
+        UninstallLevel::RetainAppData,
+    )))?;
+    assert_eq!(manager.library.len(), 1);
+    assert_eq!(fs::read_to_string(&file)?, "keep");
+
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
