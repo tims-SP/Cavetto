@@ -1837,21 +1837,27 @@
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/stream-adapters.ts",
-        "tools/node-compat/stream-sources.cjs"
+        "tools/node-compat/stream-sources.cjs",
+        "tools/node-compat/web-readable.ts",
+        "tools/node-compat/stream-dispose.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
         "tools/node-compat/official-baseline.cjs",
         "tools/node-compat/portable-smoke.ts",
         "tools/node-compat/official-extra.mts",
-        "tools/node-compat/stream-state-interop.mts"
+        "tools/node-compat/stream-state-interop.mts",
+        "tools/node-compat/stream-web-bytes-interop.mts",
+        "tools/node-compat/stream-duplex-pair-interop.mts"
       ],
       "tested_surfaces": [
         "readable-stream 基础 Transform 管道",
         "可读、可写及双工流的事件键顺序、默认编码校验、暂停和恢复，以及管道写入抛错与重复结束回调",
         "官方样本中的 streaming 子集",
         "Readable.toWeb/fromWeb、Writable.toWeb",
-        "duplexPair 双向收发、结束、空写入和 cork"
+        "duplexPair 双向收发、结束、空写入和 cork",
+        "Readable.toWeb 和 Duplex.toWeb 共享字节流适配。对照 BYOB 分段读取、结束、取消、错误和旧别名 type。",
+        "Duplex.from 读写端错误传播、异步接收方提前返回、暂存写回调释放和异步销毁顺序。"
       ],
       "note": ""
     },
