@@ -2837,7 +2837,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "接受已有实例与线性内存，不开放动态编译。预打开目录仅支持名称和长度查询。定位、同步和元数据操作限应用传入的虚拟文件描述符。定位读写和调整长度受文件服务预算约束。未实现的路径、套接字、轮询和文件操作返回 ENOSYS。"
+        "接受已有实例与线性内存，不开放动态编译。预打开目录支持名称、长度和非递归 fd_readdir；按宿主顺序重新枚举，目录变动时不保证游标稳定。仅在可核对设备与 inode 身份的宿主枚举，缺少身份时返回 ENOSYS。定位、同步和元数据操作限应用传入的虚拟文件描述符。定位读写和调整长度受文件服务预算约束。未实现的路径、套接字、轮询和文件操作返回 ENOSYS。"
       ],
       "source_refs": [
         "tools/node-compat/wasi.ts",
@@ -2852,7 +2852,8 @@
       "tested_surfaces": [
         "选项校验、启动与初始化、参数和环境编码、内存增长、时钟、随机数、退出码",
         "finalizeBindings 可显式绑定导入内存",
-        "Linux 对照 preview1 和 unstable 的 fd_seek、fd_tell、fd_pread、fd_pwrite、fd_filestat_get、fd_filestat_set_size、fd_sync、fd_datasync、fd_allocate、fd_advise、fd_filestat_set_times、fd_renumber、fd_fdstat_get、fd_fdstat_set_flags、fd_fdstat_set_rights，验证只可收窄的实例权限、重编号、追加写和撤权后拒绝访问"
+        "Linux 对照 preview1 和 unstable 的 fd_seek、fd_tell、fd_pread、fd_pwrite、fd_filestat_get、fd_filestat_set_size、fd_sync、fd_datasync、fd_allocate、fd_advise、fd_filestat_set_times、fd_renumber、fd_fdstat_get、fd_fdstat_set_flags、fd_fdstat_set_rights，验证只可收窄的实例权限、重编号、追加写和撤权后拒绝访问",
+        "Linux 对照 Node 24.24.0 的 preview1 和 unstable fd_readdir，包括目录项布局、UTF-8 截断、64 位游标、边界、权限收窄与重编号；原生验证目录替换和撤权后不写入来宾内存"
       ],
       "note": ""
     },
