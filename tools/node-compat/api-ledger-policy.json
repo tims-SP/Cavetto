@@ -376,6 +376,7 @@
         "tools/node-compat/buffer-concat.ts",
         "tools/node-compat/buffer-search.ts",
         "tools/node-compat/buffer-read.ts",
+        "tools/node-compat/buffer-fill.ts",
         "tools/node-compat/buffer-write.ts",
         "tools/node-compat/buffer-inspect.ts",
         "tools/node-compat/argument-errors.ts"
@@ -390,6 +391,7 @@
         "tools/node-compat/buffer-concat-interop.mts",
         "tools/node-compat/buffer-search-interop.mts",
         "tools/node-compat/buffer-read-interop.mts",
+        "tools/node-compat/buffer-fill-interop.mts",
         "tools/node-compat/buffer-write-interop.mts",
         "tools/node-compat/buffer-inspect-interop.mts"
       ],
@@ -914,7 +916,8 @@
         "tools/node-compat/file-queue.ts",
         "tools/node-compat/bridge.cjs",
         "tools/node-compat/directory-interop.mts",
-        "tools/node-compat/descriptor-interop.mts"
+        "tools/node-compat/descriptor-interop.mts",
+        "tools/node-compat/readfile-buffer-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -976,7 +979,8 @@
         "tools/node-compat/fs-handles.cjs",
         "crates/cavetto-spidermonkey/src/node_tasks/links.rs",
         "tools/node-compat/directory-interop.mts",
-        "tools/node-compat/descriptor-interop.mts"
+        "tools/node-compat/descriptor-interop.mts",
+        "tools/node-compat/readfile-buffer-interop.mts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
