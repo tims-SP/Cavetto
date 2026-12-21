@@ -334,7 +334,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
             </column>
           </Show>
           <column width={396} flexGrow={4} flexShrink={1} minWidth={236} gap={12}>
-            <label id="article-title" width="full" fontSize={24} fontWeight="bold" color={theme().ink}>
+            <label id="article-title" selectable width="full" fontSize={24} fontWeight="bold" color={theme().ink}>
               {article()?.title || ""}
             </label>
             <row justify="between" align="center" flexWrap={true} gap={8}>
@@ -365,7 +365,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
                 </Action>
               </Show>
             </row>
-            <label id="article-body" width="full" fontSize={size()} color={theme().ink}>{pages()[page()] || ""}</label>
+            <label id="article-body" selectable width="full" fontSize={size()} color={theme().ink}>{pages()[page()] || ""}</label>
           </column>
         </row>
       </Show>

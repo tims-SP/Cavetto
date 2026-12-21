@@ -323,7 +323,8 @@ start<FileState>({ files: [] }, (state, request) => {
               <FilterSummary id="file" count={matches().length} onClear={clear} />
             </Show>
           </Show>
-          <label id="file-list" width="full" color={state().listError ? theme().bad : theme().ink}>{listing()}</label>
+          <label id="file-list" selectable={!state().listError && matches().length > 0}
+            width="full" color={state().listError ? theme().bad : theme().ink}>{listing()}</label>
         </column>
         <Show when={state().storage}>
           <column id="storage-spaces-panel" width={232} minWidth={0} flexGrow={1} flexShrink={1}

@@ -138,7 +138,8 @@ start<BoardState>({ items: [] }, (state, request) => {
               </column>
             </Show>
             <column width={368} flexGrow={3} flexShrink={1} minWidth={236} gap={12} padding={2}>
-              <label id="board-title" width="full" color={theme().ink} fontWeight="bold" fontSize={24}>
+              <label id="board-title" selectable={item()?.canRead === true}
+                width="full" color={theme().ink} fontWeight="bold" fontSize={24}>
                 {item()?.title}
               </label>
               <row flexWrap={true} gap={8} align="center" justify="between">
