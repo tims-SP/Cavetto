@@ -173,7 +173,7 @@ jobs:
               readline-pause readline-terminal readline-display readline-cursor \
               readline-construct readline-options readline-edit readline-navigation readline-history readline-words \
               readline-actions readline-prompt readline-question readline-clear repl-history util-vt events-abort decoder-state timer-refresh timer-nexttick timer-phase idle stream-state readline-kill http2-duplex child-print timer-delay timer-promisify timer-abort querystring-boundaries querystring-matrix buffer-search \
-              buffer-concat buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
+              descriptor directory buffer-concat buffer-read buffer-write buffer-inspect url-invalid assert-error-fields \
               child-programs child-diagnostics module-import-trace; do
             node "tools/node-compat/$probe-interop.mts" "$exe" node-official > "results/node-compat/$probe-interop.json"
           done
@@ -214,6 +214,13 @@ jobs:
           node tools/node-compat/official-extra.mts node-official "$exe" tls-socket-constructor-alpn-options-parsing tls-alpn-callback-sync-write tls-alpn-callback-sync-end tls-server-connection-server > results/node-compat/tls-wrap.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" events-once events-add-abort-listener events-listener-count-with-listener events-getmaxlisteners events-list readline-line-separators readline-input-onerror > results/node-compat/input-events.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" diagnostics-channel-bind-store diagnostics-channel-udp diagnostics-channel-worker-threads worker-event diagnostics-channel-tracing-channel-promise-unhandled diagnostics-channel-symbol-named diagnostics-channel-tracing-channel-callback diagnostics-channel-tracing-channel-callback-early-exit diagnostics-channel-tracing-channel-promise-early-exit diagnostics-channel-tracing-channel-args-types diagnostics-channel-has-subscribers diagnostics-channel-tracing-channel-callback-default-context diagnostics-channel-tracing-channel-callback-error diagnostics-channel-tracing-channel-sync-run-stores diagnostics-channel-tracing-channel-sync-early-exit diagnostics-channel-tracing-channel-sync-error diagnostics-channel-tracing-channel-sync > results/node-compat/diagnostics-channel.jsonl
+          node tools/node-compat/official-extra.mts node-official "$exe" \
+            fs-read-empty-buffer fs-read-file-assert-encoding fs-read-offset-null fs-read-optional-params \
+            fs-promises-exists fs-promises-file-handle-dispose fs-internal-assertencoding fs-makeStatsCallback \
+            fs-filehandle-use-after-close fs-empty-readStream buffer-set-inspect-max-bytes buffer-tojson \
+            buffer-fakes buffer-of-no-deprecation buffer-new fs-read-type fs-read-zero-length \
+            fs-readSync-optional-params fs-read-promises-optional-params fs-promises-file-handle-stat \
+            fs-promises-file-handle-read > results/node-compat/descriptor-files.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" stream-event-names stream-err-multiple-callback-construction stream-pipe-objectmode-to-non-objectmode stream-readable-default-encoding > results/node-compat/stream-state.jsonl
           TERM=xterm node tools/node-compat/official-extra.mts node-official "$exe" readline-csi readline-promises-csi readline-tab-complete readline-promises-tab-complete readline-interface readline-promises-interface > results/node-compat/readline-terminal.jsonl
           node tools/node-compat/official-extra.mts node-official "$exe" http2-generic-streams-sendfile > results/node-compat/http2-duplex-file.jsonl
