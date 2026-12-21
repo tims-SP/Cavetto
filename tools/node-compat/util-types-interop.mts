@@ -52,6 +52,53 @@ const script=String.raw`'use strict';
     revoke();
     check("revoked",proxy);
   }
+  {
+    const asyncFn=async function(){};
+    const genFn=function*(){};
+    const asyncGenFn=async function*(){};
+    const asyncArrow=async()=>{};
+    const asyncMethod={async m(){}}.m;
+    const genMethod={*m(){}}.m;
+    const commentFn=function(/* async */){};
+    class Cls{async m(){} *g(){} static async s(){}}
+    const clsAsync=new Cls().m;
+    const clsGen=Cls.prototype.g;
+    const bound=asyncFn.bind(null);
+    const callable=new Proxy(function(){},{});
+    const asyncCallable=new Proxy(async function(){},{});
+    function makeGen(){return (function*(){yield 1;yield 2;})();}
+    const g0=makeGen();
+    const gYield=makeGen().next();
+    const gMid=makeGen();
+    const it=gMid[Symbol.iterator]();
+    const genItAfter=it.next();
+    const gDone=makeGen();gDone.next();gDone.next();gDone.next();
+    const ag0=(async function*(){yield 1;})();
+    const renamed=function*(){};Object.defineProperty(renamed,Symbol.toStringTag,{value:"AsyncFunction",configurable:true});
+    const forgedTag={[Symbol.toStringTag]:"AsyncFunction"};
+    const forgedGenTag={[Symbol.toStringTag]:"GeneratorFunction"};
+    const forgedGenObjTag={[Symbol.toStringTag]:"Generator"};
+    const protoAsync=Object.create(Object.getPrototypeOf(asyncFn));
+    const protoGen=Object.create(Object.getPrototypeOf(genFn));
+    const throwingTag={get [Symbol.toStringTag](){throw Error("tag");}};
+    const throwingProxy=new Proxy({},{get(){throw Error("get");},getPrototypeOf(){throw Error("proto");}});
+    const rows=[
+      ["ordinary async name",{async(){}}.async], ["async parameter",async=>async],
+      ["async arrow parameter",async arg=>arg], ["async generator method",{async *items(){}}.items],
+      ["generator comments",function /* before */ /* middle */ * (){}],
+      ["async generator comments",async /* keyword */ function /* star */ *(){}],
+      ["proxy-generator",new Proxy(g0,{})], ["class",Cls],
+      ["async",asyncFn],["gen",genFn],["asyncGen",asyncGenFn],["asyncArrow",asyncArrow],
+      ["asyncMethod",asyncMethod],["genMethod",genMethod],["comment",commentFn],["clsAsync",clsAsync],
+      ["clsGen",clsGen],["bound",bound],["callable",callable],["asyncCallable",asyncCallable],
+      ["g0",g0],["gYield",gYield],["gMid",gMid],["genItAfter",genItAfter],["gDone",gDone],
+      ["ag0",ag0],["renamed",renamed],["forgedTag",forgedTag],["forgedGenTag",forgedGenTag],
+      ["forgedGenObjTag",forgedGenObjTag],["protoAsync",protoAsync],["protoGen",protoGen],
+      ["throwingTag",throwingTag],["throwingProxy",throwingProxy],["null",null],
+    ];
+    for(const [label,x] of rows)trace.push([label,t.isAsyncFunction(x),t.isGeneratorFunction(x),t.isGeneratorObject(x)]);
+    trace.push(["cursor",g0.next().value,gMid.next().value,gDone.next().done]);
+  }
   const proxyCases = [
     ["plain", {}],
     ["forged-module", Object.defineProperty({}, Symbol.toStringTag, { value: "Module" })],
@@ -92,6 +139,7 @@ try{
     ["plain",false,false],["forged-module",false,false],["proxy-throwing",true,false],
     ["proxy-function",true,false],["nested-proxy",true,false],["revoked-proxy",true,false],
   ]);
+  assert.deepEqual(ref.at(-10),["cursor",1,2,true]);
   assert.deepEqual(ref.slice(-3),[["iterators",[1,2],1],["thenable",false],["private","undefined"]]);
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
