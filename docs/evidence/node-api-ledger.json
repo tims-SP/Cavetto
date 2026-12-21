@@ -2849,6 +2849,7 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
+        "Worker 文件读操作仅限显式转移的 FileHandle。单帧 24 KiB，每线程 8 个并发读，readFile 上限 8 MiB。尚未提供按路径打开、写入及完整 fs 命名空间。",
         "Worker 仅运行预打包条目，支持构建期收集的字符串字面量和无插值模板。退出码可回传父线程。workerData 可携带共享缓冲区和非对称密钥。后续消息支持 JSON 和显式移交的 BoundSocket，尚未支持任意结构化克隆。",
         "排除 VM 上下文迁移、V8 堆限制、快照及 V8 性能剖析格式，保留通用线程和消息语义",
         "线程名称为逻辑名称。克隆标记遍历数据属性但不预读访问器返回值，未支持完整转移列表。",
@@ -2859,6 +2860,10 @@
         "只支持线程栈，原生分配下限为 2 MiB，未实现 V8 堆和代码区选项。"
       ],
       "source_refs": [
+        "tools/node-compat/worker-files.ts",
+        "tools/node-compat/file-transfer.ts",
+        "tools/node-compat/thread-file-host.ts",
+        "tools/node-compat/thread-file-protocol.ts",
         "tools/node-compat/worker-threads.ts",
         "tools/node-compat/child-port.ts",
         "tools/node-compat/worker-exit.ts",
@@ -2894,6 +2899,10 @@
         "tools/node-compat/worker-stdio.ts"
       ],
       "evidence": [
+        "tools/node-compat/worker-file-fixture.cjs",
+        "tools/node-compat/worker-file-return-fixture.cjs",
+        "tools/node-compat/worker-file-revoke.cjs",
+        "crates/cavetto-spidermonkey/tests/node_fs.rs",
         "docs/specs/node-compat.md",
         "tools/node-compat/README.md",
         "tests/node/application.ts",
@@ -2914,6 +2923,7 @@
         "tools/node-compat/worker-limits-fixture.cjs"
       ],
       "tested_surfaces": [
+        "workerData 及 postMessage 双向移交 FileHandle，别名、游标、忙碌拒绝、分块流读取、关闭及在子线程读取前撤权",
         "Worker 构造时同步发布 worker_threads，下一轮 nextTick 派发 process 的 worker 事件。线程编号与其他资源句柄分开分配。",
         "预打包 Worker 计算、启动参数的内存共享与副本、MessageChannel、receiveMessageOnPort 和消息副本",
         "线程名称、引用计数、消息端口构造、接收消息、标记不可克隆或转移的对象",
