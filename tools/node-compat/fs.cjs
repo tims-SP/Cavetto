@@ -1,6 +1,6 @@
 // All file paths are virtual paths under the operator-granted app directory.
 const {Buffer}=require('buffer');
-const {Dir,dirOptions}=require('./fs-directory.ts');
+const {Dir,dirOptions,assertEncoding}=require('./fs-directory.ts');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const encoding=o=>typeof o==='string'?o:o?.encoding;
 const {received}=require('./argument-errors.ts');
@@ -135,13 +135,26 @@ function statOptions(run, options) {
  }
 }
 function copyOptions(mode) {
+ if(typeof mode!=='number')throw require('./module-errors.ts').invalidType('mode','number',mode);
  if(mode!==0 && mode!==1) throw Object.assign(Error('unsupported copy mode'),{code:'ENOTSUP'});
  return {flag:mode===1?'wx':'w'};
+}
+let warnedTemplate=false;
+function tempPrefix(prefix,o){
+ assertEncoding(o);
+ if(prefix instanceof Uint8Array&&!Buffer.isBuffer(prefix))prefix=Buffer.from(prefix);
+ const text=rawPath(prefix,'prefix');
+ if(!warnedTemplate&&text.endsWith('X')){
+  warnedTemplate=true;
+  process.emitWarning('mkdtemp() templates ending with X are not portable. For details see: https://nodejs.org/api/fs.html');
+ }
+ return Buffer.isBuffer(prefix)?prefix:text;
 }
 function temporary(prefix) {
  const chars='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
  const bytes=globalThis.crypto.getRandomValues(new Uint8Array(6));
- return (typeof prefix==="string"?prefix:name(prefix))+Array.from(bytes,v=>chars[v%chars.length]).join('');
+ const suffix=Array.from(bytes,v=>chars[v%chars.length]).join('');
+ return Buffer.isBuffer(prefix)?Buffer.concat([prefix,Buffer.from(suffix)]):prefix+suffix;
 }
 function lengthOption(value) {
  if(!Number.isSafeInteger(value) || value<0) throw Object.assign(RangeError('invalid length'),{code:'ERR_OUT_OF_RANGE'});
@@ -204,7 +217,7 @@ const fs={
  lchmod:undefined,lchmodSync:undefined,
  linkSync(existing,path){s('link',...linkArgs(existing,path))},
  symlinkSync(target,path,type){s('symlink',...symlinkArgs(target,path,type))},
- readlinkSync(path,options){return encoded(s('readlink',path),options)},
+ readlinkSync(path,options){assertEncoding(options);return encoded(s('readlink',path),options)},
  chownSync(path,uid,gid){s('chown',name(path),...ownership(uid,gid))},
  lchownSync(path,uid,gid){s('lchown',name(path),...ownership(uid,gid))},
  statfsSync(p,o){return statfsCounters(s('statfs',p),o)},
@@ -219,13 +232,14 @@ const fs={
  statSync(p,o){return statOptions(()=>s('stat',p,o?.bigint===true),o)},
  lstatSync(p,o){return statOptions(()=>s('lstat',p,o?.bigint===true),o)},
  mkdirSync(p,o){return s('mkdir',p,o?.recursive===true,dirMode(o))??undefined},
- readdirSync(p,o){return listing(name(p),s('readdir',p,o?.recursive===true),o)},
+ readdirSync(p,o){assertEncoding(o);return listing(name(p),s('readdir',p,o?.recursive===true),o)},
  opendirSync(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),s('readdir',p,opts.recursive===true),opts)},
- realpathSync(p,o){return encoded(s('realpath',p),o)},
+ realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync(p,o){s('rm',p,o?.recursive===true,o?.force===true)},
  copyFileSync(p,q,mode=0){const options=copyOptions(mode);fs.writeFileSync(q,fs.readFileSync(p),options)},
  mkdtempSync(prefix,o){
+  prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){
    const path=temporary(prefix);
    try{fs.mkdirSync(path);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw e}
@@ -247,7 +261,7 @@ const fs={
 const promises={
  async link(existing,path){await a('link',...linkArgs(existing,path))},
  async symlink(target,path,type){await a('symlink',...symlinkArgs(target,path,type))},
- async readlink(path,options){return encoded(await a('readlink',path),options)},
+ async readlink(path,options){assertEncoding(options);return encoded(await a('readlink',path),options)},
  async chown(path,uid,gid){await a('chown',name(path),...ownership(uid,gid))},
  async lchown(path,uid,gid){await a('lchown',name(path),...ownership(uid,gid))},
  async statfs(p,o){return statfsCounters(await a('statfs',p),o)},
@@ -259,13 +273,14 @@ const promises={
  async appendFile(p,d,o){return promises.writeFile(p,d,{...(typeof o==='string'?{encoding:o}:o),flag:o?.flag||'a'})},
  stat(p,o){return statAsync('stat',p,o)},lstat(p,o){return statAsync('lstat',p,o)},
  async mkdir(p,o){return (await a('mkdir',p,o?.recursive===true,dirMode(o)))??undefined},
- async readdir(p,o){return listing(name(p),await a('readdir',p,o?.recursive===true),o)},
+ async readdir(p,o){assertEncoding(o);return listing(name(p),await a('readdir',p,o?.recursive===true),o)},
  async opendir(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),await a('readdir',p,opts.recursive===true),opts)},
- async realpath(p,o){return encoded(await a('realpath',p),o)},
+ async realpath(p,o){assertEncoding(o);return encoded(await a('realpath',p),o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
  async rm(p,o){await a('rm',p,o?.recursive===true,o?.force===true)},
  async copyFile(p,q,mode=0){const options=copyOptions(mode);await promises.writeFile(q,await promises.readFile(p),options)},
  async mkdtemp(prefix,o){
+  prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){
    const path=temporary(prefix);
    try{await promises.mkdir(path);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw e}
@@ -283,10 +298,12 @@ const promises={
   }
  }
 };
-for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(k==='opendir'){
+for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['opendir','mkdir','mkdtemp','unlink','rmdir'].includes(k)){
    if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
-   name(args[0]);
+   if(k==='mkdtemp')args[0]=tempPrefix(args[0],args[1]);
+   else name(args[0]);
   }
+  if(k==='readdir'||k==='realpath')assertEncoding(args[1]);
   if(k==='readdir'||k==='statfs'||k==='stat'||k==='lstat')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','rm','truncate','unlink','rmdir','rename','access'].includes(k))};
 // The Linux reference exposes undefined callback/sync lchmod properties.
 promises.lchmod=async()=>{throw Object.assign(Error('The lchmod() method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'})};
@@ -305,6 +322,7 @@ fs.symlink=(target,path,type,cb)=>{
 };
 fs.readlink=(path,options,cb)=>{
  if(typeof options==='function'){cb=options;options=undefined}
+ assertEncoding(options);
  const p=name(path);
  wrap(()=>promises.readlink(p,options),cb,false);
 };
@@ -324,7 +342,10 @@ promises.mkdtempDisposable=async(prefix,options)=>{
  const remove=()=>pending??=(promises.rm(absolute,{recursive:true,force:true}).catch(e=>{pending=undefined;throw e}));
  return {path,remove,[Symbol.asyncDispose]:remove};
 };
-fs.exists=(p,cb)=>promises.access(p).then(()=>cb(true),()=>cb(false));
+fs.exists=(p,cb)=>{
+  if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
+  promises.access(p).then(()=>cb(true),()=>cb(false));
+};
 // Unlike the error-first Node callbacks, exists reports a single boolean.
 Object.defineProperty(fs.exists,require("util").promisify.custom,{
   value: path=>new Promise(resolve=>fs.exists(path,resolve))
@@ -338,7 +359,7 @@ const watches = require('./fs-watch.ts');
 const polling=watches.polling(fs,()=>new Stats(0));
 fs.watchFile=(path,options,listener)=>polling.watchFile(name(path),options,listener);
 fs.unwatchFile=(path,listener)=>polling.unwatchFile(name(path),listener);
-fs.watch = (path, options, listener) => watches.watch(name(path), options, listener);
+fs.watch = (path, options, listener) => {assertEncoding(options);return watches.watch(name(path), options, listener)};
 promises.watch = (path, options) => watches.changes(name(path), options);
 promises.constants=fs.constants;
 for(const key of ['F_OK','R_OK','W_OK','X_OK'])Object.defineProperty(fs,key,{get(){return legacyConstant(key)},enumerable:true});
