@@ -30,7 +30,8 @@ class LineReader extends EventEmitter {
   #crAt = -Infinity;
   #prompt: string;
   #question: {answer: Answer; cancel?: (error: Error) => void; cleanup: () => void} | undefined;
-  #closed = false;
+  declare closed?: boolean;
+  declare paused?: boolean;
   #iterator: AsyncIterableIterator<string> | undefined;
   line = "";
   escapeCodeTimeout: number;
@@ -82,7 +83,7 @@ class LineReader extends EventEmitter {
     if (!text) return;
     let start = text[0] === "\n" && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.#crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
-    for (let i = start; i < text.length && !this.#closed; i++) {
+    for (let i = start; i < text.length && !this.closed; i++) {
       if (this.terminal && text[i] !== "\n" && text[i] !== "\r") {
         if (text[i] === "\x04") { this.endInput(); return; }
         if (text[i] === "\x7f" || text[i] === "\b") {
@@ -112,14 +113,14 @@ class LineReader extends EventEmitter {
       start = i + 1;
       this.#emitLine();
     }
-    if (!this.#closed) this.line += text.slice(start);
+    if (!this.closed) this.line += text.slice(start);
   };
   protected endInput() { if (!this.line) this.close(); }
   #onClose = () => this.close();
   close() {
-    if (this.#closed) return;
-    this.#closed = true;
-    this.input.pause();
+    if (this.closed) return;
+    this.pause();
+    this.closed = true;
     this.input.removeListener("error", this.#fail);
     this.input.removeListener("end", this.#end);
     this.input.removeListener("data", this.#data);
@@ -134,13 +135,27 @@ class LineReader extends EventEmitter {
   getPrompt() { return this.#prompt; }
   prompt() { this.resume(); this.output?.write(this.#prompt); }
   write(data: string | Buffer) { this.resume(); this.#data(data); }
-  pause() { this.input.pause(); this.emit("pause"); return this; }
-  resume() { this.input.resume(); this.emit("resume"); return this; }
+  pause() {
+    if (this.closed) throw Object.assign(new Error("readline was closed"), {code: "ERR_USE_AFTER_CLOSE"});
+    if (this.paused) return;
+    this.input.pause();
+    this.paused = true;
+    this.emit("pause");
+    return this;
+  }
+  resume() {
+    if (this.closed) throw Object.assign(new Error("readline was closed"), {code: "ERR_USE_AFTER_CLOSE"});
+    if (!this.paused) return;
+    this.input.resume();
+    this.paused = false;
+    this.emit("resume");
+    return this;
+  }
   [Symbol.asyncIterator]() {
     return this.#iterator ??= onLine(this);
   }
   protected ask(prompt: string, options: QuestionOptions, answer: Answer, cancel?: (error: Error) => void) {
-    if (this.#closed || this.#question) {
+    if (this.closed || this.#question) {
       throw Object.assign(new Error("Question unavailable"), {code: "ERR_USE_AFTER_CLOSE"});
     }
     const {signal} = options;

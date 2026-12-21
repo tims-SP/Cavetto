@@ -148,7 +148,9 @@ function privateQueue<T>(
         const value = queue.shift()!;
         if (paused && queue.length < low) {
           paused = false;
-          (target as Emitter & {resume(): void}).resume();
+          // Already queued events survive close. Draining them must not
+          // resume a closed source (readline rejects that operation).
+          if (!closed) (target as Emitter & {resume(): void}).resume();
         }
         return {done: false, value};
       }

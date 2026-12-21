@@ -28,6 +28,17 @@ function snapshot(iterator){
 
 async function run(){
   const state={};
+  const source=new EventEmitter();
+  const transitions=[];
+  source.pause=()=>transitions.push("pause");
+  source.resume=()=>transitions.push("resume");
+  const drained=on(source,"value",{close:["end"],highWaterMark:1});
+  source.emit("value",1);
+  source.emit("value",2);
+  source.emit("end");
+  const items=[];
+  for await(const [value] of drained) items.push(value);
+  state.closedQueue={items,transitions,data:snapshot(drained)};
 
   const ee=new EventEmitter();
   ee.pause=()=>ee.emit('pause');
