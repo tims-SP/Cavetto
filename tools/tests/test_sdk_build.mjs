@@ -27,6 +27,33 @@ async function project(t) {
   return { entry, output, map, manifest, build, dist: path.dirname(output) };
 }
 
+test("TSX keeps value import initialization but erases explicit type imports", async t => {
+  const vm = await import("node:vm");
+  const { dist } = await project(t);
+  const dir = path.dirname(dist);
+  const entry = path.join(dir, "main.tsx");
+  await fs.writeFile(path.join(dir, "register.ts"),
+    'export const marker = 1; Reflect.set(globalThis, "registered", true);');
+  await fs.writeFile(path.join(dir, "types.ts"),
+    'export type Count = number; throw new Error("type import executed");');
+  await fs.writeFile(entry, [
+    'import { marker } from "./register";',
+    'import type { Count } from "./types";',
+    'const value: typeof marker & Count = 1;',
+    'Reflect.set(globalThis, "value", value);',
+  ].join("\n"));
+  for (const profile of ["debug", "release"]) {
+    const output = path.join(dist, profile + ".js");
+    await buildApplication({ entry, output, artifactId: "imports", framework: "solid", profile });
+    const host = {};
+    vm.runInNewContext(await fs.readFile(output, "utf8"), host);
+    assert.equal(host.registered, true, profile);
+    assert.equal(host.value, 1);
+    const { modules } = JSON.parse(await fs.readFile(output + ".manifest.json", "utf8"));
+    assert.deepEqual(modules.map(m => path.basename(m.module_id)).sort(), ["main.tsx", "register.ts"]);
+  }
+});
+
 test("a Node loader can transform a module while preserving its input digest", async t => {
   const { entry, output, manifest } = await project(t);
   const original = await fs.readFile(entry, "utf8");

@@ -107,6 +107,8 @@ export function solidPlugin(release, renderer, digests) {
           plugins: [
             [fileURLToPath(import.meta.resolve("@babel/plugin-transform-typescript")), {
               isTSX: true, allExtensions: true, allowDeclareFields: true,
+              // Match verbatimModuleSyntax in the workspace and generated SDK projects.
+              onlyRemoveTypeImports: file.endsWith(".tsx"),
             }],
             [fileURLToPath(import.meta.resolve("@solidjs/babel-plugin")), {
               generate: "universal",
