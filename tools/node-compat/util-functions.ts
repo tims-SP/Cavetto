@@ -51,6 +51,58 @@ function callbackify(original: Function): Function {
   return callbackified;
 }
 
+const warnedCodes = new Set<string>();
+
+function validateString(name: string, value: unknown): void {
+  if (typeof value !== "string") {
+    throw Object.assign(new TypeError(`The "${name}" argument must be of type string. Received ${received(value)}`),
+      {code: "ERR_INVALID_ARG_TYPE"});
+  }
+}
+
+function wrapDeprecated(fn: Function, emit: () => void, modifyPrototype: boolean): Function {
+  const deprecated = function(this: unknown, ...args: unknown[]): unknown {
+    if (!process.noDeprecation) emit();
+    if (new.target) return Reflect.construct(fn, args, new.target);
+    return Reflect.apply(fn, this, args);
+  };
+  Object.defineProperty(deprecated, "name", {value:"deprecated", configurable:true});
+  const length = Object.getOwnPropertyDescriptor(fn, "length");
+  if (length) {
+    Object.defineProperty(deprecated, "length", {
+      value:length.value, writable:length.writable ?? false,
+      enumerable:length.enumerable ?? false, configurable:length.configurable ?? true,
+    });
+  }
+  if (modifyPrototype) {
+    Object.setPrototypeOf(deprecated, fn);
+    const prototype = fn.prototype;
+    if (prototype) {
+      Object.defineProperty(deprecated, "prototype",
+        {value:prototype, enumerable:false, writable:true, configurable:false});
+    }
+  }
+  return deprecated;
+}
+
+export function deprecate(fn: Function, message: string, code?: string, {modifyPrototype = true} = {}): Function {
+  if (code !== undefined) validateString("code", code);
+  let warned = false;
+  return wrapDeprecated(fn, () => {
+    if (warned) return;
+    warned = true;
+    if (code === "ExperimentalWarning") {
+      process.emitWarning(message, code);
+    } else if (code === undefined) {
+      process.emitWarning(message, "DeprecationWarning");
+    } else if (!warnedCodes.has(code)) {
+      warnedCodes.add(code);
+      process.emitWarning(message, "DeprecationWarning", code);
+    }
+  }, modifyPrototype);
+}
+
 Object.defineProperty(callbackify, "name", {value:"callbackify", configurable:true});
 Object.defineProperty(inherits, "name", {value:"inherits", configurable:true});
+Object.defineProperty(deprecate, "name", {value:"deprecate", configurable:true});
 export {callbackify};
