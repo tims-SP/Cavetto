@@ -3,6 +3,7 @@ import {inspect, type InspectOptions} from "node:util";
 
 const defaults = {colors:false,depth:2,numericSeparator:false,showHidden:false,customInspect:true};
 const legacyInspect = inspect;
+const objectKeys = Object.keys;
 const defaultOptions = legacyInspect.defaultOptions ?? defaults;
 
 function numeric(value:number | bigint, options: InspectOptions) {
@@ -325,7 +326,7 @@ export function display(value:unknown, options:InspectOptions):string {
       if (!d || !("value" in d) || d.value === value) break;
       elements.push(d.value);
     }
-    if (elements.length === value.length && Object.keys(value).length === value.length &&
+    if (elements.length === value.length && objectKeys(value).length === value.length &&
         elements.every(item=>item && typeof item === "object" && custom in item)) {
       const opts = {...options,depth:options.depth == null ? options.depth : options.depth-1};
       const fields = elements.map(item=>display(item,opts));
@@ -340,12 +341,12 @@ export function display(value:unknown, options:InspectOptions):string {
     return options.colors ? "\x1b[33m"+text+"\x1b[39m" : text;
   }
   if (options.compact === false && !options.showHidden && value && typeof value === "object" &&
-      Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length &&
-      Object.keys(value).every(key => {
+      Object.getPrototypeOf(value) === Object.prototype && objectKeys(value).length &&
+      objectKeys(value).every(key => {
         const d = Object.getOwnPropertyDescriptor(value,key);
         return d && "value" in d && (d.value === null || typeof d.value !== "object");
       })) return shallow(value,{...options,breakLength:0});
-  if(typeof value==="function" && !value.name && !options.showHidden && !Object.keys(value).length) return "[Function (anonymous)]";
+  if(typeof value==="function" && !value.name && !options.showHidden && !objectKeys(value).length) return "[Function (anonymous)]";
   if(value && typeof value==="object" && options.customInspect===false && Object.getOwnPropertySymbols(value).length &&
       Object.getPrototypeOf(value)===Object.prototype) return shallow(value,options);
   if (value && typeof value==="object" && options.customInspect!==false &&
@@ -426,7 +427,7 @@ function shallow(value:object,options:InspectOptions):string {
     }
     const item:unknown=d.value;
     const text=d.get ? (d.set?"[Getter/Setter]":"[Getter]") : d.set ? "[Setter]" :
-      item && typeof item==="object" && Object.keys(item).length ?
+      item && typeof item==="object" && objectKeys(item).length ?
       (Array.isArray(item) ? "[Array]" : "[Object]") : display(item,opts);
     fields.push(label+text);
   }

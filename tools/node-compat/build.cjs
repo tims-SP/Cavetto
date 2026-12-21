@@ -38,6 +38,15 @@ function makeBoot(web) {
   return {
     name: "shared-pure-modules",
     setup(build) {
+      // The pinned util fallback enumerates properties after user code starts.
+      const utilModule=fs.realpathSync(path.join(here,"node_modules",pure.util));
+      build.onLoad({filter:/util[.]js$/},args=>{
+        if(fs.realpathSync(args.path)!==utilModule)return;
+        let contents=fs.readFileSync(utilModule,"utf8");
+        if(contents.split("Object.keys(").length!==4) throw Error("Unexpected util Object.keys count");
+        contents="const utilObjectKeys=Object.keys;\n"+contents.replaceAll("Object.keys(","utilObjectKeys(");
+        return {contents,loader:"js"};
+      });
       // Public assertion errors expose function and constructor names even
       // when the rest of the bootstrap is minified.
       require("./stream-sources.cjs")(build);
