@@ -131,6 +131,35 @@ function inspectSpecial(value: unknown, options: InspectOptions): string | undef
   return start + "\n  " + parts.join(",\n").replaceAll("\n", "\n  ") + "\n}";
 }
 
+function compactBytes(value: Uint8Array): string {
+  const length = value.length;
+  const entries = Array.from(Uint8Array.prototype.subarray.call(value, 0, 100), String);
+  const header = "Uint8Array(" + length + ") [";
+  if (length === 0) return header + "]";
+  if (entries.length <= 6) return header + " " + entries.join(", ") + " ]";
+  const count = entries.length;
+  const truncated = length - count;
+  const widths = entries.map((entry) => entry.length);
+  const maxWidth = Math.max(...widths) + 2;
+  const total = widths.reduce((sum, width) => sum + width + 2, 0);
+  const bias = Math.max(maxWidth - 3 - Math.sqrt(maxWidth - total / (count + Number(truncated > 0))), 1);
+  const columns = Math.min(Math.round(Math.sqrt((2.5 * count) / bias)), Math.floor(80 / maxWidth), 12);
+  const rows: string[] = [];
+  const sizes = new Array<number>(columns).fill(0);
+  widths.forEach((width, i) => {
+    const column = i % columns;
+    sizes[column] = Math.max(sizes[column]!, width);
+  });
+  for (let start = 0; start < count; start += columns) {
+    const row = entries.slice(start, start + columns);
+    rows.push(row.map((entry, i) => entry.padStart(sizes[i]!)).join(", "));
+  }
+  const body = rows.join(",\n  ");
+  const tail = truncated > 0 ? ",\n  ... " + truncated + " more item" + (truncated === 1 ? "" : "s") : "";
+  return header + "\n  " + body + tail + "\n]";
+}
+
+
 function displayTypedArray(value: unknown, options: InspectOptions): string | undefined {
   if (!ArrayBuffer.isView(value) || value instanceof DataView || options.compact !== false ||
       options.customInspect !== false || options.showHidden) return undefined;
@@ -277,6 +306,10 @@ export function display(value:unknown, options:InspectOptions):string {
     const name=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)!.get!.call(value);
     return name+"(0) []";
   }
+  if (value instanceof Uint8Array && Object.getPrototypeOf(value) === Uint8Array.prototype &&
+      !options.showHidden && !options.colors && !options.sorted && (options.compact ?? 3) === 3 &&
+      (options.breakLength ?? 80) === 80 && (options.maxArrayLength === undefined || options.maxArrayLength === 100) &&
+      Reflect.ownKeys(value).length === value.length) return compactBytes(value);
   const typed = displayTypedArray(value,options);
   if (typed !== undefined) return typed;
   const getters = displayGetters(value,options);
