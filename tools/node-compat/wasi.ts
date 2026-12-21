@@ -106,6 +106,19 @@ export class WASI {
       if (file < 3) return NOTCAPABLE;
       return action(file);
     }
+    function setTimes(fd:number,at:unknown,mt:unknown,flags:number):number {
+      if (!Number.isInteger(flags) || flags < 0 || flags > 15 || (flags & 3) === 3 || (flags & 12) === 12) return INVAL;
+      if (typeof at !== "bigint" || at < 0n || at > 0xffffffffffffffffn) return INVAL;
+      if (typeof mt !== "bigint" || mt < 0n || mt > 0xffffffffffffffffn) return INVAL;
+      return withFile(fd,file=>{
+        const current = fs.fstatSync(file,{bigint:true});
+        const now = BigInt(Date.now()) * 1000000n;
+        const atNs = flags & 1 ? at : flags & 2 ? now : current.atimeNs;
+        const mtNs = flags & 4 ? mt : flags & 8 ? now : current.mtimeNs;
+        fs.futimesSync(file,Number(atNs / 1000000000n),Number(mtNs / 1000000000n));
+        return 0;
+      });
+    }
     function seek(view:DataView, fd:number, offset:bigint, whence:number, dest:number) {
       if (dest+8 > view.byteLength) return OVERFLOW;
       return withFile(fd,file=>{
@@ -191,6 +204,21 @@ export class WASI {
         return 0;
       },
       fd_close(_view,fd) { return files.delete(fd) || dirs.delete(fd) ? 0 : BADF; },
+      fd_renumber(_v,from,to) {
+        if (from === to) return 0;
+        const file = files.get(from), dir = dirs.get(from);
+        if (file === undefined && dir === undefined) return BADF;
+        if (!files.has(to) && !dirs.has(to)) return BADF;
+        // Only replace caller-supplied virtual files. Never close host stdio.
+        const target = files.get(to);
+        if (target !== undefined && target >= 3) fs.closeSync(target);
+        if (file !== undefined) {
+          files.delete(from); dirs.delete(to); files.set(to,file);
+        } else {
+          dirs.delete(from); files.delete(to); dirs.set(to,dir!);
+        }
+        return 0;
+      },
       fd_read: (v,fd,p,n,out)=>transfer(v,false,fd,p,n,out),
       fd_write: (v,fd,p,n,out)=>transfer(v,true,fd,p,n,out),
       fd_pread: (v,fd,p,n,off,out)=>transfer(v,false,fd,p,n,out,off),
@@ -208,13 +236,13 @@ export class WASI {
       sched_yield: ()=>0,
     };
     const pending = [
-      "fd_advise","fd_allocate","fd_fdstat_get","fd_fdstat_set_flags","fd_fdstat_set_rights",
-      "fd_filestat_set_times","fd_readdir",
-      "fd_renumber","path_create_directory","path_filestat_get",
+      "fd_fdstat_get","fd_fdstat_set_flags","fd_fdstat_set_rights",
+      "fd_readdir",
+      "path_create_directory","path_filestat_get",
       "path_filestat_set_times","path_link","path_open","path_readlink","path_remove_directory","path_rename",
       "path_symlink","path_unlink_file","poll_oneoff","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
     ];
-    for (const name of [...Object.keys(calls),"fd_seek",...pending]) {
+    for (const name of [...Object.keys(calls),"fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
       this.wasiImport[name] = (...args) => {
         if (!this.#memory) {
           throw Object.assign(new Error("wasi.start() has not been called"), {code:"ERR_WASI_NOT_STARTED"});
@@ -226,6 +254,20 @@ export class WASI {
             const offset = args[1];
             if (typeof offset !== "bigint" || BigInt.asIntN(64,offset) !== offset) return INVAL;
             return seek(view,u32(args[0]),offset,u32(args[2]),u32(args[3]));
+          }
+          if (name === "fd_filestat_set_times") {
+            return setTimes(u32(args[0]),args[1],args[2],u32(args[3]));
+          }
+          if (name === "fd_allocate" || name === "fd_advise") {
+            const [,offset,length] = args;
+            if (typeof offset !== "bigint" || typeof length !== "bigint" || offset < 0n || length < 0n) return INVAL;
+            if (offset + length > BigInt(Number.MAX_SAFE_INTEGER)) return OVERFLOW;
+            return withFile(u32(args[0]),file=>{
+              const range = [file,Number(offset),Number(length)];
+              if (name === "fd_allocate") taskSync("fs.fd.allocate",range);
+              else taskSync("fs.fd.advise",[...range,u32(args[3])]);
+              return 0;
+            });
           }
           const position = name === "fd_pread" || name === "fd_pwrite" ? 3 :
             name === "fd_filestat_set_size" ? 1 : -1;
@@ -244,6 +286,7 @@ export class WASI {
           if (code === "EBADF") return BADF;
           if (code === "EACCES") return 2;
           if (code === "EINVAL") return INVAL;
+          if (code === "ENOTSUP") return NOSYS;
           if (code === "EFBIG") return 22;
           if (code === "EISDIR") return 31;
           if (code) return IO;
