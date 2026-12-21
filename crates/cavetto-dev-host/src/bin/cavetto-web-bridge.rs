@@ -115,6 +115,7 @@ struct SharedWebState {
     telemetry_count: u64,
     host_input_seq: u64,
     started_at: Instant,
+    controller: Option<String>,
     last_browser_poll: Option<Instant>,
     pending_cmds: VecDeque<BridgeCmd>,
     in_flight: BTreeSet<String>,
@@ -197,6 +198,7 @@ impl Default for SharedWebState {
             telemetry_count: 0,
             host_input_seq: 0,
             started_at: Instant::now(),
+            controller: None,
             last_browser_poll: None,
             pending_cmds: VecDeque::new(),
             in_flight: BTreeSet::new(),
@@ -1125,6 +1127,14 @@ async fn read_request_body(stream: &mut TcpStream) -> Option<HttpRequest> {
     Some(HttpRequest { method, path, headers, body: buf.split_off(header_end) })
 }
 
+const ISOLATION_HEADERS: &str = concat!(
+    "Cross-Origin-Opener-Policy: same-origin\r\n",
+    "Cross-Origin-Embedder-Policy: require-corp\r\n",
+    "Cross-Origin-Resource-Policy: same-origin\r\n",
+    "X-Content-Type-Options: nosniff\r\n",
+    "Content-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'none'\r\n",
+);
+
 async fn send_response(
     stream: &mut TcpStream,
     status: &str,
@@ -1133,11 +1143,7 @@ async fn send_response(
     coop_coep: bool,
     extra_headers: &str,
 ) {
-    let isolation_headers = if coop_coep {
-        "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\nCross-Origin-Resource-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'none'\r\n"
-    } else {
-        ""
-    };
+    let isolation_headers = if coop_coep { ISOLATION_HEADERS } else { "" };
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{isolation_headers}{extra_headers}Connection: close\r\n\r\n",
         body.len()
@@ -1266,7 +1272,7 @@ async fn handle_web_conn(
         send_response(&mut stream, "403 Forbidden", "text/plain", b"preview request denied", true, "").await;
         return;
     }
-    let HttpRequest { method, path: raw_path, body, .. } = request;
+    let HttpRequest { method, path: raw_path, body, headers } = request;
     let path_only = raw_path.split('?').next().unwrap_or("/");
     let coop_coep = true;
 
@@ -1419,15 +1425,56 @@ async fn handle_web_conn(
         return;
     }
 
-    if method == "GET" && path_only == "/bridge/poll" {
-        let cmd = {
-            let mut g = shared.0.lock();
-            g.last_browser_poll = Some(Instant::now());
-            let command = g.pending_cmds.pop_front();
-            if let Some(cmd) = &command {
-                g.in_flight.insert(cmd.cmd_id.clone());
+    // Keep a single authenticated response open for the lifetime of the page.
+    // A hidden tab owns it until disconnect, regardless of timer throttling.
+    if method == "GET" && path_only == "/bridge/controller" {
+        let id = uuid::Uuid::new_v4().to_string();
+        let claimed = {
+            let mut state = shared.0.lock();
+            if state.controller.is_some() {
+                false
+            } else {
+                state.controller = Some(id.clone());
+                true
             }
-            command
+        };
+        if !claimed {
+            send_response(&mut stream, "409 Conflict", "text/plain", b"Preview already active", coop_coep, "").await;
+            return;
+        }
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\n\
+             {ISOLATION_HEADERS}X-Cavetto-Controller: {id}\r\nConnection: close\r\n\r\n1"
+        );
+        if stream.write_all(head.as_bytes()).await.is_ok() {
+            let _ = stream.read(&mut [0]).await;
+        }
+        let mut state = shared.0.lock();
+        state.controller = None;
+        state.last_browser_poll = None;
+        return;
+    }
+
+    // Check ownership under the same lock as each queue or scene mutation.
+    let owns = |state: &SharedWebState| state.controller.as_ref()
+        .is_some_and(|id| headers.get("x-cavetto-controller") == Some(id));
+    if method == "GET" && path_only == "/bridge/poll" {
+        let current = {
+            let mut g = shared.0.lock();
+            if owns(&g) {
+                g.last_browser_poll = Some(Instant::now());
+                let command = g.pending_cmds.pop_front();
+                if let Some(cmd) = &command {
+                    g.in_flight.insert(cmd.cmd_id.clone());
+                }
+                Some(command)
+            } else {
+                None
+            }
+        };
+        let Some(cmd) = current else {
+            send_response(&mut stream, "410 Gone", "text/plain", b"Preview controller closed", coop_coep, "").await;
+            return;
         };
         let mut reply = json!({ "command": cmd });
         if let Some(stage) = access.project.as_ref().and_then(|p| p.watch.failure()) {
@@ -1446,7 +1493,14 @@ async fn handle_web_conn(
                 return;
             }
         };
-        let accepted = shared.0.lock().apply_telemetry(&parsed, &rt_core.inspector);
+        let accepted = {
+            let mut state = shared.0.lock();
+            if owns(&state) {
+                state.apply_telemetry(&parsed, &rt_core.inspector)
+            } else {
+                Err("Preview controller closed".into())
+            }
+        };
         let (rev_now, fseq_now) = match accepted {
             Ok(Some(delivery)) => {
                 shared.1.notify_all();
@@ -1534,7 +1588,7 @@ async fn handle_web_conn(
             let fingerprint = cavetto_install::sha256(&body);
             let (lock, cv) = &*shared;
             let mut g = lock.lock();
-            if g.accept_result(&rt_core.inspector, res, fingerprint) {
+            if owns(&g) && g.accept_result(&rt_core.inspector, res, fingerprint) {
                 cv.notify_all();
                 cmd_notify.notify_waiters();
                 true

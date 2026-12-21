@@ -336,7 +336,7 @@ async function sendBridgeCmdResult(cmdId, ok, data = {}, error = null) {
   const body = JSON.stringify({ cmd_id: cmdId, ok, data, error });
   for (let attempt = 0; ; attempt++) {
     try {
-      await previewRequest("/bridge/cmd-result", {
+      await controllerRequest("/bridge/cmd-result", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
@@ -456,7 +456,7 @@ async function deliverTelemetry() {
   // Retain the exact bytes until acknowledgement. A dropped HTTP response
   // can otherwise either lose a mutation or apply it twice on retry.
   retryDelivery ??= prepareTelemetry();
-  await previewRequest("/bridge/telemetry", {
+  await controllerRequest("/bridge/telemetry", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: retryDelivery.body,
@@ -2374,14 +2374,14 @@ async function main() {
   // Non-blocking poll loop: debug commands (pause, stack, step, continue) arrive
   // and settle even while another Worker command is blocked at a breakpoint.
   let pollFailures = 0;
-  while (true) {
+  while (controllerId) {
     try {
-      const r = await previewRequest("/bridge/poll", {signal:AbortSignal.timeout(5000)});
+      const r = await controllerRequest("/bridge/poll", {signal:AbortSignal.timeout(5000)});
       pollFailures = 0;
       if (r.ok) {
         const msg = await r.json();
         updateWatchFeedback(msg?.watchFailure);
-        if (msg && msg.command) {
+        if (controllerId && msg?.command) {
           void handleBridgeCommand(msg.command);
         }
       }
@@ -2410,7 +2410,7 @@ async function launchPreview(onFailure) {
     // Only the page holding the controller lock may report a failed boot.
     // Before WASM is ready there is no Scene to poll or frame to acknowledge.
     if (latestBrowserReports.pageBootId && !telemetrySequence && !latestFrameSeq) {
-      await previewRequest("/bridge/telemetry", {
+      await controllerRequest("/bridge/telemetry", {
         method:"POST", headers:{"Content-Type":"application/json"}, signal:AbortSignal.timeout(2000),
         body:JSON.stringify({
           browserReports:latestBrowserReports, telemetrySeq:1, resetScene:true,
@@ -2426,14 +2426,51 @@ async function launchPreview(onFailure) {
   }
 }
 
-// One controller loop per origin. Otherwise two tabs can consume each
-// other's input or reload a generation that the other tab still displays.
-export async function startPreview(onFailure) {
+const BUSY_MESSAGE = "Web Preview is already active in another tab. Close it and refresh this page.";
+let controllerId;
+
+function controllerRequest(path, options) {
+  if (!controllerId) throw Error("Preview controller closed");
+  const headers = new Headers(options.headers);
+  headers.set("X-Cavetto-Controller", controllerId);
+  return previewRequest(path, {...options, headers});
+}
+
+async function ownPreview(onFailure) {
+  const lifetime = new AbortController();
+  const release = () => lifetime.abort();
+  window.addEventListener("pagehide", release, {once:true});
+  const connecting = setTimeout(release, 10000);
   try {
-    if (!navigator.locks) return await launchPreview(onFailure);
+    const response = await previewRequest("/bridge/controller", {
+      cache:"no-store", signal:lifetime.signal,
+    }).catch(error => {
+      if (error.status === 409) throw Error(BUSY_MESSAGE);
+      throw Error("Check that the local preview host is running. " + error.message, {cause:error});
+    }).finally(() => clearTimeout(connecting));
+    controllerId = response.headers.get("X-Cavetto-Controller");
+    if (!controllerId) throw Error("Missing Preview controller");
+    // The bridge holds the response open until this document goes away.
+    const disconnected = response.text().then(() => { throw Error("Preview controller closed"); });
+    await Promise.race([launchPreview(onFailure), disconnected]);
+  } finally {
+    controllerId = undefined;
+    window.removeEventListener("pagehide", release);
+    release();
+  }
+}
+
+// Web Locks also catch contention before connecting. The bridge arbitrates
+// across browser profiles and on browsers without Web Locks.
+export async function startPreview(onFailure) {
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) location.reload();
+  });
+  try {
+    if (!navigator.locks) return await ownPreview(onFailure);
     await navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
-      if (!lock) throw Error("Web Preview is already active in another tab. Close it and refresh this page.");
-      return launchPreview(onFailure);
+      if (!lock) throw Error(BUSY_MESSAGE);
+      return ownPreview(onFailure);
     });
   } catch (error) {
     startupFailed = true;
