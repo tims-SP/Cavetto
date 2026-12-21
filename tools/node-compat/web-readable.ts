@@ -1,0 +1,126 @@
+// Spec: docs/specs/node-compat.md
+import {ReadableStream, type ReadableByteStreamController, type ReadableStreamDefaultController} from "web-streams-polyfill";
+import {Readable} from "node:stream";
+import {Buffer} from "node:buffer";
+import {received} from "./argument-errors.ts";
+import {inspect} from "node:util";
+
+function abortError(cause?: Error) {
+  return Object.assign(new Error("The operation was aborted", {cause}), {name:"AbortError", code:"ABORT_ERR"});
+}
+
+export function invalidStreamArgument(key: string, value: unknown, expected = "of type object"): never {
+  throw Object.assign(new TypeError('The "' + key + '" argument must be ' + expected + '. Received ' + received(value)),
+    {code: "ERR_INVALID_ARG_TYPE"});
+}
+
+function invalidType(value: unknown): TypeError {
+  const error = new TypeError(
+    `The property 'options.type' must be one of: 'bytes', undefined. Received ${inspect(value)}`,
+  );
+  (error as Error & {code: string}).code = "ERR_INVALID_ARG_VALUE";
+  return error;
+}
+
+function toBytes(chunk: unknown): Uint8Array {
+  if (chunk instanceof Uint8Array) return new Uint8Array(chunk);
+  if (ArrayBuffer.isView(chunk)) return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice();
+  if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk.slice(0));
+  return new TextEncoder().encode(String(chunk));
+}
+
+export function toReadable(
+  stream: Readable,
+  options?: {strategy?: {highWaterMark?: number}; type?: "bytes" | undefined},
+) {
+  if (!(stream instanceof Readable)) invalidStreamArgument("streamReadable", stream, "an stream.Readable");
+  if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) {
+    invalidStreamArgument("options", options);
+  }
+  const type = options?.type;
+  if (type !== undefined && type !== "bytes") throw invalidType(type);
+  const isBytes = type === "bytes";
+  let ctrl!: ReadableByteStreamController | ReadableStreamDefaultController<unknown>;
+  let canceled = false;
+  let closed = false;
+
+  const detach = () => {
+    stream.off("data", onData);
+    stream.off("end", onEnd);
+    stream.off("error", onError);
+    stream.off("close", onClose);
+  };
+
+  const onData = (chunk: unknown) => {
+    if (canceled || closed) return;
+    if ("byobRequest" in ctrl) {
+      const bytes = toBytes(chunk);
+      if (bytes.byteLength) ctrl.enqueue(bytes);
+    } else {
+      ctrl.enqueue(!stream.readableObjectMode && Buffer.isBuffer(chunk) ? new Uint8Array(chunk) : chunk);
+    }
+    if (ctrl.desiredSize !== null && ctrl.desiredSize <= 0) stream.pause();
+  };
+
+  const finish = () => {
+    if (canceled || closed) return;
+    closed = true;
+    detach();
+    if (isBytes) {
+      const req = (ctrl as ReadableByteStreamController).byobRequest;
+      ctrl.close();
+      req?.respond(0);
+    } else {
+      ctrl.close();
+    }
+  };
+
+  const onEnd = finish;
+  const onClose = () => {
+    if (stream.readableEnded) return finish();
+    const cause = Object.assign(new Error("Premature close"), {code:"ERR_STREAM_PREMATURE_CLOSE"});
+    onError(stream.errored ?? abortError(cause));
+  };
+  const onError = (error: Error) => {
+    if (canceled || closed) return;
+    closed = true;
+    detach();
+    ctrl.error(error);
+  };
+
+  const attach = (controller: ReadableByteStreamController | ReadableStreamDefaultController<unknown>) => {
+    ctrl = controller;
+    if (stream.readableEnded || (!stream.readable && !stream.destroyed && !stream.errored)) return finish();
+    if (stream.closed) return onClose();
+    stream.pause();
+    stream.on("data", onData);
+    stream.once("end", onEnd);
+    stream.once("close", onClose);
+    stream.on("error", onError);
+  };
+
+  const pull = () => {
+    if (!canceled && !closed) stream.resume();
+  };
+
+  const cancel = (reason: unknown) => {
+    canceled = true;
+    detach();
+    stream.pause();
+    if (!stream.destroyed) {
+      const ignore = () => {};
+      stream.once("error", ignore);
+      stream.once("close", () => stream.off("error", ignore));
+      stream.destroy((reason ?? abortError()) as Error);
+    }
+  };
+
+  const highWaterMark = stream.readableHighWaterMark;
+  if (isBytes) {
+    return new ReadableStream({type: "bytes", start: attach, pull, cancel}, {highWaterMark});
+  }
+  const strategy = options?.strategy ?? (stream.readableObjectMode
+    ? {highWaterMark} : {highWaterMark, size: (chunk: unknown) => (chunk as ArrayBufferView).byteLength});
+  if (typeof strategy !== "object" || Array.isArray(strategy)) invalidStreamArgument("strategy", strategy);
+  return new ReadableStream<unknown>({start: attach, pull, cancel}, strategy);
+}

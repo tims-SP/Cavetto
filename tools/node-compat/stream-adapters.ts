@@ -1,26 +1,12 @@
 // Spec: docs/specs/node-compat.md
 import {ReadableStream, WritableStream} from "web-streams-polyfill";
+import {toReadable, invalidStreamArgument} from "./web-readable.ts";
 import {EventEmitter} from "node:events";
 import {Duplex, Readable, Writable} from "node:stream";
 import type {ReadableOptions, WritableOptions} from "node:stream";
 
 function asError(reason: unknown) {
   return reason instanceof Error ? reason : new Error(String(reason));
-}
-
-function toReadable(stream: Readable, options?: {strategy?: {highWaterMark?: number}}) {
-  const iterator = stream[Symbol.asyncIterator]();
-  return new ReadableStream({
-    async pull(controller) {
-      const result = await iterator.next();
-      if (result.done) controller.close();
-      else controller.enqueue(result.value);
-    },
-    async cancel() {
-      await iterator.return?.();
-      stream.destroy();
-    },
-  }, options?.strategy);
 }
 
 function fromReadable(stream: ReadableStream, options?: ReadableOptions) {
@@ -122,7 +108,25 @@ export function installAdapters() {
     return orderEventNames(this, DUPLEX_EVENTS);
   };
   Object.assign(Duplex, {
-    toWeb: (stream: Duplex) => ({readable: toReadable(stream), writable: toWritable(stream)}),
+    toWeb(stream: Duplex, options?: {readableType?: "bytes"; type?: "bytes"}) {
+      if (!(stream instanceof Duplex)) invalidStreamArgument("duplex", stream, "an stream.Duplex");
+      if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) {
+        invalidStreamArgument("options", options);
+      }
+      const type = options?.readableType ?? options?.type;
+      if (stream.destroyed) {
+        const readable = type === "bytes" ? new ReadableStream({type}) : new ReadableStream();
+        void readable.cancel();
+        const writable = new WritableStream();
+        void writable.close();
+        return {readable, writable};
+      }
+      const readable = toReadable(stream, {type});
+      if (stream.writable) return {readable, writable: toWritable(stream)};
+      const writable = new WritableStream();
+      void writable.close();
+      return {readable, writable};
+    },
     fromWeb(pair: {readable: ReadableStream; writable: WritableStream}, options?: {objectMode?: boolean; highWaterMark?: number}) {
       // readable-stream also accepts Node pairs, missing from @types/node 22.
       const from = Duplex.from as typeof Duplex.from & ((pair: {readable: Readable; writable: Writable}) => Duplex);
