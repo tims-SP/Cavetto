@@ -149,6 +149,51 @@ fn failed_refresh_requires_a_new_read_before_any_actions() -> Result<()> {
 }
 
 #[test]
+fn uninstall_receipt_survives_busy_inventory_until_read_only_retry() -> Result<()> {
+    for level in [UninstallLevel::RetainAppData, UninstallLevel::DeleteAppData] {
+        let root = profile();
+        let file = save(&root, "saved");
+        let mut manager = Manager::new(root.clone(), None, None)?;
+        let entry = &manager.library[0];
+        let pending = entry.request(&root, Change::Remove(level))?;
+        let receipt = entry.apply(&root, pending)?;
+        assert_eq!(file.exists(), level == UninstallLevel::RetainAppData);
+
+        // Hold the store only after the real uninstall has returned success.
+        let other = Core::open_apps(&root)?;
+        let error = manager.refresh_after_uninstall(receipt).unwrap_err();
+        manager.fault(&error);
+        for attempt in 0..2 {
+            if attempt == 1 {
+                let error = manager.act(Action::Library).unwrap_err();
+                manager.fault(&error);
+            }
+            assert!(matches!(manager.page, Page::Unavailable));
+            assert!(manager.library.is_empty());
+            let (scene, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
+            assert_eq!(actions.len(), 1);
+            assert!(matches!(actions.values().next(), Some(Action::Library)));
+            let labels: Vec<_> = scene
+                .nodes()
+                .values()
+                .filter_map(|node| node.attrs.get("label")?.as_str())
+                .collect();
+            assert!(labels.contains(&receipt));
+            assert!(labels.contains(&"The application list could not be loaded."));
+        }
+        drop(other);
+        manager.act(Action::Library)?;
+        assert_eq!(manager.notice, receipt);
+        assert!(!manager.error);
+        assert_eq!(file.exists(), level == UninstallLevel::RetainAppData);
+        manager.act(Action::Library)?;
+        assert!(manager.notice.is_empty());
+        fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn partial_inventory_never_claims_the_user_has_no_apps() -> Result<()> {
     let root = profile();
     let installations = Core::open_apps(&root)?
