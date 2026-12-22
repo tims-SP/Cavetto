@@ -64,12 +64,15 @@ struct TestRunInner {
 
 pub struct TestRunEngine {
     inner: Mutex<TestRunInner>,
+    // Serialize persisted lifecycle changes separately from event sequencing.
+    transition: Mutex<()>,
     evidence: Arc<dyn EvidenceStoreBackend>,
 }
 
 impl TestRunEngine {
     pub fn new(evidence: Arc<dyn EvidenceStoreBackend>) -> Self {
         Self {
+            transition: Mutex::new(()),
             inner: Mutex::new(TestRunInner {
                 step_counters: BTreeMap::new(),
                 seq: 0,
@@ -172,10 +175,17 @@ impl TestRunEngine {
         run_id: &str,
         code_revision: Option<&str>,
     ) -> Result<TestAttemptRecord, String> {
+        let _transition = self.transition.lock();
         let detail = self
             .evidence
             .get_test_run_detail(run_id)?
             .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
+        if detail.run.active_step_id.is_some() || ((detail.run.status == "running" || detail.run.status == "paused")
+            && detail.steps.iter().any(|step| {
+                Some(&step.attempt_id) == detail.run.active_attempt_id.as_ref() && step.status == "running"
+            })) {
+            return Err("TEST_STEP_ACTIVE: finish the active step before starting another attempt".into());
+        }
         let next_idx = detail.attempts.len() as u32 + 1;
         let now = Utc::now().to_rfc3339();
         let attempt_id = format!("tatt-{}", Uuid::new_v4());
@@ -225,6 +235,7 @@ impl TestRunEngine {
         if label.trim().is_empty() {
             return Err("INVALID_ARGUMENT: step label must not be empty".into());
         }
+        let _transition = self.transition.lock();
         let mut detail = self
             .evidence
             .get_test_run_detail(run_id)?
@@ -249,6 +260,11 @@ impl TestRunEngine {
                     "TEST_ATTEMPT_MISMATCH: expected active attempt '{attempt_id}', got '{exp}'"
                 ));
             }
+        }
+        if detail.run.active_step_id.is_some() || detail.steps.iter().any(|step| {
+            step.attempt_id == attempt_id && step.status == "running"
+        }) {
+            return Err("TEST_STEP_ACTIVE: finish the active step before starting another step".into());
         }
         let step_index = {
             let mut g = self.inner.lock();
@@ -303,6 +319,7 @@ impl TestRunEngine {
         receipt: Value,
         failure_evidence: Option<Value>,
     ) -> Result<TestStepRecord, String> {
+        let _transition = self.transition.lock();
         let mut detail = self
             .evidence
             .get_test_run_detail(run_id)?
@@ -319,6 +336,14 @@ impl TestRunEngine {
             ));
         }
 
+        if detail.run.active_attempt_id.as_deref() != Some(step.attempt_id.as_str())
+            || detail.run.active_step_id.as_deref() != Some(step_id)
+        {
+            return Err("TEST_STEP_STALE: receipt does not belong to the active step and attempt".into());
+        }
+        if detail.run.status != "running" && detail.run.status != "paused" {
+            return Err("TEST_RUN_FINISHED: receipt cannot change a finished or aborted run".into());
+        }
         let now = Utc::now().to_rfc3339();
         step.completed_utc = Some(now.clone());
 
@@ -377,6 +402,7 @@ impl TestRunEngine {
     }
 
     pub fn finish_run(&self, ctx: &ExecutionContext, run_id: &str, passed: bool) -> Result<TestRunRecord, String> {
+        let _transition = self.transition.lock();
         let mut detail = self
             .evidence
             .get_test_run_detail(run_id)?
@@ -440,6 +466,7 @@ impl TestRunEngine {
         run_id: &str,
         action: &str,
     ) -> Result<TestRunRecord, String> {
+        let _transition = self.transition.lock();
         let mut detail = self
             .evidence
             .get_test_run_detail(run_id)?
@@ -481,3 +508,6 @@ impl TestRunEngine {
             .ok_or_else(|| format!("unknown test run '{run_id}'"))
     }
 }
+
+#[cfg(test)]
+mod tests;
