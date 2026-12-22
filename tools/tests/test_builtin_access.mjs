@@ -4,10 +4,12 @@ import {BuiltinAccess,builtinIdentity,readBuiltinAccess} from "../../platforms/w
 const roles=["shell","feed-reader","staging-board","file-manager","books"];
 const integrity="sha256-" + "A".repeat(43) + "=";
 const bundle=(role,digit="a")=>({manifest:JSON.stringify({artifact_id:role+":release",artifact_digest:digit.repeat(64),build_profile:"release",artifact_format:"source_js"}),builtinIntegrity:integrity});
-function harness(initial) {
+function harness(initial,initialIntent) {
  const context={trusted:true,scope:"home",identities:Object.fromEntries(roles.map(role=>[role,builtinIdentity(role,bundle(role))])),actors:Object.fromEntries(roles.map(role=>[role,{}]))};
- const data={value:initial,failRead:false,failWrite:false,beforeWrite:undefined,holdRead:undefined,writes:0};
- const store={async read(){if(data.failRead)throw Error("read failed");const value=structuredClone(data.value);if(data.holdRead){const hold=data.holdRead;data.holdRead=undefined;await hold;}return value;},
+ const data={intent:initialIntent,failIntent:false,value:initial,failRead:false,failWrite:false,beforeWrite:undefined,holdRead:undefined,writes:0};
+ const store={async readDenials(){if(data.holdIntent)await data.holdIntent;if(data.failRead)throw Error("intent read failed");return structuredClone(data.intent);},
+ async writeDenial(cap,deny,guard){if(data.failIntent)throw Error("intent write failed");if(!guard())throw Error("intent scope changed");const entries=new Set(data.intent?.denied??[]);if(deny)entries.add(cap);else entries.delete(cap);data.intent={version:1,denied:[...entries]};},
+ async read(){if(data.failRead)throw Error("read failed");const value=structuredClone(data.value);if(data.holdRead){const hold=data.holdRead;data.holdRead=undefined;await hold;}return value;},
   async transact(expected,next,guard){data.beforeWrite?.();if(data.failWrite)throw Error("write failed");
    if(JSON.stringify(data.value)!==JSON.stringify(expected))throw Error("conflict");if(guard()!==true)throw Error("scope changed");
    data.value=structuredClone(next);data.writes++;}};
@@ -45,9 +47,11 @@ test("source-specific revocation does not retire the unrelated source token",asy
 test("failed writes pause runtime authority without pretending persistent revocation succeeded",async()=>{
  const h=harness();await h.model.initialize();await h.allow("books_collect");const token=await h.model.capture("books_collect"),stored=structuredClone(h.data.value);
  h.data.failWrite=true;await assert.rejects(h.model.revoke("books_collect",h.apps()));
- assert.deepEqual(h.data.value,stored);assert.equal(h.model.projection().unreadable,true);assert.equal(h.model.allowed("books_collect"),false);
+ assert.deepEqual(h.data.value,stored);assert.equal(h.model.projection().retryRevoke,"books_collect");assert.equal(h.model.allowed("books_collect"),false);
  await assert.rejects(h.model.check(token));await assert.rejects(h.model.capture("books_collect"));
- h.data.failWrite=false;await h.model.reload();assert.equal(h.model.allowed("books_collect"),true);await assert.rejects(h.model.check(token));
+ h.data.failWrite=false;await h.model.reload();assert.equal(h.model.allowed("books_collect"),false);
+ const reopened=harness(structuredClone(h.data.value),structuredClone(h.data.intent));await reopened.model.initialize();assert.equal(reopened.model.allowed("books_collect"),false);assert.equal(reopened.model.projection().retryRevoke,"books_collect");
+ await h.model.revoke("books_collect",h.apps());assert.equal(h.data.value.rules.books_collect.grant,null);assert.equal(h.model.projection().retryRevoke,undefined);await assert.rejects(h.model.check(token));
 });
 test("read failure retires authority until explicit successful reload",async()=>{
  const h=harness();await h.model.initialize();await h.allow("books_collect");const token=await h.model.capture("books_collect");
@@ -123,4 +127,24 @@ test("Save release changes require explicit review and never revive old handles"
  const next=await h.model.capture('save');h.context.identities['file-manager']=builtinIdentity('file-manager',bundle('file-manager','d'));
  assert.equal(h.model.allowed('save'),false);await assert.rejects(h.model.check(next));
  await h.allow('save');assert.equal(h.model.allowed('save'),true);assert.equal(await h.model.check(books),true);
+});
+
+test("total storage failure preserves policy but exposes retry and restart risk without claiming durable denial",async()=>{
+ const h=harness();await h.model.initialize();const saved=structuredClone(h.data.value);h.data.failWrite=true;h.data.failIntent=true;await assert.rejects(h.model.revoke("save",h.apps()));assert.deepEqual(h.data.value,saved);assert.equal(h.data.intent,undefined);assert.equal(h.model.projection().retryRevoke,"save");assert.equal(h.model.projection().retryAvailable,false);await h.model.reload();assert.equal(h.model.allowed("save"),false);
+ const reopened=harness(saved);await reopened.model.initialize();assert.equal(reopened.model.allowed("save"),true,"all durable writes failed: reopening risk must not be represented as saved denial");
+ h.data.failWrite=false;h.data.failIntent=false;await h.model.revoke("save",h.apps());assert.equal(h.data.value.rules.save.grant,null);
+});
+test("successful revocation intent requires a fresh explicit grant and cannot silently revive",async()=>{
+ const h=harness();await h.model.initialize();await h.model.revoke("save",h.apps());const reopened=harness(h.data.value,h.data.intent);await reopened.model.initialize();assert.equal(reopened.model.allowed("save"),false);await reopened.allow("save");assert.equal(reopened.model.allowed("save"),true);assert.deepEqual(reopened.data.intent.denied,[]);
+});
+
+test("multiple durable denial intents remain retry-only until each policy denial is saved",async()=>{
+ const old=harness();await old.model.initialize();const h=harness(old.data.value,{version:1,denied:["collect","save"]});await h.model.initialize();assert.equal(h.model.projection().retryRevoke,"collect");await h.model.revoke("collect",h.apps());assert.equal(h.model.projection().retryRevoke,"save");assert.equal(h.model.allowed("save"),false);await h.model.revoke("save",h.apps());assert.equal(h.model.projection().retryRevoke,undefined);assert.equal(h.model.allowed("collect"),false);assert.equal(h.model.allowed("save"),false);
+});
+
+test("old persisted grants remain blocked while denial intent is being read",async()=>{
+ const old=harness();await old.model.initialize();const h=harness(old.data.value,{version:1,denied:["save"]});let release;h.data.holdIntent=new Promise(resolve=>release=resolve);const load=h.model.initialize();await new Promise(resolve=>setImmediate(resolve));assert.equal(h.model.allowed("save"),false);release();await load;assert.equal(h.model.allowed("save"),false);assert.equal(h.model.projection().retryRevoke,"save");
+});
+test("corrupt denial intent fails closed without rewriting the policy",async()=>{
+ const old=harness();await old.model.initialize();const h=harness(old.data.value,{version:2,denied:["save"]});const before=structuredClone(h.data.value);await assert.rejects(h.model.initialize());assert.equal(h.model.allowed("save"),false);assert.deepEqual(h.data.value,before);
 });

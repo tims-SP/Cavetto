@@ -10,6 +10,13 @@ export const BUILTIN_LINKS = Object.freeze({
   books_collect:Object.freeze(["books", "staging-board"]),
 });
 const capabilities = Object.keys(BUILTIN_LINKS);
+export const BUILTIN_DENIAL_KEY = "builtin-denial-intent.json";
+export function readBuiltinDenials(value) {
+  if (value === undefined) return [];
+  if (!value || value.version !== 1 || Object.keys(value).sort().join() !== "denied,version" || !Array.isArray(value.denied) ||
+      value.denied.length > capabilities.length || new Set(value.denied).size !== value.denied.length || value.denied.some(cap => !capabilities.includes(cap))) throw Error("Unreadable revocation intent");
+  return value.denied;
+}
 const roles = new Set(["shell",...Object.values(BUILTIN_LINKS).flat()]);
 const hex = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const sri = value => typeof value === "string" && /^sha256-[A-Za-z0-9+/]{43}=$/.test(value);
@@ -59,7 +66,7 @@ function empty() {return {version:1,rules:Object.fromEntries(capabilities.map(ca
 export class BuiltinAccess {
   constructor(store, context, wake = () => {}) {
     this.store=store;this.context=context;this.wake=wake;this.raw=undefined;this.doc=empty();
-    this.paused=false;this.started=false;this.closed=false;this.pending=undefined;this.uiVersion=0;
+    this.denied=new Set();this.revocation=undefined;this.paused=false;this.started=false;this.closed=false;this.pending=undefined;this.uiVersion=0;
     this.epochs=Object.fromEntries(capabilities.map(cap => [cap,0]));this.leases=new WeakSet();this.changing=new Set();
     this.mutations=Object.fromEntries(capabilities.map(cap => [cap,0]));this.reads=Object.fromEntries(capabilities.map(cap => [cap,0]));
     this.observed=new Set();this.uncertain=new Set();this.session=0;this.readSequence=0;
@@ -135,6 +142,8 @@ export class BuiltinAccess {
   }
   async initialize() {return this.reload(true);}
   async reload(bootstrap = false) {
+    if (this.revocation) return this.projection();
+    this.paused=true; // Do not expose old grants while the durable denial read is pending.
     const session=++this.session, versions={...this.mutations}, uiVersion=this.advanceUi();this.pending=undefined;this.leases=new WeakSet();
     for (const capability of capabilities) this.bump(capability);
     try {
@@ -155,19 +164,23 @@ export class BuiltinAccess {
         if (this.closed || session !== this.session || capabilities.some(cap => versions[cap] !== this.mutations[cap])) throw Error("Built-in reload superseded");
         this.adopt(next,next);
       } else this.adopt(raw,raw === undefined ? empty() : readBuiltinAccess(raw));
-      this.started=true;this.paused=false;this.wake();return this.projection();
+      const denials=readBuiltinDenials(await this.store.readDenials?.());
+      if (this.closed || session !== this.session || capabilities.some(cap => versions[cap] !== this.mutations[cap])) throw Error("Built-in denial read superseded");
+      for (const cap of denials) this.denied.add(cap);
+      this.revocation=[...this.denied].find(cap => this.doc.rules[cap].grant !== null);
+      this.started=true;this.paused=Boolean(this.revocation);this.wake();return this.projection();
     } catch(error) {if (!this.closed && session === this.session && capabilities.every(cap => versions[cap] === this.mutations[cap])) {this.started=true;this.pause();}throw error;}
   }
   allowed(capability) {
     const binding=this.binding(capability);
-    return !this.closed && !this.paused && !this.changing.has(capability) && !this.uncertain.has(capability) && Boolean(binding && same(this.doc.rules[capability].grant,binding.pair));
+    return !this.closed && !this.paused && !this.changing.has(capability) && !this.uncertain.has(capability) && !this.denied.has(capability) && Boolean(binding && same(this.doc.rules[capability].grant,binding.pair));
   }
   projection() {
     const links=capabilities.map(capability => ({capability,version:1,caller:BUILTIN_LINKS[capability][0],provider:BUILTIN_LINKS[capability][1],
       available:!this.closed && !this.paused && !this.changing.has(capability) && Boolean(this.binding(capability)),allowed:this.allowed(capability),
       confirming:Boolean(this.pending?.capability === capability && this.ui(this.pending.invoker,this.pending) &&
         this.matchesBinding(capability,this.pending.binding) && same(this.doc.rules[capability],this.pending.rule))}));
-    return {available:links.some(link => link.available),unreadable:this.paused,builtin:true,retryAvailable:!this.closed,links};
+    return {available:links.some(link => link.available),unreadable:this.paused && !this.revocation,builtin:true,retryRevoke:this.revocation,retryAvailable:!this.closed && !this.revocation,links};
   }
   async review(capability, invoker) {
     known(capability);
@@ -197,25 +210,32 @@ export class BuiltinAccess {
     try {
       await this.store.transact(this.raw,next,() => !this.paused && this.uiVersion === pending.uiVersion && this.ui(invoker,pending) && this.matchesBinding(capability,pending.binding));
       if (this.closed || session !== this.session) throw Error("Built-in confirmation superseded");
+      if (this.denied.has(capability)) {
+        try {await this.store.writeDenial?.(capability,false,() => !this.closed && this.uiVersion === pending.uiVersion && this.ui(invoker,pending));}
+        catch(error) {this.revocation=capability;throw error;}
+        this.denied.delete(capability);
+      }
       this.mutations[capability]++;this.adopt(next,next);this.changing.delete(capability);this.wake();return this.projection();
     } catch(error) {if (!this.closed && session === this.session) this.pause();throw error;}
   }
   async revoke(capability, invoker) {
     known(capability);
-    if (this.paused || this.changing.has(capability) || !this.ui(invoker)) throw Error("Built-in revoke unavailable");
+    if ((this.paused && this.revocation && this.revocation !== capability) || this.changing.has(capability) || !this.ui(invoker)) throw Error("Built-in revoke unavailable");
+    this.revocation=capability;this.denied.add(capability);
     const session=this.session, uiVersion=this.advanceUi();
     const shell=identity("shell",this.context().identities.shell);
     this.bump(capability);this.mutations[capability]++;this.pending=undefined;this.changing.add(capability);this.wake();
     try {
+      await this.store.writeDenial?.(capability,true,() => !this.closed && this.uiVersion === uiVersion && this.ui(invoker,{shell}));
       const accepted=await this.refresh(capability);
       if (accepted.size !== capabilities.length) throw Error("Built-in revoke read superseded");
       if (this.uiVersion !== uiVersion || !this.ui(invoker,{shell})) throw Error("Built-in revoke scope changed");
       const next=clone(this.doc), rule=next.rules[capability];
       if (rule.generation >= Number.MAX_SAFE_INTEGER) throw Error("Built-in generation exhausted");
       rule.generation++;rule.grant=null;
-      await this.store.transact(this.raw,next,() => !this.paused && this.uiVersion === uiVersion && this.ui(invoker,{shell}));
+      await this.store.transact(this.raw,next,() => !this.closed && this.uiVersion === uiVersion && this.ui(invoker,{shell}));
       if (this.closed || session !== this.session) throw Error("Built-in revoke superseded");
-      this.mutations[capability]++;this.adopt(next,next);this.changing.delete(capability);this.wake();return this.projection();
+      this.mutations[capability]++;this.adopt(next,next);this.revocation=[...this.denied].find(cap => this.doc.rules[cap].grant !== null);this.paused=Boolean(this.revocation);this.changing.delete(capability);this.wake();return this.projection();
     } catch(error) {if (!this.closed && session === this.session) this.pause();throw error;}
   }
   async capture(capability) {
@@ -230,7 +250,7 @@ export class BuiltinAccess {
   }
   valid(lease, document = this.doc) {
     return !this.closed && !this.paused && this.leases.has(lease) && this.epochs[lease.capability] === lease.epoch &&
-      !this.changing.has(lease.capability) && !this.uncertain.has(lease.capability) && same(document.rules[lease.capability],lease.rule) &&
+      !this.changing.has(lease.capability) && !this.denied.has(lease.capability) && !this.uncertain.has(lease.capability) && same(document.rules[lease.capability],lease.rule) &&
       this.matchesBinding(lease.capability,lease.binding) && same(lease.rule.grant,lease.binding.pair);
   }
   async check(lease) {
