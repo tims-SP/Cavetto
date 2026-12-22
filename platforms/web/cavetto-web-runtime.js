@@ -525,16 +525,23 @@ function recordingDelivery(actor, deliver, events) {
   const task = Promise.resolve(delivery).then(result => {
     if (capture && slot && !capture.failure) {
       const delivered = events();
-      if (frameSnapshot().generation !== capture.generation) {
+      // This is the serialized VM turn's after-revision, supplied only after
+      // dispatch and #emit(turn). Renderer/GPU snapshots and input revisions
+      // cannot substitute for this execution checkpoint.
+      const afterRevision = result?.proof?.revision;
+      if (!Number.isSafeInteger(afterRevision) || afterRevision < 1) {
+        failRecordingCapture(capture, "recording_after_revision_unavailable");
+      } else if (frameSnapshot().generation !== capture.generation) {
         failRecordingCapture(capture, "recording_generation_changed");
       } else if (delivered.length) {
         const encoded = JSON.stringify(delivered);
         const bytes = new TextEncoder().encode(encoded).length;
         if (delivered.length > 2048 || bytes > 1024 * 1024 ||
-            capture.events + delivered.length > 4096 || capture.bytes + bytes > 4 * 1024 * 1024 - 65536) {
+            capture.events + delivered.length > 4096 || capture.bytes + bytes > 4 * 1024 * 1024 - 131072) {
           failRecordingCapture(capture, "recording_input_budget_exceeded");
         } else {
           slot.events = JSON.parse(encoded);
+          slot.expectedSceneRevision = afterRevision;
           capture.events += delivered.length; capture.bytes += bytes;
         }
       }

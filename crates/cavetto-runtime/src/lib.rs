@@ -3603,6 +3603,8 @@ impl CavettoRuntime {
                 }
                 if let Some((artifact,_))=&captured {
                     obj.insert("recorded_sdk_manifest".into(),json!(artifact));
+                    obj.insert("checkpoint_scope".into(),json!("verified_source_only_no_live_vm_snapshot"));
+                    obj.insert("validation_scope".into(),json!("scene_revision_checks_not_state_equality"));
                 }
                 if self.session.lock().generation_id != s.generation_id {
                     return Err(("STALE_GENERATION","Recording source generation changed before start".into(),true));

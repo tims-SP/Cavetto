@@ -179,7 +179,22 @@ with tempfile.TemporaryDirectory(prefix='source-preview-') as td:
     replay=open_replay(recovered);recovered_entries=cli(['record','inspect',recovered])['data']['entries']
     for unused in recovered_entries:cli(['replay','step',replay])
     assert 'First 1' in label(inspect(replay),'one-source');cli(['replay','close',replay])
-    report['recovered']=True;report['redactedHostEvents']=telemetry
+    report['recovered']=True
+    report['phase']='noninitial-state-must-not-complete-as-if-restored'
+    page.reload();snap=boot();node('one-source','First 0')
+    for count in range(1,6):click('one-source');node('one-source','First '+str(count))
+    late=cli(['record','start','org.example.physical-recording'])['data']['recording']['recording_id']
+    click('one-source');node('one-source','First 6');cli(['record','stop'])
+    late_entries=cli(['record','inspect',late])['data']['entries'];assert late_entries
+    assert all(isinstance(entry.get('expected_scene_rev'),int) and entry['expected_scene_rev']>0 for entry in late_entries)
+    isolated=open_replay(late)
+    for unused in late_entries:cli(['replay','step',isolated])
+    diverged=inspect(isolated);assert diverged['replay']['status']=='diverged'
+    mismatch=diverged['replay']['first_divergence'];assert mismatch['kind']=='scene_revision_mismatch'
+    assert 'First 1' in label(diverged,'one-source');node('one-source','First 6')
+    report['noninitialState']={'live':'First 6','freshVM':'First 1','status':'diverged','mismatch':mismatch,
+      'expectedAfterRevisions':[entry['expected_scene_rev'] for entry in late_entries]}
+    cli(['replay','close',isolated]);report['redactedHostEvents']=telemetry
     page.screenshot(path=out/'actual-physical-recording.png');report['passed']=True
    except Exception:
     page.screenshot(path=out/'first-failure.png');raise

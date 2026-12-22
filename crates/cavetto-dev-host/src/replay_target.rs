@@ -582,6 +582,38 @@ mod recording_input_tests {
     }
 
     #[test]
+    fn noninitial_live_counter_after_revision_must_diverge_in_a_fresh_vm() {
+        let mut live=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        for sequence in 1..=5 {live.apply_entry(&entry(sequence,events())).unwrap();}
+        assert_eq!(live.state_summary()["providers"][0]["values"]["count"],5);
+        let delivered=live.apply_entry(&entry(6,events())).unwrap();
+        assert_eq!(live.state_summary()["providers"][0]["values"]["count"],6);
+        let expected_after=delivered.scene_revision.expect("real VM completed after-revision");
+        use cavetto_evidence_store::{ExecutionContext,SqliteEvidenceStore};
+        use cavetto_runtime::recording::RecordingReplayEngine;
+        use std::sync::Arc;
+        let dir=std::env::temp_dir().join(format!("late-recording-{}",uuid::Uuid::new_v4()));
+        let _guard=TempDirGuard(dir.clone());
+        let store=Arc::new(SqliteEvidenceStore::open(dir.join("evidence.sqlite"),dir.join("artifacts")).unwrap());
+        let engine=RecordingReplayEngine::new(store);
+        let ctx=ExecutionContext {runtime_process_instance_id:"late-recording".into(),session_id:"late-recording".into(),
+            generation_id:"gen-1".into(),operation_id:None,scenario_run_id:None,trace_id:"late-recording".into(),current_span_id:None};
+        let digest=cavetto_runtime::update::ArtifactManifest::compute_digest(SOURCE);
+        let recorded=engine.start_recording(&ctx,"counter",&digest,json!({}),Some(SOURCE),64).unwrap();
+        engine.append_entry(&ctx,InputFamily::HostInput,ReplayPolicy::Deterministic,"user",None,events(),None,Some(expected_after)).unwrap();
+        engine.stop_recording(&ctx).unwrap();
+        let spawn=|manifest:&Value,source:Option<&[u8]>| -> Result<Box<dyn ReplayTargetSession>,String> {
+            Ok(Box::new(SpiderMonkeyReplayTarget::new(manifest,source)?))
+        };
+        let replay=engine.open_replay(&ctx,&recorded.recording_id,None,None,spawn).unwrap();
+        let stepped=engine.step_replay(&ctx,&replay.replay_id,spawn).unwrap();
+        assert_eq!(stepped.status,"diverged","fresh counter 1 cannot complete against live counter 6");
+        assert_eq!(stepped.first_divergence.as_ref().unwrap()["kind"],"scene_revision_mismatch");
+        assert_eq!(stepped.first_divergence.as_ref().unwrap()["expected"],expected_after);
+        assert_eq!(stepped.state_summary.as_ref().unwrap()["providers"][0]["values"]["count"],1);
+    }
+
+    #[test]
     fn replay_counter_executes_once_in_each_new_isolated_vm() {
         let mut first=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
         let mut second=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();

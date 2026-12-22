@@ -48,10 +48,16 @@ pub(super) fn managed_entries(response: &Value, recording_id: &str, artifact_dig
             .ok_or("invalid recording input actor")?;
         let events = captured_events(&json!({"capturedEvents":batch["events"]}))
             .ok_or("invalid managed input event batch")?;
+        let after_revision = batch["expectedSceneRevision"].as_u64()
+            .filter(|revision| *revision > 0 && *revision <= 9_007_199_254_740_991)
+            .ok_or("missing trustworthy VM after-revision")?;
+        if events.iter().any(|event| event.scene_revision > after_revision) {
+            return Err("VM after-revision precedes its delivered input".into());
+        }
         total += events.len();
         if total > 4096 { return Err("managed recording event budget exceeded".into()); }
         Ok(json!({"family":"host_input","replay_policy":"deterministic",
-            "origin_actor":actor,"payload":{"events":events}}))
+            "origin_actor":actor,"expected_scene_rev":after_revision,"payload":{"events":events}}))
     }).collect()
 }
 
@@ -68,13 +74,21 @@ mod tests {
     fn managed_stream_keeps_mixed_actor_order_and_rejects_any_invalid_tail() {
         let events = response()["capturedEvents"].clone();
         let mut stream = json!({"recordingId":"rec-a","artifactDigest":"digest-a","failure":null,"batches":[
-            {"actor":"user","events":events},{"actor":"agent","events":events},
-            {"actor":"user","events":events}]});
+            {"actor":"user","events":events,"expectedSceneRevision":2},
+            {"actor":"agent","events":events,"expectedSceneRevision":3},
+            {"actor":"user","events":events,"expectedSceneRevision":4}]});
         let entries = managed_entries(&stream,"rec-a","digest-a").unwrap();
         assert_eq!(entries.iter().map(|entry|entry["origin_actor"].as_str().unwrap()).collect::<Vec<_>>(),
             ["user","agent","user"]);
         assert!(managed_entries(&stream,"retired","digest-a").is_err());
         assert!(managed_entries(&stream,"rec-a","retired-digest").is_err());
+        assert_eq!(entries[0]["expected_scene_rev"],2);
+        let mut missing = stream.clone();
+        missing["batches"][0].as_object_mut().unwrap().remove("expectedSceneRevision");
+        assert!(managed_entries(&missing,"rec-a","digest-a").is_err());
+        missing["batches"][0]["expectedSceneRevision"] = json!(0);
+        assert!(managed_entries(&missing,"rec-a","digest-a").is_err());
+
         stream["batches"][2]["events"] = json!([{}]);
         assert!(managed_entries(&stream,"rec-a","digest-a").is_err());
         stream["failure"] = json!("overflow");
