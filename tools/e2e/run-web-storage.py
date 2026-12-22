@@ -312,7 +312,7 @@ def main():
     args = parser.parse_args()
     source = ADAPTER.read_bytes()
     media = {name: ADAPTER.with_name(name).read_bytes()
-             for name in ("cavetto-video.js", "cavetto-video-static.js")}
+             for name in ("cavetto-video.js", "cavetto-video-static.js", "cavetto-builtin-access.js")}
     report = {"adapter_sha256": hashlib.sha256(source).hexdigest(),
               "video_sha256": {n:hashlib.sha256(data).hexdigest() for n,data in media.items()}, "cases": []}
 

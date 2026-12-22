@@ -30,7 +30,7 @@ async function bundle(name, signal) {
     throw new Error("Invalid application package");
   }
   // WASI verifies the source digest against the manifest before execution.
-  return {manifest, source};
+  return {manifest, source, builtinIntegrity:releases[name]};
 }
 
 // Reuse the compiled Host module, never its memory or live Rune state.

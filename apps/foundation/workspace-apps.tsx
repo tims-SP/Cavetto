@@ -191,8 +191,11 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
     <Box title={props.app ? props.app.label + " connections" : "App connections"}>
       <Show when={access()?.unreadable}>
         <label id="provider-access-error" role="alert" color={theme().bad}>
-          Connections are paused. Check profile access before reopening Cavetto.
+          Connections are paused. Check profile access before retrying.
         </label>
+      </Show>
+      <Show when={access()?.builtin && access()?.retryAvailable}>
+        <Action id="provider-access-retry" compact onClick={() => props.request("retry_builtin_access")}>Reload connections</Action>
       </Show>
       <For each={access()?.links.filter(link => !props.app || related(link, props.app.id)) ?? []}>
         {(link: Connection) => {
@@ -229,7 +232,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                       : "Allow Files to receive the selected article from Board after you choose a save location?"}
                   </label>
                   <label color={theme().muted} fontSize={13}>
-                    Access applies to these installed versions. Revoking it does not delete existing files.
+                    {access()?.builtin ? "Access applies to these verified built-in releases. Revoking it does not delete existing files." : "Access applies to these installed versions. Revoking it does not delete existing files."}
                   </label>
                   <row gap={8} flexWrap={true}>
                     <Action id={prefix + "cancel"} onClick={() => props.request("dismiss_provider_access")}>Cancel</Action>

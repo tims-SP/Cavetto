@@ -62,7 +62,7 @@ interface Projection {
   controlAvailable: boolean;
   installed: readonly Installed[];
   blockedConnection?: Connection["capability"] | null;
-  access?: { available: boolean; unreadable: boolean; links: readonly Connection[] };
+  access?: { available: boolean; unreadable: boolean; builtin?: boolean; retryAvailable?: boolean; links: readonly Connection[] };
   apps: readonly Mounted[];
   tasks: readonly Task[] | null;
   activityWatch?: { selected: string | null; updated: boolean; error: boolean } | null;

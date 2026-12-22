@@ -5,6 +5,8 @@ import {
   createBrowserPlayer,
 } from "./cavetto-video.js";
 
+import {BuiltinAccess, builtinIdentity, BUILTIN_ACCESS_KEY, BUILTIN_ACCESS_LIMIT} from "./cavetto-builtin-access.js";
+
 const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"];
 const NAMESPACE = 2 ** 32;
 const FOLDERS = {documents: "Documents", archive: "Archive"};
@@ -1288,9 +1290,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     packageReview.onchange = () => { if (!closed) { catalogChanged = true; wake(); } };
     await packageReview.recover();
   }
+  let builtinAccess, builtinBundles;
   const close = () => {
     if (closed) return;
     closed = true;
+    builtinAccess?.close();
     packageReview?.close();
     task?.stop(sequence);
     importTask?.cancel();
@@ -1384,7 +1388,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let recent = [];
   let status = receipt?.status === "recovered" ? "Recovered file. Check Files." :
     receipt?.status === "unknown" ? "Save result unknown. Check Files." : "Ready";
-  const shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source}]]);
+  const shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source, builtinIntegrity:boot.builtinIntegrity}]]);
 
   const NAMES = ["", "reader", "board", "files", "home", "images", "books", "video"];
   const BOOK_EXT = ["txt", "md", "markdown", "htm", "html", "epub"];
@@ -1825,6 +1829,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     });
     return {
       section, platform:"web", theme, prefsError, revision:revision + 1,
+      access:builtinAccess ? {...builtinAccess.projection(), links:builtinAccess.projection().links.filter(link => link.capability === "books_collect")} : undefined,
       managerAvailable:Boolean(packageReview), installed:packageReview?.installed ?? [],
       catalogIncomplete:packageReview?.incomplete ?? false, controlAvailable:boot.controlAvailable === true,
       engine:vms[0].initial.engine, apps, tasks:activity(),
@@ -2022,6 +2027,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           const previous = vms[0];
           vms[0] = candidate;
           manifests[0] = manifest;
+          if (builtinBundles) builtinBundles[0] = bundle;
           currentShell = nextShell;
           previous.close();
         }
@@ -2516,6 +2522,26 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
     if (closed) throw Error("Retired workspace");
+    if (action?.action === "provider_access" || action?.action === "dismiss_provider_access" || action?.action === "retry_builtin_access") {
+      const first=events[0], cap=action.capability, change=action.change;
+      const expected=action.action === "dismiss_provider_access" ? "provider-books_collect-cancel"
+        : action.action === "retry_builtin_access" ? "provider-access-retry" : `provider-${cap}-${change}`;
+      if (!builtinAccess || !workspace || owner !== 0 || section !== "apps" || events.length !== 1 ||
+          first.phase !== "target" || first.origin_node_id != null || first.event_type !== "click" || first.public_id !== expected ||
+          (action.action === "provider_access" && (cap !== "books_collect" || !["allow","confirm","revoke"].includes(change)))) {
+        throw Error("Choose the connection action directly in Apps.");
+      }
+      const invoker=vms[0];
+      try {
+        if (action.action === "dismiss_provider_access") builtinAccess.cancel();
+        else if (action.action === "retry_builtin_access") await builtinAccess.reload();
+        else if (change === "allow") await builtinAccess.review(cap,invoker);
+        else if (change === "confirm") await builtinAccess.confirm(cap,invoker);
+        else await builtinAccess.revoke(cap,invoker);
+        status="Books connection · " + (builtinAccess.allowed("books_collect") ? "Allowed for these built-in releases" : "Not allowed");
+      } catch {status="Books connection · Could not confirm access. Check the connection and retry.";}
+      return publish();
+    }
     if (owner === 0 && action?.action === "switch_skin") {
       const layout = action.skin === undefined ? (skin === "columns" ? "rows" : "columns") : action.skin;
       return publish(layout);
@@ -2604,6 +2630,18 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     const failed = results.find(result => result.status === "rejected");
     if (failed) throw failed.reason;
+    builtinBundles=bundles;
+    const identities=Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,bundles[index])]));
+    // Only the standard static release fetch plus successful WASI open supplies
+    // this identity. Preview and installed packages cannot borrow these grants.
+    if (profile === "release" && !boot.installation && ["shell","feed-reader","staging-board","file-manager","books"].every(role=>identities[role])) {
+      builtinAccess=new BuiltinAccess({
+        read:()=>library.read(BUILTIN_ACCESS_KEY,undefined,BUILTIN_ACCESS_LIMIT),
+        transact:(expected,next,guard)=>library.compareAndStore(BUILTIN_ACCESS_KEY,expected,next,BUILTIN_ACCESS_LIMIT,guard),
+      },()=>({trusted:!closed,scope:section,identities:Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,builtinBundles[index])])),
+        actors:Object.fromEntries(APPS.map((role,index)=>[role,stopped(index) ? undefined : vms[index]]))}),wake);
+      try {await builtinAccess.initialize();} catch {status="Books connection · Saved access could not be read. Retry in Apps.";}
+    }
     vms.forEach((vm, index) => collect(index, vm.initial));
     workspace = Boolean(hasButton(vms[0], "nav-apps"));
     if (workspace) {
