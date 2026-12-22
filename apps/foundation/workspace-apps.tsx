@@ -24,6 +24,14 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
   const focused = () => details()?.focused ? details()?.app : undefined;
   const installed = () => props.state.workspace?.installed ?? [];
   const android = () => props.state.workspace?.platform === "android";
+  const profileNotice = () => {
+    if (!android()) return;
+    switch (props.state.workspace?.androidInstalledProfile) {
+      case "unselected": return "No installed app profile is available in this session.";
+      case "missing": return "The installed app profile has not been set up.";
+      case "unavailable": return "The installed app profile could not be read.";
+    }
+  };
   const matching = createMemo(() => {
     const term = searchKey(query().trim());
     // Preserve catalog positions. Launch gestures are tied to these IDs by Host.
@@ -46,14 +54,21 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
       <Show when={props.state.workspace?.catalogLoading}>
         <label id="apps-loading" role="status" color={theme().muted}>Checking installed apps…</label>
       </Show>
-      <Show when={props.state.workspace?.catalogIncomplete}>
+      <Show when={profileNotice()}>
+        {message => (
+          <label id="apps-profile-status" role="status" width="full" color={theme().muted}>
+            {message()}
+          </label>
+        )}
+      </Show>
+      <Show when={props.state.workspace?.catalogIncomplete && !profileNotice()}>
         <label id="apps-incomplete" role="alert" width="full" color={theme().warn}>
           Some apps could not be read or verified. Check access to your profile and reopen Apps.
           Only verified entries are shown.
         </label>
       </Show>
       <Show when={!installed().length && !props.state.workspace?.catalogLoading
-        && !props.state.workspace?.catalogIncomplete}>
+        && !props.state.workspace?.catalogIncomplete && !profileNotice()}>
         <label id="apps-empty" width="full" color={theme().muted}>
           {props.state.workspace?.managerAvailable || android()
             ? "No additional apps installed."

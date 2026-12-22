@@ -55,6 +55,19 @@ impl InstalledSummary {
     }
 }
 
+/// Read-only status of the Android host's selected installed-app profile.
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AndroidInstalledProfile {
+    #[default]
+    Unselected,
+    Checking,
+    Missing,
+    Readable,
+    Unavailable,
+}
+
 /// Capabilities and installed applications visible in this workspace.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DesktopContext {
@@ -67,6 +80,8 @@ pub struct DesktopContext {
     pub catalog_loading: bool,
     /// Some entries could not be read or verified. Only valid rows are exposed.
     pub catalog_incomplete: bool,
+    #[cfg(target_os = "android")]
+    pub android_installed_profile: AndroidInstalledProfile,
     /// Set by a trusted host capable of distinguishing OS input from RPCs.
     pub provider_access_available: bool,
     /// Embedded Android Foundation can review its article links with verified native input.
@@ -645,7 +660,7 @@ impl Workspace {
         } else {
             context.installed.as_slice()
         };
-        json!({
+        let projection = json!({
             "section": self.dashboard.section,
             "platform": if context.platform.is_empty() { std::env::consts::OS } else { &context.platform },
             "managerAvailable": context.manager_available,
@@ -664,7 +679,16 @@ impl Workspace {
             "theme": self.dashboard.theme(),
             "prefsError": self.dashboard.prefs_error,
             "engine": runtime.engine_version(),
-        })
+        });
+        #[cfg(target_os = "android")]
+        let projection = {
+            let mut projection = projection;
+            if self.apps_visible() {
+                projection["androidInstalledProfile"] = json!(context.android_installed_profile);
+            }
+            projection
+        };
+        projection
     }
 
     pub(super) fn primary_home(&self) -> bool {

@@ -1643,6 +1643,8 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
         provider_access_available: false,
         android_connections_available: false,
         file_picker_available: false,
+        #[cfg(target_os = "android")]
+        android_installed_profile: crate::AndroidInstalledProfile::default(),
         installed: selected,
     };
     assert!(!app.apps_visible());

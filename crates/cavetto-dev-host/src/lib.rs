@@ -1408,6 +1408,13 @@ fn start_configured(
             dependency: dependency.clone(),
             input_observer: Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
             source: Some(bundle_source.clone()),
+            // Only the trusted Android Foundation boot owns this installed-app
+            // profile. Use the same root Core::open_apps will use at launch.
+            #[cfg(target_os = "android")]
+            android_installed_profile: (data_dir.is_absolute()
+                && matches!(&bundle_source, BundleSource::EmbeddedFramework { framework }
+                    if framework == "foundation"))
+            .then(|| data_dir.to_path_buf()),
             #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
             reader_backend: (profile == "release"
                 && matches!(&bundle_source, BundleSource::Bundled { feed: None })

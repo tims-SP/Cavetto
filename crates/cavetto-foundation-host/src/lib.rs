@@ -53,6 +53,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use storage::{Article, Folder, Receipt};
+#[cfg(target_os = "android")]
+pub use workspace::AndroidInstalledProfile;
 pub use workspace::{DesktopContext, DesktopRequest, InstalledAccess, InstalledSummary};
 
 const SHELL: usize = 0;

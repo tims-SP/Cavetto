@@ -243,6 +243,8 @@ pub(super) struct HostServices {
     pub dependency: DependencySlot,
     pub input_observer: Option<cavetto_runtime::HostInputObserver>,
     pub source: Option<BundleSource>,
+    #[cfg(target_os = "android")]
+    pub android_installed_profile: Option<PathBuf>,
     #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
     pub reader_backend: Option<Arc<dyn crate::UiBackendHost>>,
 }
@@ -940,7 +942,12 @@ pub(super) fn spawn(
             let start = || -> Result<App, String> {
                 let system_root = data_root.parent().unwrap_or(&data_root).join("system");
                 let root = data_root.join("foundation");
-                let desktop = Desktop::new(services.source.as_ref(), data_root.parent().unwrap_or(&data_root));
+                let desktop = Desktop::new(
+                    services.source.as_ref(),
+                    data_root.parent().unwrap_or(&data_root),
+                    #[cfg(target_os = "android")]
+                    services.android_installed_profile,
+                );
                 let picker = picker::Picker::new(services.source.as_ref(), data_root.parent().unwrap_or(&data_root));
                 drop(services.source);
                 let spaces = Workspace::native_spaces(root, system_root)?;

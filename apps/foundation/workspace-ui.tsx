@@ -60,6 +60,7 @@ interface Projection {
   managerOpen?: boolean;
   catalogLoading?: boolean;
   catalogIncomplete?: boolean;
+  androidInstalledProfile?: "unselected" | "checking" | "missing" | "readable" | "unavailable";
   controlAvailable: boolean;
   installed: readonly Installed[];
   blockedConnection?: Connection["capability"] | null;

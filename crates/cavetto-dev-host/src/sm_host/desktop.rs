@@ -6,6 +6,8 @@ mod access;
 use super::{BundleSource, Runtime, Workspace};
 use access::Selection;
 use cavetto_core::install::AppCatalog;
+#[cfg(target_os = "android")]
+use cavetto_foundation::AndroidInstalledProfile;
 use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
@@ -46,7 +48,57 @@ fn summaries(catalog: &AppCatalog) -> Vec<InstalledSummary> {
         .collect()
 }
 
-type Scan = io::Result<(AppCatalog, Vec<InstalledSummary>)>;
+struct CatalogRows {
+    installed: Vec<InstalledSummary>,
+    incomplete: bool,
+    #[cfg(target_os = "android")]
+    profile: AndroidInstalledProfile,
+}
+
+impl CatalogRows {
+    fn unavailable() -> Self {
+        Self {
+            installed: Vec::new(),
+            incomplete: true,
+            #[cfg(target_os = "android")]
+            profile: AndroidInstalledProfile::Unavailable,
+        }
+    }
+}
+
+type Scan = io::Result<(AppCatalog, CatalogRows)>;
+
+#[cfg(target_os = "android")]
+fn android_registry_identity(root: &Path) -> io::Result<Option<[(u64, u64); 4]>> {
+    use std::os::unix::fs::MetadataExt;
+
+    let installed_apps = root.join("installed-apps");
+    let spaces = cavetto_core::storage::StorageSpaces::unified(&installed_apps);
+    let installs = spaces.system_root.join("installs");
+    let mut identity = [(0, 0); 4];
+    for (index, path) in [
+        root,
+        installed_apps.as_path(),
+        spaces.system_root.as_path(),
+        installs.as_path(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => identity[index] = (meta.dev(), meta.ino()),
+            Err(error) if index == 1 && error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "installed app profile contains a redirected directory",
+                ));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Some(identity))
+}
 
 pub(super) struct Desktop {
     profile: Option<PathBuf>,
@@ -62,19 +114,17 @@ pub(super) struct Desktop {
 }
 
 impl Desktop {
-    pub(super) fn new(source: Option<&BundleSource>, root: &Path) -> Self {
+    pub(super) fn new(
+        source: Option<&BundleSource>,
+        root: &Path,
+        #[cfg(target_os = "android")] android_catalog_root: Option<PathBuf>,
+    ) -> Self {
         let profile = match source {
             #[cfg(feature = "bundled-desktop")]
             Some(BundleSource::Bundled { .. }) if DESKTOP => Some(root.to_path_buf()),
             _ => None,
         };
         let _ = root;
-        #[cfg(target_os = "android")]
-        let android_catalog_root = matches!(
-            source,
-            Some(BundleSource::EmbeddedFramework { framework }) if framework == "foundation"
-        )
-        .then(|| root.to_path_buf());
         let catalog_loading = profile.is_some();
         #[cfg(target_os = "android")]
         let catalog_loading = catalog_loading || android_catalog_root.is_some();
@@ -82,6 +132,12 @@ impl Desktop {
             platform: std::env::consts::OS.to_owned(),
             manager_available: profile.is_some(),
             catalog_loading,
+            #[cfg(target_os = "android")]
+            android_installed_profile: if android_catalog_root.is_some() {
+                AndroidInstalledProfile::Checking
+            } else {
+                AndroidInstalledProfile::Unselected
+            },
             provider_access_available: DESKTOP && source.is_some(),
             android_connections_available: cfg!(target_os = "android")
                 && matches!(source, Some(BundleSource::EmbeddedFramework { framework }) if framework == "foundation"),
@@ -195,10 +251,14 @@ impl Desktop {
         &mut self,
         workspace: &mut Workspace,
         rt: &mut Runtime,
-        scan: Option<(Vec<InstalledSummary>, bool)>,
+        scan: Option<CatalogRows>,
     ) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        let profile_status = scan
+            .as_ref()
+            .map_or(self.context.android_installed_profile, |rows| rows.profile);
         let (mut installed, catalog_incomplete, catalog_loading) = match scan {
-            Some((rows, incomplete)) => (rows, incomplete, false),
+            Some(rows) => (rows.installed, rows.incomplete, false),
             None => (
                 self.context.installed.clone(),
                 self.context.catalog_incomplete,
@@ -221,7 +281,12 @@ impl Desktop {
                 self.selection = None;
             }
         }
-        if self.context.installed != installed
+        #[cfg(not(target_os = "android"))]
+        let profile_changed = false;
+        #[cfg(target_os = "android")]
+        let profile_changed = self.context.android_installed_profile != profile_status;
+        if profile_changed
+            || self.context.installed != installed
             || self.context.catalog_incomplete != catalog_incomplete
             || self.context.catalog_loading != catalog_loading
             || self.context.manager_open != manager_open
@@ -231,6 +296,8 @@ impl Desktop {
                 catalog_incomplete,
                 catalog_loading,
                 manager_open,
+                #[cfg(target_os = "android")]
+                android_installed_profile: profile_status,
                 ..self.context.clone()
             };
             workspace.set_desktop_context(rt, next.clone())?;
@@ -323,17 +390,14 @@ impl Desktop {
         if self.scanning.as_ref().is_some_and(JoinHandle::is_finished) {
             let worker = self.scanning.take().expect("checked scanning task");
             self.next_scan = now + INDEX_INTERVAL;
-            let (next, installed, incomplete) = match worker.join() {
-                Ok(Ok((catalog, installed))) => {
-                    let incomplete = catalog.incomplete();
-                    (catalog, installed, incomplete)
-                }
-                _ => (AppCatalog::default(), Vec::new(), true),
+            let (next, rows) = match worker.join() {
+                Ok(Ok(result)) => result,
+                _ => (AppCatalog::default(), CatalogRows::unavailable()),
             };
             // Never authorize a launch from a stale or partially published
             // view. Retry a failed publication with the next read-only scan.
             self.catalog = Arc::default();
-            self.refresh(workspace, rt, Some((installed, incomplete)))?;
+            self.refresh(workspace, rt, Some(rows))?;
             self.catalog = Arc::new(next);
         }
         if workspace.apps_visible() {
@@ -345,15 +409,41 @@ impl Desktop {
                 let previous = self.catalog.clone();
                 self.next_scan = now + INDEX_INTERVAL;
                 let worker = Builder::new().name("app-catalog".into()).spawn(move || {
+                    #[cfg(target_os = "android")]
+                    let identity = match android_registry_identity(&path)? {
+                        Some(identity) => identity,
+                        None => {
+                            return Ok((
+                                AppCatalog::default(),
+                                CatalogRows {
+                                    installed: Vec::new(),
+                                    incomplete: false,
+                                    profile: AndroidInstalledProfile::Missing,
+                                },
+                            ));
+                        }
+                    };
                     let next = AppCatalog::scan(&path, &previous)?;
-                    let installed = summaries(&next);
-                    Ok((next, installed))
+                    #[cfg(target_os = "android")]
+                    if android_registry_identity(&path)? != Some(identity) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            "installed app profile changed while scanning",
+                        ));
+                    }
+                    let rows = CatalogRows {
+                        installed: summaries(&next),
+                        incomplete: next.incomplete(),
+                        #[cfg(target_os = "android")]
+                        profile: AndroidInstalledProfile::Readable,
+                    };
+                    Ok((next, rows))
                 });
                 match worker {
                     Ok(worker) => self.scanning = Some(worker),
                     Err(error) => {
                         self.catalog = Arc::default();
-                        self.refresh(workspace, rt, Some((Vec::new(), true)))?;
+                        self.refresh(workspace, rt, Some(CatalogRows::unavailable()))?;
                         return Err(error.to_string());
                     }
                 }
