@@ -102,6 +102,7 @@ export function UIKitShowcaseApp() {
   const [textareaTxt, setTextareaTxt] = createSignal("Cross-platform scene tree");
   const [otpVal, setOtpVal] = createSignal("842910");
   const [colTab, setColTab] = createSignal("a");
+  const [commandOpen, setCommandOpen] = createSignal(false);
   const [selVal, setSelVal] = createSignal("s1");
   const [comboVal, setComboVal] = createSignal("c1");
   const [carouselIdx, setCarouselIdx] = createSignal(0);
@@ -292,10 +293,14 @@ export function UIKitShowcaseApp() {
                       <Select id="showcase-select" options={[{ value: "s1", label: "Option S1" }, { value: "s2", label: "Option S2" }]} value={selVal()} onValueChange={setSelVal} />
                       <Combobox id="showcase-combobox" options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} value={comboVal()} onValueChange={setComboVal} />
                     </row>
-                    <Command id="showcase-command" items={[
-                      { label: "Show Alpha", onSelect: () => setColTab("a") },
-                      { label: "Show Beta", onSelect: () => setColTab("b") },
-                    ]} />
+                    <Button id="showcase-command-trigger" onClick={() => setCommandOpen(true)}>Search commands</Button>
+                    <Sheet id="showcase-command-panel" name="Search commands" anchorRef="showcase-command-trigger"
+                      open={commandOpen()} onOpenChange={setCommandOpen}>
+                      <Command id="showcase-command" autoFocus onCancel={() => setCommandOpen(false)} items={[
+                        { label: "Show Alpha", onSelect: () => { setColTab("a"); setCommandOpen(false); } },
+                        { label: "Show Beta", onSelect: () => { setColTab("b"); setCommandOpen(false); } },
+                      ]} />
+                    </Sheet>
                     <ScrollArea id="showcase-scrollarea" height={56}>
                       <column gap={6}>
                         <label>First row</label>
