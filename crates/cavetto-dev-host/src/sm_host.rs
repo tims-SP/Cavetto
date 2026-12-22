@@ -91,20 +91,23 @@ impl BundleSource {
             }
             Self::EmbeddedFramework { framework } => {
                 if framework == "foundation" {
-                    return Sources::from_embedded(
-                        [
-                            (SHELL_MANIFEST, SHELL_JS),
-                            (READER_MANIFEST, READER_JS),
-                            (BOARD_MANIFEST, BOARD_JS),
-                            (FILES_MANIFEST, FILES_JS),
-                            (HOME_MANIFEST, HOME_JS),
-                            (IMAGES_MANIFEST, IMAGES_JS),
-                            (BOOKS_MANIFEST, BOOKS_JS),
-                            (VIDEO_MANIFEST, VIDEO_JS),
-                        ],
-                        FEED_XML,
-                    )
-                    .map(RuntimeBundle::Foundation);
+                    let packages = [
+                        (SHELL_MANIFEST, SHELL_JS),
+                        (READER_MANIFEST, READER_JS),
+                        (BOARD_MANIFEST, BOARD_JS),
+                        (FILES_MANIFEST, FILES_JS),
+                        (HOME_MANIFEST, HOME_JS),
+                        (IMAGES_MANIFEST, IMAGES_JS),
+                        (BOOKS_MANIFEST, BOOKS_JS),
+                        (VIDEO_MANIFEST, VIDEO_JS),
+                    ];
+                    #[cfg(target_os = "android")]
+                    if ANDROID_DEFAULT_FEED {
+                        return Sources::from_android_default_feed(packages)
+                            .map(RuntimeBundle::Foundation);
+                    }
+                    return Sources::from_embedded(packages, FEED_XML)
+                        .map(RuntimeBundle::Foundation);
                 }
                 let (manifest, source) = match framework.as_str() {
                     "solid" => (SOLID_MANIFEST, SOLID_JS),
