@@ -148,7 +148,11 @@ impl InspectorRegistry {
         let mut g = self.inner.lock();
         g.next_seq += 1;
         let handle_id = format!("h-{}-{}", generation_id, g.next_seq);
-        let prev = g.modules.get(&mid).map(|(_, v)| v.clone());
+        let previous = g.modules.get(&mid);
+        let unchanged = previous.is_some_and(|(module, previous_value)| {
+            module.generation_id == generation_id && previous_value == &value
+        });
+        let prev = previous.map(|(_, value)| value.clone());
         g.handles.insert(
             handle_id.clone(),
             StoredObject {
@@ -166,7 +170,7 @@ impl InspectorRegistry {
         g.modules
             .insert(mid.clone(), (summary.clone(), value.clone()));
 
-        if g.watched_modules.contains(&mid) || prev.is_some() {
+        if !unchanged && (g.watched_modules.contains(&mid) || prev.is_some()) {
             let mut diff_keys = Vec::new();
             if let (Some(Value::Object(old_m)), Value::Object(new_m)) = (&prev, &value) {
                 for (k, nv) in new_m {
@@ -441,6 +445,27 @@ mod regression_tests {
             .iter()
             .any(|k| k == "removed"));
     }
+    #[test]
+    fn unchanged_same_generation_snapshot_does_not_append_history() {
+        let registry = InspectorRegistry::new();
+        registry.register_module("m", "app", "g1", json!({"value": 1}), "");
+        registry.watch("m");
+        let changed = json!({"value": 2});
+        registry.register_module("m", "app", "g1", changed.clone(), "");
+        let change_id = registry.history(Some("m"), 10)[0].change_id;
+        registry.register_module("m", "app", "g1", changed.clone(), "");
+        let history = registry.history(Some("m"), 10);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].change_id, change_id);
+        assert_eq!(history[0].diff_keys, ["value"]);
+
+        registry.register_module("m", "app", "g2", changed, "");
+        let history = registry.history(Some("m"), 10);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].generation_id, "g2");
+        assert_eq!(history[1].change_id, change_id);
+    }
+
     #[test]
     fn deletion_without_other_changes_is_in_history() {
         let registry = InspectorRegistry::new();
