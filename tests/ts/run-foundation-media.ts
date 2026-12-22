@@ -707,19 +707,20 @@ async function verifyReadingContext() {
 
 async function verifyExcerptSource() {
   const books = open("books");
-  const original = { id: "a".repeat(16), context:"a".repeat(64), revision:"a".repeat(64), title: "Journeys", name: "first.txt", passages: 8 };
-  const other = { ...original, id: "b".repeat(16), context:"b".repeat(64), revision:"b".repeat(64), name: "second.txt" };
-  const note = { index: 0, title: original.title, passage: 2, text: "North", revision: "a".repeat(64) };
-  const current = { ...other, position: 1, text: "South" };
+  const original = { id: "a".repeat(16), context:"c".repeat(64), revision:"a".repeat(64), title: "Journeys", name: "first.txt", passages: 8 };
+  const other = { ...original, id: "b".repeat(16), context:"d".repeat(64), revision:"b".repeat(64), name: "second.txt" };
+  const note = { index: 0, title: original.title, passage: 2, text: "North", revision: original.context };
+  const current = { ...other, revision:other.context, position: 1, text: "South" };
   await books.load({ shelf: [original, other], current, excerpts: [note] });
   books.rendered("Open source book");
+  const originalOpen = books.handle("book-excerpt-open");
   await books.click("book-remove");
   await books.click("book-excerpt-open", { action: "books_select", id: original.id });
   await books.click("book-remove-confirm");
   await books.click("book-excerpt-return");
-  await books.load({ shelf: [other, original], current: { ...original, position: 6 }, excerpts: [note] });
+  await books.load({ shelf: [other, original], current: { ...original, revision:original.context, position: 6 }, excerpts: [note] });
   await books.click("book-excerpt-open");
-  await books.click("book-excerpt-return", { action: "books_locate", id:original.id, revision:original.revision, position:1 });
+  await books.click("book-excerpt-return", { action: "books_locate", id:original.id, revision:original.context, position:1 });
   await books.load({ shelf: [other], current, excerpts: [note] });
   books.rendered("Source unavailable. You can still export this excerpt.");
   await books.click("book-excerpt-open");
@@ -731,6 +732,16 @@ async function verifyExcerptSource() {
   await books.click("book-excerpt-open");
   await books.load({ shelf: [other, original], current, excerpts: [note] });
   await books.click("book-excerpt-open", { action: "books_select", id: original.id });
+  // Raw source identity never redeems a context-free legacy excerpt.
+  await books.load({shelf:[original, other], current,
+    excerpts:[{...note, revision:original.revision, matchesCurrent:true}]});
+  await books.click("book-excerpt-open", null, originalOpen);
+  await books.click("book-excerpt-open");
+  await books.click("book-excerpt-return");
+  await books.load({shelf:[{...original, context:undefined}], current,
+    excerpts:[{...note, revision:original.revision}]});
+  await books.click("book-excerpt-open");
+  await books.click("book-excerpt-return");
   books.clean();
 }
 

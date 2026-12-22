@@ -212,7 +212,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const source = matches[0];
     if (source?.id === state().current?.id && note.revision !== state().current?.revision) return;
     if (matches.length !== 1 || !source || !Number.isSafeInteger(source.passages)
-      || (source.revision && source.revision !== note.revision) || note.matchesCurrent === false
+      || source.context !== note.revision || note.matchesCurrent === false
       || (source.id === state().current?.id && state().current?.revision && state().current?.revision !== note.revision)
       || note.passage < 1 || note.passage > source.passages) return;
     return source;
