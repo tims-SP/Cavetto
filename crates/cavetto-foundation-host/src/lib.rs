@@ -18,6 +18,8 @@ mod generation;
 mod library;
 mod provider_access;
 mod provider_storage;
+#[cfg(test)]
+mod book_search_tests;
 mod providers;
 mod reading;
 mod save;
