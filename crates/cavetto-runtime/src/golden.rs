@@ -21,6 +21,8 @@ type Reply = Result<(String, Value, Vec<Value>), Failure>;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod freshness_tests;
 
 fn invalid(message: &'static str) -> Failure {
     ("INVALID_ARGUMENT", message.into(), false)
@@ -220,6 +222,42 @@ impl CavettoRuntime {
 }
 
 impl Operation<'_> {
+    fn checked_view(&self) -> Result<crate::CoherentHostSnapshot, Failure> {
+        let session = self.runtime.session_snapshot();
+        let target = self.runtime.host.target_descriptor();
+        let view = self.runtime.host.coherent_observation();
+        if session.session_id != self.session.session_id
+            || session.generation_id != self.session.generation_id
+            || target.session_id != session.session_id
+            || target.generation_id != session.generation_id
+            || !view.bounds_consistent
+            || view.logical_scene_revision != view.logical_scene.revision()
+            || view.rendered_scene_revision != view.rendered_scene.revision()
+            || view.logical_scene_revision != view.rendered_scene_revision
+            || !view.logical_scene.same_snapshot(&view.rendered_scene)
+        {
+            return Err(("FRAME_NOT_READY", "Golden requires the current coherent rendered scene".into(), true));
+        }
+        Ok(view)
+    }
+
+    fn capture(&self, width: Option<u32>, height: Option<u32>, scale: Option<f32>) -> Result<Vec<u8>, Failure> {
+        let before = self.checked_view()?;
+        let code_revision = self.runtime.update_manager.active_code_revision();
+        let bytes = self.runtime.host.capture_render_png(width, height, scale)
+            .map_err(|error| ("FRAME_CAPTURE_UNSUPPORTED", error, false))?;
+        let after = self.checked_view()?;
+        // Repaints of the same immutable scene are permitted. A different VM
+        // producer can reuse revision numbers, so numeric equality is not enough.
+        if !before.logical_scene.same_snapshot(&after.logical_scene)
+            || before.window_id != after.window_id
+            || after.frame_seq < before.frame_seq
+            || self.runtime.update_manager.active_code_revision() != code_revision
+        {
+            return Err(("FRAME_CHANGED", "Golden scene or application identity changed during readback".into(), true));
+        }
+        Ok(bytes)
+    }
     fn artifact(&self, kind: &str, bytes: &[u8]) -> Result<ArtifactRecord, Failure> {
         self.runtime
             .evidence
@@ -250,11 +288,7 @@ impl Operation<'_> {
             (bytes, "provided_png")
         } else {
             let (width, height) = render_size(expected)?;
-            let bytes = self
-                .runtime
-                .host
-                .capture_render_png(Some(width), Some(height), Some(expected.scale_factor))
-                .map_err(|error| ("FRAME_CAPTURE_UNSUPPORTED", error, false))?;
+            let bytes = self.capture(Some(width), Some(height), Some(expected.scale_factor))?;
             (bytes, capture::render_source(target.is_web()))
         };
         let (width, height) = visual::png_header_size(&bytes)
@@ -306,10 +340,7 @@ impl Operation<'_> {
         let (actual, source) = match self.input("actualPath", "actualPngBase64")? {
             Some(bytes) => (bytes, "provided_png"),
             None => (
-                self.runtime
-                    .host
-                    .capture_render_png(None, None, None)
-                    .map_err(|error| ("FRAME_CAPTURE_UNSUPPORTED", error, false))?,
+                self.capture(None, None, None)?,
                 capture::render_source(self.runtime.host.target_descriptor().is_web()),
             ),
         };
