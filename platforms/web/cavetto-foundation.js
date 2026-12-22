@@ -5,7 +5,7 @@ import {
   createBrowserPlayer,
 } from "./cavetto-video.js";
 
-import {BuiltinAccess, builtinIdentity, BUILTIN_ACCESS_KEY, BUILTIN_ACCESS_LIMIT} from "./cavetto-builtin-access.js";
+import {BuiltinAccess,BUILTIN_DENIAL_KEY,readBuiltinDenials, builtinIdentity, BUILTIN_ACCESS_KEY, BUILTIN_ACCESS_LIMIT} from "./cavetto-builtin-access.js";
 
 const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"];
 const NAMESPACE = 2 ** 32;
@@ -325,6 +325,7 @@ const STATE_PATHS = {
   "shell.json": ["system", "presentation", "shell.json"],
   "workspace.json": ["system", "presentation", "workspace.json"],
   "builtin-access.json": ["system", "presentation", "builtin-access.json"],
+  "builtin-denial-intent.json": ["system", "presentation", "builtin-denial-intent.json"],
   "board.json": ["sandboxes", "staging-board", "business", "board.json"],
   "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
   "reader-source.json": ["sandboxes", "feed-reader", "business", "reader-source.json"],
@@ -1411,6 +1412,20 @@ export function bookReadChunk(record, id, revision, offset, within = 0) {
     if (finished) { position++; cursor = 0; }
   }
   return {offset, within, total:record.passages.length, next:position, nextWithin:cursor, passages};
+}
+
+export function builtinAccessStore(library) {
+  return {
+        read:()=>library.read(BUILTIN_ACCESS_KEY,undefined,BUILTIN_ACCESS_LIMIT),
+        readDenials:()=>library.read(BUILTIN_DENIAL_KEY,undefined,BUILTIN_ACCESS_LIMIT),
+        async writeDenial(capability,denied,guard) {
+          const previous=await library.read(BUILTIN_DENIAL_KEY,undefined,BUILTIN_ACCESS_LIMIT);
+          const entries=new Set(readBuiltinDenials(previous));
+          if (denied) entries.add(capability); else entries.delete(capability);
+          await library.compareAndStore(BUILTIN_DENIAL_KEY,previous,{version:1,denied:[...entries]},BUILTIN_ACCESS_LIMIT,guard);
+        },
+        transact:(expected,next,guard)=>library.compareAndStore(BUILTIN_ACCESS_KEY,expected,next,BUILTIN_ACCESS_LIMIT,guard),
+      };
 }
 
 export async function foundation(boot, open, wake, validate, resources, localFiles, media) {
@@ -3224,10 +3239,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     // Only the standard static release fetch plus successful WASI open supplies
     // this identity. Preview and installed packages cannot borrow these grants.
     if (profile === "release" && !boot.installation && ["shell","feed-reader","staging-board","file-manager","books"].every(role=>identities[role])) {
-      builtinAccess=new BuiltinAccess({
-        read:()=>library.read(BUILTIN_ACCESS_KEY,undefined,BUILTIN_ACCESS_LIMIT),
-        transact:(expected,next,guard)=>library.compareAndStore(BUILTIN_ACCESS_KEY,expected,next,BUILTIN_ACCESS_LIMIT,guard),
-      },()=>({trusted:!closed,scope:section,identities:Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,builtinBundles[index])])),
+      builtinAccess=new BuiltinAccess(builtinAccessStore(library),()=>({trusted:!closed,scope:section,identities:Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,builtinBundles[index])])),
         actors:Object.fromEntries(APPS.map((role,index)=>[role,stopped(index) ? undefined : vms[index]]))}),()=>{if(builtinWakeReady)wake();});
       try {await builtinAccess.initialize();} catch {status="Books connection · Saved access could not be read. Retry in Apps.";}
     }
