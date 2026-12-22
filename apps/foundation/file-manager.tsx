@@ -70,7 +70,7 @@ function publicReceipt(result: SaveReceipt | undefined, remote: boolean): SaveRe
   if (status === "cancelled") return { status };
   if (status !== "saved" && status !== "recovered" && status !== "conflict") return { status: "unknown" };
   const receipt: SaveReceipt = { status };
-  if (!remote && typeof file === "string" && /^(Documents|Archive)\/article-[a-f0-9]{16}\.txt$/.test(file)) {
+  if (!remote && typeof file === "string" && /^(Documents|Archive)\/(?:article|excerpt)-[a-f0-9]{16}\.txt$/.test(file)) {
     receipt.file = file;
   }
   if (status !== "conflict") {
@@ -407,11 +407,13 @@ start<FileState>({ files: [] }, (state, request) => {
                   <row gap={8} flexWrap={true}>
                     <Action id="file-receipt-locate" compact onClick={locate}>Find in Home</Action>
                   </row>
-                  <label color={theme().muted} fontSize={13}>
-                    {receipt()?.status === "conflict"
-                      ? "The existing file was not verified. Check its contents before using it."
-                      : "Open Books and choose Saved articles & excerpts to import this copy, or find it on your shelf."}
-                  </label>
+                  <Show when={receipt()?.status === "conflict" || receiptPath()?.includes("/article-")}>
+                    <label color={theme().muted} fontSize={13}>
+                      {receipt()?.status === "conflict"
+                        ? "The existing file was not verified. Check its contents before using it."
+                        : "Open Books and choose Saved articles & excerpts to import this copy, or find it on your shelf."}
+                    </label>
+                  </Show>
                 </Show>
               </Show>
               <Show when={verifiedDigest()}>

@@ -106,20 +106,23 @@ await board.load({items: [entries[0], {...entries[1], canRead: false}]});
 assert.equal(board.node("board-title")[1].attrs.get("selectable"), false);
 console.log("Board title ownership, namesake reference switch and read availability passed (compiled App)");
 
-// The same article reference enters Files as a Host result fixture. The App
-// displays names/paths, not article bytes; this does not claim a real save.
-const paths = [first, second].map(id => "Documents/article-" + id.slice(0, 16) + ".txt");
+// An article and an excerpt enter Files through Host state fixtures.
+// The App test covers receipt and list rendering; actual saves use the Web runner.
+const paths = ["Documents/article-" + first.slice(0, 16) + ".txt",
+  "Documents/excerpt-" + second.slice(0, 16) + ".txt"];
 const [firstPath, selectedPath] = paths;
 assert.ok(typeof firstPath === "string" && typeof selectedPath === "string");
 const files = app("file-manager");
 const saved = {files: paths, receipt: {status: "saved", file: selectedPath, bytes: 24, sha256: second}};
 await files.load(saved);
+assert.equal(JSON.parse(String(files.node("file-receipt")[1].attrs.get("value"))).file, selectedPath);
 let owner = files.node("file-list")[0];
 assert.equal(files.text(owner), paths.join("\n"));
 assert.equal(files.node("file-list")[1].attrs.get("selectable"), true);
 await files.load(saved);
 assert.equal(files.node("file-list")[0], owner);
 await files.click("file-receipt-toggle");
+assert.equal(files.text(files.node("file-receipt-path")[0]), selectedPath);
 await files.click("file-receipt-locate");
 owner = files.node("file-list")[0];
 assert.equal(files.text(owner), selectedPath);
@@ -154,4 +157,17 @@ assert.equal(files.node("file-list")[1].attrs.get("selectable"), false);
 await files.load(saved);
 assert.equal(files.node("file-list")[1].attrs.get("selectable"), true);
 assert.equal(files.text(files.node("file-list")[0]), paths.join("\n"));
+const archivePath = selectedPath.replace("Documents/", "Archive/");
+await files.load({files: [archivePath], receipt: {...saved.receipt, file: archivePath}});
+assert.equal(JSON.parse(String(files.node("file-receipt")[1].attrs.get("value"))).file, archivePath);
+for (const file of [
+  "/" + selectedPath,
+  selectedPath.replace("Documents/", "Documents/private/"),
+  selectedPath.replace("Documents/", "Imports/"),
+  selectedPath.replace(".txt", ".md"),
+  selectedPath.replace(/([a-f0-9])\.txt$/, ".txt"),
+]) {
+  await files.load({files: [], receipt: {...saved.receipt, file}});
+  assert.equal(JSON.parse(String(files.node("file-receipt")[1].attrs.get("value"))).file, undefined);
+}
 console.log("Files actual path filtering, empty/error states and stable selection availability passed (compiled App, no selection-buffer or OS clipboard claim)");
