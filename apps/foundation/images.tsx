@@ -50,19 +50,23 @@ function tagError(tag: string, tags: readonly string[]) {
 }
 
 function ImageTags(props: { tags: readonly string[]; toggle: (tag: string) => void }) {
-  const [editing, setEditing] = createSignal(false);
-  const [draft, setDraft] = createSignal("");
+  type Editor = { draft: string; pending?: string };
+  // This editor is keyed by image. Only a published tag confirms the toggle.
+  const [editor, setEditor] = createSignal<Editor | undefined>(previous => {
+    const tags = props.tags;
+    if (!previous?.pending) return previous;
+    return tags.includes(previous.pending) ? undefined : { draft: previous.draft };
+  });
+  const draft = () => editor()?.draft ?? "";
   const tag = () => draft().trim();
   const error = createMemo(() => tagError(tag(), props.tags));
   const picked = () => props.tags.includes("picked");
-  function close() {
-    setEditing(false);
-    setDraft("");
-  }
+  const canAdd = () => !editor()?.pending && !!tag() && !error();
   function add() {
-    if (!tag() || error()) return;
-    props.toggle(tag());
-    close();
+    if (!canAdd()) return;
+    const pending = tag();
+    setEditor({ draft: draft(), pending });
+    props.toggle(pending);
   }
   return (
     <column gap={6} minWidth={0}>
@@ -71,19 +75,19 @@ function ImageTags(props: { tags: readonly string[]; toggle: (tag: string) => vo
           onClick={() => props.toggle("picked")}>
           {picked() ? "Remove picked tag" : "Tag as picked"}
         </Action>
-        <Show when={!editing()}>
-          <Action id="image-tags" compact onClick={() => setEditing(true)}>Edit tags</Action>
+        <Show when={!editor()}>
+          <Action id="image-tags" compact onClick={() => setEditor({ draft: "" })}>Edit tags</Action>
         </Show>
       </row>
-      <Show when={editing()}>
+      <Show when={!!editor()}>
         <Input id="image-tag-input" name="New image tag" theme={theme().name} placeholder="New tag"
-          value={draft()} invalid={!!error()} onInput={value => setDraft(value)} />
+          value={draft()} invalid={!!error()} onInput={value => setEditor({ draft: value })} />
         <Show when={error()}>
           <label id="image-tag-error" role="status" color={theme().bad} fontSize={13}>{error()}</label>
         </Show>
         <row gap={6} flexWrap={true}>
-          <Action id="image-tag-add" compact primary disabled={!tag() || !!error()} onClick={add}>Add tag</Action>
-          <Action id="image-tag-cancel" compact quiet onClick={close}>Cancel</Action>
+          <Action id="image-tag-add" compact primary disabled={!canAdd()} onClick={add}>Add tag</Action>
+          <Action id="image-tag-cancel" compact quiet onClick={() => setEditor(undefined)}>Cancel</Action>
         </row>
         <For each={props.tags}>
           {(name, index) => (
