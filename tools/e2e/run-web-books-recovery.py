@@ -44,6 +44,63 @@ INDEX = """async operation => {
 }"""
 
 
+# Fail only the requested private write, in this disposable page.
+BLOCK_WRITE = """target => {
+  let blocked = 0;
+  const deny = name => {
+    if (target === "archive" ? name.startsWith("books.damaged") : name === "books.json") {
+      blocked++;
+      throw new DOMException("Books recovery test", "QuotaExceededError");
+    }
+  };
+  if (navigator.storage.getDirectory) {
+    const proto = FileSystemFileHandle.prototype;
+    const create = proto.createWritable;
+    proto.createWritable = function(...args) {
+      deny(this.name);
+      return create.apply(this, args);
+    };
+    window.resumeBooksWrites = () => { proto.createWritable = create; return blocked; };
+  } else {
+    const proto = IDBObjectStore.prototype;
+    const op = target === "archive" ? "add" : "put";
+    const write = proto[op];
+    proto[op] = function(value, key) {
+      if (this.name === "state" && String(key).startsWith("sandboxes/books/business/")) {
+        deny(key.split("/").pop());
+      }
+      return write.apply(this, arguments);
+    };
+    window.resumeBooksWrites = () => { proto[op] = write; return blocked; };
+  }
+}"""
+
+ARCHIVES = """async () => {
+  const prefix = "sandboxes/books/business/";
+  if (navigator.storage.getDirectory) {
+    let dir = await navigator.storage.getDirectory();
+    for (const part of ["cavetto-foundation", "sandboxes", "books", "business"]) {
+      dir = await dir.getDirectoryHandle(part);
+    }
+    const names = [];
+    for await (const name of dir.keys()) if (name.startsWith("books.damaged")) names.push(name);
+    return names;
+  }
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("cavetto-foundation");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const keys = db.transaction("state").objectStore("state").getAllKeys(
+        IDBKeyRange.bound(prefix + "books.damaged", prefix + "books.damaged~"));
+      keys.onerror = () => reject(keys.error);
+      keys.onsuccess = () => resolve(keys.result.map(k => k.slice(prefix.length)));
+      db.close();
+    };
+  });
+}"""
+
+
 def exercise(browser, site, storage, out):
     requests = []
     record = {"browser": browser.version, "storage": storage, "steps": [], "errors": []}
@@ -130,11 +187,28 @@ def exercise(browser, site, storage, out):
             click("nav-books", "book-recovery-status", "last verified copy")
             node("nav-books", "Retry Books")
             assert index("inspect") == record["aggregate"]
+            for target in ("archive", "archive", "main", "main"):
+                page.evaluate(BLOCK_WRITE, target)
+                try:
+                    click("book-restore", "book-recovery-status", "Could not restore Books")
+                finally:
+                    blocked = page.evaluate("() => window.resumeBooksWrites()")
+                assert blocked == 1, (target, blocked)
+                assert index("inspect") == record["aggregate"]
+                expected = [] if target == "archive" else ["books.damaged.json"]
+                assert page.evaluate(ARCHIVES) == expected
+                if expected:
+                    assert index("archive") == record["aggregate"]
+                click("nav-books", "book-recovery-status", "last verified copy")
             click("book-restore", "book-passage", "Second page")
             node("book-chapter", "2 / 2")
             assert index("archive") == record["aggregate"]
             node("book-bookmark", "Remove bookmark")
             assert index("inspect") == record["good"]
+            assert page.evaluate(ARCHIVES) == ["books.damaged.json"]
+            assert click("book-bookmark", "book-bookmark", "Bookmark") == "Bookmark"
+            record["edited"] = index("inspect")
+            assert record["edited"] != record["good"]
             page.screenshot(path=out / "recovered.png")
             assert click("nav-reader", "article-title", "Bring your own") == title
             assert node("article-size")["name"] == size
@@ -143,7 +217,10 @@ def exercise(browser, site, storage, out):
             page.reload()
             ready()
             click("nav-books", "book-passage", "Second page")
-            node("book-bookmark", "Remove bookmark")
+            assert node("book-bookmark", "Bookmark")["name"] == "Bookmark"
+            assert index("inspect") == record["edited"]
+            assert index("archive") == record["aggregate"]
+            click("book-bookmark", "book-bookmark", "Remove bookmark")
             assert index("inspect") == record["good"]
 
             # A plausible but altered checkpoint and a missing copy both fail closed.
