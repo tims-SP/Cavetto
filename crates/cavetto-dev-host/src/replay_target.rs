@@ -107,6 +107,26 @@ impl ReplayWorkerState {
         Ok((hash, rev, providers, scene_summary))
     }
 
+    fn inspect_scene(&self) -> Result<Value, String> {
+        let scene = self.runtime.scene(self.target)?;
+        // Match the object inspector's 100-entry / 2,048-character page bounds.
+        // This is a private read-only projection, never part of exported traces.
+        let mut truncated = scene.nodes().len() > 100;
+        let mut bounded = |value: &str| {
+            if value.chars().count() > 2048 { truncated = true; }
+            value.chars().take(2048).collect::<String>()
+        };
+        let nodes = scene.nodes().iter().take(100).map(|(id,node)| {
+            json!({"id":id,"kind":format!("{:?}",node.kind),
+                "name":bounded(&node.name),"data":bounded(&node.data),
+                "publicId":node.attrs.get("id").and_then(Value::as_str).map(&mut bounded),
+                "children":node.children.iter().take(100).collect::<Vec<_>>()})
+        }).collect::<Vec<_>>();
+        truncated |= scene.nodes().values().take(100).any(|node|node.children.len()>100);
+        Ok(json!({"rootId":scene.root_id(),"revision":scene.revision(),
+            "totalNodes":scene.nodes().len(),"nodes":nodes,"truncated":truncated}))
+    }
+
     fn build_summary(&mut self) -> Value {
         match self.compute_hash() {
             Ok((state_hash, rev, providers, scene_summary)) => json!({
@@ -376,6 +396,12 @@ impl SpiderMonkeyReplayTarget {
                         WorkerCmd::InspectCursor { query, reply } => {
                             let mut summary = state.build_summary();
                             if let Some(obj) = summary.as_object_mut() {
+                                if query.as_deref() == Some("scene") {
+                                    obj.insert("sceneProjection".into(), match state.inspect_scene() {
+                                        Ok(scene) => scene,
+                                        Err(error) => json!({"error":error}),
+                                    });
+                                }
                                 obj.insert("query".to_string(), json!(query));
                                 obj.insert(
                                     "recent_entries".to_string(),
@@ -468,6 +494,36 @@ mod recording_input_tests {
             "window_id":"main","scene_revision":1,"phase":"target","pointer_capture":false,
             "sequence":1,"timestamp_monotonic_ns":1}]})
     }
+    #[test]
+    fn replay_scene_query_reads_actual_isolated_nodes_without_advancing() {
+        let mut target=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        let before=target.inspect_cursor(Some("scene"));
+        let nodes=before["sceneProjection"]["nodes"].as_array().unwrap();
+        assert!(nodes.iter().any(|node|node["data"]=="0"));
+        assert_eq!(before["last_seq"],0);
+        assert!(target.inspect_cursor(None).get("sceneProjection").is_none());
+        target.apply_entry(&entry(1,events())).unwrap();
+        let after=target.inspect_cursor(Some("scene"));
+        assert!(after["sceneProjection"]["nodes"].as_array().unwrap().iter().any(|node|node["data"]=="1"));
+        assert_eq!(after["last_seq"],1);
+        assert_eq!(target.inspect_cursor(Some("scene"))["state_hash"],after["state_hash"]);
+    }
+
+    #[test]
+    fn replay_scene_projection_bounds_large_trees_and_unicode_text() {
+        let source=br#"const ops=[["create",1,"fragment","",""]];
+            for(let i=2;i<152;i++)ops.push(["create",i,"text","","\u754c".repeat(2049)],["insert",1,i,null]);
+            cavettoEmit(JSON.stringify(ops));"#;
+        let target=SpiderMonkeyReplayTarget::new(&json!({}),Some(source)).unwrap();
+        let inspected=target.inspect_cursor(Some("scene"));
+        let projection=&inspected["sceneProjection"];
+        assert_eq!(projection["nodes"].as_array().unwrap().len(),100);
+        assert_eq!(projection["truncated"],true);
+        assert!(projection["nodes"].as_array().unwrap().iter().all(|node|
+            node["data"].as_str().unwrap().chars().count()<=2048 && node["children"].as_array().unwrap().len()<=100));
+        assert_eq!(inspected["last_seq"],0);
+    }
+
     #[test]
     fn replay_rejects_summary_and_malformed_batch_without_advancing_or_clicking() {
         let mut target=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
