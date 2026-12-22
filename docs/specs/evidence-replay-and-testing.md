@@ -117,4 +117,5 @@ python3 tools/export_trace.py "$private/inspect.json" --capture "$private/first.
 4. **真实输入与覆盖账本（[`CoverageLedger`](../../crates/cavetto-runtime/src/coverage.rs::CoverageLedger)）**：
    - 直接调用 JS 回调、Store Dispatch 或 Fixture 均属干预，不得用来宣称真实 GUI 交互通过。
    - 覆盖账本独立区分行/分支覆盖、状态转换覆盖、失败/取消/恢复覆盖与变异测试强度，禁止用无意义用例刷高行覆盖率；对使用 Redux 的第一方应用，通过 [`createCavettoReduxMiddleware`](../../packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware) 关联 Action/State Diff。
+   - 以 TestRun 作为证据时，形如 `linux-solid-debug` 的覆盖目标按平台、框架和构建环境逐项核验。只声明平台或平台与框架的目标核验已声明项。缺少所需维度或维度错配时记为 `inconclusive`，并列入覆盖缺项。TestRun 默认记录当前 OS、框架和构建环境。
 5. **极限与浏览器差分基准（T5）**：差分/压测（[`FTR-PLT-004`](../product/features/FTR-PLT-004-layered-benchmark-matrix-gate.md)）保持与产品验收分离，独立报告负载生成开销，不得把人工假负载或非真实硬件延迟当作 `t4_gpu_present_latency_ms`。

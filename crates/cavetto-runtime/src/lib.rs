@@ -2887,7 +2887,9 @@ impl CavettoRuntime {
                 let suite_id = p.get("suiteId").or_else(|| p.get("suite_id")).and_then(Value::as_str).unwrap_or("default-suite");
                 let test_name = p.get("testName").or_else(|| p.get("test_name")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing testName".into(), false))?;
-                let profile = p.get("targetProfile").cloned().unwrap_or_else(|| json!({ "os": std::env::consts::OS }));
+                let profile = p.get("targetProfile").cloned().unwrap_or_else(|| json!({
+                    "os": std::env::consts::OS, "framework": &s.framework, "buildProfile": &s.build_profile
+                }));
                 let code_rev = p.get("codeRevision").and_then(Value::as_str);
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let (run, attempt) = self.test_run.start_run(&ctx, suite_id, test_name, profile, code_rev)
