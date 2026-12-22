@@ -64,6 +64,12 @@
 - **录制即日志，回放即独立目标**：录制记录输入事件序列、干预来源、边界非确定性响应（随机/时钟/网络 Fixture）与校验检查点；回放必须在**全新隔离的 Replay Target** 中执行，禁止复用带脏状态的原实例。
 - **分支与游标**：时间旅行游标按检查点定位并支持从指定步骤发起分支（Branch Replay），任何改变代次的重建必须显式标出新分支，不可把旧代次局部变量句柄混入新状态。
 
+`record start` 请求宿主捕获当前已验证、已激活的单应用 SDK 源码。源码来自提交代次的内存快照，不重新读取工程路径；摘要不符、代次变化或宿主不能提供单应用源码时明确失败。私有 Evidence Store 的 `recording_bundle` 保留执行包，公开回执和只读 `.cavtrace` 不携带源码。已有不请求 `captureSource` 的协议调用仍可采集元数据；缺少执行包不代表可创建全新 VM。
+
+原生 `host.input` 主动录制使用渲染器实际送达 JS 的 `HostEvent` 整批载荷。无法取得载荷的驱动将该步骤标为 `non_replayable`。回放先校验完整非空批次，摘要、坏事件或空批次报错且不推进该步游标，不执行有效前缀。只读导出仍仅取允许的动作摘要，排除事件内容。
+
+真实 SpiderMonkey 目标将 `state_checkpoint` 作为无应用副作用的校验边界。时钟和已实现的 Test Control 必须成功调用 VM 接口后才能推进；未知 Test Control、没有执行适配器的网络、存储、原生能力、异步、随机和计时器记录明确返回 `UNSUPPORTED_REPLAY_BOUNDARY`。保存了响应载荷只证明采集，不等于已将响应重放到应用。
+
 ### 2.1 导出只读运行记录
 
 在已取得控制租约的开发会话里，用同一目标执行 `cavetto-dev record start <应用 ID>`，记下 `data.recording.recording_id`。完成第一步操作、确认画面更新后执行 `cavetto-dev capture --mode window --out "$private/first.png"`，保留同名 JSON 回执。继续操作并执行 `cavetto-dev record stop`。在只有自己可读的目录保存原始回执，它可能含输入内容。以下示例从仓库根运行，`$private` 是该目录，`$id` 是录制 ID。

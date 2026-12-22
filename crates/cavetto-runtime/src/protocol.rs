@@ -116,6 +116,18 @@ pub trait HostDriver: Send + Sync {
         None
     }
 
+    /// Private recording only: exact verified bytes and manifest of one committed SDK generation.
+    /// Installed applications and multi-VM workspaces may refuse source capture.
+    fn active_recording_bundle(&self) -> Option<(crate::update::ArtifactManifest, Vec<u8>)> {
+        None
+    }
+
+    /// Drain the exact delivered event batch for a successful input sequence.
+    /// This payload must never be put in public input audit events or RPC receipts.
+    fn take_recording_input(&self, _sequence: u64) -> Option<Value> {
+        None
+    }
+
     /// Report only committed SDK declarations. Other targets return None.
     fn active_project_capabilities(&self) -> Option<ProjectCapabilities> {
         None

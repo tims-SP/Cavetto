@@ -1341,26 +1341,27 @@ impl CavettoRuntime {
                         "frame_id": outcome.frame_id,
                     }))
                     .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
+                let captured_input = self.host.take_recording_input(outcome.sequence).map(|mut payload| {
+                    if let Some(object)=payload.as_object_mut() {
+                        // The read-only exporter can retain an allowlisted action summary;
+                        // executable events remain private and are never an RPC receipt.
+                        object.insert("action".into(),json!(input_req.action));
+                        object.insert("targetId".into(),json!(input_req.target_id));
+                    }
+                    payload
+                });
                 if self.recording.is_recording() {
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
                     let _ = self.recording.append_entry(
                         &rctx,
                         InputFamily::HostInput,
-                        ReplayPolicy::Deterministic,
+                        if captured_input.is_some() {ReplayPolicy::Deterministic} else {ReplayPolicy::NonReplayable},
                         "agent",
                         None,
-                        json!({
-                            "route": "host_input",
-                            "targetId": input_req.target_id,
-                            "point": outcome.resolved_point.or(input_req.point),
-                            "action": input_req.action,
-                            "value": input_req.value,
-                            "node_id": outcome.routed_node_id,
-                            "routed_public_id": outcome.routed_public_id,
-                            "listener_invoked": outcome.listener_invoked,
-                            "monotonic_ns": outcome.monotonic_ns,
-                            "sequence": outcome.sequence,
-                        }),
+                        captured_input.unwrap_or_else(||json!({
+                            "route":"host_input", "sequence":outcome.sequence,
+                            "unavailable":"host did not capture executable events"
+                        })),
                         None,
                         Some(outcome.scene_revision),
                     );
@@ -3544,11 +3545,24 @@ impl CavettoRuntime {
                 };
                 use base64::Engine as _;
                 let app_id = p.get("appId").or_else(|| p.get("app_id")).and_then(Value::as_str).unwrap_or("cavetto-app");
+                let captured = if p.get("captureSource").and_then(Value::as_bool) == Some(true) {
+                    if p.get("bundleBase64").is_some() || p.get("artifactDigest").is_some() || p.get("artifact_digest").is_some() {
+                        return Err(("INVALID_ARGUMENT", "captureSource cannot be combined with supplied bundle identity".into(), false));
+                    }
+                    let captured=self.host.active_recording_bundle().ok_or(("UNSUPPORTED_CAPABILITY",
+                        "The active host cannot capture a verified single-application source bundle".into(),false))?;
+                    if captured.1.len() > 16 * 1024 * 1024 ||
+                        ArtifactManifest::compute_digest(&captured.1) != captured.0.artifact_digest {
+                        return Err(("ARTIFACT_INVALID","Active recording source does not match its verified manifest".into(),false));
+                    }
+                    Some(captured)
+                } else {None};
+                let app_id = captured.as_ref().map(|(artifact,_)|artifact.artifact_id.as_str()).unwrap_or(app_id);
                 let bundle_bytes = if let Some(b64) = p.get("bundleBase64").and_then(Value::as_str) {
                     Some(base64::engine::general_purpose::STANDARD.decode(b64)
                         .map_err(|e| ("INVALID_ARGUMENT", format!("invalid bundleBase64: {e}"), false))?)
                 } else {
-                    None
+                    captured.as_ref().map(|(_,source)|source.clone())
                 };
                 let art_digest = p.get("artifactDigest").or_else(|| p.get("artifact_digest")).and_then(Value::as_str)
                     .map(str::to_string)
@@ -3572,6 +3586,12 @@ impl CavettoRuntime {
                 obj.insert("backend".into(), json!(self.host.ui_backend_name()));
                 if let Value::Object(identity) = json!(td.engine) {
                     obj.extend(identity);
+                }
+                if let Some((artifact,_))=&captured {
+                    obj.insert("recorded_sdk_manifest".into(),json!(artifact));
+                }
+                if self.session.lock().generation_id != s.generation_id {
+                    return Err(("STALE_GENERATION","Recording source generation changed before start".into(),true));
                 }
                 obj.insert("active_interventions".into(), json!(self.intervention.active_intervention_ids(&s.session_id)));
                 let ctx = s.execution_context(Some(op_id.to_string()));
@@ -5355,6 +5375,8 @@ mod tests {
         generation: Mutex<u64>,
         paint_confirmed: bool,
         motion_snapshot_failure: bool,
+        recording_source: Option<(ArtifactManifest,Vec<u8>)>,
+        recording_input: Mutex<Option<(u64,Value)>>,
     }
 
     impl MockHost {
@@ -5388,11 +5410,21 @@ mod tests {
                 generation: Mutex::new(1),
                 paint_confirmed: true,
                 motion_snapshot_failure: false,
+                recording_source: None,
+                recording_input: Mutex::new(None),
             }
         }
     }
 
     impl HostDriver for MockHost {
+        // Unit-test HostDriver contract only; this is not renderer execution evidence.
+        fn take_recording_input(&self, sequence:u64) -> Option<Value> {
+            let (actual,payload)=self.recording_input.lock().take()?;
+            (actual==sequence).then_some(payload)
+        }
+        fn active_recording_bundle(&self) -> Option<(ArtifactManifest,Vec<u8>)> {
+            self.recording_source.clone()
+        }
         fn ui_backend_name(&self) -> &str {
             "test"
         }
@@ -5475,6 +5507,11 @@ mod tests {
                 let public_id = sc
                     .node(nid)
                     .and_then(|n| cavetto_scene_mutation::contract::extract_public_id(&n.attrs));
+                *self.recording_input.lock()=Some((*c,json!({"events":[{
+                    "event_id":*c,"event_type":req.action,"target_node_id":nid,"public_id":public_id,
+                    "window_id":"main","scene_revision":rev,"phase":"target","pointer_capture":false,
+                    "sequence":*c,"timestamp_monotonic_ns":(*c).saturating_mul(1_000_000)
+                }]})));
                 Ok(HostInputOutcome {
                     route: "host_input".into(),
                     requested_target: req.target_id.clone(),
@@ -6594,6 +6631,46 @@ mod tests {
         });
         assert_eq!(hmr_paused["data"]["receipt"]["status"], "escalated_to_full_reload");
         assert_eq!(hmr_paused["data"]["receipt"]["new_generation_id"], "gen-3");
+    }
+
+    #[test]
+    fn recording_source_capture_persists_exact_host_bytes() {
+        let source=b"globalThis.recordingProof=42;".to_vec();
+        let artifact:ArtifactManifest=serde_json::from_value(json!({
+            "artifact_id":"recording-proof:release","artifact_digest":ArtifactManifest::compute_digest(&source),
+            "code_revision":"recording-proof","framework":"solid","build_profile":"release"
+        })).unwrap();
+        let mut host=MockHost::new(true);
+        host.recording_source=Some((artifact.clone(),source.clone()));
+        let (_dir,rt)=make_runtime_with_host(Arc::new(host));
+        let lease=rt.handle_request(RuntimeRequest {request_id:"source-lease".into(),principal_id:"source-agent".into(),
+            lease_epoch:None,method:"session.lease.acquire".into(),params:json!({"role":"controller"})});
+        let epoch=lease["data"]["lease_epoch"].as_u64().unwrap();
+        let response=rt.handle_request(RuntimeRequest {request_id:"source-start".into(),principal_id:"source-agent".into(),
+            lease_epoch:Some(epoch),method:"record.start".into(),params:json!({"captureSource":true})});
+        assert_eq!(response["ok"],true,"{response}");
+        let id=response["data"]["recording"]["recording_id"].as_str().unwrap();
+        let (saved,_,bytes)=rt.recording.load_recording_entries(id).unwrap();
+        assert_eq!(bytes,Some(source));
+        assert_eq!(saved.manifest["recorded_sdk_manifest"],json!(artifact));
+        assert_eq!(saved.manifest["artifact_digest"],artifact.artifact_digest);
+    }
+
+    #[test]
+    fn recording_source_capture_must_not_claim_an_unavailable_host_bundle() {
+        let (_dir, rt) = make_runtime(true);
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id:"capture-lease".into(), principal_id:"capture-agent".into(), lease_epoch:None,
+            method:"session.lease.acquire".into(), params:json!({"role":"controller"}),
+        });
+        let epoch=lease["data"]["lease_epoch"].as_u64().unwrap();
+        let response=rt.handle_request(RuntimeRequest {
+            request_id:"capture-source".into(), principal_id:"capture-agent".into(), lease_epoch:Some(epoch),
+            method:"record.start".into(), params:json!({"captureSource":true}),
+        });
+        assert_eq!(response["ok"],false,"source capture must fail explicitly without the active verified source");
+        assert_eq!(response["error"]["code"],"UNSUPPORTED_CAPABILITY");
+        assert!(!rt.recording.is_recording());
     }
 
     #[test]

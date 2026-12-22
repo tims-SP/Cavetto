@@ -1739,7 +1739,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             other => Err(format!("unknown test subcommand '{other}'")),
         },
         Cmd::Record { sub, target, file } => match sub.as_str() {
-            "start" => rpc(cli, "record.start", json!({ "appId": target })),
+            "start" => rpc(cli, "record.start", json!({ "appId": target, "captureSource": true })),
             "stop" => rpc(cli, "record.stop", json!({})),
             "list" => rpc(cli, "record.list", json!({})),
             "inspect" => rpc(cli, "record.inspect", json!({ "recordingId": target })),

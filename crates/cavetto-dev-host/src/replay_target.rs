@@ -183,12 +183,13 @@ impl ReplayWorkerState {
                     .or_else(|| entry.payload.get("ms"))
                     .and_then(Value::as_i64)
                     .unwrap_or(16);
-                self.clock_ms = self.clock_ms.saturating_add(delta);
-                let _ = self.runtime.dev_call(
+                let now_ms = self.clock_ms.saturating_add(delta);
+                self.runtime.dev_call(
                     self.target,
                     c"__cavettoAdvanceClock",
-                    json!({ "deltaMs": delta, "nowMs": self.clock_ms }),
-                );
+                    json!({ "deltaMs": delta, "nowMs": now_ms }),
+                )?;
+                self.clock_ms = now_ms;
             }
             InputFamily::TestControl => {
                 let op = entry
@@ -232,12 +233,11 @@ impl ReplayWorkerState {
                                 code.to_string(),
                                 "replay://test-control",
                             )?;
+                        } else {
+                            return Err("INVALID_REPLAY_INPUT: eval requires captured source".into());
                         }
                     }
-                    _ => {
-                        self.applied_boundaries
-                            .insert(entry.rec_seq, entry.payload.clone());
-                    }
+                    _ => return Err(format!("UNSUPPORTED_REPLAY_BOUNDARY: test control operation {op:?}")),
                 }
             }
             InputFamily::NetworkGateway
@@ -245,8 +245,11 @@ impl ReplayWorkerState {
             | InputFamily::NativeCapability
             | InputFamily::AsyncCompletion
             | InputFamily::Randomness
-            | InputFamily::TimerFired
-            | InputFamily::StateCheckpoint => {
+            | InputFamily::TimerFired => {
+                return Err(format!("UNSUPPORTED_REPLAY_BOUNDARY: {:?} has no executable VM adapter", entry.family));
+            }
+            InputFamily::StateCheckpoint => {
+                // A checkpoint records a validation boundary, never an application effect.
                 self.applied_boundaries
                     .insert(entry.rec_seq, entry.payload.clone());
             }
@@ -481,6 +484,47 @@ mod recording_input_tests {
         assert!(target.apply_entry(&entry(2,json!({"events":[]}))).is_err());
         assert_eq!(target.state_summary()["last_seq"],1);
     }
+    #[test]
+    fn checkpoint_is_passive_but_unimplemented_effects_never_advance() {
+        let mut target=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        let mut checkpoint=entry(1,json!({"label":"before input"}));
+        checkpoint.family=InputFamily::StateCheckpoint;
+        target.apply_entry(&checkpoint).unwrap();
+        assert_eq!(target.state_summary()["last_seq"],1);
+        assert_eq!(target.state_summary()["providers"][0]["values"]["count"],0);
+        let mut network=entry(2,json!({"result":{"ok":true}}));
+        network.family=InputFamily::NetworkGateway;
+        assert!(target.apply_entry(&network).unwrap_err().contains("UNSUPPORTED_REPLAY_BOUNDARY"));
+        assert_eq!(target.state_summary()["last_seq"],1);
+        assert_eq!(target.state_summary()["providers"][0]["values"]["count"],0);
+    }
+
+    #[test]
+    fn stored_private_source_and_events_create_a_real_new_vm() {
+        use cavetto_evidence_store::{ExecutionContext,SqliteEvidenceStore};
+        use cavetto_runtime::recording::RecordingReplayEngine;
+        use std::sync::Arc;
+        let path=std::env::temp_dir().join(format!("cavetto-record-replay-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path).unwrap();
+        let _guard=TempDirGuard(path.clone());
+        let store=Arc::new(SqliteEvidenceStore::open(path.join("evidence.sqlite"),path.join("artifacts")).unwrap());
+        let engine=RecordingReplayEngine::new(store);
+        let ctx=ExecutionContext {runtime_process_instance_id:"recording-test".into(),session_id:"recording-test".into(),
+            generation_id:"gen-1".into(),operation_id:None,scenario_run_id:None,trace_id:"recording-test".into(),current_span_id:None};
+        let digest=cavetto_runtime::update::ArtifactManifest::compute_digest(SOURCE);
+        let recording=engine.start_recording(&ctx,"counter",&digest,json!({}),Some(SOURCE),64).unwrap();
+        engine.append_entry(&ctx,InputFamily::HostInput,ReplayPolicy::Deterministic,"agent",None,events(),None,None).unwrap();
+        engine.stop_recording(&ctx).unwrap();
+        let spawn=|manifest:&Value,source:Option<&[u8]>| -> Result<Box<dyn ReplayTargetSession>,String> {
+            Ok(Box::new(SpiderMonkeyReplayTarget::new(manifest,source)?))
+        };
+        let replay=engine.open_replay(&ctx,&recording.recording_id,None,None,spawn).unwrap();
+        assert_eq!(replay.state_summary.as_ref().unwrap()["providers"][0]["values"]["count"],0);
+        let stepped=engine.step_replay(&ctx,&replay.replay_id,spawn).unwrap();
+        assert_eq!(stepped.current_seq,1);
+        assert_eq!(stepped.state_summary.unwrap()["providers"][0]["values"]["count"],1);
+    }
+
     #[test]
     fn replay_counter_executes_once_in_each_new_isolated_vm() {
         let mut first=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();

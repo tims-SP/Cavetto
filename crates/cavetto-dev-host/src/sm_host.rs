@@ -43,11 +43,12 @@ impl BundleSource {
                     return Err("Reload does not match the selected SDK build".into());
                 }
                 return Ok(RuntimeBundle::App(Box::new(super::AppBundle {
-                    script: Bundle::from_trusted_manifest(&app.manifest, app.source)?,
+                    script: Bundle::from_trusted_manifest(&app.manifest, app.source.clone())?,
                     declarations: app.info.capabilities.clone(),
                     installed: None,
                     metadata: super::BuildMetadata {
                         artifact: Some(serde_json::from_str(&app.manifest).map_err(|e| e.to_string())?),
+                        recording_source: Some(app.source.into_bytes()),
                         declarations: app.info.capabilities,
                         map: app.source_map,
                     },
