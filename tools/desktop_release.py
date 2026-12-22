@@ -4,6 +4,7 @@ The release entry point has no control server. Verify the executable from the
 archive, outside the checkout, before making either the archive or checksum visible.
 """
 from contextlib import contextmanager
+import gzip
 import hashlib
 import json
 import mmap
@@ -226,8 +227,15 @@ def archive_and_unpack(root, system, output, work):
     else:
         with tarfile.open(output, "x:gz", compresslevel=6) as archive:
             archive.add(root, root.name)
-        with tarfile.open(output, "r:gz") as archive:
-            archive.extractall(work, filter="data")
+        try:
+            with gzip.open(output, "rb") as compressed:
+                with tarfile.open(fileobj=compressed, mode="r:") as archive:
+                    archive.extractall(work, filter="data")
+                # Tar can stop before gzip has verified its trailer.
+                while compressed.read(64 * 1024):
+                    pass
+        except (EOFError, gzip.BadGzipFile) as error:
+            raise ValueError(f"Invalid macOS gzip archive: {error}") from error
     unpacked = work / root.name
     if files(unpacked) != original:
         raise ValueError("Archive differs from staged desktop")
