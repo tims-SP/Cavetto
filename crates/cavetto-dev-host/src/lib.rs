@@ -30,6 +30,7 @@ pub mod control;
 mod bundled;
 pub mod desktop;
 pub mod framework_events;
+mod invoke;
 mod js_queue;
 mod reload;
 pub use js_queue::JsQueue;
@@ -196,6 +197,7 @@ pub enum JsCmd {
     #[cfg(feature = "node-compat")]
     NodeReady(cavetto_spidermonkey::Target),
     StorageChanged,
+    FrameworkInvoke(invoke::Request),
     DispatchEvents {
         // RPC and replay can omit replies too, so origin is explicit.
         native: bool,
@@ -612,19 +614,7 @@ impl HostDriver for LiveBridge {
             },
         )?;
 
-        let (reply_tx, reply_rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::DispatchEvents {
-                native: false,
-                generation,
-                events: chain,
-                reply: Some(reply_tx),
-            })?;
-        reply_rx
-            .recv_timeout(Duration::from_secs(3))
-            .map_err(|_| {
-                "framework.invoke JS dispatch timeout (runtime may be paused in debugger)".to_string()
-            })??;
+        invoke::submit(&self.js_tx, generation, chain, Duration::from_secs(3))?;
 
         let target_rev = {
             let g = self.shared.0.lock();

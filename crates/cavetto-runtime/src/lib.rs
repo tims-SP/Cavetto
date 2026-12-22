@@ -1447,13 +1447,18 @@ impl CavettoRuntime {
                 let outcome = match self.host.invoke_framework_action(target_id, action, value) {
                     Ok(outcome) => outcome,
                     Err(message) => {
+                        use cavetto_scene_mutation::ui_backend::UiInputPermit;
+                        let (status, code) = match message.as_str() {
+                            UiInputPermit::EXPIRED => (StageStatus::TimedOut, "HOST_ACTION_EXPIRED"),
+                            UiInputPermit::UNKNOWN => (StageStatus::TimedOut, "HOST_ACTION_RESULT_UNKNOWN"),
+                            _ => (StageStatus::Failed, "FRAMEWORK_INVOKE_FAILED"),
+                        };
                         tracker.record_stage(
-                            OperationStage::FrameworkFlushComplete, StageStatus::Failed,
-                            None, None, Some("FRAMEWORK_INVOKE_FAILED"),
+                            OperationStage::FrameworkFlushComplete, status, None, None, Some(code),
                         );
-                        tracker.finish(false, json!({"error_code":"FRAMEWORK_INVOKE_FAILED"}))
+                        tracker.finish(false, json!({"error_code":code}))
                             .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
-                        return Err(("FRAMEWORK_INVOKE_FAILED", message, false));
+                        return Err((code, message, false));
                     }
                 };
                 tracker.record_outcome(&outcome);
@@ -5641,6 +5646,12 @@ mod tests {
             _action: &str,
             _value: Option<&Value>,
         ) -> Result<HostInputOutcome, String> {
+            use cavetto_scene_mutation::ui_backend::UiInputPermit;
+            match target_id {
+                "expired" => return Err(UiInputPermit::EXPIRED.into()),
+                "unconfirmed" => return Err(UiInputPermit::UNKNOWN.into()),
+                _ => {}
+            }
             let mut sc = self.scene.lock();
             let nid = sc
                 .find_by_public_id(target_id)
@@ -7520,6 +7531,40 @@ mod tests {
         }).unwrap();
         assert_ne!(out.state_hash.as_deref(), Some("spoofed"));
         assert_ne!(out.scene_revision, Some(999));
+    }
+
+    #[test]
+    fn invoke_timeout_receipts_are_not_retryable() {
+        let (_dir, rt) = make_runtime(true);
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "invoke-lease".into(),
+            principal_id: "invoke-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({"role": "controller"}),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        for (target, code) in [
+            ("expired", "HOST_ACTION_EXPIRED"),
+            ("unconfirmed", "HOST_ACTION_RESULT_UNKNOWN"),
+        ] {
+            let failed = rt.handle_request(RuntimeRequest {
+                request_id: format!("invoke-{target}"),
+                principal_id: "invoke-agent".into(),
+                lease_epoch: Some(epoch),
+                method: "framework.invoke".into(),
+                params: json!({"targetId": target, "action": "click"}),
+            });
+            assert_eq!(failed["error"]["code"], code, "{failed}");
+            assert_eq!(failed["error"]["retryable"], false);
+            let events = rt.evidence.query_events(
+                None, None, Some("operation.stage.timed_out"), 10,
+            ).unwrap();
+            assert!(events.iter().any(|event| {
+                let payload = &event.envelope.payload;
+                payload["stage"] == "FrameworkFlushComplete" && payload["reason"] == code
+            }));
+        }
     }
 
     #[test]

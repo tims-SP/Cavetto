@@ -548,6 +548,14 @@ impl App {
                     self.record_publish_error(error);
                 }
             }
+            JsCmd::FrameworkInvoke(request) => {
+                if request.generation != self.generation {
+                    self.shared.0.lock().stale_dispatches += 1;
+                    request.reject("stale input generation");
+                } else {
+                    request.dispatch(|command| self.handle(command));
+                }
+            }
             JsCmd::DispatchEvents {
                 generation,
                 mut events,
