@@ -72,6 +72,8 @@ impl Desktop {
             manager_available: profile.is_some(),
             catalog_loading: profile.is_some(),
             provider_access_available: DESKTOP && source.is_some(),
+            android_connections_available: cfg!(target_os = "android")
+                && matches!(source, Some(BundleSource::EmbeddedFramework { framework }) if framework == "foundation"),
             file_picker_available: DESKTOP
                 && source.is_some()
                 && cavetto_capability_gateway::FileDialog::system_support().select_file,
