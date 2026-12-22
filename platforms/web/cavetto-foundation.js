@@ -1866,6 +1866,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     unavailable.add(key);
     return {...empty, status:"Could not open the saved library. Restore the index and reload."};
   }
+  function unchangedExportConflict(key, previous, next) {
+    if (next.receipt?.status !== "conflict" || previous.receipt?.status !== "conflict" ||
+        next.receipt.file !== previous.receipt.file || next.status !== previous.status) return false;
+    const saved = mediaSnapshots.get(key);
+    if (!saved) return false;
+    // Images stamps commits with an internal revision. Compare the complete
+    // result before allocating a new revision or updating a Books checkpoint.
+    const committed = key === indexes.images ? {...saved,indexRevision:next.indexRevision} : saved;
+    const result = JSON.stringify(next);
+    return result === JSON.stringify(previous) && result === JSON.stringify(committed);
+  }
   async function persistMedia(key, previous, next,
       failureStatus = "Could not save changes. Check available storage and try again.") {
     try {
@@ -3046,6 +3057,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         images.receipt = {status:"failed", reason:"The destination could not be written."};
         images.status = "Export failed";
       }
+      if (unchangedExportConflict(indexes.images, previous, images)) return previous;
     } else if (action === "images_remove") {
       const idx = images.items.findIndex(item => item.id === id);
       if (idx < 0) throw Error("image unavailable");
@@ -3172,6 +3184,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       throw new Error("Operation denied for this provider");
     }
     return bookLock(async () => {
+      if (action === "books_export" && unchangedExportConflict(indexes.books, previous, books) &&
+          JSON.stringify((await previousBooks())?.index) === JSON.stringify(books)) return previous;
       const saved = await persistMedia(indexes.books, previous, books);
       if (saved !== books) return saved;
       // Only checkpoint a committed, readable version. Never copy a failed load.
