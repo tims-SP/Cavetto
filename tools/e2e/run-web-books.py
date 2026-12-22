@@ -3,7 +3,7 @@
 import argparse,hashlib,json,runpy,tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--faults',action='store_true');p.add_argument('--rapid',action='store_true');p.add_argument('--trace-input',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--faults',action='store_true');p.add_argument('--rapid',action='store_true');p.add_argument('--review-save',action='store_true');p.add_argument('--trace-input',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
 a.out.mkdir(parents=True,exist_ok=False)
 ROOT=Path(__file__).resolve().parents[2]
 product=runpy.run_path(str(ROOT/'tools/e2e/run-web-product.py'))
@@ -98,6 +98,22 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
      click('nav-books','book-collect')
     click('book-collect','board-title',stored['excerpts'][0]['title'])
     click('board-excerpt-read','board-excerpt-text','needle final target')
+    if a.review_save:
+     click('nav-apps','provider-save-status','Allowed')
+     click('provider-save-revoke','provider-save-status','Not allowed')
+     assert audit_access()['policy']['rules']['save']['grant'] is None
+     assert audit_access()['policy']['rules']['books_collect']['grant'] is not None
+     click('nav-board','board-excerpt-text','needle final target')
+     _,disabled_xy=point('save-as');page.mouse.click(*disabled_xy)
+     page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+     no_picker=page.evaluate("snapshot=>{const stack=[JSON.parse(snapshot(true)).gcp?.root];while(stack.length){const node=stack.pop();if(!node)continue;if(node.id==='picker-title')return false;stack.push(...(node.children||[]));}return true;}",snapshot)
+     assert no_picker and audit_access()['exported'] is None
+     page.screenshot(path=a.out/'save-denied.png')
+     click('nav-apps','provider-save-status','Not allowed')
+     click('provider-save-allow','provider-save-confirm')
+     click('provider-save-confirm','provider-save-status','Allowed')
+     assert audit_access()['policy']['rules']['save']['grant'] is not None
+     click('nav-board','board-excerpt-text','needle final target')
     click('save-as','picker-title',stored['excerpts'][0]['title'])
     click('save-documents','file-receipt-toggle')
     assert json.loads(node('file-receipt')['value'])['status']=='saved'
