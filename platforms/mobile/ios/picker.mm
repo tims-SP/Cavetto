@@ -48,8 +48,6 @@ static CVPickerResult readDocument(NSURL *url, NSFileCoordinator *coordinator,
     uint64_t token = self.token;
     if (current != self || self.finishing) return;
     self.finishing = YES;
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
-    self.boundScene = nil;
 
     UIDocumentPickerViewController *picker = self.picker;
     picker.delegate = nil;
@@ -60,6 +58,9 @@ static CVPickerResult readDocument(NSURL *url, NSFileCoordinator *coordinator,
     // Wait for UIKit to release the presenter before a callback can retry.
     void (^deliver)(void) = ^{
         if (current != self) return;
+        // Keep lifecycle cancellation armed through UIKit dismissal completion.
+        [[NSNotificationCenter defaultCenter] removeObserver:self];
+        self.boundScene = nil;
         current = nil;
         state.finish(token, self.cancelled ? CVPickerCancelled : result);
     };
