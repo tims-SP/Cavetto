@@ -79,6 +79,8 @@ ready=.cavetto/web-runtime-ready.json
 
 在顶层预览页运行[订阅文件示例](../../packages/cavetto-sdk/README.md#打开本地订阅文件)时，[页面](../../platforms/web/cavetto-local-file.js::fileGesture)先显示开发工具核验的接收应用 ID 和读取范围，默认焦点在 **Cancel**。确认接收应用后选择 **Choose file…**，再用浏览器选择一份 RSS 或 Atom。[本机桥](../../crates/cavetto-dev-host/src/bin/cavetto-web-bridge/project/picker.rs)在内存中检查文件，并在交付前复核[单次授权](../../crates/cavetto-capability-gateway/src/file_dialog.rs::WebSelection)。桥不保存原文或路径。应用成功后收到文件的完整文本，请勿选择不应交给它的文件。
 
+选定文件后，工程选择器的本地读取最多等待 6.5 秒；超时返回 `TIMEOUT` 并撤销该次选择。用户可重新发起选择，无需重开页面；旧读取迟到时不会交付内容或完成旧授权。此边界不缩短浏览器文件对话框的选择时间。可用 `python3 tools/e2e/run-web-preview-picker-read-recovery.py --out <独立证据目录>` 复验真实 Chromium 中的读取失败、超时、迟到与再选；该专项使用模拟桥回执，不代表完整 Preview 验收。
+
 若提示 Worker 不支持选择器，请更新整套 Web Preview 开发包。用[独立工程测试](../../tools/e2e/run-web-picker.py)可复验授权、取消、格式拒绝和重载期间的隔离。测试通过 Chromium 文件选择接口传入本地文档，Linux 桌面另用系统文件选择器验收。
 
 ---
