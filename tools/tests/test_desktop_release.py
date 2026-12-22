@@ -181,6 +181,66 @@ class DesktopBuildTest(unittest.TestCase):
                 self.assertEqual(report["binary_bytes"], len(header))
                 self.assertEqual((unpacked / desktop.EXE[system]).read_bytes(), header)
 
+    def test_macos_release_rejects_truncated_gzip_before_handoff(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from tools import desktop_release as desktop
+
+        version = "0.1.0"
+        manifest = self.root / "crates/cavetto-dev-host/Cargo.toml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(f'[package]\nversion = "{version}"\n', encoding="utf-8")
+        binary = self.root / "input"
+        binary.write_bytes(macho(0x0100000C))
+        delivered = self.root / "delivered"
+        delivered.mkdir(mode=0o750)
+        original_directory = delivered.stat()
+        archive = delivered / f"Cavetto-{version}-macos-arm64-unsigned.tar.gz"
+        sums = delivered / "SHA256SUMS"
+        tar_open = desktop.tarfile.open
+
+        @contextmanager
+        def truncate_written_tar(name=None, mode="r", **kwargs):
+            with tar_open(name, mode, **kwargs) as stream:
+                yield stream
+            if mode == "x:gz":
+                with Path(name).open("r+b") as stream:
+                    stream.seek(-8, os.SEEK_END)
+                    stream.truncate()
+
+        with (patch.object(desktop, "ROOT", self.root),
+              patch.dict(desktop.HOSTS, {"macos": sys.platform}),
+              patch.object(desktop.subprocess, "check_output", return_value="host: aarch64-apple-darwin\n"),
+              patch.object(desktop.subprocess, "run"),
+              patch.object(desktop, "release_assets", return_value={}),
+              patch.object(desktop, "build", return_value=binary),
+              patch.object(desktop, "inspect_launch") as launch):
+            desktop.package("macos", delivered, None)
+            self.assertCountEqual(delivered.iterdir(), (archive, sums))
+            self.assertEqual(sums.read_text("ascii"), f"{desktop.build_media.digest(archive)}  {archive.name}\n")
+            extracted = self.root / "extracted"
+            shutil.unpack_archive(archive, extracted, filter="data")
+            app = extracted / "Cavetto.app"
+            self.assertEqual((app / desktop.EXE["macos"]).read_bytes(), binary.read_bytes())
+            self.assertEqual(verify.verify_desktop_dir(app, "macos", ["arm64"])["version"], version)
+            launch.assert_called_once()
+            launch.reset_mock()
+
+            (delivered / "user.txt").write_bytes(b"user files beside the release")
+            previous = {path.name: path.read_bytes() for path in delivered.iterdir()}
+            with patch.object(desktop.tarfile, "open", side_effect=truncate_written_tar):
+                with self.assertRaisesRegex(ValueError, "empty desktop output directory"):
+                    desktop.package("macos", delivered, None)
+                self.assertEqual({path.name: path.read_bytes() for path in delivered.iterdir()}, previous)
+                self.assertTrue(os.path.samestat(delivered.stat(), original_directory))
+                self.assertEqual(stat.S_IMODE(delivered.stat().st_mode), stat.S_IMODE(original_directory.st_mode))
+
+                fresh = self.root / "fresh"
+                with self.assertRaisesRegex(ValueError, "Invalid macOS gzip archive"):
+                    desktop.package("macos", fresh, None)
+                self.assertFalse(fresh.exists())
+            launch.assert_not_called()
+
     def test_failed_output_move_keeps_desktop_archive_retryable(self):
         from tools import desktop_release as desktop
         from unittest.mock import patch
