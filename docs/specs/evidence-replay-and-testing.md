@@ -109,7 +109,7 @@ python3 tools/export_trace.py "$private/inspect.json" --capture "$private/first.
 > **核心规则：仓库中的每条测试都必须先按“可被调试”设计，再考虑可回放。**
 
 1. **测试资产不等于第二套 Runtime**：TS/JS/Rust 测试保持在各自语言生态，调用 `Cavetto Test SDK` 连接共享 [`CavettoRuntime`](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::new)；禁止在 TS 里自写第二套 GUI 驱动、Mock 引擎或证据库。
-2. **Test Run / Test Step 边界（[`TestRunEngine`](../../crates/cavetto-runtime/src/test_run.rs::TestRunEngine)）**：长流程测试必须拆分为具名可检查步骤，保留每步前后观测、操作回执与活跃干预。 同一轮只允许一个未结步骤；步骤与重试的生命周期变更串行提交。结步回执必须匹配当前 attempt 与 step，过期回执拒绝且不修改当前结果；已失败轮次和首败证据在重试后保留。
+2. **Test Run / Test Step 边界（[`TestRunEngine`](../../crates/cavetto-runtime/src/test_run.rs::TestRunEngine)）**：长流程测试必须拆分为具名可检查步骤，保留每步前后观测、操作回执与活跃干预。 同一轮只允许一个未结步骤；步骤与重试的生命周期变更串行提交。结步回执必须匹配当前 attempt 与 step，过期回执拒绝且不修改当前结果；已失败轮次和首败证据在重试后保留。 首次尝试仍允许只传 Run ID 调用 `test.abort`。重试进入运行或暂停状态后，中止须传当前 `attemptId`，以隔离上一轮迟到的中止请求。
 3. **首败保护与显式同步**：
    - 遇到首次失败先锁定现场（状态、栈/Frame、Trace、截图），**禁止未经取证自动重跑覆盖首次失败**。
    - 用操作回执、Scene revision、事件或状态谓词同步，**禁止把固定 sleep 当常规等待**。

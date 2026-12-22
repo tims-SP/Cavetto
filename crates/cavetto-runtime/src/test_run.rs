@@ -609,6 +609,11 @@ impl TestRunEngine {
                 if !matches!(detail.run.status.as_str(), "running" | "paused") {
                     return Err("TEST_RUN_FINISHED: cannot abort a finished run".into());
                 }
+                // After a retry, a run-only abort is indistinguishable from
+                // a delayed request for a superseded attempt.
+                if detail.attempts.len() > 1 && expected_attempt_id.is_none() {
+                    return Err("TEST_ATTEMPT_REQUIRED: identify the current attempt to abort a retry".into());
+                }
                 let now = Utc::now().to_rfc3339();
                 if let Some(step) = detail.steps.iter_mut().find(|step| {
                     Some(&step.step_id) == detail.run.active_step_id.as_ref()

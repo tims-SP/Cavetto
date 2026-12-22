@@ -555,3 +555,39 @@ fn finish_restores_a_failed_retry_event_without_rewriting_terminal_time() {
         assert_eq!(completed().len(), 2);
     }
 }
+
+#[test]
+fn active_retry_requires_attempt_identity_before_abort() {
+    for prior_aborted in [false, true] {
+        let (_dir, engine, ctx) = setup();
+        let (run, first) = engine.start_run(&ctx, "suite", "abort identity", json!({}), None).unwrap();
+        if prior_aborted {
+            assert_eq!(engine.set_run_control(&ctx, &run.run_id, "abort", None).unwrap().status, "aborted");
+        } else {
+            engine.finish_run(&ctx, &run.run_id, Some(&first.attempt_id), false).unwrap();
+        }
+        let aborted_count = || engine.evidence.query_events(None, None, Some("test_run.aborted"), 8).unwrap().len();
+        let before_count = aborted_count();
+        let current = engine.start_retry_attempt(&ctx, &run.run_id, None).unwrap();
+        let step = begin(&engine, &ctx, &run.run_id, "retry work").unwrap();
+        for status in ["running", "paused"] {
+            if status == "paused" {
+                engine.set_run_control(&ctx, &run.run_id, "pause", None).unwrap();
+            }
+            let before = json!(engine.inspect_run(&run.run_id).unwrap());
+            assert!(engine.set_run_control(&ctx, &run.run_id, "abort", None)
+                .unwrap_err().contains("TEST_ATTEMPT_REQUIRED"));
+            assert!(engine.set_run_control(&ctx, &run.run_id, "abort", Some(&first.attempt_id))
+                .unwrap_err().contains("TEST_ATTEMPT_MISMATCH"));
+            assert_eq!(json!(engine.inspect_run(&run.run_id).unwrap()), before);
+            assert_eq!(aborted_count(), before_count);
+        }
+        let result = engine.set_run_control(&ctx, &run.run_id, "abort", Some(&current.attempt_id)).unwrap();
+        assert_eq!(result.status, "aborted");
+        assert_eq!(result.active_step_id, None);
+        let detail = engine.inspect_run(&run.run_id).unwrap();
+        assert_eq!(detail.attempts[1].status, "aborted");
+        assert_eq!(detail.steps.iter().find(|record| record.step_id == step.step_id).unwrap().status, "aborted");
+        assert_eq!(aborted_count(), before_count + 1);
+    }
+}
