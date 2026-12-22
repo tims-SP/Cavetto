@@ -270,7 +270,8 @@ fn minimum_role(request: &RuntimeRequest) -> LeaseRole {
         | "ui.observe" | "ui.query" | "ui.diff" | "ui.wait" | "ui.capture_frame"
         | "ui.inspect_node" | "ui.hit_test_inspect" | "capture.render" | "capture.annotated"
         | "evidence.artifact.read" | "inspect.catalog" | "inspect.read" | "inspect.expand"
-        | "inspect.history" | "debug.targets.list" | "debug.stack" | "debug.scopes"
+        | "inspect.history" | "inspect.watch" | "inspect.watch.read" | "inspect.watch.stop"
+        | "debug.targets.list" | "debug.stack" | "debug.scopes"
         | "debug.variables" | "debug.snapshot" | "dev.hook.list" | "source.lookup"
         | "trace.query" | "motion.list" | "motion.inspect" | "motion.snapshot"
         | "motion.graph" | "motion.trace" | "motion.watch" | "motion.evaluate" | "capability.list"
@@ -564,9 +565,13 @@ impl CavettoRuntime {
                 return Err(error.clone());
             }
         }
-        let (old, new) = self.session.lock().advance_generation();
-        debug_assert_eq!(old, session.generation_id);
-        self.inspector.teardown_generation(&old);
+        let (old, new) = {
+            let mut current = self.session.lock();
+            let (old, new) = current.advance_generation();
+            debug_assert_eq!(old, session.generation_id);
+            self.inspector.teardown_generation(&old);
+            (old, new)
+        };
         self.debugger.teardown_generation(&old);
         self.permissions.teardown_generation(&old);
         if let Some(artifact) = self.host.active_artifact() {
@@ -1691,6 +1696,41 @@ impl CavettoRuntime {
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
                 let hist = self.inspector.history(mid, limit);
                 Ok((format!("{} change record(s)", hist.len()), json!({ "history": hist }), vec![]))
+            }
+
+            "inspect.watch" | "inspect.watch.read" | "inspect.watch.stop" => {
+                // Keep the current generation stable until the Registry operation completes.
+                let session = self.session.lock();
+                let generation_id = &session.generation_id;
+                let required_id = |key: &str| {
+                    p.get(key).and_then(Value::as_str).filter(|id| !id.trim().is_empty())
+                        .ok_or_else(|| ("INVALID_ARGUMENT", format!("expected nonempty {key}"), false))
+                };
+                match req.method.as_str() {
+                    "inspect.watch" => {
+                        let module_id = required_id("moduleId")?;
+                        let watch_id = self.inspector.start_watch(module_id, generation_id, &req.principal_id)
+                            .map_err(inspector::InspectorWatchError::into_operation_error)?;
+                        Ok(("started inspector watch".into(), json!({
+                            "watchId": watch_id, "moduleId": module_id, "generationId": generation_id,
+                        }), vec![]))
+                    }
+                    "inspect.watch.read" => {
+                        let watch_id = required_id("watchId")?;
+                        let limit = p.get("limit").map_or(Some(50), Value::as_u64)
+                            .filter(|limit| (1..=100).contains(limit))
+                            .ok_or(("INVALID_ARGUMENT", "limit must be an integer from 1 to 100".into(), false))?;
+                        let page = self.inspector.read_watch(watch_id, generation_id, &req.principal_id, limit as usize)
+                            .map_err(inspector::InspectorWatchError::into_operation_error)?;
+                        Ok(("read inspector watch".into(), json!(page), vec![]))
+                    }
+                    _ => {
+                        let watch_id = required_id("watchId")?;
+                        self.inspector.stop_watch(watch_id, generation_id, &req.principal_id)
+                            .map_err(inspector::InspectorWatchError::into_operation_error)?;
+                        Ok(("stopped inspector watch".into(), json!({ "stopped": true }), vec![]))
+                    }
+                }
             }
 
             // ── Scope Debugger (D0/D8/RD0-RD5) ───────────────────
@@ -5604,6 +5644,7 @@ mod clipboard_tests;
 
 #[cfg(test)]
 mod tests {
+    mod provider_watch;
     mod scenario_actions;
     use super::*;
     use cavetto_capability_gateway::{LinuxHostBackend, NetworkGateway};
