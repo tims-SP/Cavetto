@@ -41,7 +41,8 @@ interface BookState {
   available?: string[];
   recentImport?: string;
   current?: BookCurrent | null;
-  excerpts?: Array<{ index: number; title: string; chapter: string; passage: number; text: string; revision?: string }>;
+  canCollect?: boolean;
+  excerpts?: Array<{ key?:string; index: number; title: string; chapter: string; passage: number; text: string; revision?: string }>;
   status?: string;
   receipt?: Record<string, unknown> | null;
   sharingSetup?: {update?: "available" | "confirm" | null; sharing:string; status?:string};
@@ -417,6 +418,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                   Source unavailable. You can still export this excerpt.
                 </label>
               </Show>
+              <Show when={state().sharingSetup === undefined}>
+                <label id="book-sharing-unavailable" color={theme().muted}>Sharing to Board is unavailable on this host.</label>
+              </Show>
               <label id="book-excerpt-text" width="full" color={theme().ink}>{notes().item()?.text}</label>
               <row flexWrap={true} gap={6}>
                 <Show when={excerptCount() > 1}>
@@ -429,6 +433,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 <Show when={excerptPosition() !== undefined}>
                   <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>
                 </Show>
+                <Show keyed when={notes().item()?.key}>{key =>
+                  <Action id="book-collect" compact disabled={state().canCollect !== true}
+                    onClick={() => {const note = notes().item(); if (state().canCollect === true && note?.key === key) request("books_collect", {index:note.index, key});}}>Add to board</Action>
+                }</Show>
                 <Action id="book-export" compact onClick={exportExcerpt}>Export excerpt</Action>
               </row>
             </column>

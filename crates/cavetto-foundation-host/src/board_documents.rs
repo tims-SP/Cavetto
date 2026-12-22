@@ -70,3 +70,11 @@ pub(super) fn model(runtime: &mut Runtime, target: Target, original: Option<&[u8
     if result.is_err() { let _ = send(json!({"op":"abort"})); }
     result
 }
+
+/// A bounded UTF-8 data fragment; pagination and history stay in the app.
+pub(super) fn fragment(text: &str, offset: usize, limit: usize) -> Result<(String, usize), String> {
+    if offset > text.len() || !text.is_char_boundary(offset) {return Err("stale excerpt cursor".into());}
+    let mut end = (offset + limit).min(text.len());
+    while !text.is_char_boundary(end) {end -= 1;}
+    Ok((text[offset..end].to_owned(), end))
+}

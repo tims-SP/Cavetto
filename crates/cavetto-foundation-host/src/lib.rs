@@ -304,6 +304,7 @@ enum Action {
         id: String,
     },
     RetryBoard,
+    BoardReadExcerpt {id:String, offset:usize},
     Collect {
         id: String,
     },
@@ -380,6 +381,7 @@ enum Action {
         position: usize,
         index: usize,
     },
+    BooksCollect {index:usize, key:String},
     BooksExport {
         index: usize,
     },
@@ -457,6 +459,7 @@ impl Action {
             (IMAGES, ImagesExport { .. }) | (BOOKS, BooksExport { .. }) => {
                 Some("Export failed. Check file access and available space.")
             }
+            (BOOKS, BooksCollect { .. }) => Some("Cannot add this excerpt. Check Books to Board sharing and saved data."),
             (BOOKS, BooksImport { .. } | BooksSelect { .. }) => {
                 Some("Cannot open this book. Check its format and file access.")
             }
@@ -635,6 +638,7 @@ pub struct Workspace {
     root: PathBuf,
     articles: Vec<Article>,
     board: BoardState,
+    board_excerpt: Option<(String, usize)>,
     active: usize,
     dashboard: workspace::Dashboard,
     access: provider_access::ProviderAccess,
@@ -772,6 +776,7 @@ impl Workspace {
                 root,
                 articles: std::mem::take(&mut staged.articles),
                 board: state.board,
+                board_excerpt: None,
                 picker: None,
                 library: library::Library::default(),
                 active_task: None,
@@ -862,6 +867,7 @@ impl Workspace {
         self.articles = staged.articles;
         self.feed = staged.feed;
         self.board = state.board;
+        self.board_excerpt = None;
         self.active = staged.initial;
         self.dashboard.reset_navigation();
         self.snapshot = None;
@@ -1079,19 +1085,43 @@ impl Workspace {
                 // content, so restoring a reference does not restore access.
                 let sharing = self.provider_allowed(provider_access::Link::Collect);
                 let save_blocked = !sharing || !self.provider_allowed(provider_access::Link::Save);
+                let books_sharing = self.provider_allowed(provider_access::Link::BooksCollect) && self.permits_projection(BOOKS);
+                let books_source = if books_sharing {self.apps.get(&BOOKS).and_then(|owner| self.core.data_dir(&owner.subject).ok())
+                    .and_then(|dir| BooksState::load(&dir).ok())} else {None};
                 let items: Vec<_> = self
                     .board
                     .as_slice()
                     .iter()
                     .map(|id| {
+                        if let Some(snapshot) = self.board.excerpt(id) {
+                            let key = id.strip_prefix("excerpt:").unwrap_or("");
+                            let readable = books_source.as_ref().is_some_and(|books| books.has_excerpt_snapshot(key, snapshot));
+                            let title = snapshot["title"].as_str().unwrap_or_default();
+                            let chapter = snapshot["chapter"].as_str().unwrap_or_default();
+                            let (short_title, title_end) = board_documents::fragment(title, 0, 512).unwrap_or_default();
+                            let (short_chapter, chapter_end) = board_documents::fragment(chapter, 0, 512).unwrap_or_default();
+                            return if readable {json!({"id":id,"kind":"excerpt","title":short_title,"canRead":true,"canSave":false,
+                                "chapter":short_chapter,"passage":snapshot["passage"],"metadataTruncated":title_end < title.len() || chapter_end < chapter.len()})}
+                                else {json!({"id":id,"kind":"excerpt","title":"Excerpt unavailable","canRead":false,"canSave":false})};
+                        }
                         let article = self.articles.iter().find(|a| sharing && a.id == *id);
                         let title = article.map_or("Article unavailable", |a| a.title.as_str());
                         json!({"id":id,"title":title,"canRead":article.is_some()})
                     })
                     .collect();
-                Ok(Some(
-                    json!({"items":items, "unavailable":self.board.unavailable(),"saveBlocked":save_blocked}),
-                ))
+                let excerpt = self.board_excerpt.as_ref().and_then(|(id, offset)| {
+                    if !items.iter().any(|item| item["id"] == *id && item["canRead"] == true) {return None;}
+                    let snapshot = self.board.excerpt(id)?;
+                    let text = snapshot["text"].as_str()?;
+                    let (part, next) = board_documents::fragment(text, *offset, 16 * 1024).ok()?;
+                    Some(json!({"id":id,"offset":offset,"next":next,"total":text.len(),"text":part}))
+                });
+                let payload = json!({"items":items,"excerpt":excerpt, "unavailable":self.board.unavailable(),"saveBlocked":save_blocked});
+                if serde_json::to_vec(&payload).map_err(|e| e.to_string())?.len() > 120 * 1024 {
+                    return Ok(Some(json!({"items":[],"unavailable":true,"saveBlocked":true,
+                        "displayError":"This collection is too large to display at once. Saved data is unchanged."})));
+                }
+                Ok(Some(payload))
             }
             FILES => {
                 let (files, list_error) = match storage::files(&self.root) {
@@ -1138,6 +1168,7 @@ impl Workspace {
             BOOKS => {
                 let mut payload = self.media.books.payload(&self.root, &self.core.data_dir(&self.apps[&BOOKS].subject)?);
                 payload["sharingSetup"] = self.books_update_state();
+                payload["canCollect"] = json!(payload["sharingSetup"]["sharing"] == "allowed" && self.permits_projection(BOARD));
                 if payload["sharingSetup"]["interfaceReady"] == json!(false) {
                     let previous = payload["status"].as_str().unwrap_or_default();
                     payload["status"] = json!(format!("{previous} Sharing requires the current Books interface. Reopen the current Cavetto release."));
@@ -1719,6 +1750,14 @@ impl Workspace {
                 }
                 .into();
             }
+            (BOARD, BoardReadExcerpt {id, offset}) => {
+                if !self.provider_allowed(provider_access::Link::BooksCollect) || !self.permits_projection(BOOKS) {
+                    return Err("Books sharing unavailable".into());
+                }
+                let text = self.board.excerpt(&id).and_then(|snapshot| snapshot["text"].as_str()).ok_or("excerpt unavailable")?;
+                board_documents::fragment(text, offset, 16 * 1024)?;
+                self.board_excerpt = Some((id, offset));
+            }
             (READER, Collect { .. }) | (BOARD, Remove { .. } | SaveAs { .. })
                 if self.board.unavailable() =>
             {
@@ -1994,6 +2033,32 @@ impl Workspace {
                     .books
                     .append_excerpt(&business, &revision, position, index)?;
                 self.status = format!("Books · {}", self.media.books.status);
+            }
+            (BOOKS, BooksCollect {index, key}) => {
+                if !self.provider_allowed(provider_access::Link::BooksCollect) { return Err("Books sharing is off".into()); }
+                let source_storage = operation.ok_or(provider_storage::DENIED)?;
+                let board_storage = self.provider_storage(BOARD, ())?;
+                let owner = self.apps[&BOOKS].subject.clone();
+                let board = self.core.resolve_dependency(&owner, Operation::Collect, 1)?;
+                if board != self.apps[&BOARD].subject {return Err("Board provider changed".into());}
+                let fresh = BooksState::load(&self.core.data_dir(&owner)?)?;
+                let snapshot = fresh.excerpt_snapshot(index, &key)?;
+                let resource = self.core.exchange().publish(&owner, &key, serde_json::to_vec(&snapshot).map_err(|e| e.to_string())?)?;
+                let collected = self.core.exchange().collect(&owner, &board, &resource, std::time::Duration::from_secs(300));
+                let lease = match collected {
+                    Ok(lease) => lease,
+                    Err(error) => {let _ = self.core.exchange().unpublish(&owner, &resource); return Err(error);}
+                };
+                self.core.exchange().release(&lease);
+                // The Board owns the accepted snapshot, not a permanent Core
+                // resource. Retire this short-lived structured offer so a long
+                // collection cannot exhaust Books' resource-count budget.
+                self.core.exchange().unpublish(&owner, &resource)?;
+                if !source_storage.permits(&owner) || !board_storage.permits(&board) {return Err(provider_storage::DENIED.into());}
+                self.change_board(runtime, json!({"type":"collect", "entry":{"kind":"excerpt","id":key,"snapshot":snapshot}}))?;
+                self.board_excerpt = Some((format!("excerpt:{key}"), 0));
+                self.status = "Excerpt added to board".into();
+                self.active = BOARD;
             }
             (BOOKS, BooksExport { index }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;

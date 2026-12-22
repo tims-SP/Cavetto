@@ -9,7 +9,7 @@ fn input(app: &mut Workspace, runtime: &mut Runtime, id: &str, kind: &str, value
         "window_id":"books-test","scene_revision":scene.revision(),"phase":"target",
         "value":value,"pointer_capture":false,"sequence":1,"timestamp_monotonic_ns":0
     })).map_err(|error| error.to_string())?;
-    app.dispatch(runtime, &[event])
+    app.dispatch(runtime, &[event]).map_err(|error| format!("{id}: {error}"))
 }
 
 fn compiled_sources() -> Result<Sources, String> {
@@ -304,5 +304,101 @@ fn compiled_reader_board_uses_bounded_ts_document_migration_and_reopen() -> Resu
     let persisted: Value = serde_json::from_slice(&fs::read(dir.join("board.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     assert_eq!(persisted["entries"].as_array().unwrap().len(), 4096);
     full.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires current debug Foundation artifacts; optional verified old Books source is a red fixture only"]
+fn compiled_books_collects_source_snapshot_with_independent_permission() -> Result<(), String> {
+    use provider_access::Link;
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let home = temp.path().join("home");
+    let spaces = Workspace::native_spaces(home.clone(), temp.path().join("system"))?;
+    {
+        let mut core = Core::open_spaces(spaces.clone())?;
+        let bytes = books_upgrade::role_manifest(2)?.pack(b"books:books:foundation")?;
+        core.import_package(&bytes, &sha256_hex(&bytes))?;
+    }
+    fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    fs::write(home.join("source.txt"), format!("a{} end", "\u{0301}".repeat(12000))).map_err(|e| e.to_string())?;
+    let mut sources = compiled_sources()?;
+    if let Ok(path) = std::env::var("CAVETTO_BOOKS_COLLECT_RED_MANIFEST") {
+        let path = PathBuf::from(path);
+        let manifest = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let source = fs::read_to_string(path.with_file_name("books.debug.js")).map_err(|e| e.to_string())?;
+        eprintln!("red Books artifact {}", sha256_hex(source.as_bytes()));
+        sources.bundles[BOOKS] = Bundle::from_trusted_manifest(&manifest, source)?;
+    }
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), std::time::Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces)?;
+    app.set_desktop_context(&mut runtime, DesktopContext {platform:"linux".into(), provider_access_available:true, ..Default::default()})?;
+    let reader = app.articles[0].id.clone();
+    app.apply(&mut runtime, READER, Action::Collect {id:reader.clone()})?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    app.publish(&mut runtime)?;
+    input(&mut app, &mut runtime, "book-import", "click", Value::Null)?;
+    input(&mut app, &mut runtime, "book-excerpt", "click", Value::Null)?;
+    assert!(app.scene().find_by_public_id("book-collect").is_some(), "Books has no real Add to board entry");
+    assert!(!app.provider_allowed(Link::BooksCollect));
+    assert!(input(&mut app, &mut runtime, "book-collect", "click", Value::Null).is_err(), "disabled collection accepted input");
+    assert_eq!(app.board.as_slice(), &[reader.clone()]);
+    let access = |app: &mut Workspace, runtime: &mut Runtime, id: &str| -> Result<(), String> {
+        input(app, runtime, id, "click", Value::Null)?;
+        let Some(DesktopRequest::ProviderAccess(request)) = app.take_desktop_request() else {return Err("expected connection review".into())};
+        app.apply_provider_access(runtime, request)
+    };
+    app.apply(&mut runtime, SHELL, Action::Workspace {section:workspace::Section::Apps})?;
+    app.publish(&mut runtime)?;
+    access(&mut app, &mut runtime, "provider-books_collect-allow")?;
+    access(&mut app, &mut runtime, "provider-books_collect-confirm")?;
+    assert!(app.provider_allowed(Link::BooksCollect));
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    app.publish(&mut runtime)?;
+    let book_dir = app.core.data_dir(&app.apps[&BOOKS].subject)?;
+    let original = app.media.books.payload(&home, &book_dir);
+    let book = original["current"]["id"].as_str().unwrap().to_owned();
+    input(&mut app, &mut runtime, "book-collect", "click", Value::Null)?;
+    assert_eq!(app.active, BOARD);
+    let collected = app.provider_payload(BOARD)?.unwrap();
+    let key = collected["items"][0]["id"].as_str().unwrap().to_owned();
+    assert!(key.starts_with("excerpt:"));
+    let first_part = collected["excerpt"]["text"].as_str().unwrap().to_owned();
+    assert!(first_part.len() <= 16 * 1024);
+    assert!(original["excerpts"][0]["text"].as_str().unwrap().starts_with(&first_part));
+    assert!(app.scene().find_by_public_id("board-excerpt-range").is_some());
+    input(&mut app, &mut runtime, "board-excerpt-next", "click", Value::Null)?;
+    let final_part = app.provider_payload(BOARD)?.unwrap()["excerpt"].clone();
+    assert_eq!(format!("{}{}", first_part, final_part["text"].as_str().unwrap()), original["excerpts"][0]["text"].as_str().unwrap());
+    assert_eq!(final_part["next"], final_part["total"]);
+    input(&mut app, &mut runtime, "board-excerpt-prev", "click", Value::Null)?;
+    assert_eq!(app.provider_payload(BOARD)?.unwrap()["excerpt"]["text"], first_part);
+    assert_eq!(collected["items"][0]["kind"], "excerpt");
+    assert_eq!(collected["items"][0]["canSave"], false);
+    assert_eq!(collected["items"][1]["id"], reader);
+    let board_file = app.core.data_dir(&app.apps[&BOARD].subject)?.join("board.json");
+    let persisted = fs::read(&board_file).map_err(|e| e.to_string())?;
+    app.media.books.remove(&book_dir, &book)?;
+    assert_eq!(app.provider_payload(BOARD)?.unwrap()["excerpt"]["text"], first_part);
+    let books_owner = app.apps[&BOOKS].subject.clone();
+    app.core.gateway(&books_owner)?.revoke(books_owner.generation(), "storage.app")?;
+    assert!(app.needs_poll(), "Board did not retain its transitive Books storage observation");
+    assert!(app.poll(&mut runtime)?);
+    assert_eq!(app.provider_payload(BOARD)?.unwrap()["items"][0]["canRead"], false);
+    app.core.gateway(&books_owner)?.grant(books_owner.generation(), "storage.app", serde_json::from_value(json!({"kind":"session"})).map_err(|e| e.to_string())?)?;
+    assert!(app.needs_poll());
+    assert!(app.poll(&mut runtime)?);
+    assert_eq!(app.provider_payload(BOARD)?.unwrap()["excerpt"]["text"], first_part);
+    assert!(app.apply(&mut runtime, BOOKS, Action::BooksCollect {index:0,key:"0".repeat(64)}).is_err());
+    assert_eq!(fs::read(&board_file).map_err(|e| e.to_string())?, persisted);
+    app.apply(&mut runtime, SHELL, Action::Workspace {section:workspace::Section::Apps})?;
+    app.publish(&mut runtime)?;
+    access(&mut app, &mut runtime, "provider-books_collect-revoke")?;
+    let hidden = app.provider_payload(BOARD)?.unwrap();
+    assert_eq!(hidden["items"][0]["canRead"], false);
+    assert!(hidden["excerpt"].is_null());
+    assert_eq!(fs::read(&board_file).map_err(|e| e.to_string())?, persisted);
+    assert!(app.provider_allowed(Link::Collect) && app.provider_allowed(Link::Save));
+    app.close(&mut runtime);
     Ok(())
 }

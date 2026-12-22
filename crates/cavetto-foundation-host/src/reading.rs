@@ -111,7 +111,7 @@ impl Position {
 pub(super) enum BoardState {
     #[cfg(test)]
     Ready(Vec<String>),
-    Snapshot {raw:Option<Vec<u8>>, ids:Vec<String>},
+    Snapshot {raw:Option<Vec<u8>>, ids:Vec<String>, entries:Vec<Value>},
     Unavailable,
 }
 
@@ -150,7 +150,7 @@ impl BoardState {
             let id = entry["id"].as_str().ok_or("missing Board reference")?;
             Ok(if entry["kind"] == "article" {id.to_owned()} else {format!("excerpt:{id}")})
         }).collect::<Result<Vec<_>, String>>()?;
-        Ok(Self::Snapshot {raw, ids})
+        Ok(Self::Snapshot {raw, ids, entries})
     }
 
     pub(super) fn load_with(runtime: &mut Runtime, target: Target, dir: &Path) -> Self {
@@ -177,6 +177,12 @@ impl BoardState {
         storage::write_private(&path, &next).map_err(|e| e.to_string())?;
         *self = projection;
         Ok(())
+    }
+
+    pub(super) fn excerpt(&self, key: &str) -> Option<&Value> {
+        let Self::Snapshot {ids, entries, ..} = self else {return None};
+        let index = ids.iter().position(|id| id == key)?;
+        entries.get(index)?.get("snapshot")
     }
 
     pub(super) fn unavailable(&self) -> bool {

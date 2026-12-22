@@ -1008,6 +1008,17 @@ impl BooksState {
         self.commit(business, next)
     }
 
+    pub(super) fn excerpt_snapshot(&self, index: usize, key: &str) -> Result<Value, String> {
+        let value = serde_json::to_value(self.excerpts.get(index).ok_or("excerpt unavailable")?).map_err(err_msg)?;
+        if digest(&serde_json::to_vec(&value).map_err(err_msg)?) != key { return Err("excerpt changed".into()); }
+        Ok(value)
+    }
+
+    pub(super) fn has_excerpt_snapshot(&self, key: &str, expected: &Value) -> bool {
+        self.excerpts.iter().any(|excerpt| serde_json::to_value(excerpt).ok().is_some_and(|value|
+            value == *expected && serde_json::to_vec(&value).ok().is_some_and(|bytes| digest(&bytes) == key)))
+    }
+
     pub fn export(&mut self, core: &Core, business: &Path, index: usize) -> Result<(), String> {
         let excerpt = self
             .excerpts
@@ -1097,7 +1108,7 @@ impl BooksState {
             .excerpts
             .iter()
             .enumerate()
-            .map(|(index, excerpt)| json!({"index":index, "title":excerpt.title, "chapter":excerpt.chapter, "passage":excerpt.passage, "text":excerpt.text, "revision":excerpt.revision}))
+            .map(|(index, excerpt)| json!({"key":digest(&serde_json::to_vec(&serde_json::to_value(excerpt).unwrap_or(Value::Null)).unwrap_or_default()),"index":index, "title":excerpt.title, "chapter":excerpt.chapter, "passage":excerpt.passage, "text":excerpt.text, "revision":excerpt.revision}))
             .collect();
         json!({
             "shelf":shelf,
