@@ -34,17 +34,32 @@ interface VideoState {
   receipt?: Record<string, unknown> | null;
 }
 
-start<VideoState>({ playlist: [], available: [], current: null, position: 0, playing: false }, (state, request) => {
+start<VideoState>({ playlist: [], available: [], current: null, position: 0, playing: false }, (state, send) => {
   const files = createImportCursor(() => state().available, () => state().playlist, () => state().recentImport);
-  const playlist = createCursor(() => state().playlist, video => video.id, () => state().current);
-  const candidate = playlist.item;
+  // An empty projection retires any pinned row, even if the same ID returns.
+  const hasPlaylist = createMemo(() => state().playlist.length > 0);
+  const playlist = createMemo(() => hasPlaylist()
+    ? createCursor(() => state().playlist, video => video.id, () => state().current)
+    : undefined);
+  const candidate = () => playlist()?.item();
   const current = () => state().playlist.find(video => video.id === state().current);
-  // A changed import path retires the prompt, even if the user later returns to it.
+  // A host-driven switch can leave the same candidate highlighted.
+  const currentId = createMemo(() => state().current);
+  // Process a queued storage denial or switch before dispatching a click from the last frame.
+  const request: typeof send = (action, data) => {
+    const active = currentId();
+    flush();
+    if (currentId() === active && hasPlaylist()) send(action, data);
+  };
   const importPath = createMemo(files.item);
   const removal = createMemo(() => {
     const path = importPath();
-    return createRemoval(() => importPath() === path ? candidate() : undefined,
-      id => request("video_remove", { id }));
+    const active = currentId();
+    const selection = playlist();
+    return createRemoval(
+      () => playlist() === selection && importPath() === path && currentId() === active ? selection?.item() : undefined,
+      id => request("video_remove", { id }),
+    );
   });
   const canPlay = () => state().playback === "local" || state().playback === "browser";
   // Remember only an in-session candidate. The host persists caption text, not
@@ -75,30 +90,31 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     : state().unavailable_reason || "Playback unavailable on this host";
   function importVideo() {
     const path = files.item();
-    if (!path) return;
+    flush();
+    if (!path || files.item() !== path) return;
     removal().cancel();
-    playlist.follow();
-    request("video_import", { path });
+    playlist()?.follow();
+    send("video_import", { path });
   }
   function move(step: -1 | 1) {
     removal().cancel();
-    playlist.move(step);
+    playlist()?.move(step);
   }
   function switchVideo(step: -1 | 1) {
     removal().cancel();
-    playlist.pin();
+    playlist()?.pin();
     if (step === 1) request("video_next");
     else request("video_previous");
   }
   function choose(entry: VideoItem) {
     removal().cancel();
-    playlist.pin(entry);
+    playlist()?.pin(entry);
   }
   return (
     <column id="video" gap={10} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Video player</Heading>
-        <label id="video-count" color={theme().muted} fontSize={14}>{"Playlist · " + playlist.count()}</label>
+        <label id="video-count" color={theme().muted} fontSize={14}>{"Playlist · " + state().playlist.length}</label>
       </row>
       <row id="video-desk" gap={18} minWidth={0} align="start" flexWrap={true}>
         <Show when={current()}>
@@ -122,7 +138,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 <Action id="video-forward" disabled={!!transition()}
                   onClick={() => request("video_seek", { position: Math.min(86400, state().position + 10) })}>Forward 10s</Action>
               </Show>
-              <Show when={playlist.count() > 1}>
+              <Show when={state().playlist.length > 1}>
                 <Action id="video-playlist-previous" onClick={() => switchVideo(-1)}>Previous video</Action>
                 <Action id="video-playlist-next" onClick={() => switchVideo(1)}>Next video</Action>
               </Show>
@@ -178,7 +194,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
             <label id="video-empty" color={theme().muted}>No videos in the playlist.</label>
           }>
             <Heading level={3}>Playlist</Heading>
-            <Show when={playlist.count() > 1}>
+            <Show when={state().playlist.length > 1}>
               <WorkList id="video" items={state().playlist} selected={candidate()}
                 title={(entry: VideoItem) => entry.name} placeholder="Search videos" onPick={choose} />
               <row flexWrap={true} gap={6}>
