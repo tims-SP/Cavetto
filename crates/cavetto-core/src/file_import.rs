@@ -6,10 +6,12 @@ use crate::{
     storage::{prepare_home_file, HomeEntry, PreparedHomeFile, StorageSpaces, MAX_HOME_FILE_BYTES},
     Core, Subject,
 };
-use cavetto_capability_gateway::{AppGateway, FileDialog, FileDialogResult, FileDialogSupport};
+use cavetto_capability_gateway::{
+    AppGateway, FileDialog, FileDialogResult, FileDialogSupport, SelectedFileRead,
+};
 use std::{
-    fs::File,
-    io::Read,
+    fs::Metadata,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -130,21 +132,22 @@ impl Drop for LibraryRequest {
 }
 
 impl Core {
-    fn library_gateway(&self, subject: &Subject) -> Result<&AppGateway, Error> {
-        let gateway = self.gateway(subject).map_err(|_| Error::Denied)?;
-        let declared = self.running[subject.app()]
-            .manifest
-            .as_ref()
-            .is_some_and(|manifest| {
-                manifest
-                    .capabilities
-                    .iter()
-                    .any(|item| item == "file.picker")
-            });
+    fn library_gateway(&self, subject: &Subject) -> Result<&Arc<AppGateway>, Error> {
+        let running = self
+            .running
+            .get(subject.app())
+            .filter(|app| &app.subject == subject)
+            .ok_or(Error::Denied)?;
+        let declared = running.manifest.as_ref().is_some_and(|manifest| {
+            manifest
+                .capabilities
+                .iter()
+                .any(|item| item == "file.picker")
+        });
         if !declared || self.spaces().legacy_inline_installs {
             return Err(Error::Denied);
         }
-        Ok(gateway)
+        Ok(&running.gateway)
     }
 
     /// Query only the entry points this installed app may expose.
@@ -279,7 +282,7 @@ impl LibraryRequest {
         })
     }
 
-    fn poll(&mut self, gateway: &AppGateway) -> Result<Option<LibraryResult>, Error> {
+    fn poll(&mut self, gateway: &Arc<AppGateway>) -> Result<Option<LibraryResult>, Error> {
         if !self.subject.is_live() {
             return Err(Error::Denied);
         }
@@ -310,7 +313,7 @@ impl LibraryRequest {
         }
 
         match gateway
-            .poll_file_dialog(generation, &mut self.dialog)
+            .poll_file_dialog_for_read(generation, &mut self.dialog)
             .map_err(|_| Error::Unavailable)?
         {
             None => Ok(None),
@@ -318,7 +321,7 @@ impl LibraryRequest {
             Some(FileDialogResult::Opened) if matches!(self.action, LibraryAction::OpenFolder) => {
                 Ok(Some(LibraryResult::Opened))
             }
-            Some(FileDialogResult::Selected(path)) => {
+            Some(FileDialogResult::Selected(mut selection)) => {
                 let action = self.action;
                 let validate = self.validate;
                 let scope = self.scope.clone();
@@ -329,8 +332,12 @@ impl LibraryRequest {
                     .name("cavetto-file-import".into())
                     .spawn(move || {
                         let active = || subject.is_live() && !cancelled.load(Ordering::Acquire);
-                        let result = stage_selection(&scope, &path, action, active)
-                            .and_then(|prepared| validate_document(prepared, validate, active));
+                        let result = stage_selection(&scope, &mut selection, action, &active)
+                            .and_then(|prepared| {
+                                validate_document(prepared, validate, || {
+                                    active() && selection.is_active()
+                                })
+                            });
                         let _ = send.send(result);
                     })
                     .map_err(|_| Error::Unavailable)?;
@@ -435,20 +442,26 @@ fn destination(scope: &Scope, path: &Path, limit: ImportLimit) -> Result<(String
 
 fn stage_selection(
     scope: &Scope,
-    path: &Path,
+    selection: &mut SelectedFileRead,
     action: LibraryAction,
     active: impl Fn() -> bool,
 ) -> Result<Prepared, Error> {
-    if !active() {
+    if !active() || !selection.is_active() {
         return Err(Error::Denied);
     }
     let (LibraryAction::Import(limit) | LibraryAction::ReadOnly(limit)) = action else {
         return Err(Error::Denied);
     };
-    let (relative, max) = destination(scope, path, limit)?;
-    let file = FileDialog::open_selected(path).map_err(|_| Error::InvalidFile)?;
-    let content = read_selection(file, max, &active)?;
-    if !active() {
+    let (relative, max) = destination(scope, selection.path(), limit)?;
+    selection.open().map_err(map_selection_io)?;
+    let content = read_checked_selection(
+        &*selection,
+        || selection.metadata(),
+        max,
+        &active,
+        map_selection_io,
+    )?;
+    if !active() || !selection.is_active() {
         return Err(Error::Denied);
     }
     if matches!(action, LibraryAction::ReadOnly(_)) {
@@ -462,8 +475,22 @@ fn stage_selection(
         .map_err(|error| map_storage_error(&error, Error::Storage))
 }
 
-fn read_selection(file: File, max: u64, active: impl Fn() -> bool) -> Result<Vec<u8>, Error> {
-    let before = file.metadata().map_err(|_| Error::InvalidFile)?;
+#[cfg(any(test, target_os = "ios"))]
+fn read_selection(file: std::fs::File, max: u64, active: impl Fn() -> bool) -> Result<Vec<u8>, Error> {
+    read_checked_selection(&file, || file.metadata(), max, active, |_| Error::InvalidFile)
+}
+
+fn read_checked_selection(
+    file: impl Read,
+    metadata: impl Fn() -> io::Result<Metadata>,
+    max: u64,
+    active: impl Fn() -> bool,
+    map_io: fn(io::Error) -> Error,
+) -> Result<Vec<u8>, Error> {
+    if !active() {
+        return Err(Error::Denied);
+    }
+    let before = metadata().map_err(map_io)?;
     if before.len() == 0 || !before.is_file() {
         return Err(Error::InvalidFile);
     }
@@ -471,12 +498,12 @@ fn read_selection(file: File, max: u64, active: impl Fn() -> bool) -> Result<Vec
         return Err(Error::SizeLimit);
     }
     let mut bytes = Vec::with_capacity(before.len() as usize);
-    let mut input = (&file).take(before.len() + 1);
+    let mut input = file.take(before.len() + 1);
     let mut buf = [0; 32 * 1024];
     while active() {
-        let n = input.read(&mut buf).map_err(|_| Error::InvalidFile)?;
+        let n = input.read(&mut buf).map_err(map_io)?;
         if n == 0 {
-            let after = file.metadata().map_err(|_| Error::InvalidFile)?;
+            let after = metadata().map_err(map_io)?;
             if bytes.len() as u64 != before.len()
                 || before.len() != after.len()
                 || before.modified().ok() != after.modified().ok()
@@ -502,6 +529,14 @@ fn read_selection(file: File, max: u64, active: impl Fn() -> bool) -> Result<Vec
         bytes.extend_from_slice(&buf[..n]);
     }
     Err(Error::Denied)
+}
+
+fn map_selection_io(error: io::Error) -> Error {
+    if error.kind() == io::ErrorKind::PermissionDenied {
+        Error::Denied
+    } else {
+        Error::InvalidFile
+    }
 }
 
 fn map_storage_error(error: &str, other: Error) -> Error {
@@ -694,7 +729,7 @@ mod tests {
     fn only_active_bounded_nonempty_files_can_be_prepared() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("picked.txt");
-        let open = || File::open(&path).unwrap();
+        let open = || fs::File::open(&path).unwrap();
         fs::write(&path, b"").unwrap();
         assert_eq!(read_selection(open(), 3, || true), Err(Error::InvalidFile));
         fs::write(&path, b"abc").unwrap();
