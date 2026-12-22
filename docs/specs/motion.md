@@ -67,6 +67,8 @@
 
 ## 4. DevTools 动效观测与评估
 
+连续性评估逐次检查保留轨迹中的每个中断，不能用较早一次通过掩盖后续跳变。每次中断只使用同一轨道、同一通道且不跨越相邻中断的前后样本；轨道身份或边界样本缺失时报告证据不足，不判通过。
+
 - **虚拟时钟（[`ClockMode`](../../crates/cavetto-motion/src/clock.rs::ClockMode)）**：测试/回放可显式切换确定性虚拟步进时钟，固定帧与 `PresentationSnapshot` 对齐后再截帧比对，不得靠随机 sleep 测动画。
 - **可观测面**：通过 [`CavettoRuntime`](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::new) 与 `cavetto-dev motion` 暴露 `MotionGraphView`、轨道生命周期事件（`MotionTrace`）与实时属性覆盖，但所有干预必须留痕且不绕过 Host 呈现边界。
 
