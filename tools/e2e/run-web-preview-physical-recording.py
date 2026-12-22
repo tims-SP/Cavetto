@@ -150,6 +150,28 @@ with tempfile.TemporaryDirectory(prefix='source-preview-') as td:
     failed=cli(['record','stop'],expected_error='RECORDING_CAPTURE_FAILED')
     broken=cli(['record','inspect',failed_id])['data'];assert broken['recording']['completeness']=='incomplete'
     report['failureBoundary']={'code':failed['error']['code'],'completeness':broken['recording']['completeness'],'entries':len(broken['entries'])}
+    report['phase']='start-timeout-revokes-pending-epoch'
+    page.reload();snap=boot();node('one-source','First 0')
+    known={record['recording_id'] for record in cli(['record','list'])['data']['recordings']}
+    page.route('**/bridge/poll',lambda route:route.abort('failed'))
+    delayed=subprocess.Popen([str(a.cli),'--ready-file',str(ready),'--principal','source-controller','record','start','org.example.physical-recording'],cwd=project,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    began=time.monotonic()
+    try:
+     deadline=time.monotonic()+20
+     while delayed.poll() is None:
+      assert time.monotonic()<deadline,'start timeout did not finish'
+      page.wait_for_timeout(50)
+     output,errors=delayed.communicate(timeout=5);timed_out=json.loads(output)
+     assert timed_out['ok'] is False and timed_out['error']['code']=='RECORDING_CAPTURE_FAILED',timed_out
+     assert time.monotonic()-began>=7,'failure was not the actual native browser fence timeout'
+    finally:
+     page.unroute('**/bridge/poll')
+     if delayed.poll() is None:delayed.terminate();delayed.wait(timeout=5)
+    failed_start=[record for record in cli(['record','list'])['data']['recordings'] if record['recording_id'] not in known]
+    assert len(failed_start)==1 and failed_start[0]['completeness']=='incomplete'
+    click('one-source');node('one-source','First 1')
+    timed_journal=cli(['record','inspect',failed_start[0]['recording_id']])['data'];assert not timed_journal['entries']
+    report['startTimeout']={'code':timed_out['error']['code'],'completeness':'incomplete','noLateCaptureEntries':True}
     report['phase']='fresh-recording-after-failed-fence'
     page.reload();snap=boot();node('one-source','First 0')
     recovered=cli(['record','start','org.example.physical-recording'])['data']['recording']['recording_id']
