@@ -8,7 +8,7 @@ a.out.mkdir(parents=True,exist_ok=False)
 ROOT=Path(__file__).resolve().parents[2]
 product=runpy.run_path(str(ROOT/'tools/e2e/run-web-product.py'))
 report={'scope':'actual packaged formal Web Rune canvas; plain TXT Books search, annotations and source excerpt persistence','storage':a.storage,'steps':[],'errors':[],'phase':'startup'}
-report['assets']={name:hashlib.sha256((a.site/name).read_bytes()).hexdigest() for name in ['cavetto-foundation.js','apps/books.js.json','pkg/cavetto_rune_web_host_bg.wasm']}
+report['assets']={name:hashlib.sha256((a.site/name).read_bytes()).hexdigest() for name in ['cavetto-foundation.js','apps/books.js.json','apps/file-manager.js.json','pkg/cavetto_rune_web_host_bg.wasm']}
 source_text=('Complete Unicode source 甲乙 😀 é. '*550+'needle final target') if a.long_source else 'needle final target'
 source_excerpt=source_text
 book=('Plain acceptance\n\n'+'\n\n'.join('Passage '+str(i) for i in range(24))+'\n\n'+source_text+'\n').encode()
@@ -151,7 +151,15 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
     excerpt=stored['excerpts'][0]
     expected=excerpt['text']+'\n\n— '+excerpt['title']+' · '+excerpt['chapter']+' · passage '+str(excerpt['passage'])+'\nSource revision: '+excerpt['revision']+'\n'
     assert source_audit['text']==expected,source_audit
-    assert source_audit['intent']['result']['sha256']==hashlib.sha256(expected.encode()).hexdigest()
+    exported_digest=hashlib.sha256(expected.encode()).hexdigest()
+    assert source_audit['intent']['result']['sha256']==exported_digest
+    exported_path='Documents/excerpt-'+exported_digest[:16]+'.txt'
+    assert source_audit['intent']['result']['file']==exported_path
+    assert json.loads(node('file-receipt')['value'])['file']==exported_path
+    node('file-list',exported_path)
+    assert click('file-receipt-toggle','file-receipt-path',exported_path)['name']==exported_path
+    assert click('file-receipt-locate','file-list',exported_path)['name']==exported_path
+    assert node('file-search')['value']==exported_path
     assert source_audit['board']['version']==2 and len(source_audit['board']['entries'])==1
     assert source_audit['board']['entries'][0]['snapshot']=={k:excerpt[k] for k in ['title','chapter','passage','revision','text']}
     report['sourceExport']=source_audit

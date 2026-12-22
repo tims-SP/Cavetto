@@ -666,7 +666,7 @@ function fileManagerNames(paths, extensions) {
       if (folder === "Imports") {
         allowed = plainImportName(name) && supportedImport(name, extensions);
       } else {
-        allowed = Object.values(FOLDERS).includes(folder) && /^article-[0-9a-f]{16}\.txt$/.test(name);
+        allowed = Object.values(FOLDERS).includes(folder) && /^(?:article|excerpt)-[0-9a-f]{16}\.txt$/.test(name);
       }
     } else if (parts.length === 3) {
       allowed = /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path) ||

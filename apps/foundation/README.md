@@ -46,7 +46,7 @@ Reader 有多篇文章时，可用 **Titles** 找标题。查找正文时，点 
 
 复制成功后打开 **Images**、**Books** 或 **Video**。如果应用能列出这个文件且尚未收录，**Latest from Files** 会标出刚复制的候选文件。已手动选择其他文件时，点 **Use latest** 切回最新文件。核对完整相对路径后，点 **Import image**、**Import book** 或 **Add video** 确认。再次选文件或重启工作台会清除上次提示。
 
-文章保存后，选择 **Show receipt → Find in Home** 可按回执中的相对路径查找文件。已移走的文件不会出现在当前列表。打开 **Books → Saved articles & excerpts**，核对路径后选择 **Import book**，即可在书架上阅读这份副本。已导入的副本可直接按文件名在书架查找。
+文章保存后，选择 **Show receipt → Find in Home** 可按回执中的相对路径查找文件。已移走的文件不会出现在当前列表。打开 **Books → Saved articles & excerpts**，核对路径后选择 **Import book**，即可在书架上阅读这份副本。已导入的副本可直接按文件名在书架查找。独立 Web 中经 Board 保存的摘录也可在 Files 通过回执中的完整相对路径定位。
 
 Books 还支持按书名或作者搜索书架。多条摘录可按正文、章节或标题搜索。若所选摘录来自书架上的另一本书，选择 **Open source book** 恢复该书的阅读进度，再用 **Go to passage** 回到摘录位置。移除原书之后，仍可选择 **Export excerpt** 保存摘录。
 
