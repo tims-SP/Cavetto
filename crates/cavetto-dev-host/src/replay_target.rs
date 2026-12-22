@@ -160,19 +160,20 @@ impl ReplayWorkerState {
                 } else {
                     vec![entry.payload.clone()]
                 };
-                if !raw_events.is_empty() {
-                    let current_rev = self.runtime.scene(self.target)?.revision();
-                    let mut events = Vec::with_capacity(raw_events.len());
-                    for item in raw_events {
-                        if let Ok(mut ev) = serde_json::from_value::<HostEvent>(item) {
-                            ev.scene_revision = current_rev;
-                            events.push(ev);
-                        }
-                    }
-                    if !events.is_empty() {
-                        self.runtime.dispatch(self.target, &events)?;
-                    }
+                if raw_events.is_empty() {
+                    return Err("INVALID_REPLAY_INPUT: HostInput requires a nonempty captured event batch".into());
                 }
+                // Validate the whole captured batch before dispatch. An audit summary
+                // is not executable input, and a malformed tail must not execute a prefix.
+                let mut events = raw_events.into_iter().map(|item| {
+                    serde_json::from_value::<HostEvent>(item)
+                        .map_err(|_| "INVALID_REPLAY_INPUT: captured HostEvent payload is missing or invalid".to_string())
+                }).collect::<Result<Vec<_>, _>>()?;
+                let current_rev = self.runtime.scene(self.target)?.revision();
+                for event in &mut events {
+                    event.scene_revision = current_rev;
+                }
+                self.runtime.dispatch(self.target, &events)?;
             }
             InputFamily::LogicalClock => {
                 let delta = entry
@@ -442,5 +443,52 @@ impl ReplayTargetSession for SpiderMonkeyReplayTarget {
         let q = query.map(str::to_string);
         self.call(|reply| WorkerCmd::InspectCursor { query: q, reply })
             .unwrap_or_else(|e| json!({ "vm": "spidermonkey-fresh-vm", "error": e }))
+    }
+}
+
+#[cfg(test)]
+mod recording_input_tests {
+    use super::*;
+    const SOURCE: &[u8] = br#"
+      let count=0;
+      cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"element","button",""],["attr",2,"id","increment"],["create",3,"text","","0"],["insert",2,3,null],["insert",1,2,null],["event",2,"click",true]]));
+      globalThis.__cavettoDispatchEvent=events=>{for(const event of events){if(event.event_type==="click"){count++;cavettoEmit(JSON.stringify([["text",3,String(count)]]));}}};
+      globalThis.__cavettoReadProviders=()=>JSON.stringify([{provider_id:"counter",values:{count}}]);
+    "#;
+    fn entry(sequence: u64, payload:Value) -> RecordingEntry {
+        RecordingEntry {rec_seq:sequence,family:InputFamily::HostInput,replay_policy:ReplayPolicy::Deterministic,
+            origin_actor:"agent".into(),intervention_ref:None,payload,expected_state_hash:None,
+            expected_scene_rev:None,timestamp_utc:"2026-12-22T00:00:00Z".into()}
+    }
+    fn events() -> Value {
+        json!({"events":[{"event_id":1,"event_type":"click","target_node_id":2,"public_id":"increment",
+            "window_id":"main","scene_revision":1,"phase":"target","pointer_capture":false,
+            "sequence":1,"timestamp_monotonic_ns":1}]})
+    }
+    #[test]
+    fn replay_rejects_summary_and_malformed_batch_without_advancing_or_clicking() {
+        let mut target=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        assert_eq!(target.state_summary()["providers"][0]["values"]["count"],0);
+        let valid=entry(1,events());
+        target.apply_entry(&valid).unwrap();
+        assert_eq!(target.state_summary()["providers"][0]["values"]["count"],1);
+        let bad=entry(2,json!({"route":"host_input","targetId":"increment","action":"click","listener_invoked":true}));
+        assert!(target.apply_entry(&bad).is_err(),"a summary must not become an executed step");
+        assert_eq!(target.state_summary()["last_seq"],1);
+        let mut mixed=events();mixed["events"].as_array_mut().unwrap().push(json!({}));
+        assert!(target.apply_entry(&entry(2,mixed)).is_err(),"the entire batch must be validated before execution");
+        assert_eq!(target.state_summary()["providers"][0]["values"]["count"],1);
+        assert!(target.apply_entry(&entry(2,json!({"events":[]}))).is_err());
+        assert_eq!(target.state_summary()["last_seq"],1);
+    }
+    #[test]
+    fn replay_counter_executes_once_in_each_new_isolated_vm() {
+        let mut first=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        let mut second=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        first.apply_entry(&entry(1,events())).unwrap();
+        assert_eq!(first.state_summary()["providers"][0]["values"]["count"],1);
+        assert_eq!(second.state_summary()["providers"][0]["values"]["count"],0);
+        second.apply_entry(&entry(1,events())).unwrap();
+        assert_eq!(second.state_summary()["providers"][0]["values"]["count"],1);
     }
 }
