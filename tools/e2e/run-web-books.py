@@ -3,7 +3,7 @@
 import argparse,hashlib,json,runpy,tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--faults',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
 a.out.mkdir(parents=True,exist_ok=False)
 ROOT=Path(__file__).resolve().parents[2]
 product=runpy.run_path(str(ROOT/'tools/e2e/run-web-product.py'))
@@ -43,6 +43,24 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
   def fill(key,value):
    report['phase']=key;before,xy=point(key);page.mouse.click(*xy);page.keyboard.press('Control+A');page.keyboard.insert_text(value)
    page.wait_for_function("""({snapshot,key,value,after})=>{const snap=JSON.parse(snapshot(true));if(snap.sceneRevision<=after)return false;const stack=[snap.gcp?.root];while(stack.length){const node=stack.pop();if(!node)continue;if(node.id===key && node.value===value)return true;stack.push(...(node.children||[]));}return false;}""",arg={'snapshot':snapshot,'key':key,'value':value,'after':before['revision']},timeout=20000)
+  def fault(kind):
+   page.evaluate("""kind=>{
+    const key='builtin-access.json';window.__builtinFaultHits=0;
+    if(navigator.storage?.getDirectory && navigator.locks){
+      const proto=FileSystemFileHandle.prototype,method=kind==='read'?'getFile':'createWritable',original=proto[method];
+      proto[method]=function(...args){if(this.name===key && window.__builtinFaultHits===0){window.__builtinFaultHits++;throw new DOMException('One-shot connection storage fault',kind==='read'?'NotReadableError':'QuotaExceededError');}return original.apply(this,args);};
+      window.__restoreBuiltinFault=()=>{proto[method]=original;};
+    }else{
+      const proto=IDBObjectStore.prototype,method=kind==='read'?'get':'put',original=proto[method];
+      proto[method]=function(...args){const path=kind==='read'?args[0]:args[1];if(this.name==='state'&&path==='system/presentation/'+key&&window.__builtinFaultHits===0){window.__builtinFaultHits++;throw new DOMException('One-shot connection storage fault','QuotaExceededError');}return original.apply(this,args);};
+      window.__restoreBuiltinFault=()=>{proto[method]=original;};
+    }
+   }""",kind)
+  def restore_fault(kind):
+   hits=page.evaluate("()=>{window.__restoreBuiltinFault();return window.__builtinFaultHits;}")
+   assert hits==1,(kind,hits);report.setdefault('faults',[]).append({'kind':kind,'actualIOHits':hits})
+  def audit_access():
+   return page.evaluate("""async()=>{const {openLibrary}=await import('/cavetto-foundation.js');const library=await openLibrary();try{return {policy:await library.read('builtin-access.json'),board:await library.read('board.json')};}finally{library.close?.();}}""")
   try:
    page.goto(origin);snapshot=boot();report['browser']=context.browser.version
    click('nav-files','files-import')
@@ -69,6 +87,13 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
     click('provider-books_collect-allow','provider-books_collect-confirm')
     click('provider-books_collect-confirm','provider-books_collect-status','Allowed')
     click('nav-books','book-collect')
+    if a.faults:
+     fault('read');click('book-collect','book-sharing-review-needed');restore_fault('read')
+     denied=audit_access();assert denied['policy']['rules']['books_collect']['grant'] is not None
+     assert denied['board'] is None or denied['board']==[]
+     click('nav-apps','provider-access-error');page.screenshot(path=a.out/'connection-read-failure.png')
+     click('provider-access-retry','provider-books_collect-status','Allowed')
+     click('nav-books','book-collect')
     click('book-collect','board-title',stored['excerpts'][0]['title'])
     click('board-excerpt-read','board-excerpt-text','needle final target')
     click('save-as','picker-title',stored['excerpts'][0]['title'])
@@ -87,6 +112,11 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
     report['sourceExport']=source_audit
     page.screenshot(path=a.out/'source-export.png')
     click('nav-apps','provider-books_collect-status','Allowed')
+    if a.faults:
+     fault('write');click('provider-books_collect-revoke','provider-access-error');restore_fault('write')
+     unchanged=audit_access();assert unchanged['policy']['rules']['books_collect']['grant'] is not None
+     assert unchanged['board']==source_audit['board'];page.screenshot(path=a.out/'connection-write-failure.png')
+     click('provider-access-retry','provider-books_collect-status','Allowed')
     click('provider-books_collect-revoke','provider-books_collect-status','Not allowed')
     click('nav-board','board-excerpt-text','needle final target')
     click('nav-books','book-note','A saved passage note.')
