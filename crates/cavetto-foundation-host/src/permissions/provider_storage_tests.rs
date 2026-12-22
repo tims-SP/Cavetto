@@ -506,6 +506,9 @@ fn media_exports_keep_the_home_result_when_the_private_index_is_blocked() -> Res
             json!({"action":format!("{role}_import"),"path":source}),
         )?;
         let state = app.provider_payload(owner)?.unwrap();
+        let expected_book_revision = (owner == BOOKS).then(|| {
+            state["current"]["revision"].as_str().unwrap().to_owned()
+        });
         let (prepare, export) = if owner == IMAGES {
             let id = &state["selected"];
             (
@@ -559,8 +562,8 @@ fn media_exports_keep_the_home_result_when_the_private_index_is_blocked() -> Res
             assert_eq!(
                 bytes,
                 format!(
-                    "Passage for export.\n\n— proof.txt · proof.txt · passage 1 · SHA-256 {:x}\n",
-                    Sha256::digest(b"Passage for export.\n")
+                    "Passage for export.\n\n— proof.txt · proof.txt · passage 1 · SHA-256 {}\n",
+                    expected_book_revision.as_deref().unwrap()
                 )
                 .as_bytes()
             );

@@ -1120,10 +1120,11 @@ impl BooksState {
             .enumerate()
             .map(|(index, excerpt)| {
                 // The same bytes can produce different passages under a different parser.
-                let matches = reading.as_ref().filter(|(record, _, _)| record.revision == excerpt.revision)
-                    .map(|(_, book, _)| {
-                        excerpt.passage.checked_sub(1).and_then(|i| book.passages.get(i)) == Some(&excerpt.text)
-                    });
+                let matches = reading.as_ref().map(|(_, book, context)| {
+                    context == &excerpt.revision
+                        && excerpt.passage.checked_sub(1).and_then(|i| book.passages.get(i))
+                            == Some(&excerpt.text)
+                });
                 json!({"key":digest(&serde_json::to_vec(&serde_json::to_value(excerpt).unwrap_or(Value::Null)).unwrap_or_default()),"index":index, "title":excerpt.title, "chapter":excerpt.chapter,
                     "passage":excerpt.passage, "text":excerpt.text, "revision":excerpt.revision, "matchesCurrent":matches})
             })
@@ -1917,6 +1918,42 @@ mod tests {
     }
 
     #[test]
+    fn legacy_excerpt_export_bytes_survive_reimport_without_guessing_a_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let business = temp.path().join("business");
+        let home = temp.path().join("home");
+        fs::create_dir(&business).unwrap();
+        fs::create_dir(&home).unwrap();
+        let source = b"# North\n\nEast\n";
+        fs::write(home.join("legacy.txt"), source).unwrap();
+        fs::write(home.join("legacy.md"), source).unwrap();
+        let raw_revision = digest(source);
+        let mut state = BooksState::default();
+        state.import(&business, &home, "legacy.txt").unwrap();
+        let id = state.current.clone().unwrap();
+        let legacy = Book::parse("legacy.txt", source).unwrap().excerpt(0, &raw_revision);
+        let expected = format!("{legacy}\n");
+        state.excerpts.push(legacy.clone());
+        state.save(&business).unwrap();
+        state.remove(&business, &id).unwrap();
+        let core = Core::open_spaces(crate::Workspace::native_spaces(
+            home.clone(), temp.path().join("system")
+        ).unwrap()).unwrap();
+        state.export(&core, &business, 0).unwrap();
+        let file = state.receipt.as_ref().unwrap()["file"].as_str().unwrap().to_owned();
+        assert_eq!(fs::read(home.join(&file)).unwrap(), expected.as_bytes());
+        assert!(expected.ends_with(&format!(" · SHA-256 {raw_revision}\n")));
+        state.import(&business, &home, "legacy.md").unwrap();
+        let payload = state.payload(&home, &business);
+        assert_ne!(payload["current"]["revision"], raw_revision);
+        assert_eq!(payload["excerpts"][0]["matchesCurrent"], false);
+        assert!(state.append_excerpt(&business, &raw_revision, 0, 1).is_err());
+        assert_eq!(BooksState::load(&business).unwrap().excerpts[0], legacy);
+        state.export(&core, &business, 0).unwrap();
+        assert_eq!(fs::read(home.join(file)).unwrap(), expected.as_bytes());
+    }
+
+    #[test]
     fn excerpt_projection_survives_same_bytes_reimported_as_markdown() {
         let temp = tempfile::tempdir().unwrap();
         let business = temp.path().join("business");
@@ -1929,18 +1966,32 @@ mod tests {
         let mut state = BooksState::default();
         state.import(&business, &home, "story.txt").unwrap();
         let revision = state.shelf[0].revision.clone();
-        state.append_excerpt(&business, &revision, 0, 0).unwrap();
+        let first_context = state.payload(&home, &business)["current"]["revision"]
+            .as_str().unwrap().to_owned();
+        assert_ne!(first_context, revision);
+        assert!(state.append_excerpt(&business, &revision, 0, 0).is_err());
+        state.append_excerpt(&business, &first_context, 0, 0).unwrap();
+        let first_excerpt = state.excerpts[0].clone();
+        let first_export = first_excerpt.to_string();
         let id = state.current.clone().unwrap();
         state.remove(&business, &id).unwrap();
         state.import(&business, &home, "story.md").unwrap();
         assert_eq!(state.shelf[0].revision, revision);
-        state.append_excerpt(&business, &revision, 0, 1).unwrap();
+        let second_context = state.payload(&home, &business)["current"]["revision"]
+            .as_str().unwrap().to_owned();
+        assert_ne!(first_context, second_context);
+        assert!(state.append_excerpt(&business, &revision, 0, 1).is_err());
+        assert!(state.append_excerpt(&business, &first_context, 0, 1).is_err());
+        state.append_excerpt(&business, &second_context, 0, 1).unwrap();
         let restored = BooksState::load(&business).unwrap();
         let payload = restored.payload(&home, &business);
         assert_ne!(restored.excerpts[0].text, restored.excerpts[1].text);
         assert_eq!(payload["excerpts"][0]["matchesCurrent"], false);
         assert_eq!(payload["excerpts"][1]["matchesCurrent"], true);
-        assert!(restored.excerpts[0].to_string().ends_with(&revision));
+        assert_eq!(restored.excerpts[0], first_excerpt);
+        assert_eq!(restored.excerpts[0].to_string(), first_export);
+        assert!(first_export.ends_with(&first_context));
+        assert!(restored.excerpts[1].to_string().ends_with(&second_context));
     }
 
     #[test]
