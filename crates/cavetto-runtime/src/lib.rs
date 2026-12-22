@@ -3660,6 +3660,7 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let ctx = s.execution_context(Some(op_id.to_string()));
+                let stop_code_revision = self.update_manager.active_code_revision();
                 let recording_id = self.recording.active_recording_id()
                     .ok_or(("RECORDING_ERROR","NO_ACTIVE_RECORDING".into(),false))?;
                 let mut host_events = if self.host.recording_input_mode() == protocol::RecordingInputMode::Managed {
@@ -3698,7 +3699,7 @@ impl CavettoRuntime {
                         return Err(("RECORDING_CAPTURE_FAILED","Captured input could not be persisted; recording finalized incomplete".into(),false));
                     }
                 }
-                let finalized = self.recording.stop_recording(&ctx);
+                let finalized = self.recording.stop_recording_with_capture(&ctx, Some((s.lease_epoch, stop_code_revision)));
                 self.host.clear_recording_input_capture();
                 let rec = finalized.map_err(|e| ("RECORDING_ERROR", e, false))?;
                 Ok((format!("stopped recording '{}' ({})", rec.recording_id, rec.completeness), json!({ "recording": rec }), vec![]))
