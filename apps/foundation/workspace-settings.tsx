@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Action, applications, Heading, theme } from "./app.tsx";
-import { DataTable } from "../../packages/ui-kit/solid/index.js";
+import { DataTable, Resizable } from "../../packages/ui-kit/solid/index.js";
 import {
   Box, canOpenApplication, providerVersion, runningSummary, runtimeLabel, type InstalledAccessState, type PaneProps, type ShellState,
 } from "./workspace-ui.tsx";
@@ -63,6 +63,49 @@ function RuntimeApps(props: PaneProps) {
         props.request("workspace", { section: "apps" })}>Review apps</Action></row>
     </column>
   );
+}
+
+function RuntimeDetails(props: PaneProps) {
+  return <column minWidth={0} gap={8}>
+    <label color={theme().ink} width="full">{runtimeLabel(props.state.workspace)}</label>
+    <row align="center" flexWrap={true} gap={8}>
+      <label id="settings-runtime-revision" color={theme().muted}>
+        {"Scene revision " + props.state.workspace?.revision}
+      </label>
+      <Action id="settings-runtime-refresh" compact onClick={() =>
+        props.request("workspace", { section: "settings" })}>Refresh</Action>
+    </row>
+    <Show when={props.state.workspace?.apps.length}>
+      <row align="center" flexWrap={true} gap={8}>
+        <label color={theme().muted}>Session total</label>
+        <label color={theme().ink}>{runningSummary(props.state.workspace?.apps ?? [])}</label>
+      </row>
+    </Show>
+    <row gap={8} flexWrap={true}>
+      <Action id="settings-runtime-control" onClick={() => props.request("workspace", {section:"control"})}>Inspect runtime</Action>
+      <Show when={canOpenApplication(props.state, "files")}>
+        <Action id="settings-runtime-files" onClick={() => props.request("files")}>Check storage</Action>
+      </Show>
+    </row>
+  </column>;
+}
+
+function RuntimePane(props: PaneProps) {
+  const [split, setSplit] = createSignal(false);
+  const [percent, setPercent] = createSignal(35);
+  // These mounted component owners belong to this pane, not either layout.
+  // Switching layout keeps app sorting/paging state and retires drag controls.
+  const details = <RuntimeDetails state={props.state} request={props.request}/>;
+  const apps = <RuntimeApps state={props.state} request={props.request}/>;
+  return <column width="full" minWidth={0} gap={8}>
+    <row><Action id="settings-runtime-split-toggle" compact onClick={()=>setSplit(value=>!value)}>
+      {split() ? "Stack runtime panels" : "Resize runtime panels"}
+    </Action></row>
+    <Show when={split()} fallback={<column width="full" minWidth={0} gap={8}>{details}{apps}</column>}>
+      <Resizable id="settings-runtime-panels" theme={theme().name} percent={percent()} onPercentChange={setPercent}
+        minPercent={20} maxPercent={80} name="Runtime panel width" left={details} right={apps}/>
+    </Show>
+  </column>;
 }
 
 export type ReviewCapability = "storage.app" | "file.picker";
@@ -216,27 +259,7 @@ function MoreSettings(props: SettingsProps) {
               </row>
             </Show>
             <Show when={entry().id === "runtime"}>
-              <label color={theme().ink} width="full">{runtimeLabel(session())}</label>
-              <row align="center" flexWrap={true} gap={8}>
-                <label id="settings-runtime-revision" color={theme().muted}>
-                  {"Scene revision " + session()?.revision}
-                </label>
-                <Action id="settings-runtime-refresh" compact onClick={() =>
-                  props.request("workspace", { section: "settings" })}>Refresh</Action>
-              </row>
-              <Show when={session()?.apps.length}>
-                <row align="center" flexWrap={true} gap={8}>
-                  <label color={theme().muted}>Session total</label>
-                  <label color={theme().ink}>{runningSummary(session()?.apps ?? [])}</label>
-                </row>
-              </Show>
-              <row gap={8} flexWrap={true}>
-                <Action id="settings-runtime-control" onClick={() => go("control")}>Inspect runtime</Action>
-                <Show when={canOpenApplication(props.state, "files")}>
-                  <Action id="settings-runtime-files" onClick={() => props.request("files")}>Check storage</Action>
-                </Show>
-              </row>
-              <RuntimeApps state={props.state} request={props.request} />
+              <RuntimePane state={props.state} request={props.request}/>
             </Show>
             <Show when={entry().id === "services"}>
               <label id="settings-control-status" width="full" color={theme().ink}>

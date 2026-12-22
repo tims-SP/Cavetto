@@ -51,3 +51,20 @@ selectable rows are native buttons. Real keyboard and virtual-scroll behavior
 must still be verified on the selected Host. The column `render(rowAccessor)`
 callback runs in a component owner; read the accessor in its JSX to observe row
 replacement. Do not nest action buttons inside selectable rows.
+
+## 6. Resizable consumers and constraints
+
+Foundation Settings **Runtime & resources** keeps its stacked layout by default.
+**Resize runtime panels** exposes the live runtime summary and app list in two
+panels; the application owns their percentage and preserves app-list sort and
+page state when changing layouts. **Stack runtime panels** restores the default.
+
+`Resizable` uses the existing native Slider capture and keyboard control for
+its explicitly named panel-width control. Pointer changes commit on release.
+`percent` / `onPercentChange` form a controlled pair; `defaultPercent` provides
+an uncontrolled initial value. Finite percentage bounds default to 20–80.
+Invalid bounds expose an error instead of an active control. Legacy `split`
+remains a left:right weight; controlled values without a callback are read-only.
+The panels consume the remaining width in that ratio with zero minimum width.
+Actual drag cancellation, keyboard input and measured panel bounds still need
+verification on each selected Host; compiled [Scene](../../specs/scene-and-host.md) tests alone do not prove them.
