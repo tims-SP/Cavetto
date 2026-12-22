@@ -2440,25 +2440,41 @@ function controllerRequest(path, options) {
 
 async function ownPreview(onFailure) {
   const lifetime = new AbortController();
-  const release = () => lifetime.abort();
+  let leaving = false;
+  const release = () => {
+    leaving = true;
+    lifetime.abort();
+  };
+  async function controllerFailure(error) {
+    // Chromium can reject a fetch between pagehide listeners. Let the event
+    // finish before deciding whether a network error was caused by navigation.
+    const networkError = error instanceof TypeError;
+    if (networkError && !leaving) await sleep(0);
+    if (leaving && (networkError || error.name === "AbortError")) return;
+    throw error;
+  }
   window.addEventListener("pagehide", release, {once:true});
-  const connecting = setTimeout(release, 10000);
+  const connecting = setTimeout(() => lifetime.abort(), 10000);
   try {
     const response = await previewRequest("/bridge/controller", {
       cache:"no-store", signal:lifetime.signal,
-    }).catch(error => {
+    }).catch(controllerFailure).catch(error => {
       if (error.status === 409) throw Error(BUSY_MESSAGE);
       throw Error("Check that the local preview host is running. " + error.message, {cause:error});
     }).finally(() => clearTimeout(connecting));
+    if (leaving) return;
     controllerId = response.headers.get("X-Cavetto-Controller");
     if (!controllerId) throw Error("Missing Preview controller");
     // The bridge holds the response open until this document goes away.
-    const disconnected = response.text().then(() => { throw Error("Preview controller closed"); });
+    const disconnected = response.text().then(
+      () => { throw Error("Preview controller closed"); },
+      controllerFailure,
+    );
     await Promise.race([launchPreview(onFailure), disconnected]);
   } finally {
     controllerId = undefined;
     window.removeEventListener("pagehide", release);
-    release();
+    lifetime.abort();
   }
 }
 
