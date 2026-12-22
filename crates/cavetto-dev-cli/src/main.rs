@@ -1738,7 +1738,11 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     Some("failed") | Some("false") => false,
                     Some(other) => return Err(format!("invalid test finish status '{other}' (expected passed|failed)")),
                 };
-                rpc(cli, "test.finish", json!({ "runId": arg1, "passed": passed }))
+                let mut params = json!({ "runId": arg1, "passed": passed });
+                if let Some(attempt_id) = arg2 {
+                    params["attemptId"] = json!(attempt_id);
+                }
+                rpc(cli, "test.finish", params)
             }
             "pause" => rpc(cli, "test.pause", json!({ "runId": arg1 })),
             "resume" => rpc(cli, "test.resume", json!({ "runId": arg1 })),

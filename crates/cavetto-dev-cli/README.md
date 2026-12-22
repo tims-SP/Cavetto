@@ -45,6 +45,16 @@ cavetto-dev --ready-file "$ready" watch --after "$cursor" --timeout-ms 30000
 - `ACT_DISPATCH_UNCONFIRMED`、`ACT_RESULT_UNCONFIRMED` 或 `ACT_RESULT_MISMATCH` 保留 `data.receipt`，分别表示派发证据不符、等待未获确认或最终画面与预期不符。用 `trace --op`、`query` 和 `app status` 查证。
 - `ACT_RECEIPT_MISSING` 或 `ACT_RESULT_UNKNOWN` 表示缺少回执或通信中断。若输入请求发出后连接中断，用顶层 `operationId` 执行 `trace --op "$operationId" --event host.input.dispatched`。没有查到记录时仍需检查业务状态，避免重复执行。前后检查是独立读取，不能阻止并发编辑。
 
+## 结束一次测试尝试
+
+从 `test start` 的 JSON 回执保存 `data.run.run_id` 和 `data.attempt.attempt_id`。执行 `test attempt <run-id>` 重试时，保存新回执的 `data.attempt.attempt_id`，并把该 ID 一直传给本次尝试的 `step-begin` 和 `finish`。迟到的工作应使用它原有的 ID。
+
+```sh
+cavetto-dev --ready-file "$ready" test finish "$run_id" "$attempt_id" --status passed
+```
+
+报告失败时使用 `--status failed`。CLI 将给定 ID 作为 `attemptId` 发送，省略时不发送该字段。配套 Runtime 会拒绝旧 ID，并在中止后重试时拒绝没有 ID 的结束请求。遇到拒绝时，保留 JSON 回执和退出码 2。用 `test inspect` 检查当前尝试，避免把旧结果提交给新尝试。
+
 ## 签名与安装独立应用
 
 签名、打包与离线安装步骤见 [SDK 的签名与安装独立应用](../../packages/cavetto-sdk/README.md#签名与安装独立应用)。适用对象与授权边界见 [独立应用](../../docs/product/features/FTR-ECO-005-independent-apps.md)。随系统分组的 Shell、Reader 更新见 [Foundation 整组签名与试用](#foundation-整组签名与试用)。
