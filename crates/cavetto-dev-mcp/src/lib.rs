@@ -108,6 +108,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("motion.snapshot", "Capture MotionSnapshot and PresentationSnapshot"),
         ("motion.graph", "Inspect declarative MotionGraph identities, groups, and state machines"),
         ("motion.trace", "Read bounded MotionTraceEvent ring buffer"),
+        ("motion.watch", "Observe selected motion changes after a generation-bound cursor with trace loss accounting"),
         ("motion.evaluate", "Evaluate MotionSpec assertions (9 assertion families)"),
         ("motion.report", "Evaluate MotionSpec and persist Evidence artifact"),
         ("motion.compare", "Compare baseline vs current MotionSnapshot"),

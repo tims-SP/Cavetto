@@ -1,3 +1,16 @@
+/** Read-only cursor; sequence is decimal text to preserve the full u64 watermark. */
+export interface MotionWatchCursor {
+  generationId: string;
+  sequence: string;
+  trackId: string | null;
+  stateDigest: string;
+}
+export interface MotionWatchOptions {
+  trackId?: string;
+  after?: MotionWatchCursor;
+  limit?: number;
+}
+
 // Spec: docs/specs/evidence-replay-and-testing.md, docs/specs/dev-runtime-control-plane.md (CON-TEST-CONTROL, CON-TEST-HOOKS-AND-ROUTES, CTR-TEST-RUN-0.1, CTR-DEBUG-FIRST-TEST-0.1)
 /**
  * Unified TypeScript Test SDK client over the single Rust Development Runtime RPC protocol.
@@ -662,6 +675,10 @@ export class CavettoTestSdkClient {
    */
   motionGraph() {
     return this.call("motion.graph", {});
+  }
+  /** Read one cursor page; subsequent polls return only new trace events or changed track state. */
+  motionWatch(options: MotionWatchOptions = {}) {
+    return this.call("motion.watch", { ...options });
   }
   /**
    * Queries recent motion trace records.
