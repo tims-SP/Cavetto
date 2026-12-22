@@ -437,3 +437,58 @@ fn retry_recovers_aborted_attempts_from_an_old_store() {
         assert_eq!(detail.run.active_step_id, None);
     }
 }
+
+#[test]
+fn finish_recovers_missing_completion_once_after_store_reopen() {
+    for passed in [true, false] {
+        let (dir, engine, ctx) = setup();
+        let (mut run, mut attempt) = engine
+            .start_run(&ctx, "suite", "interrupted finish", json!({}), None)
+            .unwrap();
+        let step = begin(&engine, &ctx, &run.run_id, "work").unwrap();
+        engine
+            .end_step(&ctx, &run.run_id, &step.step_id, passed, None, json!({"observed": true}), None)
+            .unwrap();
+
+        // Persist the terminal records as if the completion event write had
+        // failed. Keep the failure receipt that end_step already persisted.
+        let detail = engine.inspect_run(&run.run_id).unwrap();
+        if !passed {
+            attempt = detail.attempts[0].clone();
+        }
+        let completed = Utc::now().to_rfc3339();
+        let status = if passed { "passed" } else { "failed" };
+        if passed {
+            attempt.status = status.into();
+            attempt.completed_utc = Some(completed.clone());
+            engine.evidence.upsert_test_attempt(&attempt).unwrap();
+        }
+        run.status = status.into();
+        run.active_step_id = None;
+        run.completed_utc = Some(completed);
+        engine.evidence.upsert_test_run(&run).unwrap();
+        drop(engine);
+        let store = Arc::new(
+            SqliteEvidenceStore::open(dir.path().join("e.sqlite"), dir.path().join("artifacts"))
+                .unwrap(),
+        );
+        let engine = TestRunEngine::new(store);
+        let events = || engine.evidence.query_events(None, None, Some("test_run.completed"), 8).unwrap();
+        assert!(events().is_empty());
+        assert!(engine.finish_run(&ctx, &run.run_id, Some("old-attempt"), passed).is_err());
+        assert!(engine.finish_run(&ctx, &run.run_id, Some(&attempt.attempt_id), !passed).is_err());
+        assert!(events().is_empty());
+        for _ in 0..2 {
+            let restored = engine.finish_run(&ctx, &run.run_id, Some(&attempt.attempt_id), passed).unwrap();
+            assert_eq!(restored.status, status);
+            assert_eq!(restored.completed_utc, run.completed_utc);
+            let receipts = events();
+            assert_eq!(receipts.len(), 1);
+            assert_eq!(receipts[0].envelope.payload["run_id"], run.run_id);
+            assert_eq!(receipts[0].envelope.payload["status"], status);
+        }
+        let restored = engine.inspect_run(&run.run_id).unwrap();
+        assert_eq!(restored.attempts[0].completed_utc, attempt.completed_utc);
+        assert_eq!(restored.steps[0].receipt, detail.steps[0].receipt);
+    }
+}

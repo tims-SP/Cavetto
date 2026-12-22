@@ -420,6 +420,62 @@ impl TestRunEngine {
         Ok(step)
     }
 
+    fn find_run_event(
+        &self,
+        run_id: &str,
+        event_name: &str,
+        mut after: u64,
+        attempt_id: Option<&str>,
+    ) -> Result<Option<u64>, String> {
+        const PAGE_SIZE: usize = 64;
+        loop {
+            let page = self.evidence.query_events_filtered(
+                &cavetto_evidence_store::EventQuery {
+                    event_name: Some(event_name),
+                    after_sequence: Some(after),
+                    ..Default::default()
+                },
+                PAGE_SIZE,
+            )?;
+            for event in &page {
+                let payload = &event.envelope.payload;
+                if payload["run_id"] == run_id
+                    && attempt_id.is_none_or(|id| payload["attempt_id"] == id)
+                {
+                    return Ok(Some(event.store_sequence));
+                }
+                after = event.store_sequence;
+            }
+            if page.len() < PAGE_SIZE {
+                return Ok(None);
+            }
+        }
+    }
+
+    fn completion_exists(
+        &self,
+        run_id: &str,
+        attempt: Option<&TestAttemptRecord>,
+    ) -> Result<bool, String> {
+        // Use committed event order, since retries can inherit a completion
+        // timestamp and wall time can go backwards.
+        let after = match attempt {
+            Some(attempt) if attempt.attempt_index > 1 => self
+                .find_run_event(run_id, "test_run.attempt.started", 0, Some(&attempt.attempt_id))?
+                .ok_or("missing retry start evidence")?,
+            _ => 0,
+        };
+        Ok(self.find_run_event(run_id, "test_run.completed", after, None)?.is_some())
+    }
+
+    fn emit_completion(&self, ctx: &ExecutionContext, run: &TestRunRecord) -> Result<(), String> {
+        self.emit_event(
+            ctx,
+            "test_run.completed",
+            json!({ "run_id": run.run_id, "status": run.status }),
+        )
+    }
+
     pub fn finish_run(
         &self,
         ctx: &ExecutionContext,
@@ -449,10 +505,28 @@ impl TestRunEngine {
         if detail.run.status == "aborted" && passed {
             return Err("TEST_RUN_ABORTED: aborted test run cannot finish as passed".into());
         }
-        if matches!(detail.run.status.as_str(), "passed" | "aborted") {
+        if detail.run.status == "aborted" {
             return Ok(detail.run);
         }
-        if let Some(att_id) = detail.run.active_attempt_id.as_deref() {
+        let attempt = active_attempt_id.and_then(|id| detail.attempts.iter().find(|a| a.attempt_id == id));
+        if !passed && attempt.is_some_and(|a| a.status == "passed") {
+            return Err("TEST_RUN_FINISHED: a passed attempt cannot finish as failed".into());
+        }
+        if detail.run.status == "passed"
+            || (!passed && detail.run.status == "failed" && detail.run.completed_utc.is_some())
+        {
+            if self.completion_exists(run_id, attempt)? {
+                return Ok(detail.run);
+            }
+            // A persisted terminal Run can survive a failed event write.
+            // On a retry, a failed step can also have inherited the previous
+            // completion timestamp. Let the ordinary finish persist its time.
+            if passed || attempt.is_none_or(|a| a.attempt_index == 1) {
+                self.emit_completion(ctx, &detail.run)?;
+                return Ok(detail.run);
+            }
+        }
+        if let Some(att_id) = active_attempt_id {
             let active_step_failed = detail
                 .steps
                 .iter()
@@ -461,45 +535,7 @@ impl TestRunEngine {
                 .steps
                 .iter()
                 .any(|s| s.attempt_id == att_id && s.status == "running");
-            let attempt = detail.attempts.iter().find(|a| a.attempt_id == att_id);
             let active_att_failed = attempt.is_some_and(|a| a.status == "failed");
-            // A failed step ends its attempt before the caller closes the run.
-            // Retries inherit the last run timestamp, so use committed order
-            // rather than wall time to identify a completion for this attempt.
-            if !passed && detail.run.status == "failed" && detail.run.completed_utc.is_some() {
-                let find = |name: &str, mut after: u64, expected: Option<&str>| -> Result<Option<u64>, String> {
-                    loop {
-                        let page = self.evidence.query_events_filtered(
-                            &cavetto_evidence_store::EventQuery {
-                                event_name: Some(name),
-                                after_sequence: Some(after),
-                                ..Default::default()
-                            },
-                            64,
-                        )?;
-                        for event in &page {
-                            let payload = &event.envelope.payload;
-                            if payload["run_id"] == run_id
-                                && expected.is_none_or(|id| payload["attempt_id"] == id)
-                            {
-                                return Ok(Some(event.store_sequence));
-                            }
-                            after = event.store_sequence;
-                        }
-                        if page.len() < 64 {
-                            return Ok(None);
-                        }
-                    }
-                };
-                if attempt.is_some_and(|a| a.attempt_index == 1) {
-                    return Ok(detail.run);
-                }
-                let start = find("test_run.attempt.started", 0, Some(att_id))?
-                    .ok_or("TEST_RUN_ERROR: missing retry start evidence")?;
-                if find("test_run.completed", start, None)?.is_some() {
-                    return Ok(detail.run);
-                }
-            }
             if passed && (active_step_failed || active_att_failed) {
                 return Err("TEST_RUN_ALREADY_FAILED: active attempt contains a failed step and cannot finish as passed".into());
             }
@@ -523,11 +559,7 @@ impl TestRunEngine {
         detail.run.completed_utc = Some(now);
         self.evidence.upsert_test_run(&detail.run)?;
         self.evidence.flush()?;
-        self.emit_event(
-            ctx,
-            "test_run.completed",
-            json!({ "run_id": run_id, "status": status_str }),
-        )?;
+        self.emit_completion(ctx, &detail.run)?;
         Ok(detail.run)
     }
 
