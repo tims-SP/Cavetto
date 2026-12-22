@@ -1723,6 +1723,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (home.placements.every(p => p.contract === 1)) await library.store("home.previous.json", home);
     await library.store("home.json", next);
     home = next;
+    homeNotice = "";
   }
   async function publish(layout = skin) {
     observe();
@@ -1981,7 +1982,6 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       status = "Home · Layout · " + edit;
     } else if (owner === 4 && action === "home_reset") {
       await saveHome(defaultHome());
-      homeNotice = "";
       status = "Home · Layout reset";
     } else if (owner === 5) {
       images = await updateMedia("images.json", images, applyImages, request);

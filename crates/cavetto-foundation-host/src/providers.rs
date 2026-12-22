@@ -1314,6 +1314,7 @@ impl HomeState {
         let mut next = self.layout.clone();
         next.add(provider, Size::Standard)?;
         self.layout = self.save(dir, &next)?;
+        self.notice.clear();
         self.status = "Widget added".into();
         Ok(())
     }
@@ -1332,6 +1333,7 @@ impl HomeState {
         let mut next = self.layout.clone();
         next.edit(action)?;
         self.layout = self.save(dir, &next)?;
+        self.notice.clear();
         self.status = format!("Layout · {edit}");
         Ok(())
     }
@@ -1339,6 +1341,7 @@ impl HomeState {
     pub fn reset(&mut self, dir: &Path) -> Result<(), String> {
         let next = Layout::default();
         self.layout = self.save(dir, &next)?;
+        self.notice.clear();
         self.status = "Layout reset".into();
         Ok(())
     }
@@ -1860,11 +1863,41 @@ mod tests {
             initial.placements.len() + 1
         );
         fs::write(dir.join(HOME_FILE), b"corrupt").unwrap();
-        let recovered = HomeState::load(&dir).unwrap();
+        let mut recovered = HomeState::load(&dir).unwrap();
         assert!(!recovered.notice.is_empty());
         assert_eq!(
             recovered.layout.placements.len(),
             initial.placements.len() + 1
         );
+        recovered.reset(&dir).unwrap();
+        assert!(recovered.notice.is_empty(), "a successful reset must clear the old recovery notice");
+        assert_eq!(recovered.status, "Layout reset");
+        assert!(HomeState::load(&dir).unwrap().notice.is_empty());
     }
+    #[test]
+    fn home_recovery_notice_survives_failed_writes_and_clears_after_edits() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let mut state = HomeState::load(dir).unwrap();
+        state.add(dir, "news").unwrap();
+        fs::write(dir.join(HOME_FILE), b"corrupt").unwrap();
+        let mut recovered = HomeState::load(dir).unwrap();
+        let notice = recovered.notice.clone();
+        assert!(!notice.is_empty());
+        fs::remove_file(dir.join(HOME_FILE)).unwrap();
+        fs::create_dir(dir.join(HOME_FILE)).unwrap();
+        assert!(recovered.reset(dir).is_err());
+        assert_eq!(recovered.notice, notice);
+        fs::remove_dir(dir.join(HOME_FILE)).unwrap();
+        recovered.add(dir, "files").unwrap();
+        assert!(recovered.notice.is_empty());
+        fs::write(dir.join(HOME_FILE), b"corrupt again").unwrap();
+        let mut recovered = HomeState::load(dir).unwrap();
+        assert!(!recovered.notice.is_empty());
+        let id = recovered.layout.placements[0].id;
+        recovered.edit(dir, "hide", Some(id)).unwrap();
+        assert!(recovered.notice.is_empty());
+        assert!(HomeState::load(dir).unwrap().notice.is_empty());
+    }
+
 }
