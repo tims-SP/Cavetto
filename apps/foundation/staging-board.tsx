@@ -31,17 +31,31 @@ interface BoardState {
 const documents = new BoardDocumentTransport(new BoardList());
 let windowSequence=0;
 
-start<BoardState>({ items: [] }, (state, request) => {
+start<BoardState>({ items: [] }, (incoming, request) => {
+  const [state]=createSignal<BoardState>(previous=>{
+    const next=incoming();
+    const before=previous?.view;
+    const after=next.view;
+    if(before && after && before.cursor.generation===after.cursor.generation &&
+      (after.cursor.data<before.cursor.data || (after.cursor.data===before.cursor.data &&
+        (after.cursor.view<before.cursor.view || (after.cursor.view===before.cursor.view && after.sequence<before.sequence))))) return previous;
+    return next;
+  });
   const [query,setQuery]=createSignal("");
   let pendingQuery=0;
+  let pendingQueryData:string | undefined;
   const sequence=()=>{windowSequence=Math.max(windowSequence,state().view?.sequence ?? 0)+1;return windowSequence;};
   const windowRequest=(intent:Record<string,unknown>,cursor=state().view?.cursor)=>{
     if (!cursor) return;
     const next=sequence();
-    if(intent.kind === "query") pendingQuery=next;
+    if(intent.kind === "query") {pendingQuery=next;pendingQueryData=cursor.generation+"/"+cursor.data;}
     request("board_window",{intent:{...intent,cursor,sequence:next}});
   };
-  createEffect(()=>state().view,view=>{if(view && view.sequence>=pendingQuery)setQuery(view.query);});
+  createEffect(()=>state().view,view=>{
+    if(view && (view.sequence>=pendingQuery || (pendingQueryData!==undefined && pendingQueryData!==view.cursor.generation+"/"+view.cursor.data))) {
+      pendingQuery=0;pendingQueryData=undefined;setQuery(view.query);
+    }
+  });
   const boundRequest=(action:string,data:Record<string,unknown>,cursor?:BoardCursor)=>{
     request(action,{...data,...(cursor ? {boardCursor:cursor,boardSequence:sequence()} : {})});
   };

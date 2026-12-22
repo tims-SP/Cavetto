@@ -40,8 +40,10 @@ const project=(intent:unknown):BoardListProjection=>{
   return run("view",request) as unknown as BoardListProjection;
 };
 let view=project({kind:"refresh"});
+const initialView=structuredClone(view);
 const update=()=>{operations.length=0;receive({type:"state",value:{items:view.items,view}});tick();};
-const act=(publicId:string,eventType:"click" | "input"="click",value?:string)=>{dispatch({publicId,eventType,...(value===undefined ? {} : {value,inputEpoch:1})});tick();return JSON.parse(receive({type:"drain"})) as {action:string;intent?:Record<string,unknown>;boardCursor?:unknown;boardSequence?:number;id?:string} | null;};
+let inputEpoch=0;
+const act=(publicId:string,eventType:"click" | "input"="click",value?:string)=>{dispatch({publicId,eventType,...(value===undefined ? {} : {value,inputEpoch:++inputEpoch})});tick();return JSON.parse(receive({type:"drain"})) as {action:string;intent?:Record<string,unknown>;boardCursor?:unknown;boardSequence?:number;id?:string} | null;};
 update();assert.equal(view.selected?.id,id(0));act("board-titles");const compact=Array.from(display.articles[1]?.title ?? "").slice(0,37).join("")+"…";assert.ok(operations.some(op=>(op[0]==="text"&&op[2]===compact)||(op[0]==="create"&&op[2]==="text"&&op[4]===compact)),"result rows remain compact while business search retains complete titles");assert.ok(ids.has("board-list-next"));const nextButton=ids.get("board-list-next");
 let action=act("board-list-next");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.offset,4);assert.equal(view.selected?.id,id(0));assert.equal(ids.get("board-list-next"),nextButton,"paging preserves the actual compiled navigation node for focus");
 action=act("board-pick-"+id(5));assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.selected?.id,id(5));
@@ -51,6 +53,14 @@ const declined=project({kind:"use",cursor:old?.boardCursor,sequence:old?.boardSe
 action=act("board-search","input","Needle");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.matched,1);assert.equal(view.items[0]?.id,id(10));assert.equal(view.selected?.id,id(6),"global filtering does not open the matching entry");
 action=act("board-pick-"+id(10));view=project(action?.intent);update();assert.equal(view.selected?.id,id(10));
 assert.deepEqual(JSON.parse(receive({type:"board_list_protocol"})),{version:1});
+// A late older projection cannot change the live selected subject or mint a new action for it.
+receive({type:"state",value:{items:initialView.items,view:initialView}});tick();
+action=act("save-as");assert.equal(action?.id,id(10));assert.deepEqual(action?.boardCursor,view.cursor);
+// A query awaiting an older data generation must not stay displayed as an applied filter.
+action=act("board-search","input","queued old query");assert.equal(action?.action,"board_window");
+document={version:2,entries:document.entries.filter(entry=>entry.id!==id(11))};view=project({kind:"refresh"});update();
+assert.ok(operations.some(op=>op[0]==="attr" && op[2]==="value" && op[3]==="Needle"),"data change restores the actually applied query after expiring pending input");
+assert.equal(project(action?.intent).accepted,false,"the late old-data query cannot apply after the current filter is restored");
 // A compatibility fallback must preserve a still-live selected ID outside the last result window.
 receive({type:"state",value:{items:document.entries.map(entry=>({id:entry.id,title:"Legacy "+entry.id,canRead:true}))}});tick();
 action=act("save-as");assert.deepEqual(action,{action:"save_as",id:id(10)},"mode fallback cannot retarget the selected subject");
