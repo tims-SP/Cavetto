@@ -471,6 +471,17 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
     // Keep the version and its data pinned until both the Worker and the
     // final storage operation have retired. Re-check the exact release from
     // the trusted catalog. A late catalog update cannot redirect this click.
+    function accessState(state) {
+      item.access = {capability:"storage.app", state};
+      review.onchange?.();
+    }
+    // A previous read is no longer evidence of the current stored policy.
+    if (item.capabilities.includes("storage.app")) {
+      accessState("checking");
+      signal.addEventListener("abort", () => {
+        if (item.access?.state === "checking") accessState("unavailable");
+      }, {once:true});
+    }
     let decision;
     navigator.locks.request("cavetto-package-selection", {signal}, async () => {
       const row = await store.read(item.id);
@@ -552,6 +563,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
             return;
           }
           decision = granted ? "denied" : "granted";
+          accessState("checking");
           permission.hidden = cancel.hidden = true;
           close.disabled = true;
           status.textContent = summary + (granted ? " · Blocking private storage…" : " · Allowing private storage…");
@@ -586,6 +598,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       }
     }).catch(() => {
       if (signal.aborted) return;
+      if (item.capabilities.includes("storage.app")) accessState("unavailable");
       permission.hidden = cancel.hidden = true;
       close.disabled = false;
       status.textContent = decision ? "Could not confirm the change. Close this window and check access again."
