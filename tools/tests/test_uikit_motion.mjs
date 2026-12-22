@@ -44,7 +44,7 @@ function mount() {
   }
   const cache = node("cache");
   assert.ok(cache);
-  return { click, node, motion, remount };
+  return { click, node, motion, remount, ops };
 }
 
 test("renaming a Solid motion group updates its registered owner and cached declaration", () => {
@@ -88,4 +88,22 @@ test("disposing a Solid owner still evicts its shared endpoint", () => {
   click("dispose");
   assert.deepEqual(motion("evict_element").map(([, id, cmd]) =>
     [id, cmd.element_id, cmd.reason]), [[source, "source", "SharedElement unmounted"]]);
+});
+
+test("a cached Animated panel restores current opacity without replaying its track", () => {
+  const { click, node, motion, remount, ops } = mount();
+  const track = node("track");
+  const fades = () => motion("submit_track").map(([, id, { track }]) =>
+    [id, track.group_id, track.from.value, track.to.value]);
+  assert.deepEqual(fades(), [[track, "first", 0, 1]]);
+  for (const [change, expected] of [["fade", 0], ["fade", 0.5], [undefined, 0.5]]) {
+    remount(change);
+    assert.equal(node("track"), track);
+    assert.deepEqual(fades(), []);
+    const opacity = ops.filter(([op, id, key]) =>
+      op === "attr" && id === track && key === "opacity");
+    assert.deepEqual(opacity, [["attr", track, "opacity", expected]]);
+  }
+  click("fade");
+  assert.deepEqual(fades(), [[track, "first", 0.5, 1]]);
 });

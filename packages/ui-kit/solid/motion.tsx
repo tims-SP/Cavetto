@@ -224,9 +224,13 @@ export function Animated(props: AnimatedProps) {
   onSettled(() => submit(trackedAnimated()));
   createEffect(trackedAnimated, submit, { defer: true });
 
+  // The active track overrides this base value. A cached panel can remount
+  // after the track has retired, without replaying edits made while detached.
+  const opacity = () => trackedAnimated().channel === "opacity" ? trackedAnimated().to : undefined;
   return (
     <panel
       id={props.id}
+      opacity={opacity()}
       motionGroup={groupId?.() ?? null}
       ref={(el: SceneNode) => {
         nodeRef = el;
