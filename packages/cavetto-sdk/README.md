@@ -142,6 +142,10 @@ mount(Counter);
 
 storage.get(key) 和 storage.set(key, value) 同步返回 StorageResult。只有 ok 为 true 时才读取 value。get 对缺失键返回 null，应用应校验读到的数据类型。set 接受 JSON 值，仅在应用激活后可写。键长度为 1 至 256 个 UTF-8 字节，包含键名和结构的请求上限为 64 KiB。不要用应用存储保存生产凭据。
 
+这些接口只操作当前安装的私有键值存储；SDK 尚无 Files 提供方发现、选择、授权或保存 API。
+
+在要求显式选择的保存流程中，由受信宿主确认选定实例的 `Subject`，再核对调用授权和保存目的地；单个候选的发现结果也不替代这些步骤。选定实例或代次失效时拒绝原请求，不隐式改路。重开或重选后，宿主重新核对存活主体与仍可用的批准，并确认本次保存。宿主接线见 [Core 指南](../../crates/cavetto-core/README.md)。
+
 | 失败码 | 处理建议 |
 | --- | --- |
 | UNSUPPORTED_CAPABILITY | 当前宿主没有该能力，向用户提示缺少存储支持 |
