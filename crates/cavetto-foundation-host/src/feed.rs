@@ -92,6 +92,8 @@ pub(super) struct Feed {
     request: Option<Selection>,
     #[cfg(any(target_os = "ios", test))]
     ios_picker: Option<ReaderPicker>,
+    #[cfg(all(test, target_os = "linux"))]
+    android_picker_ready: Option<bool>,
     review: Option<InstallReview>,
     status: Option<Status>,
     opml: opml::Opml,
@@ -112,6 +114,8 @@ impl Feed {
             request: None,
             #[cfg(any(target_os = "ios", test))]
             ios_picker: None,
+            #[cfg(all(test, target_os = "linux"))]
+            android_picker_ready: None,
             review: None,
             status: None,
             opml: opml::Opml::default(),
@@ -266,9 +270,18 @@ impl Workspace {
     }
 
     fn can_upgrade_reader(&self) -> bool {
-        self.feed.source == Source::Legacy
-            && self.dashboard.provider_management()
-            && self.dashboard.has_native_picker()
+        if self.feed.source != Source::Legacy {
+            return false;
+        }
+        if self.dashboard.android_connections() {
+            // v1 doesn't declare file.picker. Check the Android host route
+            // without consulting v1's capability grant or opening a dialog.
+            #[cfg(target_os = "android")]
+            return cavetto_capability_gateway::FileDialog::system_support().select_file;
+            #[cfg(all(test, target_os = "linux"))]
+            return self.feed.android_picker_ready.unwrap_or(false);
+        }
+        self.dashboard.provider_management() && self.dashboard.has_native_picker()
     }
 
     pub(super) fn feed_state(&self) -> Value {
@@ -319,9 +332,10 @@ impl Workspace {
             && match intent {
                 Intent::Open => self.can_open_feed(),
                 Intent::OpenOpml | Intent::ConfirmOpml | Intent::CancelOpml | Intent::ExportOpml => self.can_select_feed(),
-                _ => {
-                    self.can_upgrade_reader()
-                        && (intent == Intent::Review) == self.feed.review.is_none()
+                Intent::Review => self.feed.review.is_none() && self.can_upgrade_reader(),
+                Intent::Confirm | Intent::Cancel => {
+                    self.feed.review.is_some()
+                        && (self.can_upgrade_reader() || self.dashboard.android_connections())
                 }
             }
     }
@@ -431,7 +445,17 @@ impl Workspace {
                 if let Err(error)=self.feed.opml.export(&dir,&self.core,request.payload["name"].as_str().ok_or(DENIED)?) {self.feed.opml.fail(error);}
             }
             Intent::Review => self.review_reader(),
-            Intent::Confirm => self.upgrade_reader(runtime)?,
+            Intent::Confirm => {
+                if !self.can_upgrade_reader() {
+                    self.feed.review = None;
+                    self.feed.status =
+                        Some("File selection is unavailable. Review the update again later.".into());
+                    self.refresh_reader_appearance(runtime)?;
+                    self.publish(runtime)?;
+                    return Err(DENIED.into());
+                }
+                self.upgrade_reader(runtime)?;
+            }
             Intent::Cancel => self.feed.dismiss(),
         }
         self.refresh_reader_appearance(runtime)?;

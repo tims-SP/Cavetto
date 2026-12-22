@@ -474,6 +474,145 @@ fn only_exact_legacy_reader_uses_two_distinct_confirmed_gestures_to_upgrade() ->
 
 #[cfg(target_os = "linux")]
 #[test]
+fn android_legacy_reader_keeps_data_and_requires_separate_connection_reviews() -> Result<(), String> {
+    use crate::{Receipt, FILES};
+
+    let temp = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(temp.path());
+    old_role(&spaces, b"feed-reader:feed-reader:foundation")?;
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, android_embedded_sources(false)?, spaces.clone())?;
+    let context = |ready| DesktopContext {
+        platform: "android".into(),
+        android_connections_available: true,
+        file_picker_available: ready,
+        ..Default::default()
+    };
+    let connect = |app: &mut Workspace, rt: &mut Runtime, link: &str, change: &str, value: Value| {
+        let event = gesture(app, &format!("provider-{link}-{change}"), json!({
+            "action":"provider_access", "capability":link, "change":value,
+        }));
+        app.dispatch(rt, &[event])?;
+        let Some(DesktopRequest::ProviderAccess(intent)) = app.take_desktop_request() else {
+            return Err("missing connection review".into());
+        };
+        app.apply_provider_access(rt, intent)
+    };
+    let press = |app: &mut Workspace, rt: &mut Runtime, control, action| {
+        let intent = request(app, rt, control, action)?;
+        app.apply_feed_request(rt, intent)
+    };
+
+    let reader = app.apps[&READER].subject.clone();
+    let roles = [READER, BOARD, FILES];
+    let installations = roles.map(|role| app.apps[&role].subject.installation().to_owned());
+    let private = app.core.data_dir(&reader)?;
+    fs::write(private.join(FILE), ONE).unwrap();
+    Position { id: app.articles[1].id.clone(), page: 0 }
+        .save(&private, false).unwrap();
+    let progress = fs::read(private.join("reader-progress.json")).unwrap();
+
+    app.open_app(READER)?;
+    app.set_desktop_context(&mut rt, context(false))?;
+    assert_eq!(app.feed.source, Source::Legacy);
+    assert!(!app.can_upgrade_reader());
+    assert!(app.core.library_support(&reader).is_err());
+    assert!(!app.provider_allowed(Link::Collect) && !app.provider_allowed(Link::Save));
+
+    app.feed.android_picker_ready = Some(true);
+    app.set_desktop_context(&mut rt, context(true))?;
+    assert_eq!(app.feed_state()["upgrade"], "available");
+    press(&mut app, &mut rt, "reader-feed-upgrade", "review_feed_update")?;
+    press(&mut app, &mut rt, "reader-feed-cancel", "cancel_feed_update")?;
+    assert_eq!(app.apps[&READER].subject, reader);
+    assert_eq!(app.feed.source, Source::Legacy);
+    assert_eq!(fs::read(private.join(FILE)).unwrap(), ONE);
+    assert_eq!(fs::read(private.join("reader-progress.json")).unwrap(), progress);
+
+    press(&mut app, &mut rt, "reader-feed-upgrade", "review_feed_update")?;
+    let confirm = request(&mut app, &mut rt, "reader-feed-confirm", "confirm_feed_update")?;
+    // Simulate the live route disappearing without a new frame.
+    app.feed.android_picker_ready = Some(false);
+    assert!(app.apply_feed_request(&mut rt, confirm.clone()).is_err());
+    assert_eq!(app.apps[&READER].subject, reader);
+    assert_eq!(app.feed.source, Source::Legacy);
+    assert!(app.feed.review.is_none());
+    assert_eq!(fs::read(private.join(FILE)).unwrap(), ONE);
+    assert_eq!(fs::read(private.join("reader-progress.json")).unwrap(), progress);
+
+    app.feed.android_picker_ready = Some(true);
+    assert!(app.apply_feed_request(&mut rt, confirm).is_err());
+    press(&mut app, &mut rt, "reader-feed-upgrade", "review_feed_update")?;
+    press(&mut app, &mut rt, "reader-feed-confirm", "confirm_feed_update")?;
+    assert_eq!(app.apps[&READER].subject.version(), 2);
+    assert_eq!(app.feed.source, Source::Local);
+    assert_eq!(fs::read(private.join(FILE)).unwrap(), ONE);
+    assert_eq!(fs::read(private.join("reader-progress.json")).unwrap(), progress);
+    assert!(!app.provider_allowed(Link::Collect) && !app.provider_allowed(Link::Save));
+    app.close(&mut rt);
+    drop(rt);
+
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, android_embedded_sources(false)?, spaces.clone())?;
+    app.set_desktop_context(&mut rt, context(true))?;
+    assert_eq!(app.feed.source, Source::Local);
+    assert!(!app.provider_allowed(Link::Collect) && !app.provider_allowed(Link::Save));
+    assert_eq!(fs::read(private.join(FILE)).unwrap(), ONE);
+    assert_eq!(fs::read(private.join("reader-progress.json")).unwrap(), progress);
+    let apps = gesture(&app, "nav-apps", json!({"action":"workspace", "section":"apps"}));
+    app.dispatch(&mut rt, &[apps])?;
+    connect(&mut app, &mut rt, "collect", "allow", json!("allow"))?;
+    assert!(!app.provider_allowed(Link::Collect));
+    connect(&mut app, &mut rt, "collect", "confirm", json!("confirm"))?;
+    assert!(app.provider_allowed(Link::Collect) && !app.provider_allowed(Link::Save));
+
+    let state = app.provider_state();
+    let save = state["links"].as_array()
+        .and_then(|rows| rows.iter().find(|row| row["capability"] == "save"))
+        .ok_or("missing Files connection")?;
+    connect(&mut app, &mut rt, "save", "allow", json!({"select":save["choice"]}))?;
+    assert!(!app.provider_allowed(Link::Save));
+    connect(&mut app, &mut rt, "save", "confirm", json!("confirm"))?;
+    assert!(app.provider_allowed(Link::Save));
+
+    app.open_app(READER)?;
+    // Start at the private-copy boundary. The system chooser is verified on device.
+    app.replace_feed(TWO)?;
+    let item = app.articles[0].id.clone();
+    let receipt_bytes = b"Alpha\n\nReplacement\n";
+    app.apply(&mut rt, READER, crate::Action::Collect { id: item.clone() })?;
+    app.publish(&mut rt)?;
+    app.apply(&mut rt, BOARD, crate::Action::SaveAs { id: item.clone() })?;
+    app.publish(&mut rt)?;
+    app.apply(&mut rt, FILES, crate::Action::Documents)?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while app.saving() {
+        assert!(std::time::Instant::now() < deadline);
+        app.poll(&mut rt)?;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let Some(Receipt::Saved { file, .. }) = app.receipt.as_ref() else {
+        return Err("missing save receipt".into());
+    };
+    let saved = spaces.home_root.join(file);
+    assert_eq!(fs::read(&saved).unwrap(), receipt_bytes);
+    app.close(&mut rt);
+    drop(rt);
+
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut reopened = Workspace::start_with_spaces(&mut rt, android_embedded_sources(false)?, spaces)?;
+    assert!(reopened.provider_allowed(Link::Collect) && reopened.provider_allowed(Link::Save));
+    assert_eq!(roles.map(|role| reopened.apps[&role].subject.installation().to_owned()), installations);
+    assert_eq!(reopened.articles[0].id, item);
+    assert_eq!(reopened.board.as_slice(), &[item]);
+    assert_eq!(fs::read(private.join(FILE)).unwrap(), TWO);
+    assert_eq!(fs::read(saved).unwrap(), receipt_bytes);
+    reopened.close(&mut rt);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn an_unrecognised_role_with_the_same_manifest_does_not_get_file_access() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let spaces = StorageSpaces::unified(dir.path());
@@ -577,8 +716,7 @@ fn native_feed_selection_does_not_require_provider_management_ui() -> Result<(),
     Ok(())
 }
 
-#[test]
-fn android_embedded_welcome_restores_local_feed_and_keeps_it_on_selection_failure() -> Result<(), String> {
+fn android_embedded_sources(explicit: bool) -> Result<Sources, String> {
     let manifest = APPS.map(|role| {
         serde_json::json!({
             "artifact_id": format!("{role}:debug"),
@@ -589,21 +727,22 @@ fn android_embedded_welcome_restores_local_feed_and_keeps_it_on_selection_failur
     });
     let packages = std::array::from_fn(|i| (manifest[i].as_bytes(), b"void 0".as_slice()));
     let welcome = include_bytes!("../../../../apps/foundation/welcome.xml");
-    let sources = |explicit| -> Result<Sources, String> {
-        let mut sources = if explicit {
-            Sources::from_embedded(packages, welcome)?
-        } else {
-            Sources::from_android_default_feed(packages)?
-        };
-        // Keep the embedded source classification, with the existing test VM fixtures.
-        sources.bundles = default_sources().bundles;
-        Ok(sources)
+    let mut sources = if explicit {
+        Sources::from_embedded(packages, welcome)?
+    } else {
+        Sources::from_android_default_feed(packages)?
     };
+    // Keep the embedded source classification, with the existing test VM fixtures.
+    sources.bundles = default_sources().bundles;
+    Ok(sources)
+}
 
+#[test]
+fn android_embedded_welcome_restores_local_feed_and_keeps_it_on_selection_failure() -> Result<(), String> {
     let temp = tempfile::tempdir().unwrap();
     let spaces = StorageSpaces::unified(temp.path());
     let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
-    let mut app = Workspace::start_with_spaces(&mut rt, sources(false)?, spaces.clone())?;
+    let mut app = Workspace::start_with_spaces(&mut rt, android_embedded_sources(false)?, spaces.clone())?;
     app.open_app(READER)?;
     assert_eq!(app.feed.source, Source::Welcome);
     app.replace_feed(ONE)?;
@@ -624,13 +763,13 @@ fn android_embedded_welcome_restores_local_feed_and_keeps_it_on_selection_failur
     assert_eq!(fs::read(private.join("reader-progress.json")).unwrap(), progress);
     app.close(&mut rt);
 
-    let mut explicit = Workspace::start_with_spaces(&mut rt, sources(true)?, spaces.clone())?;
+    let mut explicit = Workspace::start_with_spaces(&mut rt, android_embedded_sources(true)?, spaces.clone())?;
     assert_eq!(explicit.feed.source, Source::Session);
     assert!(!explicit.can_open_feed());
     assert!(explicit.replace_feed(TWO).is_err());
     explicit.close(&mut rt);
 
-    let mut reopened = Workspace::start_with_spaces(&mut rt, sources(false)?, spaces)?;
+    let mut reopened = Workspace::start_with_spaces(&mut rt, android_embedded_sources(false)?, spaces)?;
     assert_eq!(reopened.feed.source, Source::Local);
     assert_eq!(reopened.articles[0].id, article);
     assert_eq!(Position::load(&private, &reopened.articles, false).unwrap().id, article);
