@@ -322,9 +322,9 @@ async function verifyImages() {
   await images.load({ items: [a], selected: a.id, available });
   await images.click("image-hidden-library");
   await images.click("image-export", { action: "images_export", id: a.id });
-  const receipt = { status: "saved", file: "Documents/images/export.png", bytes: 127 };
+  const receipt = { status: "saved", file: "Documents/images/image-0123456789abcdef.png", bytes: 127 };
   await images.load({ items: [a], selected: a.id, available, receipt });
-  images.rendered("Saved to Documents/images/export.png · 127 B");
+  images.rendered("Saved to Documents/images/image-0123456789abcdef.png · 127 B");
   const picked = { ...b, favorite: true };
   await images.load({ items: [a, picked], selected: a.id, available });
   await images.search("image-search", "PNG", 1);

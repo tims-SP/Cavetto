@@ -205,6 +205,22 @@ def exercise(pw, executable, profile, site, storage, out):
             click("book-excerpt", "book-excerpts", "1")
             book, text = export("book")
             assert text.startswith(b"One\n\n")
+            # Real storage conflict: preserve the pre-existing different bytes,
+            # expose only the Home-relative destination, and keep the index intact.
+            for kind, file, data in (("image", image, pixels), ("book", book, text)):
+                prior = page.evaluate(HOME, {})
+                changed = [data[0] ^ 1, *data[1:]]
+                assert home(file, data=changed) == changed
+                click("nav-images" if kind == "image" else "nav-books",
+                      "image-preview" if kind == "image" else "book-excerpt-text")
+                result = click(kind + "-export", kind + "-receipt")
+                receipt = json.loads(result["value"])
+                assert receipt["status"] == "conflict" and receipt["file"] == file
+                assert file in result["name"]
+                assert home(file) == changed
+                assert home(file, data=list(data)) == list(data)
+                page.evaluate(HOME, dict(indexes=prior))
+                report["steps"].append(dict(conflict=kind, file=file, unchanged=True))
             page.evaluate("async () => !!await navigator.serviceWorker.ready")
             reopen("valid exports", saved=True)
             original = page.evaluate(HOME, {})

@@ -2825,7 +2825,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         const result = await mediaExportReceipt(indexes.images, images,
           {file, bytes:bytes.byteLength, sha256, copyOf:copy ? id : undefined});
         if (exists && (!copy || result.status !== "saved")) {
-          images.receipt = {status:"conflict", reason:"The destination could not be written."};
+          images.receipt = {status:"conflict", file, reason:"The destination could not be written."};
           images.status = "Already exists. Existing file unchanged.";
           if (!copy && canCopyImage && result.status !== "saved" && imageCopyPath(sha256) !== file) {
             images.receipt.copyFor = id;
@@ -2951,7 +2951,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         books.receipt = await mediaExportReceipt(indexes.books, books, {file:name, bytes:bytes.byteLength, sha256});
         books.status = books.receipt.status === "saved" ? "Excerpt exported" : unconfirmed;
       } catch (error) {
-        books.receipt = {status:String(error.message || error).startsWith("conflict:") ? "conflict" : "failed", reason:"The destination could not be written."};
+        books.receipt = String(error.message || error).startsWith("conflict:")
+          ? {status:"conflict", file:name, reason:"The destination could not be written."}
+          : {status:"failed", reason:"The destination could not be written."};
         books.status = books.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
       }
     } else if (action === "books_remove") {

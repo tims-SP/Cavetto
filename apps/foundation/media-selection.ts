@@ -42,9 +42,27 @@ export function createCursor<T>(
   };
 }
 
-/** Keep the full machine-readable receipt in the value attribute for tools. */
+/** Expose only bounded export metadata, never provider errors or host paths. */
+export function publicMediaReceipt(receipt?: Record<string, unknown> | null): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  if (!receipt) return result;
+  if (["saved", "conflict", "failed", "unknown"].includes(String(receipt.status))) result.status = receipt.status;
+  if (typeof receipt.file === "string" && /^(?:Documents\/images\/image-[0-9a-f]{16}\.png|Documents\/books\/excerpt-[0-9a-f]{12}\.md)$/.test(receipt.file)) {
+    result.file = receipt.file;
+  }
+  if (typeof receipt.bytes === "number" && Number.isSafeInteger(receipt.bytes) && receipt.bytes >= 0) result.bytes = receipt.bytes;
+  for (const key of ["sha256", "copyDigest"]) {
+    if (typeof receipt[key] === "string" && /^[0-9a-f]{64}$/.test(receipt[key])) result[key] = receipt[key];
+  }
+  if (typeof receipt.copyFor === "string" && /^[0-9a-f]{16}$/.test(receipt.copyFor)) result.copyFor = receipt.copyFor;
+  if (receipt.warning === "index_update_failed") result.warning = receipt.warning;
+  if (["write_failed", "image already imported", "book already imported", "The destination could not be written."].includes(String(receipt.reason))) result.reason = receipt.reason;
+  return result;
+}
+
 export function receiptText(receipt?: Record<string, unknown> | null): string {
-  const file = typeof receipt?.file === "string" ? receipt.file : "";
+  receipt = publicMediaReceipt(receipt);
+  const file = typeof receipt.file === "string" ? receipt.file : "";
   if (receipt?.status === "saved") {
     const bytes = typeof receipt.bytes === "number" ? " · " + receipt.bytes + " B" : "";
     return (file ? "Saved to " + file : "Saved") + bytes;
