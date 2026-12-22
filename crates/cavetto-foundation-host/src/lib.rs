@@ -2543,14 +2543,15 @@ impl Workspace {
     #[cfg(target_os = "android")]
     fn poll_camera(&mut self) -> bool {
         let Some(session) = &self.camera else { return false };
-        let status = if self.active == IMAGES && self.dashboard.section == workspace::Section::Home {
-            session.poll(&self.core)
-        } else {
-            Some("Photo cancelled")
+        let foreground = self.active == IMAGES && self.dashboard.section == workspace::Section::Home;
+        let mounted = self.apps.get(&IMAGES).map(|app| &app.subject);
+        let std::task::Poll::Ready(status) = session.poll(&self.core, foreground, mounted) else {
+            return false;
         };
-        let Some(status) = status else { return false };
         self.camera = None;
-        self.media.images.status = status.into();
+        if let Some(status) = status {
+            self.media.images.status = status.into();
+        }
         true
     }
 
