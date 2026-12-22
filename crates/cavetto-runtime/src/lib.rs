@@ -3617,7 +3617,9 @@ impl CavettoRuntime {
                     bundle_bytes.as_deref(),
                     seg_max,
                 ).map_err(|e| ("RECORDING_ERROR", e, false))?;
-                if self.host.start_recording_input_capture(&rec.recording_id, &rec.artifact_digest).is_err() {
+                if captured.is_some()
+                    && self.host.start_recording_input_capture(&rec.recording_id, &rec.artifact_digest).is_err()
+                {
                     self.host.clear_recording_input_capture();
                     self.recording.fail_recording(&ctx, "host_capture_start_failed")
                         .map_err(|error| ("RECORDING_ERROR",error,false))?;
@@ -3658,7 +3660,8 @@ impl CavettoRuntime {
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let recording_id = self.recording.active_recording_id()
                     .ok_or(("RECORDING_ERROR","NO_ACTIVE_RECORDING".into(),false))?;
-                let mut host_events = match self.host.stop_recording_input_capture(&recording_id) {
+                let mut host_events = if self.host.recording_input_mode() == protocol::RecordingInputMode::Managed {
+                    match self.host.stop_recording_input_capture(&recording_id) {
                     Ok(events) => events,
                     Err(_) => {
                         self.host.clear_recording_input_capture();
@@ -3666,7 +3669,8 @@ impl CavettoRuntime {
                             .map_err(|error| ("RECORDING_ERROR",error,false))?;
                         return Err(("RECORDING_CAPTURE_FAILED","Input capture fence failed; recording finalized incomplete".into(),false));
                     }
-                };
+                    }
+                } else {Vec::new()};
                 host_events.extend(self.host.poll_recording_events());
                 for host_ev in host_events {
                     let family: InputFamily = serde_json::from_value(
@@ -6699,15 +6703,37 @@ mod tests {
         assert_eq!(hmr_paused["data"]["receipt"]["new_generation_id"], "gen-3");
     }
 
+    fn managed_recording_host() -> MockHost {
+        let mut host=MockHost::new(true);host.managed_capture=true;
+        let source=b"globalThis.lifecycleProof=1;".to_vec();
+        let artifact=serde_json::from_value(json!({"artifact_id":"lifecycle-proof",
+            "artifact_digest":ArtifactManifest::compute_digest(&source),"code_revision":"lifecycle-proof",
+            "framework":"solid","build_profile":"debug"})).unwrap();
+        host.recording_source=Some((artifact,source));host
+    }
+
+    #[test]
+    fn metadata_only_recording_keeps_legacy_ingest_without_arming_physical_capture() {
+        let host=Arc::new(managed_recording_host());let (_dir,rt)=make_runtime_with_host(host.clone());
+        let lease=rt.handle_request(RuntimeRequest{request_id:"lease".into(),principal_id:"metadata".into(),lease_epoch:None,
+            method:"session.lease.acquire".into(),params:json!({"role":"controller"})});
+        let call=|method:&str|rt.handle_request(RuntimeRequest{request_id:Uuid::new_v4().to_string(),principal_id:"metadata".into(),
+            lease_epoch:lease["data"]["lease_epoch"].as_u64(),method:method.into(),params:json!({})});
+        assert_eq!(call("record.start")["ok"],true);
+        assert!(!*host.capture_active.lock());
+        assert_eq!(call("record.ingest")["data"]["rec_seq"],1);
+        assert_eq!(call("record.stop")["data"]["recording"]["completeness"],"complete");
+    }
+
     #[test]
     fn managed_recording_stream_preserves_order_without_duplicate_cli_or_manual_boundaries() {
-        let mut host=MockHost::new(true);host.managed_capture=true;
+        let host=managed_recording_host();
         *host.capture_entries.lock()=vec![json!({"family":"host_input","replay_policy":"deterministic","origin_actor":"user","payload":{"events":[{"event_type":"click"}]}}),
             json!({"family":"host_input","replay_policy":"deterministic","origin_actor":"agent","payload":{"events":[{"event_type":"click"}]}})];
         let host=Arc::new(host);let (_dir,rt)=make_runtime_with_host(host.clone());
         let call=|method:&str,params:Value,epoch|rt.handle_request(RuntimeRequest{request_id:Uuid::new_v4().to_string(),principal_id:"managed".into(),lease_epoch:epoch,method:method.into(),params});
         let epoch=call("session.lease.acquire",json!({"role":"controller"}),None)["data"]["lease_epoch"].as_u64();
-        let start=call("record.start",json!({}),epoch);assert_eq!(start["ok"],true);
+        let start=call("record.start",json!({"captureSource":true}),epoch);assert_eq!(start["ok"],true);
         let id=start["data"]["recording"]["recording_id"].as_str().unwrap();
         assert_eq!(call("host.input",json!({"targetId":"save-btn","action":"click"}),epoch)["ok"],true);
         for method in ["ui.capture_frame","capture.render","capture.annotated"] {
@@ -6728,13 +6754,14 @@ mod tests {
     #[test]
     fn failed_managed_start_and_stop_revoke_capture_and_persist_incomplete() {
         for start_failure in [true,false] {
-            let mut host=MockHost::new(true);host.managed_capture=true;
+            let mut host=managed_recording_host();
             host.capture_start_failure=start_failure;host.capture_stop_failure=!start_failure;
             let host=Arc::new(host);let (_dir,rt)=make_runtime_with_host(host.clone());
             let lease=rt.handle_request(RuntimeRequest{request_id:"lease".into(),principal_id:"managed".into(),lease_epoch:None,
                 method:"session.lease.acquire".into(),params:json!({"role":"controller"})});
             let call=|method:&str|rt.handle_request(RuntimeRequest{request_id:Uuid::new_v4().to_string(),principal_id:"managed".into(),
-                lease_epoch:lease["data"]["lease_epoch"].as_u64(),method:method.into(),params:json!({})});
+                lease_epoch:lease["data"]["lease_epoch"].as_u64(),method:method.into(),
+                params:if method=="record.start" {json!({"captureSource":true})} else {json!({})}});
             let started=call("record.start");
             let failed=if start_failure {started} else {assert_eq!(started["ok"],true);call("record.stop")};
             assert_eq!(failed["error"]["code"],"RECORDING_CAPTURE_FAILED");
