@@ -810,9 +810,13 @@ export async function openLibrary(installation, authority) {
         await writeNew(dir, leaf, bytes);
       });
     };
-    const replaceState = (key, value, limit, validateCurrent, scopeGuard) => navigator.locks.request(lock, async () => {
+    const replaceState = (key, value, limit, validateCurrent, scopeGuard, authority) => navigator.locks.request(lock, async () => {
       const current = await readPath(root, statePath(key), undefined, limit);
       validateCurrent(current);
+      if (authority) {
+        const policy=await readPath(root,statePath(authority.key),undefined,authority.limit);
+        requireScopeGuard(()=>authority.condition(policy));
+      }
       requireScopeGuard(scopeGuard);
       await writePath(root, statePath(key), value, limit, scopeGuard);
     });
@@ -891,6 +895,9 @@ export async function openLibrary(installation, authority) {
       compareAndStore:(key, expected, value, limit = Infinity, scopeGuard) => replaceState(key, value, limit, current => {
         if (JSON.stringify(current) !== JSON.stringify(expected)) throw Error("Saved state changed in another session");
       }, scopeGuard),
+      compareAndStoreAuthorized:(key,expected,value,limit,scopeGuard,authority) => replaceState(key,value,limit,current=>{
+        if (JSON.stringify(current)!==JSON.stringify(expected)) throw Error("Saved state changed in another session");
+      },scopeGuard,authority),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
       stats:opfsSpaceReport,
@@ -977,24 +984,32 @@ export async function openLibrary(installation, authority) {
       host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web IndexedDB included)",
     };
   };
-  const replaceState = (key, value, limit, validateCurrent, scopeGuard) => {
+  const replaceState = (key, value, limit, validateCurrent, scopeGuard, authority) => {
     if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
     return new Promise((resolve, reject) => {
       const tx = db.transaction("state", "readwrite");
       const state = tx.objectStore("state");
       const path = idbStateKey(key);
       const request = state.get(path);
-      let failure;
-      request.onsuccess = () => {
+      let failure, dataReady=false, policyReady=!authority, policy;
+      const publish=()=>{
+        if (!dataReady || !policyReady) return;
         try {
           validateCurrent(request.result);
+          if (authority) requireScopeGuard(()=>authority.condition(policy));
           requireScopeGuard(scopeGuard);
-          state.put(value, path);
-        } catch (error) {
-          failure = error;
-          tx.abort();
-        }
+          state.put(value,path);
+        } catch(error) {failure=error;tx.abort();}
       };
+      request.onsuccess=()=>{dataReady=true;publish();};
+      if (authority) {
+        const policyRequest=state.get(idbStateKey(authority.key));
+        policyRequest.onsuccess=()=>{
+          policy=policyRequest.result;
+          if (encodedSize(policy) > authority.limit) {failure=Error("Access policy exceeds its limit");tx.abort();return;}
+          policyReady=true;publish();
+        };
+      }
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(failure || tx.error || Error("Library update aborted"));
     });
@@ -1104,6 +1119,9 @@ export async function openLibrary(installation, authority) {
     compareAndStore:(key, expected, value, limit = Infinity, scopeGuard) => replaceState(key, value, limit, current => {
       if (JSON.stringify(current) !== JSON.stringify(expected)) throw Error("Saved state changed in another session");
     }, scopeGuard),
+    compareAndStoreAuthorized:(key,expected,value,limit,scopeGuard,authority) => replaceState(key,value,limit,current=>{
+      if (JSON.stringify(current)!==JSON.stringify(expected)) throw Error("Saved state changed in another session");
+    },scopeGuard,authority),
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
     cleanupCaches:cleanupIdbCaches,
@@ -1349,15 +1367,21 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const shellFor = layout => layout === "deck" && boot.hasDeck !== false ? "shell-deck" : "shell";
   let currentShell = shellFor(skin);
   const boardLimit = BOARD_LIMIT;
-  let board = [];
+  let board = [], boardEntries=[], boardSaved, boardExcerpt=null;
   let boardUnavailable = false;
   async function restoreBoard() {
     try {
-      const saved = await library.read("board.json", [], 512 * 1024);
-      if (!validBoard(saved)) {
-        throw Error("Invalid board data");
+      const saved = await library.read("board.json", undefined, 512 * 1024);
+      if (vms[2]) {
+        const document=await boardDocumentOperation(saved);
+        boardEntries=document.entries;
+      } else {
+        const legacy=saved===undefined ? [] : saved;
+        if(!validBoard(legacy))throw Error("Invalid board data");
+        boardEntries=legacy.map(id=>({kind:"article",id}));
       }
-      board = saved;
+      boardSaved=saved;
+      board=boardEntries.filter(entry=>entry.kind==="article").map(entry=>entry.id);
       boardUnavailable = false;
     } catch {
       // An unreadable index must never be treated as an empty writable board.
@@ -1366,6 +1390,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return !boardUnavailable;
   }
   await restoreBoard();
+  async function changeBoard(change, lease) {
+    const next=await boardDocumentOperation(boardSaved,change);
+    if (lease) {
+      await builtinAccess.check(lease);
+      await library.compareAndStoreAuthorized("board.json",boardSaved,next,524288,()=>builtinAccess.valid(lease),
+        {key:BUILTIN_ACCESS_KEY,limit:BUILTIN_ACCESS_LIMIT,condition:builtinAccess.condition(lease)});
+    } else await library.compareAndStore("board.json",boardSaved,next,524288);
+    boardSaved=next;boardEntries=next.entries;board=boardEntries.filter(entry=>entry.kind==="article").map(entry=>entry.id);
+    boardExcerpt=null;
+  }
   function validProgress(progress) {
     const article = entries.get(progress?.id)?.reader;
     return Boolean(article && Number.isSafeInteger(progress.page) && progress.page >= 0 &&
@@ -1601,6 +1635,54 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function message(index, message) {
     if (stopped(index)) throw vms[index].signal.reason;
     return collect(index, await vms[index].dispatch({message}));
+  }
+  const boardVmGenerations=new WeakMap();
+  let boardGeneration=0, boardTransaction=0, boardQueue=Promise.resolve();
+  function boardDocumentOperation(snapshot, change, renderKey) {
+    const operation=async()=>{
+      const vm=vms[2];
+      if (!vm || stopped(2)) throw Error("Board unavailable");
+      if (!boardVmGenerations.has(vm)) boardVmGenerations.set(vm,"web-board-"+(++boardGeneration));
+      const generation=boardVmGenerations.get(vm), transaction=++boardTransaction, deadline=performance.now()+5000;
+      const encoder=new TextEncoder();
+      const bytes=text=>encoder.encode(text).length;
+      const send=async value=>{
+        if (closed || vms[2]!==vm || stopped(2) || performance.now()>deadline) throw Error("Board transaction expired");
+        const reply=await message(2,{type:"board_document",value:{...value,generation,transaction,now:Math.floor(performance.now())}});
+        if (closed || vms[2]!==vm || stopped(2) || performance.now()>deadline) throw Error("Board transaction expired");
+        return reply;
+      };
+      const chunks=async text=>{
+        let part="",size=0,offset=0;
+        for (const character of text) {
+          const length=bytes(character);
+          if (size+length>16384) {const response=await send({op:"chunk",offset,text:part});offset+=size;if(response?.next!==offset)throw Error("Board chunk rejected");part="";size=0;}
+          part+=character;size+=length;
+        }
+        if (part) {const response=await send({op:"chunk",offset,text:part});if(response?.next!==offset+size)throw Error("Board chunk rejected");}
+      };
+      const input=snapshot===undefined ? "" : JSON.stringify(snapshot);
+      if (bytes(input)>524288) throw Error("Board exceeds its storage limit");
+      const descriptor=snapshot===undefined ? "missing" : await digest(encoder.encode(input));
+      await send({op:"begin",bytes:bytes(input),snapshot:descriptor});
+      try {
+        await chunks(input);await send({op:"finish"});
+        let output;
+        if (change) {const encoded=JSON.stringify(change);await send({op:"change",bytes:bytes(encoded)});await chunks(encoded);output=await send({op:"finish"});}
+        else output=await send(renderKey ? {op:"render_excerpt",key:renderKey} : {op:"read"});
+        if (!Number.isSafeInteger(output?.bytes) || output.bytes<0 || output.bytes>524288 || output.snapshot!==descriptor) throw Error("Invalid Board output descriptor");
+        let result="",offset=0;
+        do {
+          const chunk=await send({op:"pull",offset});
+          if (typeof chunk?.text!=="string" || bytes(chunk.text)>16384 || chunk.snapshot!==descriptor || chunk.next!==offset+bytes(chunk.text) || chunk.next>output.bytes || (!chunk.done&&!chunk.text)) throw Error("Invalid Board output chunk");
+          result+=chunk.text;offset=chunk.next;
+          if(chunk.done)break;
+        } while(true);
+        if(offset!==output.bytes)throw Error("Incomplete Board output");
+        await send({op:"complete"});return renderKey ? result : JSON.parse(result);
+      } catch(error) {try{await send({op:"abort"});}catch{}throw error;}
+    };
+    const result=boardQueue.then(operation,operation);boardQueue=result.catch(()=>{});return result;
   }
   const stateMessage = value => ({type:"state", value:workspace ? {...value, theme} : value});
   const state = (index, value) => message(index, stateMessage(value));
@@ -1890,7 +1972,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   async function bookStatePayload() {
     if (unavailable.has("books.json")) return bookPayload();
-    return {...bookPayload(), available:await library.scanHome(BOOK_EXT, BOOK_LIMIT)};
+    const payload=bookPayload();
+    payload.excerpts=await Promise.all(payload.excerpts.map(async excerpt=>({...excerpt,key:await digest(new TextEncoder().encode(JSON.stringify({title:excerpt.title,chapter:excerpt.chapter,passage:excerpt.passage,revision:excerpt.revision,text:excerpt.text})))})));
+    return {...payload, available:await library.scanHome(BOOK_EXT, BOOK_LIMIT),canCollect:builtinAccess?.allowed("books_collect")===true,
+      ...(builtinAccess ? {sharingSetup:{sharing:builtinAccess.allowed("books_collect") ? "allowed" : "review",status:"Review Books to Board in Apps. Only selected excerpts are shared."}} : {})};
   }
   async function videoPayload() {
     if (unavailable.has("videos.json")) return {...videos, available:[], position:0, playback:"unsupported"};
@@ -1913,12 +1998,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function providerPayload(index, layout) {
     if (index === 2) {
       if (boardUnavailable) return {items:[], unavailable:true};
-      const items = board.map(id => ({
-        id,
-        canRead:entries.has(id),
-        title:entries.get(id)?.reader.title ?? "Article unavailable",
-      }));
-      return {items};
+      const items=boardEntries.map(entry=>entry.kind==="article" ? {id:entry.id,kind:"article",canRead:entries.has(entry.id),title:entries.get(entry.id)?.reader.title ?? "Article unavailable"}
+        : {id:"excerpt:"+entry.id,kind:"excerpt",canRead:true,canSave:false,title:entry.snapshot.title.slice(0,512),chapter:entry.snapshot.chapter.slice(0,256),passage:entry.snapshot.passage,metadataTruncated:entry.snapshot.title.length>512 || entry.snapshot.chapter.length>256});
+      const payload={items,excerpt:boardExcerpt};
+      if (resources.open && !vms[2].fitsMailbox({message:stateMessage(payload)})) return {items:[],displayError:"This collection is too large to display. Saved entries remain unchanged."};
+      return payload;
     }
     if (index === 3) {
       const data = {files:[], picker:picker?.title, task:snapshot, receipt, backend:library.backend,
@@ -2113,7 +2197,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       }
       const next = [id, ...board.filter(item => item !== id)];
       try {
-        await library.storeBoard(board, next);
+        await changeBoard({type:"collect",entry:{kind:"article",id}});
       } catch {
         await restoreBoard();
         active = 2;
@@ -2126,7 +2210,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else if (owner === 2 && action === "remove" && board.includes(id)) {
       const next = board.filter(item => item !== id);
       try {
-        await library.storeBoard(board, next);
+        await changeBoard({type:"remove",key:"article:"+id});
       } catch {
         await restoreBoard();
         active = 2;
@@ -2135,6 +2219,20 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       }
       board = next;
       status = "Removed from board";
+    } else if (owner === 2 && action === "remove" && typeof id==="string" && id.startsWith("excerpt:")) {
+      try {await changeBoard({type:"remove",key:id});status="Removed from board";}
+      catch {await restoreBoard();status="Board changed or is unreadable. Check the saved collection and retry.";}
+    } else if (owner === 2 && action === "board_read_excerpt") {
+      const entry=boardEntries.find(entry=>entry.kind==="excerpt" && "excerpt:"+entry.id===id);
+      const offset=request.offset;
+      if (!entry || !Number.isSafeInteger(offset) || offset<0 || offset>entry.snapshot.text.length ||
+          (offset>0 && /[\uDC00-\uDFFF]/.test(entry.snapshot.text[offset] || ""))) throw Error("Excerpt snapshot changed");
+      let text="",used=0;
+      for(const character of entry.snapshot.text.slice(offset)) {
+        const length=new TextEncoder().encode(character).length;
+        if(used+length>16384)break;text+=character;used+=length;
+      }
+      boardExcerpt={id,offset,next:offset+text.length,total:entry.snapshot.text.length,text};
     } else if (owner === 2 && action === "save_as" && board.includes(id)) {
       if (task || importTask) {
         active = 3;
@@ -2214,6 +2312,21 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (await saveHome(defaultHome())) status = "Home · Layout reset";
     } else if (owner === 5) {
       images = await updateMedia("images.json", images, applyImages, request);
+    } else if (owner === 6 && action === "books_collect") {
+      if (!builtinAccess || boardUnavailable) {status="Books to Board is unavailable. Check Apps connections and the saved board.";return;}
+      try {
+        const lease=await builtinAccess.capture("books_collect");
+        const source=books.excerpts[request.index];
+        if (!Number.isSafeInteger(request.index) || !source)throw Error("Excerpt changed");
+        const snapshot={title:source.title,chapter:source.chapter,passage:source.passage,revision:source.revision,text:source.text};
+        const key=await digest(new TextEncoder().encode(JSON.stringify(snapshot)));
+        if(request.key!==key)throw Error("Excerpt changed");
+        const persisted=await library.read("books.json",undefined,BOOK_INDEX_LIMIT);
+        const selected=persisted?.excerpts?.[request.index];
+        if(!selected || JSON.stringify({title:selected.title,chapter:selected.chapter,passage:selected.passage,revision:selected.revision,text:selected.text})!==JSON.stringify(snapshot))throw Error("Saved excerpt changed");
+        await changeBoard({type:"collect",entry:{kind:"excerpt",id:key,snapshot}},lease);
+        status="Selected excerpt added to Board";if(skin!=="deck")active=2;
+      } catch {await restoreBoard();status="Could not share this excerpt. Check Books to Board in Apps and retry.";}
     } else if (owner === 6 && action === "books_search") {
       const {revision, token, query} = request;
       if (unavailable.has("books.json") || books.current !== id || typeof query !== "string" ||
@@ -2555,6 +2668,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         throw Error("File selection requires a direct action on the file button");
       }
     }
+    if (action?.action === "books_collect" && (owner!==6 || events.length!==1 || events[0].phase!=="target" ||
+        events[0].origin_node_id!=null || events[0].event_type!=="click" || events[0].public_id!=="book-collect")) {
+      throw Error("Choose Add to board directly in Books.");
+    }
     const opmlControl={open_opml:"reader-open-opml",confirm_opml:"reader-confirm-opml",cancel_opml:"reader-cancel-opml",export_opml:"reader-export-opml"}[action?.action];
     if (opmlControl && (owner !== 1 || events.length !== 1 || events[0].phase !== "target" ||
         events[0].origin_node_id != null || events[0].event_type !== "click" || events[0].public_id !== opmlControl ||
@@ -2630,6 +2747,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     const failed = results.find(result => result.status === "rejected");
     if (failed) throw failed.reason;
+    vms.forEach((vm,index)=>collect(index,vm.initial));
+    await restoreBoard();
     builtinBundles=bundles;
     const identities=Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,bundles[index])]));
     // Only the standard static release fetch plus successful WASI open supplies
@@ -2642,7 +2761,6 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         actors:Object.fromEntries(APPS.map((role,index)=>[role,stopped(index) ? undefined : vms[index]]))}),wake);
       try {await builtinAccess.initialize();} catch {status="Books connection · Saved access could not be read. Retry in Apps.";}
     }
-    vms.forEach((vm, index) => collect(index, vm.initial));
     workspace = Boolean(hasButton(vms[0], "nav-apps"));
     if (workspace) {
       if (!["nav-reader", "nav-files", "nav-board"].every(id => hasButton(vms[4], id))) {

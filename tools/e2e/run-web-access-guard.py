@@ -48,6 +48,18 @@ storage.SCENARIO=r'''async () => {
    details.push('cleanup failure explicitly reports possible residual name');
   }finally{FileSystemFileHandle.prototype.createWritable=original;FileSystemDirectoryHandle.prototype.removeEntry=remove;await dir.removeEntry(key);}
  }
+ await library.store(key,{allowed:true});
+ const authority={key,limit:8192,condition:policy=>policy?.allowed===true};
+ await library.compareAndStoreAuthorized('board.json',[],['first'],524288,()=>true,authority);
+ await library.store(key,{allowed:false});
+ await rejected(()=>library.compareAndStoreAuthorized('board.json',['first'],['unauthorized'],524288,()=>true,authority));
+ require(JSON.stringify(await library.read('board.json'))==='["first"]','denied authority changed target');
+ await library.store(key,{allowed:true});
+ for(const condition of [()=>false,async()=>true]){
+  await rejected(()=>library.compareAndStoreAuthorized('board.json',['first'],['unauthorized'],524288,()=>true,{...authority,condition}));
+  require(JSON.stringify(await library.read('board.json'))==='["first"]','non-true authority changed target');
+ }
+ details.push('policy and target CAS checked in one backend critical section');
  library.close?.();return {backend:library.backend,checks:'legacy CAS, Board validation, false/Promise zero-write, exact true',details};
 }'''
 if __name__=='__main__':storage.main()
