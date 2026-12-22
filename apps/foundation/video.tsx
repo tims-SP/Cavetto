@@ -188,7 +188,10 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
             </Show>
             <label id="video-title" color={theme().muted} fontSize={14}>{"In playlist · " + candidate()?.name}</label>
             <Show when={candidate()?.id !== state().current}>
-              <Action id="video-select" primary onClick={() => request("video_select", { id: candidate()?.id })}>Select video</Action>
+              <Action id="video-select" primary onClick={() => {
+                removal().cancel();
+                request("video_select", { id: candidate()?.id });
+              }}>Select video</Action>
             </Show>
             <RemoveItem id="video" removal={removal()} label="Remove from playlist"
               warning={"Remove " + candidate()?.name + " from the playlist? This clears its saved position and subtitles. The file in Home stays."} />
