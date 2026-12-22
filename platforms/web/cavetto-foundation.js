@@ -2631,7 +2631,6 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         status = "The board is full. Remove an article and try again.";
         return;
       }
-      const next = [id, ...board.filter(item => item !== id)];
       try {
         await changeBoard({type:"collect",entry:{kind:"article",id}});
       } catch {
@@ -2640,11 +2639,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         status = "Board changed or is unreadable. Check the saved collection and retry.";
         return;
       }
-      board = next;
       status = "Added to board";
       if (skin !== "deck") active = 2;
     } else if (owner === 2 && action === "remove" && board.includes(id)) {
-      const next = board.filter(item => item !== id);
       try {
         await changeBoard({type:"remove",key:"article:"+id});
       } catch {
@@ -2653,7 +2650,6 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         status = "Board changed or is unreadable. Check the saved collection and retry.";
         return;
       }
-      board = next;
       if (picker?.id === id) cancel();
       status = "Removed from board";
     } else if (owner === 2 && action === "remove" && typeof id==="string" && id.startsWith("excerpt:")) {
