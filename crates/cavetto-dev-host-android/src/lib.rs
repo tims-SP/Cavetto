@@ -9,6 +9,8 @@ mod control_slot;
 mod profile_slot;
 #[cfg(any(target_os = "android", test))]
 mod session_lifetime;
+#[cfg(any(target_os = "android", test))]
+mod startup_retry;
 
 #[cfg(target_os = "android")]
 mod android_entry {
@@ -16,6 +18,7 @@ mod android_entry {
     use super::control_slot::{ControlAttachment, ControlSlot, ControlWait};
     use super::profile_slot::{ProfileReservation, ProfileStarts};
     use super::session_lifetime::{Admission, Retirement};
+    use super::startup_retry::{Attempt, StartupRetry};
     use cavetto_dev_host::{start_host, BundleSource, HostRuntimeInit, JsQueue};
     use cavetto_rune_host_renderer::RuneUiBackend;
     use cavetto_scene_mutation::{
@@ -24,13 +27,27 @@ mod android_entry {
         Scene,
     };
     use std::{
+        ffi::c_void,
         fs,
-        sync::{mpsc::Sender, Arc},
+        path::PathBuf,
+        sync::{mpsc::Sender, Arc, Mutex},
     };
 
     #[cfg(feature = "control-server")]
     static DEV_CONTROL: ControlSlot = ControlSlot::new();
     static PROFILE_STARTS: ProfileStarts = ProfileStarts::new();
+    type Mount = Box<dyn FnOnce() -> bool + Send>;
+    static RETRY: Mutex<StartupRetry<BootRequest, Mount>> = Mutex::new(StartupRetry::new());
+
+    struct BootRequest {
+        data_dir: PathBuf,
+        framework: String,
+        use_tls: bool,
+    }
+
+    fn retry() -> std::sync::MutexGuard<'static, StartupRetry<BootRequest, Mount>> {
+        RETRY.lock().unwrap_or_else(|error| error.into_inner())
+    }
 
     // The JNI entry returns before the first Surface exists. Tie both server
     // and JS ownership to the Rune view rather than a stack-local variable.
@@ -139,6 +156,14 @@ mod android_entry {
     }
 
     pub(super) fn start() {
+        // Rune calls this only for a fresh native host, after shutting down
+        // the previous stack. A late result for its older empty host is stale.
+        let stale = {
+            let mut retry = retry();
+            let previous = retry.ticket();
+            retry.cancel(previous)
+        };
+        drop(stale);
         // The profile may contain private control credentials. Never fall back
         // to a shared temporary directory if Android cannot supply filesDir.
         let Some(files_dir) = rune::android::files_dir().filter(|path| path.is_absolute()) else {
@@ -160,13 +185,29 @@ mod android_entry {
             .map(|s| s.trim() == "1")
             .unwrap_or(false);
 
-        let data_dir = files_dir.join(format!("cavetto-dev-data-{framework}"));
+        let request = BootRequest {
+            data_dir: files_dir.join(format!("cavetto-dev-data-{framework}")),
+            framework,
+            use_tls,
+        };
         // Even a start that later loses store.lock may have already opened
         // profile services. Keep a duplicate out before those writes.
-        let Some(profile) = PROFILE_STARTS.reserve(&data_dir) else {
-            log_info("CAVETTO_ANDROID_DEV_ERROR:profile is still owned by another session");
+        let Some(profile) = PROFILE_STARTS.reserve(&request.data_dir) else {
+            retry().defer(request);
+            log_info("CAVETTO_ANDROID_DEV_REENTRY_REQUIRED");
             return;
         };
+        if let Some(mount) = prepare_start(request, profile) {
+            mount();
+        }
+    }
+
+    fn prepare_start(request: BootRequest, profile: ProfileReservation<'static>) -> Option<Mount> {
+        let BootRequest {
+            data_dir,
+            framework,
+            use_tls,
+        } = request;
         log_info(&format!(
             "CAVETTO_ANDROID_DEV_BOOT:framework={framework}:tls={use_tls}:data_dir={}",
             data_dir.display()
@@ -191,7 +232,7 @@ mod android_entry {
                 log_info(&format!(
                     "CAVETTO_ANDROID_DEV_ERROR:session_reaper: {error}"
                 ));
-                return;
+                return None;
             }
         };
         let init = match start_host(
@@ -206,7 +247,7 @@ mod android_entry {
             Ok(init) => init,
             Err(error) => {
                 log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:start_host: {error}"));
-                return;
+                return None;
             }
         };
 
@@ -231,24 +272,113 @@ mod android_entry {
                 stop_wake.close();
             }),
         });
-        if let Err(error) = backend.run_window(
-            UiWindowSpec {
-                title: "cavetto-dev-host-android".to_string(),
-                width_px: 412.0,
-                height_px: 915.0,
-                status_bar_dark: true,
-            },
-            shared,
-            session.clone(),
-            wake,
-        ) {
-            // An unsuccessful backend may still retain the sink Arc.
-            session.retire();
-            log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:run_window: {error}"));
-            return;
+        Some(Box::new(move || {
+            if let Err(error) = backend.run_window(
+                UiWindowSpec {
+                    title: "cavetto-dev-host-android".to_string(),
+                    width_px: 412.0,
+                    height_px: 915.0,
+                    status_bar_dark: true,
+                },
+                shared,
+                session.clone(),
+                wake,
+            ) {
+                // An unsuccessful backend may still retain the sink Arc.
+                session.retire();
+                log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:run_window: {error}"));
+                return false;
+            }
+            log_info("CAVETTO_ANDROID_DEV_WINDOW_REGISTERED");
+            session.resources.registered();
+            true
+        }))
+    }
+
+    // JNI uses only primitive return values and opaque, unused JNI pointers.
+    // Java keeps these methods private to the Activity retry affordance.
+    #[no_mangle]
+    extern "system" fn Java_app_cavetto_devhost_CavettoDevActivity_pendingStartup(
+        _env: *mut c_void,
+        _class: *mut c_void,
+    ) -> i64 {
+        retry().ticket() as i64
+    }
+
+    #[no_mangle]
+    extern "system" fn Java_app_cavetto_devhost_CavettoDevActivity_prepareStartup(
+        _env: *mut c_void,
+        _class: *mut c_void,
+        ticket: i64,
+    ) -> i32 {
+        let ticket = ticket as u64;
+        checked_startup(ticket, -1, || prepare_retry(ticket))
+    }
+
+    fn prepare_retry(ticket: u64) -> i32 {
+        let attempt = retry().begin(ticket);
+        let request = match attempt {
+            Attempt::Prepare(request) => request,
+            Attempt::Waiting => return 0,
+            Attempt::Ready => return 1,
+            Attempt::Stale => return -2,
+        };
+        let Some(profile) = PROFILE_STARTS.reserve(&request.data_dir) else {
+            return if retry().again(ticket, request) {
+                0
+            } else {
+                -2
+            };
+        };
+        let Some(mount) = prepare_start(request, profile) else {
+            let mut retry = retry();
+            if retry.ticket() != ticket {
+                return -2;
+            }
+            retry.cancel(ticket);
+            return -1;
+        };
+        let result = retry().prepared(ticket, mount);
+        if result.is_ok() {
+            1
+        } else {
+            -2
         }
-        log_info("CAVETTO_ANDROID_DEV_WINDOW_REGISTERED");
-        session.resources.registered();
+    }
+
+    #[no_mangle]
+    extern "system" fn Java_app_cavetto_devhost_CavettoDevActivity_mountStartup(
+        _env: *mut c_void,
+        _class: *mut c_void,
+        ticket: i64,
+    ) -> u8 {
+        let ticket = ticket as u64;
+        checked_startup(ticket, 0, || {
+            let mount = retry().commit(ticket);
+            mount.is_some_and(|mount| mount()) as u8
+        })
+    }
+
+    fn checked_startup<T>(ticket: u64, failure: T, start: impl FnOnce() -> T) -> T {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(start)) {
+            Ok(result) => result,
+            Err(_) => {
+                let pending = retry().cancel(ticket);
+                drop(pending);
+                log_info("CAVETTO_ANDROID_DEV_ERROR:startup retry panicked");
+                failure
+            }
+        }
+    }
+
+    #[no_mangle]
+    extern "system" fn Java_app_cavetto_devhost_CavettoDevActivity_cancelStartup(
+        _env: *mut c_void,
+        _class: *mut c_void,
+        ticket: i64,
+    ) {
+        let stale = retry().cancel(ticket as u64);
+        drop(stale);
     }
 }
 
