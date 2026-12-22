@@ -87,11 +87,7 @@ public final class DocumentPickerSession extends Fragment {
                  FileOutputStream output = new FileOutputStream(staged)) {
                 reading = input;
                 if (input == null || closed) throw new IllegalArgumentException();
-                byte[] buffer = new byte[16384]; int count; long total = 0;
-                while ((count = input.read(buffer)) != -1) {
-                    if (closed || (total += count) > 32L * 1024 * 1024) throw new IllegalArgumentException();
-                    output.write(buffer, 0, count);
-                }
+                DocumentCopy.copy(input, output, () -> closed);
                 output.getFD().sync();
             }
             synchronized (this) {
