@@ -2253,7 +2253,7 @@ impl Workspace {
                 }
                 let board = self.core.resolve_dependency(&owner, Operation::Collect, 1)?;
                 if board != self.apps[&BOARD].subject || !board_storage.permits(&board) || !source_storage.permits(&owner) {return Err(provider_storage::DENIED.into());}
-                let files = self.core.resolve_dependency(&board, Operation::Save, 1)?;
+                let files = self.mounted_save_recipient(&board)?;
                 let resource = self.core.exchange().publish(&owner, &format!("{key}:export"), data)?;
                 let admitted = (|| {
                     let lease = self.core.exchange().collect(&owner, &board, &resource, std::time::Duration::from_secs(300))?;
