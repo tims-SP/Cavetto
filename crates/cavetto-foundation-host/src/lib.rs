@@ -2652,6 +2652,109 @@ mod board_pagination_tests {
     }
 
     #[test]
+    #[ignore = "requires current Foundation debug bundles including shell-deck"]
+    fn native_files_keeps_pending_article_after_namesake_removal_and_layout_switch(
+    ) -> Result<(), String> {
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let feed = temp.path().join("namesakes.xml");
+        fs::write(
+            &feed,
+            r#"<rss version="2.0"><channel><title>Board</title>
+            <item><guid>b</guid><title>Project log</title><description>Body B</description></item>
+            <item><guid>a</guid><title>Project log</title><description>Body A</description></item>
+            </channel></rss>"#,
+        )
+        .map_err(|error| error.to_string())?;
+        let sources = Sources::load(&root.join("dist"), "debug", &feed)?;
+        let [b, a] = sources.articles.as_slice() else {
+            return Err("expected two same-title articles".into());
+        };
+        assert_eq!(a.title, b.title);
+        assert_ne!(a.bytes, b.bytes);
+        let expected = a.bytes.clone();
+        let id = a.id.clone();
+        let removed = b.id.clone();
+        let home = temp.path().join("home");
+        fs::create_dir(&home).map_err(|error| error.to_string())?;
+        let mut runtime = Runtime::new(
+            temp.path().join("runtime"),
+            std::time::Duration::from_secs(30),
+        )?;
+        let mut app = Workspace::start(&mut runtime, sources, home.clone())?;
+        for control in [
+            "nav-reader",
+            "skin-deck",
+            "collect",
+            "article-next",
+            "collect",
+            "save-as",
+        ] {
+            click(&mut app, &mut runtime, control)?;
+        }
+        assert_eq!(app.skin(), Skin::deck());
+        let picker = app.picker.as_ref().ok_or("missing original confirmation")?;
+        assert_eq!(picker.reference, id);
+        let lease = picker.lease.clone();
+        let label = picker.title.clone();
+        assert!(label.starts_with(&id[..16]));
+
+        // No second Save As. The same pending choice must survive both transitions.
+        click(&mut app, &mut runtime, "board-next")?;
+        assert_eq!(
+            app.board_view.as_ref().ok_or("missing Board page")?["selected"]["id"],
+            removed
+        );
+        click(&mut app, &mut runtime, "board-remove")?;
+        assert_eq!(app.board.as_slice(), std::slice::from_ref(&id));
+        click(&mut app, &mut runtime, "skin-switch")?;
+        assert_eq!(app.skin(), Skin::columns());
+        let pending = app
+            .picker
+            .as_ref()
+            .ok_or("lost confirmation after switch")?;
+        assert_eq!(pending.reference, id);
+        assert_eq!(pending.lease, lease);
+        let scene = app.scene();
+        let heading = scene
+            .find_by_public_id("picker-title")
+            .ok_or("missing Files title")?;
+        assert!(scene.text_content(heading).contains(label.as_str()));
+        assert!(!app.saving());
+        assert!(storage::files(&home)
+            .map_err(|error| error.to_string())?
+            .is_empty());
+
+        click(&mut app, &mut runtime, "save-documents")?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.saving() && std::time::Instant::now() < deadline {
+            app.poll(&mut runtime)?;
+            std::thread::yield_now();
+        }
+        assert!(!app.saving() && app.picker.is_none());
+        let Some(Receipt::Saved {
+            file,
+            sha256,
+            bytes,
+        }) = app.receipt.as_ref()
+        else {
+            return Err("missing verified receipt for the original offer".into());
+        };
+        assert_eq!(file, &format!("Documents/article-{}.txt", &id[..16]));
+        assert_eq!(
+            storage::files(&home).map_err(|error| error.to_string())?,
+            vec![file.clone()]
+        );
+        let actual = fs::read(home.join(file)).map_err(|error| error.to_string())?;
+        assert_eq!(actual, expected);
+        assert_eq!(*bytes, actual.len());
+        assert_eq!(sha256, &id);
+        assert_eq!(sha256_hex(&actual), id);
+        app.close(&mut runtime);
+        Ok(())
+    }
+
+    #[test]
     fn native_files_uses_only_the_authorized_board_article_label() {
         let id = "a".repeat(64);
         let title = "Project · log";
