@@ -172,6 +172,37 @@ class ManagerScreenTest(unittest.TestCase):
                 x11.choose(window, "Select", None, cancel_button=True)
         self.assertFalse(any("click" in call.args for call in window.command.call_args_list))
 
+    def test_gtk_requires_stable_exact_selection_before_return(self):
+        window = Mock(wid="owner", env={"DISPLAY": ":private"})
+        path = Path("/private/Journal 1.cavetto")
+        expected = str(path).encode()
+        responses = [b"/private/Journal l.cavetto", b"/other/Journal 1.cavetto",
+                     expected, b"", expected, expected]
+        submitted = False
+
+        def command(action, *args):
+            nonlocal submitted
+            if action == "getactivewindow":
+                return "owner" if submitted else "picker"
+            if action == "getwindowname":
+                return "Select package"
+            if action == "key" and args[-1] == "Return":
+                self.assertFalse(submitted)
+                self.assertFalse(responses)
+                submitted = True
+
+        def selection(args, **kwargs):
+            self.assertEqual(args, ["xclip", "-selection", "primary", "-out"])
+            self.assertIs(kwargs["env"], window.env)
+            self.assertTrue(kwargs["capture_output"])
+            return subprocess.CompletedProcess(args, 0, responses.pop(0))
+
+        window.command.side_effect = command
+        with patch.object(x11.shutil, "which", return_value="xclip"), \
+                patch.object(x11.subprocess, "run", side_effect=selection):
+            x11.choose(window, "Select", path)
+        self.assertTrue(submitted)
+
     def test_short_version_is_rechecked_on_a_single_frame(self):
         with tempfile.TemporaryDirectory() as root:
             window = Mock()
