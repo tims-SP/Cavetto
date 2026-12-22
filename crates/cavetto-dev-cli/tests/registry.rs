@@ -413,7 +413,28 @@ fn publish_retry_after_directory_sync_failure_recovers_one_signed_object() {
     let list = |service: &Server| data(service.call("list", READ, &[]))["applications"].clone();
     assert_eq!(list(&server), json!([]));
 
+    // A separate recipient has only a read credential and an independent
+    // publisher pin. Even a complete file must not leak before reconciliation.
+    let recipient = tempdir().unwrap();
+    let reader = recipient.path();
+    for name in [READ, PUBLIC] {
+        fs::copy(root.join(name), reader.join(name)).unwrap();
+    }
+    let download = |service: &Server, out: &str| {
+        command(reader)
+            .args(["registry", "download", "--url", &service.url])
+            .args(["--token-file", READ, "--id", ID, "--version", "1"])
+            .args(["--public", PUBLIC, "--out", out])
+            .output()
+            .unwrap()
+    };
+    let recovered = "recovered.cavetto";
+    rejected(download(&server, recovered));
+    assert!(!reader.join(recovered).try_exists().unwrap());
+
     assert_eq!(server.upload(1, original.clone()), 200);
+    let receipt = data(download(&server, recovered));
+    assert_eq!(receipt["digest"], sha256(&original));
     assert_eq!(server.upload(1, changed), 409);
     let entries = list(&server);
     assert_eq!(entries.as_array().unwrap().len(), 1);
@@ -425,7 +446,19 @@ fn publish_retry_after_directory_sync_failure_recovers_one_signed_object() {
     assert_eq!(fs::read_dir(&objects).unwrap().count(), 1);
     assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(fs::read(&path).unwrap(), original);
+    let restarted = "restarted.cavetto";
+    assert_eq!(data(download(&reopened, restarted)), receipt);
     reopened.stop();
+
+    // With the listener gone, verify both files from the recipient's disk.
+    for name in [recovered, restarted] {
+        let verified = command(reader)
+            .args(["package", "verify", "--package", name, "--public", PUBLIC])
+            .output()
+            .unwrap();
+        assert_eq!(data(verified), receipt);
+        assert_eq!(fs::read(reader.join(name)).unwrap(), original);
+    }
 }
 
 #[test]
