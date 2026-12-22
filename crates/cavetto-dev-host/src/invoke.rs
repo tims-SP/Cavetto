@@ -37,6 +37,11 @@ pub(super) fn submit(
 }
 
 impl Request {
+    #[cfg(feature = "devtools")]
+    pub(super) fn pending(&self) -> bool {
+        self.permit.pending()
+    }
+
     pub(super) fn reject(self, reason: &str) {
         let _ = self.reply.send(Err(reason.into()));
     }

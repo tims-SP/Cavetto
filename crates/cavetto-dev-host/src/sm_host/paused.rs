@@ -45,6 +45,19 @@ impl Pump<'_> {
                 if rx.is_closed() || !debug.is_paused() {
                     return Ok(Some(command));
                 }
+                // Keep a live invoke in FIFO order for the regular owner.
+                // Parking it outside the pump would block provider input even
+                // after its caller has cancelled the unadmitted request.
+                if let JsCmd::FrameworkInvoke(request) = &command {
+                    while request.pending() {
+                        if done() || !debug.is_paused() || rx.is_closed() {
+                            return Ok(Some(command));
+                        }
+                        std::thread::sleep(interval);
+                    }
+                    js_queue::cancel(command, crate::UiInputPermit::EXPIRED);
+                    continue;
+                }
                 // Preparing a reload requires both borrowed ports back. Parking
                 // it here would stop provider input even after the caller times
                 // out. Reject before preparation and leave the stop intact.
