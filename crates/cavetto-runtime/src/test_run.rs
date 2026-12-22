@@ -407,6 +407,11 @@ impl TestRunEngine {
             .evidence
             .get_test_run_detail(run_id)?
             .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
+        // test.finish identifies only the run. A delayed failure from an
+        // earlier attempt cannot reverse a retry that has already passed.
+        if detail.run.status == "passed" && !passed {
+            return Err("TEST_RUN_FINISHED: a passed test run cannot finish as failed".into());
+        }
         if detail.run.status == "aborted" && passed {
             return Err("TEST_RUN_ABORTED: aborted test run cannot finish as passed".into());
         }

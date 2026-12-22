@@ -205,3 +205,78 @@ fn first_failure_explicitly_failed_attempt_can_retry_without_late_result_polluti
         "passed"
     );
 }
+
+#[test]
+fn late_first_finish_cannot_fail_a_passed_retry() {
+    check_late_finish(false);
+}
+
+#[test]
+fn repeated_finish_cannot_fail_a_passed_retry() {
+    check_late_finish(true);
+}
+
+fn check_late_finish(close_first: bool) {
+    let (_dir, rt) = crate::tests::make_runtime(true);
+    let request = |method: &str, params: Value, lease_epoch| {
+        rt.handle_request(crate::RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "retry-test".into(),
+            lease_epoch,
+            method: method.into(),
+            params,
+        })
+    };
+    let lease = request("session.lease.acquire", json!({"role":"controller"}), None);
+    let epoch = Some(lease["data"]["lease_epoch"].as_u64().unwrap());
+    let call = |method: &str, params: Value| {
+        let reply = request(method, params, epoch);
+        assert_eq!(reply["ok"], true, "{method}: {reply}");
+        reply["data"].clone()
+    };
+    let start = call("test.start", json!({"testName":"late finish"}));
+    let id = &start["run"]["run_id"];
+    let run = json!({"runId":id});
+    let failure = json!({"runId":id, "passed":false});
+    let step = |label: &str, passed: bool| {
+        let begin = call("test.step_begin", json!({"runId":id, "label":label}));
+        call("test.step_end", json!({
+            "runId":id, "stepId":begin["step"]["step_id"], "passed":passed,
+            "receipt":{"label":label}
+        }))
+    };
+    let first = step("original", false);
+    assert_eq!(first["step"]["status"], "failed");
+    if close_first {
+        assert_eq!(call("test.finish", failure.clone())["run"]["status"], "failed");
+    }
+    let retry = call("test.attempt", run.clone());
+    assert_eq!(retry["attempt"]["attempt_index"], 2);
+    assert_eq!(step("retry", true)["step"]["status"], "passed");
+    call("test.finish", json!({"runId":id, "passed":true}));
+
+    let inspect = || call("test.inspect", run.clone());
+    let completed = || {
+        rt.evidence
+            .query_events(None, None, Some("test_run.completed"), 8)
+            .unwrap()
+            .len()
+    };
+    let before = inspect();
+    assert_eq!(before["run"]["status"], "passed");
+    assert_eq!(before["run"]["active_attempt_id"], retry["attempt"]["attempt_id"]);
+    assert_eq!(before["attempts"][0]["status"], "failed");
+    assert_eq!(before["attempts"][0]["failure_summary"], first["step"]["receipt"]);
+    assert_eq!(before["attempts"][1]["status"], "passed");
+    let count = completed();
+    assert_eq!(count, if close_first { 2 } else { 1 });
+
+    // The CLI and SDK close by run ID, without an attempt ID.
+    let late = request("test.finish", failure, epoch);
+    assert_eq!(late["ok"], false, "{late}");
+    assert_eq!(late["error"]["code"], "TEST_RUN_ERROR");
+    assert_eq!(late["error"]["retryable"], false);
+    assert_eq!(inspect(), before);
+    assert_eq!(completed(), count);
+    assert_eq!(call("test.list", json!({}))["runs"][0]["status"], "passed");
+}
