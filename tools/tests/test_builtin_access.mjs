@@ -113,4 +113,5 @@ test("an older reload cannot adopt authority after a committed revoke",async()=>
  const release=holdRead(h),pending=h.model.reload(),rejected=assert.rejects(pending);
  await h.model.revoke("books_collect",h.apps());release();await rejected;
  assert.equal(h.data.value.rules.books_collect.grant,null);assert.equal(h.model.allowed("books_collect"),false);
+ assert.equal(h.model.allowed("collect"),true);assert.equal(h.model.projection().unreadable,false);
 });

@@ -156,7 +156,7 @@ export class BuiltinAccess {
         this.adopt(next,next);
       } else this.adopt(raw,raw === undefined ? empty() : readBuiltinAccess(raw));
       this.started=true;this.paused=false;this.wake();return this.projection();
-    } catch(error) {if (!this.closed && session === this.session) {this.started=true;this.pause();}throw error;}
+    } catch(error) {if (!this.closed && session === this.session && capabilities.every(cap => versions[cap] === this.mutations[cap])) {this.started=true;this.pause();}throw error;}
   }
   allowed(capability) {
     const binding=this.binding(capability);
