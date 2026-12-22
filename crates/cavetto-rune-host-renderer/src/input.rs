@@ -9,6 +9,7 @@ mod fields;
 mod grid;
 mod menu;
 mod overlay;
+pub(crate) mod return_focus;
 mod slider;
 #[cfg(test)]
 mod tests;
@@ -40,6 +41,7 @@ pub(crate) struct InputState {
     slider_preview: BTreeMap<u64, f64>,
     drawer_preview: BTreeMap<u64, overlay::DrawerPreview>,
     retired_back: bool,
+    returning: return_focus::State,
     next_binding: u64,
     pub(crate) focused: Option<u64>,
     pub(super) last_press: Option<u64>,
@@ -50,6 +52,9 @@ pub(crate) struct InputState {
 impl InputState {
     pub(crate) fn sync(&mut self, scene: &Scene, generation: u64) {
         if generation != self.generation || !self.scene.same_producer(scene) {
+            if generation != self.generation {
+                self.returning = return_focus::State::default();
+            }
             self.fields.clear();
             self.focused = None;
             self.pressed_button = None;
@@ -459,7 +464,9 @@ fn context_action(view: &RuneView, node: &SceneNode, mut el: El) -> El {
 }
 
 fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
-    let mut el = grid::navigation(view, node, accessible(node, el));
+    let mut el = return_focus::track_focus_return(
+        view, node, grid::navigation(view, node, accessible(node, el)),
+    );
     let disabled = flag(node, "disabled");
     if disabled {
         if !node.attrs.contains_key("opacity") {
@@ -507,6 +514,7 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
                 }
             }
             if focused {
+                return_focus::focus_changed(view, id);
                 view.inputs.focused = Some(id);
             } else if view.inputs.focused == Some(id) {
                 view.inputs.focused = None;

@@ -286,35 +286,38 @@ start<FileState>({ files: [] }, (state, request) => {
         {current => {
           const offer = remoteDestination(current.frame.remoteOffer);
           const [step, setStep] = createSignal<"choose" | "review" | "pending">("choose");
+          let settled = false;
           function currentRequest() {
             // Solid batches writes. A replacement state or Back can arrive
             // before the tick that removes a queued press's original target.
             flush();
-            return state() === current.frame && step() !== "pending";
+            return !settled && state() === current.frame && step() !== "pending";
           }
           function finish(action: "documents" | "archive" | "cancel" | "save_remote") {
             if (!currentRequest()) return;
+            if (action === "save_remote" && (!offer || step() !== "review")) return;
+            if ((action === "documents" || action === "archive") && step() !== "choose") return;
+            // Close the current frame synchronously, including local saves.
+            // A queued old confirmation cannot become a choice in a new request.
+            settled = true;
+            setStep("pending");
             if (action === "save_remote") {
-              if (!offer || step() !== "review") return;
               setRemoteResult(true);
-              request("save_remote", { id: offer.id });
+              request("save_remote", { id: offer!.id });
             } else {
-              if (action !== "cancel") {
-                if (step() !== "choose") return;
-                setRemoteResult(false);
-              }
+              if (action !== "cancel") setRemoteResult(false);
               request(action);
             }
-            if (offer) setStep("pending");
           }
           function prompt() {
-            if (!offer) return "WebDAV is unavailable for this save.";
             if (step() === "pending") return "Waiting for Files…";
+            if (!offer) return "WebDAV is unavailable for this save.";
             if (step() === "review") return "Upload a copy to WebDAV · " + offer.label + "?";
             return "Choose Cavetto Home or WebDAV.";
           }
           return (
-            <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
+            <column id="save-picker" focusScope={true} onDismiss={() => finish("cancel")}
+              gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
               <Heading id="picker-title" level={3}>{"Save “" + current.title + "”" + (offer ? "" : " in Cavetto Home")}</Heading>
               <label id="save-destination-scope" role="status" width="full" color={theme().muted} fontSize={13}>
                 {prompt()}
