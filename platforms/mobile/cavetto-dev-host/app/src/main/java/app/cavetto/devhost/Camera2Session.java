@@ -54,6 +54,7 @@ public final class Camera2Session extends DialogFragment {
     private static native void registerHost();
     private static native boolean confirm(long request);
     private static native boolean active(long request);
+    private static native boolean beginSave(long request);
     private static native boolean save(long request, byte[] jpeg);
     private static native void finish(long request, int outcome);
 
@@ -378,6 +379,11 @@ public final class Camera2Session extends DialogFragment {
         // The shutter commits this photo. Close the camera before I/O. Once
         // saving, dismissing the dialog must not report a spurious cancellation.
         long id = ticket;
+        // Files can become active before the worker gets its first turn.
+        if (!beginSave(id)) {
+            stop(null, false);
+            return;
+        }
         detach();
         dismissAllowingStateLoss();
         new Thread(() -> {

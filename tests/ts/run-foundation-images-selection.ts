@@ -107,3 +107,26 @@ load([b, ...others, a], a.id);
 click("image-export", { action: "images_export", id: a.id });
 assert.deepEqual(warnings, []);
 console.log("Images selection, stale removal, recovery and reimport passed");
+
+// Android-only upgrade presentation. Other hosts omit cameraUpdate entirely.
+assert.ok(!nodes.has("image-camera-update-review"));
+receive({ type: "state", value: { items: [a], selected: a.id, cameraUpdate: "available" } });
+tick();
+click("image-camera-update-review", { action: "review_images_camera_update" });
+const oldReview = node("image-camera-update-review");
+receive({ type: "state", value: { items: [a], selected: a.id, cameraUpdate: "confirm" } });
+tick();
+click("image-camera-update-review", null, oldReview);
+click("image-camera-update-cancel", { action: "cancel_images_camera_update" });
+click("image-camera-update-confirm", { action: "confirm_images_camera_update" });
+const oldConfirm = node("image-camera-update-confirm");
+receive({ type: "state", value: { items: [a], selected: a.id, cameraAvailable: true } });
+tick();
+click("image-camera-update-confirm", null, oldConfirm);
+click("image-camera", { action: "images_capture" });
+// A non-Android snapshot must remove both upgrade and camera controls.
+const oldCamera = node("image-camera");
+receive({ type: "state", value: { items: [a], selected: a.id } });
+tick();
+click("image-camera", null, oldCamera);
+console.log("ANDROID_IMAGES_UPGRADE_UI_CONTRACT_PASS (UI only; no Android input claim)");
