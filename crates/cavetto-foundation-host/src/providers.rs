@@ -1910,7 +1910,7 @@ mod tests {
         }
         state.store_bookmarks(&business, &id, 1, vec![1]).unwrap();
         state.store_bookmarks(&business, &id, 1, vec![1]).unwrap();
-        let revision = state.shelf[0].revision.clone();
+        let revision = state.payload(&root, &business)["current"]["revision"].as_str().unwrap().to_owned();
         assert!(state.append_excerpt(&business, "other", 1, 0).is_err());
         assert!(state.append_excerpt(&business, &revision, 0, 0).is_err());
         assert!(state.append_excerpt(&business, &revision, 1, 1).is_err());
