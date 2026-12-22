@@ -33,11 +33,22 @@ mod android_entry {
         admission: Admission,
         _resources: Retirement<Resources>,
         queue: JsQueue,
+        // Captures only this instance's wake receiver, never a slot-based handle.
+        stop_wake: Box<dyn Fn() + Send + Sync>,
+    }
+
+    impl Session {
+        fn retire(&self) {
+            // Wait only for enqueue, not JS execution or runtime shutdown.
+            self.admission.retire();
+            self.queue.retire_android();
+            (self.stop_wake)();
+        }
     }
 
     impl Drop for Session {
         fn drop(&mut self) {
-            self.admission.retire();
+            self.retire();
         }
     }
 
@@ -167,6 +178,15 @@ mod android_entry {
             _control,
             _runtime: init.lifetime,
         });
+        let wake = init.wake_rx.clone();
+        let session = Arc::new(Session {
+            admission: Admission::new(),
+            _resources: resources,
+            queue: init.js_tx,
+            stop_wake: Box::new(move || {
+                wake.close();
+            }),
+        });
         if let Err(error) = init.ui_backend.run_window(
             UiWindowSpec {
                 title: "cavetto-dev-host-android".to_string(),
@@ -175,13 +195,11 @@ mod android_entry {
                 status_bar_dark: true,
             },
             init.shared,
-            Arc::new(Session {
-                admission: Admission::new(),
-                _resources: resources,
-                queue: init.js_tx,
-            }),
+            session.clone(),
             init.wake_rx,
         ) {
+            // An unsuccessful backend may still retain the sink Arc.
+            session.retire();
             log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:run_window: {error}"));
             return;
         }
