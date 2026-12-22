@@ -87,8 +87,12 @@ impl Browser {
             !self.busy() && self.selected.is_none(),
             "Return to the catalog first."
         );
+        self.set_updates(installed, !self.updates_only())
+    }
+
+    pub(super) fn set_updates(&mut self, installed: &[model::Entry], enabled: bool) -> Result<()> {
         let list = self.list().context("Connect to the registry first.")?;
-        self.updates = if self.updates_only() {
+        self.updates = if !enabled {
             None
         } else {
             // The listing only claims this identity. Review still verifies

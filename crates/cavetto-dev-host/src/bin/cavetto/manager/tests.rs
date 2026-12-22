@@ -726,3 +726,31 @@ fn readding_notifications_after_rollback_requires_fresh_consent() -> Result<()> 
     fs::remove_dir_all(work)?;
     Ok(())
 }
+
+#[test]
+fn failed_launch_suggests_closing_an_existing_window_before_retry() -> Result<()> {
+    let root = profile();
+    let file = save(&root, "keep");
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .arg("--invalid-test-option")
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    assert!(!child.wait()?.success());
+    manager.children.insert(APP.into(), child);
+
+    let error = manager.poll().unwrap_err();
+    manager.fault(&error);
+    assert!(manager.error);
+    assert!(shows(&manager, "failed to start or closed unexpectedly")?);
+    assert!(shows(
+        &manager,
+        "If already open, close its window and try again"
+    )?);
+    assert!(!shows(&manager, "Check the selected version")?);
+    assert!(manager.children.is_empty());
+    assert_eq!(manager.library[0].status.id, APP);
+    assert_eq!(fs::read_to_string(file)?, "keep");
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
