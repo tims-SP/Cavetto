@@ -149,6 +149,8 @@ storage.get(key) 和 storage.set(key, value) 同步返回 StorageResult。只有
 | DENIED | 检查应用权限与宿主授权，保留未保存内容 |
 | STORAGE_ERROR | 宿主调用或响应异常，向用户反馈失败并保留输入 |
 
+原生 Notes 的存档损坏、不可读或写入失败返回 STORAGE_ERROR，不表示应用缺少权限。读取失败不会把旧档当作空白数据，写入失败不会覆盖损坏原档；保留输入并先处理存储故障。真实撤权、未声明能力及过期代次仍返回 DENIED。正式 Web 的错误投影独立验收，原生结果不能代替。
+
 ## 用同一个应用检查键盘、菜单和确认操作
 
 下面的草稿编辑器只保留内存状态，适合在开发环境验证交互。将整段示例写入 src/main.tsx。运行 npm run typecheck，再分别启动原生和 Web Preview。保留这两个窗口的数据隔离。

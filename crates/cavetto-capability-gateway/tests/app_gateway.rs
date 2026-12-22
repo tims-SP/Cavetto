@@ -200,14 +200,14 @@ fn corrupted_private_data_is_preserved_for_recovery() {
     let gateway = AppGateway::open(dir.path(), "one").unwrap();
     let store = dir.path().join("storage/kv.json");
     std::fs::write(&store, b"{").unwrap();
-    assert!(gateway
-        .invoke(
-            "one",
-            "storage.app",
-            "set",
-            &json!({"key": "x", "value": "y"})
-        )
-        .is_err());
+    for action in ["get", "set"] {
+        let error = gateway.invoke("one", "storage.app", action, &json!({"key":"x","value":"y"})).unwrap_err();
+        assert!(error.starts_with("STORAGE_ERROR:"));
+        assert_eq!(std::fs::read(&store).unwrap(), b"{");
+    }
+    gateway.revoke("one", "storage.app").unwrap();
+    let error = gateway.invoke("one", "storage.app", "get", &json!({"key":"x"})).unwrap_err();
+    assert!(!error.starts_with("STORAGE_ERROR:"));
     assert_eq!(std::fs::read(&store).unwrap(), b"{");
 }
 
