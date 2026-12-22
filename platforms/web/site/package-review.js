@@ -12,6 +12,14 @@ const version = value => Number.isSafeInteger(value) && value > 0;
 const validId = id => typeof id === "string" && id.length <= 128 &&
   /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(id);
 
+// The signed Web host only exposes private storage. The chooser used to
+// select a package and key belongs to the installer, never to the app.
+function pickerNotice(capabilities, separator = " ") {
+  return capabilities.includes("file.picker")
+    ? separator + "File selection (file.picker) is unavailable to installed web apps."
+    : "";
+}
+
 function checkRecord(saved, id) {
   if (!validId(id) || saved?.schema !== 1 || saved.id !== id || !hash(saved.publisher) ||
       !Array.isArray(saved.publicKey) || saved.publicKey.length !== 32 ||
@@ -571,8 +579,9 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       details.hidden = false;
       key.hidden = true;
       busy = false;
+      const picker = pickerNotice(info.capabilities);
       if (typeof trial !== "function") {
-        status.textContent = "This build cannot safely start an installation trial. Nothing was installed.";
+        status.textContent = "This build cannot safely start an installation trial. Nothing was installed." + picker;
         return;
       }
       const asksStorage = info.capabilities.includes("storage.app");
@@ -581,7 +590,9 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       status.textContent = "Check the fingerprint against the publisher’s trusted record before installing." +
         (current?.retained ? " Saved private data will be restored. Choose its access again." : "") +
         (asksStorage ? " Allowing storage lets this version read and save private app data, including data from earlier versions." : "") +
-        (info.capabilities.some(id => id !== "storage.app") ? " Other requested permissions are unavailable." : "");
+        (picker ? picker + " Choosing the package and key gives the app no access to your files." : "") +
+        (info.capabilities.some(id => id !== "storage.app" && id !== "file.picker")
+          ? " Other requested permissions are unavailable." : "");
       approve.hidden = false;
       close.focus();
     }
@@ -682,6 +693,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       const stopped = new AbortController();
       let live = AbortSignal.any([signal, stopped.signal]);
       let vm, frame, lease;
+      let declarations = approved.capabilities;
       try {
         if (reviewOnly) {
           // Verify the signed declaration without running the app or opening
@@ -692,6 +704,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
           if (!hasStorage || !info.capabilities.includes("storage.app") || info.id !== item.id ||
               info.publisher !== item.publisher || info.version !== item.version ||
               info.digest !== item.digest || info.name !== item.label) throw Error("Stale access review");
+          declarations = info.capabilities;
           item.access = {capability:"storage.app", state:row.active.storage};
           review.onchange?.();
         } else {
@@ -724,7 +737,8 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
           review.onchange?.();
         }
         const summary = item.id + " · v" + item.version + (reviewOnly
-          ? " · Publisher SHA-256 " + item.publisher + " · Declared storage.app" : "");
+          ? " · Publisher SHA-256 " + item.publisher + " · Declared storage.app" : "") +
+          pickerNotice(declarations, " · ");
         function describeAccess() {
           if (live.aborted) return;
           permission.hidden = !hasStorage;
