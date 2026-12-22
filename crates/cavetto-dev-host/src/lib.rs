@@ -1404,6 +1404,11 @@ fn start_configured(
             tools: tools.clone(),
             input_observer: Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
             source: Some(bundle_source.clone()),
+            #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+            reader_backend: (profile == "release"
+                && matches!(&bundle_source, BundleSource::Bundled { feed: None })
+                && ui_backend.has_ios_presenter())
+                .then(|| ui_backend.clone()),
         },
     )?;
 

@@ -11,7 +11,10 @@
 @property(nonatomic) BOOL finishing;
 @property(nonatomic, strong) UIDocumentPickerViewController *picker;
 @property(nonatomic, strong) NSFileCoordinator *coordinator;
+@property(nonatomic, weak) UIViewController *host;
+@property(nonatomic, weak) UIWindow *boundWindow;
 @property(nonatomic, strong) UIScene *boundScene;
+- (BOOL)hasCurrentWindow;
 - (void)sceneRetired:(NSNotification *)notification;
 - (void)finish:(CVPickerResult)result;
 @end
@@ -41,6 +44,14 @@ static CVPickerResult readDocument(NSURL *url, NSFileCoordinator *coordinator,
 }
 
 @implementation CVDocumentSession
+- (BOOL)hasCurrentWindow {
+    UIWindow *window = self.host.viewIfLoaded.window;
+    UIScene *scene = window.windowScene;
+    return cavetto_ios::current_window(
+        window && window == self.boundWindow, scene && scene == self.boundScene,
+        !window.hidden && window.alpha > 0,
+        scene.activationState == UISceneActivationStateForegroundActive);
+}
 - (void)sceneRetired:(NSNotification *)notification {
     if (notification.object == self.boundScene) CVPickerCancelFromAnyThread(self.token);
 }
@@ -60,6 +71,7 @@ static CVPickerResult readDocument(NSURL *url, NSFileCoordinator *coordinator,
         if (current != self) return;
         // Keep lifecycle cancellation armed through UIKit dismissal completion.
         [[NSNotificationCenter defaultCenter] removeObserver:self];
+        if (result == CVPickerSelected && ![self hasCurrentWindow]) self.cancelled = YES;
         self.boundScene = nil;
         current = nil;
         state.finish(token, self.cancelled ? CVPickerCancelled : result);
@@ -121,16 +133,19 @@ uint64_t CVPickerStartChecked(void *presenter, const char *app, CVPickerRead rea
     session.reader = read;
     session.live = live;
     UIViewController *host = (__bridge UIViewController *)presenter;
+    session.host = host;
+    session.boundWindow = host.viewIfLoaded.window;
+    session.boundScene = session.boundWindow.windowScene;
     NSString *name = [NSString stringWithUTF8String:app];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!state.waiting(token)) return;
         if (session.live && !session.live(token)) { [session finish:CVPickerCancelled]; return; }
-        if (!name.length || !host.viewIfLoaded.window || host.presentedViewController ||
+        if (![session hasCurrentWindow]) { [session finish:CVPickerCancelled]; return; }
+        if (!name.length || host.presentedViewController ||
             host.isBeingDismissed || host.isBeingPresented) {
             [session finish:CVPickerIOError];
             return;
         }
-        session.boundScene = host.viewIfLoaded.window.windowScene;
         [[NSNotificationCenter defaultCenter] addObserver:session selector:@selector(sceneRetired:) name:UISceneWillDeactivateNotification object:session.boundScene];
         [[NSNotificationCenter defaultCenter] addObserver:session selector:@selector(sceneRetired:) name:UISceneDidDisconnectNotification object:session.boundScene];
         NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeXML];

@@ -1,5 +1,5 @@
 //! Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
-//! Only the bundled desktop Reader may change its default source. A session
+//! Only the bundled Reader may change its default source. A session
 //! override has its own position and never reads the saved feed into its VM.
 mod upgrade;
 mod opml;
@@ -70,12 +70,28 @@ impl From<&str> for Status {
     }
 }
 
+// The host owns UIKit and its cancellation handle. Dropping the poll closure
+// retires that handle, including while the main queue is acquiring a presenter.
+#[cfg(any(target_os = "ios", test))]
+pub type ReaderPoll = Box<dyn FnMut(&Core) -> Result<Option<LibraryResult>, LibraryError> + Send>;
+
+#[cfg(any(target_os = "ios", test))]
+type ReaderPicker = Box<dyn Fn(&Core, &Subject, u64) -> Result<ReaderPoll, LibraryError> + Send + Sync>;
+
+enum Selection {
+    System(LibraryRequest),
+    #[cfg(any(target_os = "ios", test))]
+    Reader(ReaderPoll),
+}
+
 pub(super) struct Feed {
     pub(super) pending_title: Option<String>,
     source: Source,
     revision: u32,
     digest: Option<String>,
-    request: Option<LibraryRequest>,
+    request: Option<Selection>,
+    #[cfg(any(target_os = "ios", test))]
+    ios_picker: Option<ReaderPicker>,
     review: Option<InstallReview>,
     status: Option<Status>,
     opml: opml::Opml,
@@ -94,6 +110,8 @@ impl Feed {
             revision: 0,
             digest: None,
             request: None,
+            #[cfg(any(target_os = "ios", test))]
+            ios_picker: None,
             review: None,
             status: None,
             opml: opml::Opml::default(),
@@ -212,6 +230,41 @@ impl Workspace {
                 .is_ok_and(|support| support.select_file)
     }
 
+    /// Install the product window's Reader-only route before the first frame.
+    /// Explicit feed overrides, developer hosts and other apps never opt in.
+    #[cfg(any(target_os = "ios", test))]
+    pub fn bind_ios_reader(
+        &mut self,
+        runtime: &mut Runtime,
+        begin: impl Fn(&Core, &Subject, u64) -> Result<ReaderPoll, LibraryError> + Send + Sync + 'static,
+    ) -> Result<(), String> {
+        if self.feed.session_only() || self.feed.ios_picker.is_some() {
+            return Err(DENIED.into());
+        }
+        let owner = &self.apps[&READER].subject;
+        if !upgrade::matches_role(&self.core, owner, 2) {
+            return Ok(());
+        }
+        #[cfg(target_os = "ios")]
+        if self.core.bind_coordinated_picker(owner).is_err() {
+            return Ok(());
+        }
+        self.feed.ios_picker = Some(Box::new(begin));
+        self.refresh_reader_appearance(runtime)?;
+        self.publish(runtime)
+    }
+
+    fn can_open_feed(&self) -> bool {
+        #[cfg(any(target_os = "ios", test))]
+        if self.feed.ios_picker.is_some() {
+            let owner = &self.apps[&READER].subject;
+            return matches!(self.feed.source, Source::Welcome | Source::Local)
+                && upgrade::matches_role(&self.core, owner, 2)
+                && self.core.library_support(owner).is_ok();
+        }
+        self.can_select_feed()
+    }
+
     fn can_upgrade_reader(&self) -> bool {
         self.feed.source == Source::Legacy
             && self.dashboard.provider_management()
@@ -219,7 +272,7 @@ impl Workspace {
     }
 
     pub(super) fn feed_state(&self) -> Value {
-        let can_open = self.can_select_feed();
+        let can_open = self.can_open_feed();
         let upgrade = if self.can_upgrade_reader() {
             Some(if self.feed.review.is_some() {
                 "confirm"
@@ -240,6 +293,8 @@ impl Workspace {
             "Local files require a Reader update. Review the change before enabling file selection."
         } else if can_open {
             "Choose one RSS or Atom file (.xml, .rss, .atom) up to 2 MiB. Reader keeps a private copy. Reopen a file to refresh it."
+        } else if cfg!(target_os = "ios") {
+            "File selection is unavailable. You can still read your current articles."
         } else {
             "File selection is unavailable. Check desktop permissions and your system file chooser."
         };
@@ -249,13 +304,12 @@ impl Workspace {
             None => (None, None),
         };
         json!({"source":source, "revision":self.feed.revision, "canOpen":can_open, "notice":notice,
-            "titleAnchor":self.title_anchor(), "opml":self.feed.opml.state(can_open),
+            "titleAnchor":self.title_anchor(), "opml":self.feed.opml.state(self.can_select_feed()),
             "pending":self.feed.selecting(), "status":status, "selectionError":selection_error, "upgrade":upgrade})
     }
 
     fn accepts_feed_intent(&self, intent: Intent) -> bool {
         self.reader_active()
-            && self.dashboard.provider_management()
             && !self.saving()
             && self.picker.is_none()
             && self.library.request.is_none()
@@ -263,7 +317,8 @@ impl Workspace {
             && !self.access.reviewing()
             && self.apps[&READER].subject.is_live()
             && match intent {
-                Intent::Open | Intent::OpenOpml | Intent::ConfirmOpml | Intent::CancelOpml | Intent::ExportOpml => self.can_select_feed(),
+                Intent::Open => self.can_open_feed(),
+                Intent::OpenOpml | Intent::ConfirmOpml | Intent::CancelOpml | Intent::ExportOpml => self.can_select_feed(),
                 _ => {
                     self.can_upgrade_reader()
                         && (intent == Intent::Review) == self.feed.review.is_none()
@@ -316,6 +371,21 @@ impl Workspace {
         }))
     }
 
+    fn begin_feed_selection(&self, request: &FeedRequest) -> Result<Selection, LibraryError> {
+        #[cfg(any(target_os = "ios", test))]
+        if let (Intent::Open, Some(begin)) = (request.intent, &self.feed.ios_picker) {
+            // Dispatch advanced the Workspace once. Rune still owns the clicked frame.
+            let painted = request.revision.checked_sub(1).ok_or(LibraryError::Denied)?;
+            return begin(&self.core, &request.caller, painted).map(Selection::Reader);
+        }
+        let action = LibraryAction::ReadOnly(if request.intent == Intent::OpenOpml {
+            opml_limit
+        } else {
+            feed_limit
+        });
+        self.core.begin_library_request(&request.caller, action).map(Selection::System)
+    }
+
     /// Consume one authenticated native gesture. Reviewing an update does
     /// not open a file or ask the OS for access to any directory.
     ///
@@ -340,10 +410,7 @@ impl Workspace {
                     self.feed.opml.restore(&self.core.data_dir(&request.caller)?);
                 }
                 self.feed.status = Some(
-                    match self
-                        .core
-                        .begin_library_request(&request.caller, LibraryAction::ReadOnly(if request.intent == Intent::OpenOpml {opml_limit} else {feed_limit}))
-                    {
+                    match self.begin_feed_selection(&request) {
                         Ok(dialog) => {
                             self.feed.request = Some(dialog);
                             "Select one file in the system dialog.".into()
@@ -375,7 +442,11 @@ impl Workspace {
         let Some(request) = self.feed.request.as_mut() else {
             return Ok(false);
         };
-        let outcome = self.core.poll_library_request(request);
+        let outcome = match request {
+            Selection::System(dialog) => self.core.poll_library_request(dialog),
+            #[cfg(any(target_os = "ios", test))]
+            Selection::Reader(poll) => poll(&self.core),
+        };
         if matches!(outcome, Ok(None)) {
             return Ok(false);
         }
@@ -394,7 +465,7 @@ impl Workspace {
         }
         let status = match outcome {
             Ok(Some(LibraryResult::Selected(document)))
-                if self.reader_active() && self.can_select_feed() =>
+                if self.reader_active() && self.can_open_feed() =>
             {
                 Status::Message(
                     self.replace_feed(document.as_bytes())

@@ -135,6 +135,9 @@ fn forward(
 
 impl UiBackendHost for RuneUiBackend {
     #[cfg(target_os = "ios")]
+    fn has_ios_presenter(&self) -> bool { true }
+
+    #[cfg(target_os = "ios")]
     fn request_ios_presenter(&self, generation:u64, revision:u64,
         live:Arc<dyn Fn()->bool+Send+Sync>, cancel:Arc<dyn Fn()+Send+Sync>,
         action:Box<dyn FnOnce(Result<*mut std::ffi::c_void,String>)+Send>) -> Result<(),String> {

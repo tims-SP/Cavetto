@@ -25,7 +25,7 @@ extern "C" fn read(token:u64,path:*const c_char)->i32 {
     let result = match result { Ok(result) => result, Err(_) => { reader.cancel(); return 4; } };
     match result {
         Ok(())=>0,Err(LibraryError::Denied)=>2,Err(LibraryError::SizeLimit)=>5,
-        Err(LibraryError::InvalidEncoding)=>6,Err(LibraryError::InvalidContent)=>7,Err(_)=>4,
+        Err(LibraryError::InvalidFile)=>3,Err(LibraryError::InvalidEncoding)=>6,Err(LibraryError::InvalidContent)=>7,Err(_)=>4,
     }
 }
 extern "C" fn done(token:u64,result:i32){
@@ -53,11 +53,30 @@ impl IosDocumentRequest {
         else { unsafe{CVPickerCancelFromAnyThread(token)}; return Err(LibraryError::Unavailable); }
         Ok(Self{live,token,request:Some(request),done:receive})
     }
-    pub fn poll(&mut self,core:&Core)->Result<Option<LibraryResult>,LibraryError>{
-        let result=match self.done.try_recv(){Ok(result)=>result,Err(mpsc::TryRecvError::Empty)=>return Ok(None),Err(_)=>return Err(LibraryError::Unavailable)};
-        let request=self.request.take().ok_or(LibraryError::Denied)?;
-        if result==0 && std::panic::catch_unwind(std::panic::AssertUnwindSafe(||(self.live)())).unwrap_or(false) {core.finish_coordinated_document(request).map(Some)}
-        else {drop(request);match result {0=>Err(LibraryError::Denied),1=>Ok(Some(LibraryResult::Cancelled)),2=>Err(LibraryError::Denied),5=>Err(LibraryError::SizeLimit),6=>Err(LibraryError::InvalidEncoding),7=>Err(LibraryError::InvalidContent),_=>Err(LibraryError::InvalidFile)}}
+    pub fn poll(&mut self, core: &Core) -> Result<Option<LibraryResult>, LibraryError> {
+        let result = match self.done.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => {
+                let waiting = pending().lock().map_err(|_| LibraryError::Unavailable)?
+                    .get(&self.token).map(|entry| entry.reader.clone());
+                if waiting.is_some_and(|reader| !reader.is_active() || !(self.live)()) {
+                    return Ok(Some(LibraryResult::Cancelled));
+                }
+                return Ok(None);
+            }
+            Err(_) => return Err(LibraryError::Unavailable),
+        };
+        let request = self.request.take().ok_or(LibraryError::Denied)?;
+        match result {
+            0 if (self.live)() => core.finish_coordinated_document(request).map(Some),
+            0 | 2 => Err(LibraryError::Denied),
+            1 => Ok(Some(LibraryResult::Cancelled)),
+            3 => Err(LibraryError::InvalidFile),
+            5 => Err(LibraryError::SizeLimit),
+            6 => Err(LibraryError::InvalidEncoding),
+            7 => Err(LibraryError::InvalidContent),
+            _ => Err(LibraryError::Unavailable),
+        }
     }
 }
 impl Drop for IosDocumentRequest {
@@ -66,6 +85,7 @@ impl Drop for IosDocumentRequest {
 
 /// Asynchronous acquisition of the real current-window anchor; no raw presenter escapes.
 pub struct BoundIosDocumentRequest {
+    started: std::time::Instant,
     pending:Receiver<Result<IosDocumentRequest,LibraryError>>,
     session:Option<IosDocumentRequest>,
     cancel:Arc<dyn Fn()+Send+Sync>,
@@ -95,9 +115,13 @@ impl BoundIosDocumentRequest {
             if let Ok(session)=&result{token.store(session.token,std::sync::atomic::Ordering::Release);if retired.load(std::sync::atomic::Ordering::Acquire){unsafe{CVPickerCancelFromAnyThread(session.token)}}}
             let _=send.send(result);wake_start();
         })).map_err(|_|LibraryError::Unavailable)?;
-        Ok(Self{pending,session:None,cancel})
+        Ok(Self{started: std::time::Instant::now(),pending,session:None,cancel})
     }
     pub fn poll(&mut self,core:&Core)->Result<Option<LibraryResult>,LibraryError>{
+        if self.started.elapsed() >= std::time::Duration::from_secs(120) {
+            (self.cancel)();
+            return Err(LibraryError::Unavailable);
+        }
         if self.session.is_none(){match self.pending.try_recv(){Ok(result)=>self.session=Some(result?),Err(mpsc::TryRecvError::Empty)=>return Ok(None),Err(_)=>return Err(LibraryError::Unavailable)}}
         self.session.as_mut().ok_or(LibraryError::Unavailable)?.poll(core)
     }
