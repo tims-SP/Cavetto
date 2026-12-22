@@ -1,4 +1,4 @@
-import argparse,json,runpy,tempfile
+import argparse,hashlib,json,runpy,tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
@@ -12,6 +12,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as profile:
   page=context.new_page();page.on('pageerror',lambda e:report['errors'].append(str(e)))
   for old in context.pages:
    if old!=page:old.close()
+  report['assets']={name:hashlib.sha256((a.site/name).read_bytes()).hexdigest() for name in ['cavetto-foundation.js','apps/home.js.json','pkg/cavetto_rune_web_host_bg.wasm']}
   def boot():
    page.wait_for_function("()=>startup.hidden || !retry.hidden",timeout=70000)
    assert page.locator('#startup').is_hidden(),page.locator('#status').inner_text()
@@ -60,7 +61,13 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as profile:
    assert report['failedWriteConfirmed']['hits']==1 and report['failedWriteConfirmed']['current']=={'version':999}
    assert len(report['failedWriteConfirmed']['previous']['placements'])==1
    click('home-add-news','home-status','Widget added');absent('home-notice')
-   node('home-placement','2 / 2');page.screenshot(path=a.out/'retried-add.png')
+   node('home-placement','/ 2')
+   report['savedAfterRetry']=page.evaluate("async()=>{const {openLibrary}=await import('/cavetto-foundation.js');const l=await openLibrary();try{return await l.read('home.json');}finally{l.close?.();}}")
+   assert [entry['id'] for entry in report['savedAfterRetry']['placements']]==[7,8]
+   assert report['savedAfterRetry']['next_id']==9
+   page.screenshot(path=a.out/'retried-add.png')
+   report['phase']='reload-after-retry';page.reload();snapshot=boot();absent('home-notice')
+   click('home-edit','home-placement','/ 2')
    assert not report['errors'],report['errors'];report['passed']=True
   except Exception:
    page.screenshot(path=a.out/'first-failure.png');report['passed']=False;report['uiDiagnostic']=page.evaluate("()=>({status:document.querySelector('#status')?.textContent,retryVisible:!document.querySelector('#retry')?.hidden,faultHits:window.__homeFaultHits})");raise
