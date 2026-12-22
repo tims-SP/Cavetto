@@ -108,6 +108,8 @@ impl Manager {
     fn refresh_after_uninstall(&mut self, receipt: &'static str) -> Result<()> {
         // The uninstall already committed. Retry only the inventory read.
         self.pending_uninstall_receipt = Some(receipt);
+        #[cfg(test)]
+        tests::before_uninstall_inventory_reload(&self.root)?;
         self.reload()
     }
 
@@ -234,6 +236,10 @@ impl Manager {
                     .context("Refresh the list before changing this app.")?;
                 ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
                 let kind = change.change;
+                #[cfg(test)]
+                if matches!(kind, Change::Remove(_)) {
+                    tests::record_uninstall_attempt();
+                }
                 let result = entry.apply(&self.root, change);
                 if let Ok(&receipt) = result.as_ref() {
                     if matches!(kind, Change::Remove(_)) {
