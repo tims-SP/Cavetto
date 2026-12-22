@@ -829,25 +829,39 @@ impl BooksState {
     }
 
     pub fn import(&mut self, business: &Path, root: &Path, rel: &str) -> Result<(), String> {
-        if self.shelf.len() >= MAX_BOOKS {
-            return Err("bookshelf supports up to 64 books".into());
-        }
         let (rel, data) = library_path(root, rel, BOOK_EXTENSIONS, BOOK_LIMIT)?;
-        let id = short(&data);
+        let revision = digest(&data);
+        let id = revision[..16].to_owned();
+        for record in self.shelf.iter().filter(|book| book.name == rel) {
+            if !Self::copy_missing(business, record)? {
+                continue;
+            }
+            if record.revision != revision {
+                return Err("original book required".into());
+            }
+            Self::restore_copy(business, record, &data)?;
+            self.reading = OnceLock::new();
+            self.receipt = None;
+            self.status = "Book copy restored".into();
+            return Ok(());
+        }
         if self.shelf.iter().any(|book| book.id == id) {
             self.receipt = Some(json!({"status":"conflict","reason":"book already imported"}));
             self.status = "Book already imported".into();
             return Ok(());
         }
+        if self.shelf.len() >= MAX_BOOKS {
+            return Err("bookshelf supports up to 64 books".into());
+        }
         let book = Book::parse(&rel, &data)?;
-        let context = book_context(&rel, &digest(&data), &book)?;
+        let context = book_context(&rel, &revision, &book)?;
         let mut next = self.clone();
         next.shelf.push(BookRecord {
             id: id.clone(),
             name: rel,
             title: book.title.clone(),
             author: book.author.clone(),
-            revision: digest(&data),
+            revision,
             context: context.clone(),
             passages: book.passages.len(),
             chapters: book.chapters.clone(),
@@ -872,6 +886,34 @@ impl BooksState {
             });
         }
         *self = next;
+        Ok(())
+    }
+
+    fn copy_missing(business: &Path, record: &BookRecord) -> Result<bool, String> {
+        let path = asset_path(business, "books", &record.id)?;
+        path.try_exists().map(|exists| !exists).map_err(err_msg)
+    }
+
+    // The index already owns this file. Publish only the missing bytes, never a new checkpoint.
+    fn restore_copy(business: &Path, record: &BookRecord, data: &[u8]) -> Result<(), String> {
+        use std::io::Write;
+
+        let book = Book::parse(&record.name, data)?;
+        if book.passages.len() != record.passages
+            || (!record.context.is_empty()
+                && book_context(&record.name, &record.revision, &book)? != record.context)
+        {
+            return Err("book rendering context changed".into());
+        }
+        let dir = business.join("books");
+        fs::create_dir_all(&dir).map_err(err_msg)?;
+        let path = asset_path(business, "books", &record.id)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(err_msg)?;
+        tmp.write_all(data).map_err(err_msg)?;
+        tmp.as_file().sync_all().map_err(err_msg)?;
+        tmp.persist_noclobber(path).map_err(err_msg)?;
+        #[cfg(unix)]
+        File::open(dir).and_then(|dir| dir.sync_all()).map_err(err_msg)?;
         Ok(())
     }
 
@@ -1091,7 +1133,9 @@ impl BooksState {
         let shelf: Vec<_> = self
             .shelf
             .iter()
-            .map(|book| json!({"id":book.id, "context":self.reading.get().filter(|reading| reading.id == book.id).map_or(book.context.as_str(), |reading| reading.context.as_str()), "name":book.name, "title":book.title, "author":book.author, "passages":book.passages, "revision":book.revision}))
+            .map(|book| json!({"id":book.id,
+                "missingCopy":Self::copy_missing(business, book).unwrap_or(false),
+                "context":self.reading.get().filter(|reading| reading.id == book.id).map_or(book.context.as_str(), |reading| reading.context.as_str()), "name":book.name, "title":book.title, "author":book.author, "passages":book.passages, "revision":book.revision}))
             .collect();
         let reading = self.current.as_deref().and_then(|id| self.open(business, id).ok());
         let current = reading.as_ref().map(|(record, book, context)| {
@@ -1135,7 +1179,11 @@ impl BooksState {
             "current":current,
             "excerpts":excerpts,
             "status":if self.current.is_some() && current.is_none() {
-                "Book unavailable. Check the imported copy."
+                if self.status.starts_with("Cannot ") {
+                    "Book unavailable. Cannot restore this copy. Check access, free space and the original file."
+                } else {
+                    "Book unavailable. Check the imported copy."
+                }
             } else {
                 &self.status
             },
@@ -1992,6 +2040,50 @@ mod tests {
         assert_eq!(restored.excerpts[0].to_string(), first_export);
         assert!(first_export.ends_with(&first_context));
         assert!(restored.excerpts[1].to_string().ends_with(&second_context));
+    }
+
+    #[test]
+    fn books_restore_only_missing_bytes_and_keep_the_saved_checkpoint() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let dir = temp.path().join("private");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&dir).unwrap();
+        let source = home.join("walk.txt");
+        let text = "North\nSouth\nWest\n";
+        fs::write(&source, text).unwrap();
+        let mut books = BooksState::default();
+        books.import(&dir, &home, "walk.txt").unwrap();
+        let record = books.shelf[0].clone();
+        let id = &record.id;
+        books.page(&dir, 1).unwrap();
+        books.store_bookmarks(&dir, id, 1, vec![1]).unwrap();
+        books.append_excerpt(&dir, &record.context, 1, 0).unwrap();
+        let index = dir.join("books.json");
+        let checkpoint = fs::read(&index).unwrap();
+        let path = asset_path(&dir, "books", id).unwrap();
+        fs::remove_file(&path).unwrap();
+        let missing = books.payload(&home, &dir);
+        assert!(missing["current"].is_null());
+        assert_eq!(missing["shelf"][0]["missingCopy"], true);
+        fs::write(&source, "Another edition").unwrap();
+        assert!(books.import(&dir, &home, "walk.txt").is_err());
+        assert!(!path.exists());
+        fs::write(&source, text).unwrap();
+        books.import(&dir, &home, "walk.txt").unwrap();
+        assert_eq!(fs::read(&index).unwrap(), checkpoint);
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        let restored = BooksState::load(&dir).unwrap();
+        let payload = restored.payload(&home, &dir);
+        assert_eq!(payload["current"]["position"], 1);
+        assert_eq!(payload["current"]["text"], "South");
+        assert_eq!(payload["current"]["bookmarks"], json!([1]));
+        assert_eq!(payload["excerpts"][0]["text"], "South");
+        assert_eq!(payload["shelf"][0]["missingCopy"], false);
+        fs::write(&path, "existing").unwrap();
+        assert!(BooksState::restore_copy(&dir, &record, text.as_bytes()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "existing");
+        assert_eq!(fs::read_to_string(&source).unwrap(), text);
     }
 
     #[test]
