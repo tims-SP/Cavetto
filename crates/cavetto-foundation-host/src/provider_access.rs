@@ -579,6 +579,7 @@ impl Workspace {
     fn suspend_access(&mut self) {
         self.access.dismiss();
         self.access.policy = None;
+        self.access.retry_revoke = None;
         for link in Link::ALL {
             if let Ok(connection) = self.connection(link) {
                 connection.revoke(&mut self.core);

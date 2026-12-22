@@ -217,10 +217,19 @@ function connections(state: PaneProps["state"]) {
 function Connections(props: PaneProps & { app?: BuiltIn }) {
   const access = () => props.state.workspace?.access;
   const links = createMemo(() => connections(props.state));
+  const retry = () => {
+    const current = access();
+    return current && !current.unreadable && !current.available ? current.retryRevoke : null;
+  };
   const files = () => props.state.workspace?.apps.find(app => app.name === "files");
   const sharing = () => links().some(link => link.capability === "collect" && link.allowed);
   return (
     <Box title={props.app ? props.app.label + " connections" : "App connections"}>
+      <Show when={retry()}>
+        <label id="provider-revoke-failed" role="alert" width="full" color={theme().bad}>
+          Revocation not saved. Connections are paused. Restarting may restore access.
+        </label>
+      </Show>
       <Show when={access()?.unreadable}>
         <label id="provider-access-error" role="alert" color={theme().bad}>
           Connections are paused. Check profile access before reopening Cavetto.
@@ -266,6 +275,9 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                 <label id={prefix + "status"} color={theme().ink} fontSize={13}>
                   {link.allowed ? "Allowed" : "Not allowed"}
                 </label>
+                <Show when={retry() === link.capability && !link.allowed}>
+                  <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>Retry revocation</Action>
+                </Show>
                 <Show when={access()?.available && !link.confirming}>
                   <Show when={link.allowed} fallback={
                     <Action id={prefix + "allow"} compact onClick={() => ask("allow")}>
@@ -276,7 +288,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   </Show>
                 </Show>
               </row>
-              <Show when={mountedFiles && !link.confirming}>
+              <Show when={mountedFiles && !link.confirming && !retry()}>
                 <row gap={8} align="center" flexWrap={true}>
                   <label minWidth={180} flex={1} color={theme().muted} fontSize={13}>
                     {link.allowed && !sharing()
@@ -312,7 +324,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           );
         }}
       </For>
-      <Show when={!access()?.available && !access()?.unreadable}>
+      <Show when={!access()?.available && !access()?.unreadable && !retry()}>
         <label id="provider-access-readonly" color={theme().muted} fontSize={13}>
           Changing access requires a trusted desktop session.
         </label>
@@ -324,6 +336,10 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
 function BuiltInApps(props: PaneProps & { review: (app: BuiltIn) => void }) {
   const [expanded, setExpanded] = createSignal("");
   const links = createMemo(() => connections(props.state));
+  const retry = () => {
+    const current = access();
+    return current && !current.unreadable && !current.available ? current.retryRevoke : null;
+  };
   const mounted = (id: string) => props.state.workspace?.apps.find(app => app.name === id);
   return (
     <row flexWrap={true} minWidth={0} width="full" align="start" gap={14} flexShrink={0}>

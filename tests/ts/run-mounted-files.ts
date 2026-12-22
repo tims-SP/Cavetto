@@ -32,7 +32,7 @@ for (const bundle of ["shell", "shell-deck"]) {
   const second = first.toReversed();
   const save = { capability: "save", caller: "staging-board", provider: "file-manager", version: 1 };
   function publish(choice: number[], generation: string, confirming = false, allowed = false,
-    sharing = true, running = true) {
+    sharing = true, running = true, retryRevoke?: "collect" | "save") {
     text.length = 0;
     ids.clear();
     const apps = [{ name: "board", running: true }, { name: "files", version: 7, generation, running }];
@@ -41,7 +41,7 @@ for (const bundle of ["shell", "shell-deck"]) {
       { ...save, choice: [...choice], confirming, allowed },
     ];
     const workspace = { section: "apps", platform: "linux", theme: "dark", apps, installed: [],
-      access: { available: true, unreadable: false, links } };
+      access: { available: !retryRevoke, unreadable: false, links, retryRevoke } };
     scene.__cavettoReceive({ type: "state", value: {
       selected: "board", skin: bundle === "shell" ? "columns" : "deck", workspace,
     } });
@@ -75,5 +75,20 @@ for (const bundle of ["shell", "shell-deck"]) {
   assert.ok(ids.has("provider-save-unavailable"));
   click("provider-save-allow");
   click("provider-save-board");
+  for (const capability of ["collect", "save"] as const) {
+    const other = capability === "save" ? "collect" : "save";
+    publish(second, "cd654321", false, false, false, true, capability);
+    const retry = "provider-" + capability + "-revoke";
+    const stale = ids.get(retry);
+    assert.ok(stale, "only the failed revocation can be retried");
+    assert.ok(text.includes("Retry revocation"));
+    assert.ok(!ids.has("provider-access-readonly"));
+    click("provider-" + other + "-revoke");
+    click("provider-" + other + "-allow");
+    click("provider-" + capability + "-allow");
+    click(retry, { action: "provider_access", capability, change: "revoke" });
+    publish(second, "cd654321", false, false, false);
+    click(retry, null, stale);
+  }
   console.log(bundle, "MOUNTED_FILES_OK");
 }
