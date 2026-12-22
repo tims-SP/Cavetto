@@ -107,8 +107,8 @@ fn web_records(articles: Vec<Article>) -> Result<Value, String> {
 }
 
 pub struct Sources {
-    // Only a desktop boot with no caller-supplied --feed owns the default
-    // reading list. Debug, signed preview and explicit inputs are isolated.
+    // Only a host boot using its default feed owns the saved reading list.
+    // Explicit sources and signed previews are isolated.
     default_feed: bool,
     bundles: Vec<Bundle>,
     skins: BTreeMap<String, Bundle>,
@@ -145,6 +145,19 @@ impl Sources {
             skins: BTreeMap::new(),
             articles: storage::parse_feed(&text(feed)?)?,
         })
+    }
+
+    /// Open the saved reading list from the Android host's bundled welcome feed.
+    #[cfg(any(target_os = "android", test))]
+    pub fn from_android_default_feed(
+        packages: [(&[u8], &[u8]); 8],
+    ) -> Result<Self, String> {
+        let mut sources = Self::from_embedded(
+            packages,
+            include_bytes!("../../../apps/foundation/welcome.xml"),
+        )?;
+        sources.default_feed = true;
+        Ok(sources)
     }
 
     /// Load a verified in-memory release snapshot. Do not reopen a mutable
@@ -2123,7 +2136,13 @@ impl Workspace {
             (SHELL, Workspace { section }) => self.open_section(section)?,
             (SHELL, Appearance { theme }) => self.set_appearance(runtime, theme)?,
             (SHELL, FollowActivityTask { id, revision }) => self.select_activity_row(&id, revision),
-            (HOME, OpenWorkspaceApp { app }) => self.open_launcher(&app)?,
+            (HOME, OpenWorkspaceApp { app }) => {
+                self.open_launcher(&app)?;
+                #[cfg(target_os = "android")]
+                if self.reader_active() {
+                    self.refresh_reader_appearance(runtime)?;
+                }
+            }
             (SHELL, SwitchSkin { skin }) => {
                 let target_skin = match skin {
                     Some(raw) => Skin::new(raw)?,
@@ -2158,6 +2177,12 @@ impl Workspace {
                     _ => READER,
                 };
                 self.open_app(next)?;
+                // Android attaches the system document picker after the initial
+                // workspace publication. Recheck it when opening Reader.
+                #[cfg(target_os = "android")]
+                if next == READER && self.reader_active() {
+                    self.refresh_reader_appearance(runtime)?;
+                }
             }
             (READER, ReadProgress { id, page }) => {
                 self.read_progress(id, page)?;

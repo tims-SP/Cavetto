@@ -576,3 +576,65 @@ fn native_feed_selection_does_not_require_provider_management_ui() -> Result<(),
     assert!(!app.accepts_feed_intent(Intent::Open));
     Ok(())
 }
+
+#[test]
+fn android_embedded_welcome_restores_local_feed_and_keeps_it_on_selection_failure() -> Result<(), String> {
+    let manifest = APPS.map(|role| {
+        serde_json::json!({
+            "artifact_id": format!("{role}:debug"),
+            "artifact_digest": sha256_hex(b"void 0"),
+            "build_profile": "debug",
+        })
+        .to_string()
+    });
+    let packages = std::array::from_fn(|i| (manifest[i].as_bytes(), b"void 0".as_slice()));
+    let welcome = include_bytes!("../../../../apps/foundation/welcome.xml");
+    let sources = |explicit| -> Result<Sources, String> {
+        let mut sources = if explicit {
+            Sources::from_embedded(packages, welcome)?
+        } else {
+            Sources::from_android_default_feed(packages)?
+        };
+        // Keep the embedded source classification, with the existing test VM fixtures.
+        sources.bundles = default_sources().bundles;
+        Ok(sources)
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(temp.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, sources(false)?, spaces.clone())?;
+    app.open_app(READER)?;
+    assert_eq!(app.feed.source, Source::Welcome);
+    app.replace_feed(ONE)?;
+    let article = app.articles[0].id.clone();
+    let private = app.core.data_dir(&app.apps[&READER].subject)?;
+    Position { id: article.clone(), page: 0 }
+        .save(&private, false)
+        .unwrap();
+    let progress = fs::read(private.join("reader-progress.json")).unwrap();
+
+    app.feed.request = Some(Selection::Reader(Box::new(|_| {
+        Ok(Some(LibraryResult::Cancelled))
+    })));
+    assert!(app.poll_feed(&mut rt)?);
+    assert!(app.replace_feed(b"<feed/>").is_err());
+    assert_eq!(app.articles[0].id, article);
+    assert_eq!(fs::read(private.join(FILE)).unwrap(), ONE);
+    assert_eq!(fs::read(private.join("reader-progress.json")).unwrap(), progress);
+    app.close(&mut rt);
+
+    let mut explicit = Workspace::start_with_spaces(&mut rt, sources(true)?, spaces.clone())?;
+    assert_eq!(explicit.feed.source, Source::Session);
+    assert!(!explicit.can_open_feed());
+    assert!(explicit.replace_feed(TWO).is_err());
+    explicit.close(&mut rt);
+
+    let mut reopened = Workspace::start_with_spaces(&mut rt, sources(false)?, spaces)?;
+    assert_eq!(reopened.feed.source, Source::Local);
+    assert_eq!(reopened.articles[0].id, article);
+    assert_eq!(Position::load(&private, &reopened.articles, false).unwrap().id, article);
+    assert_eq!(fs::read(private.join(FILE)).unwrap(), ONE);
+    reopened.close(&mut rt);
+    Ok(())
+}
