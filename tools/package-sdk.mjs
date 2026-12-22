@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildDefines, solidPlugin } from "./app-build.mjs";
+import { verifySdkPackage } from "./sdk-package-contract.mjs";
 
 process.chdir(fileURLToPath(new URL("../", import.meta.url)));
 const output = "packages/cavetto-sdk/dist";
@@ -54,3 +55,4 @@ await build({
 });
 await fs.chmod(cli, 0o755);
 await fs.copyFile("tools/templates/notes.tsx", path.join(output, "notes.tsx"));
+await verifySdkPackage("packages/cavetto-sdk");

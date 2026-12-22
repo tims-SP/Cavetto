@@ -5,6 +5,53 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { buildApplication, workspaceRenderer } from "../app-build.mjs";
+import { verifySdkPackage } from "../sdk-package-contract.mjs";
+
+async function sdkPackage(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cavetto-sdk-pack-"));
+  t.after(() => fs.rm(dir, { force: true, recursive: true }));
+  const manifest = {
+    files: ["dist"],
+    bin: { "cavetto-app": "dist/cli.mjs" },
+    exports: {
+      "./jsx-dev-runtime": {
+        types: "./dist/renderer.d.ts",
+        development: "./dist/debug.js",
+        default: "./dist/renderer.js",
+      },
+    },
+  };
+  const writeManifest = () => fs.writeFile(path.join(dir, "package.json"), JSON.stringify(manifest));
+  await fs.mkdir(path.join(dir, "dist"));
+  for (const file of ["cli.mjs", "notes.tsx", "renderer.d.ts", "renderer.js", "debug.js"]) {
+    await fs.writeFile(path.join(dir, "dist", file), "export {};\n");
+  }
+  await writeManifest();
+  return { dir, manifest, writeManifest };
+}
+
+test("SDK package rejects a missing conditional export before publication", async t => {
+  const { dir, manifest, writeManifest } = await sdkPackage(t);
+  await verifySdkPackage(dir);
+  manifest.exports["./jsx-dev-runtime"].types = "./dist/missing.d.ts";
+  await writeManifest();
+  await assert.rejects(verifySdkPackage(dir), /exports.*jsx-dev-runtime.*types.*missing[.]d[.]ts/);
+});
+
+test("SDK package rejects an export target without its package-relative prefix", async t => {
+  const { dir, manifest, writeManifest } = await sdkPackage(t);
+  manifest.exports["./jsx-dev-runtime"].development = "dist/debug.js";
+  await writeManifest();
+  await assert.rejects(verifySdkPackage(dir), /exports.*development.*package-relative.*dist\/debug[.]js/);
+});
+
+test("SDK package rejects a CLI entry that would be absent from the archive", async t => {
+  const { dir, manifest, writeManifest } = await sdkPackage(t);
+  manifest.bin["cavetto-app"] = "dist/missing.mjs";
+  await writeManifest();
+  await assert.rejects(verifySdkPackage(dir), /bin.*cavetto-app.*missing[.]mjs/);
+});
+
 
 test("workspace JSX keeps an absolute renderer import across Windows drives", () => {
   const root = "D:\\a\\Cavetto\\Cavetto";
