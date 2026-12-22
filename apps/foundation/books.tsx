@@ -19,6 +19,7 @@ interface BookSummary {
   title: string;
   author: string;
   passages: number;
+  context?: string;
 }
 
 interface BookCurrent {
@@ -32,6 +33,7 @@ interface BookCurrent {
   text: string;
   bookmarks?: number[];
   annotation?: unknown;
+  annotationLegacy?: boolean;
 }
 
 interface BookState {
@@ -173,13 +175,13 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       : [...marks, position].sort((a, b) => a - b);
     request("books_bookmark", { id, position, bookmarks: next });
   }
-  // Both providers identify shelf entries by the first 16 hex digits of the source revision.
+  // Raw-byte IDs remain stable, but only a matching parsed context may locate an excerpt.
   const excerptSource = createMemo(() => {
     const note = notes().item();
     if (!note?.revision || !/^[0-9a-f]{64}$/.test(note.revision) || !Number.isSafeInteger(note.passage)) return;
-    const id = note.revision.slice(0, 16);
-    const matches = state().shelf.filter(entry => entry.id === id);
+    const matches = state().shelf.filter(entry => entry.context === note.revision);
     const source = matches[0];
+    if (source?.id === state().current?.id && note.revision !== state().current?.revision) return;
     if (matches.length !== 1 || !source || !Number.isSafeInteger(source.passages)
       || note.passage < 1 || note.passage > source.passages) return;
     return source;
@@ -196,7 +198,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   function excerptPosition() {
     const current = state().current;
     const note = notes().item();
-    if (!current || !note || excerptSource()?.id !== current.id) return;
+    if (!current || !note || note.revision !== current.revision || excerptSource()?.id !== current.id) return;
     const position = note.passage - 1;
     if (position >= 0 && position < current.passages && position !== current.position) return position;
   }
@@ -204,7 +206,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const current = state().current;
     if (!current || position === undefined || position < 0 || position >= current.passages) return;
     removal().cancel();
-    request("books_page", { delta: position - current.position });
+    request("books_locate", {id:current.id, revision:current.revision, position});
   }
   function importBook() {
     const path = files.item();
@@ -348,7 +350,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
             </panel>
             <Show when={currentAnnotation()} fallback={
-              <label id="book-annotation-unavailable" color={theme().bad}>Could not read annotations. Saved data is unchanged.</label>
+              <label id="book-annotation-unavailable" color={theme().bad}>{state().current?.annotationLegacy
+                ? "Earlier notes are retained. Their book format could not be verified, so they have not been applied."
+                : "Could not read annotations. Saved data is unchanged."}</label>
             }>
               <row gap={8} flexWrap={true}>
                 <Action id="book-highlight" onClick={toggleHighlight}>

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { passageAnnotationValue, readPassageAnnotation } from "../../apps/foundation/book-annotations.ts";
 import { acceptBookChunk, beginBookSearch } from "../../apps/foundation/book-search.ts";
@@ -43,3 +45,27 @@ assert.equal(readPassageAnnotation({highlight:false, note:"中".repeat(1365) + "
 assert.equal(readPassageAnnotation({highlight:"yes", note:"text"}), undefined);
 assert.equal(readPassageAnnotation({highlight:true, note:"text", unknown:1}), undefined);
 console.log("PASS Books annotation model: UTF-8 limits, empty removal and unreadable state protection");
+
+// Check the actual Web context binding using Node's standard WebCrypto, without
+// starting another browser profile or claiming a Rune/GUI operation.
+const {bookRenderedContext, bookReadChunk} = await import("../../platforms/web/cavetto-foundation.js");
+const raw = "f".repeat(64), key = raw.slice(0, 16);
+const plain = {id:key, revision:raw, name:"same.txt", title:"same.txt", author:"", chapters:[[0,"same.txt"]], passages:["# Heading", "Body **bold** text."]};
+const markdown = {...plain, name:"same.md", title:"Heading", chapters:[[0,"Heading"]], passages:["Heading", "Body bold text."]};
+const plainContext = await bookRenderedContext(plain);
+const markdownContext = await bookRenderedContext(markdown);
+assert.notEqual(plainContext, markdownContext);
+assert.throws(() => bookReadChunk({...markdown, context:markdownContext}, key, plainContext, 0));
+const firstFragment = bookReadChunk({...markdown, context:markdownContext}, key, markdownContext, 0).passages[0];
+assert.ok(firstFragment);
+assert.equal(firstFragment.text, "Heading");
+console.log("PASS Books parsed-context binding rejects same-byte TXT/Markdown substitution");
+
+const contextFixture = JSON.parse(readFileSync("tests/fixtures/book-context.json", "utf8")) as {
+  name:string; source:string; expectedRawRevision:string; expectedContext:string;
+  projection:{title:string; author:string; chapters:Array<[number,string]>; passages:string[]};
+};
+assert.equal(createHash("sha256").update(contextFixture.source).digest("hex"), contextFixture.expectedRawRevision);
+assert.equal(await bookRenderedContext({...contextFixture.projection, name:contextFixture.name,
+  revision:contextFixture.expectedRawRevision}), contextFixture.expectedContext);
+console.log("PASS Books shared Native/Web parsed-context fixture " + contextFixture.expectedContext);

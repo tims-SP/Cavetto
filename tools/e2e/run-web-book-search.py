@@ -9,14 +9,20 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIO = r'''async () => {
-  const {openLibrary, bookReadChunk} = await import("/library.js");
+  const {openLibrary, bookReadChunk, bookRenderedContext} = await import("/library.js");
   const {beginBookSearch, acceptBookChunk} = await import("/book-search.js");
   const require = (ok, message) => { if (!ok) throw Error(message); };
-  const id = "a".repeat(16), revision = "a".repeat(64);
+  const shared = await (await fetch("/book-context.json")).json();
+  const sharedContext = await bookRenderedContext({...shared.projection, name:shared.name, revision:shared.expectedRawRevision});
+  require(sharedContext === shared.expectedContext, "Web/Native parsed-context fixture disagrees");
+  const id = "a".repeat(16), sourceRevision = "a".repeat(64);
   const library = await openLibrary("book-search-check");
   const passages = [...Array(17).fill("Never excerpted body text"),
     "x".repeat(4087) + "boundary emoji 🙂" + "a" + "\u0301".repeat(10000) + " final needle"];
-  await library.store("books.json", {shelf:[{id, revision, passages}]});
+  const imported = {id, name:"long.txt", title:"long.txt", author:"", chapters:[[0,"Section 1"]], revision:sourceRevision, passages};
+  imported.context = await bookRenderedContext(imported);
+  const revision = imported.context;
+  await library.store("books.json", {shelf:[imported]});
   const record = (await library.read("books.json", null)).shelf[0];
   const query = "boundary emoji 🙂";
   let scan = beginBookSearch(id, revision, 1, query), turns = 0, bytes = 0;
@@ -41,20 +47,20 @@ SCENARIO = r'''async () => {
   require(acceptBookChunk(stale, old) === undefined, "late response polluted another book");
   const snapshot = await library.read("books.json", null);
   const annotation = {highlight:true, note:"Discuss the source 🙂"};
-  const updated = {...snapshot, annotations:{[id]:{"17":annotation}}};
+  const updated = {...snapshot, annotations:{[revision]:{"17":annotation}}};
   await library.compareAndStore("books.json", snapshot, updated, 64 * 1024 * 1024);
-  const newer = {...updated, annotations:{[id]:{"17":{highlight:true, note:"External newer note"}}}};
+  const newer = {...updated, annotations:{[revision]:{"17":{highlight:true, note:"External newer note"}}}};
   await library.store("books.json", newer);
   let conflict = false;
   try { await library.compareAndStore("books.json", updated, snapshot, 64 * 1024 * 1024); } catch { conflict = true; }
   require(conflict, "stale Books page overwrote external annotations");
-  require((await library.read("books.json", null)).annotations[id]["17"].note === "External newer note", "external annotation was changed");
+  require((await library.read("books.json", null)).annotations[revision]["17"].note === "External newer note", "external annotation was changed");
   library.close?.();
   const reopened = await openLibrary("book-search-check");
   require((await reopened.read("books.json", null)).shelf[0].passages[17] === passages[17], "search changed saved publication");
-  require((await reopened.read("books.json", null)).annotations[id]["17"].note === "External newer note", "annotation did not reopen");
+  require((await reopened.read("books.json", null)).annotations[revision]["17"].note === "External newer note", "annotation did not reopen");
   reopened.close?.();
-  return {annotationRecovery:true, backend:library.backend, turns, bytes, matchedPassage:17, longPassageBytes:new TextEncoder().encode(passages[17]).length};
+  return {annotationRecovery:true, sharedContext, backend:library.backend, turns, bytes, matchedPassage:17, longPassageBytes:new TextEncoder().encode(passages[17]).length};
 }'''
 
 def main():
@@ -68,7 +74,8 @@ def main():
         'import {build} from "esbuild"; await build({entryPoints:[process.argv[1]],outfile:process.argv[2],bundle:true,format:"esm",platform:"browser"});',
         str(ROOT / "apps/foundation/book-search.ts"), str(model)], cwd=ROOT, check=True)
     adapter = ROOT / "platforms/web/cavetto-foundation.js"
-    files = {"library.js":adapter.read_bytes(), "book-search.js":model.read_bytes()}
+    files = {"library.js":adapter.read_bytes(), "book-search.js":model.read_bytes(),
+        "book-context.json":(ROOT / "tests/fixtures/book-context.json").read_bytes()}
     for name in ("cavetto-video.js", "cavetto-video-static.js"):
         files[name] = adapter.with_name(name).read_bytes()
     report = {"adapter_sha256":hashlib.sha256(files["library.js"]).hexdigest(),

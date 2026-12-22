@@ -1134,7 +1134,8 @@ function validMediaIndex(key, value) {
           !item.tags.every(tag => mediaString(tag) && tag.length <= 32)) return false;
     } else if (!mediaString(item.title)) return false;
     else if (books) {
-      if (!mediaString(item.revision) || !/^[0-9a-f]{64}$/.test(item.revision) ||
+      if ((item.context !== undefined && (typeof item.context !== "string" || (item.context !== "" && !/^[0-9a-f]{64}$/.test(item.context)))) ||
+          !mediaString(item.revision) || !/^[0-9a-f]{64}$/.test(item.revision) ||
           !item.revision.startsWith(item.id) || !Array.isArray(item.passages) ||
           item.passages.length < 1 || item.passages.length > 120000 ||
           !item.passages.every(line => mediaString(line) && line.length <= 900)) return false;
@@ -1155,9 +1156,9 @@ function validMediaIndex(key, value) {
   }
   if (books) {
     if (value.annotations !== undefined && (!mediaMap(value.annotations) ||
-        !Object.entries(value.annotations).every(([id, slots]) => records.has(id) && mediaMap(slots) &&
+        !Object.entries(value.annotations).every(([id, slots]) => value.shelf.some(record => record.id === id || record.context === id) && mediaMap(slots) &&
           Object.entries(slots).every(([position, data]) => /^(0|[1-9][0-9]*)$/.test(position) &&
-            validPage(id, Number(position)) && mediaMap(data) && new TextEncoder().encode(JSON.stringify(data)).length <= 8192)))) return false;
+            value.shelf.some(record => (record.id === id || record.context === id) && Number(position) < record.passages.length) && mediaMap(data) && new TextEncoder().encode(JSON.stringify(data)).length <= 8192)))) return false;
     return mediaMap(value.bookmarks) && Object.entries(value.bookmarks).every(([id, marks]) =>
       records.has(id) && Array.isArray(marks) && marks.every(page => validPage(id, page))) &&
       Array.isArray(value.excerpts) && value.excerpts.length <= BOOK_EXCERPT_LIMIT &&
@@ -1169,9 +1170,18 @@ function validMediaIndex(key, value) {
     records.has(id) && typeof text === "string" && text.length <= 512 * 1024);
 }
 
+// Binding includes both byte integrity and the text actually projected by
+// this parser. Same bytes in TXT and Markdown are not interchangeable sources.
+export async function bookRenderedContext(record) {
+  const extension = record.name.split(".").pop().toLowerCase();
+  const format = ["md", "markdown"].includes(extension) ? "markdown" : ["htm", "html"].includes(extension) ? "html" : extension;
+  return digest(new TextEncoder().encode(JSON.stringify(["cavetto-book-rendered-v1", record.revision, format,
+    record.title, record.author || "", record.chapters || [], record.passages])));
+}
+
 // A bounded view of the existing parsed publication, never a second parser.
 export function bookReadChunk(record, id, revision, offset, within = 0) {
-  if (!record || record.id !== id || record.revision !== revision ||
+  if (!record || record.id !== id || record.context !== revision ||
       !Number.isSafeInteger(offset) || offset < 0 || offset >= record.passages.length ||
       !Number.isSafeInteger(within) || within < 0) throw Error("stale book read");
   const passages = [];
@@ -1400,6 +1410,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const value = await library.read(key, undefined, MEDIA_LIMITS[key]);
       if (value === undefined || validMediaIndex(key, value)) {
         mediaSnapshots.set(key, value === undefined ? undefined : structuredClone(value));
+        if (key === "books.json" && value) {
+          for (const record of value.shelf) {
+            const context = await bookRenderedContext(record);
+            if (record.context && record.context !== context) throw Error("Book rendering context changed");
+            record.context = context;
+          }
+        }
         unavailable.delete(key);
         if (key === "videos.json" && value) {
           value.playing = false;
@@ -1806,13 +1823,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const position = Math.min(books.positions[record.id] || 0, record.passages.length - 1);
       const marks = books.bookmarks[record.id] || [];
       current = {
-        id:record.id, revision:record.revision, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
+        id:record.id, revision:record.context, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
         position, passages:record.passages.length, text:record.passages[position] || "",
-        bookmarks:marks, annotation:books.annotations?.[record.id]?.[position] ?? null,
+        bookmarks:marks, annotation:books.annotations?.[record.context]?.[position] ??
+          (books.annotations?.[record.id]?.[position] ? {legacyContextUnavailable:true} : null),
+        annotationLegacy:!books.annotations?.[record.context]?.[position] && Boolean(books.annotations?.[record.id]?.[position]),
       };
     }
     return {
-      shelf:books.shelf.map(book => ({id:book.id, name:book.name, title:book.title, author:book.author || "", passages:book.passages.length})),
+      shelf:books.shelf.map(book => ({id:book.id, context:book.context, name:book.name, title:book.title, author:book.author || "", passages:book.passages.length})),
       available:[], current, excerpts:books.excerpts.map((e, index) => ({...e, index})),
       status:books.status, receipt:books.receipt,
     };
@@ -2244,7 +2263,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         books.status = "Book already imported";
       } else {
         const book = webBook(path, bytes);
-        books.shelf.push({id, name:path, ...book, author:"", revision});
+        const record = {id, name:path, ...book, author:"", revision};
+        record.context = await bookRenderedContext(record);
+        books.shelf.push(record);
         books.current = id;
         books.positions[id] = 0;
         books.status = "Book imported";
@@ -2258,20 +2279,20 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       books.status = "Book opened";
     } else if (action === "books_annotation") {
       const record = books.shelf.find(book => book.id === id);
-      const before = books.annotations[id]?.[position] ?? null;
-      if (!record || books.current !== id || record.revision !== revision ||
+      const before = books.annotations[record?.context]?.[position] ?? null;
+      if (!record || books.current !== id || record.context !== revision ||
           !Number.isSafeInteger(position) || position < 0 || position >= record.passages.length ||
           position !== (books.positions[id] ?? 0) || JSON.stringify(before) !== JSON.stringify(expected) ||
           (value !== null && !mediaMap(value)) || new TextEncoder().encode(JSON.stringify(value)).length > 8192) {
         throw Error("Invalid or stale annotation slot");
       }
-      const slots = {...books.annotations[id]};
+      const slots = {...books.annotations[record.context]};
       if (value === null) delete slots[position]; else slots[position] = value;
-      books.annotations[id] = slots;
+      books.annotations[record.context] = slots;
       books.status = "Passage annotations saved";
     } else if (action === "books_locate") {
       const record = books.shelf.find(book => book.id === id);
-      if (!record || books.current !== id || record.revision !== revision || !Number.isSafeInteger(position) ||
+      if (!record || books.current !== id || record.context !== revision || !Number.isSafeInteger(position) ||
           position < 0 || position >= record.passages.length) throw Error("stale book location");
       books.positions[id] = position;
       books.status = "Passage " + (position + 1);
@@ -2331,8 +2352,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else if (action === "books_remove") {
       const idx = books.shelf.findIndex(book => book.id === id);
       if (idx < 0) throw Error("book unavailable");
+      const removedContext = books.shelf[idx].context;
       books.shelf.splice(idx, 1);
-      delete books.positions[id]; delete books.bookmarks[id]; delete books.annotations[id];
+      delete books.positions[id]; delete books.bookmarks[id]; delete books.annotations[id]; delete books.annotations[removedContext];
       if (books.current === id) books.current = books.shelf[0]?.id ?? null;
       books.status = "Book removed";
     } else {

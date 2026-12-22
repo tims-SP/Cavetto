@@ -283,8 +283,8 @@ async function verifyBooks() {
   const books = open("books");
   const available = ["a.txt", "b.txt", "c.txt"];
   const a = { id: "a", name: "a.txt", title: "Book A" };
-  const b = { id: "b".repeat(16), name: "b.txt", title: "Book B", passages: 10 };
-  const c = { id: "c".repeat(16), name: "c.txt", title: "Book C", passages: 2 };
+  const b = { id: "b".repeat(16), context:"b".repeat(64), name: "b.txt", title: "Book B", passages: 10 };
+  const c = { id: "c".repeat(16), context:"c".repeat(64), revision:"c".repeat(64), name: "c.txt", title: "Book C", passages: 2 };
   const current = { ...b, revision: "b".repeat(64), position: 0, passages: 2, chapter: "Start", text: "Chapter one" };
   await books.click("book-select");
   await books.load({ shelf: [a], available });
@@ -350,13 +350,13 @@ async function verifyBooks() {
   books.rendered("Remove bookmark");
   await books.click("book-bookmark", { ...add, bookmarks: marked.bookmarks });
   await books.load({ shelf: [c, b], current: marked, available, excerpts });
-  await books.click("book-bookmark-prev", { action: "books_page", delta: -2 });
-  await books.click("book-bookmark-next", { action: "books_page", delta: 3 });
-  await books.click("book-excerpt-return", { action: "books_page", delta: -3 });
+  await books.click("book-bookmark-prev", { action: "books_locate", id:b.id, revision:current.revision, position:1 });
+  await books.click("book-bookmark-next", { action: "books_locate", id:b.id, revision:current.revision, position:6 });
+  await books.click("book-excerpt-return", { action: "books_locate", id:b.id, revision:current.revision, position:0 });
   await books.click("book-excerpt-next");
   await books.click("book-excerpt-return");
   await books.load({ shelf: [b], current: { ...marked, position: 2, bookmarks: [0] }, excerpts });
-  await books.click("book-bookmark-prev", { action: "books_page", delta: -2 });
+  await books.click("book-bookmark-prev", { action: "books_locate", id:b.id, revision:current.revision, position:0 });
   await books.click("book-bookmark-next");
   await books.click("book-excerpt-return");
   await books.load({ shelf: [b, c], current: marked, available, excerpts });
@@ -616,8 +616,8 @@ async function verifyNotesLookup() {
 
 async function verifyExcerptSource() {
   const books = open("books");
-  const original = { id: "a".repeat(16), title: "Journeys", name: "first.txt", passages: 8 };
-  const other = { ...original, id: "b".repeat(16), name: "second.txt" };
+  const original = { id: "a".repeat(16), context:"a".repeat(64), revision:"a".repeat(64), title: "Journeys", name: "first.txt", passages: 8 };
+  const other = { ...original, id: "b".repeat(16), context:"b".repeat(64), revision:"b".repeat(64), name: "second.txt" };
   const note = { index: 0, title: original.title, passage: 2, text: "North", revision: "a".repeat(64) };
   const current = { ...other, position: 1, text: "South" };
   await books.load({ shelf: [original, other], current, excerpts: [note] });
@@ -628,7 +628,7 @@ async function verifyExcerptSource() {
   await books.click("book-excerpt-return");
   await books.load({ shelf: [other, original], current: { ...original, position: 6 }, excerpts: [note] });
   await books.click("book-excerpt-open");
-  await books.click("book-excerpt-return", { action: "books_page", delta: -5 });
+  await books.click("book-excerpt-return", { action: "books_locate", id:original.id, revision:original.revision, position:1 });
   await books.load({ shelf: [other], current, excerpts: [note] });
   books.rendered("Source unavailable. You can still export this excerpt.");
   await books.click("book-excerpt-open");
@@ -837,5 +837,32 @@ console.log("Foundation media control contracts passed");
   await books.click("book-save-note");
   await books.load({...value, current:{...current, id:"f".repeat(16), revision:"f".repeat(64), annotation:null}});
   await books.click("book-save-note");
+  books.clean();
+}
+
+// Same source bytes can render differently as TXT and Markdown. An old
+// context-free excerpt must not navigate the replacement interpretation.
+{
+  const books = open("books");
+  const raw = "8".repeat(64), rendered = "9".repeat(64), id = raw.slice(0, 16);
+  await books.load({
+    shelf:[{id, context:rendered, title:"Markdown heading", author:"", name:"same.md", passages:2}],
+    current:{id, revision:rendered, title:"Markdown heading", author:"", chapter:"Heading", position:1, passages:2, text:"Rendered Markdown body"},
+    excerpts:[{index:0, revision:raw, title:"same.txt", chapter:"Section 1", passage:1, text:"# Heading from original TXT"}],
+    available:[],
+  });
+  await books.click("book-excerpt-return");
+  books.clean();
+}
+
+{
+  const books = open("books");
+  const id = "7".repeat(16), revision = "6".repeat(64);
+  await books.load({shelf:[{id, context:revision, title:"Old notes", name:"old.txt", passages:1}],
+    current:{id, revision, position:0, passages:1, text:"Current interpretation", annotationLegacy:true,
+      annotation:{legacyContextUnavailable:true}}, excerpts:[], available:[]});
+  books.rendered("Earlier notes are retained. Their book format could not be verified, so they have not been applied.");
+  await books.click("book-highlight");
+  await books.click("book-edit-note");
   books.clean();
 }
