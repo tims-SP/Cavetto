@@ -1816,6 +1816,7 @@ impl Workspace {
                 self.status = "Save already in progress".into();
             }
             (BOARD, SaveAs { id }) if self.board.excerpt(&id).is_some() => {
+                if self.picker.is_some() {self.cancel();}
                 let board_storage = operation.ok_or(provider_storage::DENIED)?;
                 if !self.provider_allowed(provider_access::Link::BooksCollect) {return Err("Books sharing is off".into());}
                 let source_storage = self.provider_storage(BOOKS, ())?;
@@ -1855,6 +1856,7 @@ impl Workspace {
                 self.status = "Choose a destination".into();
             }
             (BOARD, SaveAs { id }) if self.board.as_slice().contains(&id) => {
+                if self.picker.is_some() {self.cancel();}
                 let Some(index) = self.articles.iter().position(|a| a.id == id) else {
                     self.status = "Source changed or missing. Reopen the article in Reader.".into();
                     return Ok(());

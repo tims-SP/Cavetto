@@ -395,6 +395,13 @@ fn compiled_books_collects_source_snapshot_with_independent_permission() -> Resu
     // prepared under the retired handle, even though the connection is allowed.
     input(&mut app, &mut runtime, "save-as", "click", Value::Null)?;
     assert_eq!(app.active, FILES);
+    let board_owner = app.apps[&BOARD].subject.clone();
+    let files_owner = app.apps[&FILES].subject.clone();
+    let old_lease = app.picker.as_ref().unwrap().lease.clone();
+    let obsolete = app.core.exchange().request_save(&board_owner, &files_owner, &old_lease)?;
+    app.apply(&mut runtime, BOARD, Action::SaveAs{id:key.clone()})?;
+    app.publish(&mut runtime)?;
+    assert!(app.core.exchange().accept_save(&files_owner, obsolete).is_err(), "replaced Books chooser retained its delegated source offer");
     assert_eq!(app.provider_payload(FILES)?.unwrap()["picker"], original["excerpts"][0]["title"]);
     app.core.gateway(&books_owner)?.revoke(books_owner.generation(), "storage.app")?;
     app.core.gateway(&books_owner)?.grant(books_owner.generation(), "storage.app", serde_json::from_value(json!({"kind":"session"})).map_err(|e| e.to_string())?)?;
@@ -408,6 +415,10 @@ fn compiled_books_collects_source_snapshot_with_independent_permission() -> Resu
     lock.lock().map_err(|e| e.to_string())?;
     input(&mut app, &mut runtime, "save-documents", "click", Value::Null)?;
     assert!(app.saving());
+    let admitted = app.active_task.as_ref().unwrap().0.clone();
+    app.apply(&mut runtime, BOARD, Action::SaveAs{id:reader.clone()})?;
+    assert_eq!(app.active_task.as_ref().unwrap().0, admitted, "new intent retired confirmed work");
+    assert!(app.picker.is_none());
     app.apply(&mut runtime, SHELL, Action::Workspace {section:workspace::Section::Apps})?;
     app.publish(&mut runtime)?;
     access(&mut app, &mut runtime, "provider-collect-revoke")?;
@@ -445,6 +456,11 @@ fn compiled_books_collects_source_snapshot_with_independent_permission() -> Resu
     app.publish(&mut runtime)?;
     input(&mut app, &mut runtime, "board-next", "click", Value::Null)?;
     input(&mut app, &mut runtime, "save-as", "click", Value::Null)?;
+    let old_lease = app.picker.as_ref().unwrap().lease.clone();
+    let obsolete = app.core.exchange().request_save(&board_owner, &files_owner, &old_lease)?;
+    app.apply(&mut runtime, BOARD, Action::SaveAs{id:reader.clone()})?;
+    app.publish(&mut runtime)?;
+    assert!(app.core.exchange().accept_save(&files_owner, obsolete).is_err(), "replaced Reader chooser retained its delegated source offer");
     let lock = fs::File::options().read(true).write(true).open(home.join(".save.lock")).map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
     input(&mut app, &mut runtime, "save-archive", "click", Value::Null)?;
@@ -502,7 +518,11 @@ fn compiled_books_collects_source_snapshot_with_independent_permission() -> Resu
     let large_key = large["excerpts"][1]["key"].as_str().unwrap().to_owned();
     app.apply(&mut runtime, BOOKS, Action::BooksCollect {index:1,key:large_key.clone()})?;
     let complete_snapshot = fs::read(&board_file).map_err(|e| e.to_string())?;
+    app.apply(&mut runtime, BOARD, Action::SaveAs{id:key.clone()})?;
+    let old_lease = app.picker.as_ref().unwrap().lease.clone();
+    let obsolete = app.core.exchange().request_save(&board_owner, &files_owner, &old_lease)?;
     app.apply(&mut runtime, BOARD, Action::SaveAs{id:format!("excerpt:{large_key}")})?;
+    assert!(app.core.exchange().accept_save(&files_owner, obsolete).is_err(), "failed new preflight left an older chooser redeemable");
     assert!(app.status.contains("Files save limit"));
     assert!(app.picker.is_none() && !app.saving());
     assert_eq!(fs::read(&board_file).map_err(|e| e.to_string())?, complete_snapshot);
