@@ -227,6 +227,11 @@ impl WorkspacePoll {
     }
 }
 
+#[cfg(feature = "devtools")]
+pub(super) type DependencyConsumer = Arc<dyn Fn(u64, &str) -> Result<Option<Value>, String> + Send + Sync>;
+#[cfg(feature = "devtools")]
+pub(super) type DependencySlot = Arc<Mutex<Option<DependencyConsumer>>>;
+
 #[derive(Default)]
 pub(super) struct HostServices {
     pub limits: Option<crate::LaunchLimits>,
@@ -234,6 +239,8 @@ pub(super) struct HostServices {
     pub node_artifacts: Vec<String>,
     #[cfg(feature = "devtools")]
     pub tools: DevTools,
+    #[cfg(feature = "devtools")]
+    pub dependency: DependencySlot,
     pub input_observer: Option<cavetto_runtime::HostInputObserver>,
     pub source: Option<BundleSource>,
 }
@@ -246,6 +253,8 @@ struct App {
     picker: picker::Picker,
     poll: WorkspacePoll,
     media_tick: Option<media_tick::PaintedVideo>,
+    #[cfg(feature = "devtools")]
+    dependency: DependencySlot,
     input_observer: Option<cavetto_runtime::HostInputObserver>,
     data_root: PathBuf,
     generation: u64,
@@ -364,7 +373,33 @@ impl App {
         Some(Duration::ZERO)
     }
 
+    #[cfg(feature = "devtools")]
+    fn drain_dependencies(&mut self) -> Result<(), String> {
+        if self.workspace.is_some() { return Ok(()); }
+        let Some(consume) = self.dependency.lock().clone() else { return Ok(()); };
+        self.core.dev_call(self.target, c"__cavettoSetDependencyBridge", json!({"enabled":true}))?;
+        let requests: Vec<Value> = serde_json::from_str(&self.core.dev_call(self.target, c"__cavettoTakeDependencyCalls", json!({}))?).map_err(|error|error.to_string())?;
+        if requests.len() > 16 { return Err("too many dependency requests".into()); }
+        for request in requests {
+            let id = request["id"].as_u64().ok_or("invalid dependency request")?;
+            let port = request["port"].as_str().filter(|port| *port == "settings.storage").ok_or("dependency port denied")?;
+            let result = consume(self.generation, port);
+            let response = match result { Ok(value)=>json!({"id":id,"value":value}),Err(error)=>json!({"id":id,"error":error}) };
+            self.core.dev_call(self.target, c"__cavettoResolveDependencyCall", response)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "devtools")]
+    fn reject_dependencies(&mut self) {
+        if self.workspace.is_none() && self.dependency.lock().is_some() {
+            let _ = self.core.dev_call(self.target, c"__cavettoRejectDependencyCalls", json!({}));
+        }
+    }
+
     fn publish(&mut self, start: Option<Instant>) -> Result<(), String> {
+        #[cfg(feature = "devtools")]
+        self.drain_dependencies()?;
         let timing = start.map(|t| (t, t.elapsed().as_micros() as u64));
         #[cfg(feature = "devtools")]
         let updates = self.tools.collect(&mut self.core, self.target)?;
@@ -413,6 +448,8 @@ impl App {
         if generation != self.generation + 1 {
             return Err("stale reload generation".into());
         }
+        #[cfg(feature = "devtools")]
+        self.reject_dependencies();
         let authorize = || commit.send(()).map_err(|_| "hot reload cancelled");
         match bundle {
             RuntimeBundle::App(bundle) if self.workspace.is_none() => {
@@ -949,6 +986,8 @@ pub(super) fn spawn(
                     picker,
                     poll: WorkspacePoll::default(),
                     media_tick: None,
+                    #[cfg(feature = "devtools")]
+                    dependency: services.dependency,
                     input_observer: services.input_observer,
                     data_root,
                     generation: 1,
@@ -988,7 +1027,7 @@ pub(super) fn spawn(
                         app.handle(command);
                     }
                     #[cfg(feature = "devtools")]
-                    app.tools.control.lock().take();
+                    { app.reject_dependencies(); app.tools.control.lock().take(); }
                     if let Some(workspace) = app.workspace.take() {
                         workspace.close(&mut app.core);
                     }

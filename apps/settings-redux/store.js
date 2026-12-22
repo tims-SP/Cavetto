@@ -5,7 +5,7 @@ import {
   createCavettoReduxMiddleware,
   registerCavettoReduxStore,
 } from "../../packages/cavetto-devtools-redux/index.js";
-import { getActiveHostOverride } from "../../shared/scene.js";
+import { consumeHostOverride } from "../../shared/scene.js";
 
 export const initialSettingsState = {
   theme: "dark",
@@ -164,23 +164,14 @@ export function createSettingsReduxApp(options = {}) {
       meta: { isRetry, endpoint: snap.endpoint },
     });
 
-    // Respect live host/storage overrides OR deliberate first-save transient fault.
-    const storageOverride = getActiveHostOverride("settings.storage");
-    if (storageOverride) {
-      const behavior = storageOverride.behavior || storageOverride;
-      const faultObj = typeof storageOverride.fault === "object" && storageOverride.fault !== null ? storageOverride.fault : null;
-      if (faultObj || behavior.fault || behavior.kind === "fault" || behavior.mode === "error") {
-        const msg = String(faultObj?.error_message || behavior.message || "Injected storage fault override");
-        store.dispatch(saveFailed(msg));
-        correlateListenerTask(mw, {
-          taskId,
-          actionType: saveFailed.type,
-          phase: "rejected",
-          requestSeq: snap.saveAttemptCount,
-          meta: { error: msg, provenance: "storage_override" },
-        });
-        return { ok: false, error: msg };
-      }
+    // Consume controller-installed storage faults in the Runtime, never in a JS mirror.
+    try {
+      await consumeHostOverride("settings.storage");
+    } catch (error) {
+      const msg = String(error?.message || error);
+      store.dispatch(saveFailed(msg));
+      correlateListenerTask(mw, {taskId, actionType:saveFailed.type, phase:"rejected", requestSeq:snap.saveAttemptCount, meta:{error:msg,provenance:"storage_override"}});
+      return {ok:false,error:msg};
     }
 
     const injectTransient = snap.faultOnFirstSave && snap.saveAttemptCount === 1 && !isRetry;

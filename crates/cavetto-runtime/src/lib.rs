@@ -27,6 +27,7 @@ pub mod update;
 pub use cavetto_evidence_store::visual;
 pub use cavetto_control::{write_private_record, ControlPublication};
 
+mod controlled_dependency;
 pub use coverage::{CoverageLedger, CoverageState};
 pub use debugger::{
     BreakpointEntry,
@@ -2666,7 +2667,7 @@ impl CavettoRuntime {
                         return Err(("HOST_OVERRIDE_ERROR", e, false));
                     }
                 };
-                if let Err(e) = self.test_control.install_override(&ctx, spec.clone()) {
+                if let Err(e) = self.test_control.install_override_bound(&ctx, spec.clone(), Some(&rec.intervention_id)) {
                     let _ = self.host.remove_host_override(&spec.override_id);
                     let _ = self.intervention.mark_revoked(&ctx, &rec.intervention_id, &format!("test_control install failed: {e}"));
                     return Err(("TEST_CONTROL_ERROR", e, false));
