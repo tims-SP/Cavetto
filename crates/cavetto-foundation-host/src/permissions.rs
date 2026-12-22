@@ -1661,6 +1661,7 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
         control_available: false,
         provider_access_available: false,
         android_connections_available: false,
+        ios_connections_available: false,
         file_picker_available: false,
         installed: selected,
     };

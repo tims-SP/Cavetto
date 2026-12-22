@@ -372,10 +372,10 @@ impl Workspace {
             .is_ok_and(|connection| connection.allowed(&mut self.core))
     }
 
-    // Android's embedded article workflow does not opt into desktop role management.
+    // Mobile hosts can expose built-in article links independently of desktop role management.
     // Use the same list for navigation, Apps controls and request admission.
     fn reviewable_connections(&self) -> &'static [Link] {
-        if self.dashboard.android_connections() {
+        if self.dashboard.android_connections() || self.dashboard.ios_connections() {
             &[Link::Collect, Link::Save]
         } else if self.dashboard.provider_management() {
             &Link::ALL

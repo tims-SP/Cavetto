@@ -71,6 +71,8 @@ pub struct DesktopContext {
     pub provider_access_available: bool,
     /// Embedded Android Foundation can review its article links with verified native input.
     pub android_connections_available: bool,
+    /// The bundled iOS workspace can review its built-in article links.
+    pub ios_connections_available: bool,
     /// Preflight for offering an optional role update. Grants no authority.
     pub file_picker_available: bool,
     pub installed: Vec<InstalledSummary>,
@@ -202,6 +204,10 @@ impl Dashboard {
 
     pub(super) fn android_connections(&self) -> bool {
         self.context.platform == "android" && self.context.android_connections_available
+    }
+
+    pub(super) fn ios_connections(&self) -> bool {
+        self.context.platform == "ios" && self.context.ios_connections_available
     }
 
     pub(super) fn provider_management(&self) -> bool {
@@ -344,6 +350,7 @@ impl Workspace {
             && previous.control_available == current.control_available
             && previous.provider_access_available == current.provider_access_available
             && previous.android_connections_available == current.android_connections_available
+            && previous.ios_connections_available == current.ios_connections_available
             && previous.file_picker_available == current.file_picker_available
             && previous.platform == current.platform
         {
