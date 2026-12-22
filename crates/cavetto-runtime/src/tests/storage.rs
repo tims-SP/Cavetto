@@ -3,7 +3,17 @@
 use super::*;
 
 #[derive(Default)]
-struct StorageHost(Mutex<Vec<Value>>);
+struct StorageHost(Mutex<Vec<Value>>, Option<&'static str>);
+
+impl StorageHost {
+    fn mutation(&self, call: Value) -> Result<Value, String> {
+        self.0.lock().push(call);
+        match self.1 {
+            Some(message) => Err(message.into()),
+            None => Ok(Value::Null),
+        }
+    }
+}
 
 impl HostDriver for StorageHost {
     fn storage_usage(&self) -> Result<Value, String> {
@@ -12,18 +22,15 @@ impl HostDriver for StorageHost {
     }
 
     fn storage_cleanup(&self, scope: &str, app: Option<&str>) -> Result<Value, String> {
-        self.0.lock().push(json!(["cleanup", scope, app]));
-        Ok(Value::Null)
+        self.mutation(json!(["cleanup", scope, app]))
     }
 
     fn storage_export_home(&self, dest: &str, paths: Option<&[String]>) -> Result<Value, String> {
-        self.0.lock().push(json!(["export", dest, paths]));
-        Ok(Value::Null)
+        self.mutation(json!(["export", dest, paths]))
     }
 
     fn storage_uninstall(&self, app: &str, level: &str) -> Result<Value, String> {
-        self.0.lock().push(json!(["uninstall", app, level]));
-        Ok(Value::Null)
+        self.mutation(json!(["uninstall", app, level]))
     }
 
     fn snapshot_scene(&self) -> Scene {
@@ -212,5 +219,70 @@ fn storage_selection_is_validated_before_any_host_call() {
             json!({"app":id,"level":level}),
             json!(["uninstall", id, level]),
         );
+    }
+}
+
+#[test]
+fn storage_mutations_preserve_admission_outcomes_and_preview_denials() {
+    use cavetto_control::{ControlPrincipal, ControlTarget, LeaseRole};
+    use cavetto_scene_mutation::ui_backend::UiInputPermit;
+
+    let observer = ControlPrincipal {
+        principal_id: "observer".into(),
+        max_role: LeaseRole::Observer,
+    };
+    for (method, valid, invalid, preview) in [
+        (
+            "storage.cleanup",
+            json!({"scope":"app_caches","app":"synthetic"}),
+            json!({"scope":"unknown"}),
+            "UNSUPPORTED_CAPABILITY: storage.cleanup requires a Foundation workspace",
+        ),
+        (
+            "storage.uninstall",
+            json!({"app":"synthetic","level":"retain"}),
+            json!({"app":""}),
+            "UNSUPPORTED_CAPABILITY: Web Preview cannot retire individual applications",
+        ),
+        (
+            "storage.export",
+            json!({"destDir":"out","paths":["synthetic.txt"]}),
+            json!({"destDir":""}),
+            "UNSUPPORTED_CAPABILITY: browser sandbox cannot write directly to arbitrary host filesystem destDir",
+        ),
+    ] {
+        for (message, expected) in [
+            (preview, "UNSUPPORTED_CAPABILITY"),
+            (UiInputPermit::EXPIRED, "HOST_ACTION_EXPIRED"),
+            (UiInputPermit::UNKNOWN, "HOST_ACTION_RESULT_UNKNOWN"),
+            ("invalid path: HOST_ACTION_RESULT_UNKNOWN", "INVALID_ARGUMENT"),
+            ("HOST_ACTION_EXPIRED_EXTRA: invalid", "INVALID_ARGUMENT"),
+        ] {
+            let host = Arc::new(StorageHost(Mutex::default(), Some(message)));
+            let (_dir, rt) = make_runtime_with_host(host.clone());
+            let request = |method: &str, params, lease_epoch| RuntimeRequest {
+                request_id: String::new(),
+                principal_id: "controller".into(),
+                lease_epoch,
+                method: method.into(),
+                params,
+            };
+            let lease = rt.handle_request(request("session.lease.acquire", json!({}), None));
+            let epoch = Some(lease["data"]["lease_epoch"].as_u64().unwrap());
+            for params in [valid.clone(), invalid.clone()] {
+                let denied = rt.handle_authenticated(&observer, request(method, params, epoch)).unwrap_err();
+                assert_eq!(denied["error"]["code"], "PERMISSION_DENIED");
+            }
+            let bad = rt.handle_request(request(method, invalid.clone(), epoch));
+            assert_eq!(bad["error"]["code"], "INVALID_ARGUMENT");
+            assert!(host.0.lock().is_empty());
+
+            let result = rt.handle_request(request(method, valid.clone(), epoch));
+            assert_eq!(result["ok"], false);
+            assert_eq!(result["error"]["code"], expected, "{method}: {message}");
+            assert_eq!(result["error"]["message"], message);
+            assert_eq!(result["error"]["retryable"], false);
+            assert_eq!(host.0.lock().len(), 1, "{method} must not be replayed");
+        }
     }
 }
