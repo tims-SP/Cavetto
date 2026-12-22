@@ -111,6 +111,14 @@ The shared [six-platform decision and outstanding checks](../feature-catalog.md)
 
 For offline builds, use the [cache instructions](../../../README.md#run-cavetto-from-source). For redistribution, include the matching Cavetto source, FFmpeg source and any changes, license text and a tested relinking path. The generated notices and download URLs alone do not close this release requirement. See the [native and WASI comparison](../../evidence/rune-linux-2026-12-19/static-decoder/README.md) for fixture generation, exact build commands and measured AAC differences.
 
+## Android Images camera upgrade
+
+On Android, an existing exact bundled Images v1 installation offers **Check camera upgrade** in Images. Review **Update Images** or **Cancel update**. Only a current native click may confirm the reviewed installation; RPC input, a stale view, a replaced installation or a different generation cannot confirm it. Startup does not upgrade an existing role. Confirmation replaces only the known built-in declarations with Images v2; the image index, original images and edits stay in place. A disabled or removed installation is not silently restored.
+
+Updating declarations grants no camera or sharing permission. Choose **Take photo**, then confirm the native camera dialog and Android permission separately. Cancelling or denying the OS prompt saves no photo. After OS denial, choose **Take photo** again for a fresh native confirmation and, where Android permits it, another OS prompt. Android may require its system settings after repeated denial. An existing explicit application revocation is not restored by this retry. Non-Android hosts do not receive these upgrade controls.
+
+Portable Core/package and compiled Images UI tests check identity, review expiry, unchanged data and request presentation. Android compilation, real native input, OS denial/retry and old-data upgrade still require a matching APK and device run; portable checks do not establish those results.
+
 ## Acceptance
 
 ```sh

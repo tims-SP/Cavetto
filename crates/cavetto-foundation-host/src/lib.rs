@@ -340,6 +340,12 @@ enum Action {
     HomeReset,
     #[cfg(target_os = "android")]
     ImagesCapture {},
+    #[cfg(target_os = "android")]
+    ReviewImagesCameraUpdate {},
+    #[cfg(target_os = "android")]
+    ConfirmImagesCameraUpdate {},
+    #[cfg(target_os = "android")]
+    CancelImagesCameraUpdate {},
     ImagesImport {
         path: String,
     },
@@ -632,6 +638,57 @@ fn activate_core_app(core: &mut Core, app: &str) -> Result<Subject, String> {
     })
 }
 
+#[cfg(any(target_os = "android", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AndroidImagesCameraIntent { Review, Confirm, Cancel }
+
+/// Opaque one-shot request created from the current Images surface and consumed
+/// only after the host has checked that the click came from native input.
+#[cfg(any(target_os = "android", test))]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AndroidImagesCameraUpdateRequest {
+    intent: AndroidImagesCameraIntent,
+    caller: Subject,
+    revision: u64,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl AndroidImagesCameraUpdateRequest {
+    fn matches(&self, revision: u64, subject: Option<&Subject>) -> bool {
+        self.revision == revision && self.caller.is_live() && subject == Some(&self.caller)
+    }
+}
+
+// Android's built-in Images v1 has exactly this payload and no camera declaration.
+// Construct both profiles on any test host; neither profile grants permission.
+#[cfg(any(target_os = "android", test))]
+fn android_images_manifest(version: u64) -> Result<Manifest, String> {
+    if !matches!(version, 1 | 2) {
+        return Err("unsupported Images camera version".into());
+    }
+    let mut manifest = bundled_manifest("images")?;
+    manifest.version = version;
+    manifest.capabilities.retain(|id| id != "media.camera");
+    if version == 2 {
+        manifest.capabilities.push("media.camera".into());
+    }
+    Ok(manifest)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn android_images_installation(
+    core: &Core,
+    owner: &Subject,
+) -> Option<cavetto_core::install::InstallReview> {
+    let record = core.review_installation("images").ok()??;
+    let status = record.status();
+    let manifest = android_images_manifest(1).ok()?;
+    (owner.app() == "images" && owner.version() == 1 && status.enabled
+        && !status.needs_confirmation && status.version == Some(1) && status.highest <= 2
+        && core.matches_active_package(owner, &manifest, b"images:images:foundation") == Ok(true))
+        .then_some(record)
+}
+
 fn task_phase_name(snap: &cavetto_core::tasks::Snapshot) -> &'static str {
     match &snap.status {
         Status::Accepted => "waiting",
@@ -705,6 +762,8 @@ pub struct Workspace {
     books_update_status: Option<String>,
     #[cfg(target_os = "android")]
     camera: Option<android_camera::Session>,
+    #[cfg(target_os = "android")]
+    images_camera_review: Option<(cavetto_core::install::InstallReview, Subject)>,
     video_access: Option<AppStorageLease>,
     projections: provider_storage::Projections,
     storage_waker: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
@@ -848,6 +907,8 @@ impl Workspace {
                 books_update_status: None,
                 #[cfg(target_os = "android")]
                 camera: None,
+                #[cfg(target_os = "android")]
+                images_camera_review: None,
                 video_access: None,
                 projections: provider_storage::Projections::default(),
                 storage_waker: None,
@@ -1335,6 +1396,9 @@ impl Workspace {
             #[cfg(target_os = "android")]
             IMAGES => {
                 let mut data = self.media.images.payload(&self.root);
+                data["cameraUpdate"] = json!(if self.images_camera_installation().is_some() {
+                    Some(if self.images_camera_review.is_some() { "confirm" } else { "available" })
+                } else { None });
                 data["cameraAvailable"] = json!(self.camera.is_none()
                     && android_camera::available(&self.core));
                 Ok(Some(data))
@@ -1779,6 +1843,115 @@ impl Workspace {
             return self.publish_shell(runtime, Publication::LocalActiveInput);
         }
         self.publish(runtime)
+    }
+
+    #[cfg(target_os = "android")]
+    fn images_camera_installation(&self) -> Option<cavetto_core::install::InstallReview> {
+        android_images_installation(&self.core, &self.apps.get(&IMAGES)?.subject)
+    }
+
+    #[cfg(target_os = "android")]
+    fn accepts_images_camera_update(&self, intent: AndroidImagesCameraIntent) -> bool {
+        self.active == IMAGES && self.dashboard.section == workspace::Section::Home
+            && self.camera.is_none() && !self.saving() && self.picker.is_none()
+            && self.library.request.is_none() && !self.feed.selecting() && !self.access.reviewing()
+            && self.images_camera_installation().is_some()
+            && (intent == AndroidImagesCameraIntent::Review) == self.images_camera_review.is_none()
+    }
+
+    #[cfg(target_os = "android")]
+    fn images_camera_update_request(
+        &self,
+        owner: usize,
+        event: &HostEvent,
+        action: &Action,
+    ) -> Result<Option<AndroidImagesCameraUpdateRequest>, String> {
+        use cavetto_scene_mutation::contract::EventPhase;
+        let (intent, id) = match action {
+            Action::ReviewImagesCameraUpdate {} => (AndroidImagesCameraIntent::Review, "image-camera-update-review"),
+            Action::ConfirmImagesCameraUpdate {} => (AndroidImagesCameraIntent::Confirm, "image-camera-update-confirm"),
+            Action::CancelImagesCameraUpdate {} => (AndroidImagesCameraIntent::Cancel, "image-camera-update-cancel"),
+            _ => return Ok(None),
+        };
+        let denied = "Images camera update expired or unavailable";
+        let node = self.scene.node(event.target_node_id).ok_or(denied)?;
+        if owner != IMAGES || !self.accepts_images_camera_update(intent)
+            || event.event_type != "click" || event.phase != EventPhase::Target
+            || event.origin_node_id.is_some()
+            || !self.scene.matches_surface_control(event.target_node_id, id, event.scene_revision)
+            || node.name != "button" || node.attrs.get("disabled").and_then(Value::as_bool) == Some(true)
+        { return Err(denied.into()); }
+        Ok(Some(AndroidImagesCameraUpdateRequest {
+            intent,
+            caller: self.apps[&IMAGES].subject.clone(),
+            revision: self.scene.revision().checked_add(1).ok_or(denied)?,
+        }))
+    }
+
+    /// Consume the host-verified native gesture once, after the dispatch publication.
+    #[cfg(target_os = "android")]
+    pub fn apply_android_images_camera_update(
+        &mut self,
+        runtime: &mut Runtime,
+        request: AndroidImagesCameraUpdateRequest,
+    ) -> Result<(), String> {
+        let denied = "Images camera update expired or unavailable";
+        if !request.matches(self.scene.revision(), self.apps.get(&IMAGES).map(|app| &app.subject))
+            || !self.accepts_images_camera_update(request.intent)
+        { return Err(denied.into()); }
+        match request.intent {
+            AndroidImagesCameraIntent::Review => {
+                let record = self.images_camera_installation().ok_or(denied)?;
+                self.images_camera_review = Some((record, request.caller));
+                self.media.images.status = "Review Images camera declarations. Your library is unchanged.".into();
+            }
+            AndroidImagesCameraIntent::Cancel => {
+                self.images_camera_review.take().ok_or(denied)?;
+                self.media.images.status = "Images unchanged.".into();
+            }
+            AndroidImagesCameraIntent::Confirm => {
+                // Identical reinstalls and generation changes invalidate a displayed review.
+                let (record, subject) = self.images_camera_review.take().ok_or(denied)?;
+                if subject != request.caller || self.images_camera_installation().as_ref() != Some(&record)
+                { return Err(denied.into()); }
+                let selected = install_bundled(&mut self.core, "images");
+                if selected.is_err() && subject.is_live() {
+                    self.media.images.status = "Update failed. Previous Images is still active.".into();
+                    return self.publish(runtime);
+                }
+                let updated = selected.is_ok() && self.bind_android_images_camera(runtime, 2).is_ok();
+                if !updated {
+                    self.core.close("images");
+                    if self.core.install_status("images").map_err(|_| denied)?
+                        .is_some_and(|status| status.version == Some(2))
+                    { self.core.rollback("images")?; }
+                    self.bind_android_images_camera(runtime, 1)?;
+                }
+                // Preserve the media index and files. No permission/sharing policy is changed.
+                self.media.images.status = if updated {
+                    "Images updated. Library unchanged. Take photo still requires camera confirmation."
+                } else { "Update failed. Previous Images was restored." }.into();
+            }
+        }
+        self.publish(runtime)
+    }
+
+    #[cfg(target_os = "android")]
+    fn bind_android_images_camera(&mut self, runtime: &Runtime, version: u64) -> Result<(), String> {
+        let target = self.apps[&IMAGES].target;
+        let manifest = android_images_manifest(version)?;
+        let subject = self.core.activate("images", |release| {
+            if release.publisher != "cavetto" || release.version != version
+                || release.artifact != b"images:images:foundation"
+            { return Err("unexpected Images camera release".into()); }
+            Ok(())
+        })?;
+        if !self.core.matches_active_package(&subject, &manifest, b"images:images:foundation")? {
+            return Err("unexpected Images camera declarations".into());
+        }
+        let mount = self.core.presentation().mount(&subject, runtime.scene(target)?.clone(), true)?;
+        self.apps.insert(IMAGES, Mounted { target, subject, mount });
+        Ok(())
     }
 
     fn change_board(&mut self, runtime: &mut Runtime, change: Value) -> Result<(), String> {
@@ -2635,6 +2808,8 @@ impl Workspace {
 
 #[cfg(test)]
 mod permissions;
+#[cfg(test)]
+mod android_images_upgrade_tests;
 
 #[cfg(test)]
 mod video_binding_tests;
