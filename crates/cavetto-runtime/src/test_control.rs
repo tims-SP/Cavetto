@@ -843,6 +843,15 @@ impl TestControlEngine {
         if mode == RouteEntryMode::DeepLink || route_id.trim().is_empty() {
             return Err("UNSUPPORTED_CAPABILITY: expected a tab route, not a deep link or empty id".into());
         }
+        let target_matches = || {
+            let target = host.target_descriptor();
+            target.session_id == ctx.session_id
+                && target.process_instance_id == ctx.runtime_process_instance_id
+                && target.generation_id == ctx.generation_id
+        };
+        if !target_matches() {
+            return Err("Navigation host does not match the application session and generation".into());
+        }
         let selected = |scene: &cavetto_scene_mutation::Scene| {
             let node = scene.node(scene.find_by_public_id(route_id)?)?;
             if node.attrs.get("role")?.as_str()? != "tab" || node.attrs.get("disabled") == Some(&Value::Bool(true)) {
@@ -891,9 +900,15 @@ impl TestControlEngine {
             }
         };
         audit("activation_requested")?;
-        let confirmed = host.dispatch_host_input(&request).and_then(|outcome| {
+        let confirmed: Result<(), String> = (|| {
+            if !target_matches() || !before.same_producer(&host.snapshot_scene()) {
+                return Err("Navigation application changed before input dispatch".into());
+            }
+            let outcome = host.dispatch_host_input(&request)?;
             let after = host.snapshot_scene();
-            if outcome.route != "host_input" || !outcome.event_dispatched || !outcome.listener_invoked
+            // Scene revision numbers are local to one producer.
+            if !target_matches() || !before.same_producer(&after)
+                || outcome.route != "host_input" || !outcome.event_dispatched || !outcome.listener_invoked
                 || outcome.routed_public_id.as_deref() != Some(route_id) || !outcome.scene_committed
                 || outcome.scene_revision <= before.revision() || after.revision() < outcome.scene_revision
                 || selected(&after) != Some(true)
@@ -901,7 +916,7 @@ impl TestControlEngine {
                 return Err("Navigation was not confirmed by the application scene".into());
             }
             Ok(())
-        });
+        })();
         audit(if confirmed.is_ok() { "activated" } else { "activation_failed" })?;
         confirmed?;
 

@@ -22,7 +22,7 @@ Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed 
 - [`FTR-TST-003`](../feature-catalog.md#ftr-tst-003): Registered and dynamically supplied Lifecycle, Observability and Intervention Hooks.
 - [`FTR-TST-004`](../feature-catalog.md#ftr-tst-004): Optional Application Route Provider distinguishing User Navigation, Deep Link, and Test Entry modes.
 
-For `test_control.route.navigate` and Scenario `navigate`, supply the public ID of an enabled, inactive application tab. Both paths use Host input and require the requested tab to become selected in a newer committed [Scene](../../specs/scene-and-host.md) before updating route history. Test Entry also records the intervention request. Unknown routes, ordinary buttons and unsupported deep links cannot complete navigation.
+For `test_control.route.navigate` and Scenario `navigate`, supply the public ID of an enabled, inactive application tab. Both paths use Host input and require the requested tab to become selected in a newer committed [Scene](../../specs/scene-and-host.md) before updating route history. The Host must match the request's session, process, and generation. The newly selected Tab must be confirmed in a Scene from the original producer. Test Entry also records the intervention request. Unknown routes, ordinary buttons and unsupported deep links cannot complete navigation.
 
 ### Motion Test Control
 - [`FTR-TST-006`](../feature-catalog.md#ftr-tst-006): MotionDomain virtual-time and algorithm trajectory simulation; extend with actual timestamped Host input sequences for interactive replay (DT6). Motion-only simulation, direct framework invocation and actual Host input are distinct evidence categories.

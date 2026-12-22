@@ -1862,6 +1862,7 @@ impl CavettoRuntime {
                 Ok(("installed dependency override".into(), json!({ "ok": true }), vec![]))
             }
             "test_control.route.navigate" => {
+                let _code_change = self.code_change.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -1938,7 +1939,7 @@ impl CavettoRuntime {
                             "restart_app requires a new process and controller lease before the first scenario".into(), false));
                     }
                 }
-                let res = self.run_scenario(&s, &def, op_id).map_err(|e| ("SCENARIO_ERROR", e, false))?;
+                let res = self.run_scenario(&s, &def, op_id, _guard.as_ref()).map_err(|e| ("SCENARIO_ERROR", e, false))?;
                 Ok((res.summary.clone(), serde_json::to_value(&res).unwrap(), vec![]))
             }
 
@@ -5009,6 +5010,7 @@ impl CavettoRuntime {
         session: &SessionState,
         def: &ScenarioDefinition,
         op_id: &str,
+        code_change_guard: Option<&parking_lot::MutexGuard<'_, ()>>,
     ) -> Result<ScenarioResult, String> {
         let run_id = new_run_id();
         let started_at = chrono::Utc::now().to_rfc3339();
@@ -5112,6 +5114,7 @@ impl CavettoRuntime {
                     }
                 }
                 "navigate" => {
+                    let _route_guard = code_change_guard.is_none().then(|| self.code_change.lock());
                     let route = step.target_id.as_deref().unwrap_or_default();
                     match self.test_control.navigate(self.host.as_ref(), &ctx, route, json!({}), RouteEntryMode::TestEntry) {
                         Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
@@ -5619,6 +5622,8 @@ mod tests {
         motion: Mutex<cavetto_motion::MotionDomain>,
         clicks: Mutex<u64>,
         gesture_dispatch_times: Mutex<Vec<(String, std::time::Instant)>>,
+        route_target_identity: Mutex<Option<(String, String)>>,
+        route_scene_after_input: Mutex<Option<(Scene, bool)>>,
         supports_debug: bool,
         generation: Mutex<u64>,
         paint_confirmed: bool,
@@ -5664,6 +5669,8 @@ mod tests {
                 motion: Mutex::new(cavetto_motion::MotionDomain::default()),
                 clicks: Mutex::new(0),
                 gesture_dispatch_times: Mutex::new(Vec::new()),
+                route_target_identity: Mutex::default(),
+                route_scene_after_input: Mutex::default(),
                 supports_debug,
                 generation: Mutex::new(1),
                 paint_confirmed: true,
@@ -5783,6 +5790,12 @@ mod tests {
                         .as_array()
                         .unwrap(),
                 )?;
+                if let Some((after, advance_generation)) = self.route_scene_after_input.lock().take() {
+                    *sc = after;
+                    if advance_generation {
+                        *self.generation.lock() += 1;
+                    }
+                }
                 let rev = sc.revision();
                 let public_id = sc
                     .node(nid)
@@ -5883,10 +5896,12 @@ mod tests {
             self.trigger_hot_reload()
         }
         fn target_descriptor(&self) -> DebugTargetDescriptor {
+            let (session_id, process_instance_id) = self.route_target_identity.lock().clone()
+                .unwrap_or_else(|| ("sess".into(), "proc".into()));
             DebugTargetDescriptor {
-                session_id: "sess".into(),
+                session_id,
                 generation_id: format!("gen-{}", *self.generation.lock()),
-                process_instance_id: "proc".into(),
+                process_instance_id,
                 framework: "solid".into(),
                 engine: crate::EngineIdentity::SpiderMonkey {
                     engine_version: "test".into(),

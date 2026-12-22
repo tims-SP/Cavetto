@@ -167,6 +167,7 @@ fn run_phase(root: &std::path::Path, phase: &str) {
 fn missing_route_and_unconfirmed_click_never_change_history() {
     let host = Arc::new(MockHost::new(true));
     let (_dir, rt) = make_runtime_with_host(host.clone());
+    bind_route_target(&host, &rt);
     let epoch = acquire(&rt);
     let navigate = |id: &str, mode: &str| call(&rt, "test_control.route.navigate",
         json!({"routeId":id, "mode":mode}), epoch);
@@ -194,5 +195,60 @@ fn missing_route_and_unconfirmed_click_never_change_history() {
         let name = format!("test_control.intervention.{phase}");
         let events = rt.evidence.query_events(None, None, Some(&name), 2).unwrap();
         assert_eq!(events.len(), count);
+    }
+}
+
+fn bind_route_target(host: &MockHost, rt: &CavettoRuntime) {
+    let session = rt.session_snapshot();
+    *host.route_target_identity.lock() = Some((session.session_id, session.runtime_process_instance_id));
+}
+
+#[test]
+fn navigation_accepts_only_the_registered_tab_in_the_same_target() {
+    for scenario in [false, true] {
+        for (replace_scene, advance_generation) in [(false, false), (true, false), (false, true)] {
+            let host = Arc::new(MockHost::new(true));
+            let (_dir, rt) = make_runtime_with_host(host.clone());
+            bind_route_target(&host, &rt);
+            let epoch = acquire(&rt);
+            let register = [json!(["attr", 2, "role", "tab"]), json!(["attr", 2, "selected", false])];
+            host.scene.lock().apply_batch(&register).unwrap();
+            let mut after = if replace_scene {
+                let mut other = MockHost::new(true).scene.into_inner();
+                other.apply_batch(&register).unwrap();
+                other
+            } else {
+                host.scene.lock().clone()
+            };
+            after.apply_batch(&[json!(["attr", 2, "selected", true])]).unwrap();
+            *host.route_scene_after_input.lock() = Some((after, advance_generation));
+
+            let reply = if scenario {
+                call(&rt, "scenario.run", json!({
+                    "scenario_id":"route-receipt", "scenario_version":"1", "description":"target identity",
+                    "lifecycle_policy":"reuse_session", "steps":[{"action":"navigate","target_id":"save-btn"}],
+                    "assertions":[{"assertion_id":"present","kind":"element_exists","target_id":"status","expected":true}]
+                }), epoch)
+            } else {
+                call(&rt, "test_control.route.navigate", json!({"routeId":"save-btn","mode":"test_entry"}), epoch)
+            };
+            let confirmed = !replace_scene && !advance_generation;
+            assert_eq!(*host.clicks.lock(), 1);
+            if scenario {
+                assert_eq!(reply["data"]["steps"][0]["status"], if confirmed { "completed" } else { "failed" }, "{reply}");
+                assert_eq!(reply["data"]["outcome"], if confirmed { "passed" } else { "failed" }, "{reply}");
+            } else if confirmed {
+                assert_eq!(reply["ok"], true, "{reply}");
+            } else {
+                assert_eq!(reply["error"]["code"], "TEST_CONTROL_ERROR", "{reply}");
+            }
+            assert_eq!(rt.test_control.route().history.len(), if confirmed { 2 } else { 1 });
+            let phase = if confirmed { "activated" } else { "activation_failed" };
+            let events = rt.evidence.query_events(None, None, Some(&format!("test_control.intervention.{phase}")), 2).unwrap();
+            assert_eq!(events.len(), 1);
+            if !confirmed {
+                assert!(rt.evidence.query_events(None, None, Some("test_control.intervention.activated"), 2).unwrap().is_empty());
+            }
+        }
     }
 }
