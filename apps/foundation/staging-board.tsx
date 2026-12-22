@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
 import { start, Heading, Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
+import { BoardDocumentTransport } from "./board-document-transport.ts";
 import { Show, createMemo, createSignal } from "solid-js";
 
 interface BoardItem {
@@ -15,6 +16,8 @@ interface BoardState {
   unavailable?: boolean;
   storageDenied?: boolean;
 }
+
+const documents = new BoardDocumentTransport();
 
 start<BoardState>({ items: [] }, (state, request) => {
   const [titles, setTitles] = createSignal(false);
@@ -182,4 +185,4 @@ start<BoardState>({ items: [] }, (state, request) => {
       </Show>
     </column>
   );
-});
+}, {board_document:value => documents.receive(value)});

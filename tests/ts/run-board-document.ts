@@ -38,3 +38,67 @@ const huge = {...excerpt, snapshot:{...snapshot, text:"🙂".repeat(BOARD_BYTES 
 assert.throws(() => changeBoardDocument(encoded, {type:"collect", entry:huge}));
 assert.equal(boardByteLength("a中🙂"), 8);
 console.log("PASS Board v2: exact legacy order, typed source isolation, immutable snapshots, corruption and unchanged bounds");
+
+const {BoardDocumentTransport} = await import("../../apps/foundation/board-document-transport.ts");
+const transact = (document: string | undefined, change: unknown) => {
+  const transport = new BoardDocumentTransport();
+  const token = {generation:"vm-7", transaction:1, now:100};
+  const send = (value: Record<string, unknown>) => transport.receive({...token, ...value}) as Record<string, unknown>;
+  send({op:"begin", bytes:document === undefined ? 0 : boardByteLength(document), snapshot:document === undefined ? "missing" : revision});
+  function chunks(content: string) {
+    let offset = 0, text = "";
+    for (const char of content) {
+      if (boardByteLength(text + char) > 16384) {
+        send({op:"chunk", text, offset}); offset += boardByteLength(text); text = "";
+      }
+      text += char;
+    }
+    if (text) send({op:"chunk", text, offset});
+  }
+  if (document !== undefined) chunks(document);
+  send({op:"finish"});
+  const action = JSON.stringify(change);
+  send({op:"change", bytes:boardByteLength(action)});
+  chunks(action);
+  const descriptor = send({op:"finish"});
+  let output = "", offset = 0;
+  for (;;) {
+    const result = send({op:"pull", offset});
+    assert.equal(result.snapshot, document === undefined ? "missing" : revision);
+    assert.equal(typeof result.text, "string");
+    assert.ok(boardByteLength(result.text as string) <= 16384);
+    output += result.text;
+    offset = result.next as number;
+    if (result.done) break;
+  }
+  assert.equal(offset, descriptor.bytes);
+  send({op:"complete"});
+  assert.throws(() => send({op:"pull", offset}), "completed output is not replayable");
+  return output;
+};
+assert.equal(transact(original, {type:"collect", entry:excerpt}), encoded);
+const unicode = {...excerpt, snapshot:{...snapshot, text:"🙂中".repeat(10000)}};
+assert.equal(transact(undefined, {type:"collect", entry:unicode}), changeBoardDocument(undefined, {type:"collect", entry:unicode}));
+for (const invalid of [
+  {op:"finish"},
+  {op:"chunk", offset:1, text:"[]"},
+  {op:"chunk", offset:0, text:"\ud800"},
+  {op:"chunk", offset:0, text:"x".repeat(16385)},
+  {op:"chunk", offset:0, text:"[]", generation:"another-vm"},
+  {op:"chunk", offset:0, text:"[]", transaction:2},
+  {op:"chunk", offset:0, text:"[]", now:5101},
+  {op:"chunk", offset:0, text:"[]", now:99},
+  {op:"pull", offset:0},
+]) {
+  const bridge = new BoardDocumentTransport();
+  const token = {generation:"vm-7", transaction:1, now:100};
+  bridge.receive({...token, op:"begin", snapshot:revision, bytes:2});
+  assert.throws(() => bridge.receive({...token, ...invalid}));
+  assert.throws(() => bridge.receive({...token, op:"chunk", offset:0, text:"[]"}), "failed transaction cannot resume");
+}
+const replay = new BoardDocumentTransport();
+replay.receive({op:"begin", generation:"vm-7", transaction:1, now:100, snapshot:revision, bytes:2});
+replay.receive({op:"chunk", generation:"vm-7", transaction:1, now:101, text:"[]", offset:0});
+assert.throws(() => replay.receive({op:"chunk", generation:"vm-7", transaction:1, now:101, text:"[]", offset:0}));
+assert.throws(() => replay.receive({op:"begin", generation:"vm-7", transaction:1, now:102, snapshot:"missing", bytes:0}));
+console.log("PASS Board transport: bounded Unicode chunks, VM/transaction binding, ordered completion, replay/expiry fail closed");
