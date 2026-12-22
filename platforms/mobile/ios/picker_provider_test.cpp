@@ -25,4 +25,15 @@ int main() {
     assert(valid.done(4, CVPickerSelected, [] { return true; }, publish));
     assert(!valid.done(4, CVPickerSelected, [] { return true; }, publish));
     assert(publications == 1);
+    ProviderRequest no_stage(5, "lease-E", "gen-E");
+    assert(!no_stage.done(5, CVPickerSelected, [] { return true; }, publish));
+    ProviderRequest retired(6, "lease-F", "gen-F");
+    assert(retired.read(6, "lease-F", "gen-F", [] { return true; }, [](auto& bytes) { bytes.push_back(1); return CVPickerSelected; }) == CVPickerSelected);
+    assert(!retired.done(7, CVPickerSelected, [] { return true; }, publish));
+    assert(!retired.done(6, CVPickerCancelled, [] { return true; }, publish));
+    assert(!retired.done(6, CVPickerSelected, [] { return true; }, publish));
+    ProviderRequest invalid(0, "", "");
+    assert(invalid.read(0, "", "", [] { return true; }, [](auto&) { return CVPickerSelected; }) == CVPickerCancelled);
+    assert(publications == 1);
+
 }
