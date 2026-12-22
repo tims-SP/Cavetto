@@ -6,12 +6,15 @@ rune::android_main!(android_entry::start);
 #[cfg(any(all(target_os = "android", feature = "control-server"), test))]
 mod control_slot;
 #[cfg(any(target_os = "android", test))]
+mod profile_slot;
+#[cfg(any(target_os = "android", test))]
 mod session_lifetime;
 
 #[cfg(target_os = "android")]
 mod android_entry {
     #[cfg(feature = "control-server")]
     use super::control_slot::{ControlAttachment, ControlSlot, ControlWait};
+    use super::profile_slot::{ProfileReservation, ProfileStarts};
     use super::session_lifetime::{Admission, Retirement};
     use cavetto_dev_host::{start_host, BundleSource, HostRuntimeInit, JsQueue};
     use cavetto_rune_host_renderer::RuneUiBackend;
@@ -27,6 +30,7 @@ mod android_entry {
 
     #[cfg(feature = "control-server")]
     static DEV_CONTROL: ControlSlot = ControlSlot::new();
+    static PROFILE_STARTS: ProfileStarts = ProfileStarts::new();
 
     // The JNI entry returns before the first Surface exists. Tie both server
     // and JS ownership to the Rune view rather than a stack-local variable.
@@ -34,6 +38,9 @@ mod android_entry {
         #[cfg(feature = "control-server")]
         _control: Option<ControlAttachment<'static, cavetto_dev_host::control::ControlServer>>,
         _init: HostRuntimeInit,
+        // HostLifetime joins the JS owner and drops its Core before releasing
+        // this reservation. The TCP listener can finish before the store does.
+        _profile: ProfileReservation<'static>,
     }
 
     #[cfg(feature = "control-server")]
@@ -154,6 +161,12 @@ mod android_entry {
             .unwrap_or(false);
 
         let data_dir = files_dir.join(format!("cavetto-dev-data-{framework}"));
+        // Even a start that later loses store.lock may have already opened
+        // profile services. Keep a duplicate out before those writes.
+        let Some(profile) = PROFILE_STARTS.reserve(&data_dir) else {
+            log_info("CAVETTO_ANDROID_DEV_ERROR:profile is still owned by another session");
+            return;
+        };
         log_info(&format!(
             "CAVETTO_ANDROID_DEV_BOOT:framework={framework}:tls={use_tls}:data_dir={}",
             data_dir.display()
@@ -205,6 +218,7 @@ mod android_entry {
             #[cfg(feature = "control-server")]
             _control: None,
             _init: init,
+            _profile: profile,
         });
         let stop_wake = wake.clone();
         let session = Arc::new(Session {
