@@ -4,14 +4,36 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools import package_core, package_interactive
 from tools import verify_macos_package as macos
-from tools.tests.test_desktop_release import macho, universal
+
+
+def build_version(platform=1):
+    return struct.pack("<6I", 0x32, 24, platform, 0x0E0000, 0x0F0000, 0)
+
+
+def macho(cpu, *commands):
+    commands = commands or (build_version(),)
+    data = b"".join(commands)
+    return struct.pack("<8I", 0xFEEDFACF, cpu, 0, 2, len(commands), len(data), 0, 0) + data
+
+
+def universal(platform=1, wide=False):
+    x86 = macho(0x01000007, struct.pack("<4I", 0x24, 16, 0x0A0E00, 0x0B0000))
+    arm = macho(0x0100000C, build_version(platform))
+    first = 72 if wide else 48
+    fmt = ">IIQQI4x" if wide else ">5I"
+    return (struct.pack(">II", 0xCAFEBABF if wide else 0xCAFEBABE, 2)
+            + struct.pack(fmt, 0x01000007, 0, first, len(x86), 3)
+            + struct.pack(fmt, 0x0100000C, 0, first + len(x86), len(arm), 3)
+            + x86 + arm)
 
 
 class MacOSPackageTests(unittest.TestCase):
@@ -57,12 +79,13 @@ class MacOSPackageTests(unittest.TestCase):
         name = app + ('.debug' if debug else '')
         js = self.source / 'dist' / (name + '.js')
         self.put(js, f'console.log("{app}")'.encode())
+        profile = 'debug' if debug else 'release'
         metadata = {'artifact_digest': hashlib.sha256(js.read_bytes()).hexdigest(),
-                    'build_profile': 'debug' if debug else 'release'}
+                    'build_profile': profile, 'artifact_id': f'{app}:{profile}'}
         if debug:
             source_map = js.with_name(js.name + '.map')
             self.put(source_map, b'{"version":3}')
-            metadata.update(artifact_id=app + ':debug', sourcemap_file=source_map.name,
+            metadata.update(sourcemap_file=source_map.name,
                             sourcemap_digest=hashlib.sha256(source_map.read_bytes()).hexdigest())
         self.put(js.with_name(js.name + '.manifest.json'), json.dumps(metadata).encode())
 
@@ -183,6 +206,68 @@ class MacOSPackageTests(unittest.TestCase):
         path.write_bytes(universal())
         report = macos.verify(self.roots['app'], 'app', ['arm64', 'x86_64'])
         self.assertEqual(report['arches'], ['arm64', 'x86_64'])
+
+    def test_platform_is_checked_in_every_slice(self):
+        path = self.roots['app'] / 'Contents/MacOS/Cavetto'
+        for wide in (False, True):
+            with self.subTest(wide=wide):
+                path.write_bytes(universal(wide=wide))
+                macos.verify(self.roots['app'], 'app', ['arm64', 'x86_64'])
+                path.write_bytes(universal(platform=2, wide=wide))
+                with self.assertRaisesRegex(ValueError, 'macOS'):
+                    macos.verify(self.roots['app'], 'app', ['arm64', 'x86_64'])
+
+    def test_foreign_or_malformed_commands_cannot_launch(self):
+        for layout, relative in (('app', 'Contents/MacOS/Cavetto'), ('core', 'bin/cavetto-dev-host'),
+                                 ('interactive', 'cavetto-dev')):
+            path = self.roots[layout] / relative
+            for commands in [(build_version(2),), (build_version(7),),
+                             (struct.pack('<4I', 0x25, 16, 0, 0), build_version()),
+                             (struct.pack('<II', 0x32, 8),), (struct.pack('<II', 1, 0),),
+                             (struct.pack('<II', 1, 80),), (struct.pack('<II', 1, 8),)]:
+                with self.subTest(layout=layout, commands=commands):
+                    path.write_bytes(macho(0x0100000C, *commands))
+                    with self.assertRaises(ValueError):
+                        self.check(layout)
+
+    def test_swapped_release_slots_are_rejected_despite_matching_digests(self):
+        dist = self.roots['core'] / 'dist'
+        for suffix in ('.js', '.js.manifest.json'):
+            shell, reader = (dist / (role + suffix) for role in ('shell', 'feed-reader'))
+            first, second = shell.read_bytes(), reader.read_bytes()
+            shell.write_bytes(second)
+            reader.write_bytes(first)
+        with self.assertRaisesRegex(ValueError, 'release bundle: shell'):
+            self.check('core')
+
+    def test_release_digest_and_forbidden_map(self):
+        dist = self.roots['core'] / 'dist'
+        script = dist / 'shell.js'
+        script.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'digest'):
+            self.check('core')
+        manifest = dist / 'shell.js.manifest.json'
+        info = json.loads(manifest.read_bytes())
+        info.update(artifact_digest=hashlib.sha256(script.read_bytes()).hexdigest(),
+                    sourcemap_file='shell.js.map', sourcemap_digest='0' * 64)
+        manifest.write_text(json.dumps(info))
+        read = Path.read_bytes
+
+        def guarded(path):
+            self.assertNotEqual(path, dist / 'shell.js.map')
+            return read(path)
+
+        with patch.object(Path, 'read_bytes', guarded), self.assertRaisesRegex(ValueError, 'release bundle'):
+            self.check('core')
+
+    def test_truncated_plist_is_a_structured_cli_rejection(self):
+        path = self.roots['app'] / 'Contents/Info.plist'
+        path.write_bytes(path.read_bytes().split(b'</dict>')[0])
+        result = self.cli('app')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('CAVETTO_MACOS_PACKAGE_REJECTED:', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertNotIn('VERIFIED', result.stdout)
 
     def test_stale_js_map_and_unsafe_manifest_path(self):
         root = self.roots['interactive']
