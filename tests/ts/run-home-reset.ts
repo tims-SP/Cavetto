@@ -80,5 +80,17 @@ publish({ ...layout, theme: "light", status: "Ready" });
 press("home-reset-confirm", null, held);
 press("home-reset-confirm", { action: "home_reset" });
 press("home-reset-confirm");
+const broken = { ...news, id: 5, contract: 2, hidden: true };
+const mixed = { ...layout, next_id: 8, placements: [
+  files, broken, news, { ...broken, id: 7, contract: 0, hidden: false },
+] };
+publish(mixed);
+press("home-reset");
+press("home-remove-incompatible", { action: "home_edit", edit: "remove_incompatible", id: 5 });
+press("home-reset-confirm");
+publish(layout);
+press("home-remove-incompatible");
+publish({ ...mixed, storageDenied: true });
+press("home-remove-incompatible");
 assert.deepEqual(warnings, []);
 console.log("HOME_RESET_OK");
