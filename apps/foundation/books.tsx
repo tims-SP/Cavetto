@@ -5,7 +5,15 @@ import { ReadingSize, WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
 
+import { Input } from "../../packages/ui-kit/solid/index.js";
+import { acceptBookChunk, beginBookSearch, searchText } from "./book-search.ts";
+import type { BookSearchState } from "./book-search.ts";
+import { BoardDocumentTransport } from "./board-document-transport.ts";
+import { passageAnnotationValue, readPassageAnnotation } from "./book-annotations.ts";
+
+const excerptDocuments = new BoardDocumentTransport();
 const MAX_EXCERPTS = 500;
+let receivePassages: (value: unknown) => boolean = () => false;
 
 interface BookSummary {
   revision?: string;
@@ -14,6 +22,7 @@ interface BookSummary {
   title: string;
   author: string;
   passages: number;
+  context?: string;
 }
 
 interface BookCurrent {
@@ -26,6 +35,8 @@ interface BookCurrent {
   passages: number;
   text: string;
   bookmarks?: number[];
+  annotation?: unknown;
+  annotationLegacy?: boolean;
 }
 
 interface BookState {
@@ -34,13 +45,102 @@ interface BookState {
   available?: string[];
   recentImport?: string;
   current?: BookCurrent | null;
-  excerpts?: Array<{ index: number; title: string; chapter: string; passage: number; text: string; revision?: string; matchesCurrent?: boolean | null }>;
+  canCollect?: boolean;
+  excerpts?: Array<{ key?: string; index: number; title: string; chapter: string; passage: number; text: string; revision?: string; matchesCurrent?: boolean | null }>;
   status?: string;
   receipt?: Record<string, unknown> | null;
+  sharingSetup?: {update?: "available" | "confirm" | null; sharing:string; status?:string};
 }
 
 start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (state, request) => {
   const [size, setSize] = createSignal(18);
+  const [query, setQuery] = createSignal("");
+  const [search, setSearch] = createSignal<BookSearchState>();
+  const [searchError, setSearchError] = createSignal("");
+  const [noteEditor, setNoteEditor] = createSignal<{id:string; revision:string; position:number; expected:unknown; draft:string}>();
+  const [noteError, setNoteError] = createSignal("");
+  const currentAnnotation = createMemo(() => readPassageAnnotation(state().current?.annotation));
+  const editor = () => {
+    const draft = noteEditor(), current = state().current;
+    return draft && current && draft.id === current.id && draft.revision === current.revision &&
+      draft.position === current.position ? draft : undefined;
+  };
+  function editNote() {
+    const current = state().current, annotation = currentAnnotation();
+    if (!current || !annotation) return;
+    setNoteEditor({id:current.id, revision:current.revision, position:current.position,
+      expected:current.annotation ?? null, draft:annotation.note});
+    setNoteError("");
+  }
+  function storeAnnotation(highlight: boolean, note: string, expected: unknown) {
+    const current = state().current;
+    if (!current) return;
+    try {
+      const value = passageAnnotationValue({highlight, note});
+      request("books_annotation", {id:current.id, revision:current.revision, position:current.position, expected, value});
+      setNoteError("");
+    } catch { setNoteError("Use at most 4096 UTF-8 bytes for this note."); }
+  }
+  function toggleHighlight() {
+    const current = state().current, annotation = currentAnnotation();
+    if (current && annotation) storeAnnotation(!annotation.highlight, annotation.note, current.annotation ?? null);
+  }
+  function saveNote() {
+    const draft = editor();
+    if (!draft) return;
+    const prior = readPassageAnnotation(draft.expected);
+    if (!prior) return;
+    const desired = {highlight:prior.highlight, note:draft.draft};
+    const confirmed = state().current?.annotation ?? null;
+    if (JSON.stringify(desired) === JSON.stringify(confirmed)) return;
+    if (JSON.stringify(confirmed) !== JSON.stringify(draft.expected)) {
+      setNoteError("This passage changed. Close and reopen the note before saving.");
+      return;
+    }
+    storeAnnotation(prior.highlight, draft.draft, draft.expected);
+  }
+  let searchToken = 0;
+  const currentSearch = () => {
+    const found = search();
+    const current = state().current;
+    return found && current && found.id === current.id && found.revision === current.revision &&
+      found.query === searchText(query()).trim() ? found : undefined;
+  };
+  function findText() {
+    const current = state().current;
+    if (!current) return;
+    try {
+      const scan = beginBookSearch(current.id, current.revision, ++searchToken, query());
+      setSearch(scan);
+      setSearchError("");
+      request("books_search", {id:scan.id, revision:scan.revision, token:scan.token, query:scan.query});
+    } catch {
+      setSearchError("Enter up to 256 characters to search this book.");
+    }
+  }
+  function changeQuery(value: string) {
+    setQuery(value);
+    setSearch(undefined);
+    setSearchError("");
+    request("books_cancel_search");
+  }
+  receivePassages = value => {
+    const prior = currentSearch();
+    if (!prior) return false;
+    const next = acceptBookChunk(prior, value);
+    if (!next) return false;
+    setSearch(next);
+    return !next.error;
+  };
+  function locateMatch(forward: boolean) {
+    const current = state().current;
+    const scan = currentSearch();
+    if (!current || !scan?.complete || scan.error || !scan.matches.length) return;
+    const position = forward
+      ? scan.matches.find(at => at > current.position) ?? scan.matches[0]
+      : scan.matches.findLast(at => at < current.position) ?? scan.matches.at(-1);
+    if (position !== undefined) request("books_locate", {id:current.id, revision:current.revision, position});
+  }
   const files = createImportCursor(() => state().available, () => state().shelf, () => state().recentImport);
   const shelf = createCursor(() => state().shelf, book => book.id, () => state().current?.id);
   // A missing imported copy leaves no current ID in the host payload.
@@ -104,13 +204,13 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       : [...marks, position].sort((a, b) => a - b);
     request("books_bookmark", { id, position, bookmarks: next });
   }
-  // Both providers identify shelf entries by the first 16 hex digits of the source revision.
+  // Raw-byte IDs remain stable, but only a matching parsed context may locate an excerpt.
   const excerptSource = createMemo(() => {
     const note = notes().item();
     if (!note?.revision || !/^[0-9a-f]{64}$/.test(note.revision) || !Number.isSafeInteger(note.passage)) return;
-    const id = note.revision.slice(0, 16);
-    const matches = state().shelf.filter(entry => entry.id === id);
+    const matches = state().shelf.filter(entry => entry.context === note.revision);
     const source = matches[0];
+    if (source?.id === state().current?.id && note.revision !== state().current?.revision) return;
     if (matches.length !== 1 || !source || !Number.isSafeInteger(source.passages)
       || (source.revision && source.revision !== note.revision) || note.matchesCurrent === false
       || (source.id === state().current?.id && state().current?.revision && state().current?.revision !== note.revision)
@@ -129,7 +229,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   function excerptPosition() {
     const current = state().current;
     const note = notes().item();
-    if (!current || !note || excerptSource()?.id !== current.id) return;
+    if (!current || !note || note.revision !== current.revision || excerptSource()?.id !== current.id) return;
     const position = note.passage - 1;
     if (position >= 0 && position < current.passages && position !== current.position) return position;
   }
@@ -137,7 +237,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const current = state().current;
     if (!current || position === undefined || position < 0 || position >= current.passages) return;
     removal().cancel();
-    request("books_page", { delta: position - current.position });
+    request("books_locate", {id:current.id, revision:current.revision, position});
   }
   function turnPage(step: -1 | 1) {
     const current = state().current;
@@ -189,11 +289,36 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     recovery()?.pick(entry.id);
   }
   const desk = () => (
-    <column id="books" gap={15} width="full" minWidth={0} flexShrink={0}>
+    <column id="books" data-books-sharing="v2" gap={15} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>E-book reader</Heading>
         <label id="book-count" color={theme().muted} fontSize={14}>{"Books · " + shelf.count()}</label>
       </row>
+      <Show when={state().sharingSetup}>
+        <column gap={8} minWidth={0}>
+          <Show when={state().sharingSetup?.sharing === "needs_update"}>
+            <label id="book-sharing-update-needed" color={theme().muted}>Sharing excerpts with Board requires a Books update and a separate connection review.</label>
+          </Show>
+          <Show when={state().sharingSetup?.update === "available"}>
+            <Action id="book-update-review" onClick={() => request("review_books_update")}>Review Books update</Action>
+          </Show>
+          <Show when={state().sharingSetup?.update === "confirm"}>
+            <column gap={8} padding={10} background={theme().group} radius={8}>
+              <label color={theme().ink}>Update Books to declare its Board connection? Your books, notes and excerpts stay. Sharing remains off until you approve Books to Board in Apps.</label>
+              <row gap={8} flexWrap={true}>
+                <Action id="book-update-cancel" onClick={() => request("cancel_books_update")}>Cancel</Action>
+                <Action id="book-update-confirm" primary onClick={() => request("confirm_books_update")}>Update Books</Action>
+              </row>
+            </column>
+          </Show>
+          <Show when={state().sharingSetup?.sharing === "review"}>
+            <label id="book-sharing-review-needed" color={theme().muted}>Review Books to Board in Apps to allow sharing excerpts.</label>
+          </Show>
+          <Show when={state().sharingSetup?.status}>
+            <label id="book-update-status" color={theme().muted}>{state().sharingSetup?.status}</label>
+          </Show>
+        </column>
+      </Show>
       <MediaImport id="book" candidates={files} available={!!state().available?.length} onImport={importBook} />
       <panel height={1} width="full" background={theme().line} />
       <row id="book-desk" gap={18} align="start" minWidth={0} flexWrap={true}>
@@ -236,34 +361,82 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           }>
             {_page => (
               <column width="full" minWidth={0} gap={16}>
-                <row align="center" justify="between" gap={8} flexWrap={true}>
-                  <ReadingSize id="book" size={size()} onChange={changeSize} />
-                  <Action id="book-bookmark" onClick={toggleBookmark}>
-                    {bookmarks().marked ? "Remove bookmark" : "Bookmark"}
-                  </Action>
-                </row>
-                <column gap={6} minWidth={0}>
-                  <label id="book-title" fontSize={26} fontWeight="bold" color={theme().ink}>{state().current?.title}</label>
-                  <Show when={state().current?.author}>
-                    <label id="book-author" color={theme().muted}>{state().current?.author}</label>
-                  </Show>
-                  <label id="book-chapter" color={theme().muted} fontSize={14}>
-                    {(state().current?.chapter || "Passage") + " · " +
-                      ((state().current?.position ?? 0) + 1) + " / " + (state().current?.passages ?? 0)}
-                  </label>
+            <row align="center" justify="between" gap={8} flexWrap={true}>
+              <ReadingSize id="book" size={size()} onChange={changeSize} />
+              <Action id="book-bookmark" onClick={toggleBookmark}>
+                {bookmarks().marked ? "Remove bookmark" : "Bookmark"}
+              </Action>
+            </row>
+            <column gap={8} minWidth={0}>
+              <Input id="book-text-search" name="Search whole book" theme={theme().name}
+                placeholder="Search whole book" value={query()} onInput={changeQuery} />
+              <row gap={8} flexWrap={true}>
+                <Action id="book-find-text" onClick={findText}>Search whole book</Action>
+                <Show when={currentSearch() && !currentSearch()?.complete && !currentSearch()?.error}>
+                  <Action id="book-search-cancel" quiet onClick={() => changeQuery(query())}>Cancel search</Action>
+                </Show>
+                <Show when={currentSearch()?.complete && currentSearch()?.matches.length}>
+                  <Action id="book-match-prev" quiet onClick={() => locateMatch(false)}>Previous match</Action>
+                  <Action id="book-match-next" onClick={() => locateMatch(true)}>Next match</Action>
+                </Show>
+              </row>
+              <label id="book-text-matches" color={theme().muted}>
+                {searchError() || currentSearch()?.error || (currentSearch()?.complete
+                  ? "Matching passages · " + currentSearch()?.matches.length
+                  : currentSearch() ? "Searching whole book · " + currentSearch()?.next + " / " + currentSearch()?.total : "")}
+              </label>
+            </column>
+            <column gap={6} minWidth={0}>
+              <label id="book-title" fontSize={26} fontWeight="bold" color={theme().ink}>{state().current?.title}</label>
+              <Show when={state().current?.author}>
+                <label id="book-author" color={theme().muted}>{state().current?.author}</label>
+              </Show>
+              <label id="book-chapter" color={theme().muted} fontSize={14}>
+                {(state().current?.chapter || "Passage") + " · " +
+                  ((state().current?.position ?? 0) + 1) + " / " + (state().current?.passages ?? 0)}
+              </label>
+            </column>
+            <panel width="full" padding={8} radius={6}
+              background={currentAnnotation()?.highlight ? (theme().name === "dark" ? "#594d23" : "#edd596") : "transparent"}>
+              <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
+            </panel>
+            <Show when={currentAnnotation()} fallback={
+              <label id="book-annotation-unavailable" color={theme().bad}>{state().current?.annotationLegacy
+                ? "Earlier notes are retained. Their book format could not be verified, so they have not been applied."
+                : "Could not read annotations. Saved data is unchanged."}</label>
+            }>
+              <row gap={8} flexWrap={true}>
+                <Action id="book-highlight" onClick={toggleHighlight}>
+                  {currentAnnotation()?.highlight ? "Clear highlight" : "Highlight passage"}
+                </Action>
+                <Action id="book-edit-note" quiet onClick={editNote}>Edit passage note</Action>
+              </row>
+              <Show when={currentAnnotation()?.note}>
+                <label id="book-note" color={theme().ink}>{currentAnnotation()?.note}</label>
+              </Show>
+              <Show when={editor()}>
+                <column gap={8}>
+                  <Input id="book-note-draft" name="Note for this passage" theme={theme().name}
+                    value={editor()?.draft ?? ""} onInput={value => {const draft = editor(); if (draft) setNoteEditor({...draft, draft:value});}} />
+                  <row gap={8} flexWrap={true}>
+                    <Action id="book-save-note" onClick={saveNote}>Save note</Action>
+                    <Action id="book-cancel-note" quiet onClick={() => {setNoteEditor(undefined); setNoteError("");}}>Close note</Action>
+                  </row>
                 </column>
-                <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
-                <row flexWrap={true} gap={8}>
-                  <Show when={(state().current?.position ?? 0) > 0}>
-                    <Action id="book-page-prev" onClick={() => turnPage(-1)}>Previous page</Action>
-                  </Show>
-                  <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
-                    <Action id="book-page-next" onClick={() => turnPage(1)}>Next page</Action>
-                  </Show>
-                  <Action id="book-excerpt" primary disabled={excerptFull()} onClick={saveExcerpt}>
-                    {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
-                  </Action>
-                </row>
+              </Show>
+              <Show when={noteError()}><label id="book-note-error" color={theme().bad}>{noteError()}</label></Show>
+            </Show>
+            <row flexWrap={true} gap={8}>
+              <Show when={(state().current?.position ?? 0) > 0}>
+                <Action id="book-page-prev" onClick={() => turnPage(-1)}>Previous page</Action>
+              </Show>
+              <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
+                <Action id="book-page-next" onClick={() => turnPage(1)}>Next page</Action>
+              </Show>
+              <Action id="book-excerpt" primary disabled={excerptFull()} onClick={saveExcerpt}>
+                {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
+              </Action>
+            </row>
                 <Show when={bookmarks().previous !== undefined || bookmarks().next !== undefined}>
                   <row flexWrap={true} gap={8}>
                     <Show when={bookmarks().previous !== undefined}>
@@ -293,6 +466,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 <label id="book-excerpt-location" color={theme().muted} fontSize={13}>
                   {notes().item()?.title + " · " + notes().item()?.chapter + " · " + notes().item()?.passage}
                 </label>
+                <Show when={state().sharingSetup === undefined}>
+                  <label id="book-sharing-unavailable" color={theme().muted}>Sharing to Board is unavailable on this host.</label>
+                </Show>
                 <Show when={notes().item()?.revision && !excerptSource()}>
                   <label id="book-excerpt-missing" fontSize={13} color={theme().muted}>
                     Source unavailable. You can still export this excerpt.
@@ -310,6 +486,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                   <Show when={excerptPosition() !== undefined}>
                     <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>
                   </Show>
+                <Show keyed when={notes().item()?.key}>{key =>
+                  <Action id="book-collect" compact disabled={state().canCollect !== true}
+                    onClick={() => {const note = notes().item(); if (state().canCollect === true && note?.key === key) request("books_collect", {index:note.index, key});}}>Add to board</Action>
+                }</Show>
                   <Action id="book-export" compact onClick={exportExcerpt}>Export excerpt</Action>
                 </row>
               </column>
@@ -337,4 +517,4 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       )}
     </Show>
   );
-});
+}, {book_passages:value => receivePassages(value), book_excerpt_document:value => excerptDocuments.receive(value)});

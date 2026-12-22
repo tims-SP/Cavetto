@@ -37,6 +37,12 @@ pub fn feed_limit(extension: &str) -> Option<u64> {
     matches!(extension, "rss" | "atom" | "xml").then_some(FEED_BYTES as u64)
 }
 
+/// A local subscription preview has its own picker filter and the feed byte cap.
+#[must_use]
+pub fn opml_limit(extension: &str) -> Option<u64> {
+    (extension == "opml").then_some(FEED_BYTES as u64)
+}
+
 #[derive(Clone, Copy)]
 pub enum LibraryAction {
     Import(ImportLimit),
@@ -503,6 +509,19 @@ fn map_storage_error(error: &str, other: Error) -> Error {
         Error::Conflict
     } else {
         other
+    }
+}
+
+#[cfg(test)]
+mod opml_policy_tests {
+    use super::*;
+    #[test]
+    fn opml_policy_keeps_rss_filter_and_byte_budget_separate() {
+        assert_eq!(opml_limit("opml"), Some(FEED_BYTES as u64));
+        assert_eq!(feed_limit("opml"), None);
+        for extension in ["xml", "rss", "atom", "opml.zip", "opml\n", "html"] {
+            assert_eq!(opml_limit(extension), None);
+        }
     }
 }
 

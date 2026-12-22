@@ -39,6 +39,8 @@
 
 通过 `trace.query` 传入 `eventName` 和 `operationId`，核对 `context.operation_id`、`context.trace.trace_id`、`context.trace.span_id` 及修订号。也可使用 [Test SDK](../../packages/cavetto-test-sdk/README.md) 的 `traceHostInput`。操作已经执行后发生证据写入失败时，必须检查应用状态，避免自动重试造成重复操作。
 
+`trace.query` 在存储层先筛选再分别限制事件和跨度数量。`sessionId`、`operationId`、`traceId` 同时筛选两组结果；`eventName` 和 `level` 仅筛选事件。`level` 不区分 ASCII 大小写，匹配采集级别或载荷的字符串 `level`；仅在载荷没有 `level` 字段时才使用字符串 `severity`。无 `afterSeq` 时，事件返回最新的 N 条匹配记录并按序号升序排列；有 `afterSeq` 时，返回严格大于该游标的最早 N 条匹配记录，便于继续向前分页。跨度始终按起始存储序号升序排列，游标也按起始序号排除旧跨度。不能先截取固定数量的未筛选记录，否则稀疏匹配和第 401 个以后的跨度可能消失。
+
 逐项核对 `HostDispatchComplete`、`FrameworkFlushComplete`、`SceneCommitComplete`、`LayoutComplete`、`FrameComplete`。场景已推进而尚未观察到对应新帧时，布局与帧状态为 `pending`。无需执行的阶段为 `not_required`。绘制完成只证明宿主完成绘制。缺少系统呈现时间戳时，`t4_gpu_present_latency_ms` 保持空值。
 
 ### 1.3 帧采集和来源
@@ -61,6 +63,16 @@
 
 - **录制即日志，回放即独立目标**：录制记录输入事件序列、干预来源、边界非确定性响应（随机/时钟/网络 Fixture）与校验检查点；回放必须在**全新隔离的 Replay Target** 中执行，禁止复用带脏状态的原实例。
 - **分支与游标**：时间旅行游标按检查点定位并支持从指定步骤发起分支（Branch Replay），任何改变代次的重建必须显式标出新分支，不可把旧代次局部变量句柄混入新状态。
+
+`record start` 请求宿主捕获当前已验证、已激活的单应用 SDK 源码。源码来自提交代次的内存快照，不重新读取工程路径；摘要不符、代次变化或宿主不能提供单应用源码时明确失败。私有 Evidence Store 的 `recording_bundle` 保留执行包，公开回执和只读 `.cavtrace` 不携带源码。已有不请求 `captureSource` 的协议调用仍以 legacy 模式采集元数据或手工边界，不启用物理采集；缺少执行包不代表可创建全新 VM。
+
+原生 `host.input` 主动录制使用渲染器实际送达 JS 的 `HostEvent` 整批载荷。无法取得载荷的驱动将该步骤标为 `non_replayable`。回放先校验完整非空批次，摘要、坏事件或空批次报错且不推进该步游标，不执行有效前缀。只读导出仍仅取允许的动作摘要，排除事件内容。
+
+Web Preview 的单应用 SDK 录制以显式开始/停止 fence 托管物理和 CLI `host.input` 的统一成功交付流，私有批次按实际发送顺序保留，不按异步完成顺序重排或重复追加 CLI 步骤。停止先关闭新采集，再等待之前的 Worker 交付。单批上限 2,048 事件和 1 MiB，整个私有缓冲上限 1,024 批、4,096 事件和 4 MiB；超过预算、交付/传输/fence 失败、页面/代次/代码变化均关闭采集，持久记录明确不完整并报告失败，不宣称无缺口。普通观测不携带事件内容；只读导出仍排除私有事件和源码。已激活 SDK 源码与清单在同一代内存快照中成对取得，不重新读取工程路径；epoch 还绑定完整源码摘要。 每个成功批次的期望逻辑修订必须取自串行 VM dispatch 完成后的 `turn.revision`（Worker `cmd_result.data.proof.revision`），保存到 `expected_scene_rev`；缺失该值时终止采集并标不完整，不允许用输入事件派发前修订、GPU 修订或帧序号替代。重放沿原有 `scene_revision_mismatch` 将结果标为 `diverged`，而不是把非初始实时状态误报为已恢复。托管录制期间拒绝手动 `record.ingest` 和其他会改变实时目标的控制边界，避免把它们与延迟收集的物理流混排；先停止录制再执行这些控制。旧 Native 驱动保持 legacy CLI 采集方式，单应用 Web 物理输入的实操证据须单独记录。 托管流在停止 fence 后才提交到 journal；在此之前 `capture.render`、`ui.capture_frame` 和 `capture.annotated` 没有已提交步骤游标，返回 `recordingStep=null`。这些图片可单独取证，不得宣称已关联到某个尚未入账的输入或检查点。
+
+源码包只保留已验证代码，不包含录制起点的 signal、存储内容或任意 VM 堆检查点。`complete` 描述输入采集结束，`completed` 描述已执行流及已有期望检查，并不证明完整状态相等；单纯修订相同也不能验证未采集的网络、存储、原生服务、随机、时钟或定时器依赖。此类应用不得据本专项宣称确定性恢复。对已经录入流的边界，没有对应执行适配器时按下述规则拒绝；尚未采集的依赖不会因修订相同而自动成为已验证状态，仍需逐项采集和验证。
+
+真实 SpiderMonkey 目标将 `state_checkpoint` 作为无应用副作用的校验边界。时钟和已实现的 Test Control 必须成功调用 VM 接口后才能推进；未知 Test Control、没有执行适配器的网络、存储、原生能力、异步、随机和计时器记录明确返回 `UNSUPPORTED_REPLAY_BOUNDARY`。保存了响应载荷只证明采集，不等于已将响应重放到应用。
 
 ### 2.1 导出只读运行记录
 
@@ -97,7 +109,7 @@ python3 tools/export_trace.py "$private/inspect.json" --capture "$private/first.
 > **核心规则：仓库中的每条测试都必须先按“可被调试”设计，再考虑可回放。**
 
 1. **测试资产不等于第二套 Runtime**：TS/JS/Rust 测试保持在各自语言生态，调用 `Cavetto Test SDK` 连接共享 [`CavettoRuntime`](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::new)；禁止在 TS 里自写第二套 GUI 驱动、Mock 引擎或证据库。
-2. **Test Run / Test Step 边界（[`TestRunEngine`](../../crates/cavetto-runtime/src/test_run.rs::TestRunEngine)）**：长流程测试必须拆分为具名可检查步骤，保留每步前后观测、操作回执与活跃干预。
+2. **Test Run / Test Step 边界（[`TestRunEngine`](../../crates/cavetto-runtime/src/test_run.rs::TestRunEngine)）**：长流程测试必须拆分为具名可检查步骤，保留每步前后观测、操作回执与活跃干预。 同一轮只允许一个未结步骤；步骤与重试的生命周期变更串行提交。结步回执必须匹配当前 attempt 与 step，过期回执拒绝且不修改当前结果；已失败轮次和首败证据在重试后保留。
 3. **首败保护与显式同步**：
    - 遇到首次失败先锁定现场（状态、栈/Frame、Trace、截图），**禁止未经取证自动重跑覆盖首次失败**。
    - 用操作回执、Scene revision、事件或状态谓词同步，**禁止把固定 sleep 当常规等待**。

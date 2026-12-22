@@ -5,6 +5,8 @@ import {
   createBrowserPlayer,
 } from "./cavetto-video.js";
 
+import {BuiltinAccess, builtinIdentity, BUILTIN_ACCESS_KEY, BUILTIN_ACCESS_LIMIT} from "./cavetto-builtin-access.js";
+
 const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"];
 const NAMESPACE = 2 ** 32;
 const FOLDERS = {documents: "Documents", archive: "Archive"};
@@ -26,27 +28,51 @@ async function folderHandle(root, folder) {
   }
 }
 
-async function write(dir, name, data) {
-  let handle;
-  for (let attempt = 0; ; attempt++) {
-    try { handle = await dir.getFileHandle(name, {create:true}); break; }
-    catch (error) {
-      if (error.name !== "NotFoundError" || attempt >= 1) throw error;
-    }
+function requireScopeGuard(guard) {
+  if (guard === undefined) return;
+  if (typeof guard !== "function") throw Error("Invalid operation scope guard");
+  const accepted = guard();
+  if (accepted !== true) {
+    // Reject async predicates instead of treating their Promise as truthy.
+    if (accepted && typeof accepted.catch === "function") accepted.catch(() => {});
+    throw Error("Operation scope expired");
   }
-  let writer;
-  for (let attempt = 0; ; attempt++) {
-    try { writer = await handle.createWritable(); break; }
-    catch (error) {
-      if (error.name !== "NotFoundError" || attempt >= 1) throw error;
-      handle = await dir.getFileHandle(name, {create:true});
-    }
-  }
+}
+
+async function write(dir, name, data, scopeGuard) {
+  requireScopeGuard(scopeGuard);
+  const prior = scopeGuard === undefined ? true : await existing(dir, name);
+  let handle, writer;
   try {
+    for (let attempt = 0; ; attempt++) {
+      try { handle = await dir.getFileHandle(name, {create:true}); break; }
+      catch (error) {if (error.name !== "NotFoundError" || attempt >= 1) throw error;}
+    }
+    for (let attempt = 0; ; attempt++) {
+      try { writer = await handle.createWritable(); break; }
+      catch (error) {
+        if (error.name !== "NotFoundError" || attempt >= 1) throw error;
+        handle = await dir.getFileHandle(name, {create:true});
+      }
+    }
+    requireScopeGuard(scopeGuard);
     await writer.write(data);
+    requireScopeGuard(scopeGuard);
     await writer.close();
   } catch (error) {
-    await writer.abort().catch(() => {});
+    const cleanupFailures=[];
+    try {await writer?.abort();} catch (failure) {cleanupFailures.push({step:"abort",message:String(failure?.message || failure)});}
+    // Guarded state writes run under the cooperative CAS lock. Remove only a
+    // newly created name; existing committed state must never be deleted.
+    if (scopeGuard !== undefined && !prior) {
+      try {await dir.removeEntry(name);} catch (failure) {
+        if (failure?.name !== "NotFoundError") cleanupFailures.push({step:"remove",message:String(failure?.message || failure)});
+      }
+    }
+    if (cleanupFailures.length) {
+      const incomplete=new Error(`${error?.message || error}; write cleanup incomplete`,{cause:error});
+      incomplete.cleanupIncomplete=true;incomplete.cleanupFailures=cleanupFailures;throw incomplete;
+    }
     throw error;
   }
   return handle;
@@ -54,14 +80,17 @@ async function write(dir, name, data) {
 
 // Both callers hold the library save lock. Publish only after close. An
 // interrupted first write must not reserve the destination for the next try.
-async function writeNew(dir, name, bytes) {
+async function writeNew(dir, name, bytes, scopeGuard) {
+  requireScopeGuard(scopeGuard);
+  if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
   if (typeof globalThis.FileSystemFileHandle?.prototype.move === "function") {
     const slot = ".cavetto-" + crypto.randomUUID();
     const staging = await dir.getDirectoryHandle(slot, {create:true});
     let published = false;
     try {
-      const file = await write(staging, name, bytes);
+      const file = await write(staging, name, bytes, scopeGuard);
       if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
+      requireScopeGuard(scopeGuard);
       await file.move(dir, name);
       published = true;
       return file;
@@ -77,7 +106,7 @@ async function writeNew(dir, name, bytes) {
   const empty = await handle.getFile();
   if (empty.size) throw Error("conflict: file already exists in Cavetto Home");
   try {
-    return await write(dir, name, bytes);
+    return await write(dir, name, bytes, scopeGuard);
   } catch (error) {
     try {
       const current = await existing(dir, name);
@@ -283,7 +312,7 @@ async function exportData(folder, record) {
   const bytes = new TextEncoder().encode(record.text);
   const sha256 = await digest(bytes);
   if (sha256 !== record.reader.id) throw Error("Article integrity failure");
-  const name = "article-" + sha256.slice(0, 16) + ".txt";
+  const name = (record.kind === "excerpt" ? "excerpt-" : "article-") + sha256.slice(0, 16) + ".txt";
   const file = folder + "/" + name;
   return {file, name, sha256, bytes};
 }
@@ -292,9 +321,11 @@ const LAST_SAVE = "last-save.json";
 const STATE_PATHS = {
   "shell.json": ["system", "presentation", "shell.json"],
   "workspace.json": ["system", "presentation", "workspace.json"],
+  "builtin-access.json": ["system", "presentation", "builtin-access.json"],
   "board.json": ["sandboxes", "staging-board", "business", "board.json"],
   "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
   "reader-source.json": ["sandboxes", "feed-reader", "business", "reader-source.json"],
+  "reader-subscriptions.json": ["sandboxes", "feed-reader", "business", "reader-subscriptions.json"],
   "last-save.json": ["sandboxes", "file-manager", "business", "last-save.json"],
   "home.json": ["sandboxes", "home", "business", "home.json"],
   "home.previous.json": ["sandboxes", "home", "business", "home.previous.json"],
@@ -305,6 +336,20 @@ const STATE_PATHS = {
   "videos.json": ["sandboxes", "video", "business", "videos.json"],
 };
 const SANDBOX_AREAS = ["storage", "business", "cache"];
+const BOARD_LIMIT = 4096;
+const BOARD_BYTES = 512 * 1024;
+function validBoard(value) {
+  return Array.isArray(value) && value.length <= BOARD_LIMIT &&
+    new Set(value).size === value.length &&
+    value.every(id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id));
+}
+function checkBoard(current, expected, next) {
+  if (!validBoard(current) || !validBoard(expected) || !validBoard(next) ||
+      JSON.stringify(current) !== JSON.stringify(expected)) {
+    throw Error("Board changed or is unreadable. Check the saved collection and retry.");
+  }
+}
+
 
 function statePath(key) {
   if (typeof key !== "string" || !Object.hasOwn(STATE_PATHS, key)) {
@@ -333,11 +378,12 @@ async function readPath(root, segments, fallback, limit = Infinity) {
   }
 }
 
-async function writePath(root, segments, value, limit = Infinity) {
+async function writePath(root, segments, value, limit = Infinity, scopeGuard) {
   const data = new Blob([JSON.stringify(value)], {type:"application/json"});
   if (data.size > limit) throw Error("Saved state exceeds the size limit");
+  requireScopeGuard(scopeGuard);
   const dir = await directoryPath(root, segments.slice(0, -1), true);
-  await write(dir, segments[segments.length - 1], data);
+  await write(dir, segments[segments.length - 1], data, scopeGuard);
 }
 
 async function directoryStats(dir) {
@@ -443,7 +489,7 @@ async function lastSave(library, remote) {
 
 // Files owns the cancellation boundary. A view can detach and later read
 // the latest snapshot. Only the current generation can observe its task.
-function startSave(library, folder, record, id, wake, remote, transfer) {
+function startSave(library, folder, record, id, wake, remote, transfer, authority) {
   const controller = new AbortController();
   const totalBytes = transfer?.verify?.bytes ?? new TextEncoder().encode(record.text).length;
   const task = {
@@ -466,6 +512,13 @@ function startSave(library, folder, record, id, wake, remote, transfer) {
   async function writeLocked() {
     clearTimeout(timer);
     if (cancelled()) return {status:"cancelled"};
+    if (authority) {
+      try {
+        requireScopeGuard(authority.scopeGuard);
+        const policy=await library.read(authority.key,undefined,authority.limit);
+        requireScopeGuard(()=>authority.condition(policy));requireScopeGuard(authority.scopeGuard);
+      } catch {return {status:"failed",reason:"Save access expired or revoked"};}
+    }
     update("preparing");
     const verify = transfer?.verify;
     const data = verify
@@ -491,7 +544,10 @@ function startSave(library, folder, record, id, wake, remote, transfer) {
         // From here only a verified storage outcome can settle the task.
         update("committing", totalBytes);
         const reading = () => update("verifying");
-        result = transfer ? await transfer.send(data, reading) : await library.save(folder, data, reading);
+        if (authority) requireScopeGuard(authority.scopeGuard);
+        result = transfer ? await transfer.send(data, reading)
+          : authority ? await library.saveAuthorized(folder, data, reading, authority)
+          : await library.save(folder, data, reading);
       }
       if (!verify) {
         const journal = {...intent, result:transfer ? {status:result.status} : result};
@@ -519,11 +575,11 @@ function startSave(library, folder, record, id, wake, remote, transfer) {
   return task;
 }
 
-async function save(root, folder, {file, name, sha256, bytes}, verifying) {
+async function save(root, folder, {file, name, sha256, bytes}, verifying, scopeGuard) {
   const dir = await folderHandle(root, folder);
   if (await existing(dir, name)) return {status:"conflict", file};
   try {
-    const handle = await writeNew(dir, name, bytes);
+    const handle = await writeNew(dir, name, bytes, scopeGuard);
     verifying();
     const actual = await (await handle.getFile()).arrayBuffer();
     if (await digest(actual) === sha256) {
@@ -801,6 +857,16 @@ export async function openLibrary(installation, authority) {
         await writeNew(dir, leaf, bytes);
       });
     };
+    const replaceState = (key, value, limit, validateCurrent, scopeGuard, authority) => navigator.locks.request(lock, async () => {
+      const current = await readPath(root, statePath(key), undefined, limit);
+      validateCurrent(current);
+      if (authority) {
+        const policy=await readPath(root,statePath(authority.key),undefined,authority.limit);
+        requireScopeGuard(()=>authority.condition(policy));
+      }
+      requireScopeGuard(scopeGuard);
+      await writePath(root, statePath(key), value, limit, scopeGuard);
+    });
     const scanHome = async (extensions, limit) => {
       const found = [];
       const count = scanLimit(extensions);
@@ -932,8 +998,24 @@ export async function openLibrary(installation, authority) {
       read:(key, fallback, limit) => readPath(root, statePath(key), fallback, limit),
       store:(key, value, limit, expected) => key === "board.json"
         ? storeBoard(value, limit, expected) : writePath(root, statePath(key), value, limit),
+      storeBoard:(expected, next) => replaceState("board.json", next, BOARD_BYTES, current => {
+        checkBoard(current === undefined ? [] : current, expected, next);
+      }),
+      compareAndStore:(key, expected, value, limit = Infinity, scopeGuard) => replaceState(key, value, limit, current => {
+        if (JSON.stringify(current) !== JSON.stringify(expected)) throw Error("Saved state changed in another session");
+      }, scopeGuard),
+      compareAndStoreAuthorized:(key,expected,value,limit,scopeGuard,authority) => replaceState(key,value,limit,current=>{
+        if (JSON.stringify(current)!==JSON.stringify(expected)) throw Error("Saved state changed in another session");
+      },scopeGuard,authority),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
+      // startSave owns this backend's writer lock from policy read through
+      // publication; the policy writer uses the same cooperative lock.
+      async saveAuthorized(folder,record,verifying,authority) {
+        const policy=await readPath(root,statePath(authority.key),undefined,authority.limit);
+        requireScopeGuard(()=>authority.condition(policy));requireScopeGuard(authority.scopeGuard);
+        return save(home,folder,record,verifying,authority.scopeGuard);
+      },
       stats:opfsSpaceReport,
       cleanupCaches:cleanupOpfsCaches,
     };
@@ -1018,6 +1100,59 @@ export async function openLibrary(installation, authority) {
       host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web IndexedDB included)",
     };
   };
+  const replaceState = (key, value, limit, validateCurrent, scopeGuard, authority) => {
+    if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("state", "readwrite");
+      const state = tx.objectStore("state");
+      const path = idbStateKey(key);
+      const request = state.get(path);
+      let failure, dataReady=false, policyReady=!authority, policy;
+      const publish=()=>{
+        if (!dataReady || !policyReady) return;
+        try {
+          validateCurrent(request.result);
+          if (authority) requireScopeGuard(()=>authority.condition(policy));
+          requireScopeGuard(scopeGuard);
+          state.put(value,path);
+        } catch(error) {failure=error;tx.abort();}
+      };
+      request.onsuccess=()=>{dataReady=true;publish();};
+      if (authority) {
+        const policyRequest=state.get(idbStateKey(authority.key));
+        policyRequest.onsuccess=()=>{
+          policy=policyRequest.result;
+          if (encodedSize(policy) > authority.limit) {failure=Error("Access policy exceeds its limit");tx.abort();return;}
+          policyReady=true;publish();
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(failure || tx.error || Error("Library update aborted"));
+    });
+  };
+  async function saveIdb(record,verifying,authority) {
+    const {bytes,sha256,file}=record;
+    try {
+      if (!authority) await transaction("files","readwrite",t=>t.add(bytes.buffer,file));
+      else await new Promise((resolve,reject)=>{
+        const tx=db.transaction(["files","state"],"readwrite");let failure;
+        const policy=tx.objectStore("state").get(idbStateKey(authority.key));
+        policy.onsuccess=()=>{
+          try {
+            if(encodedSize(policy.result)>authority.limit)throw Error("Access policy exceeds its limit");
+            requireScopeGuard(()=>authority.condition(policy.result));requireScopeGuard(authority.scopeGuard);
+            tx.objectStore("files").add(bytes.buffer,file);
+          } catch(error) {failure=error;tx.abort();}
+        };
+        tx.oncomplete=resolve;tx.onabort=()=>reject(failure || tx.error || Error("File publication aborted"));
+      });
+    } catch(error) {return {status:error.name==="ConstraintError" ? "conflict" : "failed",file};}
+    try {
+      verifying();const actual=await read("files",file);
+      if(await digest(actual)===sha256)return {status:"saved",file,sha256,bytes:actual.byteLength};
+    } catch { /* Published bytes need independent verification before success. */ }
+    return {status:"unknown"};
+  }
   const cleanupIdbCaches = async (scope, app) => {
     const plan = cleanupPlan(scope, app);
     const prefixes = plan.paths.map(parts => parts.join("/") + "/");
@@ -1147,26 +1282,20 @@ export async function openLibrary(installation, authority) {
       }
       return transaction("state", "readwrite", t => t.put(value, idbStateKey(key)));
     },
+    storeBoard:(expected, next) => replaceState("board.json", next, BOARD_BYTES, current => {
+      checkBoard(current === undefined ? [] : current, expected, next);
+    }),
+    compareAndStore:(key, expected, value, limit = Infinity, scopeGuard) => replaceState(key, value, limit, current => {
+      if (JSON.stringify(current) !== JSON.stringify(expected)) throw Error("Saved state changed in another session");
+    }, scopeGuard),
+    compareAndStoreAuthorized:(key,expected,value,limit,scopeGuard,authority) => replaceState(key,value,limit,current=>{
+      if (JSON.stringify(current)!==JSON.stringify(expected)) throw Error("Saved state changed in another session");
+    },scopeGuard,authority),
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
     cleanupCaches:cleanupIdbCaches,
-    async save(folder, {bytes, sha256, file}, verifying) {
-      try {
-        await transaction("files", "readwrite", t => t.add(bytes.buffer, file));
-      } catch (error) {
-        return {status:error.name === "ConstraintError" ? "conflict" : "failed", file};
-      }
-      try {
-        verifying();
-        const actual = await read("files", file);
-        if (await digest(actual) === sha256) {
-          return {status:"saved", file, sha256, bytes:actual.byteLength};
-        }
-      } catch {
-        // A committed write cannot be declared failed after a read error.
-      }
-      return {status:"unknown"};
-    },
+    save:(folder,record,verifying)=>saveIdb(record,verifying),
+    saveAuthorized:(folder,record,verifying,authority)=>saveIdb(record,verifying,authority),
   };
 }
 
@@ -1209,7 +1338,8 @@ function validMediaIndex(key, value) {
     } else if (!mediaString(item.title)) return false;
     else if (books) {
       if (item.author !== undefined && !mediaString(item.author)) return false;
-      if (!mediaString(item.revision) || !/^[0-9a-f]{64}$/.test(item.revision) ||
+      if ((item.context !== undefined && (typeof item.context !== "string" || (item.context !== "" && !/^[0-9a-f]{64}$/.test(item.context)))) ||
+          !mediaString(item.revision) || !/^[0-9a-f]{64}$/.test(item.revision) ||
           !item.revision.startsWith(item.id) || !Array.isArray(item.passages) ||
           item.passages.length < 1 || item.passages.length > 120000 ||
           !item.passages.every(line => mediaString(line) && line.length <= 900)) return false;
@@ -1229,6 +1359,10 @@ function validMediaIndex(key, value) {
     return false;
   }
   if (books) {
+    if (value.annotations !== undefined && (!mediaMap(value.annotations) ||
+        !Object.entries(value.annotations).every(([id, slots]) => value.shelf.some(record => record.id === id || record.context === id) && mediaMap(slots) &&
+          Object.entries(slots).every(([position, data]) => /^(0|[1-9][0-9]*)$/.test(position) &&
+            value.shelf.some(record => (record.id === id || record.context === id) && Number(position) < record.passages.length) && mediaMap(data) && new TextEncoder().encode(JSON.stringify(data)).length <= 8192)))) return false;
     return mediaMap(value.bookmarks) && Object.entries(value.bookmarks).every(([id, marks]) =>
       records.has(id) && Array.isArray(marks) && marks.every(page => validPage(id, page))) &&
       Array.isArray(value.excerpts) && value.excerpts.length <= BOOK_EXCERPT_LIMIT &&
@@ -1238,6 +1372,38 @@ function validMediaIndex(key, value) {
   }
   return mediaMap(value.subtitles) && Object.entries(value.subtitles).every(([id, text]) =>
     records.has(id) && typeof text === "string" && text.length <= 512 * 1024);
+}
+
+// Binding includes both byte integrity and the text actually projected by
+// this parser. Same bytes in TXT and Markdown are not interchangeable sources.
+export async function bookRenderedContext(record) {
+  const extension = record.name.split(".").pop().toLowerCase();
+  const format = ["md", "markdown"].includes(extension) ? "markdown" : ["htm", "html"].includes(extension) ? "html" : extension;
+  return digest(new TextEncoder().encode(JSON.stringify(["cavetto-book-rendered-v1", record.revision, format,
+    record.title, record.author || "", record.chapters || [], record.passages])));
+}
+
+// A bounded view of the existing parsed publication, never a second parser.
+export function bookReadChunk(record, id, revision, offset, within = 0) {
+  if (!record || record.id !== id || record.context !== revision ||
+      !Number.isSafeInteger(offset) || offset < 0 || offset >= record.passages.length ||
+      !Number.isSafeInteger(within) || within < 0) throw Error("stale book read");
+  const passages = [];
+  let bytes = 0, position = offset, cursor = within;
+  const decoder = new TextDecoder("utf-8", {fatal:true});
+  while (position < record.passages.length && passages.length < 16 && bytes < 16 * 1024) {
+    const encoded = new TextEncoder().encode(record.passages[position]);
+    if (cursor >= encoded.length || (cursor > 0 && (encoded[cursor] & 0xc0) === 0x80)) throw Error("invalid book read cursor");
+    let end = Math.min(cursor + Math.min(4096, 16 * 1024 - bytes), encoded.length);
+    while (end < encoded.length && end > cursor && (encoded[end] & 0xc0) === 0x80) end--;
+    if (end === cursor) break;
+    const finished = end === encoded.length;
+    passages.push({position, offset:cursor, text:decoder.decode(encoded.subarray(cursor, end)), end:finished});
+    bytes += end - cursor;
+    cursor = end;
+    if (finished) { position++; cursor = 0; }
+  }
+  return {offset, within, total:record.passages.length, next:position, nextWithin:cursor, passages};
 }
 
 export async function foundation(boot, open, wake, validate, resources, localFiles, media) {
@@ -1252,6 +1418,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // A session-local marker. Reordering or cancelling a selection must not
   // reset the current article, even when two feeds share article ids.
   let feedRevision = 0;
+  let opmlTask = null, opmlPreview = null, opmlStatus = "", opmlUnavailable = false, opmlBusy = false;
+  let opmlSaved, opmlCatalog = {version:1,entries:[]};
+  const OPML_KEY = "reader-subscriptions.json";
+  const OPML_LIMIT = 256 * 1024;
   const canOpenFeed = feedSource === "welcome" && !boot.installation && localFiles &&
     resources.canSelectFeed;
   if (canOpenFeed) {
@@ -1273,19 +1443,38 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let closed = false, player;
   const packageReview = profile === "release" && !boot.installation
     ? resources.packageReview?.(library[packages], digest, open) : null;
+  const canOpenOpml = Boolean(canOpenFeed && boot.opmlAvailable === true && resources.canSelectOpml && resources.previewOpml && resources.exportOpml && typeof library.compareAndStore === "function");
+  async function validateOpml(catalog) {
+    if (catalog?.version !== 1 || !Array.isArray(catalog.entries) || catalog.entries.length > 32
+        || Object.keys(catalog).sort().join() !== "entries,version"
+        || !catalog.entries.every(entry => entry && typeof entry.url === "string" && typeof entry.title === "string" && typeof entry.folder === "string")) throw Error("Invalid subscriptions");
+    if (catalog.entries.length) await resources.exportOpml(catalog,"validation.opml",AbortSignal.timeout(6500));
+  }
+  async function restoreOpml() {
+    try {
+      const saved = await library.read(OPML_KEY,undefined,OPML_LIMIT);
+      const catalog = saved === undefined ? {version:1,entries:[]} : saved;
+      await validateOpml(catalog);
+      opmlSaved=saved; opmlCatalog=catalog; opmlUnavailable=false;
+    } catch { opmlUnavailable=true; opmlStatus="Could not read subscriptions. Restore the directory and try Preview again."; }
+  }
+  if (canOpenOpml) await restoreOpml();
   let catalogChanged = false, remote = null;
   if (packageReview) {
     packageReview.onchange = () => { if (!closed) { catalogChanged = true; wake(); } };
     await packageReview.recover();
   }
+  let builtinAccess, builtinBundles, builtinWakeReady=false;
   const close = () => {
     if (closed) return;
     closed = true;
+    builtinAccess?.close();
     packageReview?.close();
     remote?.dispose();
     task?.stop(sequence);
     importTask?.cancel();
     feedTask?.cancel();
+    opmlTask?.cancel();
     player?.close();
     vms.forEach(vm => vm.close());
     library.close?.();
@@ -1334,17 +1523,22 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // case the standard Shell itself provides both slots, just as on native.
   const shellFor = layout => layout === "deck" && boot.hasDeck !== false ? "shell-deck" : "shell";
   let currentShell = shellFor(skin);
-  const boardLimit = 4096;
-  let board = [];
+  const boardLimit = BOARD_LIMIT;
+  let board = [], boardEntries=[], boardSaved, boardExcerpt=null;
   let boardUnavailable = false;
   async function restoreBoard() {
     try {
-      const saved = await library.read("board.json", [], 512 * 1024);
-      if (!Array.isArray(saved) || saved.length > boardLimit || new Set(saved).size !== saved.length ||
-          !saved.every(id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id))) {
-        throw Error("Invalid board data");
+      const saved = await library.read("board.json", undefined, 512 * 1024);
+      if (vms[2]) {
+        const document=await boardDocumentOperation(saved);
+        boardEntries=document.entries;
+      } else {
+        const legacy=saved===undefined ? [] : saved;
+        if(!validBoard(legacy))throw Error("Invalid board data");
+        boardEntries=legacy.map(id=>({kind:"article",id}));
       }
-      board = saved;
+      boardSaved=saved;
+      board=boardEntries.filter(entry=>entry.kind==="article").map(entry=>entry.id);
       boardUnavailable = false;
     } catch {
       // An unreadable index must never be treated as an empty writable board.
@@ -1353,18 +1547,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return !boardUnavailable;
   }
   await restoreBoard();
-  async function commitBoard(next) {
-    try {
-      await library.store("board.json", next, 512 * 1024, board);
-      board = next;
-      return true;
-    } catch (error) {
-      if (!(error instanceof BoardChanged)) throw error;
-      boardUnavailable = true;
-      active = 2;
-      status = "Board changed. Retry to load the saved collection.";
-      return false;
-    }
+  async function changeBoard(change, lease) {
+    const next=await boardDocumentOperation(boardSaved,change);
+    if (lease) {
+      await builtinAccess.check(lease);
+      await library.compareAndStoreAuthorized("board.json",boardSaved,next,524288,()=>builtinAccess.valid(lease),
+        {key:BUILTIN_ACCESS_KEY,limit:BUILTIN_ACCESS_LIMIT,condition:builtinAccess.condition(lease)});
+    } else await library.compareAndStore("board.json",boardSaved,next,524288);
+    boardSaved=next;boardEntries=next.entries;board=boardEntries.filter(entry=>entry.kind==="article").map(entry=>entry.id);
+    boardExcerpt=null;
   }
   function validProgress(progress) {
     const article = entries.get(progress?.id)?.reader;
@@ -1397,7 +1588,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let recent = [];
   let status = receipt?.status === "recovered" ? "Recovered file. Check Files." :
     receipt?.status === "unknown" ? "Save result unknown. Check Files." : "Ready";
-  const shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source}]]);
+  const shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source, builtinIntegrity:boot.builtinIntegrity}]]);
 
   const NAMES = ["", "reader", "board", "files", "home", "images", "books", "video"];
   const BOOK_EXT = ["txt", "md", "markdown", "htm", "html", "epub"];
@@ -1478,13 +1669,22 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     return {status:"unknown"};
   }
+  const mediaSnapshots = new Map();
   async function loadMedia(key) {
     const empty = key === "images.json" ? {items:[], selected:null, status:"", receipt:null} :
-      key === "books.json" ? {shelf:[], current:null, positions:{}, bookmarks:{}, excerpts:[], status:"", receipt:null} :
+      key === "books.json" ? {shelf:[], current:null, positions:{}, bookmarks:{}, annotations:{}, excerpts:[], status:"", receipt:null} :
       {playlist:[], current:null, positions:{}, playing:false, subtitles:{}, status:"", receipt:null};
     try {
       const value = await library.read(key, undefined, MEDIA_LIMITS[key]);
       if (value === undefined || validMediaIndex(key, value)) {
+        mediaSnapshots.set(key, value === undefined ? undefined : structuredClone(value));
+        if (key === "books.json" && value) {
+          for (const record of value.shelf) {
+            const context = await bookRenderedContext(record);
+            if (record.context && record.context !== context) throw Error("Book rendering context changed");
+            record.context = context;
+          }
+        }
         unavailable.delete(key);
         if (key === "videos.json" && value) {
           value.playing = false;
@@ -1509,7 +1709,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   async function persistMedia(key, previous, next) {
     try {
-      await library.store(key, next, MEDIA_LIMITS[key]);
+      if (key === "books.json") {
+        await library.compareAndStore(key, mediaSnapshots.get(key), next, MEDIA_LIMITS[key]);
+        mediaSnapshots.set(key, structuredClone(next));
+      } else await library.store(key, next, MEDIA_LIMITS[key]);
       return next;
     } catch {
       // A Home export is an independent commit. Report it without claiming
@@ -1534,6 +1737,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   let images = await loadMedia(indexes.images);
   let books = await loadMedia(indexes.books);
+  let bookScan = null;
   let videos = await loadMedia(indexes.video);
   let videoCatalog, playbackChanged = false;
   player = createBrowserPlayer({media, engine:boot.videoEngine, owner:7, wake, async open(item) {
@@ -1649,6 +1853,54 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (stopped(index)) throw vms[index].signal.reason;
     return collect(index, await vms[index].dispatch({message}));
   }
+  const boardVmGenerations=new WeakMap();
+  let boardGeneration=0, boardTransaction=0, boardQueue=Promise.resolve();
+  function boardDocumentOperation(snapshot, change, renderKey) {
+    const operation=async()=>{
+      const vm=vms[2];
+      if (!vm || stopped(2)) throw Error("Board unavailable");
+      if (!boardVmGenerations.has(vm)) boardVmGenerations.set(vm,"web-board-"+(++boardGeneration));
+      const generation=boardVmGenerations.get(vm), transaction=++boardTransaction, deadline=performance.now()+5000;
+      const encoder=new TextEncoder();
+      const bytes=text=>encoder.encode(text).length;
+      const send=async value=>{
+        if (closed || vms[2]!==vm || stopped(2) || performance.now()>deadline) throw Error("Board transaction expired");
+        const reply=await message(2,{type:"board_document",value:{...value,generation,transaction,now:Math.floor(performance.now())}});
+        if (closed || vms[2]!==vm || stopped(2) || performance.now()>deadline) throw Error("Board transaction expired");
+        return reply;
+      };
+      const chunks=async text=>{
+        let part="",size=0,offset=0;
+        for (const character of text) {
+          const length=bytes(character);
+          if (size+length>16384) {const response=await send({op:"chunk",offset,text:part});offset+=size;if(response?.next!==offset)throw Error("Board chunk rejected");part="";size=0;}
+          part+=character;size+=length;
+        }
+        if (part) {const response=await send({op:"chunk",offset,text:part});if(response?.next!==offset+size)throw Error("Board chunk rejected");}
+      };
+      const input=snapshot===undefined ? "" : JSON.stringify(snapshot);
+      if (bytes(input)>524288) throw Error("Board exceeds its storage limit");
+      const descriptor=snapshot===undefined ? "missing" : await digest(encoder.encode(input));
+      await send({op:"begin",bytes:bytes(input),snapshot:descriptor});
+      try {
+        await chunks(input);await send({op:"finish"});
+        let output;
+        if (change) {const encoded=JSON.stringify(change);await send({op:"change",bytes:bytes(encoded)});await chunks(encoded);output=await send({op:"finish"});}
+        else output=await send(renderKey ? {op:"render_excerpt",key:renderKey} : {op:"read"});
+        if (!Number.isSafeInteger(output?.bytes) || output.bytes<0 || output.bytes>524288 || output.snapshot!==descriptor) throw Error("Invalid Board output descriptor");
+        let result="",offset=0;
+        do {
+          const chunk=await send({op:"pull",offset});
+          if (typeof chunk?.text!=="string" || bytes(chunk.text)>16384 || chunk.snapshot!==descriptor || chunk.next!==offset+bytes(chunk.text) || chunk.next>output.bytes || (!chunk.done&&!chunk.text)) throw Error("Invalid Board output chunk");
+          result+=chunk.text;offset=chunk.next;
+          if(chunk.done)break;
+        } while(true);
+        if(offset!==output.bytes)throw Error("Incomplete Board output");
+        await send({op:"complete"});return renderKey ? result : JSON.parse(result);
+      } catch(error) {try{await send({op:"abort"});}catch{}throw error;}
+    };
+    const result=boardQueue.then(operation,operation);boardQueue=result.catch(()=>{});return result;
+  }
   const stateMessage = value => ({type:"state", value:workspace ? {...value, theme} : value});
   const state = (index, value) => message(index, stateMessage(value));
   function updateReader(openArticle) {
@@ -1659,7 +1911,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
         boot.installation ? "Local feed selection is not granted to this installed package." :
         "Open a local Web Preview on this computer to choose files.";
-      value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), pending:Boolean(feedTask), status:feedStatus, notice};
+      value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), pending:Boolean(feedTask || opmlTask || opmlBusy), status:feedStatus, notice,
+        opml:{available:canOpenOpml, catalog:opmlCatalog, preview:opmlPreview, unavailable:opmlUnavailable, status:opmlStatus}};
     }
     return state(1, value);
   }
@@ -1669,28 +1922,126 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const source = await localFiles.readLocalFeed(file);
     if (!source.ok) return {code:source.code};
     if (closed || selection !== feedTask) return {code:"CANCELLED"};
-    const records = await resources.parseFeed(source.text, AbortSignal.timeout(6500));
+    const signal = AbortSignal.timeout(6500);
+    let records;
+    try {
+      records = await resources.parseFeed(source.text, signal);
+    } catch (error) {
+      // Trusted parser adapters distinguish invalid input from service failure.
+      if (error?.code === "INVALID_FILE") return {code:"INVALID_FILE"};
+      if (error?.code === "READER_UNAVAILABLE") return {code:"READER_UNAVAILABLE"};
+      if (error?.status === 400) return {code:"INVALID_FILE"};
+      if (error?.status === 429) return {code:"READER_BUSY"};
+      // Transport failures do not make the chosen, already decoded file invalid.
+      if (signal.aborted || error?.name === "TimeoutError" || error?.status === 408 || error?.status === 504) {
+        return {code:"READER_TIMEOUT"};
+      }
+      if (error?.name === "AbortError") return {code:"READER_CANCELLED"};
+      if (error?.name === "TypeError" && error.message === "Failed to fetch") return {code:"READER_DISCONNECTED"};
+      return {code:"READER_UNAVAILABLE"};
+    }
     return {records:await checkedArticles(records)};
   }
   function selectFeed(gesture) {
-    if (feedTask || !canOpenFeed) return;
+    if (feedTask || opmlTask || opmlBusy || !canOpenFeed) return;
     const selection = localFiles.chooseLocalFile(gesture);
     feedTask = selection;
     feedStatus = "";
-    readSelection(selection).catch(() => ({code:"INVALID_FILE"})).then(outcome => {
+    readSelection(selection).catch(() => ({code:"READER_UNAVAILABLE"})).then(outcome => {
       if (closed || selection !== feedTask) return;
       selection.outcome = outcome;
       wake();
     });
     return updateReader();
   }
+  async function pollBookScan() {
+    const scan = bookScan;
+    if (!scan) return false;
+    let chunk;
+    try {
+      if (closed || section !== "home" || (active !== 6 && companionFor(active) !== 6) || scan.snapshot !== books || unavailable.has("books.json") || books.current !== scan.id) {
+        throw Error("book read cancelled");
+      }
+      const record = books.shelf.find(item => item.id === scan.id);
+      chunk = {...bookReadChunk(record, scan.id, scan.revision, scan.offset, scan.within),
+        id:scan.id, revision:scan.revision, token:scan.token, query:scan.query};
+      if (new TextEncoder().encode(JSON.stringify(chunk)).length > 128 * 1024) throw Error("book response too large");
+    } catch {
+      chunk = {id:scan.id, revision:scan.revision, token:scan.token, query:scan.query, error:"book read unavailable"};
+    }
+    const accepted = await message(6, {type:"book_passages", value:chunk});
+    if (closed || bookScan !== scan) return false;
+    scan.offset = chunk.next;
+    scan.within = chunk.nextWithin;
+    if (accepted !== true || chunk.error || scan.offset >= chunk.total) bookScan = null;
+    if (bookScan) requestAnimationFrame(() => { if (!closed && bookScan === scan) wake(); });
+    return true;
+  }
+  function selectOpml(gesture) {
+    if (feedTask || opmlTask || opmlBusy || !canOpenOpml) return;
+    const selection=localFiles.chooseLocalFile(gesture,["opml"]);
+    opmlTask=selection; opmlPreview=null; opmlStatus="Choose one local OPML file.";
+    (async () => {
+      await restoreOpml();
+      if (opmlUnavailable) {selection.cancel();return {code:"DIRECTORY_UNAVAILABLE"};}
+      const {file,code}=await selection.result;
+      if (!file) return {code};
+      if (!file.name.toLowerCase().endsWith(".opml") || file.size < 1 || file.size > (2 << 20)) throw Error("Invalid OPML file");
+      const bytes=await file.arrayBuffer();
+      if (bytes.byteLength !== file.size || closed || selection !== opmlTask) throw Error("Selection retired");
+      const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+      const parsed=await resources.previewOpml(text,opmlCatalog,AbortSignal.timeout(6500));
+      if (!parsed || !Array.isArray(parsed.entries) || !Number.isSafeInteger(parsed.skipped)) throw Error("Invalid preview");
+      return {preview:{...parsed,token:crypto.randomUUID()}};
+    })().catch(() => ({code:"INVALID_FILE"})).then(outcome => {
+      if (closed || selection !== opmlTask) return;
+      selection.outcome=outcome; wake();
+    });
+    return updateReader();
+  }
+  async function applyOpml(request, gesture) {
+    if (!canOpenOpml || feedTask || opmlTask || opmlBusy) return;
+    if (request.action === "open_opml") return selectOpml(gesture);
+    opmlBusy=true;
+    try {
+      await updateReader();
+    if (request.action === "cancel_opml") {opmlPreview=null;opmlStatus="Import cancelled. Subscriptions unchanged.";}
+    else if (request.action === "confirm_opml") {
+      try {
+        if (opmlUnavailable || !opmlPreview || request.token !== opmlPreview.token) throw Error("Preview retired");
+        await validateOpml(request.catalog);
+        await library.compareAndStore(OPML_KEY,opmlSaved,request.catalog,OPML_LIMIT);
+        opmlSaved=opmlCatalog=JSON.parse(JSON.stringify(request.catalog)); opmlPreview=null;
+        opmlStatus="Subscriptions saved. No feeds were fetched; your current article is unchanged.";
+      } catch {opmlUnavailable=true;opmlStatus="Could not confirm the save. Preview again to recheck saved subscriptions before retrying.";}
+    } else if (request.action === "export_opml") {
+      try {
+        if (opmlUnavailable) throw Error("Directory unavailable");
+        const saved=await library.read(OPML_KEY,undefined,OPML_LIMIT);
+        if (JSON.stringify(saved) !== JSON.stringify(opmlSaved)) throw Error("Directory changed");
+        const exported=await resources.exportOpml(opmlCatalog,request.name,AbortSignal.timeout(6500));
+        if (typeof exported.text !== "string" || !Number.isSafeInteger(exported.count)) throw Error("Invalid export");
+        await library.writeHome(request.name,new TextEncoder().encode(exported.text).buffer);
+        opmlStatus="Exported "+exported.count+" subscriptions. Open Files to find "+request.name+".";
+      } catch {opmlStatus="Could not export. Choose a new .opml filename and check Files.";}
+    }
+    } finally {opmlBusy=false;}
+    return updateReader();
+  }
   async function poll() {
+    const bookChanged = await pollBookScan();
+    if (opmlTask?.outcome) {
+      const outcome=opmlTask.outcome; opmlTask=null;
+      if (outcome.preview) {opmlPreview=outcome.preview;opmlStatus="Review the proposed subscriptions. Nothing has been imported or fetched.";}
+      else opmlStatus=outcome.code === "DIRECTORY_UNAVAILABLE" ? "Saved subscriptions are unavailable. Restore the directory and retry." : outcome.code === "CANCELLED" ? "Selection cancelled. Subscriptions unchanged." : "Could not preview OPML. Choose a UTF-8 .opml file up to 2 MiB and retry.";
+      await updateReader(); return publish();
+    }
     const refreshApps = catalogChanged;
     catalogChanged = false;
     const videoChanged = playbackChanged || player.pending;
     playbackChanged = false;
     if (videoChanged) videos = await consumePlayback(videos);
-    if (!feedTask?.outcome) return observe() || refreshApps || (videoChanged && section === "home" && active === 7)
+    if (!feedTask?.outcome) return observe() || refreshApps || bookChanged || (videoChanged && section === "home" && active === 7)
       ? publish() : null;
     const {records, code} = feedTask.outcome;
     if (records) {
@@ -1710,6 +2061,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         DENIED:"Select Open feed directly in the browser to allow file access.",
         BUSY:"Finish choosing the other file first.", IO_ERROR:"Could not read that file.",
         TOO_LARGE:"Choose a feed up to 2 MiB.",
+        READER_BUSY:"Reader is busy. Wait a moment and choose the file again.",
+        READER_TIMEOUT:"Reader request timed out. Choose the file again.",
+        READER_DISCONNECTED:"Reader connection failed. Check the connection and choose the file again.",
+        READER_CANCELLED:"Reader request was cancelled. Choose the file again.",
+        READER_UNAVAILABLE:"Reader service is temporarily unavailable. Choose the file again.",
       }[code] ?? "Could not load that file. Choose a UTF-8 RSS or Atom feed with 1–64 articles.";
     }
     feedTask = null;
@@ -1773,6 +2129,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     });
     return {
       section, platform:"web", theme, prefsError, revision:revision + 1,
+      access:builtinAccess ? {...builtinAccess.projection(), links:builtinAccess.projection().links.filter(link => link.capability !== "collect")} : undefined,
       managerAvailable:Boolean(packageReview), installed:packageReview?.installed ?? [],
       catalogIncomplete:packageReview?.incomplete ?? false, controlAvailable:boot.controlAvailable === true,
       engine:vms[0].initial.engine, apps, tasks:activity(),
@@ -1782,7 +2139,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   function homePayload(layout) {
     const primary = workspace && active === 4;
-    return {placements:home.placements, next_id:home.next_id, status:homeNotice || (status.startsWith("Home") ? status : ""),
+    return {placements:home.placements, next_id:home.next_id, status:status.startsWith("Home") ? status : homeNotice,
       primary, ...(primary ? {skin:layout, recent} : {}), unavailable:[], disabled:[], failed:failedProviders(),
       notice:homeNotice, providers:["news","files"]};
   }
@@ -1818,13 +2175,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const position = Math.min(books.positions[record.id] || 0, record.passages.length - 1);
       const marks = books.bookmarks[record.id] || [];
       current = {
-        id:record.id, revision:record.revision, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
+        id:record.id, revision:record.context, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
         position, passages:record.passages.length, text:record.passages[position] || "",
-        bookmarks:marks,
+        bookmarks:marks, annotation:books.annotations?.[record.context]?.[position] ??
+          (books.annotations?.[record.id]?.[position] ? {legacyContextUnavailable:true} : null),
+        annotationLegacy:!books.annotations?.[record.context]?.[position] && Boolean(books.annotations?.[record.id]?.[position]),
       };
     }
     return {
-      shelf:books.shelf.map(book => ({id:book.id, name:book.name, title:book.title, author:book.author || "", revision:book.revision, passages:book.passages.length})),
+      shelf:books.shelf.map(book => ({id:book.id, context:book.context, name:book.name, title:book.title, author:book.author || "", revision:book.revision, passages:book.passages.length})),
       available:[], current, excerpts:books.excerpts.map((e, index) => ({
         ...e, index, matchesCurrent:record?.revision === e.revision ? record.passages[e.passage - 1] === e.text : null,
       })),
@@ -1855,7 +2214,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function bookStatePayload() {
     if (!unavailable.has(indexes.books)) {
       const payload = await checkedBooks(books);
-      if (payload) return payload;
+      if (payload) {
+        payload.excerpts = await Promise.all(payload.excerpts.map(async excerpt => ({...excerpt, key: await digest(new TextEncoder().encode(JSON.stringify({title:excerpt.title,chapter:excerpt.chapter,passage:excerpt.passage,revision:excerpt.revision,text:excerpt.text})))})));
+        return {...payload, canCollect:builtinAccess?.allowed("books_collect") === true,
+          ...(builtinAccess ? {sharingSetup:{sharing:builtinAccess.allowed("books_collect") ? "allowed" : "review", status:"Review Books to Board in Apps. Only selected excerpts are shared."}} : {})};
+      }
       unavailable.add(indexes.books);
     }
     status = "Books needs attention.";
@@ -1909,12 +2272,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function providerPayload(index, layout) {
     if (index === 2) {
       if (boardUnavailable) return {items:[], unavailable:true};
-      const items = board.map(id => ({
-        id,
-        canRead:entries.has(id),
-        title:entries.get(id)?.reader.title ?? "Article unavailable",
-      }));
-      return {items};
+      const items=boardEntries.map(entry=>entry.kind==="article" ? {id:entry.id,kind:"article",canRead:entries.has(entry.id),canSave:builtinAccess ? builtinAccess.allowed("save") : undefined,title:entries.get(entry.id)?.reader.title ?? "Article unavailable"}
+        : {id:"excerpt:"+entry.id,kind:"excerpt",canRead:true,canSave:builtinAccess?.allowed("save")===true,title:entry.snapshot.title.slice(0,512),chapter:entry.snapshot.chapter.slice(0,256),passage:entry.snapshot.passage,metadataTruncated:entry.snapshot.title.length>512 || entry.snapshot.chapter.length>256});
+      const payload={items,excerpt:boardExcerpt};
+      if (resources.open && !vms[2].fitsMailbox({message:stateMessage(payload)})) return {items:[],displayError:"This collection is too large to display. Saved entries remain unchanged."};
+      return payload;
     }
     if (index === 3) {
       const data = {files:[], picker:picker?.title, task:snapshot, receipt, backend:library.backend,
@@ -1939,12 +2301,18 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   async function saveHome(next) {
     if (!validHome(next)) throw Error("Invalid Home layout");
-    // During recovery the backup may be the only intact copy. Leave it in
-    // place until the edited layout has been committed as the current one.
-    if (!homeNotice) await library.store("home.previous.json", home);
-    await library.store("home.json", next);
+    try {
+      if (!homeNotice) await library.store("home.previous.json", home);
+      await library.store("home.json", next);
+    } catch {
+      // Do not reject the shared dispatch queue. Keep the displayed projection
+      // and recovery notice until a write is confirmed; later input may retry.
+      status = "Home · Could not confirm layout save. The displayed layout is unchanged. Retry when storage is available.";
+      return false;
+    }
     home = next;
     homeNotice = "";
+    return true;
   }
   // A Files-local review click changes the app's own scene. Re-sending the
   // identical picker state would replace its confirmation before it can be
@@ -2015,6 +2383,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           const previous = vms[0];
           vms[0] = candidate;
           manifests[0] = manifest;
+          if (builtinBundles) builtinBundles[0] = bundle;
           currentShell = nextShell;
           previous.close();
         }
@@ -2053,6 +2422,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (owner === 0 && workspace && action === "workspace" && sections.includes(request.section)) {
       if (picker) cancel();
       if (request.section === "activity" || request.section === "home") await checkLocalCopy();
+      if(section === "apps" && request.section !== "apps") builtinAccess?.cancel();
       section = request.section;
       if (section === "home") active = 4;
     } else if (owner === 0 && action === "appearance") {
@@ -2089,6 +2459,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (action === "files" || action === "home") await checkLocalCopy();
       active = NAMES.indexOf(action);
       if (action !== "home") return action;
+    } else if (owner === 1 && ["open_opml","confirm_opml","cancel_opml","export_opml"].includes(action)) {
+      await applyOpml(request,gesture);
     } else if (owner === 1 && action === "open_feed") {
       await selectFeed(gesture);
     } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
@@ -2118,26 +2490,82 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         return;
       }
       const next = [id, ...board.filter(item => item !== id)];
-      if (!await commitBoard(next)) return;
+      try {
+        await changeBoard({type:"collect",entry:{kind:"article",id}});
+      } catch {
+        await restoreBoard();
+        active = 2;
+        status = "Board changed or is unreadable. Check the saved collection and retry.";
+        return;
+      }
+      board = next;
       status = "Added to board";
       if (skin !== "deck") active = 2;
     } else if (owner === 2 && action === "remove" && board.includes(id)) {
       const next = board.filter(item => item !== id);
-      if (!await commitBoard(next)) return;
+      try {
+        await changeBoard({type:"remove",key:"article:"+id});
+      } catch {
+        await restoreBoard();
+        active = 2;
+        status = "Board changed or is unreadable. Check the saved collection and retry.";
+        return;
+      }
+      board = next;
       if (picker?.id === id) cancel();
       status = "Removed from board";
+    } else if (owner === 2 && action === "remove" && typeof id==="string" && id.startsWith("excerpt:")) {
+      try {await changeBoard({type:"remove",key:id});status="Removed from board";}
+      catch {await restoreBoard();status="Board changed or is unreadable. Check the saved collection and retry.";}
+    } else if (owner === 2 && action === "board_read_excerpt") {
+      const entry=boardEntries.find(entry=>entry.kind==="excerpt" && "excerpt:"+entry.id===id);
+      const offset=request.offset;
+      if (!entry || !Number.isSafeInteger(offset) || offset<0 || offset>entry.snapshot.text.length ||
+          (offset>0 && /[\uDC00-\uDFFF]/.test(entry.snapshot.text[offset] || ""))) throw Error("Excerpt snapshot changed");
+      let text="",used=0;
+      for(const character of entry.snapshot.text.slice(offset)) {
+        const length=new TextEncoder().encode(character).length;
+        if(used+length>16384)break;text+=character;used+=length;
+      }
+      boardExcerpt={id,offset,next:offset+text.length,total:entry.snapshot.text.length,text};
+    } else if (owner === 2 && action === "save_as" && typeof id==="string" && id.startsWith("excerpt:")) {
+      if (task || importTask) {active=3;status=importTask ? "Import already in progress" : "Save already in progress";return;}
+      if(picker)cancel();
+      try {
+        if(!builtinAccess)throw Error("Files connection unavailable");
+        const lease=await builtinAccess.capture("save");
+        const saved=await library.read("board.json",undefined,524288);
+        const document=await boardDocumentOperation(saved);
+        const entry=document.entries.find(entry=>entry.kind==="excerpt" && "excerpt:"+entry.id===id);
+        const current=boardEntries.find(entry=>entry.kind==="excerpt" && "excerpt:"+entry.id===id);
+        if(!entry || !current || JSON.stringify(entry)!==JSON.stringify(current))throw Error("Excerpt snapshot changed");
+        const text=await boardDocumentOperation(saved,undefined,id);
+        const bytes=new TextEncoder().encode(text);
+        if(bytes.length>256*1024)throw Error("Excerpt plus source metadata exceeds the 256 KiB Files limit. The complete snapshot is still on Board.");
+        const sha256=await digest(bytes);
+        await builtinAccess.check(lease);
+        picker={id,title:entry.snapshot.title,sourceRecord:{kind:"excerpt",text,reader:{id:sha256,title:entry.snapshot.title}},
+          sourceEntry:entry,sourceLease:lease,expires:performance.now()+300000};
+        receipt=null;snapshot=null;active=3;status="Choose a destination for this complete source excerpt";
+      } catch(error) {status=error?.message || "Save access expired or revoked";}
     } else if (owner === 2 && action === "save_as" && board.includes(id)) {
       if (task || importTask) {
         active = 3;
         status = importTask ? "Import already in progress" : "Save already in progress";
         return;
       }
+      if(picker)cancel();
       const source = entries.get(id);
       if (!source) {
         status = "Source changed or missing. Reopen the article in Reader.";
         return;
       }
-      picker = {id, title:source.reader.title, expires:performance.now() + 300_000};
+      let sourceLease;
+      if(builtinAccess) {
+        try {sourceLease=await builtinAccess.capture("save");}
+        catch {status="Review Board to Files in Apps before saving this article.";return;}
+      }
+      picker = {id, title:source.reader.title, sourceLease, expires:performance.now() + 300_000};
       receipt = null;
       snapshot = null;
       active = 3;
@@ -2176,13 +2604,25 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const transfer = action === "save_remote" && remote?.claim(id, offer, receipt, gesture);
       if (action === "save_remote" && !transfer) return;
       picker = null;
-      const source = entries.get(offer.id);
-      if (!source || !board.includes(offer.id) || performance.now() >= offer.expires) {
+      const source=offer.sourceRecord || entries.get(offer.id);
+      let authority;
+      if (offer.sourceLease) {
+        try {
+          await builtinAccess.check(offer.sourceLease);
+          if (offer.sourceRecord) {
+            const document=await boardDocumentOperation(await library.read("board.json",undefined,524288));
+            const entry=document.entries.find(entry=>entry.kind==="excerpt" && "excerpt:"+entry.id===offer.id);
+            if(!entry || JSON.stringify(entry)!==JSON.stringify(offer.sourceEntry))throw Error("Excerpt changed");
+          }
+          authority={key:BUILTIN_ACCESS_KEY,limit:BUILTIN_ACCESS_LIMIT,scopeGuard:()=>builtinAccess.valid(offer.sourceLease),condition:builtinAccess.condition(offer.sourceLease)};
+        } catch {status="Save access expired or revoked";receipt={status:"failed",reason:status};return;}
+      }
+      if (!source || (!offer.sourceRecord && !board.includes(offer.id)) || performance.now() >= offer.expires) {
         status = "Save access expired or revoked";
         receipt = {status:"failed", reason:status};
         return;
       }
-      task = startSave(library, FOLDERS[action], source, ++sequence, wake, remote, transfer);
+      task = startSave(library, FOLDERS[action], source, ++sequence, wake, remote, transfer, authority);
       status = "Saving…";
     } else if (owner === 3 && !task && action === "cleanup_caches") {
       try {
@@ -2200,8 +2640,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (next.placements.length >= 20 || next.next_id >= 0xffffffff) throw Error("Home supports up to 20 placements");
       next.placements.push({id:next.next_id, provider:provider === "news" ? "News" : "Files", contract:1, size:"Standard", hidden:false});
       next.next_id += 1;
-      await saveHome(next);
-      status = "Home · Widget added";
+      if (await saveHome(next)) status = "Home · Widget added";
     } else if (owner === 4 && action === "home_edit") {
       const next = structuredClone(home);
       const idx = next.placements.findIndex(p => p.id === id);
@@ -2218,16 +2657,38 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       else if (edit === "earlier" && idx > 0) [next.placements[idx - 1], next.placements[idx]] = [next.placements[idx], next.placements[idx - 1]];
       else if (edit === "later" && idx + 1 < next.placements.length) [next.placements[idx + 1], next.placements[idx]] = [next.placements[idx], next.placements[idx + 1]];
       else if (!["earlier","later"].includes(edit)) throw Error("unknown Home edit");
-      await saveHome(next);
-      status = "Home · Layout · " + edit;
+      if (await saveHome(next)) status = "Home · Layout · " + edit;
     } else if (owner === 4 && action === "home_reset") {
-      await saveHome(defaultHome());
-      status = "Home · Layout reset";
+      if (await saveHome(defaultHome())) status = "Home · Layout reset";
     } else if (owner === 5) {
       images = await updateMedia("images.json", images, applyImages, request);
     } else if (owner === 6 && action === "books_restore" && unavailable.has(indexes.books) && offeredBooks) {
       if (gesture?.()) await restoreBooks();
       else recoveryError = "Select Restore previous version directly in this tab.";
+    } else if (owner === 6 && action === "books_collect") {
+      if (!builtinAccess || boardUnavailable) {status="Books to Board is unavailable. Check Apps connections and the saved board.";return;}
+      try {
+        const lease=await builtinAccess.capture("books_collect");
+        const source=books.excerpts[request.index];
+        if (!Number.isSafeInteger(request.index) || !source)throw Error("Excerpt changed");
+        const snapshot={title:source.title,chapter:source.chapter,passage:source.passage,revision:source.revision,text:source.text};
+        const key=await digest(new TextEncoder().encode(JSON.stringify(snapshot)));
+        if(request.key!==key)throw Error("Excerpt changed");
+        const persisted=await library.read("books.json",undefined,BOOK_INDEX_LIMIT);
+        const selected=persisted?.excerpts?.[request.index];
+        if(!selected || JSON.stringify({title:selected.title,chapter:selected.chapter,passage:selected.passage,revision:selected.revision,text:selected.text})!==JSON.stringify(snapshot))throw Error("Saved excerpt changed");
+        await changeBoard({type:"collect",entry:{kind:"excerpt",id:key,snapshot}},lease);
+        status="Selected excerpt added to Board";if(skin!=="deck")active=2;
+      } catch {await restoreBoard();status="Could not share this excerpt. Check Books to Board in Apps and retry.";}
+    } else if (owner === 6 && action === "books_search") {
+      const {revision, token, query} = request;
+      if (unavailable.has("books.json") || books.current !== id || typeof query !== "string" ||
+          !query || query.length > 256 || !Number.isSafeInteger(token) || token < 1) throw Error("invalid book search");
+      bookReadChunk(books.shelf.find(item => item.id === id), id, revision, 0);
+      bookScan = {id, revision, token, query, offset:0, within:0, snapshot:books};
+      requestAnimationFrame(() => { if (!closed && bookScan) wake(); });
+    } else if (owner === 6 && action === "books_cancel_search") {
+      bookScan = null;
     } else if (owner === 6) {
       books = await updateMedia("books.json", books, applyBooks, request);
     } else if (owner === 7) {
@@ -2344,8 +2805,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return persistMedia("images.json", previous, images);
   }
 
-  async function applyBooks(previous, {action, path, id, delta, index, position, bookmarks, revision}) {
-    const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, excerpts:[...previous.excerpts], receipt:null};
+  async function applyBooks(previous, {action, path, id, delta, index, position, bookmarks, revision, expected, value}) {
+    const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, annotations:{...previous.annotations}, excerpts:[...previous.excerpts], receipt:null};
     if (action === "books_import") {
       if (books.shelf.length >= 64) throw new Error("Bookshelf supports up to 64 books");
       await chooseFile(path, BOOK_EXT, BOOK_LIMIT);
@@ -2358,7 +2819,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         books.status = "Book already imported";
       } else {
         const book = webBook(path, bytes);
-        books.shelf.push({id, name:path, ...book, author:"", revision});
+        const record = {id, name:path, ...book, author:"", revision};
+        record.context = await bookRenderedContext(record);
+        books.shelf.push(record);
         books.current = id;
         books.positions[id] = 0;
         books.status = "Book imported";
@@ -2370,6 +2833,25 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       books.current = id;
       books.positions[id] = Math.min(books.positions[id] || 0, record.passages.length - 1);
       books.status = "Book opened";
+    } else if (action === "books_annotation") {
+      const record = books.shelf.find(book => book.id === id);
+      const before = books.annotations[record?.context]?.[position] ?? null;
+      if (!record || books.current !== id || record.context !== revision ||
+          !Number.isSafeInteger(position) || position < 0 || position >= record.passages.length ||
+          position !== (books.positions[id] ?? 0) || JSON.stringify(before) !== JSON.stringify(expected) ||
+          (value !== null && !mediaMap(value)) || new TextEncoder().encode(JSON.stringify(value)).length > 8192) {
+        throw Error("Invalid or stale annotation slot");
+      }
+      const slots = {...books.annotations[record.context]};
+      if (value === null) delete slots[position]; else slots[position] = value;
+      books.annotations[record.context] = slots;
+      books.status = "Passage annotations saved";
+    } else if (action === "books_locate") {
+      const record = books.shelf.find(book => book.id === id);
+      if (!record || books.current !== id || record.context !== revision || !Number.isSafeInteger(position) ||
+          position < 0 || position >= record.passages.length) throw Error("stale book location");
+      books.positions[id] = position;
+      books.status = "Passage " + (position + 1);
     } else if (action === "books_page") {
       const record = books.shelf.find(book => book.id === books.current);
       if (!record) throw Error("select a book first");
@@ -2399,7 +2881,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       books.status = "Bookmark updated";
     } else if (action === "books_excerpt") {
       const record = books.shelf.find(book => book.id === books.current);
-      if (!record || revision !== record.revision || position !== (books.positions[record.id] ?? 0) ||
+      if (!record || revision !== record.context || position !== (books.positions[record.id] ?? 0) ||
           !Number.isSafeInteger(position) || position < 0 || position >= record.passages.length ||
           index !== books.excerpts.length || index >= BOOK_EXCERPT_LIMIT) {
         throw Error("Invalid or stale excerpt write");
@@ -2426,8 +2908,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else if (action === "books_remove") {
       const idx = books.shelf.findIndex(book => book.id === id);
       if (idx < 0) throw Error("book unavailable");
+      const removedContext = books.shelf[idx].context;
       books.shelf.splice(idx, 1);
-      delete books.positions[id]; delete books.bookmarks[id];
+      delete books.positions[id]; delete books.bookmarks[id]; delete books.annotations[id]; delete books.annotations[removedContext];
       if (books.current === id) books.current = books.shelf[0]?.id ?? null;
       books.status = "Book removed";
     } else {
@@ -2551,6 +3034,26 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
     if (closed) throw Error("Retired workspace");
+    if (action?.action === "provider_access" || action?.action === "dismiss_provider_access" || action?.action === "retry_builtin_access") {
+      const first=events[0], cap=action.capability, change=action.change;
+      const expected=action.action === "dismiss_provider_access" ? ["provider-books_collect-cancel","provider-save-cancel","connections-back"]
+        : [action.action === "retry_builtin_access" ? "provider-access-retry" : `provider-${cap}-${change}`];
+      if (!builtinAccess || !workspace || owner !== 0 || section !== "apps" || events.length !== 1 ||
+          first.phase !== "target" || first.origin_node_id != null || first.event_type !== "click" || !expected.includes(first.public_id) ||
+          (action.action === "provider_access" && (!["books_collect","save"].includes(cap) || !["allow","confirm","revoke"].includes(change)))) {
+        throw Error("Choose the connection action directly in Apps.");
+      }
+      const invoker=vms[0];
+      try {
+        if (action.action === "dismiss_provider_access") builtinAccess.cancel();
+        else if (action.action === "retry_builtin_access") await builtinAccess.reload();
+        else if (change === "allow") await builtinAccess.review(cap,invoker);
+        else if (change === "confirm") await builtinAccess.confirm(cap,invoker);
+        else await builtinAccess.revoke(cap,invoker);
+        status="App connection · " + (builtinAccess.allowed(cap || "books_collect") ? "Allowed for these built-in releases" : "Not allowed");
+      } catch {status="Books connection · Could not confirm access. Check the connection and retry.";}
+      return publish();
+    }
     if (owner === 0 && action?.action === "switch_skin") {
       const layout = action.skin === undefined ? (skin === "columns" ? "rows" : "columns") : action.skin;
       return publish(layout);
@@ -2575,6 +3078,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         events[0].phase !== "target" || events[0].origin_node_id != null ||
         events[0].event_type !== "click" || events[0].public_id !== "book-restore")) {
       gesture = undefined;
+    }
+    if (action?.action === "books_collect" && (owner!==6 || events.length!==1 || events[0].phase!=="target" ||
+        events[0].origin_node_id!=null || events[0].event_type!=="click" || events[0].public_id!=="book-collect")) {
+      throw Error("Choose Add to board directly in Books.");
+    }
+    const opmlControl={open_opml:"reader-open-opml",confirm_opml:"reader-confirm-opml",cancel_opml:"reader-cancel-opml",export_opml:"reader-export-opml"}[action?.action];
+    if (opmlControl && (owner !== 1 || events.length !== 1 || events[0].phase !== "target" ||
+        events[0].origin_node_id != null || events[0].event_type !== "click" || events[0].public_id !== opmlControl ||
+        (action.action === "open_opml" ? typeof gesture !== "function" : !gesture?.()))) {
+      throw Error("Choose the OPML action directly in Reader.");
     }
     if (action?.action === "video_play" && (owner !== 7 || events.length !== 1 ||
         events[0].phase !== "target" || events[0].origin_node_id != null ||
@@ -2645,7 +3158,20 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     const failed = results.find(result => result.status === "rejected");
     if (failed) throw failed.reason;
-    vms.forEach((vm, index) => collect(index, vm.initial));
+    vms.forEach((vm,index)=>collect(index,vm.initial));
+    await restoreBoard();
+    builtinBundles=bundles;
+    const identities=Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,bundles[index])]));
+    // Only the standard static release fetch plus successful WASI open supplies
+    // this identity. Preview and installed packages cannot borrow these grants.
+    if (profile === "release" && !boot.installation && ["shell","feed-reader","staging-board","file-manager","books"].every(role=>identities[role])) {
+      builtinAccess=new BuiltinAccess({
+        read:()=>library.read(BUILTIN_ACCESS_KEY,undefined,BUILTIN_ACCESS_LIMIT),
+        transact:(expected,next,guard)=>library.compareAndStore(BUILTIN_ACCESS_KEY,expected,next,BUILTIN_ACCESS_LIMIT,guard),
+      },()=>({trusted:!closed,scope:section,identities:Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,builtinBundles[index])])),
+        actors:Object.fromEntries(APPS.map((role,index)=>[role,stopped(index) ? undefined : vms[index]]))}),()=>{if(builtinWakeReady)wake();});
+      try {await builtinAccess.initialize();} catch {status="Books connection · Saved access could not be read. Retry in Apps.";}
+    }
     workspace = Boolean(hasButton(vms[0], "nav-apps"));
     if (workspace) {
       if (!["nav-reader", "nav-files", "nav-board"].every(id => hasButton(vms[4], id))) {
@@ -2656,8 +3182,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       catch { prefsError = true; }
     }
     await updateReader();
+    const initial=await publish();
+    // The engine binds its wake owner only after foundation returns. Initial
+    // authority discovery is already included in this initial publication.
+    builtinWakeReady=true;
     return {
-      initial:await publish(), close, dispatch, recoverStopped,
+      initial, close, dispatch, recoverStopped,
       checkpoint:checkpointVideo,
       mediaFrame:() => { if (player.active) player.place(); },
       revokeMedia:() => { playbackChanged = true; player.revoke(); },

@@ -3,6 +3,7 @@
 
 mod package;
 mod png_output;
+mod motion_baseline;
 mod preview_action;
 mod registry;
 mod release;
@@ -1743,7 +1744,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
             other => Err(format!("unknown test subcommand '{other}'")),
         },
         Cmd::Record { sub, target, file } => match sub.as_str() {
-            "start" => rpc(cli, "record.start", json!({ "appId": target })),
+            "start" => rpc(cli, "record.start", json!({ "appId": target, "captureSource": true })),
             "stop" => rpc(cli, "record.stop", json!({})),
             "list" => rpc(cli, "record.list", json!({})),
             "inspect" => rpc(cli, "record.inspect", json!({ "recordingId": target })),
@@ -1840,7 +1841,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 let path = file.as_ref().ok_or_else(|| "motion compare requires --file <baseline.json>".to_string())?;
                 let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
                 let baseline: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-                rpc(cli, "motion.compare", json!({ "baseline": baseline }))
+                rpc(cli, "motion.compare", json!({ "baseline": motion_baseline::read(baseline)? }))
             }
             other => Err(format!("unknown motion subcommand '{other}'")),
         },

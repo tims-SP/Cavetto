@@ -81,6 +81,8 @@ pub use launch_limits::LaunchLimits;
 struct BuildMetadata {
     declarations: Vec<String>,
     artifact: Option<cavetto_runtime::update::ArtifactManifest>,
+    // Exact verified SDK bytes of this committed generation; never a path reread.
+    recording_source: Option<Vec<u8>>,
     map: Option<cavetto_runtime::sourcemap::ParsedSourceMap>,
 }
 
@@ -310,6 +312,7 @@ pub struct LiveBridge {
     #[cfg(feature = "devtools")]
     sm_debug_ctrl: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
     metadata: Mutex<BuildMetadata>,
+    recording_input: Mutex<Option<(u64, Vec<cavetto_scene_mutation::contract::HostEvent>)>>,
     watch: Option<project::watch::Watch>,
     pub bundle_source: BundleSource,
     pub profile: String,
@@ -371,6 +374,16 @@ impl HostDriver for LiveBridge {
 
     fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
         self.metadata.lock().artifact.clone()
+    }
+
+    fn active_recording_bundle(&self) -> Option<(cavetto_runtime::update::ArtifactManifest, Vec<u8>)> {
+        let metadata=self.metadata.lock();
+        Some((metadata.artifact.clone()?,metadata.recording_source.clone()?))
+    }
+
+    fn take_recording_input(&self, sequence:u64) -> Option<serde_json::Value> {
+        let (actual,events)=self.recording_input.lock().take()?;
+        (actual == sequence && !events.is_empty()).then(|| serde_json::json!({"events":events}))
     }
 
     fn take_source_map(&self) -> Option<cavetto_runtime::sourcemap::ParsedSourceMap> {
@@ -540,6 +553,7 @@ impl HostDriver for LiveBridge {
         }
         g.host_input_seq += 1;
         let seq = g.host_input_seq;
+        *self.recording_input.lock() = Some((seq, dispatch.delivered_events));
         let rev_after = g.scene.revision();
         let frame_after = g.frame_seq;
         // None is an explicit loss of focus. Never restore an older frame's focus here.
@@ -1417,6 +1431,7 @@ fn start_configured(
         #[cfg(feature = "devtools")]
         sm_debug_ctrl: tools.control,
         metadata: Mutex::new(metadata),
+        recording_input: Mutex::new(None),
         bundle_source: bundle_source.clone(),
         profile: profile.clone(),
         framework: framework.clone(),

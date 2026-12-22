@@ -47,7 +47,7 @@ fn replacing_a_feed_requires_a_verified_copy_and_retires_only_obsolete_reference
         .core
         .exchange()
         .collect(&owner, &board, first, Duration::from_secs(30))?;
-    app.change_board(vec![old_id.clone()])?;
+    app.change_board(&mut rt, json!({"type":"collect", "entry":{"kind":"article", "id":old_id}}))?;
     assert!(app.replace_feed(b"<feed/>").is_err());
     assert_eq!(app.feed_state()["revision"], 1);
     assert_eq!(app.articles[0].id, old_id);

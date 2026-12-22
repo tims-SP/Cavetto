@@ -26,6 +26,7 @@ struct Grant {
     issued: Instant,
     artifact: ArtifactManifest,
     source_map: Option<ParsedSourceMap>,
+    recording_source: Vec<u8>,
     reload: bool,
     picker: picker::Picker,
     // Diagnostic only. Never used to admit a selection.
@@ -161,6 +162,7 @@ impl Project {
             issued: Instant::now(),
             artifact: serde_json::from_str(&build.manifest).map_err(|e| e.to_string())?,
             source_map: build.source_map,
+            recording_source: build.source.as_bytes().to_vec(),
             reload,
             picker: picker::Picker::default(),
             browser_picker_reported: false,
@@ -221,6 +223,12 @@ impl Project {
 
     pub(super) fn active_artifact(&self) -> Option<ArtifactManifest> {
         Some(self.generations.lock().active.as_ref()?.artifact.clone())
+    }
+
+    pub(super) fn active_recording_bundle(&self) -> Option<(ArtifactManifest, Vec<u8>)> {
+        let generations = self.generations.lock();
+        let active = generations.active.as_ref()?;
+        Some((active.artifact.clone(), active.recording_source.clone()))
     }
 
     pub(super) fn request(
@@ -327,6 +335,23 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("dist/app.debug.js.map"), map).unwrap();
+    }
+
+    #[test]
+    fn recording_source_is_the_activated_verified_memory_snapshot() {
+        let dir = std::env::temp_dir().join(format!("web-record-source-{}", uuid::Uuid::new_v4()));
+        build(&dir, "org.example.recording", &[]);
+        let project = Project::open_at(&dir, dir.join("state")).unwrap();
+        let staged = project.stage(None, false).unwrap();
+        assert!(project.active_recording_bundle().is_none(), "pending build is not active");
+        project.generations.lock().activate(staged["projectTicket"].as_str().unwrap(), None).unwrap();
+        fs::write(dir.join(BUNDLE), "unverified replacement").unwrap();
+        let (artifact, source) = project.active_recording_bundle().unwrap();
+        assert_eq!(source, b"const boot = 1;");
+        assert_eq!(artifact.artifact_digest, cavetto_install::sha256(&source));
+        assert!(project.stage(None, true).is_err());
+        assert_eq!(project.active_recording_bundle().unwrap().1, source);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

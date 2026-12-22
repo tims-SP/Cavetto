@@ -33,3 +33,38 @@ Define the adapted implementations for components whose behavior extends beyond 
 - Virtualized components demonstrate stable identity through insert, remove and reorder.
 - Custom paint is used only where native Rune elements are insufficient.
 - Missing platform capabilities are exposed explicitly rather than silently simulated.
+
+## 5. DataTable consumers and identity
+
+`DataTable` consumes application-owned rows; it does not sort or page them. The
+[Foundation](../../../apps/foundation/app.tsx) Settings **Runtime & resources** app list uses live host state, owns
+its sort order and page size, and preserves each app's existing Open checks.
+The six-row view can switch to three rows to inspect either page. The separate
+Settings Console remains a demonstration, not product-integration evidence.
+
+Use a stable `row.id` or `rowKey(row, index)` for data that can reorder. Numeric
+zero is a valid key; duplicate string representations are rejected. A table
+prefix scopes row and sort-control IDs. Without an explicit key, the legacy
+index fallback is suitable only for a fixed-order list. Optional
+`selectedRowId` / `onRowSelect(id, row)` make selection controlled by the caller;
+selectable rows are native buttons. Real keyboard and virtual-scroll behavior
+must still be verified on the selected Host. The column `render(rowAccessor)`
+callback runs in a component owner; read the accessor in its JSX to observe row
+replacement. Do not nest action buttons inside selectable rows.
+
+## 6. Resizable consumers and constraints
+
+Foundation Settings **Runtime & resources** keeps its stacked layout by default.
+**Resize runtime panels** exposes the live runtime summary and app list in two
+panels; the application owns their percentage and preserves app-list sort and
+page state when changing layouts. **Stack runtime panels** restores the default.
+
+`Resizable` uses the existing native Slider capture and keyboard control for
+its explicitly named panel-width control. Pointer changes commit on release.
+`percent` / `onPercentChange` form a controlled pair; `defaultPercent` provides
+an uncontrolled initial value. Finite percentage bounds default to 20–80.
+Invalid bounds expose an error instead of an active control. Legacy `split`
+remains a left:right weight; controlled values without a callback are read-only.
+The panels consume the remaining width in that ratio with zero minimum width.
+Actual drag cancellation, keyboard input and measured panel bounds still need
+verification on each selected Host; compiled [Scene](../../specs/scene-and-host.md) tests alone do not prove them.

@@ -1,10 +1,10 @@
 //! Spec: docs/specs/runtime-and-core.md (CON-EXCHANGE-LEASE, CTR-APP-ECOSYSTEM-ARCH)
-//! Authority for the two built-in v1 links. The renderer sees descriptions,
+//! Authority for the built-in v1 links, including separately reviewed Books sharing. The renderer sees descriptions,
 //! never installation IDs, resource handles or the rights to grant access.
 mod selection;
 use super::{
     generation::Applications, storage, workspace::Section, Core, Operation, Runtime, Subject,
-    Workspace, APPS, BOARD, FILES, READER,
+    Workspace, APPS, BOARD, BOOKS, FILES, READER,
 };
 use selection::SaveBinding;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 const VERSION: u32 = 1;
+const POLICY_VERSION: u32 = 2;
 const DENIED: &str = "provider access request expired or unavailable";
 const POLICY_LIMIT: u64 = 8192;
 
@@ -21,14 +22,16 @@ const POLICY_LIMIT: u64 = 8192;
 pub(super) enum Link {
     Collect,
     Save,
+    #[serde(rename = "books_collect")]
+    BooksCollect,
 }
 
 impl Link {
-    const ALL: [Self; 2] = [Self::Collect, Self::Save];
+    const ALL: [Self; 3] = [Self::Collect, Self::Save, Self::BooksCollect];
 
     fn operation(self) -> Operation {
         match self {
-            Self::Collect => Operation::Collect,
+            Self::Collect | Self::BooksCollect => Operation::Collect,
             Self::Save => Operation::Save,
         }
     }
@@ -36,6 +39,7 @@ impl Link {
     fn name(self) -> &'static str {
         match self {
             Self::Collect => "collect",
+            Self::BooksCollect => "books_collect",
             Self::Save => "save",
         }
     }
@@ -43,6 +47,7 @@ impl Link {
     fn roles(self) -> (usize, usize) {
         match self {
             Self::Collect => (READER, BOARD),
+            Self::BooksCollect => (BOOKS, BOARD),
             Self::Save => (BOARD, FILES),
         }
     }
@@ -229,13 +234,18 @@ struct Policy {
     version: u32,
     collect: Rule,
     save: Rule,
+    #[serde(default = "revoked_rule")]
+    books_collect: Rule,
 }
+
+fn revoked_rule() -> Rule { Rule::Revoked }
 
 impl Policy {
     fn rule(&mut self, link: Link) -> &mut Rule {
         match link {
             Link::Collect => &mut self.collect,
             Link::Save => &mut self.save,
+            Link::BooksCollect => &mut self.books_collect,
         }
     }
 
@@ -252,7 +262,7 @@ impl Policy {
             return Ok(None);
         };
         let policy = serde_json::from_slice::<Self>(&bytes).map_err(|e| e.to_string())?;
-        if policy.version != VERSION {
+        if policy.version != 1 && policy.version != POLICY_VERSION {
             return Err(DENIED.into());
         }
         Ok(Some(policy))
@@ -292,10 +302,12 @@ impl ProviderAccess {
         };
         let initial = fresh && previous.is_none();
         let mut policy = previous.clone().unwrap_or(Policy {
-            version: VERSION,
+            version: POLICY_VERSION,
             collect: Rule::Revoked,
             save: Rule::Revoked,
+            books_collect: Rule::Revoked,
         });
+        policy.version = POLICY_VERSION;
         let save = SaveBinding::capture(core, apps, runtime).ok();
         let mut grants = Vec::new();
         for link in Link::ALL {
@@ -303,7 +315,7 @@ impl ProviderAccess {
                 Ok(connection) => connection,
                 // An optional dependency can resolve to a provider without
                 // a mounted receiver. Leave Reader and Board usable.
-                Err(_) if link == Link::Save => {
+                Err(_) if link == Link::Save || link == Link::BooksCollect => {
                     *policy.rule(link) = Rule::Revoked;
                     continue;
                 }
@@ -311,7 +323,7 @@ impl ProviderAccess {
             };
             let expected = Rule::current(runtime, apps, link)?;
             let rule = policy.rule(link);
-            let default_grant = initial && (link != Link::Save || connection.exact_save(core)?);
+            let default_grant = initial && link != Link::BooksCollect && (link != Link::Save || connection.exact_save(core)?);
             if default_grant || *rule == expected {
                 *rule = expected;
                 grants.push(connection);
@@ -372,7 +384,7 @@ impl Workspace {
         }
         let board = self.active == BOARD || self.companion() == Some(BOARD);
         Link::ALL.into_iter().find(|&link| {
-            (board || (link == Link::Collect && self.active == READER))
+            ((board && link != Link::BooksCollect) || (link == Link::Collect && self.active == READER) || (link == Link::BooksCollect && self.active == BOOKS))
                 && self
                     .connection(link)
                     .is_ok_and(|connection| !connection.allowed(&mut self.core))
@@ -522,7 +534,7 @@ impl Workspace {
             Rule::current(runtime, &self.apps, link)?
         } else {
             request.connection.revoke(&mut self.core);
-            self.cancel_transfer();
+            self.cancel_transfer(Some(link));
             Rule::Revoked
         };
         if policy.commit(&self.core).is_err() {
@@ -562,14 +574,22 @@ impl Workspace {
             state["theme"] = json!(self.dashboard.theme());
             self.update(runtime, BOARD, state)?;
         }
+        if self.apps.contains_key(&BOOKS) {
+            if let Some(mut state) = self.provider_payload(BOOKS)? {
+                state["theme"] = json!(self.dashboard.theme());
+                self.update(runtime, BOOKS, state)?;
+            }
+        }
         self.refresh_reader_appearance(runtime)
     }
 
-    fn cancel_transfer(&mut self) {
-        if self.picker.is_some() {
+    fn cancel_transfer(&mut self, changed: Option<Link>) {
+        let affected = |origin: Option<Link>| changed.is_none() || changed == Some(Link::Save) || origin.is_none() || changed == origin;
+        if self.picker.as_ref().is_some_and(|picker| affected(Some(picker.link))) {
             self.cancel();
         }
         if let Some((task, _)) = &self.active_task {
+            if !affected(self.active_source) {return;}
             // An already committed copy stays in Home. Revoke can still
             // stop work before commit, and cannot grant access to a new copy.
             let _ = self.core.tasks().cancel(&self.apps[&FILES].subject, task);
@@ -585,7 +605,7 @@ impl Workspace {
                 connection.revoke(&mut self.core);
             }
         }
-        self.cancel_transfer();
+        self.cancel_transfer(None);
     }
 }
 

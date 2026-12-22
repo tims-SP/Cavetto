@@ -87,3 +87,11 @@ Run [the real Host flow](../../../tools/e2e/run-foundation-cli.py) using two art
 Run `--references` separately on desktop and Web. The driver restarts the application three times using its own temporary RSS inputs. The second input has an identical title and link but different text. Check deduplication, leaving an unconfirmed picker, invalid Shell preference recovery, refusal to save through a stale reference, independent saved bytes and file retention when removing both references.
 
 The trusted host mediates a fixed set of operations. Its storage directory must be controlled by that host. Dynamic installation, third-party providers, a user-installable Skin, remote storage and a general task broker require separate contracts.
+
+## Local OPML subscription directory
+
+Reader’s **Source → Subscriptions · OPML** previews a UTF-8 `.opml` file up to 2 MiB. The existing feeds provider parses public HTTPS entries, rejects DTDs and bounds the directory to 32 subscriptions. The application proposes the merge and displays added and skipped entries before **Import subscriptions**. **Cancel import** and an empty proposal leave the stored directory unchanged. A storage failure stays visible and requires a fresh directory read before retrying. Import never fetches subscription URLs and never replaces the current RSS/Atom source or reading position.
+
+The confirmed directory belongs to Reader’s private business data (`reader-subscriptions.json`). Reopening restores that directory independently of the saved source and cursor. **Export OPML to Files** uses the common provider writer and a new leaf `.opml` filename in Cavetto Home. A conflicting file is preserved; choose another filename to retry. An unreadable or externally changed directory cannot be silently replaced.
+
+Native selection uses the existing one-use Reader gesture and Core file picker boundary. Preview uses the authenticated local Bridge parser; standalone Web uses the same L2 parser through the Host’s compiled WebAssembly exports. A Host without those OPML exports shows the feature as unavailable. Build, component and parser checks do not establish matching native-window, standalone Web or Preview acceptance; those runs remain separate.

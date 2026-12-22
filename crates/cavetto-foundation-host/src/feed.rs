@@ -2,13 +2,14 @@
 //! Only the bundled desktop Reader may change its default source. A session
 //! override has its own position and never reads the saved feed into its VM.
 mod upgrade;
+mod opml;
 
 use super::{
     sha256_hex, storage, workspace::Section, Action, Article, Core, HostEvent, Runtime, Subject,
     Workspace, READER,
 };
 use cavetto_core::{
-    file_import::{feed_limit, LibraryAction, LibraryError, LibraryRequest, LibraryResult},
+    file_import::{feed_limit, opml_limit, LibraryAction, LibraryError, LibraryRequest, LibraryResult},
     install::InstallReview,
 };
 use cavetto_scene_mutation::contract::EventPhase;
@@ -35,15 +36,27 @@ enum Intent {
     Confirm,
     Cancel,
     Open,
+    OpenOpml,
+    ConfirmOpml,
+    CancelOpml,
+    ExportOpml,
 }
 
 /// A one-use intent bound to one live Reader and one painted revision. Only
 /// the native input dispatcher can complete it after checking OS provenance.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct FeedRequest {
     intent: Intent,
     caller: Subject,
     revision: u64,
+    payload: Value,
+}
+
+impl std::fmt::Debug for FeedRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("FeedRequest").field("intent", &self.intent)
+            .field("revision", &self.revision).finish_non_exhaustive()
+    }
 }
 
 enum Status {
@@ -65,6 +78,8 @@ pub(super) struct Feed {
     request: Option<LibraryRequest>,
     review: Option<InstallReview>,
     status: Option<Status>,
+    opml: opml::Opml,
+    opening_opml: bool,
 }
 
 impl Feed {
@@ -81,6 +96,8 @@ impl Feed {
             request: None,
             review: None,
             status: None,
+            opml: opml::Opml::default(),
+            opening_opml: false,
         }
     }
 
@@ -99,6 +116,7 @@ impl Feed {
     pub(super) fn dismiss(&mut self) {
         self.request = None;
         self.review = None;
+        self.opml.cancel();
         self.status = Some("Selection cancelled. Your reading list is unchanged.".into());
     }
 
@@ -114,6 +132,7 @@ impl Feed {
             self.source = Source::Unavailable;
             return;
         }
+        if let Ok(dir) = core.data_dir(owner) { self.opml.restore(&dir); }
         let bytes = core.data_dir(owner).and_then(|dir| {
             storage::read_index(&dir.join(FILE), storage::LIMIT).map_err(|_| STORAGE.into())
         });
@@ -230,7 +249,7 @@ impl Workspace {
             None => (None, None),
         };
         json!({"source":source, "revision":self.feed.revision, "canOpen":can_open, "notice":notice,
-            "titleAnchor":self.title_anchor(),
+            "titleAnchor":self.title_anchor(), "opml":self.feed.opml.state(can_open),
             "pending":self.feed.selecting(), "status":status, "selectionError":selection_error, "upgrade":upgrade})
     }
 
@@ -244,7 +263,7 @@ impl Workspace {
             && !self.access.reviewing()
             && self.apps[&READER].subject.is_live()
             && match intent {
-                Intent::Open => self.can_select_feed(),
+                Intent::Open | Intent::OpenOpml | Intent::ConfirmOpml | Intent::CancelOpml | Intent::ExportOpml => self.can_select_feed(),
                 _ => {
                     self.can_upgrade_reader()
                         && (intent == Intent::Review) == self.feed.review.is_none()
@@ -260,6 +279,10 @@ impl Workspace {
     ) -> Result<Option<FeedRequest>, String> {
         let (intent, button) = match action {
             Action::OpenFeed {} => (Intent::Open, "reader-open-feed"),
+            Action::OpenOpml {} => (Intent::OpenOpml, "reader-open-opml"),
+            Action::ConfirmOpml { .. } => (Intent::ConfirmOpml, "reader-confirm-opml"),
+            Action::CancelOpml {} => (Intent::CancelOpml, "reader-cancel-opml"),
+            Action::ExportOpml { .. } => (Intent::ExportOpml, "reader-export-opml"),
             Action::ReviewFeedUpdate {} => (Intent::Review, "reader-feed-upgrade"),
             Action::ConfirmFeedUpdate {} => (Intent::Confirm, "reader-feed-confirm"),
             Action::CancelFeedUpdate {} => (Intent::Cancel, "reader-feed-cancel"),
@@ -283,6 +306,11 @@ impl Workspace {
         }
         Ok(Some(FeedRequest {
             caller: self.apps[&READER].subject.clone(),
+            payload:match action {
+                Action::ConfirmOpml {token,catalog} => json!({"token":token,"catalog":catalog}),
+                Action::ExportOpml {name} => json!({"name":name}),
+                _ => Value::Null,
+            },
             intent,
             revision: self.scene.revision().checked_add(1).ok_or(DENIED)?,
         }))
@@ -305,11 +333,16 @@ impl Workspace {
             return Err(DENIED.into());
         }
         match request.intent {
-            Intent::Open => {
+            Intent::Open | Intent::OpenOpml => {
+                self.feed.opening_opml = request.intent == Intent::OpenOpml;
+                if self.feed.opening_opml {
+                    self.feed.opml.cancel();
+                    self.feed.opml.restore(&self.core.data_dir(&request.caller)?);
+                }
                 self.feed.status = Some(
                     match self
                         .core
-                        .begin_library_request(&request.caller, LibraryAction::ReadOnly(feed_limit))
+                        .begin_library_request(&request.caller, LibraryAction::ReadOnly(if request.intent == Intent::OpenOpml {opml_limit} else {feed_limit}))
                     {
                         Ok(dialog) => {
                             self.feed.request = Some(dialog);
@@ -318,6 +351,17 @@ impl Workspace {
                         Err(error) => Status::SelectionError(error),
                     },
                 );
+            }
+            Intent::ConfirmOpml => {
+                let dir=self.core.data_dir(&request.caller)?;
+                if let Err(error)=self.feed.opml.confirm(&dir,request.payload["token"].as_str().ok_or(DENIED)?,request.payload["catalog"].clone()) {
+                    self.feed.opml.fail(error);
+                }
+            }
+            Intent::CancelOpml => self.feed.opml.cancel(),
+            Intent::ExportOpml => {
+                let dir=self.core.data_dir(&request.caller)?;
+                if let Err(error)=self.feed.opml.export(&dir,&self.core,request.payload["name"].as_str().ok_or(DENIED)?) {self.feed.opml.fail(error);}
             }
             Intent::Review => self.review_reader(),
             Intent::Confirm => self.upgrade_reader(runtime)?,
@@ -336,6 +380,18 @@ impl Workspace {
             return Ok(false);
         }
         self.feed.request = None;
+        if self.feed.opening_opml {
+            match outcome {
+                Ok(Some(LibraryResult::Selected(document))) if self.reader_active() && self.can_select_feed() => {
+                    if let Err(error)=self.feed.opml.preview(document.as_bytes()) {self.feed.opml.fail(error);}
+                }
+                Ok(Some(LibraryResult::Cancelled)) => self.feed.opml.cancel(),
+                _ => self.feed.opml.fail("Could not open OPML. Choose a UTF-8 .opml file up to 2 MiB and retry.".into()),
+            }
+            self.feed.status=None;
+            self.refresh_reader_appearance(runtime)?;
+            return Ok(true);
+        }
         let status = match outcome {
             Ok(Some(LibraryResult::Selected(document)))
                 if self.reader_active() && self.can_select_feed() =>

@@ -464,6 +464,7 @@ fn finish(view: &RuneView, pending: Pending, operation: Result<(), String>) {
         let id = pending
             .id
             .or_else(|| events.first().map(|e| e.target_node_id));
+        let delivered_events = events.clone();
         if !events.is_empty() {
             let (reply, rx) = mpsc::channel();
             view.sink
@@ -471,6 +472,7 @@ fn finish(view: &RuneView, pending: Pending, operation: Result<(), String>) {
             js_replies.push(rx);
         }
         Ok(UiDispatchResult {
+            delivered_events,
             resolved_point: pending.point,
             routed_node_id: id,
             routed_public_id: id

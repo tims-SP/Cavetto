@@ -43,11 +43,12 @@ export interface Task {
 }
 
 export interface Connection {
-  capability: "collect" | "save";
+  capability: "collect" | "save" | "books_collect";
   version: number;
   caller: string;
   provider: string;
   allowed: boolean;
+  available?: boolean;
   confirming: boolean;
 }
 
@@ -65,8 +66,10 @@ interface Projection {
   access?: {
     available: boolean;
     unreadable: boolean;
-    links: readonly Connection[];
+    builtin?: boolean;
+    retryAvailable?: boolean;
     retryRevoke?: Connection["capability"] | null;
+    links: readonly Connection[];
   };
   apps: readonly Mounted[];
   tasks: readonly Task[] | null;

@@ -497,6 +497,105 @@ async function pushTelemetryNow() {
   return run;
 }
 
+// Private recording is armed only by an authenticated explicit lifecycle fence.
+// Neither these batches nor their contents are added to ordinary telemetry.
+let recordingCapture = null;
+let recordingCaptureFailure = null;
+let expectedRecordingCaptureId = null;
+
+function failRecordingCapture(capture, reason) {
+  if (!capture) return;
+  capture.failure ||= reason;
+  capture.accepting = false;
+  capture.batches.length = 0;
+  if (recordingCapture === capture) recordingCapture = null;
+  recordingCaptureFailure = {id:capture.id, reason:capture.failure};
+}
+
+function recordingDelivery(actor, deliver, events) {
+  const capture = recordingCapture?.accepting ? recordingCapture : null;
+  if (!capture) return deliver();
+  let slot = null;
+  if (capture) {
+    if (capture.batches.length >= 1024) failRecordingCapture(capture, "recording_batch_budget_exceeded");
+    else { slot = {actor, events:null}; capture.batches.push(slot); }
+  }
+  let delivery;
+  try { delivery = deliver(); } catch (error) { delivery = Promise.reject(error); }
+  const task = Promise.resolve(delivery).then(result => {
+    if (capture && slot && !capture.failure) {
+      const delivered = events();
+      // This is the serialized VM turn's after-revision, supplied only after
+      // dispatch and #emit(turn). Renderer/GPU snapshots and input revisions
+      // cannot substitute for this execution checkpoint.
+      const afterRevision = result?.proof?.revision;
+      if (!Number.isSafeInteger(afterRevision) || afterRevision < 1) {
+        failRecordingCapture(capture, "recording_after_revision_unavailable");
+      } else if (frameSnapshot().generation !== capture.generation) {
+        failRecordingCapture(capture, "recording_generation_changed");
+      } else if (delivered.length) {
+        const encoded = JSON.stringify(delivered);
+        const bytes = new TextEncoder().encode(encoded).length;
+        if (delivered.length > 2048 || bytes > 1024 * 1024 ||
+            capture.events + delivered.length > 4096 || capture.bytes + bytes > 4 * 1024 * 1024 - 131072) {
+          failRecordingCapture(capture, "recording_input_budget_exceeded");
+        } else {
+          slot.events = JSON.parse(encoded);
+          slot.expectedSceneRevision = afterRevision;
+          capture.events += delivered.length; capture.bytes += bytes;
+        }
+      }
+    }
+    return result;
+  }).catch(error => {
+    if (capture) failRecordingCapture(capture, "recording_input_delivery_failed");
+    throw error;
+  });
+  if (capture) {
+    capture.pending.add(task);
+    task.then(()=>capture.pending.delete(task),()=>capture.pending.delete(task));
+  }
+  return task;
+}
+
+async function recordingFence(payload) {
+  const snapshot = frameSnapshot();
+  if (payload.origin?.pageBootId !== latestBrowserReports.pageBootId ||
+      payload.origin?.generation !== snapshot.generation ||
+      !Number.isFinite(payload.dispatchUntilMs) || payload.dispatchUntilMs <= Date.now() ||
+      typeof payload.recordingId !== "string" || expectedRecordingCaptureId !== payload.recordingId ||
+      typeof payload.artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) {
+    failRecordingCapture(recordingCapture, "recording_fence_stale");
+    throw Error("Recording fence is stale");
+  }
+  if (payload.action === "start") {
+    if (recordingCapture) {
+      failRecordingCapture(recordingCapture, "recording_start_identity_mismatch");
+      throw Error("Recording capture is already active");
+    }
+    recordingCaptureFailure = null;
+    recordingCapture = {id:payload.recordingId,artifactDigest:payload.artifactDigest,generation:snapshot.generation,accepting:true,
+      batches:[],pending:new Set(),events:0,bytes:0,failure:null};
+    return {recordingId:payload.recordingId,artifactDigest:payload.artifactDigest};
+  }
+  if (payload.action !== "stop") throw Error("Unknown recording fence");
+  const capture = recordingCapture;
+  if (!capture || capture.id !== payload.recordingId || capture.artifactDigest !== payload.artifactDigest) {
+    failRecordingCapture(capture, "recording_stop_identity_mismatch");
+    throw Error(recordingCaptureFailure?.reason || "Recording capture is not active");
+  }
+  capture.accepting = false;
+  recordingCapture = null;
+  await Promise.allSettled([...capture.pending]);
+  if (capture.failure || frameSnapshot().generation !== capture.generation) {
+    failRecordingCapture(capture, "recording_stop_incomplete");
+    throw Error("Recording capture is incomplete");
+  }
+  const batches = capture.batches.filter(batch=>batch.events?.length);
+  capture.batches = [];
+  return {recordingId:capture.id,artifactDigest:capture.artifactDigest,failure:null,batches};
+}
+
 let activeWebInputCapture = null;
 trackFileGestures();
 
@@ -538,7 +637,8 @@ window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
           evsList = JSON.parse(localInput.resolve());
           return evsList;
         });
-        await callWorker("dispatch_events", { events: evsList, resolveInput, gesture }, 10000);
+        await recordingDelivery("user", () =>
+          callWorker("dispatch_events", { events: evsList, resolveInput, gesture }, 10000), () => evsList);
         // Keep text, values, key names and pointer coordinates out of evidence.
         for (const { event_id, event_type, public_id, scene_revision } of evsList) {
           pendingHostEvents.push({ event_id, event_type, public_id, scene_revision, inputFrame });
@@ -1680,13 +1780,13 @@ function checkedInputScene(payload, geometry = false) {
 }
 
 function dispatchControlEvents(payload, events) {
-  return callWorker("dispatch_events", {
+  return recordingDelivery("agent", () => callWorker("dispatch_events", {
     events,
     resolveInput() {
       checkedInputScene(payload);
       return events;
     },
-  }, 10000);
+  }, 10000), () => events);
 }
 
 // A wheel can be handled by Rune without changing any application state.
@@ -1786,6 +1886,9 @@ async function handleBridgeCommand(cmd) {
   let committed = false;
   try {
     let data = {};
+    if (["hot_reload","apply_hmr_module","eval_source","reload_page"].includes(cmd_type)) {
+      failRecordingCapture(recordingCapture, "recording_code_changed");
+    }
     if (cmd_type === "host_input") {
       const preInputFrame = latestFrameSeq;
       const before = checkedInputScene(payload, true);
@@ -1967,10 +2070,16 @@ async function handleBridgeCommand(cmd) {
         routedNodeId: cap.routedNodeId,
         routedPublicId: cap.routedPublicId,
         listenerInvoked: cap.listenerInvoked,
+        // Executable input stays on this private command response. Telemetry
+        // and public Runtime receipts retain their existing redacted summaries.
+        capturedEvents: cap.events.length <= 2048 && JSON.stringify(cap.events).length <= 1024 * 1024
+          ? cap.events : null,
         focusNodeId: snap.focusedNode ?? null,
         frameSeq: wheel ? snap.frameSeq : latestFrameSeq,
         scrollReceipt: cap.scrollReceipt,
       };
+    } else if (cmd_type === "recording_capture") {
+      data = await recordingFence(payload);
     } else if (cmd_type === "dispatch_events") {
       const preDispatchFrame = latestFrameSeq;
       const preDispatchRev = checkedInputScene(payload).sceneRevision;
@@ -2384,6 +2493,10 @@ async function main() {
       pollFailures = 0;
       if (r.ok) {
         const msg = await r.json();
+        expectedRecordingCaptureId = msg.recordingCaptureId ?? null;
+        if (recordingCapture && recordingCapture.id !== expectedRecordingCaptureId) {
+          failRecordingCapture(recordingCapture, "recording_capture_revoked");
+        }
         updateWatchFeedback(msg?.watchFailure);
         if (controllerId && msg?.command) {
           void handleBridgeCommand(msg.command);
@@ -2391,6 +2504,8 @@ async function main() {
       }
     } catch (error) {
       pollFailures++;
+      expectedRecordingCaptureId = null;
+      failRecordingCapture(recordingCapture, "recording_host_disconnected");
       if ([401,403,410].includes(error.status)) runtimeWorker.revokeMedia();
       if (pollFailures === 3) showHostErrorBanner("Web Preview lost its host. " + error.message);
     }

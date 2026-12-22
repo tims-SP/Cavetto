@@ -920,7 +920,7 @@ function verifyFiles() {
   update({ ...base, task: { ...task, phase: "finished", diagnostic },
     receipt: { status: "failed", reason: diagnostic, debug: diagnostic } });
   assert.ok(!JSON.stringify(operations).includes(diagnostic), "Scene attributes must also omit diagnostics");
-  assert.ok(contains("Check your files first. To try again, select the article on Board and choose Save as…"));
+  assert.ok(contains("Check your files first. To try again, select the item on Board and choose Save as…"));
   update({ ...base, backend: "OPFS", receipt: { status: "failed", reason: "Save access expired or revoked" } });
   assert.ok(contains("This save request expired or was revoked. On Board, select the article and choose Save as… again."));
   act("save-documents", null);
@@ -997,4 +997,37 @@ verifyReader();
 verifyBoard();
 verify("shell");
 verify("shell-deck");
+// OPML is a separate directory; preview and cancellation cannot replace the live RSS source.
+{
+  const reader = provider("feed-reader");
+  const entry = {url:"https://example.com/feed",title:"News",folder:"Birds"};
+  const value = {
+    articles:[{id:"first",title:"First article",pages:["First passage"]},
+      {id:"article",title:"Current article",pages:["Earlier passage","Current passage"]}],
+    trackProgress:true,
+    feed:{source:"local",revision:7,canOpen:true,pending:false,
+      opml:{available:true,catalog:{version:1,entries:[] as typeof entry[]},preview:null}},
+  };
+  reader.update(value);
+  reader.act("article-next",{action:"read_progress",id:"article",page:0});
+  reader.act("article-page",{action:"read_progress",id:"article",page:1});
+  reader.act("reader-source-menu",null);
+  assert.ok(reader.created("reader-open-opml"));
+  reader.act("reader-open-opml",{action:"open_opml"});
+  reader.update({...value,feed:{...value.feed,opml:{...value.feed.opml,preview:{token:"selected",entries:[entry],skipped:2}}}});
+  reader.act("collect",{action:"collect",id:"article"});
+  reader.act("article-page-prev",{action:"read_progress",id:"article",page:0});
+  reader.act("article-page",{action:"read_progress",id:"article",page:1});
+  reader.act("reader-cancel-opml",{action:"cancel_opml"});
+  reader.act("reader-confirm-opml",{action:"confirm_opml",token:"selected",catalog:{version:1,entries:[entry]}});
+  assert.deepEqual(value.feed.opml.catalog.entries,[]);
+  reader.update({...value,feed:{...value.feed,opml:{...value.feed.opml,catalog:{version:1,entries:[entry]},preview:null}}});
+  reader.act("article-page-prev",{action:"read_progress",id:"article",page:0});
+  reader.act("collect",{action:"collect",id:"article"});
+  reader.input("reader-opml-name","Birds.opml",1);
+  reader.act("reader-export-opml",{action:"export_opml",name:"Birds.opml"});
+  reader.update({...value,feed:{...value.feed,opml:{...value.feed.opml,available:false}}});
+  reader.act("reader-open-opml",null);
+  assert.deepEqual(reader.warnings,[]);
+}
 console.log("FOUNDATION_SHELL_NAVIGATION_OK");

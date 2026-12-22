@@ -1,12 +1,18 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
 import { start, Heading, Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
+import { BoardDocumentTransport } from "./board-document-transport.ts";
 import { Show, createMemo, createSignal } from "solid-js";
 
 interface BoardItem {
   id: string;
   title: string;
   canRead?: boolean;
+  canSave?: boolean;
+  kind?: "article" | "excerpt";
+  chapter?: string;
+  passage?: number;
+  metadataTruncated?: boolean;
 }
 
 interface BoardState {
@@ -14,10 +20,15 @@ interface BoardState {
   saveBlocked?: boolean;
   unavailable?: boolean;
   storageDenied?: boolean;
+  displayError?: string;
+  excerpt?: {id:string; offset:number; next:number; total:number; text:string};
 }
+
+const documents = new BoardDocumentTransport();
 
 start<BoardState>({ items: [] }, (state, request) => {
   const [titles, setTitles] = createSignal(false);
+  const [excerptHistory, setExcerptHistory] = createSignal<{id:string; offsets:number[]}>();
   const [selection, setSelection] = createSignal<{ first?: string; id: string } | undefined>(previous => {
     const { items, unavailable } = state();
     if (unavailable) return previous;
@@ -59,14 +70,16 @@ start<BoardState>({ items: [] }, (state, request) => {
     }
     return entry.id.slice(0, length) + " · " + entry.title;
   }
+  const saveAllowed = (entry: BoardItem | undefined) => entry !== undefined &&
+    (entry.canSave === undefined ? state().saveBlocked !== true : entry.canSave);
   const previousRequest = createMemo(() => {
     const id = lastRequest();
-    if (!id || id === item()?.id || state().unavailable || state().saveBlocked) return;
-    return state().items.find(entry => entry.id === id && entry.canRead === true);
+    if (!id || id === item()?.id || state().unavailable) return;
+    return state().items.find(entry => entry.id === id && entry.canRead === true && saveAllowed(entry));
   });
   function saveAs() {
     const entry = item();
-    if (!entry || state().unavailable || state().saveBlocked) return;
+    if (!entry || state().unavailable || !saveAllowed(entry)) return;
     setLastRequest(entry.canRead === true ? entry.id : undefined);
     request("save_as", { id: entry.id });
   }
@@ -110,11 +123,11 @@ start<BoardState>({ items: [] }, (state, request) => {
       <Show when={!state().unavailable} fallback={
         <column gap={10} minWidth={0} background={theme().group} padding={16} radius={12}>
           <label id="board-unavailable" color={theme().bad}>
-            {state().storageDenied
+            {state().displayError || (state().storageDenied
               ? "Board storage access is unavailable. Saved articles have not been removed."
-              : "Cannot read this collection. Check your saved data and file access, then retry."}
+              : "Cannot read this collection. Check your saved data and file access, then retry.")}
           </label>
-          <Show when={!state().storageDenied}>
+          <Show when={!state().storageDenied && !state().displayError}>
             <row>
               <Action id="board-retry" onClick={retryBoard}>Retry</Action>
             </row>
@@ -159,13 +172,15 @@ start<BoardState>({ items: [] }, (state, request) => {
                 {id => (
                   <row flexWrap={true} gap={8} align="center" justify="between">
                     {/* Each connection retires its own button without resetting the selected reference. */}
+                    <Show when={item()?.kind !== "excerpt"}>
                     <Show when={item()?.canRead === true ? "ready" : "blocked"} keyed>
                       {access => (
                         <Action id="board-read" disabled={access === "blocked"}
                           onClick={() => { const entry = item(); if (entry) readCollected(entry); }}>Open in Reader</Action>
                       )}
                     </Show>
-                    <Show when={state().saveBlocked ? "blocked" : "ready"} keyed>
+                    </Show>
+                    <Show when={!saveAllowed(item()) ? "blocked" : "ready"} keyed>
                       {access => (
                         <Action id="save-as" primary disabled={access === "blocked"} onClick={saveAs}>Save as…</Action>
                       )}
@@ -174,11 +189,37 @@ start<BoardState>({ items: [] }, (state, request) => {
                   </row>
                 )}
               </Show>
+              <Show when={item()?.kind === "excerpt" && item()?.canRead === true}>
+                <label id="board-excerpt-source" color={theme().muted}>{item()?.chapter + " · passage " + item()?.passage + (item()?.metadataTruncated ? " · source label shortened" : "")}</label>
+                <Show when={state().excerpt?.id === item()?.id} fallback={
+                  <Action id="board-excerpt-read" onClick={() => {const entry = item(); if (entry) {setExcerptHistory({id:entry.id,offsets:[]}); request("board_read_excerpt", {id:entry.id,offset:0});}}}>Read excerpt</Action>
+                }>
+                  <label id="board-excerpt-text" width="full" color={theme().ink}>{state().excerpt?.text}</label>
+                  <Show when={(state().excerpt?.offset ?? 0) > 0 || (state().excerpt?.next ?? 0) < (state().excerpt?.total ?? 0)}>
+                    <label id="board-excerpt-range" color={theme().muted}>Showing part of the saved excerpt. Continue to read the complete text.</label>
+                  </Show>
+                  <row gap={8} flexWrap={true}>
+                    <Show when={(excerptHistory()?.id === item()?.id ? excerptHistory()?.offsets.length : 0) || (state().excerpt?.offset ?? 0) > 0}>
+                      <Action id="board-excerpt-prev" onClick={() => {const view = state().excerpt; if (!view || view.id !== item()?.id) return;
+                        const prior = excerptHistory()?.id === view.id ? excerptHistory()?.offsets ?? [] : [];
+                        const offset = prior[prior.length - 1] ?? 0; setExcerptHistory({id:view.id,offsets:prior.slice(0,-1)}); request("board_read_excerpt", {id:view.id,offset});}}>Previous part</Action>
+                    </Show>
+                    <Show when={(state().excerpt?.next ?? 0) < (state().excerpt?.total ?? 0)}>
+                      <Action id="board-excerpt-next" onClick={() => {const view = state().excerpt; if (!view || view.id !== item()?.id) return;
+                        const prior = excerptHistory()?.id === view.id ? excerptHistory()?.offsets ?? [] : [];
+                        setExcerptHistory({id:view.id,offsets:[...prior,view.offset]}); request("board_read_excerpt", {id:view.id,offset:view.next});}}>Next part</Action>
+                    </Show>
+                  </row>
+                </Show>
+                <Show when={item()?.canSave === false}><label color={theme().muted}>Saving this source is unavailable.</label></Show>
+              </Show>
               <Show when={item()?.canRead !== true}>
                 <label id="read-unavailable" width="full" color={theme().muted}>
-                  {item()?.canRead === false && !state().saveBlocked
-                    ? "Reopen the original feed in Reader to read or save this article again."
-                    : "This item cannot be opened in Reader."}
+                  {item()?.kind === "excerpt"
+                    ? "This excerpt or Books access is unavailable. Review Books access in Apps."
+                    : item()?.canRead === false && !state().saveBlocked
+                      ? "Reopen the original feed in Reader to read or save this article again."
+                      : "This item cannot be opened in Reader."}
                 </label>
                 <Show when={nextReadable()}>
                   <row flexWrap={true}>
@@ -189,8 +230,10 @@ start<BoardState>({ items: [] }, (state, request) => {
                   </row>
                 </Show>
               </Show>
-              <Show when={state().saveBlocked === true}>
-                <label id="save-blocked" width="full" color={theme().warn}>Saving requires both connections. Review Reader to Board and Board to Files in Apps.</label>
+              <Show when={!saveAllowed(item())}>
+                <label id="save-blocked" width="full" color={theme().warn}>{item()?.kind === "excerpt"
+                  ? "Saving requires both connections. Review Books to Board and Board to Files in Apps."
+                  : "Saving requires both connections. Review Reader to Board and Board to Files in Apps."}</label>
               </Show>
               <panel height={1} width="full" background={theme().line} />
               <Show when={previousRequest()}>
@@ -209,4 +252,4 @@ start<BoardState>({ items: [] }, (state, request) => {
       </Show>
     </column>
   );
-});
+}, {board_document:value => documents.receive(value)});

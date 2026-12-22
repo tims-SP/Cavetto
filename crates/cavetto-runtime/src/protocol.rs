@@ -103,6 +103,13 @@ pub struct ProjectCapabilities {
 }
 
 /// Routes Runtime operations to the active application Host.
+/// Whether a Host owns the complete ordered input stream during explicit recording.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordingInputMode {
+    Legacy,
+    Managed,
+}
+
 pub trait HostDriver: Send + Sync {
     /// The observed UI backend, independent of the VM and execution mode.
     /// An uninstrumented driver must not claim a production renderer.
@@ -115,6 +122,35 @@ pub trait HostDriver: Send + Sync {
     fn active_artifact(&self) -> Option<crate::update::ArtifactManifest> {
         None
     }
+
+    /// Private recording only: exact verified bytes and manifest of one committed SDK generation.
+    /// Installed applications and multi-VM workspaces may refuse source capture.
+    fn active_recording_bundle(&self) -> Option<(crate::update::ArtifactManifest, Vec<u8>)> {
+        None
+    }
+
+    /// Drain the exact delivered event batch for a successful input sequence.
+    /// This payload must never be put in public input audit events or RPC receipts.
+    fn take_recording_input(&self, _sequence: u64) -> Option<Value> {
+        None
+    }
+
+    /// Fence explicit capture. Managed hosts collect physical and CLI input once,
+    /// in delivered order; legacy hosts retain the existing CLI capture hook.
+    fn start_recording_input_capture(&self, _recording_id: &str, _artifact_digest: &str) -> Result<RecordingInputMode, String> {
+        Ok(RecordingInputMode::Legacy)
+    }
+    fn recording_input_mode(&self) -> RecordingInputMode {
+        RecordingInputMode::Legacy
+    }
+    /// Stop accepting input, then wait for preceding deliveries before returning
+    /// private recording entries. An unconfirmed fence must return an error.
+    fn stop_recording_input_capture(&self, _recording_id: &str) -> Result<Vec<Value>, String> {
+        Ok(Vec::new())
+    }
+    /// Revoke capture after completion or failure. This must fail closed even if
+    /// the browser/renderer cannot acknowledge a final command.
+    fn clear_recording_input_capture(&self) {}
 
     /// Report only committed SDK declarations. Other targets return None.
     fn active_project_capabilities(&self) -> Option<ProjectCapabilities> {

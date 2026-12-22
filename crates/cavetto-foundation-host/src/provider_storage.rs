@@ -51,7 +51,8 @@ impl Workspace {
     fn picker_expired(&self) -> bool {
         self.picker
             .as_ref()
-            .is_some_and(|picker| !self.current_storage(BOARD, &picker.storage))
+            .is_some_and(|picker| !self.current_storage(BOARD, &picker.storage) ||
+                picker.source_storage.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner)))
     }
 
     /// Wake the owner when a storage decision changes, even without input.
@@ -104,13 +105,15 @@ impl Workspace {
     ) -> Result<(), String> {
         if self.picker_expired() {
             self.cancel();
-            self.status = "Save cancelled. Board storage access expired.".into();
+            self.status = "Save cancelled. Storage access expired.".into();
         }
         let reader = visible.contains(&READER);
         let sharing = reader && self.provider_allowed(Link::Collect);
+        let books_to_board = visible.contains(&BOOKS) && self.provider_allowed(Link::BooksCollect);
+        let board_from_books = visible.contains(&BOARD) && self.provider_allowed(Link::BooksCollect);
         self.projections
             .visible
-            .retain(|&role, _| visible.contains(&role) || (role == BOARD && sharing));
+            .retain(|&role, _| visible.contains(&role) || (role == BOARD && (sharing || books_to_board)) || (role == BOOKS && board_from_books));
         if reader {
             // Do not inspect Board's storage on behalf of a disconnected Reader.
             let denied = sharing && !self.permits_projection(BOARD);
@@ -131,7 +134,7 @@ impl Workspace {
         Ok(lease)
     }
 
-    fn permits_projection(&mut self, role: usize) -> bool {
+    pub(super) fn permits_projection(&mut self, role: usize) -> bool {
         if matches!(self.projections.visible.get(&role),
             Some(Projection::Visible(lease)) if self.current_storage(role, lease))
         {

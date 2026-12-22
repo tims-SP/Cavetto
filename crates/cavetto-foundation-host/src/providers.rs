@@ -688,6 +688,7 @@ struct BookRecord {
     title: String,
     author: String,
     revision: String,
+    context: String,
     passages: usize,
     chapters: Vec<(usize, String)>,
 }
@@ -700,6 +701,7 @@ struct Reading {
     modified: SystemTime,
     size: u64,
     book: Arc<Book>,
+    context: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -708,11 +710,29 @@ pub struct BooksState {
     current: Option<String>,
     positions: BTreeMap<String, usize>,
     bookmarks: BTreeMap<String, Vec<usize>>,
+    annotations: BTreeMap<String, BTreeMap<usize, Value>>,
     excerpts: Vec<Excerpt>,
     pub status: String,
     receipt: Option<Value>,
     #[serde(skip)]
     reading: OnceLock<Reading>,
+}
+
+// Hash the actual parser projection without copying a whole publication into
+// a mailbox or allocating a second serialized book. Raw bytes retain their
+// independent integrity digest in BookRecord::revision.
+fn book_context(name: &str, revision: &str, book: &Book) -> Result<String, String> {
+    struct HashWriter<'a>(&'a mut Sha256);
+    impl std::io::Write for HashWriter<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> { self.0.update(bytes); Ok(bytes.len()) }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let format = match extension.as_str() { "md" | "markdown" => "markdown", "htm" | "html" => "html", other => other };
+    let mut hash = Sha256::new();
+    serde_json::to_writer(HashWriter(&mut hash), &("cavetto-book-rendered-v1", revision, format,
+        &book.title, &book.author, &book.chapters, &book.passages)).map_err(err_msg)?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 impl BooksState {
@@ -726,7 +746,9 @@ impl BooksState {
         for item in &state.shelf {
             asset_path(dir, "books", &item.id)?;
             validate_media_name(&item.name, BOOK_EXTENSIONS)?;
-            if item.revision.len() != 64
+            if (!item.context.is_empty() && (item.context.len() != 64 ||
+                    !item.context.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))))
+                || item.revision.len() != 64
                 || !item.revision.starts_with(&item.id)
                 || !item.revision.bytes().all(|b| b.is_ascii_hexdigit())
                 || item.passages == 0
@@ -742,6 +764,13 @@ impl BooksState {
                 return Err("invalid saved publication or reading position".into());
             }
         }
+        if state.annotations.iter().any(|(id, slots)| {
+            let Some(record) = state.shelf.iter().find(|record| &record.id == id || &record.context == id) else { return true };
+            slots.iter().any(|(position, value)| {
+                *position >= record.passages || !value.is_object() ||
+                    serde_json::to_vec(value).map_or(true, |bytes| bytes.len() > 8192)
+            })
+        }) { return Err("invalid saved annotation slots".into()); }
         if state.excerpts.len() > MAX_EXCERPTS {
             return Err("invalid saved excerpt count".into());
         }
@@ -767,15 +796,16 @@ impl BooksState {
             .ok_or_else(|| "book unavailable".to_string())
     }
 
-    fn open(&self, business: &Path, id: &str) -> Result<(BookRecord, Arc<Book>), String> {
-        let record = self.record(id)?;
+    fn open(&self, business: &Path, id: &str) -> Result<(BookRecord, Arc<Book>, String), String> {
+        let mut record = self.record(id)?;
         let path = asset_path(business, "books", &record.id)?;
         let metadata = fs::symlink_metadata(&path).map_err(err_msg)?;
         let modified = metadata.modified().ok();
         if let Some(active) = self.reading.get() {
             if active.id == id && Some(active.modified) == modified && active.size == metadata.len()
             {
-                return Ok((record, Arc::clone(&active.book)));
+                record.context = active.context.clone();
+                return Ok((record, Arc::clone(&active.book), active.context.clone()));
             }
         }
         let data = storage::read_bounded(&path, BOOK_LIMIT, true).map_err(err_msg)?;
@@ -783,15 +813,19 @@ impl BooksState {
             return Err("book content changed or corrupted".into());
         }
         let book = Arc::new(Book::parse(&record.name, &data)?);
+        let context = book_context(&record.name, &record.revision, &book)?;
+        if !record.context.is_empty() && record.context != context { return Err("book rendering context changed".into()); }
+        record.context = context.clone();
         if let Some(modified) = modified {
             let _ = self.reading.set(Reading {
                 id: id.into(),
                 modified,
                 size: data.len() as u64,
                 book: Arc::clone(&book),
+                context: context.clone(),
             });
         }
-        Ok((record, book))
+        Ok((record, book, context))
     }
 
     pub fn import(&mut self, business: &Path, root: &Path, rel: &str) -> Result<(), String> {
@@ -806,6 +840,7 @@ impl BooksState {
             return Ok(());
         }
         let book = Book::parse(&rel, &data)?;
+        let context = book_context(&rel, &digest(&data), &book)?;
         let mut next = self.clone();
         next.shelf.push(BookRecord {
             id: id.clone(),
@@ -813,6 +848,7 @@ impl BooksState {
             title: book.title.clone(),
             author: book.author.clone(),
             revision: digest(&data),
+            context: context.clone(),
             passages: book.passages.len(),
             chapters: book.chapters.clone(),
         });
@@ -832,6 +868,7 @@ impl BooksState {
                 modified,
                 size: data.len() as u64,
                 book: Arc::new(book),
+                context,
             });
         }
         *self = next;
@@ -843,7 +880,7 @@ impl BooksState {
         if self.current.as_deref() != Some(id) {
             next.reading = OnceLock::new();
         }
-        let (_, book) = next.open(business, id)?;
+        let (_, book, _) = next.open(business, id)?;
         let position = self
             .positions
             .get(id)
@@ -856,9 +893,54 @@ impl BooksState {
         self.commit(business, next)
     }
 
+    /// Bounded transport of the existing parser projection; matching belongs to Books JS.
+    pub fn read_passages(
+        &self, business: &Path, id: &str, revision: &str, offset: usize, within: usize,
+    ) -> Result<Value, String> {
+        let (_, book, context) = self.open(business, id)?;
+        if self.current.as_deref() != Some(id) || context != revision || offset >= book.passages.len() {
+            return Err("stale book read".into());
+        }
+        let mut bytes = 0;
+        let mut fragments = Vec::new();
+        let mut position = offset;
+        let mut cursor = within;
+        while position < book.passages.len() && fragments.len() < 16 && bytes < 16 * 1024 {
+            let passage = &book.passages[position];
+            if cursor >= passage.len() || !passage.is_char_boundary(cursor) {
+                return Err("invalid book read cursor".into());
+            }
+            let budget = (16 * 1024 - bytes).min(4096);
+            let mut end = cursor;
+            for character in passage[cursor..].chars() {
+                if end - cursor + character.len_utf8() > budget { break; }
+                end += character.len_utf8();
+            }
+            if end == cursor { break; }
+            let finished = end == passage.len();
+            fragments.push(json!({"position":position,"offset":cursor,"text":&passage[cursor..end],"end":finished}));
+            bytes += end - cursor;
+            cursor = end;
+            if finished { position += 1; cursor = 0; }
+        }
+        Ok(json!({"offset":offset,"within":within,"total":book.passages.len(),
+            "next":position,"nextWithin":cursor,"passages":fragments}))
+    }
+
+    pub fn locate(&mut self, business: &Path, id: &str, revision: &str, position: usize) -> Result<(), String> {
+        let (_, book, context) = self.open(business, id)?;
+        if self.current.as_deref() != Some(id) || context != revision || position >= book.passages.len() {
+            return Err("stale book location".into());
+        }
+        let mut next = self.clone();
+        next.positions.insert(id.to_owned(), position);
+        next.status = format!("Passage {}", position + 1);
+        self.commit(business, next)
+    }
+
     pub fn page(&mut self, business: &Path, delta: i32) -> Result<(), String> {
         let id = self.current.clone().ok_or("select a book first")?;
-        let (_, book) = self.open(business, &id)?;
+        let (_, book, _) = self.open(business, &id)?;
         let current = self.positions.get(&id).copied().unwrap_or(0);
         let position = current
             .saturating_add_signed(delta as isize)
@@ -881,7 +963,7 @@ impl BooksState {
         {
             return Err("stale book position".into());
         }
-        let (_, book) = self.open(business, id)?;
+        let (_, book, _) = self.open(business, id)?;
         let count = book.passages.len();
         let prior = self.bookmarks.get(id).map(Vec::as_slice).unwrap_or_default();
         // Reject stale snapshots that would overwrite edits at other passages.
@@ -905,6 +987,25 @@ impl BooksState {
         self.commit(business, next)
     }
 
+    /// Store one application-owned opaque slot against the observed value.
+    pub fn store_annotation(
+        &mut self, business: &Path, id: &str, revision: &str, position: usize, expected: Value, value: Value,
+    ) -> Result<(), String> {
+        let (_, book, context) = self.open(business, id)?;
+        let current = self.annotations.get(&context).and_then(|slots| slots.get(&position)).unwrap_or(&Value::Null);
+        if self.current.as_deref() != Some(id) || context != revision || position >= book.passages.len() ||
+            self.positions.get(id).copied().unwrap_or(0) != position || current != &expected ||
+            (!value.is_null() && !value.is_object()) || serde_json::to_vec(&value).map_err(err_msg)?.len() > 8192 {
+            return Err("invalid or stale annotation slot".into());
+        }
+        let mut next = self.clone();
+        let slots = next.annotations.entry(context.clone()).or_default();
+        if value.is_null() { slots.remove(&position); } else { slots.insert(position, value); }
+        if let Some(entry) = next.shelf.iter_mut().find(|entry| entry.id == id) { entry.context = context; }
+        next.status = "Passage annotations saved".into();
+        self.commit(business, next)
+    }
+
     pub fn append_excerpt(
         &mut self,
         business: &Path,
@@ -919,14 +1020,26 @@ impl BooksState {
         {
             return Err("invalid or stale excerpt write".into());
         }
-        let (record, book) = self.open(business, id)?;
-        if record.revision != revision || position >= book.passages.len() {
+        let (_, book, context) = self.open(business, id)?;
+        if context != revision || position >= book.passages.len() {
             return Err("stale excerpt source".into());
         }
         let mut next = self.clone();
+        if let Some(entry) = next.shelf.iter_mut().find(|entry| entry.id == id) { entry.context = context; }
         next.excerpts.push(book.excerpt(position, revision));
         next.status = "Excerpt saved".into();
         self.commit(business, next)
+    }
+
+    pub(super) fn excerpt_snapshot(&self, index: usize, key: &str) -> Result<Value, String> {
+        let value = serde_json::to_value(self.excerpts.get(index).ok_or("excerpt unavailable")?).map_err(err_msg)?;
+        if digest(&serde_json::to_vec(&value).map_err(err_msg)?) != key { return Err("excerpt changed".into()); }
+        Ok(value)
+    }
+
+    pub(super) fn has_excerpt_snapshot(&self, key: &str, expected: &Value) -> bool {
+        self.excerpts.iter().any(|excerpt| serde_json::to_value(excerpt).ok().is_some_and(|value|
+            value == *expected && serde_json::to_vec(&value).ok().is_some_and(|bytes| digest(&bytes) == key)))
     }
 
     pub fn export(&mut self, core: &Core, business: &Path, index: usize) -> Result<(), String> {
@@ -962,6 +1075,8 @@ impl BooksState {
         }
         next.positions.remove(id);
         next.bookmarks.remove(id);
+        next.annotations.remove(id);
+        if let Some(record) = self.shelf.iter().find(|record| record.id == id) { next.annotations.remove(&record.context); }
         if next.current.as_deref() == Some(id) {
             next.current = next.shelf.first().map(|book| book.id.clone());
             next.reading = OnceLock::new();
@@ -976,17 +1091,17 @@ impl BooksState {
         let shelf: Vec<_> = self
             .shelf
             .iter()
-            .map(|book| json!({"id":book.id, "name":book.name, "title":book.title, "author":book.author, "passages":book.passages, "revision":book.revision}))
+            .map(|book| json!({"id":book.id, "context":self.reading.get().filter(|reading| reading.id == book.id).map_or(book.context.as_str(), |reading| reading.context.as_str()), "name":book.name, "title":book.title, "author":book.author, "passages":book.passages, "revision":book.revision}))
             .collect();
         let reading = self.current.as_deref().and_then(|id| self.open(business, id).ok());
-        let current = reading.as_ref().map(|(record, book)| {
+        let current = reading.as_ref().map(|(record, book, context)| {
             let requested = self.positions.get(&record.id).copied().unwrap_or(0);
             let position = requested.min(book.passages.len().saturating_sub(1));
             let chapter = book.chapter(position);
             let chapter_title = book.chapters.get(chapter).map(|(_, title)| title.clone()).unwrap_or_default();
             json!({
                 "id": record.id,
-                "revision": record.revision,
+                "revision": context,
                 "title": book.title,
                 "author": book.author,
                 "chapter": chapter_title,
@@ -994,6 +1109,9 @@ impl BooksState {
                 "passages": book.passages.len(),
                 "text": book.passages.get(position).cloned().unwrap_or_default(),
                 "bookmarks": self.bookmarks.get(&record.id).cloned().unwrap_or_default(),
+                "annotation": self.annotations.get(&context).and_then(|slots| slots.get(&position)).cloned().or_else(|| self.annotations.get(&record.id).and_then(|slots| slots.get(&position)).map(|_| json!({"legacyContextUnavailable":true}))),
+                "annotationLegacy": self.annotations.get(&context).and_then(|slots| slots.get(&position)).is_none() &&
+                    self.annotations.get(&record.id).and_then(|slots| slots.get(&position)).is_some(),
             })
         });
         let excerpts: Vec<_> = self
@@ -1002,11 +1120,11 @@ impl BooksState {
             .enumerate()
             .map(|(index, excerpt)| {
                 // The same bytes can produce different passages under a different parser.
-                let matches = reading.as_ref().filter(|(record, _)| record.revision == excerpt.revision)
-                    .map(|(_, book)| {
+                let matches = reading.as_ref().filter(|(record, _, _)| record.revision == excerpt.revision)
+                    .map(|(_, book, _)| {
                         excerpt.passage.checked_sub(1).and_then(|i| book.passages.get(i)) == Some(&excerpt.text)
                     });
-                json!({"index":index, "title":excerpt.title, "chapter":excerpt.chapter,
+                json!({"key":digest(&serde_json::to_vec(&serde_json::to_value(excerpt).unwrap_or(Value::Null)).unwrap_or_default()),"index":index, "title":excerpt.title, "chapter":excerpt.chapter,
                     "passage":excerpt.passage, "text":excerpt.text, "revision":excerpt.revision, "matchesCurrent":matches})
             })
             .collect();
@@ -1332,6 +1450,7 @@ impl HomeState {
         let mut next = self.layout.clone();
         next.add(provider, Size::Standard)?;
         self.layout = self.save(dir, &next)?;
+        self.notice.clear();
         self.status = "Widget added".into();
         Ok(())
     }
@@ -1350,6 +1469,7 @@ impl HomeState {
         let mut next = self.layout.clone();
         next.edit(action)?;
         self.layout = self.save(dir, &next)?;
+        self.notice.clear();
         self.status = format!("Layout · {edit}");
         Ok(())
     }
@@ -1357,6 +1477,7 @@ impl HomeState {
     pub fn reset(&mut self, dir: &Path) -> Result<(), String> {
         let next = Layout::default();
         self.layout = self.save(dir, &next)?;
+        self.notice.clear();
         self.status = "Layout reset".into();
         Ok(())
     }
@@ -1461,6 +1582,129 @@ mod tests {
     }
 
     #[test]
+    fn book_fragment_reads_preserve_long_unicode_passages_and_revision_bound_locations() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let business = temp.path().join("business");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&business).unwrap();
+        let text = format!("Start\n🙂{}needle\nLast", "\u{301}".repeat(10_000));
+        fs::write(home.join("long.txt"), &text).unwrap();
+        let mut books = BooksState::default();
+        books.import(&business, &home, "long.txt").unwrap();
+        let id = books.current.clone().unwrap();
+        let revision = books.payload(&home, &business)["current"]["revision"].as_str().unwrap().to_owned();
+        let (_, parsed, _) = books.open(&business, &id).unwrap();
+        assert!(parsed.passages.iter().any(|text| text.len() > 4096));
+        let mut recovered = vec![String::new(); parsed.passages.len()];
+        let mut position = 0;
+        let mut within = 0;
+        while position < parsed.passages.len() {
+            let chunk = books.read_passages(&business, &id, &revision, position, within).unwrap();
+            let fragments = chunk["passages"].as_array().unwrap();
+            assert!(!fragments.is_empty() && fragments.len() <= 16);
+            let mut bytes = 0;
+            for fragment in fragments {
+                let text = fragment["text"].as_str().unwrap();
+                assert!(text.len() <= 4096);
+                bytes += text.len();
+                recovered[fragment["position"].as_u64().unwrap() as usize].push_str(text);
+            }
+            assert!(bytes <= 16 * 1024);
+            position = chunk["next"].as_u64().unwrap() as usize;
+            within = chunk["nextWithin"].as_u64().unwrap() as usize;
+        }
+        assert_eq!(recovered, parsed.passages);
+        assert!(books.read_passages(&business, &id, &"0".repeat(64), 0, 0).is_err());
+        assert!(books.read_passages(&business, &id, &revision, 1, 1).is_err());
+        books.locate(&business, &id, &revision, recovered.len() - 1).unwrap();
+        assert_eq!(BooksState::load(&business).unwrap().positions[&id], recovered.len() - 1);
+        let before = books.positions.clone();
+        assert!(books.locate(&business, &id, &"0".repeat(64), 0).is_err());
+        assert_eq!(books.positions, before);
+        let position = recovered.len() - 1;
+        let annotation = json!({"highlight":true,"note":"Discuss 🙂"});
+        books.store_annotation(&business, &id, &revision, position, Value::Null, annotation.clone()).unwrap();
+        let loaded = BooksState::load(&business).unwrap();
+        assert_eq!(loaded.annotations[&revision][&position], annotation);
+        assert!(books.store_annotation(&business, &id, &revision, position, Value::Null,
+            json!({"highlight":false,"note":"stale"})).is_err());
+        fs::rename(business.join("books.json"), business.join("saved-books.json")).unwrap();
+        fs::create_dir(business.join("books.json")).unwrap();
+        assert!(books.store_annotation(&business, &id, &revision, position, annotation.clone(),
+            json!({"highlight":false,"note":"failed write"})).is_err());
+        assert_eq!(books.annotations[&revision][&position], annotation);
+        fs::remove_dir(business.join("books.json")).unwrap();
+        fs::rename(business.join("saved-books.json"), business.join("books.json")).unwrap();
+        assert_eq!(BooksState::load(&business).unwrap().annotations[&revision][&position], annotation);
+    }
+
+    #[test]
+    fn book_rendered_context_matches_shared_web_fixture() {
+        let fixture: Value = serde_json::from_str(include_str!("../../../tests/fixtures/book-context.json")).unwrap();
+        let name = fixture["name"].as_str().unwrap();
+        let bytes = fixture["source"].as_str().unwrap().as_bytes();
+        let parsed = Book::parse(name, bytes).unwrap();
+        assert_eq!(json!({"title":parsed.title,"author":parsed.author,"chapters":parsed.chapters,"passages":parsed.passages}), fixture["projection"]);
+        let raw = digest(bytes);
+        assert_eq!(raw, fixture["expectedRawRevision"]);
+        assert_eq!(book_context(name, &raw, &parsed).unwrap(), fixture["expectedContext"]);
+    }
+
+    #[test]
+    fn book_legacy_annotation_is_retained_and_explicitly_not_applied() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let business = temp.path().join("business");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&business).unwrap();
+        fs::write(home.join("old.txt"), "An old passage").unwrap();
+        let mut books = BooksState::default();
+        books.import(&business, &home, "old.txt").unwrap();
+        let id = books.current.clone().unwrap();
+        let legacy = json!({"highlight":true,"note":"Keep this old note without guessing its format"});
+        books.annotations.insert(id.clone(), BTreeMap::from([(0, legacy.clone())]));
+        books.save(&business).unwrap();
+        let restored = BooksState::load(&business).unwrap();
+        assert_eq!(restored.annotations[&id][&0], legacy);
+        let payload = restored.payload(&home, &business);
+        assert_eq!(payload["current"]["annotationLegacy"], true);
+        assert_eq!(payload["current"]["annotation"], json!({"legacyContextUnavailable":true}));
+        assert_eq!(BooksState::load(&business).unwrap().annotations[&id][&0], legacy);
+    }
+
+    #[test]
+    fn same_bytes_different_book_format_retires_old_context_actions_and_keeps_excerpts() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let business = temp.path().join("business");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&business).unwrap();
+        let bytes = b"# Heading\n\nBody **bold** text.\n";
+        fs::write(home.join("same.txt"), bytes).unwrap();
+        fs::write(home.join("same.md"), bytes).unwrap();
+        let mut books = BooksState::default();
+        books.import(&business, &home, "same.txt").unwrap();
+        let id = books.current.clone().unwrap();
+        let payload = books.payload(&home, &business);
+        let old_revision = payload["current"]["revision"].as_str().unwrap().to_owned();
+        let old_text = payload["current"]["text"].clone();
+        books.append_excerpt(&business, &old_revision, 0, 0).unwrap();
+        let saved = books.excerpts[0].clone();
+        let exported = saved.to_string();
+        books.remove(&business, &id).unwrap();
+        books.import(&business, &home, "same.md").unwrap();
+        assert_eq!(books.current.as_deref(), Some(id.as_str()));
+        let replacement = books.payload(&home, &business);
+        assert_ne!(replacement["current"]["text"], old_text);
+        assert!(books.locate(&business, &id, &old_revision, 0).is_err(), "old TXT context located Markdown with identical bytes");
+        assert!(books.store_annotation(&business, &id, &old_revision, 0, Value::Null,
+            json!({"highlight":true,"note":"old TXT action"})).is_err());
+        assert_eq!(books.excerpts[0].to_string(), exported);
+        assert_eq!(books.excerpts[0], saved);
+    }
+
+    #[test]
     fn invalid_media_records_never_choose_a_private_delete_target() {
         let temp = tempfile::tempdir().unwrap();
         let business = temp.path().join("business");
@@ -1540,7 +1784,7 @@ mod tests {
         fs::write(home.join("next.txt"), "A second book").unwrap();
         assert!(books.page(&business, 1).is_err());
         assert!(books.store_bookmarks(&business, &book_id, 0, vec![0]).is_err());
-        let revision = books.shelf[0].revision.clone();
+        let revision = before["current"]["revision"].as_str().unwrap().to_owned();
         assert!(books.append_excerpt(&business, &revision, 0, 0).is_err());
         assert!(books.import(&business, &home, "next.txt").is_err());
         assert!(!asset_path(&business, "books", &short(b"A second book"))
@@ -1625,8 +1869,8 @@ mod tests {
         fs::write(asset_path(&dir, "books", &b).unwrap(), b"changed").unwrap();
         assert!(books.select(&dir, &b).is_err());
         assert_eq!(books.payload(&home, &dir)["current"]["text"], "Second page");
+        let revision = books.payload(&home, &dir)["current"]["revision"].as_str().unwrap().to_owned();
         fs::write(asset_path(&dir, "books", &a).unwrap(), b"corrupt").unwrap();
-        let revision = books.shelf[0].revision.clone();
         assert!(books.append_excerpt(&dir, &revision, 1, 0).is_err());
         let unavailable = books.payload(&home, &dir);
         assert!(unavailable["current"].is_null());
@@ -1722,7 +1966,7 @@ mod tests {
         }
         state.store_bookmarks(&business, &id, 1, vec![1]).unwrap();
         state.store_bookmarks(&business, &id, 1, vec![1]).unwrap();
-        let revision = state.shelf[0].revision.clone();
+        let revision = state.payload(&root, &business)["current"]["revision"].as_str().unwrap().to_owned();
         assert!(state.append_excerpt(&business, "other", 1, 0).is_err());
         assert!(state.append_excerpt(&business, &revision, 0, 0).is_err());
         assert!(state.append_excerpt(&business, &revision, 1, 1).is_err());
@@ -1905,11 +2149,41 @@ mod tests {
             initial.placements.len() + 1
         );
         fs::write(dir.join(HOME_FILE), b"corrupt").unwrap();
-        let recovered = HomeState::load(&dir).unwrap();
+        let mut recovered = HomeState::load(&dir).unwrap();
         assert!(!recovered.notice.is_empty());
         assert_eq!(
             recovered.layout.placements.len(),
             initial.placements.len() + 1
         );
+        recovered.reset(&dir).unwrap();
+        assert!(recovered.notice.is_empty(), "a successful reset must clear the old recovery notice");
+        assert_eq!(recovered.status, "Layout reset");
+        assert!(HomeState::load(&dir).unwrap().notice.is_empty());
     }
+    #[test]
+    fn home_recovery_notice_survives_failed_writes_and_clears_after_edits() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let mut state = HomeState::load(dir).unwrap();
+        state.add(dir, "news").unwrap();
+        fs::write(dir.join(HOME_FILE), b"corrupt").unwrap();
+        let mut recovered = HomeState::load(dir).unwrap();
+        let notice = recovered.notice.clone();
+        assert!(!notice.is_empty());
+        fs::remove_file(dir.join(HOME_FILE)).unwrap();
+        fs::create_dir(dir.join(HOME_FILE)).unwrap();
+        assert!(recovered.reset(dir).is_err());
+        assert_eq!(recovered.notice, notice);
+        fs::remove_dir(dir.join(HOME_FILE)).unwrap();
+        recovered.add(dir, "files").unwrap();
+        assert!(recovered.notice.is_empty());
+        fs::write(dir.join(HOME_FILE), b"corrupt again").unwrap();
+        let mut recovered = HomeState::load(dir).unwrap();
+        assert!(!recovered.notice.is_empty());
+        let id = recovered.layout.placements[0].id;
+        recovered.edit(dir, "hide", Some(id)).unwrap();
+        assert!(recovered.notice.is_empty());
+        assert!(HomeState::load(dir).unwrap().notice.is_empty());
+    }
+
 }

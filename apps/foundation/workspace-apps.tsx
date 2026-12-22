@@ -184,7 +184,7 @@ type BuiltIn = (typeof applications)[number];
 
 function related(link: Connection, id: BuiltIn["id"]) {
   return id === "board" || (id === "reader" && link.capability === "collect")
-    || (id === "files" && link.capability === "save" && link.provider === "file-manager");
+    || (id === "files" && link.capability === "save" && link.provider === "file-manager") || (id === "books" && link.capability === "books_collect");
 }
 
 // A selection refers to a live Host offer. Never derive it from a catalog
@@ -206,12 +206,12 @@ function connections(state: PaneProps["state"]) {
     && link.provider && saveChoice(link));
   if (offers.length === 1 && (offers[0]?.provider !== "file-manager"
     || canOpenApplication(state, "files"))) {
-    return access.links.filter(link => link.capability === "collect" || link === offers[0]);
+    return access.links.filter(link => (link.capability === "collect" || link.capability === "books_collect") || link === offers[0]);
   }
   const [save] = saves;
   if (saves.length === 1 && save?.version === 1 && !("choice" in save)
     && save.caller === "staging-board" && save.provider === "file-manager") return access.links;
-  return access.links.filter(link => link.capability === "collect");
+  return access.links.filter(link => (link.capability === "collect" || link.capability === "books_collect"));
 }
 
 function Connections(props: PaneProps & { app?: BuiltIn }) {
@@ -222,7 +222,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
     return current && !current.unreadable && !current.available ? current.retryRevoke : null;
   };
   const files = () => props.state.workspace?.apps.find(app => app.name === "files");
-  const sharing = () => links().some(link => link.capability === "collect" && link.allowed);
+  const sharing = () => links().some(link => link.capability !== "save" && link.allowed);
   return (
     <Box title={props.app ? props.app.label + " connections" : "App connections"}>
       <Show when={retry()}>
@@ -232,18 +232,22 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
       </Show>
       <Show when={access()?.unreadable}>
         <label id="provider-access-error" role="alert" color={theme().bad}>
-          Connections are paused. Check profile access before reopening Cavetto.
+          Connections are paused. Check profile access before retrying.
         </label>
       </Show>
-      <Show when={access() && !access()?.unreadable && props.app?.id !== "reader"
+      <Show when={access() && !access()?.unreadable && props.app?.id !== "reader" && props.app?.id !== "books"
         && !links().some(link => link.capability === "save")}>
         <label id="provider-save-unavailable" role="status" width="full" color={theme().warn}>
           Board has no available Save v1 recipient. Check Board and Files, then review access again.
         </label>
       </Show>
+      <Show when={access()?.builtin && access()?.retryAvailable}>
+        <Action id="provider-access-retry" compact onClick={() => props.request("retry_builtin_access")}>Reload connections</Action>
+      </Show>
       <For each={links().filter(link => !props.app || related(link, props.app.id))}>
         {(link: Connection) => {
-          const collect = link.capability === "collect";
+          const collect = link.capability !== "save";
+          const books = link.capability === "books_collect";
           const prefix = "provider-" + link.capability + "-";
           const choice = saveChoice(link);
           const recipient = link.provider === "file-manager" ? "Files" : link.provider;
@@ -257,7 +261,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
             <column minWidth={0} gap={8}>
               <row gap={8} align="center" flexWrap={true}>
                 <column width={300} minWidth={0} flexGrow={1} flexShrink={1} gap={4}>
-                  <Heading level={3}>{collect ? "Reader to Board" : "Board to " + recipient}</Heading>
+                  <Heading level={3}>{books ? "Books to Board" : collect ? "Reader to Board" : "Board to " + recipient}</Heading>
                   <Show when={!collect && link.provider === "file-manager" && (choice || link.confirming) && files()}
                     fallback={
                       <label color={theme().muted} fontSize={13}>
@@ -278,7 +282,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                 <Show when={retry() === link.capability && !link.allowed}>
                   <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>Retry revocation</Action>
                 </Show>
-                <Show when={access()?.available && !link.confirming}>
+                <Show when={access()?.available && link.available !== false && !link.confirming}>
                   <Show when={link.allowed} fallback={
                     <Action id={prefix + "allow"} compact onClick={() => ask("allow")}>
                       {choice ? "Review " + recipient : "Review access"}
@@ -292,8 +296,8 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                 <row gap={8} align="center" flexWrap={true}>
                   <label minWidth={180} flex={1} color={theme().muted} fontSize={13}>
                     {link.allowed && !sharing()
-                      ? "Allow Reader to share with Board before saving."
-                      : "Files receives only the article you select on Board, after you choose a destination."}
+                      ? "Allow the source application to share with Board before saving."
+                      : "Files receives only the article or source excerpt you select on Board, after you choose a destination."}
                   </label>
                   <Show when={link.allowed && sharing() && canOpenApplication(props.state, "board")}>
                     <Action id="provider-save-board" compact onClick={() => props.request("board")}>
@@ -302,15 +306,15 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   </Show>
                 </row>
               </Show>
-              <Show when={access()?.available && link.confirming && !link.allowed}>
+              <Show when={access()?.available && link.available !== false && link.confirming && !link.allowed}>
                 <column id={prefix + "review"} minWidth={0} padding={12} gap={10} radius={10} background={theme().group}>
                   <label color={theme().ink}>
-                    {collect
+                    {books ? "Allow Board to read the excerpts you send from Books, including source titles, chapters, passages and text?" : collect
                       ? "Allow Board to read the articles you add from Reader, including their titles and text?"
-                      : "Allow " + recipient + " to receive the selected article from Board after you choose a save location?"}
+                      : "Allow " + recipient + " to receive the selected article or source excerpt from Board after you choose a save location?"}
                   </label>
                   <label color={theme().muted} fontSize={13}>
-                    Access applies to these installed versions. Revoking it does not delete existing files.
+                    {access()?.builtin ? "Access applies to these verified built-in releases. Revoking it does not delete existing files." : "Access applies to these installed versions. Revoking it does not delete existing files."}
                   </label>
                   <row gap={8} flexWrap={true}>
                     <Action id={prefix + "cancel"} onClick={() => props.request("dismiss_provider_access")}>Cancel</Action>

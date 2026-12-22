@@ -119,6 +119,8 @@ pub struct UiInputRequest {
 }
 
 pub struct UiDispatchResult {
+    /// Private recording data: exact events sent to the JS sink, never an RPC receipt.
+    pub delivered_events: Vec<crate::contract::HostEvent>,
     pub resolved_point: Option<[f32; 2]>,
     pub routed_node_id: Option<u64>,
     pub routed_public_id: Option<String>,
