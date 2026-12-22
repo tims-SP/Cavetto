@@ -1055,5 +1055,8 @@ await import("./run-reader-progress.js");
 // L37: keep the Reader source-entry busy contract on the compiled gate.
 await import("./run-reader-busy.js");
 
+// Keep a same-title search result active when Source selection fails or is cancelled.
+await import("./run-reader-read-save-source.js");
+
 // L51: exercise duplicate and failed OPML imports through the compiled Reader.
 await import("./run-reader-opml-history.js");
