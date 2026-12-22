@@ -887,6 +887,52 @@ fn shutdown_preserves_byte_identical_replacements_of_both_publications() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn shutdown_preserves_recreated_publication_and_retires_only_its_peer() {
+    use same_file::Handle;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    for (recreated, owned) in [
+        ("ready.json", "desktop.access"),
+        ("desktop.access", "ready.json"),
+    ] {
+        for identical in [true, false] {
+            let work = tempdir().unwrap();
+            let root = work.path();
+            setup(root);
+            let mut server = Server::start(root, &["--desktop-access", "desktop.access"]);
+            let path = root.join(recreated);
+            let mut bytes = fs::read(&path).unwrap();
+            if !identical {
+                bytes.fill(b'!');
+            }
+            // Unlike an atomic replacement, unlink first. Only the listener
+            // should hold the old file open while the name is vacant.
+            fs::remove_file(&path).unwrap();
+            let mut replacement = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .unwrap();
+            replacement.write_all(&bytes).unwrap();
+            let owner = Handle::from_file(replacement).unwrap();
+            assert!(root.join(owned).is_file());
+            assert!(Command::new("kill")
+                .args(["-TERM", &server.child.id().to_string()])
+                .status()
+                .unwrap()
+                .success());
+            assert!(wait_exit(&mut server.child));
+            assert!(!root.join(owned).try_exists().unwrap());
+            assert_eq!(Handle::from_path(&path).unwrap(), owner);
+            // Do not print invitation bytes on failure.
+            assert!(fs::read(&path).unwrap() == bytes);
+        }
+    }
+}
+
 // Like the desktop manager test, model only first-frame acknowledgement.
 // Real CLI processes install the signed bytes. No SDK code or provider action runs.
 #[cfg(target_os = "linux")]
