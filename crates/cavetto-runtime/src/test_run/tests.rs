@@ -280,3 +280,88 @@ fn check_late_finish(close_first: bool) {
     assert_eq!(completed(), count);
     assert_eq!(call("test.list", json!({}))["runs"][0]["status"], "passed");
 }
+
+fn terminal_requests(case: &str) {
+    let (_dir, rt) = crate::tests::make_runtime(true);
+    let request = |method: &str, params: Value, lease_epoch| {
+        rt.handle_request(crate::RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "terminal-test".into(),
+            lease_epoch,
+            method: method.into(),
+            params,
+        })
+    };
+    let lease = request("session.lease.acquire", json!({}), None);
+    let epoch = Some(lease["data"]["lease_epoch"].as_u64().unwrap());
+    let call = |method: &str, params: Value| request(method, params, epoch);
+    let started = call("test.start", json!({"testName":case}));
+    let id = started["data"]["run"]["run_id"].as_str().unwrap();
+    let run = json!({"runId":id});
+    let inspect = || call("test.inspect", run.clone())["data"].clone();
+    let count = |name| rt.evidence.query_events(None, None, Some(name), 8).unwrap().len();
+    let finish = |passed: bool| call("test.finish", json!({"runId":id,"passed":passed}));
+    let abort = || call("test.abort", run.clone());
+    let begin = || call("test.step_begin", json!({"runId":id,"label":"work"}));
+    let end = |step: &Value, passed: bool| {
+        call("test.step_end", json!({
+            "runId":id, "stepId":step["data"]["step"]["step_id"], "passed":passed
+        }))
+    };
+    let step = begin();
+    assert_eq!(step["ok"], true);
+    if case == "abort" {
+        assert_eq!(abort()["ok"], true);
+        let closed = inspect();
+        assert_eq!(closed["run"]["status"], "aborted");
+        assert_eq!(closed["run"]["active_step_id"], Value::Null);
+        assert_eq!(closed["attempts"][0]["status"], "aborted");
+        assert_eq!(closed["steps"][0]["status"], "aborted");
+        assert_eq!(end(&step, true)["ok"], false);
+        assert_eq!(finish(true)["ok"], false);
+        assert_eq!(abort()["data"]["run"], closed["run"]);
+        assert_eq!(finish(false)["data"]["run"], closed["run"]);
+        assert_eq!(inspect(), closed);
+        assert_eq!(count("test_run.aborted"), 1);
+        assert_eq!(count("test_run.completed"), 0);
+        return;
+    }
+    let passed = case == "passed";
+    assert_eq!(end(&step, passed)["ok"], true);
+    assert_eq!(finish(passed)["ok"], true);
+    let closed = inspect();
+    assert_eq!(closed["run"]["status"], case);
+    assert_eq!(finish(passed)["data"]["run"], closed["run"]);
+    assert_eq!(finish(!passed)["ok"], false);
+    assert_eq!(abort()["ok"], false);
+    assert_eq!(inspect(), closed);
+    assert_eq!(count("test_run.completed"), 1);
+    assert_eq!(count("test_run.aborted"), 0);
+
+    if !passed {
+        // A retry can retain the previous run timestamp until it closes.
+        assert_eq!(call("test.attempt", run.clone())["ok"], true);
+        assert_eq!(end(&begin(), false)["ok"], true);
+        assert_eq!(finish(false)["ok"], true);
+        let retry = inspect();
+        assert_eq!(retry["attempts"][0], closed["attempts"][0]);
+        assert_eq!(retry["attempts"][1]["status"], "failed");
+        assert_eq!(finish(false)["data"]["run"], retry["run"]);
+        assert_eq!(count("test_run.completed"), 2);
+    }
+}
+
+#[test]
+fn abort_closes_active_work_once_and_rejects_late_success() {
+    terminal_requests("abort");
+}
+
+#[test]
+fn passed_run_cannot_be_aborted_or_closed_twice() {
+    terminal_requests("passed");
+}
+
+#[test]
+fn each_failed_attempt_can_close_once() {
+    terminal_requests("failed");
+}

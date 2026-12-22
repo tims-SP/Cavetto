@@ -415,6 +415,9 @@ impl TestRunEngine {
         if detail.run.status == "aborted" && passed {
             return Err("TEST_RUN_ABORTED: aborted test run cannot finish as passed".into());
         }
+        if matches!(detail.run.status.as_str(), "passed" | "aborted") {
+            return Ok(detail.run);
+        }
         if let Some(att_id) = detail.run.active_attempt_id.as_deref() {
             let active_step_failed = detail
                 .steps
@@ -424,10 +427,45 @@ impl TestRunEngine {
                 .steps
                 .iter()
                 .any(|s| s.attempt_id == att_id && s.status == "running");
-            let active_att_failed = detail
-                .attempts
-                .iter()
-                .any(|a| a.attempt_id == att_id && a.status == "failed");
+            let attempt = detail.attempts.iter().find(|a| a.attempt_id == att_id);
+            let active_att_failed = attempt.is_some_and(|a| a.status == "failed");
+            // A failed step ends its attempt before the caller closes the run.
+            // Retries inherit the last run timestamp, so use committed order
+            // rather than wall time to identify a completion for this attempt.
+            if !passed && detail.run.status == "failed" && detail.run.completed_utc.is_some() {
+                let find = |name: &str, mut after: u64, expected: Option<&str>| -> Result<Option<u64>, String> {
+                    loop {
+                        let page = self.evidence.query_events_filtered(
+                            &cavetto_evidence_store::EventQuery {
+                                event_name: Some(name),
+                                after_sequence: Some(after),
+                                ..Default::default()
+                            },
+                            64,
+                        )?;
+                        for event in &page {
+                            let payload = &event.envelope.payload;
+                            if payload["run_id"] == run_id
+                                && expected.is_none_or(|id| payload["attempt_id"] == id)
+                            {
+                                return Ok(Some(event.store_sequence));
+                            }
+                            after = event.store_sequence;
+                        }
+                        if page.len() < 64 {
+                            return Ok(None);
+                        }
+                    }
+                };
+                if attempt.is_some_and(|a| a.attempt_index == 1) {
+                    return Ok(detail.run);
+                }
+                let start = find("test_run.attempt.started", 0, Some(att_id))?
+                    .ok_or("TEST_RUN_ERROR: missing retry start evidence")?;
+                if find("test_run.completed", start, None)?.is_some() {
+                    return Ok(detail.run);
+                }
+            }
             if passed && (active_step_failed || active_att_failed) {
                 return Err("TEST_RUN_ALREADY_FAILED: active attempt contains a failed step and cannot finish as passed".into());
             }
@@ -436,13 +474,7 @@ impl TestRunEngine {
             }
         }
         let now = Utc::now().to_rfc3339();
-        let status_str = if detail.run.status == "aborted" {
-            "aborted"
-        } else if passed {
-            "passed"
-        } else {
-            "failed"
-        };
+        let status_str = if passed { "passed" } else { "failed" };
         if let Some(att_id) = detail.run.active_attempt_id.clone() {
             if let Some(mut att) = detail.attempts.into_iter().find(|a| a.attempt_id == att_id) {
                 if att.status == "running" {
@@ -492,8 +524,33 @@ impl TestRunEngine {
                 "test_run.resumed"
             }
             "abort" => {
+                if detail.run.status == "aborted" {
+                    return Ok(detail.run);
+                }
+                if !matches!(detail.run.status.as_str(), "running" | "paused") {
+                    return Err("TEST_RUN_FINISHED: cannot abort a finished run".into());
+                }
+                let now = Utc::now().to_rfc3339();
+                if let Some(step) = detail.steps.iter_mut().find(|step| {
+                    Some(&step.step_id) == detail.run.active_step_id.as_ref()
+                        && Some(&step.attempt_id) == detail.run.active_attempt_id.as_ref()
+                        && step.status == "running"
+                }) {
+                    step.status = "aborted".into();
+                    step.completed_utc = Some(now.clone());
+                    self.evidence.upsert_test_step(step)?;
+                }
+                if let Some(attempt) = detail.attempts.iter_mut().find(|attempt| {
+                    Some(&attempt.attempt_id) == detail.run.active_attempt_id.as_ref()
+                        && attempt.status == "running"
+                }) {
+                    attempt.status = "aborted".into();
+                    attempt.completed_utc = Some(now.clone());
+                    self.evidence.upsert_test_attempt(attempt)?;
+                }
+                detail.run.active_step_id = None;
                 detail.run.status = "aborted".into();
-                detail.run.completed_utc = Some(Utc::now().to_rfc3339());
+                detail.run.completed_utc = Some(now);
                 "test_run.aborted"
             }
             other => return Err(format!("invalid test run control '{other}'")),
