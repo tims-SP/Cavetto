@@ -375,6 +375,11 @@ class Installation:
             require(previous is None or (old is not None and previous != old),
                     "Conflicting installed version pointers")
             self.discard_stage()
+            # Check before restoring shortcuts, without blocking rollback or removal.
+            if old is not None and action in ("status", "repair"):
+                manager = self.current / "install"
+                require(os.access(manager, os.X_OK),
+                        f"cavetto-manage is not executable. Check permissions on {manager}.")
             for directory in missing or ():
                 if directory.name in (old, previous) and not os.path.lexists(directory / ENTRY):
                     self.restore_entry(directory)

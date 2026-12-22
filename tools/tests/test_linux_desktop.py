@@ -116,6 +116,29 @@ class DesktopInstallerTests(unittest.TestCase):
         self.assertTrue(self.desktop.is_file())
         self.assertEqual(self.note.read_text(), "keep me")
 
+    def test_status_and_repair_reject_non_executable_current_manager(self):
+        self.install(self.v1)
+        self.install(self.package("two"))
+        current = self.manager.current
+        previous = self.manager.previous
+        manager = current / "install"
+        manager.chmod(0o600)
+        pointers = (current.readlink(), previous.readlink())
+        for action in ("--status", "--repair"):
+            with self.subTest(action=action):
+                self.invoke(self.v1 / "install", action, failure="cavetto-manage is not executable")
+                self.assertEqual(manager.stat().st_mode & 0o777, 0o600)
+                self.assertEqual((current.readlink(), previous.readlink()), pointers)
+                self.assertEqual(self.invoke(self.launcher), "two")
+                self.assertEqual(self.note.read_text(), "keep me")
+
+        # A verified download can still switch back to the healthy version.
+        self.invoke(self.v1 / "install", "--rollback")
+        self.assertEqual(self.invoke(self.launcher), "one")
+        self.invoke(self.manage, "--status")
+        self.invoke(self.manage, "--uninstall")
+        self.assertEqual(self.note.read_text(), "keep me")
+
     def test_repair_refuses_replaced_launchers_entries_or_content(self):
         self.install(self.v1)
         self.desktop.unlink()
