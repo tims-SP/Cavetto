@@ -2,6 +2,9 @@
 //! Only a mounted Images action can supply a live subject, storage lease and
 //! Home destination. The Activity knows only the number of the current request.
 //! Camera2 owns one exclusive foreground session. No JS paths, bytes or grants.
+mod handoff;
+use handoff::{Event, Handoff};
+
 use cavetto_capability_gateway::{
     native_hosts::android_camera::{self, Host, State},
     DynamicPermissionEngine, GrantScope, PermissionState,
@@ -18,7 +21,7 @@ use jni::{
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicI64, Ordering},
+        atomic::{AtomicI64, Ordering},
         mpsc, Arc, Mutex, OnceLock,
     },
 };
@@ -38,7 +41,7 @@ struct Request {
     storage: AppStorageLease,
     home: PathBuf,
     camera: OnceLock<String>,
-    saving: AtomicBool,
+    handoff: Handoff,
     events: mpsc::SyncSender<Event>,
 }
 
@@ -55,7 +58,7 @@ impl Request {
         if bytes.len() > MAX_JPEG
             || !bytes.starts_with(&[0xff, 0xd8])
             || !bytes.ends_with(&[0xff, 0xd9])
-            || self.saving.swap(true, Ordering::AcqRel)
+            || !self.handoff.claim()
             || !self.live()
         {
             return false;
@@ -90,14 +93,6 @@ fn current(id: i64) -> Option<Arc<Request>> {
         .as_ref()
         .filter(|request| request.id == id)
         .cloned()
-}
-
-enum Event {
-    Open,
-    Cancelled,
-    Denied,
-    Saved,
-    Failed,
 }
 
 /// Owned by the mounted Images workspace. Only this owner may resolve a
@@ -145,12 +140,10 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn poll(&self, core: &Core) -> Option<&'static str> {
+    pub(super) fn poll(&self, core: &Core, foreground: bool) -> Option<&'static str> {
         let request = &self.request;
-        if !request.storage.permits(&request.subject) {
-            return Some("Photo cancelled");
-        }
-        match self.receiver.try_recv() {
+        let current = request.storage.permits(&request.subject);
+        match request.handoff.next(&self.receiver, foreground, current) {
             Ok(Event::Open) => self.open(core).err().map(|_| "Camera access unavailable"),
             Ok(Event::Denied) => {
                 if let Ok(gateway) = core.gateway(&request.subject) {
@@ -212,7 +205,7 @@ pub(super) fn capture(core: &Core, subject: &Subject) -> Result<Session, String>
         storage,
         home: core.home_root().to_owned(),
         camera: OnceLock::new(),
-        saving: AtomicBool::new(false),
+        handoff: Handoff::new(),
         events,
     });
     {
@@ -365,6 +358,17 @@ extern "system" fn Java_app_cavetto_devhost_Camera2Session_confirm(
             request.storage.permits(&request.subject)
                 && request.events.try_send(Event::Open).is_ok()
         })
+        .into()
+}
+
+#[no_mangle]
+extern "system" fn Java_app_cavetto_devhost_Camera2Session_beginSave(
+    _: JNIEnv,
+    _: JClass,
+    id: jlong,
+) -> jboolean {
+    current(id)
+        .is_some_and(|request| request.handoff.accept())
         .into()
 }
 

@@ -2531,11 +2531,8 @@ impl Workspace {
     #[cfg(target_os = "android")]
     fn poll_camera(&mut self) -> bool {
         let Some(session) = &self.camera else { return false };
-        let status = if self.active == IMAGES && self.dashboard.section == workspace::Section::Home {
-            session.poll(&self.core)
-        } else {
-            Some("Photo cancelled")
-        };
+        let foreground = self.active == IMAGES && self.dashboard.section == workspace::Section::Home;
+        let status = session.poll(&self.core, foreground);
         let Some(status) = status else { return false };
         self.camera = None;
         self.media.images.status = status.into();
