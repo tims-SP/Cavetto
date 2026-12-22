@@ -22,6 +22,8 @@ Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed 
 - [`FTR-TST-003`](../feature-catalog.md#ftr-tst-003): Registered and dynamically supplied Lifecycle, Observability and Intervention Hooks.
 - [`FTR-TST-004`](../feature-catalog.md#ftr-tst-004): Optional Application Route Provider distinguishing User Navigation, Deep Link, and Test Entry modes.
 
+For `test_control.route.navigate` and Scenario `navigate`, supply the public ID of an enabled, inactive application tab. Both paths use Host input and require the requested tab to become selected in a newer committed [Scene](../../specs/scene-and-host.md) before updating route history. Test Entry also records the intervention request. Unknown routes, ordinary buttons and unsupported deep links cannot complete navigation.
+
 ### Motion Test Control
 - [`FTR-TST-006`](../feature-catalog.md#ftr-tst-006): MotionDomain virtual-time and algorithm trajectory simulation; extend with actual timestamped Host input sequences for interactive replay (DT6). Motion-only simulation, direct framework invocation and actual Host input are distinct evidence categories.
 - Interactive motion acceptance uses actual Host input and rendering; algorithm-only trajectories prove only the motion model.
@@ -29,6 +31,8 @@ Owns deterministic preparation, exploratory dynamic JavaScript, fixtures, typed 
 
 ### Scenario Authoring & Replay
 - [`FTR-TST-005`](../feature-catalog.md#ftr-tst-005): Declarative Scenario IR, trace-to-scenario authoring, independent multi-outcome assertions, and regression promotion (`D6`, `P8`).
+
+The [Settings replay driver](../../../tools/e2e/run-sdk-and-replay.mjs) owns its child processes and keeps one private data directory. For `restart_app`, wait for the old child to exit, start a replacement, match its PID and Runtime identity against its ready descriptor, and acquire a fresh controller lease. Submit `scenario.run` with `scenario` and a sibling `restartFrom` containing the preceding `pid`, `sessionId` and `processInstanceId`. The supervisor binds the PID to the old child. Runtime checks that PID is no longer live and compares the last two stored lease records for the same principal, distinct sessions and distinct Runtime instances. Only the first scenario in the new generation-one session can use that transition. A reload cannot satisfy it. The driver checks both Settings panels on each round trip before saving and retrying.
 
 ### Debug-First Test Run & Durable Test Suites
 - [`FTR-TST-008`](../feature-catalog.md#ftr-tst-008): Source-controlled, inspectable test execution using Test Run/Step identities, explicit barriers, failure evidence preservation, Agent pause/inspect/resume and regression promotion. Test SDK remains a client of the shared Rust Runtime; it is not a second test engine.

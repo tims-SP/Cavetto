@@ -1,108 +1,109 @@
 #!/usr/bin/env node
-/**
- * Live Integration Test for:
- * - Node/TS Test SDK (`packages/cavetto-test-sdk/index.mjs`) over /runtime/v1/rpc
- * - 20x Scenario IR determinism replay (`D6`)
- * - Diagnostic bundle & trace catalog verification
- */
+/** Supervise private Settings processes. A reload is not a process restart. */
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import os from "node:os";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
 import { CavettoTestSdkClient } from "../../packages/cavetto-test-sdk/index.mjs";
 
 const appBin = process.argv[2] || "target/debug/cavetto-dev-host";
 const bundle = process.argv[3] || "dist/settings-solid.debug.js";
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cavetto-sdk-e2e-"));
+const scenario = {
+  scenario_id: "node-sdk-20x-replay",
+  scenario_version: "0.1.0",
+  description: "Navigate and save after restarting Settings",
+  lifecycle_policy: "restart_app",
+  steps: [{ action: "navigate", target_id: "main-tabs-data" }],
+  assertions: [{ assertion_id: "chart", target_id: "chart-card", kind: "element_exists", expected: true }],
+};
 
-const token = randomBytes(32).toString("hex");
-const hostEnv = { ...process.env, CAVETTO_DEV_RUNTIME_TOKEN: token };
-delete hostEnv.CAVETTO_DEV_OBSERVER_TOKEN;
-delete hostEnv.CAVETTO_DEV_RUNTIME_ENDPOINT;
-const appProc = spawn(
-  appBin,
-  ["--bundle", bundle, "--framework", "solid", "--profile", "debug", "--listen", "127.0.0.1:0", "--data-dir", dataDir],
-  {
-    env: { ...hostEnv, DISPLAY: process.env.DISPLAY || ":99", LIBGL_ALWAYS_SOFTWARE: "1" },
-    stdio: ["ignore", "pipe", "pipe"],
-  }
-);
-
-let ready = null;
-const readyPromise = new Promise((resolve, reject) => {
-  let buf = "";
-  const timer = setTimeout(() => reject(new Error("Timed out waiting for cavetto-dev-host ready")), 25000);
-  appProc.stdout.on("data", (chunk) => {
-    buf += chunk.toString();
-    for (const line of buf.split("\n")) {
-      if (line.startsWith("CAVETTO_DEV_HOST_READY:")) {
-        clearTimeout(timer);
-        resolve(JSON.parse(line.slice("CAVETTO_DEV_HOST_READY:".length)));
-        return;
-      }
-    }
-  });
-  appProc.on("exit", (code) => {
-    clearTimeout(timer);
-    reject(new Error(`cavetto-dev-host exited early (${code})`));
-  });
-});
-
-try {
-  ready = await readyPromise;
-  const sdk = new CavettoTestSdkClient({ endpoint: ready.endpoint, token, principalId: "node-sdk-runner" });
-  const epoch = await sdk.acquireController();
-  assert.ok(epoch >= 1);
-
-  const obs = await sdk.observe();
-  assert.equal(obs.ok, true);
-  assert.ok(obs.data.nodeCount > 5);
-
-  const sc = {
-    scenario_id: "node-sdk-20x-replay",
-    scenario_version: "0.1.0",
-    description: "20x independent replay over Node Test SDK",
-    lifecycle_policy: "reset_fixture",
-    steps: [
-      { action: "click", target_id: "save-settings-btn" },
-      { action: "click", target_id: "retry-save-btn" },
-    ],
-    assertions: [{ assertion_id: "toast-ok", target_id: "saved-toast", kind: "element_exists", expected: true }],
-  };
-
-  for (let i = 0; i < 20; i++) {
-    // Hot reload back to clean gen before every scenario step, or reset fault state cleanly via hot reload!
-    if (i > 0) {
-      const rel = await sdk.reloadApp();
-      assert.equal(rel.ok, true);
-    }
-    const r = await sdk.runScenario(sc);
-    assert.equal(r.ok, true, `run ${i} failed: ${JSON.stringify(r)}`);
-    assert.equal(r.data.outcome, "passed", `run ${i} outcome != passed`);
-  }
-
-  const tr = await sdk.trace();
-  assert.equal(tr.ok, true);
-  assert.ok(tr.data.events.length >= 20);
-
-  console.log(JSON.stringify({ ok: true, endpoint: ready.endpoint, replays: 20, eventsRecorded: tr.data.events.length }));
-} finally {
-  if (!appProc.killed && appProc.exitCode === null) {
-    if (process.platform === "win32") {
-      appProc.kill();
-    } else {
-      appProc.kill("SIGTERM");
-    }
-    await Promise.race([
-      new Promise((resolve) => appProc.once("exit", resolve)),
-      new Promise((resolve) => setTimeout(resolve, 3000)),
-    ]);
-  }
+async function withHost(dataDir, run) {
+  const token = randomBytes(32).toString("hex");
+  const env = { ...process.env, CAVETTO_DEV_RUNTIME_TOKEN: token,
+    DISPLAY: process.env.DISPLAY || ":99", LIBGL_ALWAYS_SOFTWARE: "1" };
+  delete env.CAVETTO_DEV_OBSERVER_TOKEN;
+  delete env.CAVETTO_DEV_RUNTIME_ENDPOINT;
+  const child = spawn(appBin, ["--bundle", bundle, "--framework", "solid", "--profile", "debug",
+    "--listen", "127.0.0.1:0", "--data-dir", dataDir], { env, stdio: ["ignore", "pipe", "inherit"] });
+  const lines = createInterface({ input: child.stdout });
+  const prefix = "CAVETTO_DEV_HOST_READY:";
+  let timer;
   try {
-    fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
-  } catch {
-    // Best-effort temp dir cleanup on Windows file locks
+    const ready = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("Host startup timeout")), 25000);
+      child.once("error", reject);
+      child.once("exit", () => reject(new Error("Host exited before ready")));
+      lines.on("line", line => {
+        if (line.startsWith(prefix)) resolve(line.slice(prefix.length));
+      });
+    });
+    clearTimeout(timer);
+    const descriptor = JSON.parse(ready);
+    assert.equal(descriptor.pid, child.pid);
+    const sdk = new CavettoTestSdkClient({ endpoint: descriptor.endpoint, token, principalId: "node-sdk-runner" });
+    const epoch = await sdk.acquireController();
+    const status = await sdk.status();
+    assert.equal(status.ok, true);
+    const session = status.data.session;
+    assert.ok(epoch >= 1 && session.lease_epoch === epoch && session.controller_principal);
+    assert.ok(session.runtime_process_instance_id && session.session_id);
+    assert.equal(session.runtime_process_instance_id, descriptor.runtime_process_instance_id);
+    assert.equal(session.session_id, descriptor.session_id);
+    await sdk.waitForId("settings-card");
+    const identity = { pid: child.pid, sessionId: session.session_id, processInstanceId: session.runtime_process_instance_id };
+    await run(sdk, identity);
+    return identity;
+  } finally {
+    clearTimeout(timer);
+    lines.close();
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill();
+      const force = setTimeout(() => child.kill("SIGKILL"), 3000);
+      try { await exited; } finally { clearTimeout(force); }
+    }
   }
+}
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cavetto-sdk-e2e-"));
+try {
+  let previous = await withHost(dataDir, async (sdk, identity) => {
+    const same = await sdk.call("scenario.run", { scenario, restartFrom: identity });
+    assert.equal(same.error?.code, "UNSUPPORTED_CAPABILITY");
+    const missing = await sdk.call("test_control.route.navigate", { routeId: "missing-tab" });
+    assert.equal(missing.error?.code, "UNSUPPORTED_CAPABILITY");
+    await sdk.waitForId("settings-card");
+  });
+  let eventsRecorded = 0;
+  for (let i = 0; i < 20; ++i) {
+    previous = await withHost(dataDir, async (sdk, current) => {
+      assert.notEqual(current.pid, previous.pid);
+      assert.notEqual(current.sessionId, previous.sessionId);
+      assert.notEqual(current.processInstanceId, previous.processInstanceId);
+      const result = await sdk.call("scenario.run", { scenario, restartFrom: previous });
+      assert.equal(result.data?.outcome, "passed", "restart/navigation failed on run " + i);
+      await sdk.waitForId("chart-card");
+      await sdk.waitForId("settings-card", 8000, "absent");
+      const back = await sdk.call("test_control.route.navigate", { routeId: "main-tabs-settings", mode: "user_navigation" });
+      assert.equal(back.ok, true);
+      await sdk.waitForId("settings-card");
+      await sdk.waitForId("chart-card", 8000, "absent");
+      const saved = await sdk.runScenario({
+        ...scenario, scenario_id: "save-after-navigation", lifecycle_policy: "reuse_session",
+        steps: [{ action: "click", target_id: "save-settings-btn" }, { action: "click", target_id: "retry-save-btn" }],
+        assertions: [{ assertion_id: "toast-ok", target_id: "saved-toast", kind: "element_exists", expected: true }],
+      });
+      assert.equal(saved.data?.outcome, "passed", "save failed on run " + i);
+      const trace = await sdk.trace({ sessionId: current.sessionId, eventName: "scenario.run.terminal" });
+      assert.equal(trace.data?.events.length, 2);
+      eventsRecorded += trace.data.events.length;
+    });
+  }
+  console.log(JSON.stringify({ ok: true, replays: 20, eventsRecorded }));
+} finally {
+  fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
 }

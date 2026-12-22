@@ -747,38 +747,87 @@ impl TestControlEngine {
         outcome_res
     }
 
+    /// Use the application's selectable tabs as routes. No arbitrary button
+    /// fallback: a click receipt alone cannot confirm navigation.
     pub fn navigate(
         &self,
+        host: &dyn crate::protocol::HostDriver,
         ctx: &ExecutionContext,
         route_id: &str,
         params: Value,
         mode: RouteEntryMode,
     ) -> Result<RouteState, String> {
+        if mode == RouteEntryMode::DeepLink || route_id.trim().is_empty() {
+            return Err("UNSUPPORTED_CAPABILITY: expected a tab route, not a deep link or empty id".into());
+        }
+        let selected = |scene: &cavetto_scene_mutation::Scene| {
+            let node = scene.node(scene.find_by_public_id(route_id)?)?;
+            if node.attrs.get("role")?.as_str()? != "tab" || node.attrs.get("disabled") == Some(&Value::Bool(true)) {
+                return None;
+            }
+            node.attrs.get("selected")?.as_bool()
+        };
+        let before = host.snapshot_scene();
+        if selected(&before) != Some(false) {
+            return Err("UNSUPPORTED_CAPABILITY: route must be an enabled, inactive application tab".into());
+        }
+        let request = crate::protocol::HostInputRequest {
+            target_id: Some(route_id.to_owned()),
+            action: "click".into(),
+            point: None, anchor: Default::default(), offset: None, value: None,
+            click_count: None, modifiers: None, scroll_delta: None, allow_ambiguous: false,
+        };
+        let audit = |phase: &str| -> Result<(), String> {
+            if mode != RouteEntryMode::TestEntry {
+                return Ok(());
+            }
+            let seq = {
+                let mut state = self.inner.lock();
+                state.seq += 1;
+                state.seq
+            };
+            let mut event = cavetto_evidence_store::make_event(
+                &format!("test_control.intervention.{phase}"),
+                json!({
+                    "intervention_kind": InterventionKind::RouteTestEntry,
+                    "intervention_id": route_id,
+                    "scope": {"route": route_id},
+                    "configuration_hash": format!("{:x}", Sha256::digest(route_id.as_bytes())),
+                    "phase": phase,
+                }),
+                "runtime.test_control", ProducerKind::TestControl, OriginActor::Agent,
+                OriginChannel::Cli, ctx, PersistenceClass::Critical, seq,
+            );
+            event.intervention = Some(InterventionRef {
+                kind: InterventionKind::RouteTestEntry,
+                id: route_id.to_owned(),
+            });
+            match self.evidence.submit(event)? {
+                cavetto_evidence_store::CommitAck::Committed { .. } => Ok(()),
+                _ => Err("Route intervention evidence was not committed".into()),
+            }
+        };
+        audit("activation_requested")?;
+        let confirmed = host.dispatch_host_input(&request).and_then(|outcome| {
+            let after = host.snapshot_scene();
+            if outcome.route != "host_input" || !outcome.event_dispatched || !outcome.listener_invoked
+                || outcome.routed_public_id.as_deref() != Some(route_id) || !outcome.scene_committed
+                || outcome.scene_revision <= before.revision() || after.revision() < outcome.scene_revision
+                || selected(&after) != Some(true)
+            {
+                return Err("Navigation was not confirmed by the application scene".into());
+            }
+            Ok(())
+        });
+        audit(if confirmed.is_ok() { "activated" } else { "activation_failed" })?;
+        confirmed?;
+
         let mut g = self.inner.lock();
-        let prev = g.route.current_route_id.clone();
         g.route.current_route_id = route_id.to_string();
         g.route.params = params;
         g.route.entry_mode = mode;
         g.route.history.push(route_id.to_string());
-        g.seq += 1;
-        let seq = g.seq;
-        let snapshot = g.route.clone();
-        drop(g);
-
-        if mode == RouteEntryMode::TestEntry {
-            self.emit_intervention_event(
-                ctx,
-                "test_control.intervention.activated",
-                InterventionKind::RouteTestEntry,
-                route_id,
-                None,
-                "route",
-                &json!({"previous": prev, "target": route_id}),
-                "test_entry",
-                seq,
-            )?;
-        }
-        Ok(snapshot)
+        Ok(g.route.clone())
     }
 
     pub fn call_history(&self, port_id: Option<&str>) -> Vec<DependencyCallRecord> {

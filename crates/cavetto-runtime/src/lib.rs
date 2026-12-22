@@ -1860,13 +1860,18 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let route_id = p.get("routeId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing routeId".into(), false))?;
-                let mode = match p.get("mode").and_then(Value::as_str).unwrap_or("test_entry") {
-                    "user_navigation" => RouteEntryMode::UserNavigation,
-                    "deep_link" => RouteEntryMode::DeepLink,
-                    _ => RouteEntryMode::TestEntry,
+                let mode = match p.get("mode").map_or(Some("test_entry"), Value::as_str) {
+                    Some("user_navigation") => RouteEntryMode::UserNavigation,
+                    Some("deep_link") => RouteEntryMode::DeepLink,
+                    Some("test_entry") => RouteEntryMode::TestEntry,
+                    _ => return Err(("INVALID_ARGUMENT", "unknown navigation mode".into(), false)),
                 };
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let st = self.test_control.navigate(&ctx, route_id, json!({}), mode).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                let st = self.test_control.navigate(self.host.as_ref(), &ctx, route_id, json!({}), mode)
+                    .map_err(|e| {
+                        let code = if e.starts_with("UNSUPPORTED") { "UNSUPPORTED_CAPABILITY" } else { "TEST_CONTROL_ERROR" };
+                        (code, e, false)
+                    })?;
                 Ok((format!("navigated to {route_id} ({mode:?})"), json!({ "route": st }), vec![]))
             }
 
@@ -1880,6 +1885,43 @@ impl CavettoRuntime {
                 };
                 let def: ScenarioDefinition = serde_json::from_value(p.get("scenario").cloned().unwrap_or_else(|| p.clone()))
                     .map_err(|e| ("INVALID_SCENARIO", e.to_string(), false))?;
+                // The supervising driver owns process exit and launch. A caller's
+                // previous identity alone cannot prove a restart. Require consecutive
+                // committed leases in this store and consume the transition once.
+                let restart = matches!(def.lifecycle_policy, ScenarioLifecyclePolicy::RestartApp);
+                let _guard = restart.then(|| self.code_change.lock());
+                if restart {
+                    let leases = self.evidence.query_events(None, None, Some("runtime.lease.acquired"), 2)
+                        .map_err(|e| ("STORE_ERROR", e, false))?;
+                    let started = self.evidence.query_events(Some(&s.session_id), None, Some("scenario.run.started"), 1)
+                        .map_err(|e| ("STORE_ERROR", e, false))?;
+                    let current = self.session.lock();
+                    current.require_role(&req.principal_id, LeaseRole::Controller, Some(s.lease_epoch))
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    let verified = match leases.as_slice() {
+                        [previous, active] => {
+                            let old = &previous.envelope.context;
+                            let new = &active.envelope.context;
+                            let from = &p["restartFrom"];
+                            let exited = from["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok())
+                                .is_some_and(|pid| pid != 0 && !is_pid_alive(pid));
+                            cfg!(any(unix, windows)) && exited
+                                && old.session_id.as_deref().is_some_and(|id| id != s.session_id && from["sessionId"] == id)
+                                && old.runtime_process_instance_id.as_deref().is_some_and(|id|
+                                    id != s.runtime_process_instance_id && from["processInstanceId"] == id)
+                                && new.session_id.as_ref() == Some(&s.session_id)
+                                && new.runtime_process_instance_id.as_ref() == Some(&s.runtime_process_instance_id)
+                                && new.generation_id.as_ref() == Some(&current.generation_id)
+                                && active.envelope.payload["lease_epoch"] == s.lease_epoch
+                                && leases.iter().all(|lease| lease.envelope.payload["principal_id"] == req.principal_id)
+                        }
+                        _ => false,
+                    };
+                    if !verified || !started.is_empty() || current.generation_num != 1 || s.generation_id != current.generation_id {
+                        return Err(("UNSUPPORTED_CAPABILITY",
+                            "restart_app requires a new process and controller lease before the first scenario".into(), false));
+                    }
+                }
                 let res = self.run_scenario(&s, &def, op_id).map_err(|e| ("SCENARIO_ERROR", e, false))?;
                 Ok((res.summary.clone(), serde_json::to_value(&res).unwrap(), vec![]))
             }
@@ -4987,8 +5029,8 @@ impl CavettoRuntime {
                     }
                 }
                 "navigate" => {
-                    let route = step.target_id.as_deref().unwrap_or("/");
-                    match self.test_control.navigate(&ctx, route, json!({}), RouteEntryMode::TestEntry) {
+                    let route = step.target_id.as_deref().unwrap_or_default();
+                    match self.test_control.navigate(self.host.as_ref(), &ctx, route, json!({}), RouteEntryMode::TestEntry) {
                         Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
                             step_index: idx,
                             action: step.action.clone(),
@@ -5003,7 +5045,7 @@ impl CavettoRuntime {
                                 action: step.action.clone(),
                                 target_id: Some(route.to_string()),
                                 point: step.point,
-                                status: "failed".into(),
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
                                 message: Some(e),
                             });
                             aborted_steps = true;
@@ -5474,6 +5516,7 @@ mod clipboard_tests;
 
 #[cfg(test)]
 mod tests {
+    mod scenario_actions;
     use super::*;
     use cavetto_capability_gateway::{LinuxHostBackend, NetworkGateway};
     use cavetto_evidence_store::SqliteEvidenceStore;
