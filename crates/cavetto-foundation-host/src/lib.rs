@@ -22,6 +22,7 @@ mod provider_access;
 mod provider_storage;
 mod books_upgrade;
 mod board_documents;
+mod board_editor;
 pub use books_upgrade::BooksUpdateRequest;
 #[cfg(test)]
 mod book_search_tests;
@@ -322,6 +323,15 @@ enum Action {
     },
     RetryBoard,
     BoardWindow { intent: Value },
+    BoardOpenEdit { id: String, grant: String },
+    BoardSaveEdit {
+        id: String,
+        grant: String,
+        session: String,
+        revision: Option<String>,
+        request: u64,
+        text: String,
+    },
     BoardReadExcerpt {id:String, offset:usize},
     Collect {
         id: String,
@@ -759,6 +769,7 @@ pub struct Workspace {
     board_excerpt: Option<(String, usize)>,
     board_protocol: Option<(Target, bool)>,
     board_view: Option<Value>,
+    article_edit: Option<board_editor::ArticleEdit>,
     board_focus: Option<String>,
     active: usize,
     dashboard: workspace::Dashboard,
@@ -907,6 +918,7 @@ impl Workspace {
                 board_excerpt: None,
                 board_protocol: None,
                 board_view: None,
+                article_edit: None,
                 board_focus: None,
                 picker: None,
                 library: library::Library::default(),
@@ -1006,6 +1018,7 @@ impl Workspace {
         self.board_excerpt = None;
         self.board_protocol = None;
         self.board_view = None;
+        self.retire_article_edit();
         self.board_focus = None;
         self.active = staged.initial;
         self.dashboard.reset_navigation();
@@ -1223,6 +1236,7 @@ impl Workspace {
     ) -> Result<Option<Value>, String> {
         if !self.permits_projection(BOARD) {
             self.board_view = None;
+            self.retire_article_edit();
             return Err(provider_storage::DENIED.into());
         }
         let sharing = self.provider_allowed(provider_access::Link::Collect);
@@ -1276,21 +1290,25 @@ impl Workspace {
             "canSave":can_save,"readableExcerpts":excerpts},"intent":intent});
         let view = board_documents::view(runtime, target, raw.as_deref(), Some(request))?;
         self.board_view = Some(view.clone());
+        self.reconcile_article_edit();
         Ok(Some(view))
     }
 
     fn board_provider_payload(&mut self, runtime: &mut Runtime) -> Result<Option<Value>, String> {
         if let Some(redacted) = self.denied_projection(BOARD) {
             self.board_view = None;
+            self.retire_article_edit();
             return Ok(Some(redacted));
         }
         if self.board.unavailable() {
             self.board_view = None;
+            self.retire_article_edit();
             return self.provider_payload(BOARD);
         }
         let target = self.apps[&BOARD].target;
         if self.board_protocol.as_ref().map(|(current, _)| *current) != Some(target) {
             self.board_view = None;
+            self.retire_article_edit();
             let supported = runtime
                 .message(target, &json!({"type":"board_list_protocol"}))
                 .is_ok_and(|reply| reply["version"] == 1);
@@ -1311,19 +1329,23 @@ impl Workspace {
                         let (part, next) = board_documents::fragment(text, *offset, 16 * 1024).ok()?;
                         Some(json!({"id":id,"offset":offset,"next":next,"total":text.len(),"text":part}))
                     });
-                    return Ok(Some(
-                        json!({"items":view["items"],"view":view,"excerpt":excerpt}),
-                    ));
+                    let mut payload = json!({"items":view["items"],"view":view,"excerpt":excerpt});
+                    if let Some(edit) = self.article_edit_payload() {
+                        payload["articleEdit"] = edit;
+                    }
+                    return Ok(Some(payload));
                 }
                 Ok(None) => {}
                 Err(_) => {
                     self.board_view = None;
+                    self.retire_article_edit();
                     return Ok(Some(json!({"items":[],"unavailable":true,
                         "displayError":"Could not display this collection. Saved entries are unchanged. Check the current Board release."})));
                 }
             }
         }
         self.board_view = None;
+        self.retire_article_edit();
         self.provider_payload(BOARD)
     }
 
@@ -1792,17 +1814,45 @@ impl Workspace {
 
     fn finish_input(&mut self, runtime: &mut Runtime, owner: usize, first: &HostEvent, mut request: Value) -> Result<(), String> {
         if !request.is_null() {
-            if owner == BOARD && (self.board_view.is_some() || request.get("boardCursor").is_some()) {
+            let editing = matches!(request["action"].as_str(), Some("board_open_edit" | "board_save_edit"));
+            if owner == BOARD && (editing || self.board_view.is_some() || request.get("boardCursor").is_some()) {
                 let operation = match request["action"].as_str() {
                     Some("save_as") => Some("save"), Some("remove") => Some("remove"),
-                    Some("read_collected" | "board_read_excerpt") => Some("read"), _ => None,
+                    Some("read_collected" | "board_read_excerpt" | "board_open_edit" | "board_save_edit") => Some("read"),
+                    _ => None,
                 };
                 if let Some(operation) = operation {
-                    if self.board_view.is_none() { return Err("Board view changed".into()); }
+                    if self.board_view.is_none() {
+                        if editing {
+                            self.retire_article_edit();
+                            self.publish(runtime)?;
+                        }
+                        return Err("Board view changed".into());
+                    }
                     let intent = json!({"kind":"use","cursor":request["boardCursor"],
                         "sequence":request["boardSequence"],"id":request["id"],"action":operation});
-                    let view = self.board_page(runtime, intent)?.ok_or("Board paging unavailable")?;
-                    if view["accepted"] != true { return Err("Board view changed".into()); }
+                    let view = match self.board_page(runtime, intent) {
+                        Ok(Some(view)) => view,
+                        result => {
+                            if editing {
+                                self.board_view = None;
+                                self.retire_article_edit();
+                                self.publish(runtime)?;
+                            }
+                            return Err(result.err().unwrap_or_else(|| "Board paging unavailable".into()));
+                        }
+                    };
+                    if view["accepted"] != true || (editing && view["selected"]["id"] != request["id"])
+                        || (request["action"] == "board_save_edit" && request.get("revision").is_none())
+                    {
+                        if editing {
+                            let acknowledged = request["action"] == "board_save_edit"
+                                && self.fail_article_edit_request(&request);
+                            self.publish(runtime)?;
+                            if acknowledged { return Ok(()); }
+                        }
+                        return Err("Board view changed".into());
+                    }
                     if let Some(object) = request.as_object_mut() {
                         object.remove("boardCursor"); object.remove("boardSequence");
                     }
@@ -2186,6 +2236,10 @@ impl Workspace {
             }
             (READER, ReadProgress { id, page }) => {
                 self.read_progress(id, page)?;
+            }
+            (BOARD, BoardOpenEdit { id, grant }) => self.open_article_edit(&id, &grant)?,
+            (BOARD, BoardSaveEdit { id, grant, session, revision, request, text }) => {
+                self.save_article_edit(&id, &grant, &session, revision.as_deref(), request, text)?;
             }
             (BOARD, BoardWindow { intent }) => {
                 if self.board_view.is_none() { return Err("Board paging unavailable".into()); }

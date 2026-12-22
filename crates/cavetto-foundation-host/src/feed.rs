@@ -101,6 +101,10 @@ pub(super) struct Feed {
 }
 
 impl Feed {
+    pub(super) fn revision(&self) -> u32 {
+        self.revision
+    }
+
     pub(super) fn new(default_feed: bool) -> Self {
         Self {
             pending_title: None,
