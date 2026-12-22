@@ -11,9 +11,15 @@ use std::collections::{BTreeMap, VecDeque};
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DebugValue {
     Null,
-    Boolean { value: bool },
-    Number { value: f64 },
-    String { value: String },
+    Boolean {
+        value: bool,
+    },
+    Number {
+        value: f64,
+    },
+    String {
+        value: String,
+    },
     Object {
         handle_id: String,
         type_name: String,
@@ -157,7 +163,8 @@ impl InspectorRegistry {
             root_handle_id: handle_id,
             capability_note: capability_note.into(),
         };
-        g.modules.insert(mid.clone(), (summary.clone(), value.clone()));
+        g.modules
+            .insert(mid.clone(), (summary.clone(), value.clone()));
 
         if g.watched_modules.contains(&mid) || prev.is_some() {
             let mut diff_keys = Vec::new();
@@ -167,6 +174,13 @@ impl InspectorRegistry {
                         diff_keys.push(k.clone());
                     }
                 }
+                diff_keys.extend(
+                    old_m
+                        .keys()
+                        .filter(|key| !new_m.contains_key(*key))
+                        .cloned(),
+                );
+                diff_keys.sort();
             }
             let cid = g.next_seq;
             g.next_seq += 1;
@@ -222,7 +236,13 @@ impl InspectorRegistry {
                     }
                 } else {
                     let bounded = if s.len() > 2048 {
-                        format!("{}...(truncated)", &s[..2048])
+                        {
+                            let mut end = 2048;
+                            while !s.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            format!("{}...(truncated)", &s[..end])
+                        }
                     } else {
                         s.clone()
                     };
@@ -295,7 +315,13 @@ impl InspectorRegistry {
                 summary.generation_id
             ));
         }
-        Ok(Self::to_debug_value(&mut g, current_generation, None, &val, 0))
+        Ok(Self::to_debug_value(
+            &mut g,
+            current_generation,
+            None,
+            &val,
+            0,
+        ))
     }
 
     pub fn expand_handle(
@@ -374,7 +400,81 @@ impl InspectorRegistry {
 
     pub fn teardown_generation(&self, old_generation: &str) {
         let mut g = self.inner.lock();
-        g.handles.retain(|_, obj| obj.generation_id != old_generation);
-        g.modules.retain(|_, (s, _)| s.generation_id != old_generation);
+        g.handles
+            .retain(|_, obj| obj.generation_id != old_generation);
+        g.modules
+            .retain(|_, (s, _)| s.generation_id != old_generation);
+    }
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn utf8_boundary_and_deleted_keys_are_inspectable() {
+        let registry = InspectorRegistry::new();
+        let summary = registry.register_module(
+            "module",
+            "app",
+            "g1",
+            json!({"text":"甲".repeat(684),"removed":1,"token":"private"}),
+            "",
+        );
+        let page = registry
+            .expand_handle(&summary.root_handle_id, "g1", 0, 50)
+            .unwrap();
+        assert!(page.entries.iter().any(|(k,v)| k=="text" && matches!(v,DebugValue::String{value} if value.starts_with('甲') && value.ends_with("...(truncated)"))));
+        assert!(page
+            .entries
+            .iter()
+            .any(|(k, v)| k == "token" && matches!(v, DebugValue::Redacted)));
+        registry.register_module(
+            "module",
+            "app",
+            "g1",
+            json!({"text":"changed","token":"private"}),
+            "",
+        );
+        assert!(registry.history(Some("module"), 1)[0]
+            .diff_keys
+            .iter()
+            .any(|k| k == "removed"));
+    }
+    #[test]
+    fn deletion_without_other_changes_is_in_history() {
+        let registry = InspectorRegistry::new();
+        registry.register_module("m", "app", "g1", json!({"keep":1,"removed":2}), "");
+        registry.register_module("m", "app", "g1", json!({"keep":1}), "");
+        assert_eq!(registry.history(Some("m"), 1)[0].diff_keys, vec!["removed"]);
+    }
+    #[test]
+    fn fifty_one_entries_page_without_duplicates_and_reject_stale_handles() {
+        let registry = InspectorRegistry::new();
+        let summary =
+            registry.register_module("array", "app", "g1", json!((0..51).collect::<Vec<_>>()), "");
+        let first = registry
+            .expand_handle(&summary.root_handle_id, "g1", 0, 50)
+            .unwrap();
+        let last = registry
+            .expand_handle(&summary.root_handle_id, "g1", 50, 50)
+            .unwrap();
+        assert_eq!(first.total_items, 51);
+        assert_eq!(last.entries.len(), 1);
+        let keys = first
+            .entries
+            .iter()
+            .chain(last.entries.iter())
+            .map(|(k, _)| k.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, (0..51).map(|i| i.to_string()).collect::<Vec<_>>());
+        assert!(registry
+            .expand_handle(&summary.root_handle_id, "g2", 0, 50)
+            .unwrap_err()
+            .contains("stale"));
+        registry.teardown_generation("g1");
+        assert!(registry
+            .expand_handle(&summary.root_handle_id, "g1", 0, 50)
+            .is_err());
     }
 }
