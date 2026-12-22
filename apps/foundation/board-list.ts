@@ -30,6 +30,24 @@ const scalar = (value:unknown):value is string => typeof value === "string" && [
 });
 function publicId(entry:BoardEntry):string {return entry.kind === "article" ? entry.id : boardEntryKey(entry);}
 function normalized(text:string):string {return text.normalize("NFC").toLowerCase();}
+// Resolve namesakes before filtering or paging. Only collected, readable
+// Reader titles participate. Keep the identifier inside the 38-character row.
+function articleLabels(articles: BoardListContext["articles"]): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const {id, title} of articles) {
+    const peers = articles.filter(other => other.title === title && other.id !== id);
+    if (!peers.length) continue;
+    let length = 16;
+    while (length < 24 && peers.some(other => other.id.startsWith(id.slice(0, length)))) length++;
+    const prefix = id.slice(0, length);
+    // An unusually long common prefix would hide the differing digit in the list.
+    const collisions = peers.filter(other => other.id.startsWith(prefix));
+    const rank = collisions.filter(other => other.id < id).length + 1;
+    labels.set(id, prefix + (collisions.length ? " #" + rank : "") + " · " + title);
+  }
+  return labels;
+}
+
 function fragment(value:string):{text:string; shortened:boolean} {
   let text="";
   let bytes=0;
@@ -101,11 +119,12 @@ export class BoardList {
       this.ids=ids;
     }
     const labels=new Map(display.articles.map(article=>[article.id,article.title]));
+    const namesakes = articleLabels(display.articles);
     const readable=display.readableExcerpts === "all" ? undefined : new Set(display.readableExcerpts);
     const rows=document.entries.map(entry=>{
       if (entry.kind === "article") {
         const title=labels.get(entry.id);
-        return {id:entry.id,kind:entry.kind,title:title ?? "Article unavailable",canRead:title !== undefined,canSave:title !== undefined && display.canSave};
+        return {id:entry.id,kind:entry.kind,title:namesakes.get(entry.id) ?? title ?? "Article unavailable",canRead:title !== undefined,canSave:title !== undefined && display.canSave};
       }
       const canRead=readable === undefined || readable.has(entry.id);
       const title=fragment(entry.snapshot.title);

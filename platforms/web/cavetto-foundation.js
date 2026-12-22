@@ -2349,7 +2349,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       return payload;
     }
     if (index === 3) {
-      const data = {files:[], picker:picker?.title, task:snapshot, receipt, backend:library.backend,
+      const data = {files:[], picker:picker?.displayTitle ?? picker?.title, task:snapshot, receipt, backend:library.backend,
         ...remote?.project(picker, receipt, task || importTask),
         canImportFiles:!importTask && !task && !picker, canOpenHome:false, importStatus};
       try {
@@ -2639,7 +2639,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         try {sourceLease=await builtinAccess.capture("save");}
         catch {status="Review Board to Files in Apps before saving this article.";return;}
       }
-      picker = {id, title:source.reader.title, sourceLease, expires:performance.now() + 300_000};
+      // Capture the accepted Board label once. Later page changes must not
+      // relabel an open Files confirmation or change the exported article.
+      const selected = boardView?.selected;
+      // Only a matching digest label may precede the Host's own source title.
+      const label = selected?.id === id && selected.kind === "article" && selected.canRead
+        ? /^([0-9a-f]{16,24})(?: #[1-9][0-9]?)? · /.exec(selected.title) : null;
+      const displayTitle = label && id.startsWith(label[1]) && selected.title === label[0] + source.reader.title
+        ? selected.title : source.reader.title;
+      picker = {id, title:source.reader.title, displayTitle, sourceLease, expires:performance.now() + 300_000};
       receipt = null;
       snapshot = null;
       active = 3;
