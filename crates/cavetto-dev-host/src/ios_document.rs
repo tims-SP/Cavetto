@@ -39,7 +39,13 @@ extern "C" fn done(token:u64,result:i32){
     }
 }
 /// Owned by the same Host/Workspace request that supplied the trusted gesture.
-pub struct IosDocumentRequest {live:Arc<dyn Fn()->bool+Send+Sync>,token:u64,request:Option<CoordinatedDocumentRequest>,done:Receiver<i32>}
+pub struct IosDocumentRequest {
+    live: Arc<dyn Fn() -> bool + Send + Sync>,
+    token: u64,
+    request: Option<CoordinatedDocumentRequest>,
+    done: Receiver<i32>,
+    cancelling: bool,
+}
 impl IosDocumentRequest {
     // Called only inside the backend's borrowed current-window presenter callback.
     unsafe fn start_admitted(request:CoordinatedDocumentRequest,presenter:*mut c_void,
@@ -51,7 +57,7 @@ impl IosDocumentRequest {
         // CVPickerStart defers all callbacks until the next main queue turn.
         if let Ok(mut entries)=pending().lock() { entries.insert(token,Pending{live:live.clone(),reader:request.reader(),done:send,wake}); }
         else { unsafe{CVPickerCancelFromAnyThread(token)}; return Err(LibraryError::Unavailable); }
-        Ok(Self{live,token,request:Some(request),done:receive})
+        Ok(Self { live, token, request: Some(request), done: receive, cancelling: false })
     }
     pub fn poll(&mut self, core: &Core) -> Result<Option<LibraryResult>, LibraryError> {
         let result = match self.done.try_recv() {
@@ -59,8 +65,11 @@ impl IosDocumentRequest {
             Err(mpsc::TryRecvError::Empty) => {
                 let waiting = pending().lock().map_err(|_| LibraryError::Unavailable)?
                     .get(&self.token).map(|entry| entry.reader.clone());
-                if waiting.is_some_and(|reader| !reader.is_active() || !(self.live)()) {
-                    return Ok(Some(LibraryResult::Cancelled));
+                // Done removes the entry before sending. A concurrent poll must
+                // wait for its actual result and UIKit dismissal before retry.
+                if !self.cancelling && waiting.is_some_and(|reader| !reader.is_active() || !(self.live)()) {
+                    self.cancelling = true;
+                    unsafe { CVPickerCancelFromAnyThread(self.token) };
                 }
                 return Ok(None);
             }
