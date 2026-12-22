@@ -685,6 +685,7 @@ pub struct BooksState {
     current: Option<String>,
     positions: BTreeMap<String, usize>,
     bookmarks: BTreeMap<String, Vec<usize>>,
+    annotations: BTreeMap<String, BTreeMap<usize, Value>>,
     excerpts: Vec<Excerpt>,
     pub status: String,
     receipt: Option<Value>,
@@ -719,6 +720,13 @@ impl BooksState {
                 return Err("invalid saved publication or reading position".into());
             }
         }
+        if state.annotations.iter().any(|(id, slots)| {
+            let Some(record) = state.shelf.iter().find(|record| &record.id == id) else { return true };
+            slots.iter().any(|(position, value)| {
+                *position >= record.passages || !value.is_object() ||
+                    serde_json::to_vec(value).map_or(true, |bytes| bytes.len() > 8192)
+            })
+        }) { return Err("invalid saved annotation slots".into()); }
         if state.excerpts.len() > MAX_EXCERPTS {
             return Err("invalid saved excerpt count".into());
         }
@@ -927,6 +935,24 @@ impl BooksState {
         self.commit(business, next)
     }
 
+    /// Store one application-owned opaque slot against the observed value.
+    pub fn store_annotation(
+        &mut self, business: &Path, id: &str, revision: &str, position: usize, expected: Value, value: Value,
+    ) -> Result<(), String> {
+        let (record, book) = self.open(business, id)?;
+        let current = self.annotations.get(id).and_then(|slots| slots.get(&position)).unwrap_or(&Value::Null);
+        if self.current.as_deref() != Some(id) || record.revision != revision || position >= book.passages.len() ||
+            self.positions.get(id).copied().unwrap_or(0) != position || current != &expected ||
+            (!value.is_null() && !value.is_object()) || serde_json::to_vec(&value).map_err(err_msg)?.len() > 8192 {
+            return Err("invalid or stale annotation slot".into());
+        }
+        let mut next = self.clone();
+        let slots = next.annotations.entry(id.to_owned()).or_default();
+        if value.is_null() { slots.remove(&position); } else { slots.insert(position, value); }
+        next.status = "Passage annotations saved".into();
+        self.commit(business, next)
+    }
+
     pub fn append_excerpt(
         &mut self,
         business: &Path,
@@ -998,6 +1024,7 @@ impl BooksState {
         }
         next.positions.remove(id);
         next.bookmarks.remove(id);
+        next.annotations.remove(id);
         if next.current.as_deref() == Some(id) {
             next.current = next.shelf.first().map(|book| book.id.clone());
             next.reading = OnceLock::new();
@@ -1029,6 +1056,7 @@ impl BooksState {
                 "passages": book.passages.len(),
                 "text": book.passages.get(position).cloned().unwrap_or_default(),
                 "bookmarks": self.bookmarks.get(&record.id).cloned().unwrap_or_default(),
+                "annotation": self.annotations.get(&record.id).and_then(|slots| slots.get(&position)).cloned(),
             })
         });
         let excerpts: Vec<_> = self
@@ -1531,6 +1559,21 @@ mod tests {
         let before = books.positions.clone();
         assert!(books.locate(&business, &id, &"0".repeat(64), 0).is_err());
         assert_eq!(books.positions, before);
+        let position = recovered.len() - 1;
+        let annotation = json!({"highlight":true,"note":"Discuss 🙂"});
+        books.store_annotation(&business, &id, &revision, position, Value::Null, annotation.clone()).unwrap();
+        let loaded = BooksState::load(&business).unwrap();
+        assert_eq!(loaded.annotations[&id][&position], annotation);
+        assert!(books.store_annotation(&business, &id, &revision, position, Value::Null,
+            json!({"highlight":false,"note":"stale"})).is_err());
+        fs::rename(business.join("books.json"), business.join("saved-books.json")).unwrap();
+        fs::create_dir(business.join("books.json")).unwrap();
+        assert!(books.store_annotation(&business, &id, &revision, position, annotation.clone(),
+            json!({"highlight":false,"note":"failed write"})).is_err());
+        assert_eq!(books.annotations[&id][&position], annotation);
+        fs::remove_dir(business.join("books.json")).unwrap();
+        fs::rename(business.join("saved-books.json"), business.join("books.json")).unwrap();
+        assert_eq!(BooksState::load(&business).unwrap().annotations[&id][&position], annotation);
     }
 
     #[test]

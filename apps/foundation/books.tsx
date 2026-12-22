@@ -8,6 +8,7 @@ import { createCursor, createImportCursor, createRemoval } from "./media-selecti
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { acceptBookChunk, beginBookSearch, searchText } from "./book-search.ts";
 import type { BookSearchState } from "./book-search.ts";
+import { passageAnnotationValue, readPassageAnnotation } from "./book-annotations.ts";
 
 const MAX_EXCERPTS = 500;
 let receivePassages: (value: unknown) => boolean = () => false;
@@ -30,6 +31,7 @@ interface BookCurrent {
   passages: number;
   text: string;
   bookmarks?: number[];
+  annotation?: unknown;
 }
 
 interface BookState {
@@ -47,6 +49,48 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   const [query, setQuery] = createSignal("");
   const [search, setSearch] = createSignal<BookSearchState>();
   const [searchError, setSearchError] = createSignal("");
+  const [noteEditor, setNoteEditor] = createSignal<{id:string; revision:string; position:number; expected:unknown; draft:string}>();
+  const [noteError, setNoteError] = createSignal("");
+  const currentAnnotation = createMemo(() => readPassageAnnotation(state().current?.annotation));
+  const editor = () => {
+    const draft = noteEditor(), current = state().current;
+    return draft && current && draft.id === current.id && draft.revision === current.revision &&
+      draft.position === current.position ? draft : undefined;
+  };
+  function editNote() {
+    const current = state().current, annotation = currentAnnotation();
+    if (!current || !annotation) return;
+    setNoteEditor({id:current.id, revision:current.revision, position:current.position,
+      expected:current.annotation ?? null, draft:annotation.note});
+    setNoteError("");
+  }
+  function storeAnnotation(highlight: boolean, note: string, expected: unknown) {
+    const current = state().current;
+    if (!current) return;
+    try {
+      const value = passageAnnotationValue({highlight, note});
+      request("books_annotation", {id:current.id, revision:current.revision, position:current.position, expected, value});
+      setNoteError("");
+    } catch { setNoteError("Use at most 4096 UTF-8 bytes for this note."); }
+  }
+  function toggleHighlight() {
+    const current = state().current, annotation = currentAnnotation();
+    if (current && annotation) storeAnnotation(!annotation.highlight, annotation.note, current.annotation ?? null);
+  }
+  function saveNote() {
+    const draft = editor();
+    if (!draft) return;
+    const prior = readPassageAnnotation(draft.expected);
+    if (!prior) return;
+    const desired = {highlight:prior.highlight, note:draft.draft};
+    const confirmed = state().current?.annotation ?? null;
+    if (JSON.stringify(desired) === JSON.stringify(confirmed)) return;
+    if (JSON.stringify(confirmed) !== JSON.stringify(draft.expected)) {
+      setNoteError("This passage changed. Close and reopen the note before saving.");
+      return;
+    }
+    storeAnnotation(prior.highlight, draft.draft, draft.expected);
+  }
   let searchToken = 0;
   const currentSearch = () => {
     const found = search();
@@ -273,7 +317,34 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                   ((state().current?.position ?? 0) + 1) + " / " + (state().current?.passages ?? 0)}
               </label>
             </column>
-            <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
+            <panel width="full" padding={8} radius={6}
+              background={currentAnnotation()?.highlight ? (theme().name === "dark" ? "#594d23" : "#edd596") : "transparent"}>
+              <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
+            </panel>
+            <Show when={currentAnnotation()} fallback={
+              <label id="book-annotation-unavailable" color={theme().bad}>Could not read annotations. Saved data is unchanged.</label>
+            }>
+              <row gap={8} flexWrap={true}>
+                <Action id="book-highlight" onClick={toggleHighlight}>
+                  {currentAnnotation()?.highlight ? "Clear highlight" : "Highlight passage"}
+                </Action>
+                <Action id="book-edit-note" quiet onClick={editNote}>Edit passage note</Action>
+              </row>
+              <Show when={currentAnnotation()?.note}>
+                <label id="book-note" color={theme().ink}>{currentAnnotation()?.note}</label>
+              </Show>
+              <Show when={editor()}>
+                <column gap={8}>
+                  <Input id="book-note-draft" name="Note for this passage" theme={theme().name}
+                    value={editor()?.draft ?? ""} onInput={value => {const draft = editor(); if (draft) setNoteEditor({...draft, draft:value});}} />
+                  <row gap={8} flexWrap={true}>
+                    <Action id="book-save-note" onClick={saveNote}>Save note</Action>
+                    <Action id="book-cancel-note" quiet onClick={() => {setNoteEditor(undefined); setNoteError("");}}>Close note</Action>
+                  </row>
+                </column>
+              </Show>
+              <Show when={noteError()}><label id="book-note-error" color={theme().bad}>{noteError()}</label></Show>
+            </Show>
             <row flexWrap={true} gap={8}>
               <Show when={(state().current?.position ?? 0) > 0}>
                 <Action id="book-page-prev" onClick={() => request("books_page", { delta: -1 })}>Previous page</Action>

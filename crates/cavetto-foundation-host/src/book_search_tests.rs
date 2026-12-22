@@ -31,7 +31,7 @@ fn compiled_books_search_locates_unexcerpted_body_via_native_poll() -> Result<()
         files.push((manifest, fs::read(root.join(format!("dist/{role}.debug.js"))).map_err(|error| error.to_string())?));
     }
     let packages = std::array::from_fn(|index| (files[index].0.as_slice(), files[index].1.as_slice()));
-    let sources = Sources::from_embedded(packages, include_bytes!("../../../apps/foundation/welcome.xml"))?;
+    let sources = || Sources::from_embedded(packages, include_bytes!("../../../apps/foundation/welcome.xml"));
     let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
     let home = temp.path().join("home");
     fs::create_dir(&home).map_err(|error| error.to_string())?;
@@ -39,7 +39,7 @@ fn compiled_books_search_locates_unexcerpted_body_via_native_poll() -> Result<()
     text.push_str("An unexcerpted hidden phrase at the end.\n");
     fs::write(home.join("long.txt"), text).map_err(|error| error.to_string())?;
     let mut runtime = Runtime::new(temp.path().join("runtime"), std::time::Duration::from_secs(30))?;
-    let mut app = Workspace::start(&mut runtime, sources, home.clone())?;
+    let mut app = Workspace::start(&mut runtime, sources()?, home.clone())?;
     app.apply(&mut runtime, SHELL, Action::Books)?;
     app.publish(&mut runtime)?;
     input(&mut app, &mut runtime, "book-import", "click", Value::Null)?;
@@ -59,9 +59,23 @@ fn compiled_books_search_locates_unexcerpted_body_via_native_poll() -> Result<()
     assert_eq!(payload["current"]["position"], 24);
     assert_eq!(payload["current"]["text"], "An unexcerpted hidden phrase at the end.");
     assert_eq!(payload["excerpts"].as_array().map(Vec::len), Some(0));
+    input(&mut app, &mut runtime, "book-highlight", "click", Value::Null)?;
+    assert_eq!(app.media.books.payload(&home, &business)["current"]["annotation"]["highlight"], true);
+    input(&mut app, &mut runtime, "book-edit-note", "click", Value::Null)?;
+    input(&mut app, &mut runtime, "book-note-draft", "input", json!("Discuss this passage 🙂"))?;
+    input(&mut app, &mut runtime, "book-save-note", "click", Value::Null)?;
+    assert_eq!(app.media.books.payload(&home, &business)["current"]["annotation"]["note"], "Discuss this passage 🙂");
     input(&mut app, &mut runtime, "book-find-text", "click", Value::Null)?;
     input(&mut app, &mut runtime, "book-search-cancel", "click", Value::Null)?;
     assert!(app.book_scan.is_none());
     app.close(&mut runtime);
+    let mut reopened = Workspace::start(&mut runtime, sources()?, home.clone())?;
+    reopened.apply(&mut runtime, SHELL, Action::Books)?;
+    reopened.publish(&mut runtime)?;
+    let business = reopened.core.data_dir(&reopened.apps[&BOOKS].subject)?;
+    let restored = reopened.media.books.payload(&home, &business);
+    assert_eq!(restored["current"]["position"], 24);
+    assert_eq!(restored["current"]["annotation"], json!({"highlight":true,"note":"Discuss this passage 🙂"}));
+    reopened.close(&mut runtime);
     Ok(())
 }

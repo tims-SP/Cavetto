@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { passageAnnotationValue, readPassageAnnotation } from "../../apps/foundation/book-annotations.ts";
 import { acceptBookChunk, beginBookSearch } from "../../apps/foundation/book-search.ts";
 
 const id = "a".repeat(16), revision = "a".repeat(64);
@@ -33,3 +34,12 @@ assert.deepEqual(after.matches, [0]);
 assert.throws(() => begin(" "));
 assert.throws(() => begin("x".repeat(257)));
 console.log("PASS Books TS full-text model: complete scan, chunk boundary, Unicode, stale/cancelled and bounded responses");
+
+assert.deepEqual(readPassageAnnotation(null), {highlight:false, note:""});
+assert.equal(passageAnnotationValue({highlight:false, note:""}), null);
+assert.deepEqual(passageAnnotationValue({highlight:true, note:"讨论🙂"}), {highlight:true, note:"讨论🙂"});
+assert.ok(readPassageAnnotation({highlight:false, note:"中".repeat(1365)}));
+assert.equal(readPassageAnnotation({highlight:false, note:"中".repeat(1365) + "🙂"}), undefined);
+assert.equal(readPassageAnnotation({highlight:"yes", note:"text"}), undefined);
+assert.equal(readPassageAnnotation({highlight:true, note:"text", unknown:1}), undefined);
+console.log("PASS Books annotation model: UTF-8 limits, empty removal and unreadable state protection");

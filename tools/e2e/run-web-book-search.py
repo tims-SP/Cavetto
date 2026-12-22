@@ -39,11 +39,22 @@ SCENARIO = r'''async () => {
   const stale = beginBookSearch("b".repeat(16), "b".repeat(64), 2, "final needle");
   const old = {...bookReadChunk(record, id, revision, 0), id, revision, token:1, query:scan.query};
   require(acceptBookChunk(stale, old) === undefined, "late response polluted another book");
+  const snapshot = await library.read("books.json", null);
+  const annotation = {highlight:true, note:"Discuss the source 🙂"};
+  const updated = {...snapshot, annotations:{[id]:{"17":annotation}}};
+  await library.compareAndStore("books.json", snapshot, updated, 64 * 1024 * 1024);
+  const newer = {...updated, annotations:{[id]:{"17":{highlight:true, note:"External newer note"}}}};
+  await library.store("books.json", newer);
+  let conflict = false;
+  try { await library.compareAndStore("books.json", updated, snapshot, 64 * 1024 * 1024); } catch { conflict = true; }
+  require(conflict, "stale Books page overwrote external annotations");
+  require((await library.read("books.json", null)).annotations[id]["17"].note === "External newer note", "external annotation was changed");
   library.close?.();
   const reopened = await openLibrary("book-search-check");
   require((await reopened.read("books.json", null)).shelf[0].passages[17] === passages[17], "search changed saved publication");
+  require((await reopened.read("books.json", null)).annotations[id]["17"].note === "External newer note", "annotation did not reopen");
   reopened.close?.();
-  return {backend:library.backend, turns, bytes, matchedPassage:17, longPassageBytes:new TextEncoder().encode(passages[17]).length};
+  return {annotationRecovery:true, backend:library.backend, turns, bytes, matchedPassage:17, longPassageBytes:new TextEncoder().encode(passages[17]).length};
 }'''
 
 def main():

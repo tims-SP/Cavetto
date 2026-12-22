@@ -359,6 +359,7 @@ enum Action {
     BooksSearch { id: String, revision: String, token: u64, query: String },
     BooksCancelSearch,
     BooksLocate { id: String, revision: String, position: usize },
+    BooksAnnotation { id: String, revision: String, position: usize, expected: Value, value: Value },
     BooksBookmark {
         id: String,
         position: usize,
@@ -452,7 +453,7 @@ impl Action {
             (
                 BOOKS,
                 BooksPage { .. } | BooksSearch { .. } | BooksCancelSearch | BooksLocate { .. }
-                    | BooksBookmark { .. } | BooksExcerpt { .. } | BooksRemove { .. },
+                    | BooksAnnotation { .. } | BooksBookmark { .. } | BooksExcerpt { .. } | BooksRemove { .. },
             ) => {
                 Some("Cannot update this book. Check the selection and free space.")
             }
@@ -1942,6 +1943,11 @@ impl Workspace {
             (BOOKS, BooksLocate { id, revision, position }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.media.books.locate(&business, &id, &revision, position)?;
+                self.status = format!("Books · {}", self.media.books.status);
+            }
+            (BOOKS, BooksAnnotation { id, revision, position, expected, value }) => {
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
+                self.media.books.store_annotation(&business, &id, &revision, position, expected, value)?;
                 self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksPage { delta }) => {

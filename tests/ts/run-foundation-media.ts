@@ -819,3 +819,23 @@ console.log("Foundation media control contracts passed");
   assert.equal(await books.message("book_passages", {id, revision, token:1, query:"hidden phrase", offset:16, total:18, passages:["old", "old"]}), false);
   books.clean();
 }
+
+{
+  const books = open("books");
+  const id = "e".repeat(16), revision = "e".repeat(64);
+  const current = {id, revision, title:"Annotated book", author:"", chapter:"Chapter", position:1, passages:2, text:"The selected body", bookmarks:[], annotation:null};
+  const value = {shelf:[{id, name:"annotated.txt", title:current.title, author:"", passages:2}], current, excerpts:[], available:[]};
+  await books.load(value);
+  const highlighted = {highlight:true, note:""};
+  await books.click("book-highlight", {action:"books_annotation", id, revision, position:1, expected:null, value:highlighted});
+  await books.load({...value, current:{...current, annotation:highlighted}});
+  await books.click("book-edit-note");
+  await books.search("book-note-draft", "讨论🙂", 201);
+  const annotation = {highlight:true, note:"讨论🙂"};
+  await books.click("book-save-note", {action:"books_annotation", id, revision, position:1, expected:highlighted, value:annotation});
+  await books.load({...value, current:{...current, annotation}});
+  await books.click("book-save-note");
+  await books.load({...value, current:{...current, id:"f".repeat(16), revision:"f".repeat(64), annotation:null}});
+  await books.click("book-save-note");
+  books.clean();
+}

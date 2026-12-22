@@ -781,6 +781,11 @@ export async function openLibrary(installation, authority) {
         await writeNew(dir, leaf, bytes);
       });
     };
+    const replaceState = (key, value, limit, validateCurrent) => navigator.locks.request(lock, async () => {
+      const current = await readPath(root, statePath(key), undefined, limit);
+      validateCurrent(current);
+      await writePath(root, statePath(key), value, limit);
+    });
     const scanHome = async (extensions, limit) => {
       const found = [];
       const count = scanLimit(extensions);
@@ -850,10 +855,11 @@ export async function openLibrary(installation, authority) {
       },
       read:(key, fallback, limit) => readPath(root, statePath(key), fallback, limit),
       store:(key, value, limit) => writePath(root, statePath(key), value, limit),
-      storeBoard:(expected, next) => navigator.locks.request(lock, async () => {
-        const current = await readPath(root, statePath("board.json"), [], BOARD_BYTES);
-        checkBoard(current, expected, next);
-        await writePath(root, statePath("board.json"), next, BOARD_BYTES);
+      storeBoard:(expected, next) => replaceState("board.json", next, BOARD_BYTES, current => {
+        checkBoard(current === undefined ? [] : current, expected, next);
+      }),
+      compareAndStore:(key, expected, value, limit = Infinity) => replaceState(key, value, limit, current => {
+        if (JSON.stringify(current) !== JSON.stringify(expected)) throw Error("Saved state changed in another session");
       }),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
@@ -940,6 +946,27 @@ export async function openLibrary(installation, authority) {
       host_directory_sync_supported: false,
       host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web IndexedDB included)",
     };
+  };
+  const replaceState = (key, value, limit, validateCurrent) => {
+    if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("state", "readwrite");
+      const state = tx.objectStore("state");
+      const path = idbStateKey(key);
+      const request = state.get(path);
+      let failure;
+      request.onsuccess = () => {
+        try {
+          validateCurrent(request.result);
+          state.put(value, path);
+        } catch (error) {
+          failure = error;
+          tx.abort();
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(failure || tx.error || Error("Library update aborted"));
+    });
   };
   const cleanupIdbCaches = async (scope, app) => {
     const plan = cleanupPlan(scope, app);
@@ -1040,26 +1067,12 @@ export async function openLibrary(installation, authority) {
       if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
       return transaction("state", "readwrite", t => t.put(value, idbStateKey(key)));
     },
-    storeBoard(expected, next) {
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction("state", "readwrite");
-        const state = tx.objectStore("state");
-        const key = idbStateKey("board.json");
-        const request = state.get(key);
-        let failure;
-        request.onsuccess = () => {
-          try {
-            checkBoard(request.result === undefined ? [] : request.result, expected, next);
-            state.put(next, key);
-          } catch (error) {
-            failure = error;
-            tx.abort();
-          }
-        };
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(failure || tx.error || Error("Board update aborted"));
-      });
-    },
+    storeBoard:(expected, next) => replaceState("board.json", next, BOARD_BYTES, current => {
+      checkBoard(current === undefined ? [] : current, expected, next);
+    }),
+    compareAndStore:(key, expected, value, limit = Infinity) => replaceState(key, value, limit, current => {
+      if (JSON.stringify(current) !== JSON.stringify(expected)) throw Error("Saved state changed in another session");
+    }),
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
     cleanupCaches:cleanupIdbCaches,
@@ -1140,6 +1153,10 @@ function validMediaIndex(key, value) {
     return false;
   }
   if (books) {
+    if (value.annotations !== undefined && (!mediaMap(value.annotations) ||
+        !Object.entries(value.annotations).every(([id, slots]) => records.has(id) && mediaMap(slots) &&
+          Object.entries(slots).every(([position, data]) => /^(0|[1-9][0-9]*)$/.test(position) &&
+            validPage(id, Number(position)) && mediaMap(data) && new TextEncoder().encode(JSON.stringify(data)).length <= 8192)))) return false;
     return mediaMap(value.bookmarks) && Object.entries(value.bookmarks).every(([id, marks]) =>
       records.has(id) && Array.isArray(marks) && marks.every(page => validPage(id, page))) &&
       Array.isArray(value.excerpts) && value.excerpts.length <= BOOK_EXCERPT_LIMIT &&
@@ -1352,13 +1369,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   const unavailable = new Set();
   const indexes = {images:"images.json", books:"books.json", video:"videos.json"};
+  const mediaSnapshots = new Map();
   async function loadMedia(key) {
     const empty = key === "images.json" ? {items:[], selected:null, status:"", receipt:null} :
-      key === "books.json" ? {shelf:[], current:null, positions:{}, bookmarks:{}, excerpts:[], status:"", receipt:null} :
+      key === "books.json" ? {shelf:[], current:null, positions:{}, bookmarks:{}, annotations:{}, excerpts:[], status:"", receipt:null} :
       {playlist:[], current:null, positions:{}, playing:false, subtitles:{}, status:"", receipt:null};
     try {
       const value = await library.read(key, undefined, MEDIA_LIMITS[key]);
       if (value === undefined || validMediaIndex(key, value)) {
+        mediaSnapshots.set(key, value === undefined ? undefined : structuredClone(value));
         unavailable.delete(key);
         if (key === "videos.json" && value) {
           value.playing = false;
@@ -1374,7 +1393,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   async function persistMedia(key, previous, next) {
     try {
-      await library.store(key, next, MEDIA_LIMITS[key]);
+      if (key === "books.json") {
+        await library.compareAndStore(key, mediaSnapshots.get(key), next, MEDIA_LIMITS[key]);
+        mediaSnapshots.set(key, structuredClone(next));
+      } else await library.store(key, next, MEDIA_LIMITS[key]);
       return next;
     } catch {
       // A Home export is an independent commit. Report it without claiming
@@ -1706,7 +1728,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       current = {
         id:record.id, revision:record.revision, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
         position, passages:record.passages.length, text:record.passages[position] || "",
-        bookmarks:marks,
+        bookmarks:marks, annotation:books.annotations?.[record.id]?.[position] ?? null,
       };
     }
     return {
@@ -2126,8 +2148,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return persistMedia("images.json", previous, images);
   }
 
-  async function applyBooks(previous, {action, path, id, delta, index, position, bookmarks, revision}) {
-    const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, excerpts:[...previous.excerpts], receipt:null};
+  async function applyBooks(previous, {action, path, id, delta, index, position, bookmarks, revision, expected, value}) {
+    const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, annotations:{...previous.annotations}, excerpts:[...previous.excerpts], receipt:null};
     if (action === "books_import") {
       if (books.shelf.length >= 64) throw new Error("Bookshelf supports up to 64 books");
       await chooseFile(path, BOOK_EXT, BOOK_LIMIT);
@@ -2152,6 +2174,19 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       books.current = id;
       books.positions[id] = Math.min(books.positions[id] || 0, record.passages.length - 1);
       books.status = "Book opened";
+    } else if (action === "books_annotation") {
+      const record = books.shelf.find(book => book.id === id);
+      const before = books.annotations[id]?.[position] ?? null;
+      if (!record || books.current !== id || record.revision !== revision ||
+          !Number.isSafeInteger(position) || position < 0 || position >= record.passages.length ||
+          position !== (books.positions[id] ?? 0) || JSON.stringify(before) !== JSON.stringify(expected) ||
+          (value !== null && !mediaMap(value)) || new TextEncoder().encode(JSON.stringify(value)).length > 8192) {
+        throw Error("Invalid or stale annotation slot");
+      }
+      const slots = {...books.annotations[id]};
+      if (value === null) delete slots[position]; else slots[position] = value;
+      books.annotations[id] = slots;
+      books.status = "Passage annotations saved";
     } else if (action === "books_locate") {
       const record = books.shelf.find(book => book.id === id);
       if (!record || books.current !== id || record.revision !== revision || !Number.isSafeInteger(position) ||
@@ -2215,7 +2250,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const idx = books.shelf.findIndex(book => book.id === id);
       if (idx < 0) throw Error("book unavailable");
       books.shelf.splice(idx, 1);
-      delete books.positions[id]; delete books.bookmarks[id];
+      delete books.positions[id]; delete books.bookmarks[id]; delete books.annotations[id];
       if (books.current === id) books.current = books.shelf[0]?.id ?? null;
       books.status = "Book removed";
     } else {
