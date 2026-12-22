@@ -127,6 +127,123 @@ fn replacing_a_feed_requires_a_verified_copy_and_retires_only_obsolete_reference
     Ok(())
 }
 
+
+#[test]
+#[ignore = "requires the matching production staging-board debug bundle"]
+fn same_article_feed_replacement_retires_the_editor_but_keeps_the_private_copy() -> Result<(), String> {
+    use crate::{permissions::gesture, Bundle};
+
+    const SAME: &[u8] = b"<rss><channel><!-- replacement source --><item><title>Alpha</title><description>Original</description></item></channel></rss>";
+    const ORIGINAL: &[u8] = b"Alpha\n\nOriginal\n";
+    let dist = Path::new(
+        &std::env::var("CAVETTO_TEST_EDITOR_BOARD_DIST").map_err(|error| error.to_string())?,
+    ).to_owned();
+    let read = |name: &str| fs::read_to_string(dist.join(name)).map_err(|error| error.to_string());
+    let mut sources = default_sources();
+    sources.bundles[BOARD] = Bundle::from_trusted_manifest(
+        &read("staging-board.debug.js.manifest.json")?,
+        read("staging-board.debug.js")?,
+    )?;
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(10))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces.clone())?;
+    app.replace_feed(ONE)?;
+    let article = app.articles[0].id.clone();
+    let source = app.resources[0].clone();
+    let revision = app.feed.revision();
+    let reader = app.apps[&READER].subject.clone();
+    let board = app.apps[&BOARD].subject.clone();
+    let xml = app.core.data_dir(&reader)?.join(FILE);
+    let home = app.core.data_dir(&board)?;
+    let private_copy = home.join(format!("article-edit-{article}.json"));
+    let board_index = home.join("board.json");
+    let original_lease = app.core.exchange().collect(&reader, &board, &source, Duration::from_secs(60))?;
+    let storage_lease = app.provider_storage(BOARD, ())?;
+
+    app.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
+    app.publish(&mut runtime)?;
+    let click = |app: &mut Workspace, runtime: &mut Runtime, id: &str| {
+        let event = gesture(app, id, Value::Null);
+        app.dispatch(runtime, &[event])
+    };
+    let input = |app: &mut Workspace, runtime: &mut Runtime, text: &str| -> Result<(), String> {
+        let event = gesture(app, "board-edit-text", json!(text));
+        let mut value = serde_json::to_value(event).map_err(|error| error.to_string())?;
+        value["event_type"] = json!("input");
+        app.dispatch(runtime, &[serde_json::from_value(value).map_err(|error| error.to_string())?])
+    };
+    click(&mut app, &mut runtime, "board-edit")?;
+    let opened = app.article_edit_payload().unwrap();
+    assert!(opened["document"]["revision"].is_null());
+    assert_eq!(opened["document"]["text"], "Original");
+    input(&mut app, &mut runtime, "Saved private copy")?;
+    click(&mut app, &mut runtime, "board-edit-save")?;
+    let prior = app.article_edit_payload().unwrap();
+    let doc = &prior["document"];
+    assert_eq!(doc["result"], json!({"request":1,"status":"saved"}));
+    assert!(doc["revision"].as_str().is_some_and(|revision| !revision.is_empty()));
+    assert_eq!(doc["text"], "Saved private copy");
+    let persisted = fs::read(&private_copy).unwrap();
+    let collected = fs::read(&board_index).unwrap();
+    let modified = private_copy.metadata().unwrap().modified().unwrap();
+    assert_eq!(fs::read(&xml).unwrap(), ONE);
+    assert_eq!(app.core.exchange().read(&board, &original_lease)?, ORIGINAL);
+
+    // Capture a genuine Board confirmation before the feed is replaced.
+    input(&mut app, &mut runtime, "Stale private edit")?;
+    let old_event = gesture(&app, "board-edit-save", Value::Null);
+    assert_ne!(ONE, SAME);
+    app.replace_feed(SAME)?;
+    assert_eq!(app.feed.revision(), revision + 1);
+    assert_eq!(app.articles[0].id, article);
+    assert_eq!(app.resources[0], source);
+    assert_eq!(app.apps[&READER].subject, reader);
+    assert_eq!(app.apps[&BOARD].subject, board);
+    assert!(storage_lease.permits(&board));
+    assert_eq!(app.core.exchange().read(&board, &original_lease)?, ORIGINAL);
+    assert_eq!(
+        app.dispatch(&mut runtime, &[old_event]),
+        Err(crate::provider_storage::DENIED.into()),
+    );
+    let current = app.article_edit_payload().unwrap();
+    assert_ne!(current["grant"], prior["grant"]);
+    assert!(current.get("document").is_none());
+    assert_eq!(fs::read(&xml).unwrap(), SAME);
+    assert_eq!(fs::read(&private_copy).unwrap(), persisted);
+    assert_eq!(fs::read(&board_index).unwrap(), collected);
+    assert_eq!(private_copy.metadata().unwrap().modified().unwrap(), modified);
+    assert_eq!(app.core.exchange().read(&board, &original_lease)?, ORIGINAL);
+
+    // The current Read in Reader route still opens the original. A subsequent
+    // workspace startup must restore the private copy only on a fresh open.
+    app.apply(&mut runtime, BOARD, Action::ReadCollected { id: article.clone() })?;
+    assert_eq!(app.active, READER);
+    app.close(&mut runtime);
+    let mut sources = default_sources();
+    sources.bundles[BOARD] = Bundle::from_trusted_manifest(
+        &read("staging-board.debug.js.manifest.json")?,
+        read("staging-board.debug.js")?,
+    )?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces)?;
+    assert_eq!(app.articles[0].id, article);
+    assert_eq!(app.articles[0].body, "Original");
+    app.open_app(BOARD)?;
+    app.publish(&mut runtime)?;
+    click(&mut app, &mut runtime, "board-edit")?;
+    let reopened = app.article_edit_payload().unwrap();
+    assert_ne!(reopened["grant"], prior["grant"]);
+    assert_ne!(reopened["document"]["session"], doc["session"]);
+    assert_eq!(reopened["document"]["revision"], doc["revision"]);
+    assert_eq!(reopened["document"]["text"], doc["text"]);
+    assert!(reopened["document"].get("result").is_none());
+    assert_eq!(fs::read(&private_copy).unwrap(), persisted);
+    assert_eq!(fs::read(&xml).unwrap(), SAME);
+    assert!(storage::files(&app.root).unwrap().is_empty());
+    app.close(&mut runtime);
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires node tools/build.mjs --foundation --profile=release"]
 fn release_atom_retry_keeps_the_selected_page_and_collection() -> Result<(), String> {
