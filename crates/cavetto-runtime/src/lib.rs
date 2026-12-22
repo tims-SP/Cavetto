@@ -2772,6 +2772,23 @@ impl CavettoRuntime {
                 let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?;
                 if let Some(ref ex) = existing {
                     if ex.kind == "fixture" {
+                        let _fixture_guard = self.test_control.lock_fixture_lifecycle();
+                        if ex.session_id.as_deref() != Some(&s.session_id)
+                            || ex.generation_id.as_deref() != Some(&s.generation_id)
+                        {
+                            return Err(("PERMISSION_DENIED", "Fixture belongs to another session or generation".into(), false));
+                        }
+                        // A name can be reused. Even a forced rollback must still own
+                        // the live binding, including before the next expiry sweep.
+                        let expired = ex.expires_utc.as_deref().is_some_and(|deadline| {
+                            chrono::DateTime::parse_from_rfc3339(deadline)
+                                .map_or(true, |at| chrono::Utc::now() >= at)
+                        });
+                        if expired || ex.status != "active"
+                            || self.test_control.fixture_identity(&ex.target_id).as_deref() != Some(iv_id)
+                        {
+                            return Err(("STALE_INTERVENTION", "Fixture is no longer active or was replaced".into(), false));
+                        }
                         self.host.remove_host_override(&ex.target_id).map_err(|e| {
                             ("REVOKE_FAILED", format!("host failed to rollback fixture '{}': {e}", ex.target_id), false)
                         })?;
@@ -7420,6 +7437,124 @@ mod tests {
             assert_eq!(assertions[1]["actual"], expected_exists, "{result}");
             assert_eq!(assertions[1]["status"], if expected_exists { "passed" } else { "failed" }, "{result}");
         }
+    }
+
+    fn fixture_session() -> (TempDir, Arc<MockHost>, Arc<CavettoRuntime>) {
+        let host = Arc::new(MockHost::new(true));
+        let (dir, rt) = make_runtime_with_host(host.clone());
+        assert_eq!(fixture_rpc(&rt, "session.lease.acquire", json!({}))["ok"], true);
+        (dir, host, rt)
+    }
+
+    fn fixture_rpc(rt: &CavettoRuntime, method: &str, params: Value) -> Value {
+        rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "owner".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        })
+    }
+
+    fn apply_fixture(rt: &CavettoRuntime, value: &str, ttl: Option<u64>) -> Value {
+        let applied = fixture_rpc(rt, "fixture.apply", json!({
+            "fixtureId": "same", "data": {"value": value}, "ttlSeconds": ttl
+        }));
+        assert_eq!(applied["ok"], true);
+        json!({"interventionId": applied["data"]["intervention"]["intervention_id"].as_str().unwrap()})
+    }
+
+    fn assert_fixture(rt: &CavettoRuntime, host: &MockHost, handle: &Value, value: &str) {
+        let data = json!({"value": value});
+        let fixtures = rt.test_control.fixtures();
+        assert_eq!(fixtures.len(), 1);
+        assert_eq!(fixtures[0].data, data);
+        assert_eq!(rt.test_control.fixture_identity("same").as_deref(), handle["interventionId"].as_str());
+        assert_eq!(host.fixture_values.lock().get("same"), Some(&data));
+    }
+
+    fn assert_fixture_error(reply: Value, code: &str) {
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["error"]["code"], code);
+        assert_eq!(reply["error"]["retryable"], false);
+    }
+
+    #[test]
+    fn l88_fixture_rollback_preserves_replacement() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        let b = apply_fixture(&rt, "B", None);
+        assert_ne!(a, b);
+        let reply = fixture_rpc(&rt, "intervention.rollback", a.clone());
+        assert_fixture(&rt, &host, &b, "B");
+        assert_fixture_error(reply, "STALE_INTERVENTION");
+        assert_eq!(fixture_rpc(&rt, "intervention.revoke", a.clone())["ok"], true);
+        let forced = json!({"interventionId": a["interventionId"], "force": true});
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", forced), "STALE_INTERVENTION");
+        assert_eq!(fixture_rpc(&rt, "intervention.inspect", a)["data"]["intervention"]["status"], "revoked");
+        assert_fixture(&rt, &host, &b, "B");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_rejects_previous_generation() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        let reload = fixture_rpc(&rt, "app.reload", json!({}));
+        assert_eq!(reload["ok"], true);
+        assert_ne!(reload["data"]["old_generation"], reload["data"]["new_generation"]);
+        let b = apply_fixture(&rt, "B", None);
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a), "PERMISSION_DENIED");
+        assert_fixture(&rt, &host, &b, "B");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_once() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        let reply = fixture_rpc(&rt, "intervention.rollback", a.clone());
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["data"]["intervention"]["status"], "rolled_back");
+        assert!(rt.test_control.fixtures().is_empty());
+        assert!(host.fixture_values.lock().is_empty());
+        *host.fixture_remove_error.lock() = true;
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a), "STALE_INTERVENTION");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_rejects_expiry_before_and_after_cleanup() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", Some(0));
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a.clone()), "STALE_INTERVENTION");
+        let b = apply_fixture(&rt, "B", None);
+        assert_eq!(fixture_rpc(&rt, "intervention.list", json!({}))["ok"], true);
+        assert_eq!(fixture_rpc(&rt, "intervention.inspect", a.clone())["data"]["intervention"]["status"], "expired");
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a), "STALE_INTERVENTION");
+        assert_fixture(&rt, &host, &b, "B");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_host_failure_receipts() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        *host.fixture_install_error.lock() = true;
+        let failed = fixture_rpc(&rt, "fixture.apply", json!({"fixtureId":"same","data":{"value":"B"}}));
+        assert_fixture_error(failed, "FIXTURE_APPLY_FAILED");
+        let records = fixture_rpc(&rt, "intervention.list", json!({}));
+        let items = records["data"]["interventions"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|r| r["status"] == "failed" && r["target_id"] == "same"));
+        assert_fixture(&rt, &host, &a, "A");
+        *host.fixture_remove_error.lock() = true;
+        let remove = fixture_rpc(&rt, "fixture.remove", json!({"fixtureId": "same"}));
+        assert_fixture_error(remove, "REVOKE_FAILED");
+        assert_fixture(&rt, &host, &a, "A");
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a.clone()), "REVOKE_FAILED");
+        assert_fixture(&rt, &host, &a, "A");
+        assert_eq!(fixture_rpc(&rt, "intervention.inspect", a.clone())["data"]["intervention"]["status"], "active");
+        *host.fixture_remove_error.lock() = false;
+        assert_eq!(fixture_rpc(&rt, "intervention.rollback", a)["ok"], true);
+        assert!(rt.test_control.fixtures().is_empty());
+        assert!(host.fixture_values.lock().is_empty());
     }
 
     #[test]
