@@ -25,6 +25,7 @@ pub(crate) fn cancel(command: JsCmd, reason: &str) {
         #[cfg(feature = "node-compat")]
         JsCmd::NodeReady(_) => {}
         JsCmd::StorageChanged => {}
+        JsCmd::FrameworkInvoke(request) => request.reject(reason),
         JsCmd::DispatchEvents {
             reply: Some(reply), ..
         }
