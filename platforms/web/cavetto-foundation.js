@@ -26,27 +26,51 @@ async function folderHandle(root, folder) {
   }
 }
 
-async function write(dir, name, data) {
-  let handle;
-  for (let attempt = 0; ; attempt++) {
-    try { handle = await dir.getFileHandle(name, {create:true}); break; }
-    catch (error) {
-      if (error.name !== "NotFoundError" || attempt >= 1) throw error;
-    }
+function requireScopeGuard(guard) {
+  if (guard === undefined) return;
+  if (typeof guard !== "function") throw Error("Invalid operation scope guard");
+  const accepted = guard();
+  if (accepted !== true) {
+    // Reject async predicates instead of treating their Promise as truthy.
+    if (accepted && typeof accepted.catch === "function") accepted.catch(() => {});
+    throw Error("Operation scope expired");
   }
-  let writer;
-  for (let attempt = 0; ; attempt++) {
-    try { writer = await handle.createWritable(); break; }
-    catch (error) {
-      if (error.name !== "NotFoundError" || attempt >= 1) throw error;
-      handle = await dir.getFileHandle(name, {create:true});
-    }
-  }
+}
+
+async function write(dir, name, data, scopeGuard) {
+  requireScopeGuard(scopeGuard);
+  const prior = scopeGuard === undefined ? true : await existing(dir, name);
+  let handle, writer;
   try {
+    for (let attempt = 0; ; attempt++) {
+      try { handle = await dir.getFileHandle(name, {create:true}); break; }
+      catch (error) {if (error.name !== "NotFoundError" || attempt >= 1) throw error;}
+    }
+    for (let attempt = 0; ; attempt++) {
+      try { writer = await handle.createWritable(); break; }
+      catch (error) {
+        if (error.name !== "NotFoundError" || attempt >= 1) throw error;
+        handle = await dir.getFileHandle(name, {create:true});
+      }
+    }
+    requireScopeGuard(scopeGuard);
     await writer.write(data);
+    requireScopeGuard(scopeGuard);
     await writer.close();
   } catch (error) {
-    await writer.abort().catch(() => {});
+    const cleanupFailures=[];
+    try {await writer?.abort();} catch (failure) {cleanupFailures.push({step:"abort",message:String(failure?.message || failure)});}
+    // Guarded state writes run under the cooperative CAS lock. Remove only a
+    // newly created name; existing committed state must never be deleted.
+    if (scopeGuard !== undefined && !prior) {
+      try {await dir.removeEntry(name);} catch (failure) {
+        if (failure?.name !== "NotFoundError") cleanupFailures.push({step:"remove",message:String(failure?.message || failure)});
+      }
+    }
+    if (cleanupFailures.length) {
+      const incomplete=new Error(`${error?.message || error}; write cleanup incomplete`,{cause:error});
+      incomplete.cleanupIncomplete=true;incomplete.cleanupFailures=cleanupFailures;throw incomplete;
+    }
     throw error;
   }
   return handle;
@@ -287,6 +311,7 @@ const LAST_SAVE = "last-save.json";
 const STATE_PATHS = {
   "shell.json": ["system", "presentation", "shell.json"],
   "workspace.json": ["system", "presentation", "workspace.json"],
+  "builtin-access.json": ["system", "presentation", "builtin-access.json"],
   "board.json": ["sandboxes", "staging-board", "business", "board.json"],
   "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
   "reader-source.json": ["sandboxes", "feed-reader", "business", "reader-source.json"],
@@ -341,11 +366,12 @@ async function readPath(root, segments, fallback, limit = Infinity) {
   }
 }
 
-async function writePath(root, segments, value, limit = Infinity) {
+async function writePath(root, segments, value, limit = Infinity, scopeGuard) {
   const data = new Blob([JSON.stringify(value)], {type:"application/json"});
   if (data.size > limit) throw Error("Saved state exceeds the size limit");
+  requireScopeGuard(scopeGuard);
   const dir = await directoryPath(root, segments.slice(0, -1), true);
-  await write(dir, segments[segments.length - 1], data);
+  await write(dir, segments[segments.length - 1], data, scopeGuard);
 }
 
 async function directoryStats(dir) {
@@ -782,10 +808,11 @@ export async function openLibrary(installation, authority) {
         await writeNew(dir, leaf, bytes);
       });
     };
-    const replaceState = (key, value, limit, validateCurrent) => navigator.locks.request(lock, async () => {
+    const replaceState = (key, value, limit, validateCurrent, scopeGuard) => navigator.locks.request(lock, async () => {
       const current = await readPath(root, statePath(key), undefined, limit);
       validateCurrent(current);
-      await writePath(root, statePath(key), value, limit);
+      requireScopeGuard(scopeGuard);
+      await writePath(root, statePath(key), value, limit, scopeGuard);
     });
     const scanHome = async (extensions, limit) => {
       const found = [];
@@ -859,9 +886,9 @@ export async function openLibrary(installation, authority) {
       storeBoard:(expected, next) => replaceState("board.json", next, BOARD_BYTES, current => {
         checkBoard(current === undefined ? [] : current, expected, next);
       }),
-      compareAndStore:(key, expected, value, limit = Infinity) => replaceState(key, value, limit, current => {
+      compareAndStore:(key, expected, value, limit = Infinity, scopeGuard) => replaceState(key, value, limit, current => {
         if (JSON.stringify(current) !== JSON.stringify(expected)) throw Error("Saved state changed in another session");
-      }),
+      }, scopeGuard),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
       stats:opfsSpaceReport,
@@ -948,7 +975,7 @@ export async function openLibrary(installation, authority) {
       host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web IndexedDB included)",
     };
   };
-  const replaceState = (key, value, limit, validateCurrent) => {
+  const replaceState = (key, value, limit, validateCurrent, scopeGuard) => {
     if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
     return new Promise((resolve, reject) => {
       const tx = db.transaction("state", "readwrite");
@@ -959,6 +986,7 @@ export async function openLibrary(installation, authority) {
       request.onsuccess = () => {
         try {
           validateCurrent(request.result);
+          requireScopeGuard(scopeGuard);
           state.put(value, path);
         } catch (error) {
           failure = error;
@@ -1071,9 +1099,9 @@ export async function openLibrary(installation, authority) {
     storeBoard:(expected, next) => replaceState("board.json", next, BOARD_BYTES, current => {
       checkBoard(current === undefined ? [] : current, expected, next);
     }),
-    compareAndStore:(key, expected, value, limit = Infinity) => replaceState(key, value, limit, current => {
+    compareAndStore:(key, expected, value, limit = Infinity, scopeGuard) => replaceState(key, value, limit, current => {
       if (JSON.stringify(current) !== JSON.stringify(expected)) throw Error("Saved state changed in another session");
-    }),
+    }, scopeGuard),
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
     cleanupCaches:cleanupIdbCaches,

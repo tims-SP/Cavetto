@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Actual browser storage guard checks; no product VM or permission UI claim."""
+import importlib.util
+from pathlib import Path
+spec=importlib.util.spec_from_file_location('storage',Path(__file__).with_name('run-web-storage.py'))
+storage=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(storage)
+storage.SCENARIO=r'''async () => {
+ const {openLibrary}=await import('/library.js');
+ const library=await openLibrary('guard-test');
+ const key='builtin-access.json', initial={version:1};
+ const require=(value,message)=>{if(!value)throw Error(message);};
+ async function rejected(fn){try{await fn();}catch(error){return error;}throw Error('unexpected success');}
+ await library.compareAndStore(key,undefined,initial,8192);
+ for(const guard of [()=>false,async()=>true,async()=>{throw Error('async guard');}]){
+  await rejected(()=>library.compareAndStore(key,initial,{version:2},8192,guard));
+  require(JSON.stringify(await library.read(key))===JSON.stringify(initial),'guard changed committed state');
+ }
+ await library.compareAndStore(key,initial,{version:3},8192,()=>true);
+ require((await library.read(key)).version===3,'synchronous accepted guard failed');
+ await library.storeBoard([],[]);
+ const details=[];
+ if(library.backend==='OPFS'){
+  const root=await (await navigator.storage.getDirectory()).getDirectoryHandle('cavetto-foundation-guard-test');
+  const dir=await (await root.getDirectoryHandle('system')).getDirectoryHandle('presentation');
+  await dir.removeEntry(key);
+  const original=FileSystemFileHandle.prototype.createWritable;
+  for(const phase of ['create','write']){
+   let valid=true;
+   FileSystemFileHandle.prototype.createWritable=async function(...args){
+    const writer=await original.apply(this,args);
+    if(this.name!==key)return writer;
+    if(phase==='create')valid=false;
+    return new Proxy(writer,{get(target,property){const value=Reflect.get(target,property);if(property==='write')return async(...items)=>{await value.apply(target,items);valid=false;};return typeof value==='function'?value.bind(target):value;}});
+   };
+   try{await rejected(()=>library.compareAndStore(key,undefined,{version:4},8192,()=>valid));}
+   finally{FileSystemFileHandle.prototype.createWritable=original;}
+   require(await library.read(key)===undefined,'aborted first write left a file');details.push(phase+' revoke aborts and removes new name');
+  }
+  const remove=FileSystemDirectoryHandle.prototype.removeEntry;
+  let valid=true;
+  FileSystemFileHandle.prototype.createWritable=async function(...args){const writer=await original.apply(this,args);if(this.name===key)valid=false;return writer;};
+  FileSystemDirectoryHandle.prototype.removeEntry=async function(name,...args){if(name===key)throw Error('injected cleanup failure');return remove.call(this,name,...args);};
+  try{
+   const error=await rejected(()=>library.compareAndStore(key,undefined,{version:5},8192,()=>valid));
+   require(error.cleanupIncomplete===true && error.cause?.message==='Operation scope expired','cleanup failure lost original scope diagnostic');
+   require(error.cleanupFailures.some(item=>item.step==='remove'),'missing cleanup step');
+   details.push('cleanup failure explicitly reports possible residual name');
+  }finally{FileSystemFileHandle.prototype.createWritable=original;FileSystemDirectoryHandle.prototype.removeEntry=remove;await dir.removeEntry(key);}
+ }
+ library.close?.();return {backend:library.backend,checks:'legacy CAS, Board validation, false/Promise zero-write, exact true',details};
+}'''
+if __name__=='__main__':storage.main()
