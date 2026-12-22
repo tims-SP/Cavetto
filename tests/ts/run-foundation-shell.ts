@@ -267,11 +267,18 @@ function sameTitleActions() {
     assert.equal(typeof handle, "number");
     return { id, handle: Number(handle) };
   });
+  const trigger = controls.find(control => control.id === "save-as")?.handle;
+  const wrapper = operations.find(op => op[0] === "insert" && op[2] === trigger)?.[1];
+  assert.ok(wrapper && operations.some(op => op[0] === "attr" && op[1] === wrapper &&
+    op[2] === "restoreFocus" && op[3] === true));
+  act("save-as", { action: "save_as", id: first.id });
   act("board-next", null);
   for (const { id, handle } of controls) act(id, null, handle);
   act("board-remove", { action: "remove", id: second.id });
   act("board-prev", null);
   assert.ok(contains(first.id.slice(0, 17) + " · Project log"));
+  act("save-as", null, trigger);
+  act("save-as", { action: "save_as", id: first.id });
   act("board-next", null);
   assert.ok(contains(second.id.slice(0, 17) + " · Project log"));
   update({ items: [second] });

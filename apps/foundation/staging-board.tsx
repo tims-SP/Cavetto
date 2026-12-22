@@ -250,7 +250,9 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                     </Show>
                     <Show when={!saveAllowed(item()) ? "blocked" : "ready"} keyed>
                       {access => (
-                        <Action id="save-as" primary disabled={access === "blocked"} onClick={()=>saveAs(selected,cursor)}>Save as…</Action>
+                        <row restoreFocus={true}>
+                          <Action id="save-as" primary disabled={access === "blocked"} onClick={()=>saveAs(selected,cursor)}>Save as…</Action>
+                        </row>
                       )}
                     </Show>
                     <Action id="board-remove" danger onClick={() => boundRequest("remove", { id:selected.id },cursor)}>Remove from board</Action>
