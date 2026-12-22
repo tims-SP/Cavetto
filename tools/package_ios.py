@@ -6,6 +6,7 @@ import json
 import mmap
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import stat
 import struct
@@ -137,6 +138,49 @@ def check_target(image: bytes, device: bool, app: str, members: set[str]) -> Non
         raise ValueError("Missing iOS build platform")
 
 
+def check_icon_files(info: dict, members: set[str]) -> None:
+    """Check explicit PNG file references, leaving catalog names to Apple."""
+    generic = ("", "~iphone", "~ipad")
+    groups = [(info, generic)]
+    for key, idioms in (
+        ("CFBundleIcons", generic),
+        ("CFBundleIcons~iphone", ("", "~iphone")),
+        ("CFBundleIcons~ipad", ("", "~ipad")),
+    ):
+        if key not in info:
+            continue
+        icons = info[key]
+        if not isinstance(icons, dict):
+            raise ValueError(f"Invalid iOS {key}")
+        if "CFBundlePrimaryIcon" in icons:
+            groups.append((icons["CFBundlePrimaryIcon"], idioms))
+        alternate = icons.get("CFBundleAlternateIcons", {})
+        if not isinstance(alternate, dict):
+            raise ValueError("Invalid iOS CFBundleAlternateIcons")
+        groups.extend((item, idioms) for item in alternate.values())
+    for icon, idioms in groups:
+        if not isinstance(icon, dict):
+            raise ValueError("Invalid iOS icon declaration")
+        names = icon.get("CFBundleIconFiles", [])
+        if not isinstance(names, list):
+            raise ValueError("Invalid iOS CFBundleIconFiles")
+        for name in names:
+            if (not isinstance(name, str) or not name.strip() or name in (".", "..")
+                    or any(char in name for char in ("/", "\\", "\0"))
+                    or Path(name).suffix not in ("", ".png")):
+                raise ValueError("Invalid iOS icon filename")
+            stem = name.removesuffix(".png")
+            if not stem:
+                raise ValueError("Invalid iOS icon filename")
+            if name.endswith(".png") or "@" in stem or "~" in stem:
+                candidates = {stem + ".png"}
+            else:
+                candidates = {stem + scale + idiom + ".png"
+                              for scale in ("", "@2x", "@3x") for idiom in idioms}
+            if not members.intersection(candidates):
+                raise ValueError(f"Missing iOS icon resource: {name}")
+
+
 def verify_product_archive(path: Path, target: dict, assets: list[Path]) -> None:
     """Check the actual archived executable against trusted release inputs."""
     device = target["package_format"] == "ipa-unsigned"
@@ -169,7 +213,9 @@ def verify_product_archive(path: Path, target: dict, assets: list[Path]) -> None
             raise ValueError("Missing iOS launch metadata or executable")
         if not (archive.getinfo(executable).external_attr >> 16) & 0o111:
             raise ValueError("iOS entry is not executable")
-        ios_bundle.check_launch(archive.read(plist), "Cavetto", BUNDLE_ID, device=device)
+        info = archive.read(plist)
+        ios_bundle.check_launch(info, "Cavetto", BUNDLE_ID, device=device)
+        check_icon_files(plistlib.loads(info), {name.removeprefix(app) for name in files})
         image = archive.read(executable)
         verify_image(image, arch, assets)
         check_target(image, device, app, files)

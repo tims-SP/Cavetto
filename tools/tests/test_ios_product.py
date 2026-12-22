@@ -46,11 +46,13 @@ class ProductInputs(unittest.TestCase):
         header = struct.pack("<8I", 0xFEEDFACF, cpu, 0, 2, 1 + bool(library), len(commands), 0, 0)
         return header + commands + b"".join(p.read_bytes() for p in self.assets if p.name != omit)
 
-    def archive(self, image, *, device=True, entry="Cavetto", extra=None, delegate=None):
+    def archive(self, image, *, device=True, entry="Cavetto", extra=None, delegate=None, metadata=None):
         app = "Payload/Cavetto.app/" if device else "Cavetto.app/"
         product.ios_bundle.write_plist(self.root, "Cavetto", product.BUNDLE_ID,
                                        "Cavetto", "Cavetto", device=device)
         info = plistlib.loads((self.root / "Info.plist").read_bytes())
+        if metadata is not None:
+            info.update(metadata)
         if delegate:
             configs = info["UIApplicationSceneManifest"]["UISceneConfigurations"]
             configs["UIWindowSceneSessionRoleApplication"][0]["UISceneDelegateClassName"] = delegate
@@ -77,6 +79,25 @@ class ProductInputs(unittest.TestCase):
                     self.assertNotIn("VERIFIED", result.stdout)
                 else:
                     self.assertIn("CAVETTO_IOS_ARCHIVE_VERIFIED:ios-arm64-device", result.stdout)
+
+    def test_archive_checks_explicit_icon_file(self):
+        target = product.TARGETS["ios-arm64-device"]
+        icon = {"CFBundleIconFiles": ["AppIcon60x60.png"]}
+        path = self.archive(self.image(), metadata={"CFBundleIcons": {"CFBundlePrimaryIcon": icon}})
+        with self.assertRaisesRegex(ValueError, "Missing iOS icon resource: AppIcon60x60.png"):
+            product.verify_product_archive(path, target, self.assets)
+        product.verify_product_archive(self.archive(self.image()), target, self.assets)
+
+    def test_explicit_icon_file_resolves_scaled_root_member(self):
+        info = {"CFBundleIcons~ipad": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon"]}}}
+        product.check_icon_files(info, {"AppIcon@2x~ipad.png"})
+        with self.assertRaisesRegex(ValueError, "Missing iOS icon resource"):
+            product.check_icon_files(info, {"AppIcon@2x~iphone.png", "Resources/AppIcon.png"})
+        with self.assertRaisesRegex(ValueError, "Missing iOS icon resource"):
+            product.check_icon_files({"CFBundleIconFiles": ["AppIcon.png"]}, {"AppIcon@2x.png"})
+        with self.assertRaisesRegex(ValueError, "Invalid iOS icon filename"):
+            product.check_icon_files({"CFBundleIconFiles": ["../AppIcon.png"]}, {"../AppIcon.png"})
+        product.check_icon_files({"CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconName": "AppIcon"}}}, set())
 
     def test_archive_rejects_mismatched_shell_inputs(self):
         manifest = self.dist / "shell.js.manifest.json"

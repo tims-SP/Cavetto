@@ -107,6 +107,23 @@ class MacOSPackageTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout.split(':', 1)[1]), report)
 
+    def test_app_checks_explicit_icon_file(self):
+        self.assertEqual(self.check('app')['status'], 'PASS')
+        path = self.roots['app'] / 'Contents/Info.plist'
+        info = plistlib.loads(path.read_bytes())
+        for name in ('Cavetto.icns', 'Cavetto'):
+            with self.subTest(name=name):
+                info['CFBundleIconFile'] = name
+                path.write_bytes(plistlib.dumps(info))
+                result = self.cli('app')
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('CAVETTO_MACOS_PACKAGE_REJECTED:', result.stderr)
+                self.assertIn('Contents/Resources/Cavetto.icns', result.stderr)
+        info['CFBundleIconFile'] = '../MacOS/Cavetto'
+        path.write_bytes(plistlib.dumps(info))
+        with self.assertRaisesRegex(ValueError, 'Invalid macOS CFBundleIconFile'):
+            self.check('app')
+
     def test_every_required_file_missing_is_rejected(self):
         for layout, root in self.roots.items():
             for path in sorted(root.rglob('*')):
