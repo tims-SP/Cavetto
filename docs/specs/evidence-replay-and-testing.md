@@ -39,6 +39,8 @@
 
 通过 `trace.query` 传入 `eventName` 和 `operationId`，核对 `context.operation_id`、`context.trace.trace_id`、`context.trace.span_id` 及修订号。也可使用 [Test SDK](../../packages/cavetto-test-sdk/README.md) 的 `traceHostInput`。操作已经执行后发生证据写入失败时，必须检查应用状态，避免自动重试造成重复操作。
 
+`trace.query` 在存储层先筛选再分别限制事件和跨度数量。`sessionId`、`operationId`、`traceId` 同时筛选两组结果；`eventName` 和 `level` 仅筛选事件。`level` 不区分 ASCII 大小写，匹配采集级别或载荷的字符串 `level`；仅在载荷没有 `level` 字段时才使用字符串 `severity`。无 `afterSeq` 时，事件返回最新的 N 条匹配记录并按序号升序排列；有 `afterSeq` 时，返回严格大于该游标的最早 N 条匹配记录，便于继续向前分页。跨度始终按起始存储序号升序排列，游标也按起始序号排除旧跨度。不能先截取固定数量的未筛选记录，否则稀疏匹配和第 401 个以后的跨度可能消失。
+
 逐项核对 `HostDispatchComplete`、`FrameworkFlushComplete`、`SceneCommitComplete`、`LayoutComplete`、`FrameComplete`。场景已推进而尚未观察到对应新帧时，布局与帧状态为 `pending`。无需执行的阶段为 `not_required`。绘制完成只证明宿主完成绘制。缺少系统呈现时间戳时，`t4_gpu_present_latency_ms` 保持空值。
 
 ### 1.3 帧采集和来源

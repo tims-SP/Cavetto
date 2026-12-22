@@ -17,6 +17,8 @@ pub mod scenario;
 pub mod session;
 pub mod sourcemap;
 mod storage_args;
+#[cfg(test)]
+mod trace_query_tests;
 pub mod stress_replay;
 pub mod test_control;
 pub mod test_run;
@@ -1774,51 +1776,18 @@ impl CavettoRuntime {
                 let after_seq = p.get("afterSeq").and_then(Value::as_u64);
                 let level_filter = p.get("level").and_then(Value::as_str);
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
-                let fetch_limit = if after_seq.is_some() || level_filter.is_some() {
-                    limit.saturating_mul(4).max(400)
-                } else {
-                    limit
-                };
-                let mut events = self
-                    .evidence
-                    .query_events(session_filter, op_filter, ev_name, fetch_limit)
-                    .map_err(|e| ("STORE_ERROR", e, true))?;
-                if let Some(after) = after_seq {
-                    events.retain(|e| e.store_sequence > after);
-                }
-                if let Some(lvl) = level_filter {
-                    let want = lvl.trim().to_ascii_lowercase();
-                    events.retain(|e| {
-                        let cap_match = format!("{:?}", e.envelope.capture.level)
-                            .to_ascii_lowercase()
-                            == want;
-                        let payload_lvl = e
-                            .envelope
-                            .payload
-                            .get("level")
-                            .or_else(|| e.envelope.payload.get("severity"))
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| s.eq_ignore_ascii_case(&want));
-                        cap_match || payload_lvl
-                    });
-                }
-                if events.len() > limit {
-                    let start = events.len() - limit;
-                    events = events.split_off(start);
-                }
-                let mut spans = self
-                    .evidence
-                    .query_spans(trace_filter, op_filter, fetch_limit)
-                    .map_err(|e| ("STORE_ERROR", e, true))?;
-                if let Some(sid) = session_filter {
-                    spans.retain(|s| s.session_id.as_deref() == Some(sid));
-                }
-                if let Some(after) = after_seq {
-                    spans.retain(|s| s.start_store_sequence > after);
-                }
-                if spans.len() > limit {
-                    spans.truncate(limit);
-                }
+                let events = self.evidence.query_events_filtered(
+                    &cavetto_evidence_store::EventQuery {
+                        session_id:session_filter, operation_id:op_filter, event_name:ev_name,
+                        trace_id:trace_filter, after_sequence:after_seq, level:level_filter,
+                    }, limit,
+                ).map_err(|e| ("STORE_ERROR", e, true))?;
+                let spans = self.evidence.query_spans_filtered(
+                    &cavetto_evidence_store::SpanQuery {
+                        trace_id:trace_filter, operation_id:op_filter, session_id:session_filter,
+                        after_sequence:after_seq,
+                    }, limit,
+                ).map_err(|e| ("STORE_ERROR", e, true))?;
                 Ok((
                     format!("{} events, {} spans", events.len(), spans.len()),
                     json!({ "events": events, "spans": spans }),
