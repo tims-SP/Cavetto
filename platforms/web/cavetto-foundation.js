@@ -80,7 +80,8 @@ async function write(dir, name, data, scopeGuard) {
 
 // Both callers hold the library writer lock. Without move, publication copies
 // to the public name and rolls back failed copies; unlocked readers may see it.
-async function writeNew(dir, name, data) {
+async function writeNew(dir, name, data, scopeGuard) {
+  requireScopeGuard(scopeGuard);
   if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
   const temporary = ".cavetto-" + crypto.randomUUID() + ".tmp";
   let published = false;
@@ -89,11 +90,12 @@ async function writeNew(dir, name, data) {
   try {
     const staging = await write(dir, temporary, data);
     if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
+    requireScopeGuard(scopeGuard);
     if (typeof staging.move === "function") {
       await staging.move(name);
     } else {
       created = true;
-      await write(dir, name, await staging.getFile());
+      await write(dir, name, await staging.getFile(), scopeGuard);
     }
     published = true;
     return await dir.getFileHandle(name);
@@ -304,7 +306,7 @@ async function exportData(folder, record) {
   const bytes = new TextEncoder().encode(record.text);
   const sha256 = await digest(bytes);
   if (sha256 !== record.reader.id) throw Error("Article integrity failure");
-  const name = "article-" + sha256.slice(0, 16) + ".txt";
+  const name = (record.kind === "excerpt" ? "excerpt-" : "article-") + sha256.slice(0, 16) + ".txt";
   const file = folder + "/" + name;
   return {file, name, sha256, bytes};
 }
@@ -475,7 +477,7 @@ async function lastSave(library) {
 
 // Files owns the cancellation boundary. A view can detach and later read
 // the latest snapshot. Only the current generation can observe its task.
-function startSave(library, folder, record, id, wake) {
+function startSave(library, folder, record, id, wake, authority) {
   const controller = new AbortController();
   const totalBytes = new TextEncoder().encode(record.text).length;
   const task = {
@@ -498,6 +500,13 @@ function startSave(library, folder, record, id, wake) {
   async function writeLocked() {
     clearTimeout(timer);
     if (cancelled()) return {status:"cancelled"};
+    if (authority) {
+      try {
+        requireScopeGuard(authority.scopeGuard);
+        const policy=await library.read(authority.key,undefined,authority.limit);
+        requireScopeGuard(()=>authority.condition(policy));requireScopeGuard(authority.scopeGuard);
+      } catch {return {status:"failed",reason:"Save access expired or revoked"};}
+    }
     update("preparing");
     const data = await exportData(folder, record);
     if (cancelled()) return {status:"cancelled"};
@@ -511,7 +520,9 @@ function startSave(library, folder, record, id, wake) {
         // No await between the final cancellation check and committing.
         // From here only a verified storage outcome can settle the task.
         update("committing", totalBytes);
-        result = await library.save(folder, data, () => update("verifying"));
+        result = authority
+          ? await library.saveAuthorized(folder,data,()=>update("verifying"),authority)
+          : await library.save(folder, data, () => update("verifying"));
       }
       await library.store(LAST_SAVE, {...intent, result});
       return result;
@@ -535,11 +546,11 @@ function startSave(library, folder, record, id, wake) {
   return task;
 }
 
-async function save(root, folder, {file, name, sha256, bytes}, verifying) {
+async function save(root, folder, {file, name, sha256, bytes}, verifying, scopeGuard) {
   const dir = await folderHandle(root, folder);
   if (await existing(dir, name)) return {status:"conflict", file};
   try {
-    const handle = await writeNew(dir, name, bytes);
+    const handle = await writeNew(dir, name, bytes, scopeGuard);
     verifying();
     const actual = await (await handle.getFile()).arrayBuffer();
     if (await digest(actual) === sha256) {
@@ -900,6 +911,13 @@ export async function openLibrary(installation, authority) {
       },scopeGuard,authority),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
+      // startSave owns this backend's writer lock from policy read through
+      // publication; the policy writer uses the same cooperative lock.
+      async saveAuthorized(folder,record,verifying,authority) {
+        const policy=await readPath(root,statePath(authority.key),undefined,authority.limit);
+        requireScopeGuard(()=>authority.condition(policy));requireScopeGuard(authority.scopeGuard);
+        return save(home,folder,record,verifying,authority.scopeGuard);
+      },
       stats:opfsSpaceReport,
       cleanupCaches:cleanupOpfsCaches,
     };
@@ -1014,6 +1032,29 @@ export async function openLibrary(installation, authority) {
       tx.onabort = () => reject(failure || tx.error || Error("Library update aborted"));
     });
   };
+  async function saveIdb(record,verifying,authority) {
+    const {bytes,sha256,file}=record;
+    try {
+      if (!authority) await transaction("files","readwrite",t=>t.add(bytes.buffer,file));
+      else await new Promise((resolve,reject)=>{
+        const tx=db.transaction(["files","state"],"readwrite");let failure;
+        const policy=tx.objectStore("state").get(idbStateKey(authority.key));
+        policy.onsuccess=()=>{
+          try {
+            if(encodedSize(policy.result)>authority.limit)throw Error("Access policy exceeds its limit");
+            requireScopeGuard(()=>authority.condition(policy.result));requireScopeGuard(authority.scopeGuard);
+            tx.objectStore("files").add(bytes.buffer,file);
+          } catch(error) {failure=error;tx.abort();}
+        };
+        tx.oncomplete=resolve;tx.onabort=()=>reject(failure || tx.error || Error("File publication aborted"));
+      });
+    } catch(error) {return {status:error.name==="ConstraintError" ? "conflict" : "failed",file};}
+    try {
+      verifying();const actual=await read("files",file);
+      if(await digest(actual)===sha256)return {status:"saved",file,sha256,bytes:actual.byteLength};
+    } catch { /* Published bytes need independent verification before success. */ }
+    return {status:"unknown"};
+  }
   const cleanupIdbCaches = async (scope, app) => {
     const plan = cleanupPlan(scope, app);
     const prefixes = plan.paths.map(parts => parts.join("/") + "/");
@@ -1125,23 +1166,8 @@ export async function openLibrary(installation, authority) {
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
     cleanupCaches:cleanupIdbCaches,
-    async save(folder, {bytes, sha256, file}, verifying) {
-      try {
-        await transaction("files", "readwrite", t => t.add(bytes.buffer, file));
-      } catch (error) {
-        return {status:error.name === "ConstraintError" ? "conflict" : "failed", file};
-      }
-      try {
-        verifying();
-        const actual = await read("files", file);
-        if (await digest(actual) === sha256) {
-          return {status:"saved", file, sha256, bytes:actual.byteLength};
-        }
-      } catch {
-        // A committed write cannot be declared failed after a read error.
-      }
-      return {status:"unknown"};
-    },
+    save:(folder,record,verifying)=>saveIdb(record,verifying),
+    saveAuthorized:(folder,record,verifying,authority)=>saveIdb(record,verifying,authority),
   };
 }
 
@@ -1999,7 +2025,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (index === 2) {
       if (boardUnavailable) return {items:[], unavailable:true};
       const items=boardEntries.map(entry=>entry.kind==="article" ? {id:entry.id,kind:"article",canRead:entries.has(entry.id),title:entries.get(entry.id)?.reader.title ?? "Article unavailable"}
-        : {id:"excerpt:"+entry.id,kind:"excerpt",canRead:true,canSave:false,title:entry.snapshot.title.slice(0,512),chapter:entry.snapshot.chapter.slice(0,256),passage:entry.snapshot.passage,metadataTruncated:entry.snapshot.title.length>512 || entry.snapshot.chapter.length>256});
+        : {id:"excerpt:"+entry.id,kind:"excerpt",canRead:true,canSave:builtinAccess?.allowed("save")===true,title:entry.snapshot.title.slice(0,512),chapter:entry.snapshot.chapter.slice(0,256),passage:entry.snapshot.passage,metadataTruncated:entry.snapshot.title.length>512 || entry.snapshot.chapter.length>256});
       const payload={items,excerpt:boardExcerpt};
       if (resources.open && !vms[2].fitsMailbox({message:stateMessage(payload)})) return {items:[],displayError:"This collection is too large to display. Saved entries remain unchanged."};
       return payload;
@@ -2233,12 +2259,33 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         if(used+length>16384)break;text+=character;used+=length;
       }
       boardExcerpt={id,offset,next:offset+text.length,total:entry.snapshot.text.length,text};
+    } else if (owner === 2 && action === "save_as" && typeof id==="string" && id.startsWith("excerpt:")) {
+      if (task || importTask) {active=3;status=importTask ? "Import already in progress" : "Save already in progress";return;}
+      if(picker)cancel();
+      try {
+        if(!builtinAccess)throw Error("Files connection unavailable");
+        const lease=await builtinAccess.capture("save");
+        const saved=await library.read("board.json",undefined,524288);
+        const document=await boardDocumentOperation(saved);
+        const entry=document.entries.find(entry=>entry.kind==="excerpt" && "excerpt:"+entry.id===id);
+        const current=boardEntries.find(entry=>entry.kind==="excerpt" && "excerpt:"+entry.id===id);
+        if(!entry || !current || JSON.stringify(entry)!==JSON.stringify(current))throw Error("Excerpt snapshot changed");
+        const text=await boardDocumentOperation(saved,undefined,id);
+        const bytes=new TextEncoder().encode(text);
+        if(bytes.length>256*1024)throw Error("Excerpt plus source metadata exceeds the 256 KiB Files limit. The complete snapshot is still on Board.");
+        const sha256=await digest(bytes);
+        await builtinAccess.check(lease);
+        picker={id,title:entry.snapshot.title,sourceRecord:{kind:"excerpt",text,reader:{id:sha256,title:entry.snapshot.title}},
+          sourceEntry:entry,sourceLease:lease,expires:performance.now()+300000};
+        receipt=null;snapshot=null;active=3;status="Choose a destination for this complete source excerpt";
+      } catch(error) {status=error?.message || "Save access expired or revoked";}
     } else if (owner === 2 && action === "save_as" && board.includes(id)) {
       if (task || importTask) {
         active = 3;
         status = importTask ? "Import already in progress" : "Save already in progress";
         return;
       }
+      if(picker)cancel();
       const source = entries.get(id);
       if (!source) {
         status = "Source changed or missing. Reopen the article in Reader.";
@@ -2273,13 +2320,23 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else if (owner === 3 && picker && !task && Object.hasOwn(FOLDERS, action)) {
       const offer = picker;
       picker = null;
-      const source = entries.get(offer.id);
-      if (!source || !board.includes(offer.id) || performance.now() >= offer.expires) {
+      const source=offer.sourceRecord || entries.get(offer.id);
+      let authority;
+      if (offer.sourceRecord) {
+        try {
+          await builtinAccess.check(offer.sourceLease);
+          const document=await boardDocumentOperation(await library.read("board.json",undefined,524288));
+          const entry=document.entries.find(entry=>entry.kind==="excerpt" && "excerpt:"+entry.id===offer.id);
+          if(!entry || JSON.stringify(entry)!==JSON.stringify(offer.sourceEntry))throw Error("Excerpt changed");
+          authority={key:BUILTIN_ACCESS_KEY,limit:BUILTIN_ACCESS_LIMIT,scopeGuard:()=>builtinAccess.valid(offer.sourceLease),condition:builtinAccess.condition(offer.sourceLease)};
+        } catch {status="Save access expired or revoked";receipt={status:"failed",reason:status};return;}
+      }
+      if (!source || (!offer.sourceRecord && !board.includes(offer.id)) || performance.now() >= offer.expires) {
         status = "Save access expired or revoked";
         receipt = {status:"failed", reason:status};
         return;
       }
-      task = startSave(library, FOLDERS[action], source, ++sequence, wake);
+      task = startSave(library, FOLDERS[action], source, ++sequence, wake,authority);
       status = "Saving…";
     } else if (owner === 3 && !task && action === "cleanup_caches") {
       const c = await library.cleanupCaches("all_caches");

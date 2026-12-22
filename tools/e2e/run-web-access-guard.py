@@ -60,6 +60,41 @@ storage.SCENARIO=r'''async () => {
   require(JSON.stringify(await library.read('board.json'))==='["first"]','non-true authority changed target');
  }
  details.push('policy and target CAS checked in one backend critical section');
+ const exported=new TextEncoder().encode('complete source excerpt\nSource revision: '+ 'a'.repeat(64)+'\n');
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',exported)),x=>x.toString(16).padStart(2,'0')).join('');
+ const record={bytes:exported,sha256:hash,file:'Documents/excerpt-guard.txt',name:'excerpt-guard.txt'};
+ let current=true;
+ const saveAuthority={...authority,scopeGuard:()=>current};
+ const save=()=>navigator.locks ? navigator.locks.request(library.lock,()=>library.saveAuthorized('Documents',record,()=>{},saveAuthority))
+  : library.saveAuthorized('Documents',record,()=>{},saveAuthority);
+ await library.store(key,{allowed:false});
+ let denied;try{denied=await save();}catch{denied={status:'failed'};}require(denied.status==='failed','denied save admitted');require(!(await library.list()).includes(record.file),'denied save created public file');
+ await library.store(key,{allowed:true});
+ const result=await save();require(result.status==='saved' && result.sha256===hash,'authorized save was not verified');
+ const conflict=await save();require(conflict.status==='conflict','existing exported bytes replaced');
+ if(library.backend==='OPFS'){
+  const original=FileSystemFileHandle.prototype.createWritable;
+  record.file='Documents/excerpt-expired.txt';record.name='excerpt-expired.txt';
+  FileSystemFileHandle.prototype.createWritable=async function(...args){
+   const writer=await original.apply(this,args);
+   if(!this.name.startsWith('.cavetto-'))return writer;
+   return new Proxy(writer,{get(target,property){const value=Reflect.get(target,property);if(property==='close')return async()=>{await value.call(target);current=false;};return typeof value==='function'?value.bind(target):value;}});
+  };
+  try{const result=await save();require(result.status==='failed','expired source save was not rejected');require(!(await library.list()).includes(record.file),'expired source save published bytes');}
+  finally{FileSystemFileHandle.prototype.createWritable=original;}
+  const move=Object.getOwnPropertyDescriptor(FileSystemFileHandle.prototype,'move');
+  Object.defineProperty(FileSystemFileHandle.prototype,'move',{configurable:true,value:undefined});
+  current=true;record.file='Documents/excerpt-fallback-expired.txt';record.name='excerpt-fallback-expired.txt';
+  FileSystemFileHandle.prototype.createWritable=async function(...args){
+   const writer=await original.apply(this,args);
+   if(this.name!==record.name)return writer;
+   return new Proxy(writer,{get(target,property){const value=Reflect.get(target,property);if(property==='write')return async(...items)=>{await value.apply(target,items);current=false;};return typeof value==='function'?value.bind(target):value;}});
+  };
+  try{const result=await save();require(result.status==='failed','expired fallback save was not rejected');require(!(await library.list()).includes(record.file),'expired fallback left public bytes');}
+  finally{FileSystemFileHandle.prototype.createWritable=original;if(move)Object.defineProperty(FileSystemFileHandle.prototype,'move',move);else delete FileSystemFileHandle.prototype.move;}
+  details.push('source scope expires after staging before public publication');
+ }
+ details.push('authorized Files save verifies complete bytes and preserves conflict');
  library.close?.();return {backend:library.backend,checks:'legacy CAS, Board validation, false/Promise zero-write, exact true',details};
 }'''
 if __name__=='__main__':storage.main()
