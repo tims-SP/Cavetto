@@ -557,7 +557,7 @@ fn finish_restores_a_failed_retry_event_without_rewriting_terminal_time() {
 }
 
 #[test]
-fn active_retry_requires_attempt_identity_before_abort() {
+fn retry_requires_attempt_identity_for_abort_and_replay() {
     for prior_aborted in [false, true] {
         let (_dir, engine, ctx) = setup();
         let (run, first) = engine.start_run(&ctx, "suite", "abort identity", json!({}), None).unwrap();
@@ -588,6 +588,18 @@ fn active_retry_requires_attempt_identity_before_abort() {
         let detail = engine.inspect_run(&run.run_id).unwrap();
         assert_eq!(detail.attempts[1].status, "aborted");
         assert_eq!(detail.steps.iter().find(|record| record.step_id == step.step_id).unwrap().status, "aborted");
+        assert_eq!(aborted_count(), before_count + 1);
+        let terminal = json!(detail);
+        assert!(engine.set_run_control(&ctx, &run.run_id, "abort", None)
+            .unwrap_err().contains("TEST_ATTEMPT_REQUIRED"));
+        assert!(engine.set_run_control(&ctx, &run.run_id, "abort", Some(&first.attempt_id))
+            .unwrap_err().contains("TEST_ATTEMPT_MISMATCH"));
+        assert_eq!(
+            engine.set_run_control(&ctx, &run.run_id, "abort", Some(&current.attempt_id))
+                .unwrap().completed_utc,
+            result.completed_utc
+        );
+        assert_eq!(json!(engine.inspect_run(&run.run_id).unwrap()), terminal);
         assert_eq!(aborted_count(), before_count + 1);
     }
 }

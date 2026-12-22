@@ -596,23 +596,20 @@ impl TestRunEngine {
                 if expected_attempt_id.is_some_and(|id| Some(id) != active_attempt) {
                     return Err("TEST_ATTEMPT_MISMATCH: abort does not identify the active attempt".into());
                 }
+                if !matches!(detail.run.status.as_str(), "running" | "paused" | "aborted") {
+                    return Err("TEST_RUN_FINISHED: cannot abort a finished run".into());
+                }
+                // A run-only request cannot identify the caller's attempt,
+                // including when the current abort has already been recorded.
+                if detail.attempts.len() > 1 && expected_attempt_id.is_none() {
+                    return Err("TEST_ATTEMPT_REQUIRED: identify the current attempt to abort a retry".into());
+                }
                 if detail.run.status == "aborted" {
                     let attempt = detail.attempts.iter().find(|a| Some(a.attempt_id.as_str()) == active_attempt);
                     if !self.terminal_event_exists(run_id, attempt, "test_run.aborted")? {
-                        if detail.attempts.len() > 1 && expected_attempt_id.is_none() {
-                            return Err("TEST_ATTEMPT_REQUIRED: identify the current attempt to recover the abort".into());
-                        }
                         self.emit_terminal(ctx, &detail.run, "test_run.aborted")?;
                     }
                     return Ok(detail.run);
-                }
-                if !matches!(detail.run.status.as_str(), "running" | "paused") {
-                    return Err("TEST_RUN_FINISHED: cannot abort a finished run".into());
-                }
-                // After a retry, a run-only abort is indistinguishable from
-                // a delayed request for a superseded attempt.
-                if detail.attempts.len() > 1 && expected_attempt_id.is_none() {
-                    return Err("TEST_ATTEMPT_REQUIRED: identify the current attempt to abort a retry".into());
                 }
                 let now = Utc::now().to_rfc3339();
                 if let Some(step) = detail.steps.iter_mut().find(|step| {
