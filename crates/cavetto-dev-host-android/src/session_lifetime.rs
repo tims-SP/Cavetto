@@ -20,8 +20,21 @@ impl Admission {
         enqueue()
     }
 
+    #[cfg(test)]
     pub(crate) fn retire(&self) {
-        *self.0.lock().unwrap_or_else(|error| error.into_inner()) = false;
+        self.retire_once(|| {});
+    }
+
+    // Serialize with enqueue and other retirement callers. The action may only
+    // close this Session's queue/wake: no JS wait or Admission re-entry.
+    pub(crate) fn retire_once(&self, action: impl FnOnce()) -> bool {
+        let mut open = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if !*open {
+            return false;
+        }
+        *open = false;
+        action();
+        true
     }
 }
 
@@ -109,6 +122,45 @@ mod tests {
         release.send(()).unwrap();
         assert_eq!(worker.join().unwrap(), Ok(()));
         retire.join().unwrap();
+        assert!(admission.run(|| Ok(())).is_err());
+    }
+
+    #[test]
+    fn retirement_action_is_once_and_late_admission_stays_closed() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let old = Admission::new();
+        let new = Admission::new();
+        let actions = AtomicUsize::new(0);
+        assert!(old.retire_once(|| {
+            actions.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(!old.retire_once(|| panic!("duplicate retirement action")));
+        assert_eq!(actions.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            old.run::<()>(|| panic!("late old enqueue")),
+            Err("session retired".into())
+        );
+        assert_eq!(new.run(|| Ok(23)), Ok(23));
+    }
+
+    #[test]
+    fn concurrent_retirement_serializes_one_action() {
+        let admission = Arc::new(Admission::new());
+        let (entered, started) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let first = Arc::clone(&admission);
+        let first = thread::spawn(move || {
+            first.retire_once(|| {
+                entered.send(()).unwrap();
+                wait.recv().unwrap();
+            })
+        });
+        started.recv().unwrap();
+        let second = Arc::clone(&admission);
+        let second = thread::spawn(move || second.retire_once(|| panic!("second action")));
+        release.send(()).unwrap();
+        assert!(first.join().unwrap());
+        assert!(!second.join().unwrap());
         assert!(admission.run(|| Ok(())).is_err());
     }
 

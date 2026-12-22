@@ -40,9 +40,10 @@ mod android_entry {
     impl Session {
         fn retire(&self) {
             // Wait only for enqueue, not JS execution or runtime shutdown.
-            self.admission.retire();
-            self.queue.retire_android();
-            (self.stop_wake)();
+            self.admission.retire_once(|| {
+                self.queue.retire_android();
+                (self.stop_wake)();
+            });
         }
     }
 
