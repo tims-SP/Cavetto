@@ -3,6 +3,7 @@
 The release entry point has no control server. Verify the executable from the
 archive, outside the checkout, before making either the archive or checksum visible.
 """
+from contextlib import contextmanager
 import hashlib
 import json
 import mmap
@@ -308,6 +309,27 @@ def signed_tree(source, root, system, version):
                 raise ValueError("Changed documentation after signing")
 
 
+@contextmanager
+def output_lock(out):
+    """Serialize cooperating packagers targeting the same existing directory."""
+    directory = out.resolve(strict=True)
+    identity = directory.stat()
+    lock = directory.with_name(f".cavetto-desktop-{identity.st_dev:x}-{identity.st_ino:x}.lock")
+    # Keep the sidecar in place. Removing it can split the kernel lock across two files.
+    with lock.open("a+b") as guard:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                guard.seek(0)
+                msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise OSError(f"Cannot lock desktop output directory: {out}") from error
+        yield
+
+
 def package(system, out, verified_bundle, universal=False, signed_from=None, signer=None):
     if (signed_from is None) != (signer is None):
         raise ValueError("Signed packaging requires both a source and an independent publisher identity")
@@ -353,8 +375,22 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
         digest = build_media.digest(archive)
         (result / "SHA256SUMS").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
         out.mkdir(exist_ok=True)
-        if any(out.iterdir()):
-            raise ValueError("Desktop output directory changed")
-        for path in (archive, result / "SHA256SUMS"):
-            path.rename(out / path.name)
+        with output_lock(out):
+            if out.is_symlink() or any(out.iterdir()):
+                raise ValueError("Desktop output directory changed")
+            staged = archive.lstat()
+            delivered = archive.rename(out / archive.name)
+            try:
+                (result / "SHA256SUMS").rename(out / "SHA256SUMS")
+            except OSError:
+                # Leave an unexpectedly replaced or changed file alone.
+                try:
+                    current = delivered.lstat()
+                    if (os.path.samestat(staged, current)
+                            and current.st_size == staged.st_size
+                            and current.st_mtime_ns == staged.st_mtime_ns):
+                        delivered.unlink()
+                except FileNotFoundError:
+                    pass
+                raise
         print(out / archive.name, digest)
