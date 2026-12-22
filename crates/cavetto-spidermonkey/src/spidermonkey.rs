@@ -1304,7 +1304,10 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
                 #[cfg(not(feature = "devtools"))]
                 _state.storage.as_ref(),
             );
-            result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}))
+            #[cfg(not(target_os = "wasi"))]
+            { super::native::capability_response(&id, result) }
+            #[cfg(target_os = "wasi")]
+            { result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error})) }
         };
         // SAFETY: `args.rval()` is a live output slot for this native call.
         let out = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };

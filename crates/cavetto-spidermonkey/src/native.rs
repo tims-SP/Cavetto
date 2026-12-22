@@ -37,6 +37,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Storage providers tag only data/I/O failures after normal admission. Never
+// infer permission from an OS error kind, or forward private store diagnostics.
+pub(super) fn capability_response(
+    capability: &str,
+    result: Result<serde_json::Value, String>,
+) -> serde_json::Value {
+    match result {
+        Ok(reply) => reply,
+        Err(error) if capability == "storage.app" && error.starts_with("STORAGE_ERROR:") => {
+            serde_json::json!({"status":"error", "code":"STORAGE_ERROR"})
+        }
+        Err(error) => serde_json::json!({"status":"denied", "error":error}),
+    }
+}
+
 /// Identity is assigned by the host. JS never supplies an instance or generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -1536,5 +1551,22 @@ impl Instance {
                 Err(error)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod storage_response_tests {
+    use super::capability_response;
+    use serde_json::json;
+
+    #[test]
+    fn storage_failures_are_redacted_without_reclassifying_authorization() {
+        assert_eq!(capability_response("storage.app", Err("STORAGE_ERROR: synthetic private path or bytes".into())),
+            json!({"status":"error","code":"STORAGE_ERROR"}));
+        for denial in ["capability not declared by this release", "retired generation", "app permission revoked"] {
+            assert_eq!(capability_response("storage.app", Err(denial.into())), json!({"status":"denied","error":denial}));
+        }
+        assert_eq!(capability_response("clipboard", Err("STORAGE_ERROR: other provider".into()))["status"], "denied");
+        assert_eq!(capability_response("storage.app", Ok(json!({"key":"note","value":"saved"}))), json!({"key":"note","value":"saved"}));
     }
 }
