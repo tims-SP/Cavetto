@@ -1793,7 +1793,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     unavailable.add(key);
     return {...empty, status:"Could not open the saved library. Restore the index and reload."};
   }
-  async function persistMedia(key, previous, next) {
+  async function persistMedia(key, previous, next,
+      failureStatus = "Could not save changes. Check available storage and try again.") {
     try {
       if (key === "books.json") {
         await library.compareAndStore(key, mediaSnapshots.get(key), next, MEDIA_LIMITS[key]);
@@ -1817,8 +1818,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         return {...previous, receipt:next.receipt, status:unconfirmed + " Could not update the library index."};
       }
       return {...previous, receipt:exported ? next.receipt : null,
-        status:exported ? "Export saved. Could not update the library index." :
-          "Could not save changes. Check available storage and try again."};
+        status:exported ? "Export saved. Could not update the library index." : failureStatus};
     }
   }
   async function updateMedia(key, previous, apply, request) {
@@ -2904,6 +2904,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (!item.tags.includes(trimmed) && item.tags.length >= 16) throw new Error("Image supports up to 16 tags");
       item.tags = item.tags.includes(trimmed) ? item.tags.filter(t => t !== trimmed) : [...item.tags, trimmed];
       images.status = "Image tags updated";
+      return persistMedia(indexes.images, previous, images,
+        "Could not save tags. Your draft is kept. Retry when storage is available.");
     } else if (action === "images_export") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
