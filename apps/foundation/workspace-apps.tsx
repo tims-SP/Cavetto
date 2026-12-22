@@ -216,7 +216,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                 <label id={prefix + "status"} color={theme().ink} fontSize={13}>
                   {link.allowed ? "Allowed" : "Not allowed"}
                 </label>
-                <Show when={access()?.available && !link.confirming}>
+                <Show when={access()?.available && link.available !== false && !link.confirming}>
                   <Show when={link.allowed} fallback={
                     <Action id={prefix + "allow"} compact onClick={() => ask("allow")}>Review access</Action>
                   }>
@@ -224,7 +224,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   </Show>
                 </Show>
               </row>
-              <Show when={access()?.available && link.confirming && !link.allowed}>
+              <Show when={access()?.available && link.available !== false && link.confirming && !link.allowed}>
                 <column id={prefix + "review"} minWidth={0} padding={12} gap={10} radius={10} background={theme().group}>
                   <label color={theme().ink}>
                     {books ? "Allow Board to read the excerpts you send from Books, including source titles, chapters, passages and text?" : collect

@@ -48,6 +48,7 @@ export interface Connection {
   caller: string;
   provider: string;
   allowed: boolean;
+  available?: boolean;
   confirming: boolean;
 }
 
