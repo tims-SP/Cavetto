@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Actual packaged Web Books canvas flow. Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md."""
+import argparse,hashlib,json,runpy,tempfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
+a.out.mkdir(parents=True,exist_ok=False)
+ROOT=Path(__file__).resolve().parents[2]
+product=runpy.run_path(str(ROOT/'tools/e2e/run-web-product.py'))
+report={'scope':'actual packaged formal Web Rune canvas; plain TXT Books search, annotations and source excerpt persistence','storage':a.storage,'steps':[],'errors':[],'phase':'startup'}
+report['assets']={name:hashlib.sha256((a.site/name).read_bytes()).hexdigest() for name in ['cavetto-foundation.js','apps/books.js.json','pkg/cavetto_rune_web_host_bg.wasm']}
+book=('Plain acceptance\n\n'+'\n\n'.join('Passage '+str(i) for i in range(24))+'\n\nneedle final target\n').encode()
+with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratch/browser-tmp') as profile:
+ with product['serve'](a.site,[]) as origin:
+  context=pw.chromium.launch_persistent_context(profile,executable_path='/usr/bin/chromium',viewport={'width':1400,'height':1500})
+  if a.storage=='IndexedDB':context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined});")
+  page=context.new_page();page.on('pageerror',lambda e:report['errors'].append(str(e)))
+  for old in context.pages:
+   if old!=page:old.close()
+  def boot():
+   page.wait_for_function("()=>startup.hidden || !retry.hidden",timeout=70000)
+   assert page.locator('#startup').is_hidden(),page.locator('#status').inner_text()
+   assert len([w for w in page.workers if w.url.endswith('/cavetto-spidermonkey-worker.js')])==8
+   return page.evaluate_handle("async()=>(await import('/pkg/cavetto_rune_web_host.js')).cavetto_web_snapshot")
+  def node(key,text='',after=0):
+   h=page.wait_for_function(product['LOOKUP'],arg=dict(snapshot=snapshot,id=key,text=text,after=after),timeout=20000)
+   try:return h.json_value()
+   finally:h.dispose()
+  def point(key):
+   v=node(key);b=v['bounds'];xy=[b['x']+b['width']/2,b['y']+b['height']/2]
+   assert 0<=xy[0]<1400 and 0<=xy[1]<1500,(key,xy)
+   assert page.evaluate("([x,y])=>document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')",xy),(key,xy)
+   return v,xy
+  def click(key,target,text=''):
+   report['phase']=key;before,xy=point(key);page.mouse.click(*xy);after=node(target,text,before['revision'])
+   assert after['frame']>=before['frame'];report['steps'].append({'action':key,'result':target,'name':after['name'],'frame':after['frame']});return after
+  def select(key,filename,data,target,text):
+   report['phase']=key
+   with page.expect_file_chooser() as chooser:
+    before,xy=point(key);page.mouse.click(*xy)
+   chooser.value.set_files({'name':filename,'mimeType':'application/octet-stream','buffer':data})
+   result=node(target,text,before['revision']);report['steps'].append({'action':key,'result':target,'name':result['name']});return result
+  def fill(key,value):
+   report['phase']=key;_,xy=point(key);page.mouse.click(*xy);page.keyboard.press('Control+A');page.keyboard.insert_text(value)
+  try:
+   page.goto(origin);snapshot=boot();report['browser']=context.browser.version
+   click('nav-files','files-import')
+   select('files-import','acceptance-book.txt',book,'files-import-status','Imported')
+   click('nav-books','book-import');click('book-import','book-passage')
+   fill('book-text-search','needle final target')
+   click('book-find-text','book-text-matches','Matching passages · 1')
+   click('book-match-next','book-passage','needle final target')
+   click('book-highlight','book-highlight','Clear highlight')
+   click('book-edit-note','book-note-draft');fill('book-note-draft','A saved passage note.')
+   click('book-save-note','book-note','A saved passage note.')
+   click('book-excerpt','book-excerpt-text','needle final target')
+   audit=page.evaluate("""async()=>{const {openLibrary}=await import('/cavetto-foundation.js');const library=await openLibrary();try{return {backend:library.backend,stored:await library.read('books.json',null,64*1024*1024)};}finally{library.close?.();}}""")
+   assert audit['backend']==a.storage,audit['backend']
+   report['actualBackend']=audit['backend'];stored=audit['stored']
+   assert len(stored['excerpts'])==1
+   assert stored['excerpts'][0]['text']=='needle final target'
+   assert stored['excerpts'][0]['revision']==stored['shelf'][0]['context']
+   assert stored['excerpts'][0]['revision']!=stored['shelf'][0]['revision']
+   report['excerpt']={'text':stored['excerpts'][0]['text'],'revision':stored['excerpts'][0]['revision']}
+   page.screenshot(path=a.out/'books-note-and-excerpt.png')
+   report['phase']='reload';page.reload();snapshot=boot()
+   click('nav-books','book-note','A saved passage note.');node('book-highlight','Clear highlight');node('book-passage','needle final target');node('book-excerpt-text','needle final target')
+   page.screenshot(path=a.out/'reopened.png')
+   assert not report['errors'],report['errors'];report['passed']=True
+  except Exception:
+   page.screenshot(path=a.out/'first-failure.png');report['passed']=False;raise
+  finally:
+   (a.out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n');context.close()
+print('PASS',a.storage,'formal plain TXT Books',len(report['steps']),'canvas interactions')

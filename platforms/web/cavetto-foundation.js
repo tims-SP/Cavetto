@@ -2349,7 +2349,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       books.status = "Bookmark updated";
     } else if (action === "books_excerpt") {
       const record = books.shelf.find(book => book.id === books.current);
-      if (!record || revision !== record.revision || position !== (books.positions[record.id] ?? 0) ||
+      if (!record || revision !== record.context || position !== (books.positions[record.id] ?? 0) ||
           !Number.isSafeInteger(position) || position < 0 || position >= record.passages.length ||
           index !== books.excerpts.length || index >= BOOK_EXCERPT_LIMIT) {
         throw Error("Invalid or stale excerpt write");
