@@ -38,7 +38,9 @@ impl HostDriver for CaptureHost {
         let rendered=match self.mode {1=>Scene::default(),5=>scene(),_=>logical.clone()};
         CoherentHostSnapshot {logical_scene_revision:logical.revision(),rendered_scene_revision:rendered.revision(),
             logical_scene:logical,rendered_scene:rendered,bounds:BTreeMap::new(),focused_node:None,
-            window_id:"fixture-window".into(),frame_seq:1,frame_id:self.frame_id(),bounds_consistent:self.mode!=2}
+            window_id:if self.mode==8 && self.captures.load(Ordering::SeqCst)>0 {"replacement-window".into()} else {"fixture-window".into()},
+            frame_seq:match self.mode {6=>1+self.captures.load(Ordering::SeqCst) as u64,7 if self.captures.load(Ordering::SeqCst)>0=>0,_=>1},
+            frame_id:self.frame_id(),bounds_consistent:self.mode!=2}
     }
     fn capture_frame_png(&self) -> Result<Vec<u8>,String> { self.capture_render_png(None,None,None) }
     fn capture_render_png(&self,_:Option<u32>,_:Option<u32>,_:Option<f32>) -> Result<Vec<u8>,String> {
@@ -95,6 +97,31 @@ fn coherent_render_and_explicit_imported_pixels_keep_their_distinct_paths() {
     assert_eq!(imported["data"]["captureSource"],"provided_png");
     assert_eq!(host.captures.load(Ordering::SeqCst),0);
 }
+#[test]
+fn repaint_of_the_same_snapshot_is_allowed_but_frame_rollback_or_window_change_is_not() {
+    let (_dir,rt,host)=fixture(6);
+    let result=request(&rt,"golden.diff",None,json!({"expectedPngBase64":STANDARD.encode(pixels())}));
+    assert_eq!(result["ok"],true,"{result}");
+    assert_eq!(result["data"]["outcome"]["matched"],true);
+    assert_eq!(host.captures.load(Ordering::SeqCst),1);
+    for mode in [7,8] {
+        let (_dir,rt,host)=fixture(mode);
+        let result=request(&rt,"golden.diff",None,json!({"expectedPngBase64":STANDARD.encode(pixels())}));
+        assert_eq!(result["error"]["code"],"FRAME_CHANGED","{result}");
+        assert_eq!(host.captures.load(Ordering::SeqCst),1);
+    }
+}
+
+#[test]
+fn a_fresh_coherent_frame_still_reports_a_real_pixel_difference() {
+    let (_dir,rt,host)=fixture(0);
+    let expected=visual::encode_rgba_png(&image::RgbaImage::from_pixel(8,4,image::Rgba([25,0,10,255]))).unwrap();
+    let result=request(&rt,"golden.diff",None,json!({"expectedPngBase64":STANDARD.encode(expected)}));
+    assert_eq!(result["ok"],true,"{result}");
+    assert_eq!(result["data"]["outcome"]["matched"],false,"{result}");
+    assert_eq!(host.captures.load(Ordering::SeqCst),1);
+}
+
 #[test]
 fn stale_update_and_compare_preserve_reviewed_manifest_and_baseline() {
     for method in ["golden.compare","golden.update"] {
