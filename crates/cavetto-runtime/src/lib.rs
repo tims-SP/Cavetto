@@ -1861,13 +1861,18 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let route_id = p.get("routeId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing routeId".into(), false))?;
-                let mode = match p.get("mode").and_then(Value::as_str).unwrap_or("test_entry") {
-                    "user_navigation" => RouteEntryMode::UserNavigation,
-                    "deep_link" => RouteEntryMode::DeepLink,
-                    _ => RouteEntryMode::TestEntry,
+                let mode = match p.get("mode").map_or(Some("test_entry"), Value::as_str) {
+                    Some("user_navigation") => RouteEntryMode::UserNavigation,
+                    Some("deep_link") => RouteEntryMode::DeepLink,
+                    Some("test_entry") => RouteEntryMode::TestEntry,
+                    _ => return Err(("INVALID_ARGUMENT", "unknown navigation mode".into(), false)),
                 };
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let st = self.test_control.navigate(&ctx, route_id, json!({}), mode).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                let st = self.test_control.navigate(self.host.as_ref(), &ctx, route_id, json!({}), mode)
+                    .map_err(|e| {
+                        let code = if e.starts_with("UNSUPPORTED") { "UNSUPPORTED_CAPABILITY" } else { "TEST_CONTROL_ERROR" };
+                        (code, e, false)
+                    })?;
                 Ok((format!("navigated to {route_id} ({mode:?})"), json!({ "route": st }), vec![]))
             }
 
@@ -1881,6 +1886,50 @@ impl CavettoRuntime {
                 };
                 let def: ScenarioDefinition = serde_json::from_value(p.get("scenario").cloned().unwrap_or_else(|| p.clone()))
                     .map_err(|e| ("INVALID_SCENARIO", e.to_string(), false))?;
+                // The supervising driver owns process exit and launch. A caller's
+                // previous identity alone cannot prove a restart. Require consecutive
+                // committed leases in this store and consume the transition once.
+                let restart = matches!(def.lifecycle_policy, ScenarioLifecyclePolicy::RestartApp);
+                let _guard = restart.then(|| self.code_change.lock());
+                if restart {
+                    if req.lease_epoch != Some(s.lease_epoch) {
+                        return Err(("PERMISSION_DENIED", "restart_app requires the current lease epoch".into(), false));
+                    }
+                    let leases = self.evidence.query_events(None, None, Some("runtime.lease.acquired"), 2)
+                        .map_err(|e| ("STORE_ERROR", e, false))?;
+                    let started = self.evidence.query_events(Some(&s.session_id), None, Some("scenario.run.started"), 1)
+                        .map_err(|e| ("STORE_ERROR", e, false))?;
+                    let current = self.session.lock();
+                    current.require_role(&req.principal_id, LeaseRole::Controller, Some(s.lease_epoch))
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    let verified = match leases.as_slice() {
+                        [previous, active] => {
+                            let old = &previous.envelope.context;
+                            let new = &active.envelope.context;
+                            let from = &p["restartFrom"];
+                            let old_pid = old.runtime_process_instance_id.as_deref().and_then(SessionState::process_pid);
+                            let exited = old_pid.is_some_and(|pid| from["pid"] == pid && !is_pid_alive(pid));
+                            cfg!(any(unix, windows)) && exited
+                                && SessionState::process_pid(&s.runtime_process_instance_id) == Some(std::process::id())
+                                && previous.envelope.payload["lease_epoch"].as_u64().is_some_and(|ep| {
+                                    ep < s.lease_epoch && from.get("leaseEpoch").is_none_or(|claimed| claimed == ep)
+                                })
+                                && old.session_id.as_deref().is_some_and(|id| id != s.session_id && from["sessionId"] == id)
+                                && old.runtime_process_instance_id.as_deref().is_some_and(|id|
+                                    id != s.runtime_process_instance_id && from["processInstanceId"] == id)
+                                && new.session_id.as_ref() == Some(&s.session_id)
+                                && new.runtime_process_instance_id.as_ref() == Some(&s.runtime_process_instance_id)
+                                && new.generation_id.as_ref() == Some(&current.generation_id)
+                                && active.envelope.payload["lease_epoch"] == s.lease_epoch
+                                && leases.iter().all(|lease| lease.envelope.payload["principal_id"] == req.principal_id)
+                        }
+                        _ => false,
+                    };
+                    if !verified || !started.is_empty() || current.generation_num != 1 || s.generation_id != current.generation_id {
+                        return Err(("UNSUPPORTED_CAPABILITY",
+                            "restart_app requires a new process and controller lease before the first scenario".into(), false));
+                    }
+                }
                 let res = self.run_scenario(&s, &def, op_id).map_err(|e| ("SCENARIO_ERROR", e, false))?;
                 Ok((res.summary.clone(), serde_json::to_value(&res).unwrap(), vec![]))
             }
@@ -2778,6 +2827,23 @@ impl CavettoRuntime {
                 let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?;
                 if let Some(ref ex) = existing {
                     if ex.kind == "fixture" {
+                        let _fixture_guard = self.test_control.lock_fixture_lifecycle();
+                        if ex.session_id.as_deref() != Some(&s.session_id)
+                            || ex.generation_id.as_deref() != Some(&s.generation_id)
+                        {
+                            return Err(("PERMISSION_DENIED", "Fixture belongs to another session or generation".into(), false));
+                        }
+                        // A name can be reused. Even a forced rollback must still own
+                        // the live binding, including before the next expiry sweep.
+                        let expired = ex.expires_utc.as_deref().is_some_and(|deadline| {
+                            chrono::DateTime::parse_from_rfc3339(deadline)
+                                .map_or(true, |at| chrono::Utc::now() >= at)
+                        });
+                        if expired || ex.status != "active"
+                            || self.test_control.fixture_identity(&ex.target_id).as_deref() != Some(iv_id)
+                        {
+                            return Err(("STALE_INTERVENTION", "Fixture is no longer active or was replaced".into(), false));
+                        }
                         self.host.remove_host_override(&ex.target_id).map_err(|e| {
                             ("REVOKE_FAILED", format!("host failed to rollback fixture '{}': {e}", ex.target_id), false)
                         })?;
@@ -4993,8 +5059,8 @@ impl CavettoRuntime {
                     }
                 }
                 "navigate" => {
-                    let route = step.target_id.as_deref().unwrap_or("/");
-                    match self.test_control.navigate(&ctx, route, json!({}), RouteEntryMode::TestEntry) {
+                    let route = step.target_id.as_deref().unwrap_or_default();
+                    match self.test_control.navigate(self.host.as_ref(), &ctx, route, json!({}), RouteEntryMode::TestEntry) {
                         Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
                             step_index: idx,
                             action: step.action.clone(),
@@ -5009,7 +5075,7 @@ impl CavettoRuntime {
                                 action: step.action.clone(),
                                 target_id: Some(route.to_string()),
                                 point: step.point,
-                                status: "failed".into(),
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
                                 message: Some(e),
                             });
                             aborted_steps = true;
@@ -5482,6 +5548,7 @@ mod clipboard_tests;
 
 #[cfg(test)]
 mod tests {
+    mod scenario_actions;
     use super::*;
     use cavetto_capability_gateway::{LinuxHostBackend, NetworkGateway};
     use cavetto_evidence_store::SqliteEvidenceStore;
@@ -7462,6 +7529,124 @@ mod tests {
             assert_eq!(assertions[1]["actual"], expected_exists, "{result}");
             assert_eq!(assertions[1]["status"], if expected_exists { "passed" } else { "failed" }, "{result}");
         }
+    }
+
+    fn fixture_session() -> (TempDir, Arc<MockHost>, Arc<CavettoRuntime>) {
+        let host = Arc::new(MockHost::new(true));
+        let (dir, rt) = make_runtime_with_host(host.clone());
+        assert_eq!(fixture_rpc(&rt, "session.lease.acquire", json!({}))["ok"], true);
+        (dir, host, rt)
+    }
+
+    fn fixture_rpc(rt: &CavettoRuntime, method: &str, params: Value) -> Value {
+        rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "owner".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        })
+    }
+
+    fn apply_fixture(rt: &CavettoRuntime, value: &str, ttl: Option<u64>) -> Value {
+        let applied = fixture_rpc(rt, "fixture.apply", json!({
+            "fixtureId": "same", "data": {"value": value}, "ttlSeconds": ttl
+        }));
+        assert_eq!(applied["ok"], true);
+        json!({"interventionId": applied["data"]["intervention"]["intervention_id"].as_str().unwrap()})
+    }
+
+    fn assert_fixture(rt: &CavettoRuntime, host: &MockHost, handle: &Value, value: &str) {
+        let data = json!({"value": value});
+        let fixtures = rt.test_control.fixtures();
+        assert_eq!(fixtures.len(), 1);
+        assert_eq!(fixtures[0].data, data);
+        assert_eq!(rt.test_control.fixture_identity("same").as_deref(), handle["interventionId"].as_str());
+        assert_eq!(host.fixture_values.lock().get("same"), Some(&data));
+    }
+
+    fn assert_fixture_error(reply: Value, code: &str) {
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["error"]["code"], code);
+        assert_eq!(reply["error"]["retryable"], false);
+    }
+
+    #[test]
+    fn l88_fixture_rollback_preserves_replacement() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        let b = apply_fixture(&rt, "B", None);
+        assert_ne!(a, b);
+        let reply = fixture_rpc(&rt, "intervention.rollback", a.clone());
+        assert_fixture(&rt, &host, &b, "B");
+        assert_fixture_error(reply, "STALE_INTERVENTION");
+        assert_eq!(fixture_rpc(&rt, "intervention.revoke", a.clone())["ok"], true);
+        let forced = json!({"interventionId": a["interventionId"], "force": true});
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", forced), "STALE_INTERVENTION");
+        assert_eq!(fixture_rpc(&rt, "intervention.inspect", a)["data"]["intervention"]["status"], "revoked");
+        assert_fixture(&rt, &host, &b, "B");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_rejects_previous_generation() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        let reload = fixture_rpc(&rt, "app.reload", json!({}));
+        assert_eq!(reload["ok"], true);
+        assert_ne!(reload["data"]["old_generation"], reload["data"]["new_generation"]);
+        let b = apply_fixture(&rt, "B", None);
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a), "PERMISSION_DENIED");
+        assert_fixture(&rt, &host, &b, "B");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_once() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        let reply = fixture_rpc(&rt, "intervention.rollback", a.clone());
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["data"]["intervention"]["status"], "rolled_back");
+        assert!(rt.test_control.fixtures().is_empty());
+        assert!(host.fixture_values.lock().is_empty());
+        *host.fixture_remove_error.lock() = true;
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a), "STALE_INTERVENTION");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_rejects_expiry_before_and_after_cleanup() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", Some(0));
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a.clone()), "STALE_INTERVENTION");
+        let b = apply_fixture(&rt, "B", None);
+        assert_eq!(fixture_rpc(&rt, "intervention.list", json!({}))["ok"], true);
+        assert_eq!(fixture_rpc(&rt, "intervention.inspect", a.clone())["data"]["intervention"]["status"], "expired");
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a), "STALE_INTERVENTION");
+        assert_fixture(&rt, &host, &b, "B");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_host_failure_receipts() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        *host.fixture_install_error.lock() = true;
+        let failed = fixture_rpc(&rt, "fixture.apply", json!({"fixtureId":"same","data":{"value":"B"}}));
+        assert_fixture_error(failed, "FIXTURE_APPLY_FAILED");
+        let records = fixture_rpc(&rt, "intervention.list", json!({}));
+        let items = records["data"]["interventions"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|r| r["status"] == "failed" && r["target_id"] == "same"));
+        assert_fixture(&rt, &host, &a, "A");
+        *host.fixture_remove_error.lock() = true;
+        let remove = fixture_rpc(&rt, "fixture.remove", json!({"fixtureId": "same"}));
+        assert_fixture_error(remove, "REVOKE_FAILED");
+        assert_fixture(&rt, &host, &a, "A");
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a.clone()), "REVOKE_FAILED");
+        assert_fixture(&rt, &host, &a, "A");
+        assert_eq!(fixture_rpc(&rt, "intervention.inspect", a.clone())["data"]["intervention"]["status"], "active");
+        *host.fixture_remove_error.lock() = false;
+        assert_eq!(fixture_rpc(&rt, "intervention.rollback", a)["ok"], true);
+        assert!(rt.test_control.fixtures().is_empty());
+        assert!(host.fixture_values.lock().is_empty());
     }
 
     #[test]
