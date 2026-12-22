@@ -22,7 +22,7 @@ BASE_CONTROLS = (
 DATA_CONTROLS = (
     "showcase-menubar", "showcase-navmenu", "showcase-sidebar", "showcase-collapsible",
     "showcase-accordion", "showcase-tabs", "showcase-select", "showcase-combobox",
-    "showcase-command", "showcase-scrollarea", "showcase-carousel", "showcase-resizable",
+    "showcase-command-trigger", "showcase-scrollarea", "showcase-carousel", "showcase-resizable",
     "showcase-table", "showcase-datatable-vlist", "showcase-calendar", "showcase-datepicker",
     "showcase-pagination", "showcase-chart", "showcase-message", "showcase-bubble",
     "showcase-codeblock", "showcase-trace", "showcase-msgscroller", "showcase-attachment",
@@ -265,15 +265,24 @@ def intersects(viewport, rect):
                for pos, size in (("x", "width"), ("y", "height")))
 
 
-def verify_controls(coverage, viewport, scrolls):
+def verify_controls(coverage, viewport, scrolls, *, legacy=False, window=None):
     check_bounds("showcase-scroll-body", viewport)
     expected = {*BASE_CONTROLS, *DATA_CONTROLS, *DEVICE_CONTROLS, "p0-vector-canvas"}
+    command = {"showcase-command", "showcase-command-input", "showcase-command-list"}
+    if legacy:
+        expected.remove("showcase-command-trigger")
+        expected.add("showcase-command")
+    elif window is not None:
+        check_bounds("window", window)
+        expected.update(command)
     missing = expected.difference(coverage)
     if missing:
         raise AssertionError(f"Unobserved UI Kit controls: {sorted(missing)}")
     for name, rect in coverage.items():
         check_bounds(name, rect)
-        if name not in ("showcase-shell-titlebar", "showcase-statusbar") and not intersects(viewport, rect):
+        # Sheet is attached to the window, outside the scroll body's clip.
+        clip = window if window is not None and not legacy and name in command else viewport
+        if name not in ("showcase-shell-titlebar", "showcase-statusbar") and not intersects(clip, rect):
             raise AssertionError(f"Control outside the viewport: {name}")
     point = [viewport["x"] + 1, viewport["y"] + viewport["height"] / 2]
     for event in scrolls:
