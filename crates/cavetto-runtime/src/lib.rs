@@ -1910,7 +1910,9 @@ impl CavettoRuntime {
                             let exited = old_pid.is_some_and(|pid| from["pid"] == pid && !is_pid_alive(pid));
                             cfg!(any(unix, windows)) && exited
                                 && SessionState::process_pid(&s.runtime_process_instance_id) == Some(std::process::id())
-                                && previous.envelope.payload["lease_epoch"].as_u64().is_some_and(|ep| ep < s.lease_epoch)
+                                && previous.envelope.payload["lease_epoch"].as_u64().is_some_and(|ep| {
+                                    ep < s.lease_epoch && from.get("leaseEpoch").is_none_or(|claimed| claimed == ep)
+                                })
                                 && old.session_id.as_deref().is_some_and(|id| id != s.session_id && from["sessionId"] == id)
                                 && old.runtime_process_instance_id.as_deref().is_some_and(|id|
                                     id != s.runtime_process_instance_id && from["processInstanceId"] == id)
