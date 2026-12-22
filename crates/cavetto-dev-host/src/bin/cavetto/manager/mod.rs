@@ -67,6 +67,7 @@ struct Manager {
     dialog: Option<FileDialog>,
     children: BTreeMap<String, Child>,
     notice: String,
+    pending_uninstall_receipt: Option<&'static str>,
     error: bool,
 }
 
@@ -85,6 +86,7 @@ impl Manager {
             dialog: None,
             children: BTreeMap::new(),
             notice: String::new(),
+            pending_uninstall_receipt: None,
             error: false,
         })
     }
@@ -97,7 +99,16 @@ impl Manager {
         self.unavailable = 0;
         (self.library, self.unavailable) = Entry::list(&self.root)?;
         self.page = Page::Library;
+        if let Some(receipt) = self.pending_uninstall_receipt.take() {
+            self.notice = receipt.into();
+        }
         Ok(())
+    }
+
+    fn refresh_after_uninstall(&mut self, receipt: &'static str) -> Result<()> {
+        // The uninstall already committed. Retry only the inventory read.
+        self.pending_uninstall_receipt = Some(receipt);
+        self.reload()
     }
 
     fn reload_details(&mut self, id: &str) -> Result<()> {
@@ -205,11 +216,14 @@ impl Manager {
                     .get(*index)
                     .context("Refresh the list before changing this app.")?;
                 ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
-                let destructive = change.change.destructive();
+                let kind = change.change;
                 let result = entry.apply(&self.root, change);
-                if result.is_ok() {
+                if let Ok(&receipt) = result.as_ref() {
+                    if matches!(kind, Change::Remove(_)) {
+                        return self.refresh_after_uninstall(receipt);
+                    }
                     self.reload()?;
-                } else if destructive {
+                } else if kind.destructive() {
                     // A reinstall may have replaced the reviewed record. Never
                     // reuse its row index or offer deletion from the old card.
                     let id = entry.status.id.clone();

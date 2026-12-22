@@ -699,6 +699,9 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
             Page::Library => tree.library(root, manager),
             Page::Registry(browser) => tree.registry(root, browser, &manager.library),
             Page::Unavailable => {
+                if let Some(receipt) = manager.pending_uninstall_receipt {
+                    tree.text(root, receipt, 15, SUCCESS);
+                }
                 tree.text(root, "The application list could not be loaded.", 15, DIM);
                 let row = tree.row(root);
                 tree.button(row, "Try again", Action::Library, Tone::Primary);
