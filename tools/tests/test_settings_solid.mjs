@@ -10,13 +10,65 @@ const green=true;
 const tmp=await fs.mkdtemp(path.join(process.env.TMPDIR || "/tmp","settings-solid-test-"));
 try {
  const entry=tmp+"/entry.js";
- await fs.writeFile(entry,`import '${repo}/apps/settings-solid/main.tsx';import {getRoot,findById,getText} from '${repo}/shared/scene.js';globalThis.__L79={node:id=>{const node=findById(getRoot(),id);return node?{attrs:node.attrs,text:getText(node)}:null;}};`);
+ await fs.writeFile(entry,`import '${repo}/apps/settings-solid/main.tsx';import {auditPage} from '${repo}/apps/settings-solid/App.tsx';import {getRoot,findById,getText} from '${repo}/shared/scene.js';globalThis.__L79={auditPage,node:id=>{const node=findById(getRoot(),id);return node?{attrs:node.attrs,text:getText(node)}:null;}};`);
  const result=await build({entryPoints:[entry],write:false,bundle:true,platform:"neutral",format:"iife",conditions:["development","browser","module","default"],define:{"process.env.NODE_ENV":'"development"'},plugins:[solidPlugin(false,repo+"/renderers/solid.js")]});
  const code=result.outputFiles[0].text,checks=[];
- for(const field of ['endpoint','environment','telemetry','autoRetry','reset']){
+ for(const field of ['endpoint','environment','telemetry','autoRetry','reset','auditPagination']){
   let state={};const ctx={console,setTimeout,clearTimeout,queueMicrotask,Promise,performance,TextEncoder,Uint8Array,ArrayBuffer,process:{env:{NODE_ENV:'development'}},cavettoEmit:()=>{},__cavettoInspectorPublish:(_module,value)=>{state=value;}};ctx.globalThis=ctx;ctx.self=ctx;vm.createContext(ctx);vm.runInContext(code,ctx);
   const settle=async()=>{await new Promise(r=>setTimeout(r,10));await ctx.__cavettoTick?.();};await settle();const event=async(id,type='click',extra={})=>{assert.ok(ctx.__L79.node(id),id+' exists');ctx.__cavettoDispatchEvent({publicId:id,eventType:type,...extra});await settle();};
   try{
+   if (field === 'auditPagination') {
+    // The built-in 60-record sample has no partial or empty page.
+    const project = (rows, page) => JSON.parse(JSON.stringify(ctx.__L79.auditPage(rows, page)));
+    assert.deepEqual(project([], 6), {page: 1, totalPages: 0, rows: []});
+    const sample = Array.from({ length: 21 }, (_, index) => index + 1);
+    assert.deepEqual(project(sample, 6), {page: 3, totalPages: 3, rows: [21]});
+
+    const pageStatus = () => ctx.__L79.node('audit-pagination-status').text;
+    const row = number => ctx.__L79.node('audit-table-row-row-' + number);
+    const mountedRows = () => Array.from({ length: 60 }, (_, index) => index + 1)
+      .filter(number => row(number));
+    const expectRows = first => {
+      assert.equal(ctx.__L79.node('audit-table-vlist').attrs.itemCount, 10);
+      assert.deepEqual(mountedRows(), Array.from({ length: 10 }, (_, index) => first + index));
+      assert.ok(row(first).text.startsWith(String(first)));
+    };
+
+    await event('main-tabs-data');
+    assert.equal(pageStatus(), 'Page 1 / 6');
+    assert.equal(ctx.__L79.node('audit-pagination-prev').attrs.disabled, true);
+    await event('audit-pagination-next');
+    assert.equal(pageStatus(), 'Page 2 / 6');
+    assert.equal(row(1), null, 'Next must retire page one rows');
+    expectRows(11);
+
+    await event('main-tabs-settings');
+    await event('main-tabs-data');
+    assert.equal(pageStatus(), 'Page 2 / 6');
+    expectRows(11);
+
+    await event('audit-table-sort-seq');
+    assert.equal(pageStatus(), 'Page 2 / 6');
+    expectRows(41);
+    await event('audit-table-sort-seq');
+    expectRows(11);
+
+    for (let current = 3; current <= 6; current++) {
+      await event('audit-pagination-next');
+      assert.equal(pageStatus(), 'Page ' + current + ' / 6');
+      expectRows((current - 1) * 10 + 1);
+    }
+    assert.equal(ctx.__L79.node('audit-pagination-next').attrs.disabled, true);
+    await event('audit-pagination-next');
+    assert.equal(pageStatus(), 'Page 6 / 6');
+    expectRows(51);
+
+    await event('audit-pagination-prev');
+    assert.equal(pageStatus(), 'Page 5 / 6');
+    expectRows(41);
+    checks.push({field,passed:true,pages:6,rowsPerPage:10});
+    continue;
+   }
    await event('env-select-trigger');await event('env-select-option-production');assert.equal(state.selectedEnv,'production');assert.match(ctx.__L79.node('env-select-trigger').text,/Production/);
    await event('save-settings-btn');assert.equal(state.saveState,'fault');assert.equal(state.retryCount,1);await event('retry-save-btn');assert.equal(state.saveState,'saved');assert.equal(state.retryCount,2);assert.ok(ctx.__L79.node('saved-toast'));
    if(field==='reset'){

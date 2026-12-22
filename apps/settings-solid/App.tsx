@@ -34,12 +34,21 @@ import {
 
 type ThemeName = "dark" | "light";
 
+const AUDIT_PAGE_SIZE = 10;
+
 const AUDIT_ROWS = Array.from({ length: 60 }, (_, i: number) => ({
   id: `row-${i + 1}`,
   seq: String(i + 1),
   event: i % 3 === 0 ? "settings.saved" : i % 3 === 1 ? "capability.eval" : "network.egress",
   status: i % 5 === 0 ? "retried" : "ok",
 }));
+
+export function auditPage<T>(rows: readonly T[], requestedPage: number): { page: number; totalPages: number; rows: T[] } {
+  const totalPages = Math.ceil(rows.length / AUDIT_PAGE_SIZE);
+  const page = Math.max(1, Math.min(requestedPage, totalPages));
+  const start = (page - 1) * AUDIT_PAGE_SIZE;
+  return { page, totalPages, rows: rows.slice(start, start + AUDIT_PAGE_SIZE) };
+}
 
 export default function App() {
   const [theme, setTheme] = createSignal<ThemeName>("dark");
@@ -138,6 +147,7 @@ export default function App() {
   syncInspector();
   const t = createMemo(() => themes[theme()] ?? themes.dark);
   const sortedRows = createMemo(() => (sortAsc() ? AUDIT_ROWS : [...AUDIT_ROWS].reverse()));
+  const visibleAudit = createMemo(() => auditPage(sortedRows(), page()));
 
   return (
     <column
@@ -278,10 +288,14 @@ export default function App() {
                 { key: "event", header: "Event" },
                 { key: "status", header: "Outcome" },
               ]}
-              rows={sortedRows()}
+              rows={visibleAudit().rows}
               onSort={() => setSortAsc((a) => !a)}
             />
-            <Pagination id="audit-pagination" page={page()} totalPages={6} onPageChange={setPage} />
+            <Show when={visibleAudit().totalPages === 0}>
+              <label id="audit-empty">No audit records</label>
+            </Show>
+            <Pagination id="audit-pagination" page={visibleAudit().page}
+              totalPages={visibleAudit().totalPages} onPageChange={setPage} />
           </column>
           <column width={260} gap={8}>
             <Card id="chart-card" theme={theme()} title="Frame & JSI Latency">
