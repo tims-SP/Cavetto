@@ -128,6 +128,8 @@ pub enum DesktopRequest {
     ProviderAccess(super::ProviderAccessRequest),
     Reader(super::FeedRequest),
     Books(super::BooksUpdateRequest),
+    #[cfg(target_os = "android")]
+    AndroidImagesCamera(super::AndroidImagesCameraUpdateRequest),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -372,6 +374,10 @@ impl Workspace {
         event: &HostEvent,
         action: &Action,
     ) -> Result<Option<DesktopRequest>, String> {
+        #[cfg(target_os = "android")]
+        if let Some(request) = self.images_camera_update_request(owner, event, action)? {
+            return Ok(Some(DesktopRequest::AndroidImagesCamera(request)));
+        }
         if let Some(request) = self.books_update_request(owner, event, action)? {
             return Ok(Some(DesktopRequest::Books(request)));
         }

@@ -31,6 +31,8 @@ interface ImageState {
   selected?: string | null;
   status?: string;
   cameraAvailable?: boolean;
+  // Emitted only by the Android host for its exact legacy Images installation.
+  cameraUpdate?: "available" | "confirm" | null;
   receipt?: Record<string, unknown> | null;
 }
 
@@ -161,6 +163,20 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Image library</Heading>
         <row align="center" gap={8} flexWrap={true}>
+          <Show when={state().cameraUpdate === "available"}>
+            <Action id="image-camera-update-review" compact onClick={() => request("review_images_camera_update")}>
+              Check camera upgrade
+            </Action>
+          </Show>
+          <Show when={state().cameraUpdate === "confirm"}>
+            <label>Update Images camera declarations? Your library stays. Camera access needs a separate confirmation.</label>
+            <Action id="image-camera-update-confirm" compact onClick={() => request("confirm_images_camera_update")}>
+              Update Images
+            </Action>
+            <Action id="image-camera-update-cancel" compact onClick={() => request("cancel_images_camera_update")}>
+              Cancel update
+            </Action>
+          </Show>
           <Show when={state().cameraAvailable}>
             <Action id="image-camera" compact onClick={() => request("images_capture")}>Take photo</Action>
           </Show>
