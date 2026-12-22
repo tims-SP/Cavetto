@@ -612,9 +612,11 @@ function updateWatchFeedback(stage) {
   if (badge.textContent === label) return;
   badge.textContent = label;
   badge.hidden = !label;
+  // Match the SDK terminal's Web Preview address without copying query or fragment data.
+  const terminal = `the terminal for ${window.location.origin}/`;
   help.textContent = stage === "build"
-    ? "Still showing the previous build. Check the terminal, fix the error and save again."
-    : label ? "The last save could not reload automatically. Check the terminal and save again." : "";
+    ? `Still showing the previous build. Check ${terminal} and fix the error before saving again.`
+    : label ? `The last save could not reload automatically. Check ${terminal} and save again.` : "";
   help.hidden = !label;
 }
 
