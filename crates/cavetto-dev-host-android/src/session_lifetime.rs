@@ -1,0 +1,145 @@
+//! Android Session admission and off-UI final resource ownership.
+use std::sync::{mpsc, Arc, Mutex};
+
+pub(crate) struct Admission(Mutex<bool>);
+
+impl Admission {
+    pub(crate) fn new() -> Self {
+        Self(Mutex::new(true))
+    }
+
+    // Only enqueue work here; never wait for JS or call back into the UI.
+    pub(crate) fn run<T>(&self, enqueue: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let open = self
+            .0
+            .lock()
+            .map_err(|_| "session admission poisoned".to_owned())?;
+        if !*open {
+            return Err("session retired".into());
+        }
+        enqueue()
+    }
+
+    pub(crate) fn retire(&self) {
+        *self.0.lock().unwrap_or_else(|error| error.into_inner()) = false;
+    }
+}
+
+// Start before creating a HostLifetime. The worker retains the resource slot
+// until the release sender disconnects, so Drop never sends/owns a resource
+// whose failed delivery could synchronously join a JS worker on the UI thread.
+pub(crate) struct Retirement<T: Send + 'static> {
+    slot: Arc<Mutex<Option<T>>>,
+    release: Option<mpsc::Sender<()>>,
+}
+
+impl<T: Send + 'static> Retirement<T> {
+    pub(crate) fn new() -> std::io::Result<Self> {
+        let slot = Arc::new(Mutex::new(None));
+        let worker_slot = Arc::clone(&slot);
+        let (release, wait) = mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .name("cavetto-session-retire".into())
+            .spawn(move || {
+                let _ = wait.recv();
+                let resource = worker_slot
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .take();
+                drop(resource);
+            })?;
+        Ok(Self {
+            slot,
+            release: Some(release),
+        })
+    }
+
+    // Reject replacement without dropping either resource on this thread.
+    pub(crate) fn attach(&mut self, resource: T) -> Result<(), T> {
+        let mut slot = self.slot.lock().unwrap_or_else(|error| error.into_inner());
+        if slot.is_some() {
+            return Err(resource);
+        }
+        *slot = Some(resource);
+        Ok(())
+    }
+}
+
+impl<T: Send + 'static> Drop for Retirement<T> {
+    fn drop(&mut self) {
+        drop(self.release.take());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+
+    #[test]
+    fn retired_admission_rejects_without_running_and_other_session_stays_open() {
+        let old = Admission::new();
+        let new = Admission::new();
+        assert_eq!(old.run(|| Ok(7)), Ok(7));
+        old.retire();
+        old.retire();
+        assert_eq!(
+            old.run::<()>(|| panic!("retired enqueue")),
+            Err("session retired".into())
+        );
+        assert_eq!(new.run(|| Ok(9)), Ok(9));
+    }
+
+    #[test]
+    fn retirement_serializes_with_in_flight_enqueue() {
+        let admission = Arc::new(Admission::new());
+        let (entered, started) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let worker_admission = Arc::clone(&admission);
+        let worker = thread::spawn(move || {
+            worker_admission.run(|| {
+                entered.send(()).unwrap();
+                wait.recv().unwrap();
+                Ok(())
+            })
+        });
+        started.recv().unwrap();
+        let retiring = Arc::clone(&admission);
+        let retire = thread::spawn(move || retiring.retire());
+        release.send(()).unwrap();
+        assert_eq!(worker.join().unwrap(), Ok(()));
+        retire.join().unwrap();
+        assert!(admission.run(|| Ok(())).is_err());
+    }
+
+    struct Resource(mpsc::Sender<thread::ThreadId>);
+    impl Drop for Resource {
+        fn drop(&mut self) {
+            self.0.send(thread::current().id()).unwrap();
+        }
+    }
+
+    #[test]
+    fn final_resource_is_dropped_once_off_the_releasing_thread() {
+        let (done, received) = mpsc::channel();
+        let mut owner = Retirement::new().unwrap();
+        assert!(owner.attach(Resource(done)).is_ok());
+        assert!(received.try_recv().is_err());
+        drop(owner);
+        assert_ne!(received.recv().unwrap(), thread::current().id());
+        assert!(received.recv().is_err());
+    }
+
+    #[test]
+    fn empty_owner_and_rejected_replacement_preserve_ownership() {
+        drop(Retirement::<Resource>::new().unwrap());
+        let (done, received) = mpsc::channel();
+        let mut owner = Retirement::new().unwrap();
+        assert!(owner.attach(Resource(done.clone())).is_ok());
+        let rejected = owner.attach(Resource(done)).err().unwrap();
+        drop(rejected);
+        assert_eq!(received.recv().unwrap(), thread::current().id());
+        drop(owner);
+        assert_ne!(received.recv().unwrap(), thread::current().id());
+    }
+}

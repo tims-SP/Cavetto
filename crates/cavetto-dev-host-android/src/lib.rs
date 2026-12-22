@@ -3,8 +3,12 @@
 #[cfg(target_os = "android")]
 rune::android_main!(android_entry::start);
 
+#[cfg(any(target_os = "android", test))]
+mod session_lifetime;
+
 #[cfg(target_os = "android")]
 mod android_entry {
+    use super::session_lifetime::{Admission, Retirement};
     use cavetto_dev_host::{start_host, BundleSource, HostLifetime, JsQueue};
     use cavetto_rune_host_renderer::RuneUiBackend;
     use cavetto_scene_mutation::{
@@ -19,11 +23,22 @@ mod android_entry {
 
     // The JNI entry returns before the first Surface exists. Tie both server
     // and JS ownership to the Rune view rather than a stack-local variable.
-    struct Session {
+    struct Resources {
         #[cfg(feature = "control-server")]
         _control: Option<cavetto_dev_host::control::ControlServer>,
         _runtime: HostLifetime,
+    }
+
+    struct Session {
+        admission: Admission,
+        _resources: Retirement<Resources>,
         queue: JsQueue,
+    }
+
+    impl Drop for Session {
+        fn drop(&mut self) {
+            self.admission.retire();
+        }
     }
 
     impl UiEventSink for Session {
@@ -33,7 +48,8 @@ mod android_entry {
             scene: &Scene,
             events: Vec<HostEvent>,
         ) -> Result<(), String> {
-            self.queue.dispatch_native_events(generation, scene, events)
+            self.admission
+                .run(|| self.queue.dispatch_native_events(generation, scene, events))
         }
 
         fn dispatch_events(
@@ -42,7 +58,20 @@ mod android_entry {
             events: Vec<HostEvent>,
             reply: Option<Sender<Result<(), String>>>,
         ) -> Result<(), String> {
-            self.queue.dispatch_events(generation, events, reply)
+            let rejected_reply = reply.clone();
+            let mut admitted = false;
+            let result = self.admission.run(|| {
+                admitted = true;
+                self.queue.dispatch_events(generation, events, reply)
+            });
+            if !admitted {
+                if let Err(error) = &result {
+                    if let Some(reply) = rejected_reply {
+                        let _ = reply.send(Err(error.clone()));
+                    }
+                }
+            }
+            result
         }
     }
 
@@ -78,6 +107,16 @@ mod android_entry {
             data_dir.display()
         ));
 
+        // A thread creation failure must occur before there is a runtime to join.
+        let mut resources = match Retirement::<Resources>::new() {
+            Ok(resources) => resources,
+            Err(error) => {
+                log_info(&format!(
+                    "CAVETTO_ANDROID_DEV_ERROR:session_reaper: {error}"
+                ));
+                return;
+            }
+        };
         let init = match start_host(
             BundleSource::EmbeddedFramework {
                 framework: framework.clone(),
@@ -111,11 +150,23 @@ mod android_entry {
                     server
                 }
                 Err(error) => {
+                    // Preserve off-UI ownership even on control setup failure.
+                    let _ = resources.attach(Resources {
+                        _control: None,
+                        _runtime: init.lifetime,
+                    });
                     log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:control: {error}"));
                     return;
                 }
             }
         };
+        // This fresh owner is attached once; all following early returns retire
+        // the control server and runtime on its already-running worker.
+        let _ = resources.attach(Resources {
+            #[cfg(feature = "control-server")]
+            _control,
+            _runtime: init.lifetime,
+        });
         if let Err(error) = init.ui_backend.run_window(
             UiWindowSpec {
                 title: "cavetto-dev-host-android".to_string(),
@@ -125,9 +176,8 @@ mod android_entry {
             },
             init.shared,
             Arc::new(Session {
-                #[cfg(feature = "control-server")]
-                _control,
-                _runtime: init.lifetime,
+                admission: Admission::new(),
+                _resources: resources,
                 queue: init.js_tx,
             }),
             init.wake_rx,
