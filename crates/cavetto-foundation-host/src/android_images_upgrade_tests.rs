@@ -64,10 +64,25 @@ fn android_images_request_expires_on_publication_reinstall_or_retirement() -> Re
         assert!(!request.matches(42, None));
     }
     let request = AndroidImagesCameraUpdateRequest { intent: AndroidImagesCameraIntent::Confirm, caller: old.clone(), revision: 42 };
+    let data = core.data_dir(&old)?;
+    fs::write(data.join("retained.txt"), b"retained image state")
+        .map_err(|error| error.to_string())?;
+    // Importing identical bytes is a no-op, not a reinstall of a running app.
+    core.uninstall_tiered("images", UninstallLevel::RetainAppData)?;
+    assert!(!old.is_live());
+    assert!(!request.matches(42, Some(&old)));
     let new = install(&mut core, android_images_manifest(1)?, b"images:images:foundation")?;
+    assert_eq!(core.data_dir(&new)?, data);
+    assert_eq!(fs::read(data.join("retained.txt")).map_err(|error| error.to_string())?,
+        b"retained image state");
     assert!(!request.matches(42, Some(&new)));
     assert!(android_images_installation(&core, &new).as_ref() != Some(&review));
+    let retirement = AndroidImagesCameraUpdateRequest {
+        intent: AndroidImagesCameraIntent::Confirm, caller: new.clone(), revision: 42,
+    };
+    assert!(retirement.matches(42, Some(&new)));
     core.close("images");
+    assert!(!retirement.matches(42, Some(&new)));
     assert!(!request.matches(42, Some(&old)));
     Ok(())
 }
