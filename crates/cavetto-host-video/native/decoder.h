@@ -19,6 +19,8 @@ CvDecoder *cv_open(int64_t length);
 /* read and its context must remain valid until cv_close, including during seek.
  * Return the number of bytes read, zero for EOF or a negative value on error. */
 CvDecoder *cv_open_io(int64_t length, CvRead read, void *opaque);
+/* Inspect decoded picture timing without producing pixels or decoding audio. */
+CvDecoder *cv_open_video_probe_io(int64_t length, CvRead read, void *opaque);
 /* Exclusive end of the most recent CV_VIDEO output, before the next read. */
 int64_t cv_video_end_us(const CvDecoder *s);
 /* Known video-track timeline end, or -1; never the container/audio duration. */
