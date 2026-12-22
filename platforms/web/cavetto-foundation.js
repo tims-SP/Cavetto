@@ -2829,10 +2829,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           offer?.status !== "conflict" || offer.copyFor !== id)) {
         throw Error("Export this image again before saving a copy.");
       }
+      let bytes, sha256;
       try {
         const png = await renderImage(await readImage(item), item.edits, "export");
-        const bytes = await png.arrayBuffer();
-        const sha256 = await digest(bytes);
+        bytes = await png.arrayBuffer();
+        sha256 = await digest(bytes);
+      } catch {
+        images.receipt = {status:"failed", reason:"source_unavailable"};
+        images.status = "Image source unavailable";
+        return persistMedia("images.json", previous, images);
+      }
+      try {
         if (copy && offer.copyDigest !== sha256) {
           images.status = "Image changed. Export PNG again before saving a copy.";
           return persistMedia("images.json", previous, images);
