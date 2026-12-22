@@ -1956,10 +1956,23 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     receipt = {status:"cancelled"};
     status = "Save cancelled";
   }
+  // The task row is historical. Only the live Files receipt attests to a
+  // local copy. Never contact a remote destination while navigating.
+  async function checkLocalCopy() {
+    const prior = receipt;
+    if (task || picker || !prior?.file || !["saved", "recovered"].includes(prior.status)) return;
+    const current = await lastSave(library, remote);
+    if (receipt !== prior || task || picker || closed) return;
+    if (current?.file === prior.file && current.sha256 === prior.sha256 &&
+        current.bytes === prior.bytes && current.status === prior.status) return;
+    receipt = {status:"unknown"};
+    status = "Save result unknown. Check Files.";
+  }
   async function apply(owner, request, gesture) {
     const {action, id, edit, provider} = request;
     if (owner === 0 && workspace && action === "workspace" && sections.includes(request.section)) {
       if (picker) cancel();
+      if (request.section === "activity" || request.section === "home") await checkLocalCopy();
       section = request.section;
       if (section === "home") active = 4;
     } else if (owner === 0 && action === "appearance") {
@@ -1968,6 +1981,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         action === "open_workspace_app" && NAMES.includes(request.app) && request.app && request.app !== "home") {
       if (failedProviders().includes(request.app)) section = "apps";
       else {
+        if (request.app === "files") await checkLocalCopy();
         active = NAMES.indexOf(request.app);
         return request.app;
       }
@@ -1992,6 +2006,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else if (owner === 0 && NAMES.includes(action) && action) {
       if (picker) cancel();
       section = "home";
+      if (action === "files" || action === "home") await checkLocalCopy();
       active = NAMES.indexOf(action);
       if (action !== "home") return action;
     } else if (owner === 1 && action === "open_feed") {
