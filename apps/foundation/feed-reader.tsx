@@ -32,14 +32,14 @@ function SubscriptionPanel(props: {
       <Show when={props.value?.available} fallback={<label color={theme().muted}>OPML is unavailable in this Host build.</label>}>
         <label id="reader-subscription-count" color={theme().ink}>{(props.value?.unavailable ? "Directory unavailable · last known " : "Saved directory · ") + (props.value?.catalog.entries.length ?? 0) + " subscriptions"}</label>
         <Action id="reader-open-opml" compact disabled={props.pending} onClick={() => props.request("open_opml")}>Preview OPML file</Action>
-        <Show when={plan()}>{selected => (
+        <Show when={plan()} keyed>{selected => (
           <column gap={6}>
-            <label id="reader-opml-preview" role="status" color={theme().ink}>{selected().added.length} new · {selected().skipped} skipped</label>
-            <For each={selected().added}>{entry => <label width="full" color={theme().ink}>{entry.title + " · " + entry.url + (entry.folder ? " · " + entry.folder : "")}</label>}</For>
+            <label id="reader-opml-preview" role="status" color={theme().ink}>{selected.added.length} new · {selected.skipped} skipped</label>
+            <For each={selected.added}>{entry => <label width="full" color={theme().ink}>{entry.title + " · " + entry.url + (entry.folder ? " · " + entry.folder : "")}</label>}</For>
             <row gap={8}>
               <Action id="reader-cancel-opml" compact disabled={props.pending} onClick={() => props.request("cancel_opml")}>Cancel import</Action>
-              <Action id="reader-confirm-opml" primary compact disabled={props.pending || !selected().added.length || !!props.value?.unavailable}
-                onClick={() => props.request("confirm_opml", {token: props.value?.preview?.token, catalog: selected().catalog})}>Import subscriptions</Action>
+              <Action id="reader-confirm-opml" primary compact disabled={props.pending || !selected.added.length || !!props.value?.unavailable}
+                onClick={() => props.request("confirm_opml", {token: props.value?.preview?.token, catalog: selected.catalog})}>Import subscriptions</Action>
             </row>
           </column>
         )}</Show>

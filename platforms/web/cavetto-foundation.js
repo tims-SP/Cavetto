@@ -2479,7 +2479,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     const opmlControl={open_opml:"reader-open-opml",confirm_opml:"reader-confirm-opml",cancel_opml:"reader-cancel-opml",export_opml:"reader-export-opml"}[action?.action];
     if (opmlControl && (owner !== 1 || events.length !== 1 || events[0].phase !== "target" ||
-        events[0].origin_node_id != null || events[0].event_type !== "click" || events[0].public_id !== opmlControl || !gesture?.())) {
+        events[0].origin_node_id != null || events[0].event_type !== "click" || events[0].public_id !== opmlControl ||
+        (action.action === "open_opml" ? typeof gesture !== "function" : !gesture?.()))) {
       throw Error("Choose the OPML action directly in Reader.");
     }
     if (action?.action === "video_play" && (owner !== 7 || events.length !== 1 ||
