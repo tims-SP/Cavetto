@@ -19,9 +19,14 @@ access = import_module("run-linux-connections")
 def recipient(view):
     label = view.node("provider-save-recipient", "file-manager")[0]
     name = label["name"]
-    require("Save v1" in name and "Generation " in name and label.get("bounds"),
-            "Missing live Files identity")
+    require("Save v1" in name and label.get("bounds"), "Missing Save provider identity")
     return name
+
+
+def files_runtime(view):
+    identity = view.click("builtin-info-files", "builtin-identity-files", "Generation ")["name"]
+    view.click("builtin-info-files", "provider-save-recipient", "file-manager")
+    return identity
 
 
 def check_profile(system, control):
@@ -67,6 +72,7 @@ def drive(options, env, *, host, cli, storage, read_file, no_files, **_):
                 view.click("provider-collect-revoke", "provider-collect-allow")
             access.connections(view, "before", collect=False, save=False)
             before = recipient(view)
+            view.report["recipientGeneration"] = files_runtime(view)
             view.click("provider-save-allow", "provider-save-confirm")
             require(recipient(view) == before, "Review changed receiver")
             view.click("provider-save-cancel", "provider-save-allow")
@@ -92,7 +98,10 @@ def drive(options, env, *, host, cli, storage, read_file, no_files, **_):
             view.click("nav-apps", "provider-save-revoke")
             access.connections(view, "reopened", collect=True, save=True)
             view.report["reopened"] = recipient(view)
-            require(view.report["reopened"] != before, "Expected a new Files VM after restart")
+            require(view.report["reopened"] == before, "Restart changed the selected provider")
+            view.report["reopenedGeneration"] = files_runtime(view)
+            require(view.report["reopenedGeneration"] != view.report["recipientGeneration"],
+                    "Expected a new Files VM after restart")
             require(saved_task(system) == task, "Restart replayed the task")
             view.click("provider-save-revoke", "provider-save-allow")
             access.connections(view, "revoked", collect=True, save=False)
