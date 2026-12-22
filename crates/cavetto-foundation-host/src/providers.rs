@@ -833,6 +833,51 @@ impl BooksState {
         self.commit(business, next)
     }
 
+    /// Bounded transport of the existing parser projection; matching belongs to Books JS.
+    pub fn read_passages(
+        &self, business: &Path, id: &str, revision: &str, offset: usize, within: usize,
+    ) -> Result<Value, String> {
+        let (record, book) = self.open(business, id)?;
+        if self.current.as_deref() != Some(id) || record.revision != revision || offset >= book.passages.len() {
+            return Err("stale book read".into());
+        }
+        let mut bytes = 0;
+        let mut fragments = Vec::new();
+        let mut position = offset;
+        let mut cursor = within;
+        while position < book.passages.len() && fragments.len() < 16 && bytes < 16 * 1024 {
+            let passage = &book.passages[position];
+            if cursor >= passage.len() || !passage.is_char_boundary(cursor) {
+                return Err("invalid book read cursor".into());
+            }
+            let budget = (16 * 1024 - bytes).min(4096);
+            let mut end = cursor;
+            for character in passage[cursor..].chars() {
+                if end - cursor + character.len_utf8() > budget { break; }
+                end += character.len_utf8();
+            }
+            if end == cursor { break; }
+            let finished = end == passage.len();
+            fragments.push(json!({"position":position,"offset":cursor,"text":&passage[cursor..end],"end":finished}));
+            bytes += end - cursor;
+            cursor = end;
+            if finished { position += 1; cursor = 0; }
+        }
+        Ok(json!({"offset":offset,"within":within,"total":book.passages.len(),
+            "next":position,"nextWithin":cursor,"passages":fragments}))
+    }
+
+    pub fn locate(&mut self, business: &Path, id: &str, revision: &str, position: usize) -> Result<(), String> {
+        let (record, book) = self.open(business, id)?;
+        if self.current.as_deref() != Some(id) || record.revision != revision || position >= book.passages.len() {
+            return Err("stale book location".into());
+        }
+        let mut next = self.clone();
+        next.positions.insert(id.to_owned(), position);
+        next.status = format!("Passage {}", position + 1);
+        self.commit(business, next)
+    }
+
     pub fn page(&mut self, business: &Path, delta: i32) -> Result<(), String> {
         let id = self.current.clone().ok_or("select a book first")?;
         let (_, book) = self.open(business, &id)?;
@@ -1443,6 +1488,49 @@ mod tests {
         assert!(home.add(dir, "news").is_err());
         assert!(!dir.join(HOME_FILE).exists());
         assert_eq!(fs::read(&source).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn book_fragment_reads_preserve_long_unicode_passages_and_revision_bound_locations() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let business = temp.path().join("business");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&business).unwrap();
+        let text = format!("Start\n🙂{}needle\nLast", "\u{301}".repeat(10_000));
+        fs::write(home.join("long.txt"), &text).unwrap();
+        let mut books = BooksState::default();
+        books.import(&business, &home, "long.txt").unwrap();
+        let id = books.current.clone().unwrap();
+        let revision = books.shelf[0].revision.clone();
+        let (_, parsed) = books.open(&business, &id).unwrap();
+        assert!(parsed.passages.iter().any(|text| text.len() > 4096));
+        let mut recovered = vec![String::new(); parsed.passages.len()];
+        let mut position = 0;
+        let mut within = 0;
+        while position < parsed.passages.len() {
+            let chunk = books.read_passages(&business, &id, &revision, position, within).unwrap();
+            let fragments = chunk["passages"].as_array().unwrap();
+            assert!(!fragments.is_empty() && fragments.len() <= 16);
+            let mut bytes = 0;
+            for fragment in fragments {
+                let text = fragment["text"].as_str().unwrap();
+                assert!(text.len() <= 4096);
+                bytes += text.len();
+                recovered[fragment["position"].as_u64().unwrap() as usize].push_str(text);
+            }
+            assert!(bytes <= 16 * 1024);
+            position = chunk["next"].as_u64().unwrap() as usize;
+            within = chunk["nextWithin"].as_u64().unwrap() as usize;
+        }
+        assert_eq!(recovered, parsed.passages);
+        assert!(books.read_passages(&business, &id, &"0".repeat(64), 0, 0).is_err());
+        assert!(books.read_passages(&business, &id, &revision, 1, 1).is_err());
+        books.locate(&business, &id, &revision, recovered.len() - 1).unwrap();
+        assert_eq!(BooksState::load(&business).unwrap().positions[&id], recovered.len() - 1);
+        let before = books.positions.clone();
+        assert!(books.locate(&business, &id, &"0".repeat(64), 0).is_err());
+        assert_eq!(books.positions, before);
     }
 
     #[test]

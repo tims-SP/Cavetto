@@ -1151,6 +1151,29 @@ function validMediaIndex(key, value) {
     records.has(id) && typeof text === "string" && text.length <= 512 * 1024);
 }
 
+// A bounded view of the existing parsed publication, never a second parser.
+export function bookReadChunk(record, id, revision, offset, within = 0) {
+  if (!record || record.id !== id || record.revision !== revision ||
+      !Number.isSafeInteger(offset) || offset < 0 || offset >= record.passages.length ||
+      !Number.isSafeInteger(within) || within < 0) throw Error("stale book read");
+  const passages = [];
+  let bytes = 0, position = offset, cursor = within;
+  const decoder = new TextDecoder("utf-8", {fatal:true});
+  while (position < record.passages.length && passages.length < 16 && bytes < 16 * 1024) {
+    const encoded = new TextEncoder().encode(record.passages[position]);
+    if (cursor >= encoded.length || (cursor > 0 && (encoded[cursor] & 0xc0) === 0x80)) throw Error("invalid book read cursor");
+    let end = Math.min(cursor + Math.min(4096, 16 * 1024 - bytes), encoded.length);
+    while (end < encoded.length && end > cursor && (encoded[end] & 0xc0) === 0x80) end--;
+    if (end === cursor) break;
+    const finished = end === encoded.length;
+    passages.push({position, offset:cursor, text:decoder.decode(encoded.subarray(cursor, end)), end:finished});
+    bytes += end - cursor;
+    cursor = end;
+    if (finished) { position++; cursor = 0; }
+  }
+  return {offset, within, total:record.passages.length, next:position, nextWithin:cursor, passages};
+}
+
 export async function foundation(boot, open, wake, validate, resources, localFiles, media) {
   const [name, profile] = JSON.parse(boot.manifest).artifact_id.split(":");
   if (name !== "shell" || !["dev", "debug", "release"].includes(profile)) {
@@ -1373,6 +1396,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   let images = await loadMedia(indexes.images);
   let books = await loadMedia(indexes.books);
+  let bookScan = null;
   let videos = await loadMedia(indexes.video);
   let videoCatalog, playbackChanged = false;
   player = createBrowserPlayer({media, engine:boot.videoEngine, owner:7, wake, async open(item) {
@@ -1523,13 +1547,37 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     });
     return updateReader();
   }
+  async function pollBookScan() {
+    const scan = bookScan;
+    if (!scan) return false;
+    let chunk;
+    try {
+      if (closed || section !== "home" || (active !== 6 && companionFor(active) !== 6) || scan.snapshot !== books || unavailable.has("books.json") || books.current !== scan.id) {
+        throw Error("book read cancelled");
+      }
+      const record = books.shelf.find(item => item.id === scan.id);
+      chunk = {...bookReadChunk(record, scan.id, scan.revision, scan.offset, scan.within),
+        id:scan.id, revision:scan.revision, token:scan.token, query:scan.query};
+      if (new TextEncoder().encode(JSON.stringify(chunk)).length > 128 * 1024) throw Error("book response too large");
+    } catch {
+      chunk = {id:scan.id, revision:scan.revision, token:scan.token, query:scan.query, error:"book read unavailable"};
+    }
+    const accepted = await message(6, {type:"book_passages", value:chunk});
+    if (closed || bookScan !== scan) return false;
+    scan.offset = chunk.next;
+    scan.within = chunk.nextWithin;
+    if (accepted !== true || chunk.error || scan.offset >= chunk.total) bookScan = null;
+    if (bookScan) requestAnimationFrame(() => { if (!closed && bookScan === scan) wake(); });
+    return true;
+  }
   async function poll() {
+    const bookChanged = await pollBookScan();
     const refreshApps = catalogChanged;
     catalogChanged = false;
     const videoChanged = playbackChanged || player.pending;
     playbackChanged = false;
     if (videoChanged) videos = await consumePlayback(videos);
-    if (!feedTask?.outcome) return observe() || refreshApps || (videoChanged && section === "home" && active === 7)
+    if (!feedTask?.outcome) return observe() || refreshApps || bookChanged || (videoChanged && section === "home" && active === 7)
       ? publish() : null;
     const {records, code} = feedTask.outcome;
     if (records) {
@@ -1985,6 +2033,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       status = "Home · Layout reset";
     } else if (owner === 5) {
       images = await updateMedia("images.json", images, applyImages, request);
+    } else if (owner === 6 && action === "books_search") {
+      const {revision, token, query} = request;
+      if (unavailable.has("books.json") || books.current !== id || typeof query !== "string" ||
+          !query || query.length > 256 || !Number.isSafeInteger(token) || token < 1) throw Error("invalid book search");
+      bookReadChunk(books.shelf.find(item => item.id === id), id, revision, 0);
+      bookScan = {id, revision, token, query, offset:0, within:0, snapshot:books};
+      requestAnimationFrame(() => { if (!closed && bookScan) wake(); });
+    } else if (owner === 6 && action === "books_cancel_search") {
+      bookScan = null;
     } else if (owner === 6) {
       books = await updateMedia("books.json", books, applyBooks, request);
     } else if (owner === 7) {
@@ -2095,6 +2152,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       books.current = id;
       books.positions[id] = Math.min(books.positions[id] || 0, record.passages.length - 1);
       books.status = "Book opened";
+    } else if (action === "books_locate") {
+      const record = books.shelf.find(book => book.id === id);
+      if (!record || books.current !== id || record.revision !== revision || !Number.isSafeInteger(position) ||
+          position < 0 || position >= record.passages.length) throw Error("stale book location");
+      books.positions[id] = position;
+      books.status = "Passage " + (position + 1);
     } else if (action === "books_page") {
       const record = books.shelf.find(book => book.id === books.current);
       if (!record) throw Error("select a book first");

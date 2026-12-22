@@ -36,11 +36,16 @@ function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board
       await tick();
       assert.equal(JSON.parse(receive({ type: "drain" })), null);
     },
-    async search(publicId: string, value: string, inputEpoch: number) {
+    async message(type: string, value: unknown) {
+      const reply = JSON.parse(receive({type, value}));
+      await tick();
+      return reply as unknown;
+    },
+    async search(publicId: string, value: string, inputEpoch: number, expected: unknown = null) {
       batches.length = 0;
       dispatch({ publicId, eventType: "input", value, inputEpoch });
       await tick();
-      assert.equal(JSON.parse(receive({ type: "drain" })), null);
+      assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected);
     },
     async load(value: unknown) {
       batches.length = 0;
@@ -793,3 +798,24 @@ await verifyImages();
 await verifyBooks();
 await verifyVideo();
 console.log("Foundation media control contracts passed");
+
+{
+  const books = open("books");
+  const id = "d".repeat(16), revision = "d".repeat(64);
+  const current = {id, revision, title:"Unexcerpted book", author:"", chapter:"Chapter", position:0, passages:18, text:"not the match", bookmarks:[]};
+  const value = {shelf:[{id, name:"long.txt", title:current.title, author:"", passages:18}], current, excerpts:[], available:[]};
+  await books.load(value);
+  await books.search("book-text-search", "hidden phrase", 101, {action:"books_cancel_search"});
+  await books.click("book-find-text", {action:"books_search", id, revision, token:1, query:"hidden phrase"});
+  const response = (offset: number, passages: string[]) => ({id, revision, token:1, query:"hidden phrase", offset,
+    within:0, total:18, next:offset + passages.length, nextWithin:0,
+    passages:passages.map((text, index) => ({position:offset + index, offset:0, text, end:true}))});
+  assert.equal(await books.message("book_passages", response(0, Array<string>(16).fill("not the match"))), true);
+  assert.equal(await books.message("book_passages", response(16, ["not this", "hidden phrase only in the final passage"])), true);
+  await books.click("book-match-next", {action:"books_locate", id, revision, position:17});
+  await books.load({...value, current:{...current, position:17, text:"hidden phrase only in the final passage"}});
+  await books.click("book-match-prev", {action:"books_locate", id, revision, position:17});
+  await books.search("book-text-search", "cancelled", 102, {action:"books_cancel_search"});
+  assert.equal(await books.message("book_passages", {id, revision, token:1, query:"hidden phrase", offset:16, total:18, passages:["old", "old"]}), false);
+  books.clean();
+}

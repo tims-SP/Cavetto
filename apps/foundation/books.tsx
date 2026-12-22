@@ -5,7 +5,12 @@ import { ReadingSize, WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
 
+import { Input } from "../../packages/ui-kit/solid/index.js";
+import { acceptBookChunk, beginBookSearch, searchText } from "./book-search.ts";
+import type { BookSearchState } from "./book-search.ts";
+
 const MAX_EXCERPTS = 500;
+let receivePassages: (value: unknown) => boolean = () => false;
 
 interface BookSummary {
   id: string;
@@ -39,6 +44,51 @@ interface BookState {
 
 start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (state, request) => {
   const [size, setSize] = createSignal(18);
+  const [query, setQuery] = createSignal("");
+  const [search, setSearch] = createSignal<BookSearchState>();
+  const [searchError, setSearchError] = createSignal("");
+  let searchToken = 0;
+  const currentSearch = () => {
+    const found = search();
+    const current = state().current;
+    return found && current && found.id === current.id && found.revision === current.revision &&
+      found.query === searchText(query()).trim() ? found : undefined;
+  };
+  function findText() {
+    const current = state().current;
+    if (!current) return;
+    try {
+      const scan = beginBookSearch(current.id, current.revision, ++searchToken, query());
+      setSearch(scan);
+      setSearchError("");
+      request("books_search", {id:scan.id, revision:scan.revision, token:scan.token, query:scan.query});
+    } catch {
+      setSearchError("Enter up to 256 characters to search this book.");
+    }
+  }
+  function changeQuery(value: string) {
+    setQuery(value);
+    setSearch(undefined);
+    setSearchError("");
+    request("books_cancel_search");
+  }
+  receivePassages = value => {
+    const prior = currentSearch();
+    if (!prior) return false;
+    const next = acceptBookChunk(prior, value);
+    if (!next) return false;
+    setSearch(next);
+    return !next.error;
+  };
+  function locateMatch(forward: boolean) {
+    const current = state().current;
+    const scan = currentSearch();
+    if (!current || !scan?.complete || scan.error || !scan.matches.length) return;
+    const position = forward
+      ? scan.matches.find(at => at > current.position) ?? scan.matches[0]
+      : scan.matches.findLast(at => at < current.position) ?? scan.matches.at(-1);
+    if (position !== undefined) request("books_locate", {id:current.id, revision:current.revision, position});
+  }
   const files = createImportCursor(() => state().available, () => state().shelf, () => state().recentImport);
   const shelf = createCursor(() => state().shelf, book => book.id, () => state().current?.id);
   const book = shelf.item;
@@ -194,6 +244,25 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 {bookmarks().marked ? "Remove bookmark" : "Bookmark"}
               </Action>
             </row>
+            <column gap={8} minWidth={0}>
+              <Input id="book-text-search" name="Search whole book" theme={theme().name}
+                placeholder="Search whole book" value={query()} onInput={changeQuery} />
+              <row gap={8} flexWrap={true}>
+                <Action id="book-find-text" onClick={findText}>Search whole book</Action>
+                <Show when={currentSearch() && !currentSearch()?.complete && !currentSearch()?.error}>
+                  <Action id="book-search-cancel" quiet onClick={() => changeQuery(query())}>Cancel search</Action>
+                </Show>
+                <Show when={currentSearch()?.complete && currentSearch()?.matches.length}>
+                  <Action id="book-match-prev" quiet onClick={() => locateMatch(false)}>Previous match</Action>
+                  <Action id="book-match-next" onClick={() => locateMatch(true)}>Next match</Action>
+                </Show>
+              </row>
+              <label id="book-text-matches" color={theme().muted}>
+                {searchError() || currentSearch()?.error || (currentSearch()?.complete
+                  ? "Matching passages · " + currentSearch()?.matches.length
+                  : currentSearch() ? "Searching whole book · " + currentSearch()?.next + " / " + currentSearch()?.total : "")}
+              </label>
+            </column>
             <column gap={6} minWidth={0}>
               <label id="book-title" fontSize={26} fontWeight="bold" color={theme().ink}>{state().current?.title}</label>
               <Show when={state().current?.author}>
@@ -268,4 +337,4 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       <MediaFeedback id="book" status={state().status} receipt={state().receipt} />
     </column>
   );
-});
+}, {book_passages:value => receivePassages(value)});

@@ -354,6 +354,9 @@ enum Action {
     BooksPage {
         delta: i32,
     },
+    BooksSearch { id: String, revision: String, token: u64, query: String },
+    BooksCancelSearch,
+    BooksLocate { id: String, revision: String, position: usize },
     BooksBookmark {
         id: String,
         position: usize,
@@ -446,7 +449,8 @@ impl Action {
             }
             (
                 BOOKS,
-                BooksPage { .. } | BooksBookmark { .. } | BooksExcerpt { .. } | BooksRemove { .. },
+                BooksPage { .. } | BooksSearch { .. } | BooksCancelSearch | BooksLocate { .. }
+                    | BooksBookmark { .. } | BooksExcerpt { .. } | BooksRemove { .. },
             ) => {
                 Some("Cannot update this book. Check the selection and free space.")
             }
@@ -597,6 +601,17 @@ fn task_to_json(snap: &cavetto_core::tasks::Snapshot) -> Value {
     })
 }
 
+struct BookScan {
+    id: String,
+    revision: String,
+    token: u64,
+    query: String,
+    offset: usize,
+    within: usize,
+    target: Target,
+    storage: AppStorageLease,
+}
+
 pub struct Workspace {
     feed: feed::Feed,
     core: Core,
@@ -618,6 +633,7 @@ pub struct Workspace {
     status: String,
     home: HomeState,
     media: MediaState,
+    book_scan: Option<BookScan>,
     #[cfg(target_os = "android")]
     camera: Option<android_camera::Session>,
     video_access: Option<AppStorageLease>,
@@ -749,6 +765,7 @@ impl Workspace {
                 status: state.status,
                 home: state.home,
                 media: std::mem::take(&mut staged.media),
+                book_scan: None,
                 #[cfg(target_os = "android")]
                 camera: None,
                 video_access: None,
@@ -923,7 +940,7 @@ impl Workspace {
         if self.camera.is_some() {
             return true;
         }
-        self.saving() || self.media.videos.has_player() || self.library.request.is_some()
+        self.saving() || self.media.videos.has_player() || self.book_scan.is_some() || self.library.request.is_some()
             || self.feed.selecting()
             || self.storage_expired()
             || self.detached_optional().is_some()
@@ -1912,6 +1929,19 @@ impl Workspace {
                 self.media.books.select(&business, &id)?;
                 self.status = format!("Books · {}", self.media.books.status);
             }
+            (BOOKS, BooksSearch { id, revision, token, query }) => {
+                if query.is_empty() || query.len() > 1024 || token == 0 || token > 9_007_199_254_740_991 {
+                    return Err("invalid book search".into());
+                }
+                self.book_scan = Some(BookScan { id, revision, token, query, offset:0, within:0,
+                    target:self.apps[&BOOKS].target, storage:operation.ok_or(provider_storage::DENIED)? });
+            }
+            (BOOKS, BooksCancelSearch) => { self.book_scan = None; }
+            (BOOKS, BooksLocate { id, revision, position }) => {
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
+                self.media.books.locate(&business, &id, &revision, position)?;
+                self.status = format!("Books · {}", self.media.books.status);
+            }
             (BOOKS, BooksPage { delta }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.media.books.page(&business, delta)?;
@@ -2049,6 +2079,38 @@ impl Workspace {
         self.status = "Save cancelled".into();
     }
 
+    fn poll_book_scan(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
+        let Some(mut scan) = self.book_scan.take() else { return Ok(false) };
+        let Some(owner) = self.apps.get(&BOOKS) else { return Ok(false) };
+        if owner.target != scan.target { return Ok(false); }
+        let result = if (self.active == BOOKS || self.companion() == Some(BOOKS))
+            && self.dashboard.section == workspace::Section::Home && scan.storage.permits(&owner.subject) {
+            self.core.data_dir(&owner.subject).and_then(|dir|
+                self.media.books.read_passages(&dir, &scan.id, &scan.revision, scan.offset, scan.within))
+        } else { Err("book read cancelled".into()) };
+        let mut chunk = match result {
+            Ok(chunk) => chunk,
+            Err(_) => json!({"error":"book read unavailable"}),
+        };
+        chunk["id"] = json!(scan.id);
+        chunk["revision"] = json!(scan.revision);
+        chunk["token"] = json!(scan.token);
+        chunk["query"] = json!(scan.query);
+        if serde_json::to_vec(&chunk).map_err(|error| error.to_string())?.len() > 128 * 1024 {
+            return Err("book read response exceeds transport limit".into());
+        }
+        let accepted = runtime.message(scan.target, &json!({"type":"book_passages", "value":chunk}))?;
+        if accepted == json!(true) && chunk.get("error").is_none() {
+            let count = chunk["passages"].as_array().map_or(0, Vec::len);
+            scan.offset = chunk["next"].as_u64().unwrap_or(0) as usize;
+            scan.within = chunk["nextWithin"].as_u64().unwrap_or(0) as usize;
+            if count > 0 && scan.offset < chunk["total"].as_u64().unwrap_or(0) as usize {
+                self.book_scan = Some(scan);
+            }
+        }
+        Ok(true)
+    }
+
     pub fn poll(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
         // A decoder transition must never starve completion of a save.
         let changed = self.poll_video();
@@ -2056,10 +2118,12 @@ impl Workspace {
         let changed = self.poll_camera() || changed;
         let library = self.poll_library();
         let feed = self.poll_feed(runtime)?;
+        let book = self.poll_book_scan(runtime)?;
         if self.poll_save()?
             || changed
             || library
             || feed
+            || book
             || self.storage_expired()
             || self.detached_optional().is_some()
         {
