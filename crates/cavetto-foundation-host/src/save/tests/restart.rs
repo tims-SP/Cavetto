@@ -301,6 +301,7 @@ fn publish(root: &Path, stage: String) -> Result<(), String> {
     )?;
     let provider = app.apps[&FILES].subject.clone();
     let caller = app.apps[&BOARD].subject.clone();
+    let recovery_access = app.save_recovery_access();
     let core = &mut app.core;
     let storage = core.hold_app_storage(&caller, ())?;
     let files_state = core.data_dir(&provider)?;
@@ -343,7 +344,7 @@ fn publish(root: &Path, stage: String) -> Result<(), String> {
     let _ = admit.send(Binding::new(
         id.clone(),
         &binding_scope,
-        access_stamp(core, &caller, &provider),
+        recovery_access,
     ));
     let mut watch = core.tasks().watch(&provider, &id)?;
     let initial = watch.recv_timeout(WAIT)?;
@@ -527,6 +528,9 @@ fn process_exit_reopens_one_terminal_task_without_replaying_the_save() -> Result
     if let Some(root) = std::env::var_os(CHILD) {
         let root = Path::new(&root);
         let stage = std::env::var(STAGE).unwrap();
+        if let Some(case) = stage.strip_prefix("mismatch-bound-") {
+            return inspect_bound_mismatch(root, case);
+        }
         if let Some(stage) = stage.strip_prefix("verify-bound-") {
             return verify_bound_recovery(root, stage);
         }
@@ -681,6 +685,217 @@ fn bound_recovery_restarts_during_verification_without_rewriting_publication() {
     child(root, "verify-bound-again", 0);
     assert_eq!(fs::read(&checkpoint).unwrap(), consumed);
     assert_unchanged();
+}
+
+fn change_save_connection(
+    app: &mut Workspace,
+    runtime: &mut Runtime,
+    change: &str,
+) -> Result<(), String> {
+    let input = gesture(
+        app,
+        &format!("provider-save-{change}"),
+        json!({"action":"provider_access","capability":"save","change":change}),
+    );
+    app.dispatch(runtime, &[input])?;
+    let Some(crate::DesktopRequest::ProviderAccess(request)) = app.take_desktop_request() else {
+        return Err("expected the host-managed Save decision".into());
+    };
+    app.apply_provider_access(runtime, request)
+}
+
+fn inspect_bound_mismatch(root: &Path, case: &str) -> Result<(), String> {
+    use crate::provider_access::Link::Save;
+
+    let spaces = StorageSpaces::unified(root);
+    let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces.clone())?;
+    let board = app.apps[&BOARD].subject.clone();
+    let files = app.apps[&FILES].subject.clone();
+    let state = app.core.data_dir(&files)?;
+    let record = read_record(&state).unwrap().unwrap();
+    let binding = record.binding.as_ref().unwrap();
+    let checkpoint = state.join("activity-save.json");
+    let original_cursor = fs::read(&checkpoint).unwrap();
+    let selected: Value = serde_json::from_slice(&original_cursor).unwrap();
+    assert_eq!(
+        selected["task"],
+        serde_json::to_value(&binding.task).unwrap()
+    );
+    let cursor: TaskCursor = serde_json::from_value(selected["cursor"].clone()).unwrap();
+
+    match case {
+        "version" => {
+            let (installation, version): (String, u64) =
+                serde_json::from_slice(&fs::read(root.join("original-role.json")).unwrap())
+                    .unwrap();
+            assert_eq!(files.installation(), installation);
+            assert_eq!(files.version(), version + 1);
+            let home = app.root.clone();
+            assert!(record.bound_status(&mut app.core, &home, &files).is_none());
+        }
+        "picker" => {
+            let original = access_stamp(&app.core, &board, &files);
+            assert_eq!(app.save_recovery_access(), binding.access);
+            let gateway = app.core.gateway(&files)?;
+            gateway.revoke(files.generation(), "file.picker")?;
+            assert!(access_stamp(&app.core, &board, &files).is_none());
+            gateway.restore_file_requests(files.generation())?;
+            let restored = access_stamp(&app.core, &board, &files);
+            assert!(restored.is_some());
+            assert_ne!(restored, original);
+        }
+        "connection" => {
+            app.set_desktop_context(
+                &mut runtime,
+                crate::DesktopContext {
+                    platform: "linux".into(),
+                    provider_access_available: true,
+                    ..crate::DesktopContext::default()
+                },
+            )?;
+            let nav = gesture(
+                &app,
+                "nav-apps",
+                json!({"action":"workspace","section":"apps"}),
+            );
+            app.dispatch(&mut runtime, &[nav])?;
+            assert!(app.provider_allowed(Save));
+            let original_decisions = access_stamp(&app.core, &board, &files);
+            assert_eq!(app.save_recovery_access(), binding.access);
+            for (change, allowed) in [("revoke", false), ("allow", false), ("confirm", true)] {
+                change_save_connection(&mut app, &mut runtime, change)?;
+                assert_eq!(app.provider_allowed(Save), allowed);
+                assert_eq!(access_stamp(&app.core, &board, &files), original_decisions);
+                assert_eq!(app.save_recovery_access().is_some(), allowed);
+            }
+            assert_ne!(app.save_recovery_access(), binding.access);
+        }
+        _ => panic!("invalid mismatch case"),
+    }
+
+    if case != "version" {
+        app.close(&mut runtime);
+        app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces)?;
+        let restarted_files = &app.apps[&FILES].subject;
+        assert_eq!(restarted_files.installation(), files.installation());
+        assert_eq!(restarted_files.version(), files.version());
+        assert!(app.provider_allowed(Save));
+    }
+    let files = app.apps[&FILES].subject.clone();
+    assert_eq!(app.core.data_dir(&files)?, state);
+    assert_eq!(fs::read(&checkpoint).unwrap(), original_cursor);
+    let tasks = app.core.tasks();
+    let snapshot = tasks.snapshot(&files, &binding.task)?;
+    assert_eq!(snapshot.status, Status::Failed(SaveError::UnknownOutcome));
+    assert!(tasks.resume(&files, &binding.task, &cursor).is_ok());
+    let row = open_activity(&mut app, &mut runtime)?;
+    assert_eq!(row["id"], &binding.task.as_str()[..8]);
+    assert_eq!(row["revision"], snapshot.revision);
+    assert_eq!(row["phase"], "unknown");
+    let view = app.workspace_state(&runtime);
+    let status = json!({
+        "receipt": view["latestSave"]["status"],
+        "updated": view["activityWatch"]["updated"],
+        "checkpoint_changed": fs::read(&checkpoint).unwrap() != original_cursor,
+    });
+    assert_eq!(app.core.tasks().history(&files)?, vec![snapshot]);
+    fs::write(
+        root.join("mismatch-result.json"),
+        serde_json::to_vec(&status).unwrap(),
+    )
+    .unwrap();
+    app.close(&mut runtime);
+    Ok(())
+}
+
+fn assert_bound_mismatch(case: &str) -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    child(root, "bound-check", EXIT);
+    let spaces = StorageSpaces::unified(root);
+    // Finish only Core's one-time Accepted → Unknown transition before comparing journals.
+    {
+        let mut core = Core::open_spaces(spaces.clone())?;
+        if case == "version" {
+            let old = crate::activate_core_app(&mut core, crate::APPS[FILES])?;
+            let mut manifest = crate::bundled_manifest(old.app())?;
+            assert_eq!(manifest.version, old.version());
+            manifest.version += 1;
+            let bytes = manifest.pack(b"file-manager:file-manager:foundation")?;
+            core.import_package(&bytes, &sha256_hex(&bytes))?;
+            fs::write(
+                root.join("original-role.json"),
+                serde_json::to_vec(&(old.installation(), old.version())).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+    let state: PathBuf =
+        serde_json::from_slice(&fs::read(root.join("files-state.json")).unwrap()).unwrap();
+    let record = read_record(&state).unwrap().unwrap();
+    let task = record.binding.unwrap().task;
+    let target = spaces.home_root.join(record.file);
+    let task_dir = spaces.system_root.join("tasks");
+    let paths = [
+        target.clone(),
+        state.join(LAST_SAVE),
+        task_dir.join(format!("{}.json", task.as_str())),
+    ];
+    let stamp = |path: &Path| {
+        let metadata = path.metadata().unwrap();
+        #[cfg(unix)]
+        let unix = {
+            use std::os::unix::fs::MetadataExt;
+            (
+                metadata.dev(),
+                metadata.ino(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+                metadata.mode(),
+            )
+        };
+        #[cfg(not(unix))]
+        let unix = ();
+        (
+            fs::read(path).unwrap(),
+            metadata.modified().unwrap(),
+            metadata.permissions().readonly(),
+            unix,
+        )
+    };
+    let before: Vec<_> = paths.iter().map(|path| stamp(path)).collect();
+    assert_eq!(before[0].0, ARTICLE);
+    let task_files = fs::read_dir(&task_dir).unwrap().count();
+    child(root, &format!("mismatch-bound-{case}"), 0);
+    assert_eq!(fs::read_dir(&task_dir).unwrap().count(), task_files);
+    assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+    for (path, before) in paths.iter().zip(before) {
+        assert_eq!(stamp(path), before, "original target or journal changed");
+    }
+    let result: Value =
+        serde_json::from_slice(&fs::read(root.join("mismatch-result.json")).unwrap()).unwrap();
+    println!("{case}: {result}; target and publication/task journals unchanged");
+    assert_eq!(
+        result["receipt"], "unknown",
+        "old request exposed a verified result"
+    );
+    Ok(())
+}
+
+#[test]
+fn bound_recovery_rejects_new_files_role_version() -> Result<(), String> {
+    assert_bound_mismatch("version")
+}
+
+#[test]
+fn bound_recovery_rejects_restored_picker_decision() -> Result<(), String> {
+    assert_bound_mismatch("picker")
+}
+
+#[test]
+fn bound_recovery_rejects_regranted_save_connection() -> Result<(), String> {
+    assert_bound_mismatch("connection")
 }
 
 #[test]

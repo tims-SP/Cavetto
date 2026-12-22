@@ -5,6 +5,7 @@ mod activity;
 use super::{
     sha256_hex,
     storage::{self, Folder, Receipt, ARTICLE_LIMIT},
+    Workspace, BOARD, FILES,
 };
 use cavetto_core::{
     storage::AppStorageLease,
@@ -85,6 +86,19 @@ fn access_stamp(core: &Core, caller: &Subject, provider: &Subject) -> Option<Str
         decision(provider, "file.picker")?,
     );
     Some(sha256_hex(&serde_json::to_vec(&proof).ok()?))
+}
+
+impl Workspace {
+    pub(super) fn save_recovery_access(&mut self) -> Option<String> {
+        let approval = self.save_recovery_approval()?;
+        let decisions = access_stamp(
+            &self.core,
+            &self.apps.get(&BOARD)?.subject,
+            &self.apps.get(&FILES)?.subject,
+        )?;
+        let proof = ("published-save-approval-v1", approval, decisions);
+        Some(sha256_hex(&serde_json::to_vec(&proof).ok()?))
+    }
 }
 
 fn scope(home: &Path, record: &LastSave, caller: &Subject, provider: &Subject) -> String {
@@ -220,6 +234,7 @@ impl SaveJournal for LibraryWriter {
     }
 }
 
+#[cfg(test)]
 pub(super) fn queue_save(
     core: &mut Core,
     caller: &Subject,
@@ -229,7 +244,7 @@ pub(super) fn queue_save(
     folder: Folder,
     data: Vec<u8>,
 ) -> Result<(TaskId, String), &'static str> {
-    queue_save_with_storage(core, caller, provider, storage, home, folder, data, None)
+    queue_save_with_storage(core, caller, provider, storage, home, folder, data, None, None)
 }
 
 // Generic additional authority for a producer's private snapshot. The existing
@@ -243,6 +258,7 @@ pub(super) fn queue_save_with_storage(
     folder: Folder,
     data: Vec<u8>,
     source: Option<(Subject, AppStorageLease)>,
+    recovery_access: Option<String>,
 ) -> Result<(TaskId, String), &'static str> {
     if !storage.permits(caller) {return Err("Board storage access expired");}
     if source.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner)) {
@@ -284,7 +300,6 @@ pub(super) fn queue_save_with_storage(
         lease: None,
     };
     let scope = scope(&writer.home, &writer.record, caller, provider);
-    let access = access_stamp(core, caller, provider);
     let id = core
         .tasks()
         .save_with_journal(
@@ -298,7 +313,7 @@ pub(super) fn queue_save_with_storage(
         .map_err(|_| "Could not start save")?;
     // A cancelled worker may already have dropped the receiver. Its task
     // remains authoritative even then.
-    let _ = admit.send(Binding::new(id.clone(), &scope, access));
+    let _ = admit.send(Binding::new(id.clone(), &scope, recovery_access));
     Ok((id, file))
 }
 
