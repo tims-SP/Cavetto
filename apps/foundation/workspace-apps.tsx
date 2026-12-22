@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, flush, For, onCleanup, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, applications, DestinationAction, Heading, searchKey, theme } from "./app.tsx";
 import { Box, canOpenApplication, providerVersion, runtimeIdentity, type Connection, type PaneProps } from "./workspace-ui.tsx";
@@ -200,13 +200,22 @@ function connections(state: PaneProps["state"]) {
   const access = state.workspace?.access;
   if (!access || access.unreadable) return [];
   const saves = access.links.filter(link => link.capability === "save");
-  // Core negotiates one recipient. An additional registration must neither
-  // replace it nor acquire a second copy of its approval controls.
   const offers = saves.filter(link => link.version === 1 && link.caller === "staging-board"
     && link.provider && saveChoice(link));
-  if (offers.length === 1 && (offers[0]?.provider !== "file-manager"
-    || canOpenApplication(state, "files"))) {
-    return access.links.filter(link => (link.capability === "collect" || link.capability === "books_collect") || link === offers[0]);
+  if (offers.length) {
+    // Ambiguous wire identities or indistinguishable labels cannot support
+    // an informed choice. Keep the other offers, if any.
+    const counts = new Map<string, number>();
+    const names = new Map<string, number>();
+    for (const offer of offers) {
+      const key = saveChoice(offer)!.join(",");
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      names.set(offer.provider, (names.get(offer.provider) ?? 0) + 1);
+    }
+    const eligible = offers.filter(offer => counts.get(saveChoice(offer)!.join(",")) === 1
+      && names.get(offer.provider) === 1
+      && (offer.provider !== "file-manager" || canOpenApplication(state, "files")));
+    return access.links.filter(link => link.capability !== "save" || eligible.includes(link));
   }
   const [save] = saves;
   if (saves.length === 1 && save?.version === 1 && !("choice" in save)
@@ -215,6 +224,8 @@ function connections(state: PaneProps["state"]) {
 }
 
 function Connections(props: PaneProps & { app?: BuiltIn }) {
+  let mounted = true;
+  onCleanup(() => { mounted = false; });
   const access = () => props.state.workspace?.access;
   const links = createMemo(() => connections(props.state));
   const retry = () => {
@@ -223,6 +234,30 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
   };
   const files = () => props.state.workspace?.apps.find(app => app.name === "files");
   const sharing = () => links().some(link => link.capability !== "save" && link.allowed);
+  const scopedLinks = createMemo(() => links().filter(link => !props.app || related(link, props.app.id)));
+  const choices = createMemo(() => scopedLinks().filter(link => link.capability === "save"));
+  const [selected, setSelected] = createSignal<string | undefined>(previous =>
+    choices().some(link => saveChoice(link)?.join(",") === previous) ? previous : undefined);
+  const reviews = () => access()?.links.filter(link => link.capability === "save" && link.confirming) ?? [];
+  const activeSave = createMemo(() => {
+    const pending = reviews();
+    if (pending.length) return pending.length === 1
+      ? choices().find(link => link === pending[0])
+      : undefined;
+    if (retry() === "save" && access()?.links.filter(link => link.capability === "save").length !== 1) return undefined;
+    const current = choices();
+    if (current.length === 1) return current[0];
+    const approved = current.filter(link => link.allowed);
+    return current.find(link => saveChoice(link)?.join(",") === selected())
+      ?? (approved.length === 1 ? approved[0] : undefined);
+  });
+  const visibleLinks = createMemo(() => scopedLinks().filter(link => link.capability !== "save" || link === activeSave()));
+  function select(offer: Connection) {
+    flush();
+    if (!mounted || !access()?.available || reviews().length
+      || offer.available === false || !choices().includes(offer)) return;
+    setSelected(saveChoice(offer)?.join(","));
+  }
   return (
     <Box title={props.app ? props.app.label + " connections" : "App connections"}>
       <Show when={retry()}>
@@ -244,19 +279,51 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
       <Show when={access()?.builtin && access()?.retryAvailable}>
         <Action id="provider-access-retry" compact onClick={() => props.request("retry_builtin_access")}>Reload connections</Action>
       </Show>
-      <For each={links().filter(link => !props.app || related(link, props.app.id))}>
+      <Show when={choices().length > 1}>
+        <column gap={8} minWidth={0}>
+          <Heading level={3}>Choose a Save provider</Heading>
+          <For each={choices()}>
+            {(offer, index) => (
+              <Action id={"provider-save-choice-" + index()} compact
+                primary={activeSave() === offer}
+                disabled={!access()?.available || reviews().length > 0 || offer.available === false}
+                onClick={() => select(offer)}>
+                {"Choose " + (offer.provider === "file-manager" ? "Files" : offer.provider)}
+              </Action>
+            )}
+          </For>
+        </column>
+      </Show>
+      <For each={visibleLinks()}>
         {(link: Connection) => {
           const collect = link.capability !== "save";
           const books = link.capability === "books_collect";
           const prefix = "provider-" + link.capability + "-";
           const choice = saveChoice(link);
           const recipient = link.provider === "file-manager" ? "Files" : link.provider;
-          const mountedFiles = choice && link.provider === "file-manager";
-          const ask = (change: "allow" | "confirm" | "revoke") =>
+          const canRevoke = () => collect || access()?.links.filter(row => row.capability === "save" && row.allowed).length === 1;
+          let decided = false;
+          function decide() {
+            // A second press in this review must not replace the queued decision.
+            if (collect || links().filter(row => row.capability === "save").length <= 1) return true;
+            if (decided) return false;
+            decided = true;
+            return true;
+          }
+          function ask(change: "allow" | "confirm" | "revoke") {
+            flush();
+            if (!mounted || !visibleLinks().includes(link)) return;
+            const retrying = change === "revoke" && retry() === link.capability && !link.allowed;
+            if (!retrying && (!access()?.available || link.available === false
+              || (change === "allow" && (link.allowed || link.confirming))
+              || (change === "confirm" && (!link.confirming || link.allowed))
+              || (change === "revoke" && (!link.allowed || !canRevoke())))) return;
+            if (change === "confirm" && !decide()) return;
             props.request("provider_access", {
               capability: link.capability,
               change: change === "allow" && choice ? { select: choice } : change,
             });
+          }
           return (
             <column minWidth={0} gap={8}>
               <row gap={8} align="center" flexWrap={true}>
@@ -288,16 +355,18 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                       {choice ? "Review " + recipient : "Review access"}
                     </Action>
                   }>
-                    <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>Revoke</Action>
+                    <Show when={canRevoke()}>
+                      <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>Revoke</Action>
+                    </Show>
                   </Show>
                 </Show>
               </row>
-              <Show when={mountedFiles && !link.confirming && !retry()}>
+              <Show when={choice && !link.confirming && !retry()}>
                 <row gap={8} align="center" flexWrap={true}>
                   <label minWidth={180} flex={1} color={theme().muted} fontSize={13}>
                     {link.allowed && !sharing()
                       ? "Allow the source application to share with Board before saving."
-                      : "Files receives only the article or source excerpt you select on Board, after you choose a destination."}
+                      : recipient + " receives only the article or source excerpt you select on Board, after you choose a destination."}
                   </label>
                   <Show when={link.allowed && sharing() && canOpenApplication(props.state, "board")}>
                     <Action id="provider-save-board" compact onClick={() => props.request("board")}>
@@ -317,7 +386,12 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                     {access()?.builtin ? "Access applies to these verified built-in releases. Revoking it does not delete existing files." : "Access applies to these installed versions. Revoking it does not delete existing files."}
                   </label>
                   <row gap={8} flexWrap={true}>
-                    <Action id={prefix + "cancel"} onClick={() => props.request("dismiss_provider_access")}>Cancel</Action>
+                    <Action id={prefix + "cancel"} onClick={() => {
+                      flush();
+                      if (mounted && link.confirming && visibleLinks().includes(link) && decide()) {
+                        props.request("dismiss_provider_access");
+                      }
+                    }}>Cancel</Action>
                     <Action id={prefix + "confirm"} primary onClick={() => ask("confirm")}>
                       {collect ? "Allow sharing" : "Allow saving"}
                     </Action>

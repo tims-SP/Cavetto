@@ -65,7 +65,7 @@ for (const bundle of ["shell", "shell-deck"]) {
   click("provider-save-confirm", null, oldConfirm);
   click("provider-save-confirm", request("confirm"));
   publish(second, "cd654321", false, true, false);
-  assert.ok(text.includes("Allow Reader to share with Board before saving."));
+  assert.ok(text.includes("Allow the source application to share with Board before saving."));
   click("provider-save-board");
   publish(second, "cd654321", false, true);
   assert.ok(text.includes("Save v1 · file-manager · Version 7 · Generation cd654321"));
@@ -90,5 +90,78 @@ for (const bundle of ["shell", "shell-deck"]) {
     publish(second, "cd654321", false, false, false);
     click(retry, null, stale);
   }
+  // Exercise the frontend with two offers in the same Host frame. The model
+  // uses the existing wire shape. Actual mounted receivers are tested by the Host.
+  const a = { ...save, choice: first, confirming: false, allowed: false };
+  const b = { ...a, provider: "org.example.archive", choice: second };
+  function receiveOffers(offers: readonly typeof a[]) {
+    text.length = 0;
+    ids.clear();
+    scene.__cavettoReceive({ type: "state", value: {
+      selected: "board", skin: bundle === "shell" ? "columns" : "deck",
+      workspace: {
+        section: "apps", platform: "linux", theme: "dark", installed: [],
+        apps: [{ name: "board", running: true }, { name: "files", version: 7, running: true }],
+        access: { available: true, unreadable: false, links: offers },
+      },
+    } });
+  }
+  receiveOffers([a, b]);
+  drain(null);
+  assert.ok(text.includes("Choose Files"));
+  assert.ok(text.includes("Choose org.example.archive"));
+  assert.notEqual(ids.get("provider-save-choice-0"), ids.get("provider-save-choice-1"));
+  click("provider-save-allow");
+  click("provider-save-choice-1");
+  assert.ok(text.includes("Review org.example.archive"));
+  const oldReview = ids.get("provider-save-allow");
+  assert.ok(oldReview);
+  click("provider-save-allow", request({ select: second }));
+
+  // The review belongs to the provider identified in the current Host response.
+  receiveOffers([a, { ...b, confirming: true }]);
+  drain(null);
+  assert.ok(text.includes("Allow org.example.archive to receive the selected article or source excerpt from Board after you choose a save location?"));
+  const priorConfirm = ids.get("provider-save-confirm");
+  assert.ok(priorConfirm);
+  click("provider-save-confirm", request("confirm"));
+
+  const replacement = { ...b, choice: Array.from({ length: 32 }, () => 42) };
+  // Replace the offer before ticking to include a still-mounted stale listener.
+  receiveOffers([a, replacement]);
+  click("provider-save-confirm", null, priorConfirm);
+  click("provider-save-allow", null, oldReview);
+  click("provider-save-allow", null);
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: replacement.choice }));
+
+  // Two labels for the same wire identity must not produce a review.
+  receiveOffers([{ ...a, choice: replacement.choice }, replacement]);
+  drain(null);
+  assert.ok(ids.has("provider-save-unavailable"));
+  click("provider-save-allow", null);
+  receiveOffers([a, { ...b, confirming: true }]);
+  drain(null);
+  scene.__cavettoDispatchEvent({ publicId: "provider-save-cancel", eventType: "click" });
+  scene.__cavettoDispatchEvent({ publicId: "provider-save-confirm", eventType: "click" });
+  drain({ action: "dismiss_provider_access" });
+
+  // Leaving the local Connections review cancels it even when a press on the
+  // previous confirmation is already queued. This is not a revocation check.
+  receiveOffers([a, b]);
+  drain(null);
+  click("builtin-info-board", null);
+  click("builtin-connections-board", null);
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: second }));
+  receiveOffers([a, { ...b, confirming: true }]);
+  drain(null);
+  const closingConfirm = ids.get("provider-save-confirm");
+  assert.ok(closingConfirm);
+  scene.__cavettoDispatchEvent({ publicId: "connections-back", eventType: "click" });
+  scene.__cavettoDispatchEvent({
+    publicId: "provider-save-confirm", targetNodeId: closingConfirm, eventType: "click",
+  });
+  drain({ action: "dismiss_provider_access" });
   console.log(bundle, "MOUNTED_FILES_OK");
 }
