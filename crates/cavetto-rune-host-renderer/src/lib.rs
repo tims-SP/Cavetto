@@ -24,6 +24,9 @@ mod virtual_list;
 pub use backend::RuneUiBackend;
 pub use trajectory::replay_trajectory;
 
+#[cfg(target_os = "ios")]
+mod ios_anchor;
+
 use cavetto_motion::{ClockMode, LayoutSnapshot, MotionDomain, RectValue};
 use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
 use cavetto_scene_mutation::ui_backend::{build_dispatch_chain, UiEventSink, UiHostState};
@@ -39,6 +42,8 @@ type SharedHost = Arc<(Mutex<UiHostState>, Condvar)>;
 /// UI-thread state. Never retain a lock over user code, layout, or a call back
 /// into the owner of the JS VM.
 pub struct RuneView {
+    #[cfg(target_os = "ios")]
+    ios_anchor: ios_anchor::Anchor,
     scene: Scene,
     generation: u64,
     shared: SharedHost,
@@ -76,6 +81,8 @@ impl RuneView {
     /// Bind this surface to the host's immutable publication stream.
     pub fn new(shared: SharedHost, sink: Arc<dyn UiEventSink>) -> Self {
         let mut state = Self {
+            #[cfg(target_os = "ios")]
+            ios_anchor: ios_anchor::Anchor::new(),
             generation: 0,
             scene: Scene::default(),
             shared,
@@ -213,6 +220,8 @@ impl RuneView {
         };
         let media_changed = self.media.sync(media);
         let changed = self.generation != generation || !self.scene.same_snapshot(&scene);
+        #[cfg(target_os = "ios")]
+        { if generation != self.generation { self.ios_anchor.retire(); } else { self.ios_anchor.revalidate(); } }
         let mut domain = self.motion.lock();
         if generation != self.generation {
             domain.reset_all();
@@ -352,6 +361,8 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
             .begin_generation_view(state.generation, &state.scene, now);
     }
     let surface = renderer::render(state);
+    #[cfg(target_os = "ios")]
+    let surface = surface.child(rune::el().size(1.0, 1.0).absolute(0.0, 0.0).native_view(&state.ios_anchor.slot));
     #[cfg(not(target_family = "wasm"))]
     {
         // Rune supplies the remaining insets of this viewport in logical points.

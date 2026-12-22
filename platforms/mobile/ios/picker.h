@@ -24,9 +24,13 @@ typedef void (*CVPickerDone)(uint64_t token, CVPickerResult result);
 // Store the returned token before the next main queue turn. Cancel on teardown
 // or timeout. Callback functions must outlive outstanding worker calls.
 uint64_t CVPickerStart(void *presenter, const char *app, CVPickerRead read, CVPickerDone done);
+typedef int (*CVPickerLive)(uint64_t token);
+uint64_t CVPickerStartChecked(void *presenter, const char *app, CVPickerRead read, CVPickerDone done, CVPickerLive live);
 void CVPickerCancel(uint64_t token);
 // Host request Drop can occur on a worker. Enqueue cancellation on the main queue.
 void CVPickerCancelFromAnyThread(uint64_t token);
+// Main-thread borrow from this exact NativeView UIView; no global window lookup.
+void *CVPickerPresenterForView(void *view);
 
 #ifdef __cplusplus
 }

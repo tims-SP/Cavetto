@@ -750,6 +750,8 @@ impl CoordinatedDocumentRequest {
     pub fn reader(&self) -> CoordinatedDocumentRead { CoordinatedDocumentRead(self.0.clone()) }
 }
 impl CoordinatedDocumentRead {
+    /// Observe the same subject and admission without issuing or granting anything.
+    pub fn is_active(&self) -> bool { self.0.active() }
     /// Retire immediately from the native Done callback, even while Read unwinds.
     pub fn cancel(&self) {
         self.0.cancelled.store(true, Ordering::Release);
