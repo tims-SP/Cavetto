@@ -3,7 +3,7 @@
 import argparse,hashlib,json,runpy,tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--faults',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--faults',action='store_true');p.add_argument('--rapid',action='store_true');p.add_argument('--trace-input',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
 a.out.mkdir(parents=True,exist_ok=False)
 ROOT=Path(__file__).resolve().parents[2]
 product=runpy.run_path(str(ROOT/'tools/e2e/run-web-product.py'))
@@ -14,6 +14,8 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
  with product['serve'](a.site,[]) as origin:
   context=pw.chromium.launch_persistent_context(profile,executable_path='/usr/bin/chromium',viewport={'width':1400,'height':1500})
   if a.storage=='IndexedDB':context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined});")
+  if a.trace_input:
+   context.add_init_script("""(()=>{if(!['http:','https:'].includes(location.protocol))return;window.__inputTrace=[];import('/cavetto-spidermonkey.js').then(({SpiderMonkeyWorker})=>{const original=SpiderMonkeyWorker.prototype.postMessage;SpiderMonkeyWorker.prototype.postMessage=function(command){if(!this.__traceAttached){this.__traceAttached=true;const callback=this.onmessage;this.onmessage=event=>{if(event.data?.type==='cmd_result')window.__inputTrace.push({type:'result',id:event.data.id,ok:event.data.ok,error:event.data.error});return callback?.(event);};}if(command.resolveInput){const resolve=command.resolveInput;command.resolveInput=()=>{const events=resolve();window.__inputTrace.push({type:'input',id:command.id,events:events.map(({public_id,event_type,scene_revision})=>({public_id,event_type,scene_revision}))});return events;};}return original.call(this,command);};});})();""")
   page=context.new_page();page.on('pageerror',lambda e:report['errors'].append(str(e)))
   for old in context.pages:
    if old!=page:old.close()
@@ -42,7 +44,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
    result=node(target,text,before['revision']);report['steps'].append({'action':key,'result':target,'name':result['name']});return result
   def fill(key,value):
    report['phase']=key;before,xy=point(key);page.mouse.click(*xy);page.keyboard.press('Control+A');page.keyboard.insert_text(value)
-   page.wait_for_function("""({snapshot,key,value,after})=>{const snap=JSON.parse(snapshot(true));if(snap.sceneRevision<=after)return false;const stack=[snap.gcp?.root];while(stack.length){const node=stack.pop();if(!node)continue;if(node.id===key && node.value===value)return true;stack.push(...(node.children||[]));}return false;}""",arg={'snapshot':snapshot,'key':key,'value':value,'after':before['revision']},timeout=20000)
+   if not a.rapid:page.wait_for_function("""({snapshot,key,value,after})=>{const snap=JSON.parse(snapshot(true));if(snap.sceneRevision<=after)return false;const stack=[snap.gcp?.root];while(stack.length){const node=stack.pop();if(!node)continue;if(node.id===key && node.value===value)return true;stack.push(...(node.children||[]));}return false;}""",arg={'snapshot':snapshot,'key':key,'value':value,'after':before['revision']},timeout=20000)
   def fault(kind):
    page.evaluate("""kind=>{
     const key='builtin-access.json';window.__builtinFaultHits=0;
@@ -60,7 +62,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
    hits=page.evaluate("()=>{window.__restoreBuiltinFault();return window.__builtinFaultHits;}")
    assert hits==1,(kind,hits);report.setdefault('faults',[]).append({'kind':kind,'actualIOHits':hits})
   def audit_access():
-   return page.evaluate("""async()=>{const {openLibrary}=await import('/cavetto-foundation.js');const library=await openLibrary();try{return {policy:await library.read('builtin-access.json'),board:await library.read('board.json')};}finally{library.close?.();}}""")
+   return page.evaluate("""async()=>{const {openLibrary}=await import('/cavetto-foundation.js');const library=await openLibrary();try{const intent=await library.read('last-save.json');return {policy:await library.read('builtin-access.json'),board:await library.read('board.json'),exported:intent?.result?.status==='saved' ? new TextDecoder().decode(await library.contents(intent.result.file,intent.bytes)) : null};}finally{library.close?.();}}""")
   try:
    page.goto(origin);snapshot=boot();report['browser']=context.browser.version
    click('nav-files','files-import')
@@ -118,9 +120,22 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
      assert unchanged['board']==source_audit['board'];page.screenshot(path=a.out/'connection-write-failure.png')
      click('provider-access-retry','provider-books_collect-status','Allowed')
     click('provider-books_collect-revoke','provider-books_collect-status','Not allowed')
+    if a.faults:
+     before_confirm=audit_access();assert before_confirm['policy']['rules']['books_collect']['grant'] is None
+     click('provider-books_collect-allow','provider-books_collect-confirm')
+     fault('write');click('provider-books_collect-confirm','provider-access-error');restore_fault('confirm-write')
+     failed_confirm=audit_access();assert failed_confirm['policy']['rules']['books_collect']['grant'] is None
+     assert failed_confirm['board']==source_audit['board'] and failed_confirm['exported']==expected
+     page.screenshot(path=a.out/'connection-confirm-write-failure.png')
+     click('provider-access-retry','provider-books_collect-status','Not allowed')
+     assert audit_access()['policy']['rules']['books_collect']['grant'] is None
+     click('provider-books_collect-allow','provider-books_collect-confirm')
+     click('provider-books_collect-confirm','provider-books_collect-status','Allowed')
+     click('provider-books_collect-revoke','provider-books_collect-status','Not allowed')
     click('nav-board','board-excerpt-text','needle final target')
     click('nav-books','book-note','A saved passage note.')
    page.screenshot(path=a.out/'books-note-and-excerpt.png')
+   if a.trace_input:report['initialInputTrace']=page.evaluate('()=>window.__inputTrace || []')
    report['phase']='reload';page.reload();snapshot=boot()
    click('nav-books','book-note','A saved passage note.');node('book-highlight','Clear highlight');node('book-passage','needle final target');node('book-excerpt-text','needle final target')
    if a.sharing:
@@ -139,5 +154,6 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
   except Exception:
    page.screenshot(path=a.out/'first-failure.png');report['passed']=False;raise
   finally:
+   if a.trace_input:report['inputTrace']=page.evaluate('()=>window.__inputTrace || []')
    (a.out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n');context.close()
 print('PASS',a.storage,'formal plain TXT Books',len(report['steps']),'canvas interactions')
