@@ -3,13 +3,16 @@
 import argparse,hashlib,json,runpy,tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--faults',action='store_true');p.add_argument('--rapid',action='store_true');p.add_argument('--review-save',action='store_true');p.add_argument('--trace-input',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--faults',action='store_true');p.add_argument('--rapid',action='store_true');p.add_argument('--review-save',action='store_true');p.add_argument('--long-source',action='store_true');p.add_argument('--trace-input',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
 a.out.mkdir(parents=True,exist_ok=False)
 ROOT=Path(__file__).resolve().parents[2]
 product=runpy.run_path(str(ROOT/'tools/e2e/run-web-product.py'))
 report={'scope':'actual packaged formal Web Rune canvas; plain TXT Books search, annotations and source excerpt persistence','storage':a.storage,'steps':[],'errors':[],'phase':'startup'}
 report['assets']={name:hashlib.sha256((a.site/name).read_bytes()).hexdigest() for name in ['cavetto-foundation.js','apps/books.js.json','pkg/cavetto_rune_web_host_bg.wasm']}
-book=('Plain acceptance\n\n'+'\n\n'.join('Passage '+str(i) for i in range(24))+'\n\nneedle final target\n').encode()
+source_text=('Complete Unicode source 甲乙 😀 é. '*550+'needle final target') if a.long_source else 'needle final target'
+source_excerpt=source_text
+book=('Plain acceptance\n\n'+'\n\n'.join('Passage '+str(i) for i in range(24))+'\n\n'+source_text+'\n').encode()
+report['inputSourceLineBytes']=len(source_text.encode())
 with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratch/browser-tmp') as profile:
  with product['serve'](a.site,[]) as origin:
   context=pw.chromium.launch_persistent_context(profile,executable_path='/usr/bin/chromium',viewport={'width':1400,'height':1500})
@@ -29,10 +32,17 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
    try:return h.json_value()
    finally:h.dispose()
   def point(key):
-   v=node(key);b=v['bounds'];xy=[b['x']+b['width']/2,b['y']+b['height']/2]
-   assert 0<=xy[0]<1400 and 0<=xy[1]<1500,(key,xy)
-   assert page.evaluate("([x,y])=>document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')",xy),(key,xy)
-   return v,xy
+   for attempt in range(48 if a.long_source else 1):
+    v=node(key);b=v['bounds'];xy=[b['x']+b['width']/2,b['y']+b['height']/2]
+    if 0<=xy[0]<1400 and 0<=xy[1]<1500:
+     assert page.evaluate("([x,y])=>document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')",xy),(key,xy)
+     return v,xy
+    if not a.long_source:break
+    before=page.evaluate('snapshot=>JSON.parse(snapshot(true)).frameSeq',snapshot)
+    page.mouse.move(1100,1000);page.mouse.wheel(0,max(-1400,min(1400,xy[1]-750)))
+    page.wait_for_function('({snapshot,before})=>JSON.parse(snapshot(true)).frameSeq>before',arg={'snapshot':snapshot,'before':before},timeout=10000)
+    report.setdefault('scrolls',[]).append({'target':key,'beforeY':xy[1]})
+   raise AssertionError((key,xy,'could not reveal with real wheel'))
   def click(key,target,text=''):
    report['phase']=key;before,xy=point(key);page.mouse.click(*xy);after=node(target,text,before['revision'])
    assert after['frame']>=before['frame'];report['steps'].append({'action':key,'result':target,'name':after['name'],'frame':after['frame']});return after
@@ -61,6 +71,16 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
   def restore_fault(kind):
    hits=page.evaluate("()=>{window.__restoreBuiltinFault();return window.__builtinFaultHits;}")
    assert hits==1,(kind,hits);report.setdefault('faults',[]).append({'kind':kind,'actualIOHits':hits})
+  def read_board_snapshot():
+   first=click('board-excerpt-read','board-excerpt-text')
+   pieces=[first['name']]
+   while len(''.join(pieces))<len(source_excerpt):
+    part=click('board-excerpt-next','board-excerpt-text')
+    assert part['name'],"empty source fragment";pieces.append(part['name'])
+    assert len(pieces)<40,"fragment loop exceeded existing bounded source budget"
+   assert ''.join(pieces)==source_excerpt
+   if len(source_excerpt.encode())>16384:assert len(pieces)>1
+   report.setdefault('completeSourceReads',[]).append({'parts':len(pieces),'bytes':len(source_excerpt.encode()),'sha256':hashlib.sha256(source_excerpt.encode()).hexdigest()})
   def audit_access():
    return page.evaluate("""async()=>{const {openLibrary}=await import('/cavetto-foundation.js');const library=await openLibrary();try{const intent=await library.read('last-save.json');return {policy:await library.read('builtin-access.json'),board:await library.read('board.json'),exported:intent?.result?.status==='saved' ? new TextDecoder().decode(await library.contents(intent.result.file,intent.bytes)) : null};}finally{library.close?.();}}""")
   try:
@@ -79,7 +99,14 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
    assert audit['backend']==a.storage,audit['backend']
    report['actualBackend']=audit['backend'];stored=audit['stored']
    assert len(stored['excerpts'])==1
-   assert stored['excerpts'][0]['text']=='needle final target'
+   if a.long_source:
+    record=stored['shelf'][0];parts=record['passages'];assert ''.join(parts[25:])==source_text
+    assert len(parts)>26 and all(len(part.encode())<=900 for part in parts)
+    selected_position=stored['positions'][record['id']];assert selected_position>=16
+    assert sum('needle final target' in part for part in parts)==1
+    source_excerpt=parts[selected_position]
+    report['longInputPreservation']={'selectedPassage':selected_position+1,'bytes':len(source_text.encode()),'sourcePassages':len(parts)-25,'selectedBytes':len(source_excerpt.encode()),'sha256':hashlib.sha256(''.join(parts[25:]).encode()).hexdigest()}
+   assert stored['excerpts'][0]['text']==source_excerpt
    assert stored['excerpts'][0]['revision']==stored['shelf'][0]['context']
    assert stored['excerpts'][0]['revision']!=stored['shelf'][0]['revision']
    report['excerpt']={'text':stored['excerpts'][0]['text'],'revision':stored['excerpts'][0]['revision']}
@@ -97,7 +124,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
      click('provider-access-retry','provider-books_collect-status','Allowed')
      click('nav-books','book-collect')
     click('book-collect','board-title',stored['excerpts'][0]['title'])
-    click('board-excerpt-read','board-excerpt-text','needle final target')
+    read_board_snapshot()
     if a.review_save:
      click('nav-apps','provider-save-status','Allowed')
      click('provider-save-revoke','provider-save-status','Not allowed')
@@ -158,7 +185,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
     click('book-remove','book-remove-confirm')
     click('book-remove-confirm','book-status','removed')
     click('nav-board','board-title',stored['excerpts'][0]['title'])
-    click('board-excerpt-read','board-excerpt-text','needle final target')
+    read_board_snapshot()
     retained=page.evaluate("""async()=>{const {openLibrary}=await import('/cavetto-foundation.js');const library=await openLibrary();try{
       const books=await library.read('books.json');const intent=await library.read('last-save.json');return {shelf:books.shelf.length,excerpt:books.excerpts[0],text:new TextDecoder().decode(await library.contents(intent.result.file,intent.bytes))};
     }finally{library.close?.();}}""")
