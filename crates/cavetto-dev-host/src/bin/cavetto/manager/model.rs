@@ -267,10 +267,31 @@ enum PendingReview {
     Access(Box<AppAccessReview>),
 }
 
+pub(super) struct RequestChanges {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+impl RequestChanges {
+    pub fn between(previous: &[String], next: &[String]) -> Self {
+        let difference = |from: &[String], other: &[String]| {
+            from.iter()
+                .filter(|id| !other.contains(id))
+                .cloned()
+                .collect()
+        };
+        Self {
+            added: difference(next, previous),
+            removed: difference(previous, next),
+        }
+    }
+}
+
 pub(super) enum Review {
     Select {
         app: AppInfo,
         previous: Option<InstallReview>,
+        changes: Option<RequestChanges>,
     },
     Repair(AppRepair),
 }
@@ -446,6 +467,7 @@ impl Draft {
                 return Ok(());
             }
         };
+        let mut changes = None;
         if let Some(selection) = &previous {
             let status = selection.status();
             check_release(status, &app.publisher, app.version)?;
@@ -458,11 +480,16 @@ impl Draft {
                     );
                     bail!("This package is already installed.");
                 }
+                changes = Some(RequestChanges::between(
+                    &installed.capabilities,
+                    &app.capabilities,
+                ));
             }
         }
         self.review = Some(Review::Select {
             app,
             previous,
+            changes,
         });
         Ok(())
     }
@@ -479,10 +506,7 @@ impl Draft {
                 core.repair_app(repair, file, key)?;
                 return Ok("App repaired. Version, settings and private data were kept.");
             }
-            Review::Select {
-                app,
-                previous,
-            } => (app, previous),
+            Review::Select { app, previous, .. } => (app, previous),
         };
         ensure!(
             core.review_installation(&app.id)? == previous,
