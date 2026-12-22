@@ -322,4 +322,11 @@ start<BoardState>({ items: [] }, (incoming, request) => {
       </Show>
     </column>
   );
-}, {board_document:value => documents.receive(value),board_list_protocol:()=>({version:1})});
+}, {board_document:value => {
+  // Invalid durable input rejects this operation without stopping the Board app.
+  try {return documents.receive(value);} catch (error) {
+    if (error instanceof SyntaxError || (error instanceof Error &&
+      /^(Invalid collection|Unknown or unreadable collection format|Unknown collection|Collection exceeds|Collection entry changed|Collection transaction expired or changed|A collected snapshot changed identity)/.test(error.message))) return null;
+    throw error;
+  }
+},board_list_protocol:()=>({version:1})});

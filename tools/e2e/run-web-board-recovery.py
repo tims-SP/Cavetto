@@ -74,7 +74,7 @@ INDEX = """async seedEmpty => {
   try {
     if (seedEmpty) await library.store(key, "");
     const value = await library.read(key);
-    return Array.isArray(value) ? JSON.stringify(value) : value;
+    return value !== null && typeof value === "object" ? JSON.stringify(value) : value;
   } finally { library.close(); }
 }"""
 
@@ -93,7 +93,7 @@ def fail_add(view):
     point = [rect["x"] + bounds["x"] + bounds["width"] / 2, rect["y"] + bounds["y"] + bounds["height"] / 2]
     page.evaluate("boardProbe.armed = true")
     page.mouse.click(*point)
-    page.locator("#notice span", has_text="The action could not finish").wait_for()
+    view.node("shell-status", "Board changed or is unreadable")
     assert page.evaluate("boardProbe.faults") == 1
     view.report["clicks"].append({"id": "collect", "point": point, "result": "write failed"})
 
@@ -106,7 +106,9 @@ def exercise(pw, args, origin, backend, profile):
     article = ElementTree.parse(args.site / "welcome.xml").find("./channel/item")
     export = TITLE + "\n\n" + article.findtext("description") + "\n"
     digest = hashlib.sha256(export.encode()).hexdigest()
-    for phase in ("first-failure", "add", "update-failure", "external-add", "external-remove", "existing-empty", "retry-empty"):
+    for phase in (("first-failure",) if not args.existing_only else ()) + ( "add", "update-failure", "external-add", "external-remove", "existing-empty", "retry-empty"):
+        if args.phases and phase not in args.phases.split(","):
+            continue
         context = pw.chromium.launch_persistent_context(
             profile, executable_path=args.executable, viewport={"width": 1440, "height": 1120})
         if backend == "IndexedDB":
@@ -136,7 +138,7 @@ def exercise(pw, args, origin, backend, profile):
                 view.click("nav-reader", "article-title", TITLE)
                 view.click("collect", "board-title", TITLE)
                 saved = page.evaluate(INDEX, False)
-                assert json.loads(saved) == [digest]
+                assert json.loads(saved) == {"version": 2, "entries": [{"kind": "article", "id": digest}]}
             elif phase == "update-failure":
                 view.node("board-title", TITLE)
                 assert page.evaluate(INDEX, False) == saved
@@ -153,11 +155,20 @@ def exercise(pw, args, origin, backend, profile):
                     view.click("article-next", "article-title", "Bring your own reading list")
                 page.evaluate(REPLACE, [])
                 before = page.evaluate("({...boardProbe})")
-                view.click("collect" if phase == "external-add" else "board-remove", "board-unavailable")
-                assert page.evaluate(INDEX, False) == "[]"
-                assert page.evaluate("boardProbe") == before
-                view.click("board-retry", "board-empty")
-                page.evaluate(REPLACE, [digest])
+                if phase == "external-add":
+                    view.click("collect", "board-title", "Bring your own reading list")
+                    current = json.loads(page.evaluate(INDEX, False))
+                    second = ElementTree.parse(args.site / "welcome.xml").findall("./channel/item")[1]
+                    second_export = second.findtext("title") + "\n\n" + second.findtext("description") + "\n"
+                    second_digest = hashlib.sha256(second_export.encode()).hexdigest()
+                    assert current == {"version": 2, "entries": [{"kind":"article", "id":second_digest}]}
+                    assert page.evaluate("boardProbe.writes") == before["writes"] + 1
+                    assert page.evaluate("boardProbe.removals") == before["removals"]
+                else:
+                    view.click("board-remove", "board-empty")
+                    assert page.evaluate(INDEX, False) == "[]"
+                    assert page.evaluate("boardProbe") == before
+                page.evaluate(REPLACE, json.loads(saved))
             elif phase == "existing-empty":
                 view.node("board-title", TITLE)
                 assert record["before"] == saved
@@ -184,12 +195,56 @@ def exercise(pw, args, origin, backend, profile):
             context.close()
 
 
+def identity_reopen(pw, args, origin, backend, profile):
+    out = args.out / backend
+    out.mkdir()
+    report = {"backend": backend, "clicks": [], "checks": {}}
+    digests = [hashlib.sha256(("Same title\n\n" + body + "\n").encode()).hexdigest() for body in ["Original body", "Replacement body"]]
+    for reopen in [False, True]:
+        context = pw.chromium.launch_persistent_context(profile, executable_path=args.executable, viewport={"width":1440,"height":1120})
+        if backend == "IndexedDB": context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
+        context.add_init_script(PROBE)
+        page = context.pages[0]
+        try:
+            page.goto(origin)
+            page.wait_for_function("() => startup.hidden || !retry.hidden", timeout=70000)
+            view = StaticCanvas(context, report)
+            view.node("home")
+            if not reopen:
+                for body in ["Original body", "Replacement body"]:
+                    view.click("nav-reader", "article-title")
+                    view.click("reader-source-menu", "reader-open-feed")
+                    rss = ('<rss version="2.0"><channel><title>Same title feed</title><item><title>Same title</title><description>' + body + '</description></item></channel></rss>').encode()
+                    view.click("reader-open-feed", "reader-feed-status", "Local feed saved", files={"name":"same.xml","mimeType":"application/xml","buffer":rss})
+                    view.click("reader-source-menu", "article-body", body)
+                    view.click("collect", "board-title", "Same title")
+                expected = {"version":2,"entries":[{"kind":"article","id":d} for d in reversed(digests)]}
+                assert json.loads(page.evaluate(INDEX,False)) == expected
+                report["checks"]["beforeRestart"] = expected
+                page.wait_for_function("() => Boolean(navigator.serviceWorker.controller)", timeout=45000)
+            else:
+                view.node("board-title", "Same title")
+                view.click("board-remove", "read-unavailable")
+                expected = {"version":2,"entries":[{"kind":"article","id":digests[0]}]}
+                assert json.loads(page.evaluate(INDEX,False)) == expected
+                report["checks"]["afterRestartRemove"] = expected
+            page.screenshot(path=out / ("reopened.png" if reopen else "collected.png"))
+        finally:
+            report["index"] = page.evaluate(INDEX,False)
+            (out/"identity-report.json").write_text(json.dumps(report,indent=2)+"\n")
+            page.close()
+            context.close()
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Use Python with assertions enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--identity-only", action="store_true")
+    parser.add_argument("--phases", help="Isolate named scenarios while preserving strict assertions")
+    parser.add_argument("--existing-only", action="store_true", help="Run existing-document scenarios independently of missing-index rollback")
     parser.add_argument("--storage", choices=["OPFS", "IndexedDB"])
     parser.add_argument("--executable", default=shutil.which("chromium"))
     args = parser.parse_args()
@@ -197,5 +252,5 @@ if __name__ == "__main__":
     with sync_playwright() as pw, product.serve(args.site, []) as origin:
         for backend in ([args.storage] if args.storage else ["OPFS", "IndexedDB"]):
             with tempfile.TemporaryDirectory() as profile:
-                exercise(pw, args, origin, backend, profile)
+                (identity_reopen if args.identity_only else exercise)(pw, args, origin, backend, profile)
                 print(backend, "verified", flush=True)

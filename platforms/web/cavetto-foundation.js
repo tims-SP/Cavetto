@@ -1548,12 +1548,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   await restoreBoard();
   async function changeBoard(change, lease) {
-    const next=await boardDocumentOperation(boardSaved,change);
+    // Reduce against the current durable collection; CAS still rejects a writer
+    // racing between this bounded read and publication.
+    const current=await library.read("board.json",undefined,524288);
+    const next=await boardDocumentOperation(current,change);
     if (lease) {
       await builtinAccess.check(lease);
-      await library.compareAndStoreAuthorized("board.json",boardSaved,next,524288,()=>builtinAccess.valid(lease),
+      await library.compareAndStoreAuthorized("board.json",current,next,524288,()=>builtinAccess.valid(lease),
         {key:BUILTIN_ACCESS_KEY,limit:BUILTIN_ACCESS_LIMIT,condition:builtinAccess.condition(lease)});
-    } else await library.compareAndStore("board.json",boardSaved,next,524288);
+    } else await library.compareAndStore("board.json",current,next,524288);
     boardSaved=next;boardEntries=next.entries;board=boardEntries.filter(entry=>entry.kind==="article").map(entry=>entry.id);
     boardExcerpt=null;
     if (change.type === "collect") boardFocus=change.entry.kind === "article" ? change.entry.id : "excerpt:"+change.entry.id;
