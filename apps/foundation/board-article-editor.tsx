@@ -14,6 +14,12 @@ interface Document {
   result?: { request: number; status: "saved" | "failed" | "conflict" };
 }
 
+function usableDocument(document: Document | undefined): document is Document {
+  return typeof document?.session === "string" && document.session.trim() !== "" &&
+    typeof document.text === "string" && (document.revision === null ||
+      (typeof document.revision === "string" && document.revision.trim() !== ""));
+}
+
 export interface BoardArticleEdit {
   id: string;
   grant: string;
@@ -29,7 +35,7 @@ export function BoardArticleEditor(props: {
   const [closed, setClosed] = createSignal<string>();
   const [opened] = createSignal<Document | undefined>(previous => {
     const document = props.projection()?.document;
-    if (!document?.session || document.session === closed()) return;
+    if (!usableDocument(document) || document.session === closed()) return;
     return previous?.session === document.session ? previous : document;
   });
   function open() {
@@ -62,7 +68,8 @@ function ArticleDraft(props: {
 
   const current = () => {
     const projection = props.projection();
-    return projection?.document?.session === props.initial.session ? projection.document : undefined;
+    const document = projection?.document;
+    return usableDocument(document) && document.session === props.initial.session ? document : undefined;
   };
   const invalid = () => boardByteLength(text()) > BOARD_EDIT_BYTES || /[\uD800-\uDFFF]/u.test(text());
   const changed = () => {

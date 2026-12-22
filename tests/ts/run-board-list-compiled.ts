@@ -81,6 +81,12 @@ const emitted={
 const collectionBeforeEdit=JSON.stringify(document);
 editState({id:id(6),grant:"wrong"});
 assert.equal(act("board-edit"),null,"an offer for another selected ID cannot open an editor");
+for (const revision of ["", "  ", 0, undefined]) {
+  editState({...editAccess,document:{...granted,revision}});
+  assert.equal(act("board-edit-text","input",changedText),null);
+  assert.equal(act("board-edit-save"),null,"malformed revisions cannot mint a save request");
+  assert.ok(!operations.some(op=>op[0]==="attr" && op[2]==="id" && op[3]==="board-edit-text"));
+}
 editState(editAccess);
 let editAction=act("board-edit");
 assert.ok(editAction?.boardSequence);
@@ -111,12 +117,17 @@ assert.ok(textShown("Could not save the article copy."));
 editAction=act("board-edit-save");
 assert.deepEqual(editAction,{action:"board_save_edit",...emitted,session:"edit-2",request:2,
   boardCursor:view.cursor,boardSequence:editAction?.boardSequence});
-editState({...editAccess,document:{...reopened,text:changedText,revision:"stored-1",result:{request:2,status:"saved"}}});
+editState({...editAccess,document:{...reopened,text:"Different text",revision:"stored-other",result:{request:2,status:"saved"}}});
+assert.ok(!textShown("Article copy saved."),"a matching request with different stored text cannot report success");
+editState({...editAccess,grant:"grant-retry",document:{...reopened,session:"retry"}});
+assert.equal(act("board-edit-text","input",changedText),null);
+assert.equal(act("board-edit-save")?.action,"board_save_edit");
+editState({...editAccess,grant:"grant-retry",document:{...reopened,session:"retry",text:changedText,revision:"stored-1",result:{request:1,status:"saved"}}});
 assert.ok(textShown("Article copy saved."));
 assert.equal(act("board-edit-save"),null);
 assert.equal(act("board-edit-text","input","Revoked local draft"),null);
 assert.equal(act("board-edit-save")?.action,"board_save_edit");
-editState({...editAccess,document:{...reopened,text:changedText,revision:"stored-1",result:{request:3,status:"conflict"}}});
+editState({...editAccess,grant:"grant-retry",document:{...reopened,session:"retry",text:changedText,revision:"stored-1",result:{request:2,status:"conflict"}}});
 assert.ok(textShown("The saved copy changed. Reopen the editor to load it."));
 assert.equal(act("board-edit-save"),null,"a conflict retires the current save until the document is reopened");
 
