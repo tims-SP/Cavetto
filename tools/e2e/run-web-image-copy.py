@@ -26,6 +26,31 @@ FILES = """async () => {
   } finally { library.close?.(); }
 }"""
 
+INDEX = """async () => {
+  const library = await (await import("/cavetto-foundation.js")).openLibrary();
+  try { return await library.read("images.json", null); }
+  finally { library.close?.(); }
+}"""
+
+# Fault only the disposable profile. Leave the PNG write and its verification
+# intact, then refuse the index commit or a later read of the target.
+DENY = """({backend, target, operation}) => {
+  const opfs = backend === "OPFS";
+  const read = operation === "read";
+  const proto = opfs ? FileSystemFileHandle.prototype : IDBObjectStore.prototype;
+  const method = opfs ? (read ? "getFile" : "createWritable") : (read ? "get" : "put");
+  const original = proto[method];
+  window.imageDenials = 0;
+  proto[method] = function(...args) {
+    const name = opfs ? this.name : String(args[read ? 0 : 1]).split("/").pop();
+    if (name === target) {
+      window.imageDenials++;
+      throw new DOMException("Isolated storage refusal", "NotAllowedError");
+    }
+    return original.apply(this, args);
+  };
+}"""
+
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -44,7 +69,7 @@ def exercise(pw, executable, profile, site, storage, out):
         finally:
             handle.dispose()
 
-    def launch(offline):
+    def launch(offline, deny_read=None):
         nonlocal page, snapshot
         context = pw.chromium.launch_persistent_context(profile, executable_path=executable,
             viewport={"width": 1220, "height": 1020}, offline=offline)
@@ -55,6 +80,9 @@ def exercise(pw, executable, profile, site, storage, out):
                 other.close()
         if storage == "IndexedDB":
             page.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
+        if deny_read:
+            fault = dict(backend=storage, target=Path(deny_read).name, operation="read")
+            page.add_init_script(f"({DENY})({json.dumps(fault)})")
         page.on("pageerror", lambda err: report["errors"].append(str(err)))
         response = page.goto(origin)
         if offline:
@@ -97,10 +125,10 @@ def exercise(pw, executable, profile, site, storage, out):
             assert decoded.format == "PNG" and decoded.size == expected.size
             assert decoded.convert("RGBA").tobytes() == expected.convert("RGBA").tobytes()
 
-    def restart():
+    def restart(deny_read=None):
         page.close()
         page.context.close()
-        launch(True)
+        launch(True, deny_read)
         return click("nav-images", "image-receipt")
 
     requests = []
@@ -178,6 +206,30 @@ def exercise(pw, executable, profile, site, storage, out):
             click("image-export-copy", "image-status", "Export unconfirmed")
             assert json.loads(node("image-receipt")["value"]) == {"status": "unknown"}
             assert files() == {**old, path: changed}
+
+            # A committed copy and a failed index write are independent.
+            page.evaluate(fixtures["HOME"], dict(file=path, data=None))
+            click("image-export", "image-status", "Already exists")
+            index = page.evaluate(INDEX)
+            assert index["receipt"]["status"] == "conflict"
+            page.evaluate(DENY, dict(backend=storage, target="images.json", operation="write"))
+            click("image-export-copy", "image-status", "Could not update the library index")
+            assert page.evaluate("window.imageDenials") == 1 and files() == both
+            assert page.evaluate(INDEX) == index
+            recovered = dict(copy, status="recovered", warning="index_update_failed")
+            assert json.loads(restart()["value"]) == recovered
+            node("image-status", "Original export unconfirmed")
+            assert not copy_button() and files() == both
+            assert json.loads(restart(path)["value"]) == {"status": "unknown"}
+            assert page.evaluate("window.imageDenials") > 0
+            assert json.loads(restart()["value"]) == recovered and files() == both
+            assert page.evaluate(INDEX) == index
+            for data in (changed, changed[:-1], None):
+                page.evaluate(fixtures["HOME"], dict(file=path, data=None if data is None else list(data)))
+                assert json.loads(restart()["value"]) == {"status": "unknown"}
+                assert page.evaluate(INDEX) == index
+                assert files() == (old if data is None else {**old, path: data})
+            report["recoveredCopy"] = recovered
             assert not report["errors"] and not any(path.startswith("/bridge") for path in requests)
             report["passed"] = True
         finally:

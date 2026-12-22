@@ -4,7 +4,7 @@ import { start, Heading, Action, theme } from "./app.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
-import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
+import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
 
 interface ImageItem {
   id: string;
@@ -104,6 +104,14 @@ function ImageTags(props: { tags: readonly string[]; toggle: (tag: string) => vo
 
 start<ImageState>({ items: [], available: [], selected: null }, (state, request) => {
   type View = "Images" | "Hidden" | "Favorites";
+  const recovery = createMemo(() => {
+    const receipt = state().receipt;
+    if (receipt?.status !== "recovered") return;
+    const { file, bytes, sha256, warning } = publicMediaReceipt(receipt);
+    if (typeof file !== "string" || !file.startsWith("Documents/images/") ||
+        typeof bytes !== "number" || !bytes || !sha256 || warning !== "index_update_failed") return;
+    return { status: "recovered", file, bytes, sha256, warning };
+  });
   const [view, setView] = createSignal<View>("Images");
   const files = createImportCursor(() => state().available, () => state().items, () => state().recentImport);
   function matches(image: ImageItem, group: View) {
@@ -261,7 +269,16 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
           </column>
         </row>
       </Show>
-      <MediaFeedback id="image" status={state().status} receipt={state().receipt} />
+      <Show when={recovery()} fallback={<MediaFeedback id="image" status={state().status} receipt={state().receipt} />}>
+        {result => (
+          <column gap={6} minWidth={0}>
+            <label id="image-status" color={theme().muted}>Content verified. Original export unconfirmed.</label>
+            <label id="image-receipt" value={JSON.stringify(result())} color={theme().ink}>
+              {result().file + " · " + result().bytes + " B"}
+            </label>
+          </column>
+        )}
+      </Show>
     </column>
   );
 });
