@@ -566,6 +566,15 @@ pub(crate) struct PreparedHomeFile {
 
 impl PreparedHomeFile {
     pub(crate) fn publish(self) -> Result<HomeEntry, String> {
+        let (entry, sync) = self.publish_if(|| true)?;
+        sync.map_err(|e| e.to_string())?;
+        Ok(entry)
+    }
+
+    fn publish_if(
+        self,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<(HomeEntry, std::io::Result<()>), String> {
         // Recheck both the directory and staging inode. The original name
         // must still resolve to the directory in which the copy was made.
         if !self
@@ -585,6 +594,9 @@ impl PreparedHomeFile {
         self.file
             .reopen()
             .map_err(|_| "Cavetto Home staging file changed")?;
+        if !allowed() {
+            return Err("Cavetto Home write no longer authorized".into());
+        }
         self.file.persist_noclobber(&self.target).map_err(|err| {
             if err.error.kind() == std::io::ErrorKind::AlreadyExists {
                 format!(
@@ -596,10 +608,10 @@ impl PreparedHomeFile {
             }
         })?;
         #[cfg(target_os = "linux")]
-        self.directory.sync_all().map_err(|e| e.to_string())?;
+        let sync = self.directory.sync_all();
         #[cfg(not(target_os = "linux"))]
-        sync_dir(&self.parent).map_err(|e| e.to_string())?;
-        Ok(self.entry)
+        let sync = sync_dir(&self.parent);
+        Ok((self.entry, sync))
     }
 }
 
@@ -677,6 +689,24 @@ pub(crate) fn prepare_home_file(
         #[cfg(target_os = "linux")]
         directory,
     })
+}
+
+/// Check authorization before staging and immediately before atomic creation.
+/// The check must not modify the destination. Once created, the entry is public
+/// even if the directory sync (the second tuple element) fails.
+///
+/// # Errors
+/// Returns an outer error only when this write did not publish the file.
+pub fn write_home_file_if(
+    home_root: &Path,
+    relative_path: &str,
+    bytes: &[u8],
+    mut allowed: impl FnMut() -> bool,
+) -> Result<(HomeEntry, std::io::Result<()>), String> {
+    if !allowed() {
+        return Err("Cavetto Home write not authorized".into());
+    }
+    prepare_home_file(home_root, relative_path, bytes)?.publish_if(allowed)
 }
 
 pub fn write_home_file(
@@ -906,6 +936,63 @@ mod summary_tests {
         assert!(!neighbour.permits(&replacement));
         assert!(core.hold_app_storage(&other, ()).is_err());
         assert!(core.hold_app_storage(&replacement, ()).is_ok());
+    }
+
+    #[test]
+    fn guarded_home_write_checks_before_staging_and_before_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let name = "Imports/photo.jpg";
+        assert!(write_home_file_if(&home, name, b"private", || false).is_err());
+        assert!(!home.exists());
+
+        let mut checks = 0;
+        let result = write_home_file_if(&home, name, b"private", || {
+            checks += 1;
+            assert!(!home.join(name).exists());
+            checks == 1
+        });
+        assert!(result.is_err());
+        assert_eq!(checks, 2);
+        assert_eq!(fs::read_dir(home.join("Imports")).unwrap().count(), 0);
+
+        let (entry, sync) = write_home_file_if(&home, name, b"first", || true).unwrap();
+        sync.unwrap();
+        assert_eq!(entry.relative_path, name);
+        assert!(write_home_file_if(&home, name, b"second", || true).is_err());
+        assert_eq!(read_home_file(&home, name).unwrap(), b"first");
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn published_file_survives_directory_sync_failure() {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Linux O_PATH permits directory lookup but rejects fsync.
+        const O_PATH: i32 = 0o10000000;
+        let root = tempfile::tempdir().unwrap();
+        for guarded in [true, false] {
+            let name = if guarded {
+                "Imports/new"
+            } else {
+                "Imports/legacy"
+            };
+            let mut staged = prepare_home_file(root.path(), name, b"published").unwrap();
+            let directory = File::options()
+                .read(true)
+                .custom_flags(O_PATH)
+                .open(&staged.parent)
+                .unwrap();
+            // Keep the original /proc/self/fd staging anchor alive.
+            let _anchor = std::mem::replace(&mut staged.directory, directory);
+            if guarded {
+                let (entry, sync) = staged.publish_if(|| true).unwrap();
+                assert_eq!(entry.relative_path, name);
+                assert!(sync.is_err());
+            } else {
+                assert!(staged.publish().is_err());
+            }
+            assert_eq!(read_home_file(root.path(), name).unwrap(), b"published");
+        }
     }
 
     #[test]
