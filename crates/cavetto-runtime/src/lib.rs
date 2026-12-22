@@ -6,6 +6,7 @@ pub mod diagnostics;
 mod fixtures;
 mod golden;
 mod host_input;
+mod motion_compare;
 pub mod inspector;
 pub mod intervention;
 pub mod jobs;
@@ -2182,24 +2183,18 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let baseline = p.get("baseline").cloned().unwrap_or(Value::Null);
-                let current = p.get("current").cloned().unwrap_or_else(|| self.host.motion_snapshot().unwrap_or(Value::Null));
-                let base_tracks = baseline.get("snapshot").and_then(|s| s.get("tracks")).or_else(|| baseline.get("tracks")).and_then(Value::as_array).cloned().unwrap_or_default();
-                let curr_tracks = current.get("snapshot").and_then(|s| s.get("tracks")).or_else(|| current.get("tracks")).and_then(Value::as_array).cloned().unwrap_or_default();
-                let mut diffs = Vec::new();
-                for ct in &curr_tracks {
-                    let tid = ct.get("track_id").and_then(Value::as_str).unwrap_or("");
-                    if let Some(bt) = base_tracks.iter().find(|x| x.get("track_id").and_then(Value::as_str) == Some(tid)) {
-                        if bt.get("current_value") != ct.get("current_value") || bt.get("state") != ct.get("state") {
-                            diffs.push(json!({ "track_id": tid, "before": bt, "after": ct }));
-                        }
-                    } else {
-                        diffs.push(json!({ "track_id": tid, "added": ct }));
-                    }
-                }
-                let cmp = json!({ "diffCount": diffs.len(), "diffs": diffs });
-                let _ = self.test_control.record_trajectory_intervention(&ctx, "motion.compare", &cmp);
-                Ok((format!("motion.compare found {} diffs", diffs.len()), cmp, vec![]))
+                let baseline = p.get("baseline")
+                    .ok_or(("INVALID_ARGUMENT", "missing baseline snapshot".into(), false))?;
+                let current = match p.get("current") {
+                    Some(current) => current.clone(),
+                    None => self.host.motion_snapshot().map_err(|e| ("MOTION_ERROR", e, false))?,
+                };
+                let cmp = motion_compare::compare(baseline, &current)
+                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let count = cmp["diffCount"].as_u64().expect("comparison always includes diffCount");
+                self.test_control.record_trajectory_intervention(&ctx, "motion.compare", &cmp)
+                    .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
+                Ok((format!("motion.compare found {count} diffs"), cmp, vec![]))
             }
             "test_control.clock.set_mode" => {
                 let s = {
@@ -5390,6 +5385,7 @@ mod tests {
         supports_debug: bool,
         generation: Mutex<u64>,
         paint_confirmed: bool,
+        motion_snapshot_failure: bool,
     }
 
     impl MockHost {
@@ -5422,6 +5418,7 @@ mod tests {
                 supports_debug,
                 generation: Mutex::new(1),
                 paint_confirmed: true,
+                motion_snapshot_failure: false,
             }
         }
     }
@@ -5673,6 +5670,9 @@ mod tests {
             }))
         }
         fn motion_snapshot(&self) -> Result<Value, String> {
+            if self.motion_snapshot_failure {
+                return Err("snapshot unavailable".into());
+            }
             let m = self.motion.lock();
             Ok(json!({ "snapshot": m.snapshot(), "presentation": m.presentation_snapshot() }))
         }
@@ -6158,6 +6158,28 @@ mod tests {
             assert_eq!(s_res["data"]["outcome"], "passed");
             assert_eq!(s_res["data"]["evidence"]["status"], "committed");
         }
+    }
+
+    #[test]
+    fn motion_compare_rejects_unavailable_host_snapshot_and_invalid_input() {
+        let mut host = MockHost::new(true);
+        host.motion_snapshot_failure = true;
+        let (_dir, rt) = make_runtime_with_host(Arc::new(host));
+        let call = |method: &str, params: Value, lease_epoch| rt.handle_request(RuntimeRequest {
+            request_id: String::new(), principal_id: "motion-compare".into(),
+            lease_epoch, method: method.into(), params,
+        });
+        let lease = call("session.lease.acquire", json!({"role":"controller"}), None);
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let unavailable = call("motion.compare", json!({"baseline":{"tracks":[]}}), Some(epoch));
+        assert_eq!(unavailable["ok"], false);
+        assert_eq!(unavailable["error"]["code"], "MOTION_ERROR");
+        let invalid = call("motion.compare", json!({"baseline":{},"current":{"tracks":[]}}), Some(epoch));
+        assert_eq!(invalid["ok"], false);
+        assert_eq!(invalid["error"]["code"], "INVALID_ARGUMENT");
+        let explicit = call("motion.compare", json!({"baseline":{"tracks":[]},"current":{"tracks":[]}}), Some(epoch));
+        assert_eq!(explicit["ok"], true);
+        assert_eq!(explicit["data"]["diffCount"], 0);
     }
 
     #[test]
