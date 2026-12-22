@@ -13,16 +13,16 @@ impl CavettoRuntime {
         let Some((spec, identity)) = self.test_control.controlled_override(port) else { return Ok(None); };
         if spec.scope != "session" { return Ok(None); }
         let records = self.evidence.list_interventions(Some(&session.session_id), None, 256)?;
-        let active = records.iter().any(|record| {
+        let active = records.iter().find(|record| {
             record.intervention_id == identity && record.target_id == spec.override_id && record.field_or_port.as_deref() == Some(port)
                 && record.session_id.as_deref() == Some(session.session_id.as_str())
                 && record.generation_id.as_deref() == Some(session.generation_id.as_str())
                 && record.scope == "session" && matches!(record.status.as_str(), "active" | "observed")
                 && record.expires_utc.as_deref().is_none_or(|expires| chrono::DateTime::parse_from_rfc3339(expires).is_ok_and(|expires| expires > chrono::Utc::now()))
         });
-        if !active { return Ok(None); }
+        let Some(active) = active else { return Ok(None); };
         let context = session.execution_context(Some(format!("dependency-{}", uuid::Uuid::new_v4())));
-        self.test_control.execute_dependency_port(&context, port, json!({}), |_| Ok(json!({"passthrough":true}))).map(Some)
+        self.test_control.execute_controlled_dependency_port(&context, port, json!({}), &identity, active.expires_utc.as_deref(), |_| Ok(json!({"passthrough":true}))).map(Some)
     }
 }
 
@@ -45,7 +45,13 @@ mod tests {
         assert!(runtime.consume_controlled_dependency(&subject,1,"settings.storage").unwrap_err().contains("L87 marker"));
         assert!(runtime.consume_controlled_dependency(&subject,1,"settings.storage").unwrap().is_some());
         let spec=&runtime.test_control.overrides()[0];assert_eq!(spec.call_count,2);assert_eq!(spec.fault.as_ref().unwrap().remaining_failures,0);
-        let expired=call("mock.install",json!({"override_id":"one-fault","port_id":"settings.storage","provider_id":"storage.test","provider_kind":"stub","scope":"session","ttlSeconds":0}));assert_eq!(expired["ok"],true);
+        let stale_identity = runtime.test_control.controlled_override("settings.storage").unwrap().1;
+        let expired=call("mock.install",json!({"override_id":"one-fault","port_id":"settings.storage","provider_id":"storage.test","provider_kind":"stub","scope":"session","ttlSeconds":0,"fault":{"profile_id":"new","delay_ms":0,"remaining_failures":1,"error_code":"EIO","error_message":"new marker"}}));assert_eq!(expired["ok"],true);
+        let context = runtime.session_snapshot().execution_context(None);
+        let stale = runtime.test_control.execute_controlled_dependency_port(&context,"settings.storage",json!({}),&stale_identity,None, |_| panic!("stale call must not execute")).unwrap_err();
+        assert!(stale.contains("STALE_DEPENDENCY_INTERVENTION"), "{stale}");
+        let current_identity = runtime.test_control.controlled_override("settings.storage").unwrap().1;
+        assert!(runtime.test_control.execute_controlled_dependency_port(&context,"settings.storage",json!({}),&current_identity,Some("1970-01-01T00:00:00Z"), |_| panic!("expired call must not execute")).unwrap_err().contains("EXPIRED_DEPENDENCY_INTERVENTION"));
         assert!(runtime.consume_controlled_dependency(&subject,1,"settings.storage").unwrap().is_none());
         assert_eq!(runtime.test_control.overrides()[0].call_count,0);
     }

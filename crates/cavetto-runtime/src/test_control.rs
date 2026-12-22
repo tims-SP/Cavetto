@@ -515,14 +515,38 @@ impl TestControlEngine {
     where
         F: FnOnce(&Value) -> Result<Value, String>,
     {
+        self.execute_dependency_port_admitted(ctx, port_id, args_summary, None, real_fn)
+    }
+
+    pub(crate) fn execute_controlled_dependency_port<F>(&self, ctx: &ExecutionContext, port_id: &str, args_summary: Value, identity: &str, expires: Option<&str>, real_fn: F) -> Result<Value, String>
+    where F: FnOnce(&Value) -> Result<Value, String> {
+        self.execute_dependency_port_admitted(ctx, port_id, args_summary, Some((identity, expires)), real_fn)
+    }
+
+    fn execute_dependency_port_admitted<F>(&self, ctx: &ExecutionContext, port_id: &str, args_summary: Value, admission: Option<(&str, Option<&str>)>, real_fn: F) -> Result<Value, String>
+    where F: FnOnce(&Value) -> Result<Value, String> {
         let span_id = format!("sp-dep-{}", Uuid::new_v4());
-        let (call_idx, override_opt, seq) = {
+        let (call_idx, override_opt, seq, triggered_fault) = {
             let mut g = self.inner.lock();
+            if let Some((identity, expires)) = admission {
+                if g.dependency_identities.get(port_id).map(String::as_str) != Some(identity) || !g.overrides.contains_key(port_id) {
+                    return Err("STALE_DEPENDENCY_INTERVENTION".into());
+                }
+                if expires.is_some_and(|expires| chrono::DateTime::parse_from_rfc3339(expires).map_or(true, |expires| expires <= Utc::now())) {
+                    return Err("EXPIRED_DEPENDENCY_INTERVENTION".into());
+                }
+            }
             g.seq += 1;
             let seq = g.seq;
             if let Some(ov) = g.overrides.get_mut(port_id) {
                 ov.call_count += 1;
-                (ov.call_count, Some(ov.clone()), seq)
+                let snapshot = ov.clone();
+                let fault = ov.fault.as_mut().and_then(|fault| {
+                    if fault.remaining_failures == 0 { return None; }
+                    fault.remaining_failures -= 1;
+                    Some((fault.profile_id.clone(), fault.error_code.clone(), fault.error_message.clone()))
+                });
+                (ov.call_count, Some(snapshot), seq, fault)
             } else {
                 let c = g
                     .call_history
@@ -530,7 +554,7 @@ impl TestControlEngine {
                     .filter(|r| r.dependency_port_id == port_id)
                     .count() as u64
                     + 1;
-                (c, None, seq)
+                (c, None, seq, None)
             }
         };
 
@@ -541,23 +565,8 @@ impl TestControlEngine {
                 } else {
                     vec![]
                 };
-                // Check fault injection rule
-                let mut triggered_fault: Option<(String, String, String)> = None;
-                {
-                    let mut g = self.inner.lock();
-                    if let Some(existing_ov) = g.overrides.get_mut(port_id) {
-                        if let Some(ref mut f) = existing_ov.fault {
-                            if f.remaining_failures > 0 {
-                                f.remaining_failures -= 1;
-                                triggered_fault = Some((
-                                    f.profile_id.clone(),
-                                    f.error_code.clone(),
-                                    f.error_message.clone(),
-                                ));
-                            }
-                        }
-                    }
-                }
+                // Identity admission, snapshot, count and fault consumption all
+                // happened together. Host/provider execution stays outside the lock.
                 if let Some((prof_id, code, msg)) = triggered_fault {
                     (
                         ov.provider_id.clone(),
