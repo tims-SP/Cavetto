@@ -2227,7 +2227,14 @@ impl Workspace {
             }
             (IMAGES, ImagesTag { id, tag }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
-                self.media.images.tag(&business, &id, &tag)?;
+                if let Err(error) = self.media.images.tag(&business, &id, &tag) {
+                    self.media.images.status = "Could not save tags. Your draft is kept. Retry when storage is available.".into();
+                    self.status = format!("Images · {}", self.media.images.status);
+                    if let Err(publication) = self.publish(runtime) {
+                        return Err(format!("{error}; could not publish failure notice: {publication}"));
+                    }
+                    return Err(error);
+                }
                 self.status = format!("Images · {}", self.media.images.status);
             }
             (IMAGES, ImagesExport { id }) => {
