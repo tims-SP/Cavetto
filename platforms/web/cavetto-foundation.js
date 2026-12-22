@@ -2204,7 +2204,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return {
       shelf:books.shelf.map(book => ({id:book.id, context:book.context, name:book.name, title:book.title, author:book.author || "", revision:book.revision, passages:book.passages.length})),
       available:[], current, excerpts:books.excerpts.map((e, index) => ({
-        ...e, index, matchesCurrent:record?.revision === e.revision ? record.passages[e.passage - 1] === e.text : null,
+        ...e, index, matchesCurrent:record?.context === e.revision ? record.passages[e.passage - 1] === e.text : null,
       })),
       status:books.status, receipt:books.receipt,
     };
