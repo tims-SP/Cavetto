@@ -270,6 +270,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
   };
   const article = () => articles()[index()];
   const pages = () => article()?.pages || [];
+  // A selection belongs to this source, article and page, even when text matches.
+  const bodyBinding = createMemo(() => JSON.stringify([source(), article()?.id, page(), pages()[page()] ?? ""]));
   const resume = () => {
     const { progress } = state();
     const entries = articles();
@@ -429,7 +431,9 @@ start<FeedState>({ articles: [] }, (state, request) => {
                 </Action>
               </Show>
             </row>
-            <label id="article-body" selectable width="full" fontSize={size()} color={theme().ink}>{pages()[page()] || ""}</label>
+            <Show when={bodyBinding()} keyed>{_binding => (
+              <label id="article-body" selectable width="full" fontSize={size()} color={theme().ink}>{pages()[page()] || ""}</label>
+            )}</Show>
           </column>
         </row>
       </Show>
