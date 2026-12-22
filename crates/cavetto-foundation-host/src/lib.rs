@@ -496,6 +496,33 @@ impl Action {
     }
 }
 
+// Only carry a display label from the accepted Board selection. The Host
+// retains the article identity and original title for the actual transfer.
+fn board_article_label<'a>(view: &'a Value, id: &str, title: &str) -> Option<&'a str> {
+    let selected = &view["selected"];
+    if view["accepted"] != true
+        || selected["kind"] != "article"
+        || selected["id"] != id
+        || selected["canRead"] != true
+        || selected["canSave"] != true
+    {
+        return None;
+    }
+    let label = selected["title"].as_str()?;
+    let marker = label.strip_suffix(title)?.strip_suffix(" · ")?;
+    let prefix = match marker.split_once(" #") {
+        Some((prefix, rank)) => {
+            let number = rank.parse::<u8>().ok()?;
+            if prefix.len() != 24 || !(1..=64).contains(&number) || number.to_string() != rank {
+                return None;
+            }
+            prefix
+        }
+        None => marker,
+    };
+    ((16..=24).contains(&prefix.len()) && id.starts_with(prefix)).then_some(label)
+}
+
 // A picker is an outstanding offer to one Files generation. No article
 // bytes cross to Files until the user confirms and Core rechecks the lease.
 struct Picker {
@@ -2093,9 +2120,16 @@ impl Workspace {
                 match req {
                     Ok(request) => {
                         self.library.cancel();
+                        let original = self.articles[index].title.as_str();
+                        let title = self
+                            .board_view
+                            .as_ref()
+                            .and_then(|view| board_article_label(view, &id, original))
+                            .unwrap_or(original)
+                            .to_owned();
                         if let Some(previous) = self.picker.replace(Picker {
                             reference: id.clone(),
-                            title: self.articles[index].title.clone(),
+                            title,
                             link: provider_access::Link::Collect,
                             source_storage: None,
                             offer: None,
@@ -2618,13 +2652,147 @@ mod board_pagination_tests {
     }
 
     #[test]
+    #[ignore = "requires current Foundation debug bundles including shell-deck"]
+    fn native_files_keeps_pending_article_after_namesake_removal_and_layout_switch(
+    ) -> Result<(), String> {
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let feed = temp.path().join("namesakes.xml");
+        fs::write(
+            &feed,
+            r#"<rss version="2.0"><channel><title>Board</title>
+            <item><guid>b</guid><title>Project log</title><description>Body B</description></item>
+            <item><guid>a</guid><title>Project log</title><description>Body A</description></item>
+            </channel></rss>"#,
+        )
+        .map_err(|error| error.to_string())?;
+        let sources = Sources::load(&root.join("dist"), "debug", &feed)?;
+        let [b, a] = sources.articles.as_slice() else {
+            return Err("expected two same-title articles".into());
+        };
+        assert_eq!(a.title, b.title);
+        assert_ne!(a.bytes, b.bytes);
+        let expected = a.bytes.clone();
+        let id = a.id.clone();
+        let removed = b.id.clone();
+        let home = temp.path().join("home");
+        fs::create_dir(&home).map_err(|error| error.to_string())?;
+        let mut runtime = Runtime::new(
+            temp.path().join("runtime"),
+            std::time::Duration::from_secs(30),
+        )?;
+        let mut app = Workspace::start(&mut runtime, sources, home.clone())?;
+        for control in [
+            "nav-reader",
+            "skin-deck",
+            "collect",
+            "article-next",
+            "collect",
+            "save-as",
+        ] {
+            click(&mut app, &mut runtime, control)?;
+        }
+        assert_eq!(app.skin(), Skin::deck());
+        let picker = app.picker.as_ref().ok_or("missing original confirmation")?;
+        assert_eq!(picker.reference, id);
+        let lease = picker.lease.clone();
+        let label = picker.title.clone();
+        assert!(label.starts_with(&id[..16]));
+
+        // No second Save As. The same pending choice must survive both transitions.
+        click(&mut app, &mut runtime, "board-next")?;
+        assert_eq!(
+            app.board_view.as_ref().ok_or("missing Board page")?["selected"]["id"],
+            removed
+        );
+        click(&mut app, &mut runtime, "board-remove")?;
+        assert_eq!(app.board.as_slice(), std::slice::from_ref(&id));
+        click(&mut app, &mut runtime, "skin-switch")?;
+        assert_eq!(app.skin(), Skin::columns());
+        let pending = app
+            .picker
+            .as_ref()
+            .ok_or("lost confirmation after switch")?;
+        assert_eq!(pending.reference, id);
+        assert_eq!(pending.lease, lease);
+        let scene = app.scene();
+        let heading = scene
+            .find_by_public_id("picker-title")
+            .ok_or("missing Files title")?;
+        assert!(scene.text_content(heading).contains(label.as_str()));
+        assert!(!app.saving());
+        assert!(storage::files(&home)
+            .map_err(|error| error.to_string())?
+            .is_empty());
+
+        click(&mut app, &mut runtime, "save-documents")?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.saving() && std::time::Instant::now() < deadline {
+            app.poll(&mut runtime)?;
+            std::thread::yield_now();
+        }
+        assert!(!app.saving() && app.picker.is_none());
+        let Some(Receipt::Saved {
+            file,
+            sha256,
+            bytes,
+        }) = app.receipt.as_ref()
+        else {
+            return Err("missing verified receipt for the original offer".into());
+        };
+        assert_eq!(file, &format!("Documents/article-{}.txt", &id[..16]));
+        assert_eq!(
+            storage::files(&home).map_err(|error| error.to_string())?,
+            vec![file.clone()]
+        );
+        let actual = fs::read(home.join(file)).map_err(|error| error.to_string())?;
+        assert_eq!(actual, expected);
+        assert_eq!(*bytes, actual.len());
+        assert_eq!(sha256, &id);
+        assert_eq!(sha256_hex(&actual), id);
+        app.close(&mut runtime);
+        Ok(())
+    }
+
+    #[test]
+    fn native_files_uses_only_the_authorized_board_article_label() {
+        let id = "a".repeat(64);
+        let title = "Project · log";
+        let label = format!("{} · {title}", &id[..17]);
+        let mut view = json!({"accepted":true,"items":[], "selected":{
+            "kind":"article","id":id,"title":label,"canRead":true,"canSave":true
+        }});
+        let caption = |view: &Value| board_article_label(view, &id, title).map(str::to_owned);
+        assert_eq!(caption(&view).as_ref(), Some(&label));
+        assert!(board_article_label(&view, &"b".repeat(64), title).is_none());
+        assert!(board_article_label(&view, &id, "Other title").is_none());
+        for permission in ["canRead", "canSave"] {
+            view["selected"][permission] = json!(false);
+            assert_eq!(caption(&view), None);
+            view["selected"][permission] = json!(true);
+        }
+        view["accepted"] = json!(false);
+        assert_eq!(caption(&view), None);
+        view["accepted"] = json!(true);
+        for marker in ["b".repeat(16), "a".repeat(15), format!("{} #0", &id[..24])] {
+            view["selected"]["title"] = json!(format!("{marker} · {title}"));
+            assert_eq!(caption(&view), None);
+        }
+        let ranked = format!("{} #2 · {title}", &id[..24]);
+        view["selected"]["title"] = json!(ranked);
+        assert_eq!(caption(&view), Some(ranked));
+    }
+
+    #[test]
     #[ignore = "requires current Foundation debug bundles; build --all --profile=debug first"]
     fn compiled_native_board_pages_large_feed_and_retires_revoked_titles() -> Result<(), String> {
         let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let feed = temp.path().join("feed.xml");
         let records = (0..64).map(|index| {
-            let prefix = format!("Entry {index:02} ");
+            // After collection in reverse display order, 35 and 3 are on different pages.
+            let number = if index == 35 { 3 } else { index };
+            let prefix = format!("Entry {number:02} ");
             let title = format!("{prefix}{}", "甲".repeat(1024 - prefix.chars().count()));
             format!("<item><guid>entry-{index}</guid><title>{title}</title><description>Body {index}</description></item>")
         }).collect::<String>();
@@ -2704,6 +2872,9 @@ mod board_pagination_tests {
             .board_provider_payload(&mut runtime)?
             .ok_or("missing next page")?;
         assert_eq!(next["view"]["offset"], 4);
+        assert_eq!(next["items"][0]["id"], ids[35]);
+        let other_label = next["items"][0]["title"].as_str().ok_or("missing namesake")?;
+        assert!(other_label.starts_with(&ids[35][..16]));
         assert_eq!(
             next["view"]["selected"]["id"], ids[39],
             "paging silently changed selection"
@@ -2722,8 +2893,12 @@ mod board_pagination_tests {
         let filtered = app
             .board_provider_payload(&mut runtime)?
             .ok_or("missing filtered page")?;
-        assert_eq!(filtered["view"]["matched"], 1);
-        assert_eq!(filtered["items"][0]["id"], ids[3]);
+        assert_eq!(filtered["view"]["matched"], 2);
+        assert_eq!(filtered["items"][0]["id"], ids[35]);
+        assert_eq!(filtered["items"][1]["id"], ids[3]);
+        let label = filtered["items"][1]["title"].as_str().ok_or("missing article label")?;
+        assert!(label.starts_with(&ids[3][..16]));
+        assert_ne!(label, other_label);
         assert_eq!(filtered["view"]["selected"]["id"], ids[39]);
         assert_eq!(
             fs::read(&board_file).map_err(|error| error.to_string())?,
@@ -2738,6 +2913,8 @@ mod board_pagination_tests {
         );
         click(&mut app, &mut runtime, "save-as")?;
         assert_eq!(app.active, FILES);
+        let files = app.provider_payload(FILES)?.ok_or("missing Files confirmation")?;
+        assert_eq!(files["picker"], label);
         click(&mut app, &mut runtime, "save-documents")?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while app.saving() && std::time::Instant::now() < deadline {
@@ -2782,6 +2959,9 @@ mod board_pagination_tests {
         assert_eq!(hidden["view"]["selected"]["canRead"], false);
         assert_eq!(hidden["view"]["matched"], 0);
         assert_eq!(hidden["view"]["selected"]["title"], "Article unavailable");
+        assert_eq!(hidden["view"]["selected"]["canSave"], false);
+        assert!(board_article_label(&hidden["view"], &ids[3], &app.articles[3].title).is_none());
+        assert!(app.provider_payload(FILES)?.ok_or("missing Files state")?["picker"].is_null());
         assert!(hidden["items"].as_array().is_some_and(Vec::is_empty));
         assert_eq!(
             fs::read(&board_file).map_err(|error| error.to_string())?,
