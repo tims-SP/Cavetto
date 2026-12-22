@@ -11,6 +11,9 @@ use cavetto_core::{
 };
 use std::path::Path;
 
+#[cfg(test)]
+mod lifecycle;
+
 /// Only these signed SDK requests have trusted settings controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Permission {
@@ -60,6 +63,14 @@ fn installed_info(core: &Core, status: &InstallStatus) -> Option<AppInfo> {
     }
 }
 
+// Opening the profile may contend with another transaction even after a VM
+// exits. Only the subsequent per-app operation can report a live app lease.
+fn open_lifecycle_profile(root: &Path) -> Result<Core> {
+    Core::open_apps(root).context(
+        "Cannot open the app profile. Wait for other changes to finish or check storage access, then retry.",
+    )
+}
+
 impl Entry {
     fn inspect(core: &Core, status: InstallStatus) -> Self {
         let info = installed_info(core, &status);
@@ -67,7 +78,7 @@ impl Entry {
     }
 
     pub fn list(root: &Path) -> Result<(Vec<Self>, usize)> {
-        let core = Core::open_apps(root)?;
+        let core = open_lifecycle_profile(root)?;
         let inventory = core.installation_inventory()?;
         let entries = inventory
             .entries
@@ -129,7 +140,7 @@ impl Entry {
             !matches!(change, Change::Access(..)),
             "Review the current permission first."
         );
-        let core = Core::open_apps(root)?;
+        let core = open_lifecycle_profile(root)?;
         Ok(Pending {
             change,
             reviewed: PendingReview::Installation(self.selection(&core)?),
@@ -137,7 +148,10 @@ impl Entry {
     }
 
     pub fn apply(&self, root: &Path, pending: Pending) -> Result<&'static str> {
-        let mut core = Core::open_apps(root)?;
+        let mut core = match &pending.reviewed {
+            PendingReview::Installation(_) => open_lifecycle_profile(root)?,
+            PendingReview::Access(_) => Core::open_apps(root)?,
+        };
         let change = pending.change;
         match pending.reviewed {
             PendingReview::Access(reviewed) => {
