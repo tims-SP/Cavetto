@@ -1137,6 +1137,10 @@ impl Workspace {
             BOOKS => {
                 let mut payload = self.media.books.payload(&self.root, &self.core.data_dir(&self.apps[&BOOKS].subject)?);
                 payload["sharingSetup"] = self.books_update_state();
+                if payload["sharingSetup"]["interfaceReady"] == json!(false) {
+                    let previous = payload["status"].as_str().unwrap_or_default();
+                    payload["status"] = json!(format!("{previous} Sharing requires the current Books interface. Reopen the current Cavetto release."));
+                }
                 Ok(Some(payload))
             },
             VIDEO => Ok(Some(self.media.videos.payload(&self.root))),

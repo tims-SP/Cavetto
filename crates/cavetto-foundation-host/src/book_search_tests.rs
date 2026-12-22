@@ -191,3 +191,72 @@ fn compiled_books_upgrade_requires_distinct_native_reviews_and_independent_shari
     app.close(&mut runtime);
     Ok(())
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires current debug applications plus CAVETTO_LEGACY_BOOKS_MANIFEST from a52 source"]
+fn real_legacy_books_artifact_requires_current_interface_before_role_update() -> Result<(), String> {
+    let path = PathBuf::from(std::env::var("CAVETTO_LEGACY_BOOKS_MANIFEST").map_err(|_| "provide verified legacy Books manifest")?);
+    let legacy_manifest = fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    let artifact_path = path.with_file_name("books.debug.js");
+    let legacy_source = fs::read_to_string(artifact_path).map_err(|error| error.to_string())?;
+    let old_info: Value = serde_json::from_str(&legacy_manifest).map_err(|error| error.to_string())?;
+    let legacy = Bundle::from_trusted_manifest(&legacy_manifest, legacy_source)?;
+    let mut old_sources = compiled_sources()?;
+    old_sources.bundles[BOOKS] = legacy;
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let home = temp.path().join("home");
+    let spaces = Workspace::native_spaces(home.clone(), temp.path().join("system"))?;
+    {
+        let mut core = Core::open_spaces(spaces.clone())?;
+        let old = books_upgrade::role_manifest(1)?.pack(b"books:books:foundation")?;
+        core.import_package(&old, &sha256_hex(&old))?;
+    }
+    fs::create_dir_all(&home).map_err(|error| error.to_string())?;
+    fs::write(home.join("original.txt"), "Original content survives the interface update.").map_err(|error| error.to_string())?;
+    let desktop = DesktopContext {platform:"linux".into(), provider_access_available:true, ..Default::default()};
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), std::time::Duration::from_secs(30))?;
+    let mut old = Workspace::start_with_spaces(&mut runtime, old_sources, spaces.clone())?;
+    old.set_desktop_context(&mut runtime, desktop.clone())?;
+    old.apply(&mut runtime, SHELL, Action::Books)?;
+    old.publish(&mut runtime)?;
+    input(&mut old, &mut runtime, "book-import", "click", Value::Null)?;
+    assert_eq!(old.apps[&BOOKS].subject.version(), 1);
+    assert!(old.scene.find_by_public_id("book-update-review").is_none());
+    assert!(old.provider_payload(BOOKS)?.unwrap()["status"].as_str().unwrap().contains("current Books interface"));
+    let old_target = old.apps[&BOOKS].target;
+    let business = old.core.data_dir(&old.apps[&BOOKS].subject)?;
+    let before = fs::read(business.join("books.json")).map_err(|error| error.to_string())?;
+    assert!(old.apply(&mut runtime, BOOKS, Action::ConfirmBooksUpdate {}).is_err());
+    old.close(&mut runtime);
+    assert!(runtime.subject(old_target).is_err());
+    let mut current = Workspace::start_with_spaces(&mut runtime, compiled_sources()?, spaces)?;
+    current.set_desktop_context(&mut runtime, desktop)?;
+    current.apply(&mut runtime, SHELL, Action::Books)?;
+    current.publish(&mut runtime)?;
+    assert!(current.scene.find_by_public_id("book-update-review").is_some());
+    let new_manifest_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dist/books.debug.js.manifest.json");
+    let new_info: Value = serde_json::from_slice(&fs::read(new_manifest_path).map_err(|error| error.to_string())?)
+        .map_err(|error| error.to_string())?;
+    assert_ne!(old_info["artifact_digest"], new_info["artifact_digest"]);
+    let active_target = current.apps[&BOOKS].target;
+    for id in ["book-update-review", "book-update-confirm"] {
+        input(&mut current, &mut runtime, id, "click", Value::Null)?;
+        let Some(DesktopRequest::Books(request)) = current.take_desktop_request() else {
+            return Err("expected trusted Books update request".into());
+        };
+        current.apply_books_update_request(&mut runtime, request)?;
+    }
+    assert_eq!(current.apps[&BOOKS].subject.version(), 2);
+    assert_eq!(current.apps[&BOOKS].target, active_target);
+    assert_eq!(fs::read(business.join("books.json")).map_err(|error| error.to_string())?, before);
+    assert!(current.scene.find_by_public_id("book-find-text").is_some());
+    input(&mut current, &mut runtime, "book-text-search", "input", json!("survives"))?;
+    input(&mut current, &mut runtime, "book-find-text", "click", Value::Null)?;
+    while current.book_scan.is_some() { current.poll(&mut runtime)?; }
+    input(&mut current, &mut runtime, "book-match-next", "click", Value::Null)?;
+    assert!(!current.provider_allowed(provider_access::Link::BooksCollect));
+    println!("legacy artifact={} current artifact={}", old_info["artifact_digest"], new_info["artifact_digest"]);
+    current.close(&mut runtime);
+    Ok(())
+}

@@ -37,18 +37,25 @@ impl Workspace {
             && matches_role(&self.core, owner, 1)).then_some(record)
     }
 
+    fn books_interface_ready(&self) -> bool {
+        self.apps.get(&BOOKS).and_then(|owner| self.core.presentation_state().scene(owner.mount).ok())
+            .and_then(|scene| scene.find_by_public_id("books").and_then(|id| scene.node(id)))
+            .and_then(|node| node.attrs.get("data-books-sharing")).and_then(Value::as_str) == Some("v2")
+    }
+
     pub(super) fn books_update_state(&mut self) -> Value {
         let current = self.apps.get(&BOOKS).is_some_and(|owner| matches_role(&self.core, &owner.subject, 2));
-        let upgrade = if self.dashboard.provider_management() && self.books_installation().is_some() {
+        let interface_ready = self.books_interface_ready();
+        let upgrade = if interface_ready && self.dashboard.provider_management() && self.books_installation().is_some() {
             Some(if self.books_update_review.is_some() { "confirm" } else { "available" })
         } else { None };
         let sharing = if !current { "needs_update" }
             else if self.provider_allowed(super::provider_access::Link::BooksCollect) { "allowed" } else { "review" };
-        json!({"update":upgrade,"sharing":sharing,"status":self.books_update_status})
+        json!({"update":upgrade,"sharing":sharing,"interfaceReady":interface_ready,"status":self.books_update_status})
     }
 
     fn accepts_books_update(&self, intent: Intent) -> bool {
-        self.dashboard.provider_management() && self.dashboard.section == Section::Home &&
+        self.books_interface_ready() && self.dashboard.provider_management() && self.dashboard.section == Section::Home &&
             (self.active == BOOKS || self.companion() == Some(BOOKS)) &&
             !self.saving() && self.picker.is_none() && self.library.request.is_none() &&
             !self.feed.selecting() && !self.access.reviewing() && self.books_installation().is_some() &&
