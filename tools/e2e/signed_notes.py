@@ -12,12 +12,17 @@ from project_sdk import require
 def arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ecosystem", type=Path, help="Output of run-ecosystem.py, with its signed downloads")
     parser.add_argument("--cli", type=Path, help="Explicit cavetto-dev binary to verify --ecosystem downloads")
+    parser.add_argument("--archived-ecosystem", action="store_true",
+                        help="Verify original archived downloads with the documented historical diagnostic vocabulary")
     parser.add_argument("--public", type=Path)
     parser.add_argument("--first", type=Path)
 
 
 def verified(parser, args, *, upgrade=False):
     """Bind all inputs to one run. Never select an executable from a receipt."""
+    archived = getattr(args, "archived_ecosystem", False)
+    if archived and args.ecosystem is None:
+        parser.error("--archived-ecosystem requires --ecosystem and --cli")
     if args.ecosystem is not None:
         if not args.cli or args.public or args.first or getattr(args, "update", None):
             parser.error("use --ecosystem with --cli and without separate package or key paths")
@@ -27,7 +32,10 @@ def verified(parser, args, *, upgrade=False):
         files = root / "downloads"
         suite.verify_handoff(events)
         suite.verify_reinstall_frames(root, events)
-        suite.verify_downloads(files, events, args.cli.resolve(strict=True))
+        if archived:
+            suite.verify_downloads(files, events, args.cli.resolve(strict=True), archived=True)
+        else:
+            suite.verify_downloads(files, events, args.cli.resolve(strict=True))
         args.public = files / "publisher.pub"
         args.first = files / "Journal 1.cavetto"
         if upgrade:
