@@ -314,7 +314,22 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
   );
 }
 
+async function testInspectorParameters(ClientCtor: typeof TsClient) {
+  const calls: RpcCallRecord[] = [];
+  await withMockRpcServer((method, params) => { calls.push({ method, params }); return { ok: true, data: {} }; }, async endpoint => {
+    const client = new ClientCtor({ endpoint, token: testToken });
+    await client.inspectExpand("h-current");
+    await client.inspectExpand("h-current", { offset: 50, limit: 1 });
+    assert.deepEqual(calls, [
+      { method: "inspect.expand", params: { handleId: "h-current" } },
+      { method: "inspect.expand", params: { handleId: "h-current", offset: 50, limit: 1 } },
+    ]);
+  });
+}
+
 async function main() {
+  await testInspectorParameters(TsClient);
+  await testInspectorParameters(MjsClient as unknown as typeof TsClient);
   await testClient("ts", TsClient);
   await testClient("mjs", MjsClient as unknown as typeof TsClient);
   console.log("SDK_R1_CONTRACT_PASS: ts+mjs");

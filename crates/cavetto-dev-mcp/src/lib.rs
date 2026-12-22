@@ -75,7 +75,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("evidence.artifact.read", "Read base64-encoded bytes of a recorded Evidence Artifact by relativeKey"),
         ("inspect.catalog", "List registered application and framework inspection modules"),
         ("inspect.read", "Read bounded DebugValue summary of a registered module"),
-        ("inspect.expand", "Lazily expand generation-scoped object handle with pagination & redaction"),
+        ("inspect.expand", "Expand current-generation handleId; optional zero-based offset (default 0) and limit (default 50, Runtime clamps to 1..100), preserving redaction"),
         ("inspect.history", "Read bounded change tracking history"),
         ("debug.targets.list", "List reachable debug targets and engine capabilities"),
         ("debug.pause", "Request asynchronous pause at safe VM boundary"),
@@ -220,6 +220,14 @@ pub fn mcp_tools_manifest() -> Value {
 fn inspection_schema(name: &str) -> Value {
     let mut schema = json!({"type":"object","additionalProperties":true});
     match name {
+        "inspect.expand" => {
+            schema["required"] = json!(["handleId"]);
+            schema["properties"] = json!({
+                "handleId":{"type":"string","description":"Current-generation handle from inspect.read or a nested DebugValue"},
+                "offset":{"type":"integer","minimum":0,"default":0,"description":"Zero-based first property or array item"},
+                "limit":{"type":"integer","minimum":0,"default":50,"description":"Runtime clamps the requested page size to 1..100"}
+            });
+        }
         "capability.grant" | "capability.revoke" => {
             schema["additionalProperties"] = json!(false);
             schema["required"] = json!(["capabilityId"]);
@@ -595,6 +603,17 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspect_expand_schema_describes_compatible_pagination() {
+        let schema = inspection_schema("inspect.expand");
+        assert_eq!(schema["required"], json!(["handleId"]));
+        assert_eq!(schema["properties"]["offset"]["minimum"], json!(0));
+        assert_eq!(schema["properties"]["offset"]["default"], json!(0));
+        assert_eq!(schema["properties"]["limit"]["default"], json!(50));
+        assert_eq!(schema["additionalProperties"], json!(true));
+    }
+
     use cavetto_runtime::{DebugTargetDescriptor, CavettoRuntime, HostDriver, SessionState};
     use cavetto_capability_gateway::{DynamicPermissionEngine, LinuxHostBackend, NetworkGateway};
     use cavetto_evidence_store::SqliteEvidenceStore;

@@ -146,6 +146,21 @@ cavetto-dev golden diff \
 - **状态修改优先级**：① 正常 Store Action → ② 已注册 `DebugProvider` 乐观并发写回（带修订号校验与读回值）→ ③ 授权 JS 求值；**所有干预（Fixture / Stub / Fake / Mock / Fault / 临时 JS 求值）必须记录 [`InterventionScope`](../../crates/cavetto-runtime/src/intervention.rs::InterventionScope) 与溯源**，若证据写入失败则拒绝执行，且不得把带干预的结果冒充正常用户路径。
 - **应用更新协议（[`UpdateManager`](../../crates/cavetto-runtime/src/update.rs::UpdateManager)）**：先 `app update-validate`（校验格式/UTF-8/Digest 且不执行目标代码），再 `app update-reload` 启动候选 Worker；仅启动与首帧 Scene 事务均成功才切换当前代次，失败自动保留旧代次运行。
 
+### 3.1 对象展开与变更历史
+
+先用 `inspect catalog` 找模块，再用 `inspect read <moduleId>` 取得 `root_handle_id`。`inspect expand <handleId>` 返回 `data.page`，其中 `total_items` 是当前句柄快照的条目总数，`offset` 是从零开始的首项位置，`limit` 是限制后的请求页长。省略参数时从第 0 项取 50 项；Runtime 将显式页长限制在 1–100。超过末尾得到空页。属性名与数组下标按句柄保存的快照分页，不随下一次模块发布重新定位。
+
+```sh
+cavetto-dev inspect expand h-current --offset 0 --limit 50
+cavetto-dev inspect expand h-current --offset 50 --limit 50
+```
+
+同一句柄有 51 项时，两页分别包含第 0–49 项和第 50 项，没有重叠。CLI 的分页参数仅用于 `expand`。Test SDK 的兼容单参调用 `await sdk.inspectExpand(handleId)` 保留默认页；下一页用 `await sdk.inspectExpand(handleId, { offset: 50, limit: 50 })`。MCP `inspect.expand` 的 arguments 同样传 `handleId`、可选 `offset` 与 `limit`。这些字段接入同一 Runtime，不因工具接入而扩大读取权限。
+
+句柄绑定创建时的代次。重载或卸载后重新读取模块以取得新句柄；旧代句柄必须拒绝，不能静默改指向新对象。每页继续脱敏敏感字段。长字符串只在完整 UTF-8 字符边界截取前缀，显示 `...(truncated)`，不会把中文字节切开。
+
+`inspect history <moduleId>` 返回最近的变更记录。例如同代对象从 `{"keep": 1, "removed": 2}` 变为 `{"keep": 1}`，新记录的 `diff_keys` 包含 `removed`；删除本身也是差异。记录保存新值的既有投影，不把删除键解释为可写回请求。SDK/MCP 参数转发测试只证明接线；51 项跨页、脱敏与旧代拒绝由真实 Inspector 定向测试分别验证，不能用模拟响应代替实际页游标或宿主验收。
+
 ---
 
 ## 4. 远程暂停调试（[`DebugPauseController`](../../crates/cavetto-runtime/src/debugger.rs::DebugPauseController)）

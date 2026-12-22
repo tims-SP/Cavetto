@@ -136,7 +136,8 @@ export declare class CavettoTestSdkClient {
   capList(): Promise<RuntimeResponse>;
   capInvoke(capabilityId: string, action?: string, args?: Record<string, unknown>): Promise<RuntimeResponse>;
   inspectCatalog(): Promise<RuntimeResponse>;
-  inspectExpand(handleId: string): Promise<RuntimeResponse>;
+  /** Expand a current-generation handle; defaults offset=0, limit=50 (Runtime clamps limit to 1..100). */
+  inspectExpand(handleId: string, page?: { offset?: number; limit?: number }): Promise<RuntimeResponse>;
   grantCapability(capabilityId: string, scope?: Record<string, unknown>): Promise<RuntimeResponse>;
   runMatchedBenchmark(steps?: number): Promise<RuntimeResponse<MatchedBenchResult>>;
   clockSetMode(mode?: string): Promise<RuntimeResponse>;
