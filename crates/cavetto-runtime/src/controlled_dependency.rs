@@ -12,8 +12,8 @@ impl CavettoRuntime {
         }
         let Some((spec, identity)) = self.test_control.controlled_override(port) else { return Ok(None); };
         if spec.scope != "session" { return Ok(None); }
-        let records = self.evidence.list_interventions(Some(&session.session_id), None, 256)?;
-        let active = records.iter().find(|record| {
+        let record = self.evidence.get_intervention(&identity)?;
+        let active = record.as_ref().filter(|record| {
             record.intervention_id == identity && record.target_id == spec.override_id && record.field_or_port.as_deref() == Some(port)
                 && record.session_id.as_deref() == Some(session.session_id.as_str())
                 && record.generation_id.as_deref() == Some(session.generation_id.as_str())
@@ -38,6 +38,12 @@ mod tests {
         assert!(runtime.consume_controlled_dependency(&subject,1,"settings.storage").unwrap().is_none());
         let install = call("mock.install",json!({"override_id":"one-fault","port_id":"settings.storage","provider_id":"storage.test","provider_kind":"stub","scope":"session","fault":{"profile_id":"once","delay_ms":0,"remaining_failures":1,"error_code":"EIO","error_message":"L87 marker"}}));
         assert_eq!(install["ok"],true,"{install}");
+        // Newer unrelated legitimate records must not hide the active port grant.
+        for index in 0..260 {
+            let result = call("fixture.apply",json!({"fixtureId":format!("window-noise-{index}"),"scope":"session","data":{"index":index}}));
+            assert_eq!(result["ok"],true,"{result}");
+        }
+
         assert!(runtime.consume_controlled_dependency("other-subject",1,"settings.storage").is_err());
         assert!(runtime.consume_controlled_dependency(&subject,2,"settings.storage").is_err());
         assert!(runtime.consume_controlled_dependency(&subject,1,"other.port").is_err());
