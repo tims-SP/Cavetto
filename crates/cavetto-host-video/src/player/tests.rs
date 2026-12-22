@@ -320,3 +320,125 @@ fn real_pause_and_reopen_inside_a_single_frame() {
     reopened.seek(saved).unwrap();
     wait(&reopened, |s| s.checkpoint_position() == Some(saved));
 }
+
+#[test]
+#[ignore = "requires FFmpeg for a synthetic MKV unless a matching fixture is supplied"]
+fn pending_mkv_uses_cue_two_when_the_sixteenth_picture_arrives_late() {
+    use std::sync::atomic::AtomicUsize;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = if let Some(path) = std::env::var_os("CAVETTO_PENDING_MKV_FIXTURE") {
+        std::path::PathBuf::from(path)
+    } else {
+        let path = directory.path().join("pending.mkv");
+        assert!(crate::child_command("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-filter_threads",
+                "1",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=96x64:r=10:d=6",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=6",
+                "-threads",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        path
+    };
+    let decoder =
+        Decoder::open(File::open(path).unwrap(), Arc::new(AtomicBool::new(false))).unwrap();
+    assert_eq!(decoder.video_track_end(), None);
+    assert_eq!(decoder.duration(), Some(6_023_000));
+    assert!(decoder.has_audio());
+
+    let draws = Arc::new(AtomicUsize::new(0));
+    let counted = draws.clone();
+    let display = Box::new(move |_, _, _| {
+        if counted.fetch_add(1, Ordering::Relaxed) == 15 {
+            std::thread::sleep(Duration::from_millis(2_200));
+        }
+        true
+    });
+    let mut session = Session::new(decoder, display, 0).unwrap();
+    session.captions = Some(
+        TimedCaptions::parse(concat!(
+            "1
+00:00:00,000 --> 00:00:01,500
+Picture
+
+",
+            "2
+00:00:01,500 --> 00:00:03,500
+Cue2
+
+",
+            "3
+00:00:05,000 --> 00:00:08,500
+Cue3
+
+",
+            "4
+00:00:08,500 --> 00:00:11,900
+Cue4
+",
+        ))
+        .unwrap(),
+    );
+
+    for picture in 1..=16 {
+        let frame = (0..512)
+            .find_map(|_| match session.decoder.next().unwrap() {
+                Packet::Video {
+                    pts,
+                    end,
+                    width,
+                    height,
+                    rgba,
+                } => Some(Frame {
+                    pts,
+                    end,
+                    w: width,
+                    h: height,
+                    pixels: rgba,
+                }),
+                Packet::End => panic!("fixture ended before picture {picture}"),
+                _ => None,
+            })
+            .expect("fixture must provide the next picture");
+        if picture == 16 {
+            assert_eq!((frame.pts, frame.end), (1_500_000, 1_600_000));
+        }
+        // Start each display at its actual decoded PTS. The sixteenth call
+        // alone blocks the playing clock. No seek or pause hides the result.
+        session.anchor = frame.pts;
+        session.started = Instant::now();
+        session.frames.push_back(frame);
+        session.display_due().unwrap();
+    }
+
+    assert_eq!(draws.load(Ordering::Relaxed), 16);
+    assert_eq!(session.state.position, Some(1_599_999));
+    assert!(!session.state.paused);
+    println!(
+        "Picture 16 [1.5,1.6), state 1.599999s/Playing, caption: {:?}",
+        session.state.caption
+    );
+    assert_eq!(session.state.caption.as_deref(), Some("Cue2"));
+    session.display_due().unwrap();
+    assert_eq!(session.state.position, Some(1_599_999));
+    assert_eq!(session.state.caption.as_deref(), Some("Cue2"));
+}
