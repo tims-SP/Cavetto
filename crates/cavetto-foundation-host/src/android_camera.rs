@@ -10,7 +10,7 @@ use cavetto_capability_gateway::{
     DynamicPermissionEngine, GrantScope, PermissionState,
 };
 use cavetto_core::{
-    storage::{write_home_file, AppStorageLease},
+    storage::{write_home_file_if, AppStorageLease},
     Core, Subject,
 };
 use jni::{
@@ -19,11 +19,12 @@ use jni::{
     JNIEnv, JavaVM,
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicI64, Ordering},
         mpsc, Arc, Mutex, OnceLock,
     },
+    task::Poll,
 };
 
 const CAMERA: &str = "media.camera";
@@ -59,7 +60,6 @@ impl Request {
             || !bytes.starts_with(&[0xff, 0xd8])
             || !bytes.ends_with(&[0xff, 0xd9])
             || !self.handoff.claim()
-            || !self.live()
         {
             return false;
         }
@@ -68,8 +68,26 @@ impl Request {
             return false;
         };
         let path = photo_path(now.as_millis(), self.id);
-        write_home_file(&self.home, &path, bytes).is_ok()
+        publish_photo(&self.handoff, &self.home, &path, bytes, || {
+            matches!(observe(), State::Granted) && current(self.id).is_some() && self.live()
+        })
     }
+}
+
+fn publish_photo(
+    handoff: &Handoff,
+    home: &Path,
+    path: &str,
+    jpeg: &[u8],
+    allowed: impl FnMut() -> bool,
+) -> bool {
+    let Ok((_, sync)) = write_home_file_if(home, path, jpeg, allowed) else {
+        return false;
+    };
+    if sync.is_err() {
+        handoff.sync_unconfirmed();
+    }
+    true
 }
 
 // Files lists JPEGs in Imports. Keep the photo visible without exposing other Home folders.
@@ -140,10 +158,17 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn poll(&self, core: &Core, foreground: bool) -> Option<&'static str> {
+    // A retired request ends silently. Its result must never replace the
+    // status of a different installation, generation or storage grant.
+    pub(super) fn poll(
+        &self,
+        core: &Core,
+        foreground: bool,
+        mounted: Option<&Subject>,
+    ) -> Poll<Option<&'static str>> {
         let request = &self.request;
-        let current = request.storage.permits(&request.subject);
-        match request.handoff.next(&self.receiver, foreground, current) {
+        let current = || mounted.is_some_and(|owner| request.storage.permits(owner));
+        let status = match request.handoff.next(&self.receiver, foreground, current()) {
             Ok(Event::Open) => self.open(core).err().map(|_| "Camera access unavailable"),
             Ok(Event::Denied) => {
                 if let Ok(gateway) = core.gateway(&request.subject) {
@@ -157,9 +182,15 @@ impl Session {
                 Some("Android camera permission denied")
             }
             Ok(Event::Saved) => Some("Photo saved in Imports. Open Files to see it."),
+            Ok(Event::SyncUnconfirmed) => Some("Photo added to Imports. Disk sync not confirmed."),
+            Ok(Event::Retired) => return Poll::Ready(None),
             Ok(Event::Failed) => Some("Photo was not saved"),
             Ok(Event::Cancelled) | Err(mpsc::TryRecvError::Disconnected) => Some("Photo cancelled"),
             Err(mpsc::TryRecvError::Empty) => None,
+        };
+        match status {
+            Some(message) => Poll::Ready(current().then_some(message)),
+            None => Poll::Pending,
         }
     }
 }
@@ -394,7 +425,55 @@ extern "system" fn Java_app_cavetto_devhost_Camera2Session_save(
 }
 
 #[test]
+fn imports_and_receipts_follow_the_publication_boundary() {
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(48, 64)
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    check_publication_boundaries(&jpeg.into_inner());
+}
+
+#[cfg(test)]
+fn check_publication_boundaries(jpeg: &[u8]) {
+    use cavetto_core::storage::read_home_file;
+    // Number of successful checks before withdrawal, original storage owner
+    // at delivery, expected publication and event.
+    for (checks, current, published, event) in [
+        (0, true, false, Event::Failed),   // queued, camera revoked
+        (1, true, false, Event::Failed),   // staged, camera revoked
+        (1, false, false, Event::Retired), // staged, storage revoked
+        (2, true, true, Event::Saved),     // published, camera revoked
+        (2, false, true, Event::Retired),  // published, storage revoked
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let path = photo_path(123, 4);
+        let handoff = Handoff::new();
+        assert!(handoff.accept());
+        assert!(handoff.claim());
+        let mut attempts = 0;
+        let saved = publish_photo(&handoff, home.path(), &path, jpeg, || {
+            attempts += 1;
+            assert!(!home.path().join(&path).exists());
+            attempts <= checks
+        });
+        assert_eq!(saved, published);
+        let (tx, rx) = mpsc::sync_channel(1);
+        tx.send(if saved { Event::Saved } else { Event::Failed })
+            .unwrap();
+        assert_eq!(handoff.next(&rx, false, current), Ok(event));
+        let files = crate::storage::files(home.path()).unwrap();
+        if published {
+            assert_eq!(files, [path.as_str()]);
+            assert_eq!(read_home_file(home.path(), &path).unwrap(), jpeg);
+        } else {
+            assert!(files.is_empty());
+        }
+    }
+}
+
+#[test]
 fn saved_photo_is_listed_in_files() {
+    use cavetto_core::storage::write_home_file;
     let home = tempfile::tempdir().unwrap();
     let path = photo_path(123, 4);
     let mut jpeg = std::io::Cursor::new(Vec::new());

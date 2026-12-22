@@ -10,12 +10,15 @@ pub enum Event {
     Denied,
     Saved,
     Failed,
+    SyncUnconfirmed,
+    Retired,
 }
 
 const PREVIEW: u8 = 0;
 const CANCELLED: u8 = 1;
 const ACCEPTED: u8 = 2;
 const WRITING: u8 = 3;
+const SYNC_UNCONFIRMED: u8 = 4;
 
 pub struct Handoff(AtomicU8);
 
@@ -38,6 +41,12 @@ impl Handoff {
         self.advance(ACCEPTED, WRITING)
     }
 
+    // The JNI boolean records publication. Keep the separate durability result
+    // on the same request until its completion reaches the original owner.
+    pub fn sync_unconfirmed(&self) {
+        self.0.store(SYNC_UNCONFIRMED, Ordering::Release);
+    }
+
     pub fn next(
         &self,
         receiver: &Receiver<Event>,
@@ -47,10 +56,17 @@ impl Handoff {
         if !foreground {
             self.advance(PREVIEW, CANCELLED);
         }
-        if !current || self.0.load(Ordering::Acquire) == CANCELLED {
+        if !current {
+            return Ok(Event::Retired);
+        }
+        if self.0.load(Ordering::Acquire) == CANCELLED {
             return Ok(Event::Cancelled);
         }
-        receiver.try_recv()
+        let event = receiver.try_recv()?;
+        if event == Event::Saved && self.0.load(Ordering::Acquire) == SYNC_UNCONFIRMED {
+            return Ok(Event::SyncUnconfirmed);
+        }
+        Ok(event)
     }
 }
 
@@ -112,6 +128,17 @@ mod tests {
         assert!(photo.accept());
         assert!(photo.claim());
         tx.send(Event::Saved).unwrap();
-        assert_eq!(photo.next(&rx, false, false), Ok(Event::Cancelled));
+        assert_eq!(photo.next(&rx, false, false), Ok(Event::Retired));
+    }
+
+    #[test]
+    fn directory_sync_failure_is_still_a_publication() {
+        let photo = Handoff::new();
+        let (tx, rx) = sync_channel(1);
+        assert!(photo.accept());
+        assert!(photo.claim());
+        photo.sync_unconfirmed();
+        tx.send(Event::Saved).unwrap();
+        assert_eq!(photo.next(&rx, false, true), Ok(Event::SyncUnconfirmed));
     }
 }
