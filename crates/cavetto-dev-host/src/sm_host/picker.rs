@@ -111,7 +111,7 @@ impl Picker {
     }
 }
 
-fn validate_feed(bytes: &[u8]) -> Result<(), LibraryError> {
+pub(super) fn validate_feed(bytes: &[u8]) -> Result<(), LibraryError> {
     if bytes.len() > cavetto_host_feeds::LIMIT {
         return Err(LibraryError::SizeLimit);
     }

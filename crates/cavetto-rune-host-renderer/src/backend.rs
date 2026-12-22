@@ -134,6 +134,23 @@ fn forward(
 }
 
 impl UiBackendHost for RuneUiBackend {
+    #[cfg(target_os = "ios")]
+    fn has_ios_presenter(&self) -> bool { true }
+
+    #[cfg(target_os = "ios")]
+    fn request_ios_presenter(&self, generation:u64, revision:u64,
+        live:Arc<dyn Fn()->bool+Send+Sync>, cancel:Arc<dyn Fn()+Send+Sync>,
+        action:Box<dyn FnOnce(Result<*mut std::ffi::c_void,String>)+Send>) -> Result<(),String> {
+        let window=self.window.lock().clone().ok_or("no live iOS Rune window")?;
+        window.update_if(move |view,_| {
+            if view.generation!=generation || view.scene.revision()!=revision {
+                action(Err("retired iOS window publication".into()));
+            } else {view.ios_anchor.with_presenter(live,cancel,action);}
+            false
+        });
+        Ok(())
+    }
+
     fn identity(&self) -> UiBackendIdentity {
         UiBackendIdentity {
             backend_id: "rune".into(),

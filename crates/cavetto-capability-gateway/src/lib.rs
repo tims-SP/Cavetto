@@ -8,6 +8,11 @@ mod installed_access;
 pub use installed_access::{AccessChange, AccessOrigin, InstalledAccess};
 pub use app_gateway::{AppGateway, FileLock};
 
+#[cfg(any(target_os = "ios", all(test, target_os = "linux")))]
+mod ios_selection;
+#[cfg(target_os = "ios")]
+pub use ios_selection::CoordinatedSelection;
+
 mod file_dialog;
 pub use file_dialog::{
     FileDialog, FileDialogReport, FileDialogResult, FileDialogSupport, InstallationFile, WebSelection,

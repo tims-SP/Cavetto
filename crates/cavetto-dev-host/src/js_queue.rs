@@ -116,6 +116,12 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
 }
 
 impl JsQueue {
+    #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+    pub(super) fn owner_live(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+        let state = Arc::downgrade(&self.state);
+        move || state.upgrade().is_some_and(|state| !state.lock().closed)
+    }
+
     pub(super) fn storage_waker(&self) -> impl Fn() + Send + Sync + 'static {
         let sender = Arc::downgrade(&self.ready);
         move || {

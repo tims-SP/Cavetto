@@ -243,6 +243,8 @@ pub(super) struct HostServices {
     pub dependency: DependencySlot,
     pub input_observer: Option<cavetto_runtime::HostInputObserver>,
     pub source: Option<BundleSource>,
+    #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+    pub reader_backend: Option<Arc<dyn crate::UiBackendHost>>,
 }
 
 struct App {
@@ -929,6 +931,8 @@ pub(super) fn spawn(
     #[cfg(feature = "node-compat")]
     let notify = tx.node_waker();
     let storage_wake = tx.storage_waker();
+    #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+    let (owner_live, reader_wake) = (Arc::new(tx.owner_live()), Arc::new(tx.storage_waker()));
     let (ready, startup) = mpsc::sync_channel(1);
     let owner = std::thread::Builder::new()
         .name("cavetto-core".into())
@@ -970,6 +974,32 @@ pub(super) fn spawn(
                         let mut app = Workspace::start_with_spaces(&mut core, sources, spaces)?;
                         app.set_storage_waker(storage_wake);
                         desktop.project(&mut app, &mut core)?;
+                        #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+                        if let Some(backend) = services.reader_backend {
+                            let window = Arc::downgrade(&shared);
+                            app.bind_ios_reader(&mut core, move |core, subject, revision| {
+                                use cavetto_core::file_import::{feed_limit, LibraryError};
+                                let window = window.clone();
+                                let generation = {
+                                    let state = window.upgrade().ok_or(LibraryError::Denied)?;
+                                    let state = state.0.lock();
+                                    if state.painted_generation != state.generation
+                                        || state.painted_scene_rev != revision
+                                    {
+                                        return Err(LibraryError::Denied);
+                                    }
+                                    state.generation
+                                };
+                                let owner = owner_live.clone();
+                                let live = Arc::new(move || owner() && window.upgrade()
+                                    .is_some_and(|state| state.0.lock().generation == generation));
+                                let mut request = crate::ios_document::BoundIosDocumentRequest::begin(
+                                    core, subject, backend.as_ref(), generation, revision, live,
+                                    feed_limit, Some(picker::validate_feed), reader_wake.clone(),
+                                )?;
+                                Ok(Box::new(move |core| request.poll(core)))
+                            })?;
+                        }
                         let target = app.shell();
                         (Some(app), target)
                     }

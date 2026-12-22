@@ -554,6 +554,20 @@ pub trait UiEventSink: Send + Sync {
 /// Backend-neutral UI Surface/Window/Capture host contract implemented by `RuneUiBackend`
 /// (and replaceable by alternative backends without changing `cavetto-core` or `cavetto-dev-host`).
 pub trait UiBackendHost: Send + Sync {
+    /// The backend implements a window-bound picker. Actual presentation
+    /// still requires a fresh, visible native gesture on that window.
+    #[cfg(target_os = "ios")]
+    fn has_ios_presenter(&self) -> bool { false }
+
+    /// Main-thread iOS presenter borrowed from this backend's mounted anchor.
+    /// `live` is the Host's owner/session/generation/mount guard; cancellation
+    /// is invoked on explicit retirement, never merely on in_window=false.
+    #[cfg(target_os = "ios")]
+    fn request_ios_presenter(&self, _generation:u64, _revision:u64,
+        _live:Arc<dyn Fn()->bool+Send+Sync>, _cancel:Arc<dyn Fn()+Send+Sync>,
+        _action:Box<dyn FnOnce(Result<*mut std::ffi::c_void,String>)+Send>) -> Result<(),String> {
+        Err("iOS presenter not connected".into())
+    }
     fn identity(&self) -> UiBackendIdentity;
 
     fn capture_frame_png(&self) -> Result<Vec<u8>, String>;

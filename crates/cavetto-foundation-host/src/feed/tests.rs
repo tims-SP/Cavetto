@@ -222,6 +222,91 @@ fn request(
     }
 }
 
+// Exercise the real Reader intent and owner poll on Linux. The injected
+// completion deliberately has no access to an OS picker or a file path.
+#[cfg(target_os = "linux")]
+#[test]
+fn ios_reader_cancel_error_retry_and_retirement() -> Result<(), String> {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, default_sources(), spaces)?;
+    app.open_app(READER)?;
+    app.publish(&mut rt)?;
+    assert_eq!(app.feed_state()["canOpen"], false);
+    let article = app.articles[0].id.clone();
+    let owner = app.apps[&READER].subject.clone();
+    let expected = owner.clone();
+    let begins = Arc::new(AtomicUsize::new(0));
+    let count = begins.clone();
+    app.bind_ios_reader(&mut rt, move |_, caller, revision| {
+        assert_eq!(caller, &expected);
+        assert!(revision > 0);
+        let attempt = count.fetch_add(1, Ordering::SeqCst);
+        let mut first = true;
+        Ok(Box::new(move |_| {
+            if std::mem::take(&mut first) {
+                return Ok(None);
+            }
+            match attempt {
+                0 => Ok(Some(LibraryResult::Cancelled)),
+                1 => Err(LibraryError::InvalidContent),
+                _ => panic!("retired picker polled"),
+            }
+        }))
+    })?;
+    assert_eq!(app.feed_state()["canOpen"], true);
+    assert_eq!(app.feed_state()["opml"]["available"], false);
+    assert!(!app.accepts_feed_intent(Intent::OpenOpml));
+    for attempt in 0..3 {
+        let click = request(&mut app, &mut rt, "reader-open-feed", "open_feed")?;
+        app.apply_feed_request(&mut rt, click.clone())?;
+        assert!(app.apply_feed_request(&mut rt, click).is_err());
+        assert_eq!(app.feed_state()["pending"], true);
+        assert!(app.feed_state()["selectionError"].is_null());
+        assert!(!app.poll_feed(&mut rt)?);
+        if attempt == 2 {
+            app.feed.dismiss();
+        } else {
+            assert!(app.poll_feed(&mut rt)?);
+        }
+        assert!(!app.poll_feed(&mut rt)?);
+        assert_eq!(app.feed_state()["pending"], false);
+        assert_eq!(app.feed_state()["revision"], 0);
+        assert_eq!(app.articles[0].id, article);
+        if attempt == 0 {
+            assert_eq!(app.feed_state()["status"], "Selection cancelled. Reading list unchanged.");
+        } else if attempt == 1 {
+            assert_eq!(app.feed_state()["selectionError"], "invalidContent");
+        }
+        app.publish(&mut rt)?;
+    }
+    assert_eq!(begins.load(Ordering::SeqCst), 3);
+    app.core.gateway(&owner)?.set_os_denied(owner.generation(), "file.picker", true)?;
+    assert!(!app.accepts_feed_intent(Intent::Open));
+    assert_eq!(app.feed_state()["canOpen"], false);
+    app.close(&mut rt);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ios_reader_never_replaces_an_explicit_source() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut sources = default_sources();
+    sources.default_feed = false;
+    let mut app = Workspace::start_with_spaces(&mut rt, sources, spaces)?;
+    assert!(app.bind_ios_reader(&mut rt, |_, _, _| panic!("override picker")).is_err());
+    assert_eq!(app.feed_state()["source"], "override");
+    assert_eq!(app.feed_state()["canOpen"], false);
+    app.close(&mut rt);
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn old_role(spaces: &StorageSpaces, payload: &[u8]) -> Result<(), String> {
     let mut core = Core::open_spaces(spaces.clone())?;
