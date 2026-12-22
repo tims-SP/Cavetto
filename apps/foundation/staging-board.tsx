@@ -45,6 +45,7 @@ start<BoardState>({ items: [] }, (state, request) => {
   const boundRequest=(action:string,data:Record<string,unknown>,cursor?:BoardCursor)=>{
     request(action,{...data,...(cursor ? {boardCursor:cursor,boardSequence:sequence()} : {})});
   };
+  const rowTitle=(entry:BoardItem)=>{const characters=Array.from(entry.title);return characters.length>38 ? characters.slice(0,37).join("")+"…" : entry.title;};
   const total=()=>state().view?.total ?? state().items.length;
   const [titles, setTitles] = createSignal(false);
   const [excerptHistory, setExcerptHistory] = createSignal<{id:string; offsets:number[]}>();
@@ -195,8 +196,8 @@ start<BoardState>({ items: [] }, (state, request) => {
                     </row>
                     <For each={rowBindings()}>{({entry,cursor})=>(
                       <Show when={entry.id===item()?.id} fallback={
-                        <Action id={"board-pick-"+entry.id} fullWidth quiet onClick={()=>windowRequest({kind:"select",id:entry.id},cursor)}>{entry.title}</Action>
-                      }><label id="board-list-selected" color={theme().ink}>{entry.title}</label></Show>
+                        <Action id={"board-pick-"+entry.id} fullWidth quiet onClick={()=>windowRequest({kind:"select",id:entry.id},cursor)}>{rowTitle(entry)}</Action>
+                      }><label id="board-list-selected" color={theme().ink}>{rowTitle(entry)}</label></Show>
                     )}</For>
                   </Show>
                 </Show>

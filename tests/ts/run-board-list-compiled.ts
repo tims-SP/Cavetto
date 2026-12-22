@@ -20,7 +20,7 @@ const receive=context.__cavettoReceive,dispatch=context.__cavettoDispatchEvent,t
 assert.ok(receive && dispatch && tick);
 const id=(index:number)=>index.toString(16).padStart(64,"0");
 let document:BoardDocument={version:2,entries:Array.from({length:12},(_,index)=>({kind:"article",id:id(index)}))};
-const display={articles:document.entries.map((entry,index)=>({id:entry.id,title:index===10 ? "Needle far page" : "Story "+index})),canSave:true,readableExcerpts:"all"};
+const display={articles:document.entries.map((entry,index)=>({id:entry.id,title:index===10 ? "Needle far page" : index===1 ? "Long visual label ".repeat(20)+"beyond-first-label" : "Story "+index})),canSave:true,readableExcerpts:"all"};
 let transaction=0;
 const project=(intent:unknown):BoardListProjection=>{
   const run=(mode:"references" | "view",request?:string):Record<string,unknown>=>{
@@ -42,7 +42,7 @@ const project=(intent:unknown):BoardListProjection=>{
 let view=project({kind:"refresh"});
 const update=()=>{operations.length=0;receive({type:"state",value:{items:view.items,view}});tick();};
 const act=(publicId:string,eventType:"click" | "input"="click",value?:string)=>{dispatch({publicId,eventType,...(value===undefined ? {} : {value,inputEpoch:1})});tick();return JSON.parse(receive({type:"drain"})) as {action:string;intent?:Record<string,unknown>;boardCursor?:unknown;boardSequence?:number;id?:string} | null;};
-update();assert.equal(view.selected?.id,id(0));act("board-titles");assert.ok(ids.has("board-list-next"));const nextButton=ids.get("board-list-next");
+update();assert.equal(view.selected?.id,id(0));act("board-titles");const compact=Array.from(display.articles[1]?.title ?? "").slice(0,37).join("")+"…";assert.ok(operations.some(op=>(op[0]==="text"&&op[2]===compact)||(op[0]==="create"&&op[2]==="text"&&op[4]===compact)),"result rows remain compact while business search retains complete titles");assert.ok(ids.has("board-list-next"));const nextButton=ids.get("board-list-next");
 let action=act("board-list-next");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.offset,4);assert.equal(view.selected?.id,id(0));assert.equal(ids.get("board-list-next"),nextButton,"paging preserves the actual compiled navigation node for focus");
 action=act("board-pick-"+id(5));assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.selected?.id,id(5));
 action=act("board-remove");assert.equal(action?.id,id(5));assert.deepEqual(action?.boardCursor,view.cursor);assert.ok(action?.boardSequence);
