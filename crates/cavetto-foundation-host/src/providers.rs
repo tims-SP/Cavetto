@@ -1109,8 +1109,8 @@ impl BooksState {
                 "passages": book.passages.len(),
                 "text": book.passages.get(position).cloned().unwrap_or_default(),
                 "bookmarks": self.bookmarks.get(&record.id).cloned().unwrap_or_default(),
-                "annotation": self.annotations.get(&context).and_then(|slots| slots.get(&position)).cloned().or_else(|| self.annotations.get(&record.id).and_then(|slots| slots.get(&position)).map(|_| json!({"legacyContextUnavailable":true}))),
-                "annotationLegacy": self.annotations.get(&context).and_then(|slots| slots.get(&position)).is_none() &&
+                "annotation": self.annotations.get(context.as_str()).and_then(|slots| slots.get(&position)).cloned().or_else(|| self.annotations.get(&record.id).and_then(|slots| slots.get(&position)).map(|_| json!({"legacyContextUnavailable":true}))),
+                "annotationLegacy": self.annotations.get(context.as_str()).and_then(|slots| slots.get(&position)).is_none() &&
                     self.annotations.get(&record.id).and_then(|slots| slots.get(&position)).is_some(),
             })
         });
