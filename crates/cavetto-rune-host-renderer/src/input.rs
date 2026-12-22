@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod behavior;
+mod command;
 mod fields;
 mod grid;
 mod menu;
