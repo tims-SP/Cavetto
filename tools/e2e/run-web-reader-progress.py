@@ -17,7 +17,8 @@ RSS = (f"<rss><channel><item><title>Rivers</title><description>{BODY}</descripti
 DIGEST = hashlib.sha256(f"Rivers\n\n{BODY}\n".encode()).hexdigest()
 
 
-def drive(page, out, report, restart):
+def drive(page, out, report, phase):
+    restart = phase != "seed"
     page.wait_for_function("() => startup.hidden || !retry.hidden", timeout=70000)
     assert page.locator("#startup").is_hidden(), page.locator("#status").inner_text()
     assert page.evaluate("crossOriginIsolated && !document.querySelector('#cavetto-preview-hud')")
@@ -62,25 +63,30 @@ def drive(page, out, report, restart):
         assert status == expected, (label, status)
 
     click("nav-reader", "article-title", "Rivers" if restart else "Save a story")
-    if restart:
+    if phase == "resume-second":
         click("article-resume", "article-body", "Southern river")
         check("resumed", "Ready", 1)
         return
-    click("reader-source-menu", "reader-open-feed")
-    click("reader-open-feed", "reader-feed-status", "Local feed saved")
-    click("reader-source-menu", "article-body", "Northern river")
-    private = page.evaluate_handle("""async () => {
-      let dir = await navigator.storage.getDirectory();
-      for (const part of ['cavetto-foundation', 'sandboxes', 'feed-reader', 'business'])
-        dir = await dir.getDirectoryHandle(part);
-      return dir;
-    }""")
-    private.evaluate("async dir => { await dir.getDirectoryHandle('reader-progress.json', {create:true}); }")
-    click("article-page", "article-body", "Southern river")
-    check("blocked", "Could not save the reading position.")
-    private.evaluate("dir => dir.removeEntry('reader-progress.json')")
-    click("article-page", "article-body", "Harbour lights")
-    check("saved", "Ready", 2)
+    if phase == "seed":
+        click("reader-source-menu", "reader-open-feed")
+        click("reader-open-feed", "reader-feed-status", "Local feed saved")
+        click("reader-source-menu", "article-body", "Northern river")
+        private = page.evaluate_handle("""async () => {
+          let dir = await navigator.storage.getDirectory();
+          for (const part of ['cavetto-foundation', 'sandboxes', 'feed-reader', 'business'])
+            dir = await dir.getDirectoryHandle(part);
+          return dir;
+        }""")
+        private.evaluate("async dir => { await dir.getDirectoryHandle('reader-progress.json', {create:true}); }")
+        click("article-page", "article-body", "Southern river")
+        check("blocked", "Could not save the reading position.")
+        private.evaluate("dir => dir.removeEntry('reader-progress.json')")
+        click("article-page", "article-body", "Harbour lights")
+        check("saved", "Ready", 2)
+        return
+    assert phase == "resume-third"
+    click("article-resume", "article-body", "Harbour lights")
+    check("resumed-third", "Ready", 2)
 
     click("collect", "board-title", "Rivers")
     click("save-as", "picker-title", "Rivers")
@@ -105,7 +111,7 @@ def main():
     args.out.mkdir(parents=True)
     report = {"steps": [], "errors": []}
     with sync_playwright() as pw, tempfile.TemporaryDirectory() as profile, product.serve(args.site, []) as origin:
-        for restart in (False, True):
+        for phase in ("seed", "resume-third", "resume-second"):
             context = pw.chromium.launch_persistent_context(
                 profile, executable_path=args.executable, viewport={"width": 1152, "height": 1040})
             report["browser"] = context.browser.version
@@ -113,7 +119,7 @@ def main():
             page.on("pageerror", lambda error: report["errors"].append(str(error)))
             try:
                 page.goto(origin, wait_until="domcontentloaded")
-                drive(page, args.out, report, restart)
+                drive(page, args.out, report, phase)
                 assert not report["errors"], report["errors"]
                 page.close()
             finally:

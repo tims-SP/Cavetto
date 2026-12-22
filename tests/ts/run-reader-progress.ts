@@ -17,6 +17,7 @@ interface Position { id: string; page: number }
 interface Article { id: string; title: string; pages: string[] }
 const saved = new Map<string, Position>();
 const writes: string[] = [];
+let rejectCheckpoint = false;
 const paths: { statePath: (key: string) => string[] } = vm.runInNewContext(
   block("const STATE_PATHS =", "async function directoryPath(") + "\n({statePath})");
 const library = {
@@ -26,6 +27,7 @@ const library = {
   },
   async store(key: string, value: Position) {
     paths.statePath(key);
+    if (rejectCheckpoint) throw new Error("isolated checkpoint write failure");
     saved.set(key, structuredClone(value));
     writes.push(key);
   },
@@ -42,12 +44,17 @@ async function open(feedSource: "local" | "override", articles: Article[]) {
   vm.runInNewContext(source, context, {filename: file});
   const { __cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick } = context;
   assert.ok(receive && dispatch && tick);
-  const host: { updateReader: () => void; apply: (owner: number, request: unknown) => Promise<void> } =
+  const host: {
+    updateReader: () => void;
+    apply: (owner: number, request: unknown) => Promise<void>;
+    status: () => string;
+    setStatus: (value: string) => void;
+  } =
     await vm.runInNewContext("(async () => {\n" +
       block("  function validProgress(", "  if (profile ===") +
       block("  function updateReader(", "  async function readSelection(") +
       block("  async function apply(owner", "  async function applyImages(") +
-      "\nreturn {updateReader, apply};})()", {
+      "\nreturn {updateReader, apply, status: () => status, setStatus: value => { status = value; }};})()", {
       entries: new Map(articles.map(reader => [reader.id, {reader}])), feedSource, library,
       state(_index: number, value: unknown) { receive({type: "state", value}); },
       feedRevision: 0, canOpenFeed: false, feedTask: null, opmlTask: null, opmlBusy: false,
@@ -62,6 +69,8 @@ async function open(feedSource: "local" | "override", articles: Article[]) {
   }
   return {
     contains,
+    status: host.status,
+    setStatus: host.setStatus,
     resumeAvailable: operations.some(op => op[0] === "attr" && op[2] === "id" && op[3] === "article-resume"),
     async click(publicId: string, expected: Position) {
       operations.length = 0;
@@ -121,3 +130,37 @@ assert.deepEqual(saved.get("reader-progress.json"), {id: "shared", page: 0});
 assert.deepEqual(Array.from(saved.keys()), ["reader-progress.json"]);
 assert.ok(writes.length > 0 && writes.every(key => key === "reader-progress.json"));
 console.log("Reader ordinary progress isolated from session-only temporary sources in both directions (compiled/module checks)");
+
+// L33: use a fresh isolated checkpoint store, never an existing user library.
+saved.clear();
+writes.length = 0;
+const retryArticles = [{id: "retry", title: "Three pages", pages: [
+  "Retry first page", "Retry second page", "Retry third page",
+]}];
+reader = await open("local", retryArticles);
+rejectCheckpoint = true;
+await reader.click("article-page", {id: "retry", page: 1});
+assert.ok(reader.contains("Retry second page"));
+assert.equal(reader.status(), "Could not save the reading position.");
+assert.equal(saved.has("reader-progress.json"), false, "failed page must not create a checkpoint");
+rejectCheckpoint = false;
+await reader.click("article-page", {id: "retry", page: 2});
+assert.ok(reader.contains("Retry third page"));
+assert.equal(reader.status(), "Ready", "successful retry clears its own stale warning");
+assert.deepEqual(saved.get("reader-progress.json"), {id: "retry", page: 2});
+reader = await open("local", retryArticles);
+assert.equal(reader.resumeAvailable, true);
+await reader.click("article-resume", {id: "retry", page: 2});
+assert.ok(reader.contains("Retry third page"), "Continue must reopen the exact third page");
+for (const message of [
+  "Access revoked. Previously saved copies are unchanged.",
+  "Already exists. Existing file unchanged.",
+  "Cannot update the board. Check storage access.",
+]) {
+  reader.setStatus(message); // Isolated Host status fixture, not a permission change.
+  await reader.click("article-page-prev", {id: "retry", page: 1});
+  assert.equal(reader.status(), message, "progress success must preserve unrelated feedback");
+  await reader.click("article-page", {id: "retry", page: 2});
+  assert.equal(reader.status(), message);
+}
+console.log("Reader failed page-two checkpoint, page-three retry/Continue and unrelated status preservation passed (compiled/module checks)");

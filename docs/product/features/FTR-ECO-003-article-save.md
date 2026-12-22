@@ -21,6 +21,8 @@ On the native Foundation host, **Titles** scrolls when more than four unfiltered
 
 Web temporary feeds keep their reading position only in the current coordinator session. They neither load nor overwrite the ordinary `reader-progress.json` checkpoint. Reopening a temporary source starts fresh; no cross-process temporary-source restoration is promised. Its body and source URI are not added to checkpoint storage. The compiled/module regression in `tests/ts/run-reader-progress.ts` is connected through the existing Foundation shell check; it uses isolated memory storage and does not establish browser persistence or native-window acceptance.
 
+A failed reading-position write leaves the previous checkpoint intact. A later successful write clears only the reading-position warning; it preserves newer permission or Files feedback. The compiled progress regression checks retrying from page two to page three and reopening **Continue reading** at page three. The [Linux](../../../tools/e2e/run-linux-reader-progress.py) and [static Web](../../../tools/e2e/run-web-reader-progress.py) runners check that reopen before their existing unrelated-error scenarios; these scripts still require separate live execution.
+
 ## Finding a passage
 
 Choose **Find text** in Reader to search the bodies of all readable articles in the current feed. **Titles** searches titles only. Typing and clearing leave the current article and page in place. **Matches** counts matching pages, including the current page. A phrase spanning two pages counts on the page where it starts. Repeated occurrences on one page count once.

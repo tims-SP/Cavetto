@@ -38,6 +38,14 @@ def drive(options, env, *, host, cli, storage, **_):
             require(json.loads(index.read_bytes()) == {"id": digest, "page": 2}, "Wrong checkpoint")
             check("saved", "Ready")
 
+        # Reopen immediately after the successful third-page checkpoint, before
+        # the unrelated-error test deliberately changes the saved position.
+        with view.session():
+            view.click("nav-reader", "article-resume")
+            view.click("article-resume", "article-body", pages[2])
+            require(json.loads(index.read_bytes()) == {"id": digest, "page": 2}, "Third page not restored")
+            check("resumed-third", "Ready")
+
             # A subsequent successful write must leave a newer error alone.
             (private("staging-board") / "board.json").mkdir()
             message = view.click("collect", "shell-status", "Cannot update the board")["name"]
