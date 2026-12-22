@@ -24,12 +24,14 @@ public final class DocumentPickerSession extends Fragment {
     private static native void registerHost(String cacheRoot);
     private static native boolean complete(long id, String path, boolean failed);
     private long ticket;
+    private boolean resultReceived;
+    private boolean handedOff;
     private volatile boolean closed;
     private File allocation, staged;
     private volatile InputStream reading;
 
     static void attach(Activity activity) {
-        if (pending != null) pending.cancel();
+        if (pending != null) pending.finishWithoutFile(false);
         owner = new WeakReference<>(activity);
         registerHost(activity.getCacheDir().getAbsolutePath());
     }
@@ -60,8 +62,9 @@ public final class DocumentPickerSession extends Fragment {
         } catch (RuntimeException error) { fail(); }
     }
     @Override public void onActivityResult(int request, int result, Intent data) {
-        if (request != 1 || pending != this || closed) return;
-        if (result == Activity.RESULT_CANCELED) { complete(ticket, null, false); cancel(); return; }
+        if (request != 1 || pending != this || closed || resultReceived) return;
+        resultReceived = true;
+        if (result == Activity.RESULT_CANCELED) { finishWithoutFile(false); return; }
         Uri uri = data == null ? null : data.getData();
         if (result != Activity.RESULT_OK || uri == null || !"content".equals(uri.getScheme())) { fail(); return; }
         Activity activity = getActivity();
@@ -91,13 +94,22 @@ public final class DocumentPickerSession extends Fragment {
                 output.getFD().sync();
             }
             synchronized (this) {
-                if (!closed && complete(ticket, staged.getCanonicalPath(), false)) return;
+                if (!closed && complete(ticket, staged.getCanonicalPath(), false)) {
+                    handedOff = true;
+                    return;
+                }
             }
             UI.post(this::cancel);
         } catch (Exception error) { UI.post(this::fail); }
         finally { reading = null; }
     }
-    private void fail() { if (!closed) complete(ticket, null, true); cancel(); }
+    private void fail() { finishWithoutFile(true); }
+    private synchronized void finishWithoutFile(boolean failed) {
+        // An accepted copy belongs to the original request until Rust releases it.
+        if (closed || handedOff) return;
+        complete(ticket, null, failed);
+        cancel();
+    }
     private synchronized void cancel() {
         if (closed) return;
         closed = true;
@@ -110,7 +122,7 @@ public final class DocumentPickerSession extends Fragment {
         if (isAdded()) getFragmentManager().beginTransaction().remove(this).commitAllowingStateLoss();
     }
     @Override public void onDestroy() {
-        if (!closed) { complete(ticket, null, false); cancel(); }
+        finishWithoutFile(false);
         super.onDestroy();
     }
 }
