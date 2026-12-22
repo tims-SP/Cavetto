@@ -336,10 +336,6 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
 function BuiltInApps(props: PaneProps & { review: (app: BuiltIn) => void }) {
   const [expanded, setExpanded] = createSignal("");
   const links = createMemo(() => connections(props.state));
-  const retry = () => {
-    const current = access();
-    return current && !current.unreadable && !current.available ? current.retryRevoke : null;
-  };
   const mounted = (id: string) => props.state.workspace?.apps.find(app => app.name === id);
   return (
     <row flexWrap={true} minWidth={0} width="full" align="start" gap={14} flexShrink={0}>
