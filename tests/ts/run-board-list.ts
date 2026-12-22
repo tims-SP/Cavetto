@@ -15,6 +15,8 @@ const project=(doc:BoardDocument,intent:unknown,display=context)=>model.project(
 let view=project(readBoardDocument(raw),{kind:"refresh"});
 assert.equal(view.total,4096);assert.equal(view.items.length,BOARD_PAGE_SIZE);assert.equal(view.selected?.id,id(0));
 assert.ok(boardByteLength(JSON.stringify(view))<64*1024);const original=structuredClone(document);
+assert.equal(new Set(view.items.map(row => row.title.slice(0, 37))).size, BOARD_PAGE_SIZE,
+  "even a 63-digit shared prefix must not collapse compact result labels");
 const initial=view.cursor;
 view=project(document,{kind:"page",cursor:view.cursor,sequence:1,delta:1});assert.equal(view.offset,4);assert.equal(view.selected?.id,id(0),"paging does not open another entry");
 view=project(document,{kind:"select",cursor:initial,sequence:2,id:id(1)});assert.equal(view.stale,true);assert.equal(view.selected?.id,id(0),"old row cannot act after page change");
@@ -76,3 +78,34 @@ console.log("PASS existing 16KiB transport streams legal full document plus Read
 
 assert.deepEqual(list.references(mixed),{articles:[id(0)]},"the application requests only real article references, not source digest aliases");
 assert.throws(()=>new BoardList().project({version:2,entries:[]},{context:display,intent:{kind:"refresh"}},"private"),"uncollected Reader titles cannot silently enter the view contract");
+
+// The namesakes never share a page. Selection may also stay off the results page.
+{
+  const namesakes = new BoardList();
+  const first = "a".repeat(64);
+  const last = "a".repeat(16) + "b".repeat(48);
+  const articles = [first, id(1), id(2), id(3), last].map((key, index) => ({
+    id: key, title: index % BOARD_PAGE_SIZE === 0 ? "Project log" : "Story " + index,
+  }));
+  const doc: BoardDocument = {version: 2, entries: articles.map(({id}) => ({kind: "article", id}))};
+  const show = (intent: unknown, visible = articles) => namesakes.project(doc, {
+    context: {articles: visible, canSave: true, readableExcerpts: []}, intent,
+  }, "namesakes");
+  let result = show({kind: "refresh"});
+  assert.equal(result.selected?.title, first.slice(0, 17) + " · Project log");
+  assert.equal(result.items[1]?.title, "Story 1");
+  result = show({kind: "page", cursor: result.cursor, sequence: 1, delta: 1});
+  assert.equal(result.items[0]?.title, last.slice(0, 17) + " · Project log");
+  assert.equal(result.selected?.id, first);
+  result = show({kind: "select", cursor: result.cursor, sequence: 2, id: last});
+  result = show({kind: "use", cursor: result.cursor, sequence: 3, id: last, action: "save"});
+  assert.equal(result.accepted, true);
+  assert.equal(result.selected?.id, last);
+  result = show({kind: "query", cursor: result.cursor, sequence: 4, query: first.slice(0, 16)});
+  assert.equal(result.matched, 0, "display prefixes must not enter title search");
+  result = show({kind: "use", cursor: result.cursor, sequence: 5, id: last, action: "save"}, []);
+  assert.equal(result.accepted, false);
+  assert.equal(result.selected?.title, "Article unavailable");
+  assert.equal(result.selected?.canSave, false);
+  assert.equal(show({kind: "refresh"}, articles.slice(1)).selected?.title, "Project log");
+}
