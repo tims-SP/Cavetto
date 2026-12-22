@@ -52,13 +52,14 @@ async function write(dir, name, data) {
   return handle;
 }
 
-// Both callers hold the library writer lock. Keep incomplete bytes out of
-// the public filename, including on browsers without FileSystemHandle.move.
+// Both callers hold the library writer lock. Without move, publication copies
+// to the public name and rolls back failed copies; unlocked readers may see it.
 async function writeNew(dir, name, data) {
   if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
   const temporary = ".cavetto-" + crypto.randomUUID() + ".tmp";
   let published = false;
   let created = false;
+  let failure;
   try {
     const staging = await write(dir, temporary, data);
     if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
@@ -70,10 +71,20 @@ async function writeNew(dir, name, data) {
     }
     published = true;
     return await dir.getFileHandle(name);
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    if (created && !published) await dir.removeEntry(name);
-    try { await dir.removeEntry(temporary); }
-    catch (error) { if (error.name !== "NotFoundError") throw error; }
+    const cleanupErrors = [];
+    for (const entry of [...(created && !published ? [name] : []), temporary]) {
+      try { await dir.removeEntry(entry); }
+      catch (error) { if (error.name !== "NotFoundError") cleanupErrors.push(error); }
+    }
+    if (failure && cleanupErrors.length) {
+      throw new AggregateError([failure, ...cleanupErrors], "File write failed and cleanup is incomplete.", {cause:failure});
+    }
+    // A hidden temporary file left by failed cleanup cannot change the
+    // outcome of a completed public write into a reported failure.
   }
 }
 

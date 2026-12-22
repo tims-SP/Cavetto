@@ -187,6 +187,62 @@ async () => {
           }
         }
       }
+      const directoryProto = FileSystemDirectoryHandle.prototype;
+      const originalRemove = directoryProto.removeEntry;
+      try {
+        // A completed fallback publication remains successful even when only
+        // its hidden staging file cannot be removed.
+        for (const article of [false, true]) {
+          const leaf = `cleanup-success-${article}.txt`;
+          const path = "Documents/" + leaf;
+          let denied = false;
+          directoryProto.removeEntry = async function(entry, ...args) {
+            if (entry.startsWith(".cavetto-") && this.name === "Documents") {
+              denied = true;
+              throw Error("injected temporary cleanup failure");
+            }
+            return originalRemove.call(this, entry, ...args);
+          };
+          if (article) {
+            const result = await navigator.locks.request(restored.lock, () =>
+              restored.save("Documents", {file:path, name:leaf, sha256:hash, bytes:new Uint8Array(payload)}, () => {}));
+            require(result.status === "saved", "temporary cleanup hid committed Article result");
+          } else await restored.writeHome(path, payload);
+          require(denied, "temporary cleanup failure was not injected");
+          require(decoder.decode(await restored.readHome(path)) === decoder.decode(payload), "cleanup affected public bytes");
+          directoryProto.removeEntry = originalRemove;
+          for await (const [name] of documents.entries()) {
+            if (name.startsWith(".cavetto-")) await documents.removeEntry(name);
+          }
+        }
+        // Failure of public rollback must not mask the write error or prevent
+        // the independent staging cleanup attempt.
+        const leaf = "cleanup-failed-publication.txt";
+        proto.createWritable = async function(...args) {
+          if (this.name === leaf) throw Error("injected publication failure");
+          return originalCreate.apply(this, args);
+        };
+        directoryProto.removeEntry = async function(entry, ...args) {
+          if (entry === leaf) throw Error("injected rollback failure");
+          return originalRemove.call(this, entry, ...args);
+        };
+        let failure;
+        try { await restored.writeHome("Documents/" + leaf, payload); }
+        catch (error) { failure = error; }
+        require(failure instanceof AggregateError &&
+          failure.cause.message === "injected publication failure" &&
+          failure.errors.some(error => error.message === "injected rollback failure"),
+          "cleanup masked the original write failure");
+        for await (const [name] of documents.entries()) {
+          require(!name.startsWith(".cavetto-"), "rollback failure skipped staging cleanup");
+        }
+        directoryProto.removeEntry = originalRemove;
+        proto.createWritable = originalCreate;
+        await documents.removeEntry(leaf);
+      } finally {
+        directoryProto.removeEntry = originalRemove;
+        proto.createWritable = originalCreate;
+      }
       const empty = "Documents/preexisting-empty.txt";
       await restored.writeHome(empty, new ArrayBuffer(0));
       await rejects(() => restored.writeHome(empty, payload), "preexisting empty file");
