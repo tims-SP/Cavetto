@@ -535,7 +535,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn normal_drive_and_verbatim_profile_paths_protect_the_same_tree() {
-        let temp = tempfile::tempdir().unwrap();
+        // A hidden temp basename would exercise InvalidFile before profile denial.
+        let temp = tempfile::Builder::new()
+            .prefix("cavetto-import-")
+            .tempdir()
+            .unwrap();
         let actual = temp.path().canonicalize().unwrap();
         let plain = Path::new(actual.to_str().unwrap().strip_prefix(r"\\?\").unwrap());
         assert_eq!(checked_directory(plain).unwrap(), actual);
@@ -600,6 +604,12 @@ mod tests {
             assert_eq!(destination(&source, &path, text), Err(Error::Denied));
             assert_eq!(destination(&scope, &path, text), Err(Error::Denied));
         }
+        // PathBuf::push normalizes parent components for verbatim Windows roots.
+        // Keep these rejection fixtures lexical so the traversal is still present.
+        #[cfg(windows)]
+        let invalid_root = Path::new(root.to_str().unwrap().strip_prefix(r"\\?\").unwrap());
+        #[cfg(not(windows))]
+        let invalid_root = root.as_path();
         for name in [
             ".hidden.txt",
             ".secret/public.txt",
@@ -608,8 +618,16 @@ mod tests {
             "bad\\.txt",
             "../hidden.txt",
         ] {
+            let candidate = invalid_root.join(name);
+            if name == "../hidden.txt" {
+                assert!(
+                    candidate
+                        .components()
+                        .any(|part| part == Component::ParentDir)
+                );
+            }
             assert_eq!(
-                destination(&scope, &root.join(name), text),
+                destination(&scope, &candidate, text),
                 Err(Error::InvalidFile)
             );
         }
@@ -640,20 +658,23 @@ mod tests {
     #[test]
     fn document_requests_check_the_source_manifest_liveness_and_gateway_before_prompt() {
         let tmp = tempfile::tempdir().unwrap();
+        // macOS temp paths may use /var aliases; this test targets authorization.
+        let root = tmp.path().canonicalize().unwrap();
+        assert_eq!(checked_directory(&root).unwrap(), root);
         let source = |names: &[&str]| {
             SourceGeneration::prepare(
                 "org.example.reader",
                 "installation",
                 1,
                 None,
-                tmp.path().join("profile"),
+                root.join("profile"),
                 names,
             )
             .unwrap()
             .0
         };
         let begin = |source: &SourceGeneration| {
-            LibraryRequest::begin_read_only(source, tmp.path(), feed_limit).err()
+            LibraryRequest::begin_read_only(source, &root, feed_limit).err()
         };
         let undeclared = source(&["storage.app"]);
         assert_eq!(begin(&undeclared), Some(Error::Denied));
