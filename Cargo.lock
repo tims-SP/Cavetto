@@ -911,6 +911,7 @@ dependencies = [
  "cavetto-install",
  "cavetto-scene-mutation",
  "ring",
+ "rustix",
  "same-file",
  "serde",
  "serde_json",
