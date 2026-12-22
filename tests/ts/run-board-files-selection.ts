@@ -1,0 +1,157 @@
+// Spec: docs/product/features/FTR-ECO-003-article-save.md
+// Compiled App events and selectable-text ownership only. No fake clipboard,
+// pointer selection, OS transfer, native Host save or Reader clip rerun.
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { debugBundle } from "./foundation-bundle.js";
+
+interface Node { attrs: Map<string, unknown>; children: number[]; text: string }
+function app(name: "staging-board" | "file-manager") {
+  const {file, source} = debugBundle(name);
+  const nodes = new Map<number, Node>();
+  let root: number | undefined;
+  const observe = (ops: unknown[][]) => {
+    for (const op of ops) {
+      const id = op[1];
+      if (op[0] === "create" && typeof id === "number") {
+        nodes.set(id, {attrs: new Map(), children: [], text: op[2] === "text" ? String(op[4]) : ""});
+        if (root === undefined && op[2] === "fragment") root = id;
+      } else if (op[0] === "attr" && typeof id === "number" && typeof op[2] === "string") {
+        nodes.get(id)?.attrs.set(op[2], op[3]);
+      } else if (op[0] === "text" && typeof id === "number" && typeof op[2] === "string") {
+        const node = nodes.get(id);
+        if (node) node.text = op[2];
+      } else if (op[0] === "insert" && typeof id === "number" && typeof op[2] === "number") {
+        const child = op[2];
+        for (const node of nodes.values()) node.children = node.children.filter(value => value !== child);
+        const parent = nodes.get(id);
+        assert.ok(parent && nodes.has(child));
+        const before = typeof op[3] === "number" ? parent.children.indexOf(op[3]) : -1;
+        parent.children.splice(before < 0 ? parent.children.length : before, 0, child);
+      } else if (op[0] === "remove" && typeof op[2] === "number") {
+        const child = op[2];
+        for (const node of nodes.values()) node.children = node.children.filter(value => value !== child);
+      }
+    }
+    if (root !== undefined) {
+      const reachable = new Set<number>();
+      const visit = (id: number) => {
+        if (reachable.has(id)) return;
+        const node = nodes.get(id);
+        assert.ok(node);
+        reachable.add(id);
+        node.children.forEach(visit);
+      };
+      visit(root);
+      for (const id of nodes.keys()) if (!reachable.has(id)) nodes.delete(id);
+    }
+  };
+  const context: Record<string, unknown> & {
+    __cavettoReceive?: (message: {type: string; value?: unknown}) => string;
+    __cavettoDispatchEvent?: (event: {publicId: string; eventType: string; value?: string; inputEpoch?: number}) => void;
+    __cavettoTick?: () => void;
+  } = {console, setTimeout, clearTimeout, queueMicrotask,
+    cavettoEmit(batch: string) { observe(JSON.parse(batch)); }};
+  vm.runInNewContext(source, context, {filename: file});
+  const {__cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick} = context;
+  assert.ok(receive && dispatch && tick);
+  let epoch = 0;
+  const node = (publicId: string) => {
+    const found = Array.from(nodes).find(([, value]) => value.attrs.get("id") === publicId);
+    assert.ok(found, publicId);
+    return found;
+  };
+  const text = (id: number): string => {
+    const value = nodes.get(id);
+    assert.ok(value);
+    return value.text + value.children.map(text).join("");
+  };
+  return {
+    node, text, has: (id: number) => nodes.has(id),
+    async load(value: Record<string, unknown>) {
+      receive({type: "state", value: structuredClone(value)});
+      await tick();
+    },
+    async click(publicId: string, expected: unknown = null) {
+      dispatch({publicId, eventType: "click"});
+      await tick();
+      assert.deepEqual(JSON.parse(receive({type: "drain"})), expected, publicId);
+    },
+    async input(publicId: string, value: string) {
+      dispatch({publicId, eventType: "input", value, inputEpoch: ++epoch});
+      await tick();
+      assert.equal(JSON.parse(receive({type: "drain"})), null);
+    },
+  };
+}
+const first = "a".repeat(64);
+const second = "b".repeat(64);
+const title = "Shared article";
+const entries = [first, second].map(id => ({id, title, canRead: true, canSave: true}));
+const board = app("staging-board");
+await board.load({items: entries});
+const oldTitle = board.node("board-title")[0];
+assert.equal(board.node("board-title")[1].attrs.get("selectable"), true);
+assert.equal(board.text(oldTitle), first.slice(0, 16) + " · " + title);
+await board.click("board-next");
+const currentTitle = board.node("board-title")[0];
+assert.notEqual(currentTitle, oldTitle);
+assert.equal(board.has(oldTitle), false, "changing references must retire the old title owner");
+assert.equal(board.text(currentTitle), second.slice(0, 16) + " · " + title);
+assert.equal(board.node("board-title")[1].attrs.get("selectable"), true);
+await board.click("save-as", {action: "save_as", id: second});
+await board.load({items: entries});
+assert.equal(board.node("board-title")[0], currentTitle, "an unchanged echo preserves normal selection");
+await board.load({items: [entries[0], {...entries[1], canRead: false}]});
+assert.equal(board.node("board-title")[1].attrs.get("selectable"), false);
+console.log("Board title ownership, namesake reference switch and read availability passed (compiled App)");
+
+// The same article reference enters Files as a Host result fixture. The App
+// displays names/paths, not article bytes; this does not claim a real save.
+const paths = [first, second].map(id => "Documents/article-" + id.slice(0, 16) + ".txt");
+const [firstPath, selectedPath] = paths;
+assert.ok(typeof firstPath === "string" && typeof selectedPath === "string");
+const files = app("file-manager");
+const saved = {files: paths, receipt: {status: "saved", file: selectedPath, bytes: 24, sha256: second}};
+await files.load(saved);
+let owner = files.node("file-list")[0];
+assert.equal(files.text(owner), paths.join("\n"));
+assert.equal(files.node("file-list")[1].attrs.get("selectable"), true);
+await files.load(saved);
+assert.equal(files.node("file-list")[0], owner);
+await files.click("file-receipt-toggle");
+await files.click("file-receipt-locate");
+owner = files.node("file-list")[0];
+assert.equal(files.text(owner), selectedPath);
+assert.equal(files.node("file-search")[1].attrs.get("value"), selectedPath);
+await files.input("file-search", selectedPath);
+owner = files.node("file-list")[0];
+assert.equal(files.text(owner), selectedPath);
+assert.equal(files.node("file-list")[1].attrs.get("selectable"), true);
+await files.click("file-clear");
+owner = files.node("file-list")[0];
+await files.click("file-scope-documents");
+owner = files.node("file-list")[0];
+assert.equal(files.text(owner), paths.join("\n"));
+// The full path set is unchanged here; this alone is not a resource switch.
+await files.load(saved);
+assert.equal(files.node("file-list")[0], owner, "stable Documents context preserves normal selection");
+await files.input("file-search", first.slice(0, 16));
+assert.equal(files.text(files.node("file-list")[0]), firstPath);
+await files.input("file-search", second.slice(0, 16));
+owner = files.node("file-list")[0];
+assert.equal(files.text(owner), selectedPath, "switching actual paths must show only the current file");
+assert.equal(files.text(owner).includes(firstPath), false);
+assert.equal(files.node("file-list")[1].attrs.get("selectable"), true);
+await files.load({...saved, receipt: {status: "conflict", file: selectedPath}});
+assert.equal(files.node("file-list")[0], owner, "unrelated receipt updates must not interrupt normal selection");
+await files.input("file-search", "does-not-exist");
+assert.equal(files.node("file-list")[1].attrs.get("selectable"), false);
+await files.click("file-clear");
+assert.equal(files.node("file-list")[1].attrs.get("selectable"), true);
+await files.load({...saved, listError: "Library unavailable (isolated fixture)"});
+assert.equal(files.node("file-list")[1].attrs.get("selectable"), false);
+await files.load(saved);
+assert.equal(files.node("file-list")[1].attrs.get("selectable"), true);
+assert.equal(files.text(files.node("file-list")[0]), paths.join("\n"));
+console.log("Files actual path filtering, empty/error states and stable selection availability passed (compiled App, no selection-buffer or OS clipboard claim)");
