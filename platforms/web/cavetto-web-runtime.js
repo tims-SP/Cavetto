@@ -1959,6 +1959,10 @@ async function handleBridgeCommand(cmd) {
         routedNodeId: cap.routedNodeId,
         routedPublicId: cap.routedPublicId,
         listenerInvoked: cap.listenerInvoked,
+        // Executable input stays on this private command response. Telemetry
+        // and public Runtime receipts retain their existing redacted summaries.
+        capturedEvents: cap.events.length <= 2048 && JSON.stringify(cap.events).length <= 1024 * 1024
+          ? cap.events : null,
         focusNodeId: snap.focusedNode ?? null,
         frameSeq: wheel ? snap.frameSeq : latestFrameSeq,
         scrollReceipt: cap.scrollReceipt,

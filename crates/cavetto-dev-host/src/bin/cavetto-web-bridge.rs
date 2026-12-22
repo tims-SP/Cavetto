@@ -7,6 +7,8 @@ mod feed;
 mod inspect_source;
 #[path = "cavetto-web-bridge/project.rs"]
 mod project;
+#[path = "cavetto-web-bridge/recording.rs"]
+mod recording;
 #[path = "cavetto-web-bridge/scroll.rs"]
 mod scroll;
 #[path = "cavetto-web-bridge/telemetry.rs"]
@@ -127,6 +129,7 @@ struct SharedWebState {
     host_errors: VecDeque<Value>,
     host_overrides: BTreeMap<String, Value>,
     recording_events: VecDeque<Value>,
+    recording_input: Option<(u64, Vec<cavetto_scene_mutation::contract::HostEvent>)>,
 }
 
 impl SharedWebState {
@@ -209,6 +212,7 @@ impl Default for SharedWebState {
             host_errors: VecDeque::new(),
             host_overrides: BTreeMap::new(),
             recording_events: VecDeque::new(),
+            recording_input: None,
         }
     }
 }
@@ -371,6 +375,14 @@ impl HostDriver for WebProxyHostDriver {
 
     fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
         self.project.as_ref()?.active_artifact()
+    }
+
+    fn active_recording_bundle(&self) -> Option<(cavetto_runtime::update::ArtifactManifest, Vec<u8>)> {
+        self.project.as_ref()?.active_recording_bundle()
+    }
+
+    fn take_recording_input(&self, sequence: u64) -> Option<Value> {
+        recording::take_input(&mut self.shared.0.lock().recording_input, sequence)
     }
 
     fn take_source_map(&self) -> Option<cavetto_runtime::sourcemap::ParsedSourceMap> {
@@ -574,6 +586,7 @@ impl HostDriver for WebProxyHostDriver {
         }
         g.host_input_seq += 1;
         let seq = g.host_input_seq;
+        g.recording_input = recording::captured_events(&data).map(|events| (seq, events));
         let rev_after = g.scene.revision();
         let frame_after = g.frame_seq.max(
             data.get("frameSeq")
