@@ -51,6 +51,9 @@ const declined=project({kind:"use",cursor:old?.boardCursor,sequence:old?.boardSe
 action=act("board-search","input","Needle");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.matched,1);assert.equal(view.items[0]?.id,id(10));assert.equal(view.selected?.id,id(6),"global filtering does not open the matching entry");
 action=act("board-pick-"+id(10));view=project(action?.intent);update();assert.equal(view.selected?.id,id(10));
 assert.deepEqual(JSON.parse(receive({type:"board_list_protocol"})),{version:1});
+// A compatibility fallback must preserve a still-live selected ID outside the last result window.
+receive({type:"state",value:{items:document.entries.map(entry=>({id:entry.id,title:"Legacy "+entry.id,canRead:true}))}});tick();
+action=act("save-as");assert.deepEqual(action,{action:"save_as",id:id(10)},"mode fallback cannot retarget the selected subject");
 // Old hosts still supply their existing full, bounded DTO and expect the same action shape.
 receive({type:"state",value:{items:[{id:id(0),title:"Legacy zero",canRead:true}]}});tick();action=act("save-as");assert.deepEqual(action,{action:"save_as",id:id(0)});
 assert.deepEqual(warnings,[],"compiled app must not hide reactive diagnostics");

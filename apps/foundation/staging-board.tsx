@@ -48,10 +48,12 @@ start<BoardState>({ items: [] }, (state, request) => {
   const total=()=>state().view?.total ?? state().items.length;
   const [titles, setTitles] = createSignal(false);
   const [excerptHistory, setExcerptHistory] = createSignal<{id:string; offsets:number[]}>();
-  const [selection, setSelection] = createSignal<{ first?: string; id: string } | undefined>(previous => {
-    const { items, unavailable } = state();
+  const [selection, setSelection] = createSignal<{ first?: string; id: string; paged?:boolean } | undefined>(previous => {
+    const { items, unavailable, view } = state();
     if (unavailable) return previous;
     const first = items[0]?.id;
+    if(view?.selected)return {...(first ? {first} : {}),id:view.selected.id,paged:true};
+    if(previous?.paged && items.some(entry=>entry.id===previous.id))return {...(first ? {first} : {}),id:previous.id};
     if (!first) return;
     if (previous && (previous.first === first || previous.first === undefined)
       && items.some(entry => entry.id === previous.id)) {
@@ -68,8 +70,11 @@ start<BoardState>({ items: [] }, (state, request) => {
   }
   // Remember only the reference used for Save as. Files owns the receipt
   // and a retry must start a fresh exchange with a new destination choice.
-  const [lastRequest, setLastRequest] = createSignal<string | undefined>(previous =>
-    state().items.some(entry => entry.id === previous) ? previous : undefined);
+  const [lastRequest, setLastRequest] = createSignal<string | undefined>(previous => {
+    const view=state().view;
+    if(view)return view.previous?.id ?? (view.selected?.id===previous ? previous : undefined);
+    return state().items.some(entry=>entry.id===previous) ? previous : undefined;
+  });
   const position = () => {
     const { items,view } = state();
     if(view)return view.position;
