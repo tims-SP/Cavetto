@@ -10,7 +10,7 @@ pub use app_gateway::{AppGateway, FileLock};
 
 mod file_dialog;
 pub use file_dialog::{
-    FileDialog, FileDialogReport, FileDialogResult, FileDialogSupport, InstallationFile, WebSelection,
+    CoordinatedSelection, FileDialog, FileDialogReport, FileDialogResult, FileDialogSupport, InstallationFile, WebSelection,
 };
 
 pub mod linux_host;

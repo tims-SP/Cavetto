@@ -141,3 +141,8 @@ void CVPickerCancel(uint64_t token) {
     [session.coordinator cancel];
     [session finish:CVPickerCancelled];
 }
+
+void CVPickerCancelFromAnyThread(uint64_t token) {
+    if ([NSThread isMainThread]) CVPickerCancel(token);
+    else dispatch_async(dispatch_get_main_queue(), ^{ CVPickerCancel(token); });
+}

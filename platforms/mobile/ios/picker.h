@@ -25,6 +25,8 @@ typedef void (*CVPickerDone)(uint64_t token, CVPickerResult result);
 // or timeout. Callback functions must outlive outstanding worker calls.
 uint64_t CVPickerStart(void *presenter, const char *app, CVPickerRead read, CVPickerDone done);
 void CVPickerCancel(uint64_t token);
+// Host request Drop can occur on a worker. Enqueue cancellation on the main queue.
+void CVPickerCancelFromAnyThread(uint64_t token);
 
 #ifdef __cplusplus
 }
