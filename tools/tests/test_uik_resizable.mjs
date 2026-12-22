@@ -14,6 +14,8 @@ try {
  const update=value=>{ctx.__cavettoReceive({type:'state',value});ctx.__cavettoTick();};
  const event=(id,eventType='click',value)=>{ctx.__cavettoDispatchEvent({publicId:id,eventType,value});ctx.__cavettoTick();return JSON.parse(ctx.__cavettoReceive({type:'drain'}));};
  assert.equal(get('split-control')?.attrs.role,'slider','Resizable must expose the existing native captured drag control');
+ const separator=get('split-panels').children.find(node=>node.name==='divider');
+ assert.equal(separator?.attrs.width,1,'horizontal split separator must not consume the full row width');
  assert.equal(get('split-left').attrs.flex,0.5);assert.equal(get('split-right').attrs.flex,0.5);
  assert.deepEqual(event('split-control-inc'),{action:'resize',value:55});
  assert.equal(get('split-left').attrs.flex,0.5,'controlled value waits for application update');

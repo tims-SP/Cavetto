@@ -81,7 +81,7 @@ export function Resizable(props: ResizableProps) {
       <column minWidth={0} width="full" gap={8}>
         <row id={id()+"-panels"} minWidth={0} width="full" gap={4}>
           <panel id={id()+"-left"} width={0} minWidth={0} flex={range().value/100}>{props.left}</panel>
-          <divider />
+          <divider width={1} />
           <panel id={id()+"-right"} width={0} minWidth={0} flex={1-range().value/100}>{props.right}</panel>
         </row>
         <Slider id={id()+"-control"} name={props.name ?? "Panel split"} theme={props.theme}
