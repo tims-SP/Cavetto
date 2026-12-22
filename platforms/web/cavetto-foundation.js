@@ -2000,7 +2000,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   const stateMessage = value => ({type:"state", value:workspace ? {...value, theme} : value});
   const state = (index, value) => message(index, stateMessage(value));
-  function updateReader(openArticle) {
+  let readerSaveBusy = false;
+  async function updateReader(openArticle) {
+    const saveBusy = Boolean(task);
     const value = {articles:Array.from(entries.values(), item => item.reader), trackProgress:true, progress};
     if (openArticle) value.openArticle = openArticle;
     if (feedSource) {
@@ -2008,10 +2010,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
         boot.installation ? "Local feed selection is not granted to this installed package." :
         "Open a local Web Preview on this computer to choose files.";
-      value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), pending:Boolean(feedTask || opmlTask || opmlBusy), status:feedStatus, notice,
+      value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), saveBusy,
+        pending:Boolean(feedTask || opmlTask || opmlBusy), status:feedStatus, notice,
         opml:{available:canOpenOpml, catalog:opmlCatalog, preview:opmlPreview, unavailable:opmlUnavailable, status:opmlStatus}};
     }
-    return state(1, value);
+    await state(1, value);
+    readerSaveBusy = saveBusy;
   }
   async function readSelection(selection) {
     const {file, code} = await selection.result;
@@ -2050,7 +2054,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return {records:await checkedArticles(records)};
   }
   function selectFeed(gesture) {
-    if (feedTask || opmlTask || opmlBusy || !canOpenFeed) return;
+    if (task || feedTask || opmlTask || opmlBusy || !canOpenFeed) return;
     const selection = localFiles.chooseLocalFile(gesture);
     feedTask = selection;
     feedStatus = "";
@@ -2107,7 +2111,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return updateReader();
   }
   async function applyOpml(request, gesture) {
-    if (!canOpenOpml || feedTask || opmlTask || opmlBusy) return;
+    if (!canOpenOpml || task || feedTask || opmlTask || opmlBusy) return;
     if (request.action === "open_opml") return selectOpml(gesture);
     opmlBusy=true;
     try {
@@ -2464,6 +2468,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const companion = companionFor(active, layout);
     const aux = stopped(companion) ? null : companion;
     const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
+    // Reader may return while Files is saving, or stay open through the completion wake.
+    if (mounted.includes(1) && feedSource && readerSaveBusy !== Boolean(task)) await updateReader();
     if (!mounted.includes(7)) {
       videoCatalog = null;
       player.stop();
