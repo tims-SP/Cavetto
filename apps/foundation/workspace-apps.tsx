@@ -229,7 +229,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   <label color={theme().ink}>
                     {books ? "Allow Board to read the excerpts you send from Books, including source titles, chapters, passages and text?" : collect
                       ? "Allow Board to read the articles you add from Reader, including their titles and text?"
-                      : "Allow Files to receive the selected article from Board after you choose a save location?"}
+                      : "Allow Files to receive the selected article or source excerpt from Board after you choose a save location?"}
                   </label>
                   <label color={theme().muted} fontSize={13}>
                     {access()?.builtin ? "Access applies to these verified built-in releases. Revoking it does not delete existing files." : "Access applies to these installed versions. Revoking it does not delete existing files."}

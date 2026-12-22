@@ -115,3 +115,12 @@ test("an older reload cannot adopt authority after a committed revoke",async()=>
  assert.equal(h.data.value.rules.books_collect.grant,null);assert.equal(h.model.allowed("books_collect"),false);
  assert.equal(h.model.allowed("collect"),true);assert.equal(h.model.projection().unreadable,false);
 });
+test("Save release changes require explicit review and never revive old handles",async()=>{
+ const h=harness();await h.model.initialize();await h.allow('books_collect');
+ const saved=await h.model.capture('save'),books=await h.model.capture('books_collect');
+ await h.model.revoke('save',h.apps());assert.equal(await h.model.check(books),true);await assert.rejects(h.model.check(saved));
+ await h.allow('save');await assert.rejects(h.model.check(saved));
+ const next=await h.model.capture('save');h.context.identities['file-manager']=builtinIdentity('file-manager',bundle('file-manager','d'));
+ assert.equal(h.model.allowed('save'),false);await assert.rejects(h.model.check(next));
+ await h.allow('save');assert.equal(h.model.allowed('save'),true);assert.equal(await h.model.check(books),true);
+});

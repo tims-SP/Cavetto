@@ -1937,7 +1937,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     });
     return {
       section, platform:"web", theme, prefsError, revision:revision + 1,
-      access:builtinAccess ? {...builtinAccess.projection(), links:builtinAccess.projection().links.filter(link => link.capability === "books_collect")} : undefined,
+      access:builtinAccess ? {...builtinAccess.projection(), links:builtinAccess.projection().links.filter(link => link.capability !== "collect")} : undefined,
       managerAvailable:Boolean(packageReview), installed:packageReview?.installed ?? [],
       catalogIncomplete:packageReview?.incomplete ?? false, controlAvailable:boot.controlAvailable === true,
       engine:vms[0].initial.engine, apps, tasks:activity(),
@@ -2024,7 +2024,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function providerPayload(index, layout) {
     if (index === 2) {
       if (boardUnavailable) return {items:[], unavailable:true};
-      const items=boardEntries.map(entry=>entry.kind==="article" ? {id:entry.id,kind:"article",canRead:entries.has(entry.id),title:entries.get(entry.id)?.reader.title ?? "Article unavailable"}
+      const items=boardEntries.map(entry=>entry.kind==="article" ? {id:entry.id,kind:"article",canRead:entries.has(entry.id),canSave:builtinAccess ? builtinAccess.allowed("save") : undefined,title:entries.get(entry.id)?.reader.title ?? "Article unavailable"}
         : {id:"excerpt:"+entry.id,kind:"excerpt",canRead:true,canSave:builtinAccess?.allowed("save")===true,title:entry.snapshot.title.slice(0,512),chapter:entry.snapshot.chapter.slice(0,256),passage:entry.snapshot.passage,metadataTruncated:entry.snapshot.title.length>512 || entry.snapshot.chapter.length>256});
       const payload={items,excerpt:boardExcerpt};
       if (resources.open && !vms[2].fitsMailbox({message:stateMessage(payload)})) return {items:[],displayError:"This collection is too large to display. Saved entries remain unchanged."};
@@ -2162,6 +2162,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const {action, id, edit, provider} = request;
     if (owner === 0 && workspace && action === "workspace" && sections.includes(request.section)) {
       if (picker) cancel();
+      if(section === "apps" && request.section !== "apps") builtinAccess?.cancel();
       section = request.section;
       if (section === "home") active = 4;
     } else if (owner === 0 && action === "appearance") {
@@ -2291,7 +2292,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         status = "Source changed or missing. Reopen the article in Reader.";
         return;
       }
-      picker = {id, title:source.reader.title, expires:performance.now() + 300_000};
+      let sourceLease;
+      if(builtinAccess) {
+        try {sourceLease=await builtinAccess.capture("save");}
+        catch {status="Review Board to Files in Apps before saving this article.";return;}
+      }
+      picker = {id, title:source.reader.title, sourceLease, expires:performance.now() + 300_000};
       receipt = null;
       snapshot = null;
       active = 3;
@@ -2322,12 +2328,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       picker = null;
       const source=offer.sourceRecord || entries.get(offer.id);
       let authority;
-      if (offer.sourceRecord) {
+      if (offer.sourceLease) {
         try {
           await builtinAccess.check(offer.sourceLease);
-          const document=await boardDocumentOperation(await library.read("board.json",undefined,524288));
-          const entry=document.entries.find(entry=>entry.kind==="excerpt" && "excerpt:"+entry.id===offer.id);
-          if(!entry || JSON.stringify(entry)!==JSON.stringify(offer.sourceEntry))throw Error("Excerpt changed");
+          if (offer.sourceRecord) {
+            const document=await boardDocumentOperation(await library.read("board.json",undefined,524288));
+            const entry=document.entries.find(entry=>entry.kind==="excerpt" && "excerpt:"+entry.id===offer.id);
+            if(!entry || JSON.stringify(entry)!==JSON.stringify(offer.sourceEntry))throw Error("Excerpt changed");
+          }
           authority={key:BUILTIN_ACCESS_KEY,limit:BUILTIN_ACCESS_LIMIT,scopeGuard:()=>builtinAccess.valid(offer.sourceLease),condition:builtinAccess.condition(offer.sourceLease)};
         } catch {status="Save access expired or revoked";receipt={status:"failed",reason:status};return;}
       }
@@ -2694,11 +2702,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (closed) throw Error("Retired workspace");
     if (action?.action === "provider_access" || action?.action === "dismiss_provider_access" || action?.action === "retry_builtin_access") {
       const first=events[0], cap=action.capability, change=action.change;
-      const expected=action.action === "dismiss_provider_access" ? "provider-books_collect-cancel"
-        : action.action === "retry_builtin_access" ? "provider-access-retry" : `provider-${cap}-${change}`;
+      const expected=action.action === "dismiss_provider_access" ? ["provider-books_collect-cancel","provider-save-cancel","connections-back"]
+        : [action.action === "retry_builtin_access" ? "provider-access-retry" : `provider-${cap}-${change}`];
       if (!builtinAccess || !workspace || owner !== 0 || section !== "apps" || events.length !== 1 ||
-          first.phase !== "target" || first.origin_node_id != null || first.event_type !== "click" || first.public_id !== expected ||
-          (action.action === "provider_access" && (cap !== "books_collect" || !["allow","confirm","revoke"].includes(change)))) {
+          first.phase !== "target" || first.origin_node_id != null || first.event_type !== "click" || !expected.includes(first.public_id) ||
+          (action.action === "provider_access" && (!["books_collect","save"].includes(cap) || !["allow","confirm","revoke"].includes(change)))) {
         throw Error("Choose the connection action directly in Apps.");
       }
       const invoker=vms[0];
@@ -2708,7 +2716,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         else if (change === "allow") await builtinAccess.review(cap,invoker);
         else if (change === "confirm") await builtinAccess.confirm(cap,invoker);
         else await builtinAccess.revoke(cap,invoker);
-        status="Books connection · " + (builtinAccess.allowed("books_collect") ? "Allowed for these built-in releases" : "Not allowed");
+        status="App connection · " + (builtinAccess.allowed(cap || "books_collect") ? "Allowed for these built-in releases" : "Not allowed");
       } catch {status="Books connection · Could not confirm access. Check the connection and retry.";}
       return publish();
     }
