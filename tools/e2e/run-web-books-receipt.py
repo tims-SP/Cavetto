@@ -18,7 +18,7 @@ async ({bundle, backend, deny}) => {
   const {foundation, openLibrary} = await import("/cavetto-foundation.js");
   const lib = window.lib = await openLibrary();
   if (lib.backend !== backend) throw Error("Wrong storage backend");
-  if (!deny) await lib.writeHome("Pages.txt", new TextEncoder().encode("North\nSouth\n"));
+  if (deny === undefined) await lib.writeHome("Pages.txt", new TextEncoder().encode("North\nSouth\n"));
 
   const audit = window.audit = {denied:[], writes:[]};
   function watch(proto, method, key, write) {
@@ -26,9 +26,9 @@ async ({bundle, backend, deny}) => {
     proto[method] = function(...args) {
       const name = String(key(this, args)).split("/").pop();
       if (write && /^(books.*\.json|excerpt-.*\.md)$/.test(name)) audit.writes.push(name);
-      if (!write && deny && name.endsWith(deny)) {
+      if ((write && window.failIndex && name === "books.json") || (!write && deny && name.endsWith(deny))) {
         audit.denied.push(name);
-        throw new DOMException("Read denied", "NotAllowedError");
+        throw new DOMException("Access denied", "NotAllowedError");
       }
       return original.apply(this, args);
     };
@@ -60,7 +60,12 @@ async ({bundle, backend, deny}) => {
     const frame = document.createElement("iframe");
     document.body.append(frame);
     vm = frame.contentWindow;
-    vm.cavettoEmit = raw => batches.push(JSON.parse(raw));
+    window.labels = [];
+    vm.cavettoEmit = raw => {
+      const batch = JSON.parse(raw);
+      for (const op of batch) if (op[0] === "create" && typeof op[4] === "string") labels.push(op[4]);
+      batches.push(batch);
+    };
     const script = vm.document.createElement("script");
     script.textContent = artifact.source;
     vm.document.body.append(script);
@@ -99,6 +104,93 @@ def serve(route):
         route.abort()
 
 
+# Mutate only the synthetic export in this disposable origin.
+REMOVE = """
+async file => {
+  if (lib.backend === "OPFS") {
+    let dir = await navigator.storage.getDirectory();
+    const parts = file.split("/");
+    for (const part of ["cavetto-foundation", "home", ...parts.slice(0, -1)]) {
+      dir = await dir.getDirectoryHandle(part);
+    }
+    await dir.removeEntry(parts.at(-1));
+  } else {
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open("cavetto-foundation");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").delete(file);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onabort = () => { db.close(); reject(tx.error); };
+      };
+    });
+  }
+}
+"""
+
+
+def check_recovery(page, args):
+    def indexes():
+        return page.evaluate("Promise.all([lib.read('books.json'), lib.read('books.previous.json')])")
+
+    def read(path):
+        return bytes(page.evaluate("async file => Array.from(new Uint8Array(await lib.readHome(file)))", path))
+
+    before = indexes()
+    prior = before[0]["receipt"]["file"]
+    first = read(prior)
+    assert b"North" in first
+    # Reopening selects the latest excerpt (South). Next would wrap back to North.
+    page.evaluate("window.failIndex = true")
+    page.evaluate("click('book-export')")
+    saved = page.evaluate("booksState")
+    receipt = saved["receipt"]
+    path = receipt["file"]
+    original = read(path)
+    assert path != prior and b"South" in original
+    assert receipt["status"] == "saved" and "Could not update" in saved["status"]
+    assert hashlib.sha256(original).hexdigest() == receipt["sha256"] and len(original) == receipt["bytes"]
+    assert page.evaluate("audit.denied") == ["books.json"] and indexes() == before
+    proof = page.evaluate("lib.read('books.export.json')")
+    assert proof and proof["file"] == path
+
+    for variant in ("intact", "index-denied", "proof-denied", "file-denied", "changed", "missing"):
+        if variant in ("changed", "missing"):
+            page.evaluate(REMOVE, path)
+        if variant == "changed":
+            changed = bytes([original[0] ^ 1]) + original[1:]
+            page.evaluate("([file, data]) => lib.writeHome(file, new Uint8Array(data))", [path, list(changed)])
+        deny = {"index-denied": "books.json", "proof-denied": "books.export.json", "file-denied": path.split("/")[-1]}.get(variant, "")
+        page.reload()
+        state = page.evaluate(OPEN, dict(args, deny=deny))
+        labels = page.evaluate("labels")
+        audit = page.evaluate("audit")
+        assert not audit["writes"] and bool(audit["denied"]) == bool(deny), audit
+        if variant == "index-denied":
+            assert not state["shelf"] and not state["current"] and not state.get("excerpts")
+            assert not state.get("receipt") and not any(path in text or prior in text for text in labels)
+            continue
+        assert indexes() == before and read(prior) == first
+        assert state["current"] == saved["current"] and state["excerpts"] == saved["excerpts"]
+        assert not any("Saved to " in label or prior in label for label in labels), labels
+        if variant == "intact":
+            assert state["receipt"] == dict(receipt, status="recovered", warning="index_update_failed")
+            assert "Content verified. Original export unconfirmed." in labels
+            assert f"{path} · {len(original)} B" in labels
+        else:
+            assert state["receipt"] == {"status": "unknown"} and state["status"] == "Export unconfirmed."
+            assert "Check Files before exporting again." in labels
+            assert not any(path in label for label in labels)
+        if variant != "proof-denied":
+            assert page.evaluate("lib.read('books.export.json')") == proof
+        if variant == "missing":
+            assert not page.evaluate("file => lib.scanHome(['md'], 65536).then(files => files.includes(file))", path)
+        elif variant != "file-denied":
+            assert read(path) == (changed if variant == "changed" else original)
+
+
 def exercise(browser, bundle, backend):
     context = browser.new_context()
     context.route("**/*", serve)
@@ -108,7 +200,8 @@ def exercise(browser, bundle, backend):
     page.goto(ORIGIN)
     args = dict(bundle=bundle, backend=backend)
     page.evaluate(OPEN, args)
-    for action in ("book-import", "book-excerpt", "book-export"):
+    for action in ("book-import", "book-excerpt", "book-page-next", "book-excerpt",
+                   "book-excerpt-prev", "book-export"):
         page.evaluate("id => click(id)", action)
     saved = page.evaluate("booksState")
     assert saved["receipt"]["status"] == "saved"
@@ -129,8 +222,11 @@ def exercise(browser, bundle, backend):
         else:
             assert not state["shelf"] and not state["current"]
             assert not state.get("excerpts") and not state.get("receipt")
+    page.reload()
+    page.evaluate(OPEN, dict(args, deny=""))
+    check_recovery(page, args)
     context.close()
-    print(backend, "PASS denied Markdown, denied private index")
+    print(backend, "PASS denied Markdown, denied private index, failed index commit and read-only recovery")
 
 
 def main():

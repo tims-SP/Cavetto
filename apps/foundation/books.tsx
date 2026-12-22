@@ -3,7 +3,7 @@ import { createMemo, createSignal, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { ReadingSize, WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
-import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
+import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
 
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { acceptBookChunk, beginBookSearch, searchText } from "./book-search.ts";
@@ -168,6 +168,14 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       id => request("books_remove", { id }));
   });
   const excerpts = () => state().excerpts ?? [];
+  const recoveredExport = createMemo(() => {
+    const receipt = state().receipt;
+    if (receipt?.status !== "recovered") return;
+    const { file, bytes, sha256, warning } = publicMediaReceipt(receipt);
+    if (typeof sha256 !== "string" || file !== "Documents/books/excerpt-" + sha256.slice(0, 12) + ".md" ||
+        typeof bytes !== "number" || !bytes || bytes > 64 * 1024 || warning !== "index_update_failed") return;
+    return { status: "recovered", file, bytes, sha256, warning };
+  });
   // A denied snapshot has no rows. Keep only an ordinal, never the private text.
   // A confirmed append changes the count and releases the previous selection.
   const excerptCount = createMemo(() => excerpts().length);
@@ -509,7 +517,16 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           </Show>
         </column>
       </row>
-      <MediaFeedback id="book" status={state().status} receipt={state().receipt} />
+      <Show when={recoveredExport()} fallback={<MediaFeedback id="book" status={state().status} receipt={state().receipt} />}>
+        {result => (
+          <column gap={6} minWidth={0}>
+            <label id="book-status" color={theme().muted}>Content verified. Original export unconfirmed.</label>
+            <label id="book-receipt" value={JSON.stringify(result())} color={theme().ink}>
+              {result().file + " · " + result().bytes + " B"}
+            </label>
+          </column>
+        )}
+      </Show>
     </column>
   );
   return (
