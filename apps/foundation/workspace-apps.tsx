@@ -182,7 +182,7 @@ type BuiltIn = (typeof applications)[number];
 
 function related(link: Connection, id: BuiltIn["id"]) {
   return id === "board" || (id === "reader" && link.capability === "collect")
-    || (id === "files" && link.capability === "save");
+    || (id === "files" && link.capability === "save") || (id === "books" && link.capability === "books_collect");
 }
 
 function Connections(props: PaneProps & { app?: BuiltIn }) {
@@ -196,7 +196,8 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
       </Show>
       <For each={access()?.links.filter(link => !props.app || related(link, props.app.id)) ?? []}>
         {(link: Connection) => {
-          const collect = link.capability === "collect";
+          const collect = link.capability !== "save";
+          const books = link.capability === "books_collect";
           const prefix = "provider-" + link.capability + "-";
           const ask = (change: "allow" | "confirm" | "revoke") =>
             props.request("provider_access", { capability: link.capability, change });
@@ -204,7 +205,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
             <column minWidth={0} gap={8}>
               <row gap={8} align="center" flexWrap={true}>
                 <column width={300} minWidth={0} flexGrow={1} flexShrink={1} gap={4}>
-                  <Heading level={3}>{collect ? "Reader to Board" : "Board to Files"}</Heading>
+                  <Heading level={3}>{books ? "Books to Board" : collect ? "Reader to Board" : "Board to Files"}</Heading>
                   <label color={theme().muted} fontSize={13}>
                     {link.caller + " → " + link.provider + " · " + link.capability + " v" + link.version}
                   </label>
@@ -223,7 +224,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
               <Show when={access()?.available && link.confirming && !link.allowed}>
                 <column id={prefix + "review"} minWidth={0} padding={12} gap={10} radius={10} background={theme().group}>
                   <label color={theme().ink}>
-                    {collect
+                    {books ? "Allow Board to read the excerpts you send from Books, including source titles, chapters, passages and text?" : collect
                       ? "Allow Board to read the articles you add from Reader, including their titles and text?"
                       : "Allow Files to receive the selected article from Board after you choose a save location?"}
                   </label>

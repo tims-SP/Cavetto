@@ -42,6 +42,7 @@ interface BookState {
   excerpts?: Array<{ index: number; title: string; chapter: string; passage: number; text: string; revision?: string }>;
   status?: string;
   receipt?: Record<string, unknown> | null;
+  sharingSetup?: {update?: "available" | "confirm" | null; sharing:string; status?:string};
 }
 
 start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (state, request) => {
@@ -249,6 +250,31 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
         <Heading>E-book reader</Heading>
         <label id="book-count" color={theme().muted} fontSize={14}>{"Books · " + shelf.count()}</label>
       </row>
+      <Show when={state().sharingSetup}>
+        <column gap={8} minWidth={0}>
+          <Show when={state().sharingSetup?.sharing === "needs_update"}>
+            <label id="book-sharing-update-needed" color={theme().muted}>Sharing excerpts with Board requires a Books update and a separate connection review.</label>
+          </Show>
+          <Show when={state().sharingSetup?.update === "available"}>
+            <Action id="book-update-review" onClick={() => request("review_books_update")}>Review Books update</Action>
+          </Show>
+          <Show when={state().sharingSetup?.update === "confirm"}>
+            <column gap={8} padding={10} background={theme().group} radius={8}>
+              <label color={theme().ink}>Update Books to declare its Board connection? Your books, notes and excerpts stay. Sharing remains off until you approve Books to Board in Apps.</label>
+              <row gap={8} flexWrap={true}>
+                <Action id="book-update-cancel" onClick={() => request("cancel_books_update")}>Cancel</Action>
+                <Action id="book-update-confirm" primary onClick={() => request("confirm_books_update")}>Update Books</Action>
+              </row>
+            </column>
+          </Show>
+          <Show when={state().sharingSetup?.sharing === "review"}>
+            <label id="book-sharing-review-needed" color={theme().muted}>Review Books to Board in Apps to allow sharing excerpts.</label>
+          </Show>
+          <Show when={state().sharingSetup?.status}>
+            <label id="book-update-status" color={theme().muted}>{state().sharingSetup?.status}</label>
+          </Show>
+        </column>
+      </Show>
       <MediaImport id="book" candidates={files} available={!!state().available?.length} onImport={importBook} />
       <panel height={1} width="full" background={theme().line} />
       <row id="book-desk" gap={18} align="start" minWidth={0} flexWrap={true}>

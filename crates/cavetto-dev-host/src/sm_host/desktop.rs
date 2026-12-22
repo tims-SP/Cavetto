@@ -161,6 +161,7 @@ impl Desktop {
                 .launch(Some(id))
                 .and_then(|()| self.refresh(workspace, rt, None)),
             DesktopRequest::Reader(request) => workspace.apply_feed_request(rt, request),
+            DesktopRequest::Books(request) => workspace.apply_books_update_request(rt, request),
             DesktopRequest::ProviderAccess(request) => workspace.apply_provider_access(rt, request),
         };
         if result.is_err() {

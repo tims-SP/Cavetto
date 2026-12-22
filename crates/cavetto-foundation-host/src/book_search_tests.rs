@@ -12,9 +12,7 @@ fn input(app: &mut Workspace, runtime: &mut Runtime, id: &str, kind: &str, value
     app.dispatch(runtime, &[event])
 }
 
-#[test]
-#[ignore = "requires current npm debug Foundation artifacts; build --foundation --profile=debug first"]
-fn compiled_books_search_locates_unexcerpted_body_via_native_poll() -> Result<(), String> {
+fn compiled_sources() -> Result<Sources, String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
     for role in APPS {
@@ -31,7 +29,13 @@ fn compiled_books_search_locates_unexcerpted_body_via_native_poll() -> Result<()
         files.push((manifest, fs::read(root.join(format!("dist/{role}.debug.js"))).map_err(|error| error.to_string())?));
     }
     let packages = std::array::from_fn(|index| (files[index].0.as_slice(), files[index].1.as_slice()));
-    let sources = || Sources::from_embedded(packages, include_bytes!("../../../apps/foundation/welcome.xml"));
+    Sources::from_embedded(packages, include_bytes!("../../../apps/foundation/welcome.xml"))
+}
+
+#[test]
+#[ignore = "requires current npm debug Foundation artifacts; build --foundation --profile=debug first"]
+fn compiled_books_search_locates_unexcerpted_body_via_native_poll() -> Result<(), String> {
+    let sources = compiled_sources;
     let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
     let home = temp.path().join("home");
     fs::create_dir(&home).map_err(|error| error.to_string())?;
@@ -77,5 +81,113 @@ fn compiled_books_search_locates_unexcerpted_body_via_native_poll() -> Result<()
     assert_eq!(restored["current"]["position"], 24);
     assert_eq!(restored["current"]["annotation"], json!({"highlight":true,"note":"Discuss this passage 🙂"}));
     reopened.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires current npm debug Foundation artifacts; build --foundation --profile=debug first"]
+fn compiled_books_upgrade_requires_distinct_native_reviews_and_independent_sharing() -> Result<(), String> {
+    use provider_access::Link;
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let home = temp.path().join("home");
+    let spaces = Workspace::native_spaces(home.clone(), temp.path().join("system"))?;
+    {
+        let mut core = Core::open_spaces(spaces.clone())?;
+        let legacy = books_upgrade::role_manifest(1)?;
+        let bytes = legacy.pack(b"books:books:foundation")?;
+        core.import_package(&bytes, &sha256_hex(&bytes))?;
+    }
+    fs::create_dir_all(&home).map_err(|error| error.to_string())?;
+    fs::write(home.join("review.txt"), "Keep my original book.").map_err(|error| error.to_string())?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), std::time::Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, compiled_sources()?, spaces)?;
+    let desktop = DesktopContext {platform:"linux".into(), provider_access_available:true, ..Default::default()};
+    app.set_desktop_context(&mut runtime, desktop.clone())?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    app.publish(&mut runtime)?;
+    input(&mut app, &mut runtime, "book-import", "click", Value::Null)?;
+    let old = app.apps[&BOOKS].subject.clone();
+    let old_vm = app.apps[&BOOKS].target;
+    let business = app.core.data_dir(&old)?;
+    let before = fs::read(business.join("books.json")).map_err(|error| error.to_string())?;
+    assert_eq!(old.version(), 1);
+    assert!(app.provider_allowed(Link::Collect) && app.provider_allowed(Link::Save));
+    assert!(!app.provider_allowed(Link::BooksCollect));
+    let policy_path = app.core.spaces().system_root.join("presentation/provider-access.json");
+    let mut legacy_policy: Value = serde_json::from_slice(&fs::read(&policy_path).map_err(|error| error.to_string())?)
+        .map_err(|error| error.to_string())?;
+    legacy_policy["version"] = json!(1);
+    legacy_policy.as_object_mut().unwrap().remove("books_collect");
+    fs::write(&policy_path, serde_json::to_vec(&legacy_policy).map_err(|error| error.to_string())?)
+        .map_err(|error| error.to_string())?;
+    app.access = provider_access::ProviderAccess::activate(&mut app.core, &runtime, &app.apps, false)?;
+    assert!(app.provider_allowed(Link::Collect) && app.provider_allowed(Link::Save));
+    assert!(!app.provider_allowed(Link::BooksCollect));
+    assert!(app.apply(&mut runtime, BOOKS, Action::ConfirmBooksUpdate {}).is_err());
+    app.publish(&mut runtime)?;
+    let update = |app: &mut Workspace, runtime: &mut Runtime, id: &str| -> Result<BooksUpdateRequest, String> {
+        input(app, runtime, id, "click", Value::Null)?;
+        match app.take_desktop_request() {
+            Some(DesktopRequest::Books(request)) => Ok(request),
+            _ => Err("expected a native Books request".into()),
+        }
+    };
+    let dropped = update(&mut app, &mut runtime, "book-update-review")?;
+    assert!(app.books_update_review.is_none());
+    app.apply_books_update_request(&mut runtime, dropped.clone())?;
+    assert!(app.apply_books_update_request(&mut runtime, dropped).is_err());
+    let stale = update(&mut app, &mut runtime, "book-update-confirm")?;
+    let mut unavailable = desktop.clone();
+    unavailable.provider_access_available = false;
+    app.set_desktop_context(&mut runtime, unavailable)?;
+    assert!(app.apply_books_update_request(&mut runtime, stale).is_err());
+    assert_eq!(app.apps[&BOOKS].subject.version(), 1);
+    app.set_desktop_context(&mut runtime, desktop)?;
+    let review = update(&mut app, &mut runtime, "book-update-review")?;
+    app.apply_books_update_request(&mut runtime, review)?;
+    let failed_confirm = update(&mut app, &mut runtime, "book-update-confirm")?;
+    let installation_dir = app.core.spaces().system_root.join("installs").join(sha256_hex(b"books"));
+    let original_mode = fs::metadata(&installation_dir).map_err(|error| error.to_string())?.permissions();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&installation_dir, fs::Permissions::from_mode(0o555)).map_err(|error| error.to_string())?;
+    let failed = app.apply_books_update_request(&mut runtime, failed_confirm);
+    fs::set_permissions(&installation_dir, original_mode).map_err(|error| error.to_string())?;
+    failed?;
+    assert!(old.is_live());
+    assert_eq!(app.apps[&BOOKS].subject.version(), 1);
+    assert_eq!(app.books_update_status.as_deref(), Some("Update failed. The previous Books is still active."));
+    assert_eq!(fs::read(business.join("books.json")).map_err(|error| error.to_string())?, before);
+    let review = update(&mut app, &mut runtime, "book-update-review")?;
+    app.apply_books_update_request(&mut runtime, review)?;
+    let confirm = update(&mut app, &mut runtime, "book-update-confirm")?;
+    app.apply_books_update_request(&mut runtime, confirm.clone())?;
+    assert!(app.apply_books_update_request(&mut runtime, confirm).is_err());
+    assert!(!old.is_live());
+    assert_eq!(app.apps[&BOOKS].subject.version(), 2);
+    assert_eq!(app.apps[&BOOKS].target, old_vm);
+    assert_eq!(fs::read(business.join("books.json")).map_err(|error| error.to_string())?, before);
+    assert!(app.provider_allowed(Link::Collect) && app.provider_allowed(Link::Save));
+    assert!(!app.provider_allowed(Link::BooksCollect));
+    app.apply(&mut runtime, SHELL, Action::Workspace {section:workspace::Section::Apps})?;
+    app.publish(&mut runtime)?;
+    let access = |app: &mut Workspace, runtime: &mut Runtime, id: &str| -> Result<ProviderAccessRequest, String> {
+        input(app, runtime, id, "click", Value::Null)?;
+        match app.take_desktop_request() {
+            Some(DesktopRequest::ProviderAccess(request)) => Ok(request),
+            _ => Err("expected a native connection request".into()),
+        }
+    };
+    let allow = access(&mut app, &mut runtime, "provider-books_collect-allow")?;
+    app.apply_provider_access(&mut runtime, allow)?;
+    assert!(!app.provider_allowed(Link::BooksCollect));
+    let confirm = access(&mut app, &mut runtime, "provider-books_collect-confirm")?;
+    app.apply_provider_access(&mut runtime, confirm)?;
+    assert!(app.provider_allowed(Link::BooksCollect));
+    let revoke = access(&mut app, &mut runtime, "provider-books_collect-revoke")?;
+    app.apply_provider_access(&mut runtime, revoke)?;
+    assert!(!app.provider_allowed(Link::BooksCollect));
+    assert!(app.provider_allowed(Link::Collect) && app.provider_allowed(Link::Save));
+    app.close(&mut runtime);
     Ok(())
 }

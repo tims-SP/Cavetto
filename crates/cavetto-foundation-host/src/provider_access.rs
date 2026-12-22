@@ -1,15 +1,16 @@
 //! Spec: docs/specs/runtime-and-core.md (CON-EXCHANGE-LEASE, CTR-APP-ECOSYSTEM-ARCH)
-//! Authority for the two built-in v1 links. The renderer sees descriptions,
+//! Authority for the built-in v1 links, including separately reviewed Books sharing. The renderer sees descriptions,
 //! never installation IDs, resource handles or the rights to grant access.
 use super::{
     generation::Applications, storage, workspace::Section, Core, Operation, Runtime, Subject,
-    Workspace, APPS, BOARD, FILES, READER,
+    Workspace, APPS, BOARD, BOOKS, FILES, READER,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
 const VERSION: u32 = 1;
+const POLICY_VERSION: u32 = 2;
 const DENIED: &str = "provider access request expired or unavailable";
 const POLICY_LIMIT: u64 = 8192;
 
@@ -18,14 +19,16 @@ const POLICY_LIMIT: u64 = 8192;
 pub(super) enum Link {
     Collect,
     Save,
+    #[serde(rename = "books_collect")]
+    BooksCollect,
 }
 
 impl Link {
-    const ALL: [Self; 2] = [Self::Collect, Self::Save];
+    const ALL: [Self; 3] = [Self::Collect, Self::Save, Self::BooksCollect];
 
     fn operation(self) -> Operation {
         match self {
-            Self::Collect => Operation::Collect,
+            Self::Collect | Self::BooksCollect => Operation::Collect,
             Self::Save => Operation::Save,
         }
     }
@@ -33,6 +36,7 @@ impl Link {
     fn name(self) -> &'static str {
         match self {
             Self::Collect => "collect",
+            Self::BooksCollect => "books_collect",
             Self::Save => "save",
         }
     }
@@ -40,6 +44,7 @@ impl Link {
     fn roles(self) -> (usize, usize) {
         match self {
             Self::Collect => (READER, BOARD),
+            Self::BooksCollect => (BOOKS, BOARD),
             Self::Save => (BOARD, FILES),
         }
     }
@@ -48,10 +53,10 @@ impl Link {
         // Do not turn a registry change, fallback or a JS-provided application
         // name into an implicit change of recipient.
         let (from, to) = self.roles();
-        let caller = &apps[&from].subject;
+        let caller = &apps.get(&from).ok_or(DENIED)?.subject;
         let provider = core.resolve_dependency(caller, self.operation(), VERSION)?;
         if !caller.is_live()
-            || provider != apps[&to].subject
+            || provider != apps.get(&to).ok_or(DENIED)?.subject
             || caller.app() != APPS[from]
             || provider.app() != APPS[to]
         {
@@ -198,13 +203,18 @@ struct Policy {
     version: u32,
     collect: Rule,
     save: Rule,
+    #[serde(default = "revoked_rule")]
+    books_collect: Rule,
 }
+
+fn revoked_rule() -> Rule { Rule::Revoked }
 
 impl Policy {
     fn rule(&mut self, link: Link) -> &mut Rule {
         match link {
             Link::Collect => &mut self.collect,
             Link::Save => &mut self.save,
+            Link::BooksCollect => &mut self.books_collect,
         }
     }
 
@@ -221,7 +231,7 @@ impl Policy {
             return Ok(None);
         };
         let policy = serde_json::from_slice::<Self>(&bytes).map_err(|e| e.to_string())?;
-        if policy.version != VERSION {
+        if policy.version != 1 && policy.version != POLICY_VERSION {
             return Err(DENIED.into());
         }
         Ok(Some(policy))
@@ -257,16 +267,22 @@ impl ProviderAccess {
         };
         let initial = fresh && previous.is_none();
         let mut policy = previous.clone().unwrap_or(Policy {
-            version: VERSION,
+            version: POLICY_VERSION,
             collect: Rule::Revoked,
             save: Rule::Revoked,
+            books_collect: Rule::Revoked,
         });
+        policy.version = POLICY_VERSION;
         let mut grants = Vec::new();
         for link in Link::ALL {
-            let connection = link.resolve(core, apps)?;
+            let connection = match link.resolve(core, apps) {
+                Ok(connection) => connection,
+                Err(_) if link == Link::BooksCollect => { *policy.rule(link) = Rule::Revoked; continue; }
+                Err(error) => return Err(error),
+            };
             let expected = Rule::current(runtime, apps, link)?;
             let rule = policy.rule(link);
-            if initial || *rule == expected {
+            if (initial && link != Link::BooksCollect) || *rule == expected {
                 *rule = expected;
                 grants.push(connection);
             } else {
@@ -311,7 +327,8 @@ impl Workspace {
         }
         let board = self.active == BOARD || self.companion() == Some(BOARD);
         Link::ALL.into_iter().find(|&link| {
-            (board || (link == Link::Collect && self.active == READER))
+            ((board && link != Link::BooksCollect) || (link == Link::Collect && self.active == READER) ||
+                (link == Link::BooksCollect && self.active == BOOKS))
                 && link.resolve(&self.core, &self.apps)
                     .is_ok_and(|connection| !connection.allowed(&mut self.core))
         })
@@ -433,6 +450,12 @@ impl Workspace {
         if let Some(mut state) = self.provider_payload(BOARD)? {
             state["theme"] = json!(self.dashboard.theme());
             self.update(runtime, BOARD, state)?;
+        }
+        if self.apps.contains_key(&BOOKS) {
+            if let Some(mut state) = self.provider_payload(BOOKS)? {
+                state["theme"] = json!(self.dashboard.theme());
+                self.update(runtime, BOOKS, state)?;
+            }
         }
         self.refresh_reader_appearance(runtime)
     }

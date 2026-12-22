@@ -127,6 +127,7 @@ pub enum DesktopRequest {
     },
     ProviderAccess(super::ProviderAccessRequest),
     Reader(super::FeedRequest),
+    Books(super::BooksUpdateRequest),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -339,6 +340,7 @@ impl Workspace {
         {
             return Ok(());
         }
+        if !current.provider_access_available { self.books_update_review = None; }
         if previous.provider_access_available != current.provider_access_available
             || previous.file_picker_available != current.file_picker_available
         {
@@ -370,6 +372,9 @@ impl Workspace {
         event: &HostEvent,
         action: &Action,
     ) -> Result<Option<DesktopRequest>, String> {
+        if let Some(request) = self.books_update_request(owner, event, action)? {
+            return Ok(Some(DesktopRequest::Books(request)));
+        }
         if let Some(request) = self.reader_request(owner, event, action)? {
             return Ok(Some(DesktopRequest::Reader(request)));
         }

@@ -18,6 +18,8 @@ mod generation;
 mod library;
 mod provider_access;
 mod provider_storage;
+mod books_upgrade;
+pub use books_upgrade::BooksUpdateRequest;
 #[cfg(test)]
 mod book_search_tests;
 mod providers;
@@ -360,6 +362,9 @@ enum Action {
     BooksPage {
         delta: i32,
     },
+    ReviewBooksUpdate {},
+    ConfirmBooksUpdate {},
+    CancelBooksUpdate {},
     BooksSearch { id: String, revision: String, token: u64, query: String },
     BooksCancelSearch,
     BooksLocate { id: String, revision: String, position: usize },
@@ -526,7 +531,8 @@ fn bundled_manifest(app: &str) -> Result<Manifest, String> {
         }
         "home" | "video" => manifest.capabilities = vec!["storage.app".into()],
         "images" | "books" => {
-            manifest.dependencies = vec![files()];
+            manifest.dependencies = if app == "books" { vec![board(), files()] } else { vec![files()] };
+            if app == "books" { manifest.version = 2; }
             manifest.capabilities = vec!["storage.app".into(), "file.picker".into()];
             #[cfg(target_os = "android")]
             if app == "images" {
@@ -641,6 +647,8 @@ pub struct Workspace {
     home: HomeState,
     media: MediaState,
     book_scan: Option<BookScan>,
+    books_update_review: Option<cavetto_core::install::InstallReview>,
+    books_update_status: Option<String>,
     #[cfg(target_os = "android")]
     camera: Option<android_camera::Session>,
     video_access: Option<AppStorageLease>,
@@ -773,6 +781,8 @@ impl Workspace {
                 home: state.home,
                 media: std::mem::take(&mut staged.media),
                 book_scan: None,
+                books_update_review: None,
+                books_update_status: None,
                 #[cfg(target_os = "android")]
                 camera: None,
                 video_access: None,
@@ -1124,10 +1134,11 @@ impl Workspace {
             }
             #[cfg(not(target_os = "android"))]
             IMAGES => Ok(Some(self.media.images.payload(&self.root))),
-            BOOKS => Ok(Some(self.media.books.payload(
-                &self.root,
-                &self.core.data_dir(&self.apps[&BOOKS].subject)?,
-            ))),
+            BOOKS => {
+                let mut payload = self.media.books.payload(&self.root, &self.core.data_dir(&self.apps[&BOOKS].subject)?);
+                payload["sharingSetup"] = self.books_update_state();
+                Ok(Some(payload))
+            },
             VIDEO => Ok(Some(self.media.videos.payload(&self.root))),
             _ => Ok(None),
         }
@@ -1645,6 +1656,7 @@ impl Workspace {
     fn apply(&mut self, runtime: &mut Runtime, owner: usize, action: Action) -> Result<(), String> {
         use Action::*;
         self.access.dismiss();
+        self.books_update_review = None;
         let operation = self.storage_for_action(owner, &action)?;
         match (owner, action) {
             (SHELL, DismissProviderAccess {}) if self.apps_visible() => {
