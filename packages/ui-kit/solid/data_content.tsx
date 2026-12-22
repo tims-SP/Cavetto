@@ -29,7 +29,13 @@ interface DataTableProps extends TableProps {
   height?: number | undefined;
   rowHeight?: number | undefined;
 }
-interface ChartProps extends BaseProps { name?: string | undefined; values?: readonly number[] | undefined; }
+interface ChartProps extends BaseProps {
+  name?: string | undefined;
+  values?: readonly number[] | undefined;
+  width?: number | string | undefined;
+  height?: number | string | undefined;
+  onClick?: ((event: unknown) => void) | undefined;
+}
 interface BubbleProps extends BaseProps { text?: unknown; }
 interface CodeBlockProps extends BaseProps { code?: unknown; }
 interface TraceSpan { name: string; status: string; }
@@ -197,7 +203,8 @@ export function Chart(props: ChartProps) {
       }];
     });
   });
-  return <custom_paint id={props.id} name={props.name} paintCommands={commands()} />;
+  return <custom_paint id={props.id} name={props.name} width={props.width} height={props.height}
+    onClick={props.onClick} paintCommands={commands()} />;
 }
 
 /** UI Kit primitive for the `Bubble` component. */
