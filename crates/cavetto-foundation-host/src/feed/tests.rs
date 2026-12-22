@@ -547,3 +547,32 @@ fn save_busy_projection_preserves_source_and_permission() -> Result<(), String> 
     app.close(&mut rt);
     Ok(())
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn native_feed_selection_does_not_require_provider_management_ui() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, default_sources(), spaces)?;
+    app.open_app(READER)?;
+    app.set_desktop_context(&mut rt, DesktopContext {
+        platform: "android".into(),
+        provider_access_available: false,
+        file_picker_available: true,
+        ..Default::default()
+    })?;
+    assert!(app.core.library_support(&app.apps[&READER].subject).map_err(|error| format!("{error:?}"))?.select_file);
+    assert_eq!(app.feed_state()["canOpen"], true);
+    assert!(app.accepts_feed_intent(Intent::Open));
+    assert!(!app.can_upgrade_reader());
+    app.set_desktop_context(&mut rt, DesktopContext {
+        platform: "android".into(),
+        provider_access_available: false,
+        file_picker_available: false,
+        ..Default::default()
+    })?;
+    assert_eq!(app.feed_state()["canOpen"], false);
+    assert!(!app.accepts_feed_intent(Intent::Open));
+    Ok(())
+}

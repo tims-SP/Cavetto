@@ -222,7 +222,7 @@ impl Workspace {
     }
 
     fn can_select_feed(&self) -> bool {
-        self.dashboard.provider_management()
+        (self.dashboard.has_native_picker() || cfg!(target_os = "android"))
             && matches!(self.feed.source, Source::Welcome | Source::Local)
             && self
                 .core

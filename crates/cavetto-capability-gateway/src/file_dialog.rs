@@ -342,6 +342,7 @@ impl AppGateway {
 #[cfg(not(any(
     target_os = "windows",
     target_os = "macos",
+    target_os = "android",
     all(target_os = "linux", feature = "linux-file-portal")
 )))]
 mod platform {
@@ -561,3 +562,9 @@ mod tests {
         assert!(app.file_dialog_support("g").is_err());
     }
 }
+
+#[cfg(any(target_os = "android", test))]
+#[path = "file_dialog_android.rs"]
+pub mod android;
+#[cfg(target_os = "android")]
+use android as platform;
