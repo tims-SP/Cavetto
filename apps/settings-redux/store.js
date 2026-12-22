@@ -34,16 +34,24 @@ export const settingsSlice = createSlice({
       state.theme = state.theme === "dark" ? "light" : "dark";
     },
     setEndpoint(state, action) {
-      state.endpoint = String(action.payload || "");
+      const value = String(action.payload || "");
+      if (value !== state.endpoint && state.saveState === "saved") state.saveState = "idle";
+      state.endpoint = value;
     },
     setEnv(state, action) {
-      state.env = String(action.payload || "staging");
+      const value = String(action.payload || "staging");
+      if (value !== state.env && state.saveState === "saved") state.saveState = "idle";
+      state.env = value;
     },
     setRetries(state, action) {
-      state.retries = Math.max(0, Number(action.payload ?? 1));
+      const value = Math.max(0, Number(action.payload ?? 1));
+      if (value !== state.retries && state.saveState === "saved") state.saveState = "idle";
+      state.retries = value;
     },
     setTelemetryEnabled(state, action) {
-      state.telemetryEnabled = Boolean(action.payload);
+      const value = Boolean(action.payload);
+      if (value !== state.telemetryEnabled && state.saveState === "saved") state.saveState = "idle";
+      state.telemetryEnabled = value;
     },
     setFaultOnFirstSave(state, action) {
       state.faultOnFirstSave = Boolean(action.payload);
