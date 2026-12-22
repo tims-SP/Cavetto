@@ -206,6 +206,17 @@ pub(crate) fn returning_button(view: &mut RuneView) -> Option<u64> {
             return None;
         }
         origin.away = Some((owner(&view.scene, next.id).clone(), next.id));
+        // Start keyboard traversal inside the opted-in scope, never on a commit button.
+        let props = parse_focus_props(&next.attrs);
+        if view.inputs.focused.is_none()
+            && props.focusable == Some(true)
+            && props.tab_index == Some(-1)
+            && category(next) == NodeCategory::Column
+            && !view.scene.has_listener(next.id, "click")
+        {
+            view.inputs.returning.origin = Some(origin);
+            return Some(next.id);
+        }
     }
     view.inputs.returning.origin = Some(origin);
     None
@@ -342,6 +353,9 @@ mod tests {
             self.rt.frame(0.);
         }
         fn mount(&mut self, away: bool, split: bool, generation: u64) {
+            self.mount_with(away, split, generation, |_| {});
+        }
+        fn mount_with(&mut self, away: bool, split: bool, generation: u64, before: impl FnOnce(&mut rune::Tx)) {
             let mut mounts = if away {
                 vec![("main", &self.away, 3)]
             } else {
@@ -360,6 +374,7 @@ mod tests {
                     host.scene = scene;
                     host.generation = generation;
                 }
+                before(tx);
                 assert!(view.poll(tx));
             });
             self.rt.frame(0.);
@@ -509,6 +524,101 @@ mod tests {
         assert_eq!(c.rt.state.inputs.focused, Some(4));
         c.mount(false, false, 1);
         assert_eq!(c.rt.state.inputs.focused, Some(4));
+    }
+
+    fn picker_case() -> Case {
+        let mut c = Case::new();
+        // The real shell places one navigation stop and six app buttons before the mount.
+        for id in 5..12 {
+            c.shell.apply_batch(&[
+                json!(["create", id, "element", "button", ""]),
+                json!(["attr", id, "width", 24]),
+                json!(["attr", id, "height", 12]),
+                json!(["insert", 1, id, 2]),
+            ]).unwrap();
+        }
+        c.away.apply_batch(&[
+            json!(["attr", 2, "focusable", true]),
+            json!(["attr", 2, "tabIndex", -1]),
+            json!(["attr", 3, "id", "documents"]),
+        ]).unwrap();
+        for (id, name) in [(4, "archive"), (5, "cancel")] {
+            c.away.apply_batch(&[
+                json!(["create", id, "element", "button", ""]),
+                json!(["attr", id, "id", name]),
+                json!(["attr", id, "width", 96]),
+                json!(["attr", id, "height", 36]),
+                json!(["event", id, "click", true]),
+                json!(["insert", 2, id, null]),
+            ]).unwrap();
+        }
+        c.mount(false, false, 1);
+        assert_eq!(c.rt.state.inputs.focused, Some(BUTTON));
+        c
+    }
+
+    #[test]
+    fn keyboard_picker_skips_shell_and_cancel_returns_to_the_trigger() {
+        let mut c = picker_case();
+        c.key(Key::Enter);
+        c.event(BUTTON, "click");
+        c.mount(true, false, 1);
+        assert_eq!(c.rt.state.inputs.focused, Some(PICKER));
+        c.key(Key::Enter);
+        assert!(c.events.0.lock().is_empty());
+        for (shift, offset) in [(false, 1), (false, 2), (true, 1), (false, 2), (false, 3)] {
+            let event = KeyEvent { key: Key::Tab, mods: Mods { shift, ..Mods::NONE } };
+            c.rt.key(event.clone());
+            c.rt.key_up(event);
+            c.rt.frame(0.);
+            assert_eq!(c.rt.state.inputs.focused, Some(PICKER + offset));
+        }
+        c.key(Key::Enter);
+        c.event(PICKER + 3, "click");
+        c.mount(false, false, 1);
+        assert_eq!(c.rt.state.inputs.focused, Some(BUTTON));
+        assert!(c.rt.elements().iter().any(|e|
+            e.focused && e.focus_visible && e.key == Some(node_key(1, BUTTON))));
+        c.key(Key::Enter);
+        c.event(BUTTON, "click");
+        c.mount(true, false, 1);
+        c.key(Key::Escape);
+        c.event(PICKER, "dismiss");
+        c.mount(false, false, 1);
+        assert_eq!(c.rt.state.inputs.focused, Some(BUTTON));
+    }
+
+    #[test]
+    fn picker_entry_respects_pointer_split_and_explicit_focus_requests() {
+        for case in ["pointer", "split", "focus", "blur", "leave"] {
+            let mut c = picker_case();
+            if case == "pointer" {
+                let (x, y) = c.rt.find(&node_key(1, BUTTON)).unwrap();
+                c.rt.pointer_down(x, y);
+                c.rt.pointer_up(x, y);
+                c.rt.frame(0.);
+            } else {
+                c.key(Key::Enter);
+            }
+            c.event(BUTTON, "click");
+            c.mount_with(true, case == "split", 1, |tx| match case {
+                "focus" => tx.focus(node_key(1, 4), true),
+                "blur" => tx.blur(),
+                _ => {}
+            });
+            if case == "leave" {
+                assert_eq!(c.rt.state.inputs.focused, Some(PICKER));
+                c.rt.update(|_, tx| tx.focus(node_key(1, 4), true));
+                c.rt.frame(0.);
+                c.key(Key::Escape);
+                assert!(c.events.0.lock().is_empty());
+            }
+            if matches!(case, "focus" | "leave") {
+                assert_eq!(c.rt.state.inputs.focused, Some(4));
+            } else {
+                assert_ne!(c.rt.state.inputs.focused, Some(PICKER), "{case}");
+            }
+        }
     }
 
     #[test]
