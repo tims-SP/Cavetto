@@ -21,13 +21,13 @@ function open() {
     scene.__cavettoTick();
     return JSON.parse(scene.__cavettoReceive({ type: "drain" }));
   }
-  function queue(current: string, extra: object = {}) {
+  function queue(current: string | null, extra: object = {}) {
     scene.__cavettoReceive({ type: "state", value: {
       playlist: [a, b], current, available: [a.name, b.name], position: 1.8, playing: false,
       playback: "local", subtitle_capable: true, subtitle_files: ["a.srt", "b.vtt"], ...extra,
     } });
   }
-  function show(current: string, extra?: object) {
+  function show(current: string | null, extra?: object) {
     queue(current, extra);
     assert.equal(drain(), null);
   }
@@ -100,3 +100,68 @@ restored.click("video-subtitle");
 restored.click("video-caption-prev");
 restored.click("video-subtitle", load("b.vtt"));
 console.log("VIDEO_SUBTITLE_SELECTION_OK");
+
+// A playback change can arrive from the host while the highlighted row
+// stays pinned. A position tick alone must keep the pending confirmation.
+const removal = open();
+removal.show(a.id);
+removal.click("video-pick-1");
+removal.click("video-remove");
+const tickConfirmation = removal.node("video-remove-confirm");
+removal.show(a.id, { position: 4 });
+removal.click("video-remove-confirm", { action: "video_remove", id: b.id }, tickConfirmation);
+removal.click("video-remove");
+const beforeSwitch = removal.node("video-remove-confirm");
+removal.show(b.id);
+removal.click("video-remove-confirm", null, beforeSwitch);
+removal.show(a.id);
+removal.click("video-remove-confirm");
+removal.click("video-remove");
+const queuedSwitch = removal.node("video-remove-confirm");
+removal.queue(b.id);
+removal.click("video-remove-confirm", null, queuedSwitch);
+console.log("VIDEO_SWITCH_REMOVAL_OK");
+
+// The denied projection has no import candidate, just like the full playlist.
+// Reusing an ID on regrant must not restore a hidden prompt or a pinned row.
+const denied = {
+  playlist: [], available: [], position: 0, surface: false, playback: "unsupported",
+  subtitle_files: [], subtitle_capable: false, status: "Video storage access is unavailable.",
+};
+const access = open();
+access.show(a.id);
+access.click("video-pick-1");
+access.click("video-remove");
+const retired = ["video-remove-confirm", "video-play", "video-forward", "video-subtitle"]
+  .map(id => ({ id, target: access.node(id) }));
+access.show(null, denied);
+for (const { id, target } of retired) access.click(id, null, target);
+const c = { id: "c", name: "c.mp4", title: "C" };
+access.show(c.id, { playlist: [c, b], available: [c.name, b.name] });
+for (const { id, target } of retired) access.click(id, null, target);
+access.click("video-remove-confirm");
+access.click("video-remove");
+access.click("video-remove-confirm", { action: "video_remove", id: c.id });
+// A saved playlist can have no current video on both sides of a denial.
+const idle = open();
+idle.show(null);
+idle.click("video-remove");
+idle.show(null, denied);
+idle.show(null);
+idle.click("video-remove-confirm");
+idle.click("video-remove");
+idle.click("video-remove-confirm", { action: "video_remove", id: a.id });
+console.log("VIDEO_STORAGE_SELECTION_OK");
+
+// A denial may already be queued when a click from the last frame arrives.
+for (const id of ["video-play", "video-pause", "video-forward", "video-playlist-next",
+  "video-select", "video-import", "video-remove-confirm"]) {
+  const late = open();
+  late.show(a.id, { playing: id === "video-pause", available: [a.name, b.name, c.name] });
+  late.click("video-pick-1");
+  if (id === "video-remove-confirm") late.click("video-remove");
+  const target = late.node(id);
+  late.queue(null, denied);
+  late.click(id, null, target);
+}
+console.log("VIDEO_QUEUED_DENIAL_OK");
