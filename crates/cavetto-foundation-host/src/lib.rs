@@ -457,7 +457,10 @@ impl Action {
             (IMAGES, ImagesImport { .. } | ImagesSelect { .. }) => {
                 Some("Cannot open this image. Check its format and file access.")
             }
-            (IMAGES, ImagesEdit { .. } | ImagesTag { .. } | ImagesRemove { .. }) => {
+            (IMAGES, ImagesTag { .. }) => {
+                Some("Could not save tags. Your draft is kept. Retry when storage is available.")
+            }
+            (IMAGES, ImagesEdit { .. } | ImagesRemove { .. }) => {
                 Some("Cannot update this image. Check the selection and free space.")
             }
             (IMAGES, ImagesExport { .. }) | (BOOKS, BooksExport { .. }) => {
