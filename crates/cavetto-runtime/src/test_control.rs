@@ -530,6 +530,12 @@ impl TestControlEngine {
         Ok(removed)
     }
 
+    pub(crate) fn hook_has_host_target(&self, hook_id: &str) -> bool {
+        self.inner.lock().hooks.get(hook_id).is_some_and(|entry| {
+            entry.params.get("targetFn").and_then(Value::as_str).is_some()
+        })
+    }
+
     pub fn list_hooks(&self) -> Vec<HookEntry> {
         self.inner.lock().hooks.values().cloned().collect()
     }
