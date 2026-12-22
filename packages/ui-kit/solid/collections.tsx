@@ -202,14 +202,14 @@ export function Select(props: SelectProps) {
               {currentLabel() + " ⌄"}
           </Button>
         }>
-        <For each={options()}>
-          {(opt: SelectOption) => (
-            <Button id={props.id ? `${props.id}-option-${optionValue(opt)}` : undefined}
-              role="option" theme={props.theme} name={optionLabel(opt)}
-              selected={value() === optionValue(opt)} disabled={optionDisabled(opt)}
-              variant={value() === optionValue(opt) ? "default" : "ghost"}
-              onClick={() => choose(opt)}>
-              {(value() === optionValue(opt) ? "✓ " : "") + optionLabel(opt)}
+        <For each={options()} keyed={optionValue}>
+          {option => (
+            <Button id={props.id ? `${props.id}-option-${optionValue(option())}` : undefined}
+              role="option" theme={props.theme} name={optionLabel(option())}
+              selected={value() === optionValue(option())} disabled={optionDisabled(option())}
+              variant={value() === optionValue(option()) ? "default" : "ghost"}
+              onClick={() => choose(option())}>
+              {(value() === optionValue(option()) ? "✓ " : "") + optionLabel(option())}
             </Button>
           )}
         </For>
