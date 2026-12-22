@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, Show } from "solid-js";
+import { createMemo, createSignal, flush, mapArray, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
@@ -39,7 +39,6 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   const playlist = createCursor(() => state().playlist, video => video.id, () => state().current);
   const candidate = playlist.item;
   const current = () => state().playlist.find(video => video.id === state().current);
-  const captions = createCursor(() => state().subtitle_files ?? [], file => file);
   // A changed import path retires the prompt, even if the user later returns to it.
   const importPath = createMemo(files.item);
   const removal = createMemo(() => {
@@ -48,6 +47,16 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
       id => request("video_remove", { id }));
   });
   const canPlay = () => state().playback === "local" || state().playback === "browser";
+  // Remember only an in-session candidate. The host persists caption text, not
+  // its source filename. Removing an entry must also dispose its choice.
+  const choices = mapArray(
+    () => canPlay() && state().subtitle_capable === true ? state().playlist.map(video => video.id) : [],
+    id => {
+      const [path, choose] = createSignal<string>();
+      return { id, path, choose };
+    },
+  );
+  const subtitleTarget = () => choices().find(choice => choice.id === state().current);
   const transition = () => state().seeking ? "Seeking…"
     : state().pausing ? "Pausing…" : state().opening ? "Opening…" : "";
   // Home scans are bounded. A missing listing is a hint, never a reason
@@ -80,10 +89,6 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     playlist.pin();
     if (step === 1) request("video_next");
     else request("video_previous");
-  }
-  function loadCaptions() {
-    const path = captions.item();
-    if (path) request("video_subtitle_file", { path });
   }
   function choose(entry: VideoItem) {
     removal().cancel();
@@ -188,40 +193,80 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
             <RemoveItem id="video" removal={removal()} label="Remove from playlist"
               warning={"Remove " + candidate()?.name + " from the playlist? This clears its saved position and subtitles. The file in Home stays."} />
           </Show>
-          <Show when={current() && canPlay() && state().subtitle_capable === true}>
-            <column gap={9} minWidth={0}>
-              <panel height={1} width="full" background={theme().line} />
-              <Heading id="video-subtitle-target" level={3}>{"Subtitles for " + current()?.name}</Heading>
-              <label id="video-subtitle-state" color={theme().muted} fontSize={14}>
-                {state().subtitle_invalid ? "Saved subtitles cannot be displayed. Replace or clear this track."
-                  : state().subtitle_loaded ? "Subtitles loaded" : captions.item()
-                  ? "Load a subtitle file for the current video." : "Add a local SRT or VTT file to Home for subtitles."}
-              </label>
-              <Show when={captions.item()}>
-                <label id="video-caption-file" color={theme().ink}>{"File to load · " + captions.item()}</label>
-              </Show>
-              <Show when={captions.count() > 1}>
-                <WorkList id="caption" items={state().subtitle_files ?? []} selected={captions.item()}
-                  title={(file: string) => file} fullTitles={true} placeholder="Search subtitles"
-                  onPick={(file: string) => captions.pin(file)} />
-              </Show>
-              <Show when={captions.item() || state().subtitle_loaded}>
-                <row flexWrap={true} gap={8}>
+          <Show when={subtitleTarget()} keyed>
+            {target => {
+              function candidateFile() {
+                const file = captions.item();
+                // Even a lone file may be unrelated to the restored copy.
+                if (state().subtitle_loaded && target.path() !== file) return;
+                return file;
+              }
+              function active() {
+                flush();
+                return subtitleTarget() === target;
+              }
+              function pick(file: string) {
+                if (active() && state().subtitle_files?.includes(file)) target.choose(file);
+              }
+              function step(delta: -1 | 1) {
+                if (!active()) return;
+                const file = candidateFile() ? captions.move(delta)
+                  : state().subtitle_files?.at(delta === 1 ? 0 : -1);
+                // Use the per-video choice as the cursor's only lasting preference.
+                captions.follow();
+                if (file) target.choose(file);
+              }
+              function load(path: string) {
+                if (!active() || candidateFile() !== path) return;
+                target.choose(path);
+                request("video_subtitle_file", { path });
+              }
+              function clear() {
+                if (active() && state().subtitle_loaded) request("video_subtitle_clear");
+              }
+              return (
+                <column gap={9} minWidth={0}>
+                  <panel height={1} width="full" background={theme().line} />
+                  <Heading id="video-subtitle-target" level={3}>{"Subtitles for " + current()?.name}</Heading>
+                  <label id="video-subtitle-state" color={theme().muted} fontSize={14}>
+                    {state().subtitle_invalid ? "Saved subtitles cannot be displayed. Replace or clear this track."
+                      : state().subtitle_loaded ? "Subtitles loaded" : candidateFile()
+                      ? "Load a subtitle file for the current video." : "Add a local SRT or VTT file to Home for subtitles."}
+                  </label>
+                  <Show when={captions.count() > 0}>
+                    <label id="video-caption-file" color={theme().ink}>
+                      {candidateFile() ? "File to load · " + candidateFile() : "Choose a replacement file."}
+                    </label>
+                  </Show>
+                  <Show when={captions.count() === 1 && !candidateFile() && captions.item()} keyed>
+                    {file => <Action id="caption-pick-0" quiet onClick={() => pick(file)}>{file}</Action>}
+                  </Show>
                   <Show when={captions.count() > 1}>
-                    <Action id="video-caption-prev" compact onClick={() => captions.move(-1)}>Previous subtitle</Action>
-                    <Action id="video-caption-next" compact onClick={() => captions.move(1)}>Next subtitle</Action>
+                    <WorkList id="caption" items={state().subtitle_files ?? []} selected={candidateFile()}
+                      title={(file: string) => file} fullTitles={true} placeholder="Search subtitles"
+                      onPick={pick} />
                   </Show>
-                  <Show when={captions.item()}>
-                    <Action id="video-subtitle" onClick={loadCaptions}>
-                      {state().subtitle_loaded ? "Replace subtitles" : "Load subtitles"}
-                    </Action>
+                  <Show when={captions.count() > 0 || state().subtitle_loaded}>
+                    <row flexWrap={true} gap={8}>
+                      <Show when={captions.count() > 1}>
+                        <Action id="video-caption-prev" compact onClick={() => step(-1)}>Previous subtitle</Action>
+                        <Action id="video-caption-next" compact onClick={() => step(1)}>Next subtitle</Action>
+                      </Show>
+                      <Show when={candidateFile()} keyed>
+                        {path => (
+                          <Action id="video-subtitle" onClick={() => load(path)}>
+                            {state().subtitle_loaded ? "Replace subtitles" : "Load subtitles"}
+                          </Action>
+                        )}
+                      </Show>
+                      <Show when={state().subtitle_loaded}>
+                        <Action id="video-clear-subtitle" onClick={clear}>Clear subtitles</Action>
+                      </Show>
+                    </row>
                   </Show>
-                  <Show when={state().subtitle_loaded}>
-                    <Action id="video-clear-subtitle" onClick={() => request("video_subtitle_clear")}>Clear subtitles</Action>
-                  </Show>
-                </row>
-              </Show>
-            </column>
+                </column>
+              );
+            }}
           </Show>
         </column>
       </row>
