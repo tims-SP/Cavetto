@@ -552,3 +552,85 @@ fn check_update(download: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn refresh_uses_the_recovered_installation_and_discards_unreadable_versions() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let root = &fixture.root;
+    let profile = root.join("profile");
+    let key = root.join("publisher.pub");
+    cavetto_install::foundation::generate_key(&root.join("secret"), &key)
+        .map_err(anyhow::Error::msg)?;
+    let public = fs::read(key)?;
+    let (one, first) = signed(root, 1)?;
+    let (two, second) = signed(root, 2)?;
+    let open = || Core::open_apps(&profile);
+    {
+        let mut core = open()?;
+        core.import_app(&first, &public)?;
+        let app = core.begin_trusted_app(APP)?;
+        core.confirm_app(&app)?;
+        drop(app);
+        core.import_app(&second, &public)?;
+    }
+    let mut manager = Manager::new(profile.clone(), None, None)?;
+    let mut browser = Browser::default();
+    fixture.select(&mut browser)?;
+    fixture.list(
+        &mut browser,
+        &serde_json::to_vec(&json!({"applications":[one]}))?,
+    )?;
+    manager.page = Page::Registry(Box::new(browser));
+    assert!(shows(&manager, "Installed version 2")?);
+
+    // A separate launch leaves v2 unconfirmed while the catalog stays open.
+    drop(open()?.begin_trusted_app(APP)?);
+    let recovered = open()?.install_status(APP)?.unwrap();
+    assert_eq!(recovered.version, Some(1));
+    assert_eq!(recovered.highest, 2);
+    assert!(!recovered.needs_confirmation);
+
+    let refresh = |manager: &mut Manager| -> Result<()> {
+        choose(manager, "Refresh catalog")?;
+        let body = serde_json::to_vec(&json!({"applications":[one,two]}))?;
+        respond(fixture.request("/v1/apps")?, "application/json", &body)?;
+        wait_for_change(manager)
+    };
+    refresh(&mut manager)?;
+    assert!(shows(&manager, "Listed version 2")?);
+    assert!(shows(&manager, "Installed version 1")?);
+    assert!(!shows(&manager, "Installed version 2")?);
+    assert_eq!(manager.library[0].status, recovered);
+
+    // Retry the identical signed release. The local filter must see the new
+    // trial without contacting the registry, then re-evaluate it on exit.
+    open()?.import_app(&second, &public)?;
+    choose(&mut manager, "Show updates")?;
+    assert!(shows(&manager, "No newer versions")?);
+    drop(open()?.begin_trusted_app(APP)?);
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .arg("--list")
+        .stdout(std::process::Stdio::null())
+        .spawn()?;
+    assert!(child.wait()?.success());
+    manager.children.insert(APP.into(), child);
+    assert!(manager.poll()?);
+    assert_eq!(manager.library[0].status, recovered);
+    assert!(shows(&manager, "All releases")?);
+    assert!(shows(&manager, "Installed version 1")?);
+    assert!(shows(&manager, "Listed version 2")?);
+    assert!(!shows(&manager, "Listed version 1")?);
+
+    let busy = open()?;
+    let error = refresh(&mut manager).unwrap_err();
+    manager.fault(&error);
+    assert!(matches!(manager.page, Page::Unavailable));
+    assert!(!shows(&manager, "Installed version")?);
+    assert!(!shows(&manager, "Choose v2")?);
+    assert!(manager.library.is_empty());
+    drop(busy);
+    choose(&mut manager, "Try again")?;
+    assert_eq!(manager.library[0].status, recovered);
+    assert_eq!(open()?.install_status(APP)?.unwrap(), recovered);
+    Ok(())
+}

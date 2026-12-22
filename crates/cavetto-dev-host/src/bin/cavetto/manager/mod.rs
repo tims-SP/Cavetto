@@ -122,6 +122,25 @@ impl Manager {
         Ok(())
     }
 
+    fn refresh_registry_inventory(&mut self, toggle_updates: bool) -> Result<()> {
+        // Keep the catalog and selection only if the local inventory is readable.
+        // A separate trial may have rolled back while the registry was open.
+        let page = std::mem::replace(&mut self.page, Page::Unavailable);
+        let previous = std::mem::take(&mut self.library);
+        self.reload()?;
+        self.page = page;
+        if let Page::Registry(browser) = &mut self.page {
+            if toggle_updates {
+                browser.toggle_updates(&self.library)?;
+            } else if browser.updates_only() && previous != self.library {
+                // Only the filtered indices change. The selected catalog row
+                // and independent key still refer to the original release.
+                browser.set_updates(&self.library, true)?;
+            }
+        }
+        Ok(())
+    }
+
     fn act(&mut self, action: Action) -> Result<()> {
         self.notice.clear();
         self.error = false;
@@ -139,9 +158,7 @@ impl Manager {
             (Action::Browse, Page::Library) if FileDialog::can_select_for_installation() => {
                 self.page = Page::Registry(Box::default());
             }
-            (Action::ToggleUpdates, Page::Registry(browser)) => {
-                browser.toggle_updates(&self.library)?;
-            }
+            (Action::ToggleUpdates, Page::Registry(_)) => self.refresh_registry_inventory(true)?,
             (Action::Registry(action), Page::Registry(browser)) => browser.act(action)?,
             (Action::Select(kind), Page::Registry(browser)) if browser.accepts(kind) => {
                 self.dialog =
@@ -272,7 +289,7 @@ impl Manager {
             if browser.busy() {
                 match browser.poll(&self.root)? {
                     registry::Update::Pending => return Ok(false),
-                    registry::Update::Listed => {}
+                    registry::Update::Listed => self.refresh_registry_inventory(false)?,
                     registry::Update::Review(draft) => self.page = Page::Review(draft),
                 }
                 return Ok(true);
@@ -307,11 +324,12 @@ impl Manager {
             self.reload_details(&id)?;
         } else if library {
             self.reload()?;
+        } else if matches!(self.page, Page::Registry(_)) {
+            self.refresh_registry_inventory(false)?;
         }
         if failed {
-            bail!(
-                "Could not start the app, or it closed unexpectedly. Check the selected version."
-            );
+            // Exit status alone cannot distinguish an existing window from a crash.
+            bail!("App failed to start or closed unexpectedly. If already open, close its window and try again.");
         }
         if library {
             self.error = false;
