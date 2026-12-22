@@ -4725,6 +4725,7 @@ impl CavettoRuntime {
                 Ok(("Connected target capabilities. Other platforms are unmeasured.".into(), matrix, vec![]))
             }
             "storage.usage" => {
+                storage_args::no_options(p, req.lease_epoch)?;
                 let data = self.host.storage_usage().map_err(|e| {
                     if e.contains("UNSUPPORTED_CAPABILITY") {
                         ("UNSUPPORTED_CAPABILITY", e, false)
@@ -4774,6 +4775,7 @@ impl CavettoRuntime {
                 Ok((format!("uninstalled {app} (level={level})"), data, vec![]))
             }
             "storage.sync" => {
+                storage_args::no_options(p, req.lease_epoch)?;
                 let session_snap = self.session.lock().clone();
                 let ctx = session_snap.execution_context(Some(op_id.to_string()));
                 let err = self
@@ -9112,6 +9114,8 @@ mod tests {
             assert!(response["error"]["message"].as_str().is_some_and(|s| !s.contains("UNSUPPORTED_CAPABILITY")));
         }
     }
+
+    mod storage;
 
     #[test]
     fn storage_rpc_enforces_leases_and_deferred_sync_unsupported() {
