@@ -910,6 +910,25 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     assert_eq!(app.media.images.payload(&root)["selected"], second_image.as_str());
     send(&mut app, &mut core, IMAGES, json!({"action":"images_edit","id":second_image,"edit":"bogus"}))
         .expect_err("invalid image edit rejected");
+    assert_eq!(app.media.images.status, "Cannot update this image. Check the selection and free space.");
+    // Reject a valid tag at the private index, then retry on the same image.
+    let index = app.core.data_dir(&app.apps[&IMAGES].subject)?.join("images.json");
+    let saved = index.with_extension("saved");
+    fs::rename(&index, &saved).unwrap();
+    fs::create_dir(&index).unwrap();
+    let toggle = json!({"action":"images_tag","id":second_image,"tag":"travel"});
+    let error = send(&mut app, &mut core, IMAGES, toggle.clone()).unwrap_err();
+    assert!(error.contains("invalid or oversized file"));
+    let notice = "Could not save tags. Your draft is kept. Retry when storage is available.";
+    assert_eq!(app.media.images.status, notice);
+    assert_eq!(app.status, notice);
+    fs::remove_dir(&index).unwrap();
+    fs::rename(&saved, &index).unwrap();
+    send(&mut app, &mut core, IMAGES, toggle)?;
+    assert_eq!(app.media.images.status, "Image tags updated");
+    let images = app.media.images.payload(&root);
+    let item = images["items"].as_array().unwrap().iter().find(|item| item["id"] == second_image).unwrap();
+    assert_eq!(item["tags"], json!(["travel"]));
     send(&mut app, &mut core, IMAGES, json!({"action":"images_tag","id":second_image,"tag":"x".repeat(33)}))
         .expect_err("overlong image tag rejected");
     send(&mut app, &mut core, IMAGES, json!({"action":"images_remove","id":second_image}))?;
