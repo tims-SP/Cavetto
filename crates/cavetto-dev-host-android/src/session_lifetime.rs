@@ -48,18 +48,32 @@ pub(crate) struct Retirement<T: Send + 'static> {
 }
 
 impl<T: Send + 'static> Retirement<T> {
+    #[cfg(any(test, not(feature = "control-server")))]
     pub(crate) fn new() -> std::io::Result<Self> {
+        Self::after_registration(|_| {})
+    }
+
+    pub(crate) fn after_registration(
+        registered: impl FnOnce(&mut T) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let slot = Arc::new(Mutex::new(None));
         let worker_slot = Arc::clone(&slot);
         let (release, wait) = mpsc::channel::<()>();
         std::thread::Builder::new()
             .name("cavetto-session-retire".into())
             .spawn(move || {
-                let _ = wait.recv();
-                let resource = worker_slot
+                let mounted = wait.recv().is_ok();
+                let mut resource = worker_slot
                     .lock()
                     .unwrap_or_else(|error| error.into_inner())
                     .take();
+                if mounted {
+                    if let Some(resource) = &mut resource {
+                        registered(resource);
+                    }
+                    // Session retirement disconnects the sender.
+                    for () in wait {}
+                }
                 drop(resource);
             })?;
         Ok(Self {
@@ -84,6 +98,19 @@ impl<T: Send + 'static> Retirement<T> {
         }
         *slot = Some(resource);
         Ok(())
+    }
+
+    // Startup hands control setup to the worker only after the window is
+    // registered, so a rejected window never claims a listener.
+    pub(crate) fn registered(&self) {
+        if let Some(sender) = self
+            .release
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+        {
+            let _ = sender.send(());
+        }
     }
 
     // Disconnect the worker's wait without transferring or destroying any
@@ -183,6 +210,47 @@ mod tests {
         fn drop(&mut self) {
             self.0.send(thread::current().id()).unwrap();
         }
+    }
+
+    #[test]
+    fn worker_starts_only_after_registration_and_skips_a_failed_window() {
+        use std::time::Duration;
+        let (started, start) = mpsc::channel();
+        let (dropped, done) = mpsc::channel();
+        let mut owner = Retirement::after_registration(move |_: &mut Resource| {
+            started.send(thread::current().id()).unwrap();
+        })
+        .unwrap();
+        assert!(owner.attach(Resource(dropped)).is_ok());
+        assert!(matches!(start.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        owner.registered();
+        assert_ne!(
+            start.recv_timeout(Duration::from_secs(2)).unwrap(),
+            thread::current().id()
+        );
+        owner.release();
+        assert_ne!(
+            done.recv_timeout(Duration::from_secs(2)).unwrap(),
+            thread::current().id()
+        );
+
+        let (started, start) = mpsc::channel();
+        let (dropped, done) = mpsc::channel();
+        let mut failed = Retirement::after_registration(move |_: &mut Resource| {
+            started.send(()).unwrap();
+        })
+        .unwrap();
+        assert!(failed.attach(Resource(dropped)).is_ok());
+        failed.release();
+        failed.registered();
+        assert!(matches!(
+            start.recv_timeout(Duration::from_secs(2)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_ne!(
+            done.recv_timeout(Duration::from_secs(2)).unwrap(),
+            thread::current().id()
+        );
     }
 
     #[test]

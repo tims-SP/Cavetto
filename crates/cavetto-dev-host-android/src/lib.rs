@@ -11,9 +11,9 @@ mod session_lifetime;
 #[cfg(target_os = "android")]
 mod android_entry {
     #[cfg(feature = "control-server")]
-    use super::control_slot::{ControlAttachment, ControlSlot};
+    use super::control_slot::{ControlAttachment, ControlSlot, ControlWait};
     use super::session_lifetime::{Admission, Retirement};
-    use cavetto_dev_host::{start_host, BundleSource, HostLifetime, JsQueue};
+    use cavetto_dev_host::{start_host, BundleSource, HostRuntimeInit, JsQueue};
     use cavetto_rune_host_renderer::RuneUiBackend;
     use cavetto_scene_mutation::{
         contract::HostEvent,
@@ -33,13 +33,43 @@ mod android_entry {
     struct Resources {
         #[cfg(feature = "control-server")]
         _control: Option<ControlAttachment<'static, cavetto_dev_host::control::ControlServer>>,
-        _runtime: HostLifetime,
+        _init: HostRuntimeInit,
+    }
+
+    #[cfg(feature = "control-server")]
+    impl Resources {
+        fn attach_control(
+            &mut self,
+            wait: &ControlWait<'static>,
+            data_dir: &std::path::Path,
+            use_tls: bool,
+        ) {
+            let options = cavetto_dev_host::control::ControlOptions {
+                listen: Some("127.0.0.1:8787".into()),
+                tls: use_tls,
+                ..Default::default()
+            };
+            match wait.attach(|| options.attach(&self._init, data_dir)) {
+                Ok(Some(attachment)) if !wait.is_cancelled() => {
+                    let ready = &attachment.server().ready;
+                    log_info(&format!("CAVETTO_DEV_HOST_READY:{ready}"));
+                    self._control = Some(attachment);
+                }
+                Ok(_) => {}
+                Err(error) if !wait.is_cancelled() => {
+                    log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:control: {error}"));
+                }
+                Err(_) => {}
+            }
+        }
     }
 
     struct Session {
         admission: Admission,
         resources: Retirement<Resources>,
         queue: JsQueue,
+        #[cfg(feature = "control-server")]
+        control_wait: Arc<ControlWait<'static>>,
         // Captures only this instance's wake receiver, never a slot-based handle.
         stop_wake: Box<dyn Fn() + Send + Sync>,
     }
@@ -50,6 +80,8 @@ mod android_entry {
             self.admission.retire_once(|| {
                 self.queue.retire_android();
                 (self.stop_wake)();
+                #[cfg(feature = "control-server")]
+                self.control_wait.cancel();
                 self.resources.release();
             });
         }
@@ -128,7 +160,19 @@ mod android_entry {
         ));
 
         // A thread creation failure must occur before there is a runtime to join.
-        let mut resources = match Retirement::<Resources>::new() {
+        #[cfg(feature = "control-server")]
+        let control_wait = Arc::new(DEV_CONTROL.waiter());
+        #[cfg(feature = "control-server")]
+        let reaper = {
+            let wait = Arc::clone(&control_wait);
+            let control_dir = data_dir.clone();
+            Retirement::<Resources>::after_registration(move |resources| {
+                resources.attach_control(&wait, &control_dir, use_tls);
+            })
+        };
+        #[cfg(not(feature = "control-server"))]
+        let reaper = Retirement::<Resources>::new();
+        let mut resources = match reaper {
             Ok(resources) => resources,
             Err(error) => {
                 log_info(&format!(
@@ -153,58 +197,36 @@ mod android_entry {
             }
         };
 
-        #[cfg(feature = "control-server")]
-        let _control = {
-            let options = cavetto_dev_host::control::ControlOptions {
-                listen: Some("127.0.0.1:8787".into()),
-                tls: use_tls,
-                ..Default::default()
-            };
-            match DEV_CONTROL.try_attach(|| options.attach(&init, &data_dir)) {
-                Ok(Some(attachment)) => {
-                    let mut ready = attachment.server().ready.clone();
-                    ready["ui_backend"] = init.ui_backend.identity().backend_id.into();
-                    log_info(&format!("CAVETTO_DEV_HOST_READY:{ready}"));
-                    Some(attachment)
-                }
-                Ok(None) => {
-                    log_info("CAVETTO_ANDROID_DEV_CONTROL_UNAVAILABLE:previous session");
-                    None
-                }
-                Err(error) => {
-                    // The control endpoint is optional. If the address is
-                    // still held, keep the application usable without it.
-                    log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:control: {error}"));
-                    None
-                }
-            }
-        };
-        // This fresh owner is attached once; all following early returns retire
-        // the control server and runtime on its already-running worker.
+        let backend = Arc::clone(&init.ui_backend);
+        let shared = Arc::clone(&init.shared);
+        let wake = init.wake_rx.clone();
+        let queue = init.js_tx.clone();
         let _ = resources.attach(Resources {
             #[cfg(feature = "control-server")]
-            _control,
-            _runtime: init.lifetime,
+            _control: None,
+            _init: init,
         });
-        let wake = init.wake_rx.clone();
+        let stop_wake = wake.clone();
         let session = Arc::new(Session {
             admission: Admission::new(),
             resources,
-            queue: init.js_tx,
+            queue,
+            #[cfg(feature = "control-server")]
+            control_wait,
             stop_wake: Box::new(move || {
-                wake.close();
+                stop_wake.close();
             }),
         });
-        if let Err(error) = init.ui_backend.run_window(
+        if let Err(error) = backend.run_window(
             UiWindowSpec {
                 title: "cavetto-dev-host-android".to_string(),
                 width_px: 412.0,
                 height_px: 915.0,
                 status_bar_dark: true,
             },
-            init.shared,
+            shared,
             session.clone(),
-            init.wake_rx,
+            wake,
         ) {
             // An unsuccessful backend may still retain the sink Arc.
             session.retire();
@@ -212,6 +234,7 @@ mod android_entry {
             return;
         }
         log_info("CAVETTO_ANDROID_DEV_WINDOW_REGISTERED");
+        session.resources.registered();
     }
 }
 

@@ -1,32 +1,66 @@
 //! Ownership of the Android dev host's fixed loopback control endpoint.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Condvar, Mutex,
+};
 
 pub(crate) struct ControlSlot {
-    reserved: AtomicBool,
+    reserved: Mutex<bool>,
+    changed: Condvar,
 }
 
 impl ControlSlot {
     pub(crate) const fn new() -> Self {
         Self {
-            reserved: AtomicBool::new(false),
+            reserved: Mutex::new(false),
+            changed: Condvar::new(),
         }
     }
 
-    // Reserve before attaching. Attaching can write discovery and TLS state
-    // even before the control server has returned its ready record.
-    pub(crate) fn try_attach<T, E>(
+    pub(crate) fn waiter(&self) -> ControlWait<'_> {
+        ControlWait {
+            slot: self,
+            cancelled: AtomicBool::new(false),
+        }
+    }
+}
+
+pub(crate) struct ControlWait<'a> {
+    slot: &'a ControlSlot,
+    cancelled: AtomicBool,
+}
+
+impl<'a> ControlWait<'a> {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn cancel(&self) {
+        // Serialize cancellation with the wait predicate to avoid lost wakes.
+        let _reserved = self.slot.reserved.lock().unwrap_or_else(|e| e.into_inner());
+        self.cancelled.store(true, Ordering::Release);
+        self.slot.changed.notify_all();
+    }
+
+    // Wait on the background reaper; reserve before any TLS or discovery
+    // writes. Neither binding nor server teardown holds the slot mutex.
+    pub(crate) fn attach<T, E>(
         &self,
         attach: impl FnOnce() -> Result<Option<T>, E>,
-    ) -> Result<Option<ControlAttachment<'_, T>>, E> {
-        if self
-            .reserved
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
+    ) -> Result<Option<ControlAttachment<'a, T>>, E> {
+        let mut reserved = self.slot.reserved.lock().unwrap_or_else(|e| e.into_inner());
+        reserved = self
+            .slot
+            .changed
+            .wait_while(reserved, |reserved| *reserved && !self.is_cancelled())
+            .unwrap_or_else(|e| e.into_inner());
+        if self.is_cancelled() {
             return Ok(None);
         }
-        let reservation = Reservation(self);
+        *reserved = true;
+        drop(reserved);
+        let reservation = Reservation(self.slot);
         Ok(attach()?.map(|server| ControlAttachment {
             server,
             _reservation: reservation,
@@ -50,7 +84,9 @@ struct Reservation<'a>(&'a ControlSlot);
 
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
-        self.0.reserved.store(false, Ordering::Release);
+        let mut reserved = self.0.reserved.lock().unwrap_or_else(|e| e.into_inner());
+        *reserved = false;
+        self.0.changed.notify_all();
     }
 }
 
@@ -58,61 +94,96 @@ impl Drop for Reservation<'_> {
 mod tests {
     use super::*;
     use std::{
-        io::{self, ErrorKind, Read, Write},
+        io::{self, ErrorKind},
         net::{TcpListener, TcpStream},
+        sync::{mpsc, Arc},
+        thread,
         time::Duration,
     };
 
+    const TIMEOUT: Duration = Duration::from_secs(2);
+
     #[test]
-    fn overlapping_hosts_leave_the_old_listener_available_until_it_is_released() {
+    fn the_same_waiter_binds_the_released_address_and_reports_ready() {
         let slot = ControlSlot::new();
-        let old = slot
-            .try_attach(|| TcpListener::bind(("127.0.0.1", 0)).map(Some))
-            .unwrap()
-            .unwrap();
-        let address = old.server().local_addr().unwrap();
+        thread::scope(|scope| {
+            let old = slot
+                .waiter()
+                .attach(|| TcpListener::bind(("127.0.0.1", 0)).map(Some))
+                .unwrap()
+                .unwrap();
+            let address = old.server().local_addr().unwrap();
+            assert_eq!(
+                TcpListener::bind(address).unwrap_err().kind(),
+                ErrorKind::AddrInUse
+            );
 
-        assert_eq!(
-            TcpListener::bind(address).unwrap_err().kind(),
-            ErrorKind::AddrInUse
-        );
-        let candidate = slot
-            .try_attach::<TcpListener, io::Error>(|| panic!("must not attach over a live host"))
-            .unwrap();
-        assert!(candidate.is_none());
-
-        // The skipped (or subsequently cancelled) candidate leaves the old
-        // listener and its accepted connections intact.
-        let mut client = TcpStream::connect_timeout(&address, Duration::from_secs(2)).unwrap();
-        client
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        let (mut connection, _) = old.server().accept().unwrap();
-        connection.write_all(b"old").unwrap();
-        let mut marker = [0; 3];
-        client.read_exact(&mut marker).unwrap();
-        assert_eq!(&marker, b"old");
-
-        drop(client);
-        drop(connection);
-        drop(old);
-
-        // Probe another address to avoid TCP TIME_WAIT affecting a portable test.
-        let next = slot.try_attach(|| TcpListener::bind(("127.0.0.1", 0)).map(Some));
-        assert!(next.unwrap().is_some());
+            let candidate = slot.waiter();
+            let (started, start) = mpsc::channel();
+            let (ready, result) = mpsc::channel();
+            let worker = scope.spawn(move || {
+                started.send(()).unwrap();
+                let new = candidate
+                    .attach(|| TcpListener::bind(address).map(Some))
+                    .unwrap()
+                    .unwrap();
+                ready.send(new.server().local_addr().unwrap()).unwrap();
+                new
+            });
+            start.recv_timeout(TIMEOUT).unwrap();
+            assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            drop(old);
+            assert_eq!(result.recv_timeout(TIMEOUT).unwrap(), address);
+            let new = worker.join().unwrap();
+            let _client = TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
+            let _accepted = new.server().accept().unwrap();
+        });
     }
 
     #[test]
-    fn an_external_bind_failure_does_not_keep_the_reservation() {
+    fn cancelling_a_waiter_keeps_the_old_listener_and_skips_attachment() {
+        let slot = ControlSlot::new();
+        thread::scope(|scope| {
+            let old = slot
+                .waiter()
+                .attach(|| TcpListener::bind(("127.0.0.1", 0)).map(Some))
+                .unwrap()
+                .unwrap();
+            let candidate = Arc::new(slot.waiter());
+            let waiting = Arc::clone(&candidate);
+            let (started, start) = mpsc::channel();
+            let (done, result) = mpsc::channel();
+            scope.spawn(move || {
+                started.send(()).unwrap();
+                let cancelled = waiting
+                    .attach::<TcpListener, io::Error>(|| {
+                        panic!("cancelled candidate must not bind")
+                    })
+                    .unwrap();
+                done.send(cancelled.is_none()).unwrap();
+            });
+            start.recv_timeout(TIMEOUT).unwrap();
+            candidate.cancel();
+            assert!(result.recv_timeout(TIMEOUT).unwrap());
+            let _client =
+                TcpStream::connect_timeout(&old.server().local_addr().unwrap(), TIMEOUT).unwrap();
+            let _accepted = old.server().accept().unwrap();
+        });
+    }
+
+    #[test]
+    fn a_failed_takeover_releases_the_slot_for_a_later_waiter() {
         let slot = ControlSlot::new();
         let external = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = external.local_addr().unwrap();
-        let failed = slot.try_attach(|| TcpListener::bind(address).map(Some));
+        let failed = slot
+            .waiter()
+            .attach(|| TcpListener::bind(address).map(Some));
         assert!(matches!(failed, Err(error) if error.kind() == ErrorKind::AddrInUse));
-
         drop(external);
         let next = slot
-            .try_attach(|| TcpListener::bind(address).map(Some))
+            .waiter()
+            .attach(|| TcpListener::bind(address).map(Some))
             .unwrap()
             .unwrap();
         assert_eq!(next.server().local_addr().unwrap(), address);
