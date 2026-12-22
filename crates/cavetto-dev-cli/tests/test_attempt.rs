@@ -82,3 +82,19 @@ async fn cli_finish_forwards_the_selected_attempt_and_leaves_omission_to_the_run
         json!({ "ok": true, "data": { "run": { "status": "passed", "active_attempt_id": "current" } } }),
     ).await;
 }
+
+#[tokio::test]
+async fn cli_abort_forwards_the_selected_attempt() {
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    call(
+        &listener, home.path(), &["abort", "run", "old"], "test.abort",
+        json!({ "runId": "run", "attemptId": "old" }),
+        json!({ "ok": false, "error": { "code": "TEST_RUN_ERROR", "message": "TEST_ATTEMPT_MISMATCH", "retryable": false } }),
+    ).await;
+    call(
+        &listener, home.path(), &["abort", "run", "current"], "test.abort",
+        json!({ "runId": "run", "attemptId": "current" }),
+        json!({ "ok": true, "data": { "run": { "status": "aborted", "active_attempt_id": "current" } } }),
+    ).await;
+}

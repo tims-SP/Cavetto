@@ -47,13 +47,15 @@ cavetto-dev --ready-file "$ready" watch --after "$cursor" --timeout-ms 30000
 
 ## 结束一次测试尝试
 
-从 `test start` 的 JSON 回执保存 `data.run.run_id` 和 `data.attempt.attempt_id`。执行 `test attempt <run-id>` 重试时，保存新回执的 `data.attempt.attempt_id`，并把该 ID 一直传给本次尝试的 `step-begin` 和 `finish`。迟到的工作应使用它原有的 ID。
+从 `test start` 的 JSON 回执保存 `data.run.run_id` 和 `data.attempt.attempt_id`。执行 `test attempt <run-id>` 重试时，保存新回执的 `data.attempt.attempt_id`，并把该 ID 一直传给本次尝试的 `step-begin`、`finish` 和 `abort`。迟到的工作应使用它原有的 ID。
 
 ```sh
 cavetto-dev --ready-file "$ready" test finish "$run_id" "$attempt_id" --status passed
 ```
 
 报告失败时使用 `--status failed`。CLI 将给定 ID 作为 `attemptId` 发送，省略时不发送该字段。配套 Runtime 会拒绝旧 ID，并在中止后重试时拒绝没有 ID 的结束请求。遇到拒绝时，保留 JSON 回执和退出码 2。用 `test inspect` 检查当前尝试，避免把旧结果提交给新尝试。
+
+中止尝试时执行 `cavetto-dev --ready-file "$ready" test abort "$run_id" "$attempt_id"`。仅首次尝试可以省略 ID，此时 CLI 先读取并固定首轮 ID。重试后省略 ID 会报 `TEST_ATTEMPT_REQUIRED` 并以退出码 1 结束，旧 ID 则由 Runtime 拒绝并返回退出码 2。
 
 ## 签名与安装独立应用
 

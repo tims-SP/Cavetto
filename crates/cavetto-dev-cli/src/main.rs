@@ -1746,7 +1746,26 @@ fn run(cli: &Cli) -> Result<Value, String> {
             }
             "pause" => rpc(cli, "test.pause", json!({ "runId": arg1 })),
             "resume" => rpc(cli, "test.resume", json!({ "runId": arg1 })),
-            "abort" => rpc(cli, "test.abort", json!({ "runId": arg1 })),
+            "abort" => {
+                if let Some(attempt_id) = arg2 {
+                    return rpc(cli, "test.abort", json!({ "runId": arg1, "attemptId": attempt_id }));
+                }
+
+                let endpoint = resolve_endpoint(cli)?;
+                let inspected = rpc_at(cli, &endpoint, "test.inspect", json!({ "runId": arg1 }))?;
+                if inspected["ok"] != true {
+                    return Ok(inspected);
+                }
+                // Pin the legacy first-attempt form, even if a retry starts after this read.
+                let first_attempt = match inspected["data"]["attempts"].as_array().map(Vec::as_slice) {
+                    Some([attempt]) if attempt["attempt_index"] == 1 => attempt["attempt_id"]
+                        .as_str()
+                        .filter(|id| !id.is_empty()),
+                    _ => None,
+                }
+                .ok_or("TEST_ATTEMPT_REQUIRED: provide the current attempt ID to abort after a retry")?;
+                rpc_at(cli, &endpoint, "test.abort", json!({ "runId": arg1, "attemptId": first_attempt }))
+            }
             "list" => rpc(cli, "test.list", json!({})),
             "inspect" => rpc(cli, "test.inspect", json!({ "runId": arg1 })),
             other => Err(format!("unknown test subcommand '{other}'")),
