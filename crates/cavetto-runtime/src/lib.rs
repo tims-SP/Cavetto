@@ -3344,10 +3344,16 @@ impl CavettoRuntime {
                     .or_else(|| p.get("id"))
                     .and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing hookId".into(), false))?;
-                let family = match p.get("family").and_then(Value::as_str).unwrap_or("intervention") {
-                    "lifecycle" => HookFamily::Lifecycle,
-                    "observability" => HookFamily::Observability,
-                    _ => HookFamily::Intervention,
+                let family = match p.get("family") {
+                    None => HookFamily::Intervention,
+                    Some(value) => match value.as_str() {
+                        Some("lifecycle") => HookFamily::Lifecycle,
+                        Some("observability") => HookFamily::Observability,
+                        Some("intervention") => HookFamily::Intervention,
+                        Some(_) => return Err(("INVALID_ARGUMENT",
+                            "family must be lifecycle, observability or intervention".into(), false)),
+                        None => return Err(("INVALID_ARGUMENT", "family must be a string".into(), false)),
+                    },
                 };
                 let enabled = p.get("enabled").and_then(Value::as_bool).unwrap_or(true);
                 let ctx = s.execution_context(Some(op_id.to_string()));
@@ -3356,13 +3362,7 @@ impl CavettoRuntime {
                     let cond_raw = p.get("conditionExpr").and_then(Value::as_str).unwrap_or("true").trim();
                     let cond = if cond_raw.is_empty() { "true" } else { cond_raw };
                     let on_hit = p.get("onMatchJs").and_then(Value::as_str).unwrap_or("");
-                    let wrapper_js = format!(
-                        "(function(){{ globalThis.__cavettoDevHooks = globalThis.__cavettoDevHooks || {{}}; var orig = globalThis[{fn_key}]; if (typeof orig !== 'function') return JSON.stringify({{ ok: false, error: 'TARGET_FN_NOT_FOUND' }}); globalThis.__cavettoDevHooks[{id}] = globalThis.__cavettoDevHooks[{id}] || {{ orig: orig, hits: 0, targetFn: {fn_key} }}; globalThis[{fn_key}] = function(){{ var args = Array.prototype.slice.call(arguments); var matched = false; try {{ matched = Boolean({cond}); }} catch(_) {{ matched = false; }} if (matched) {{ globalThis.__cavettoDevHooks[{id}].hits++; {on_hit} }} return orig.apply(this, args); }}; return JSON.stringify({{ ok: true, wrapped: true }}); }})()",
-                        fn_key = serde_json::to_string(target_fn).unwrap(),
-                        id = serde_json::to_string(hook_id).unwrap(),
-                        cond = cond,
-                        on_hit = on_hit,
-                    );
+                    let wrapper_js = test_control::hook_wrapper_source(hook_id, target_fn, cond, on_hit);
                     let raw = self
                         .host
                         .eval_source_in_scene(&wrapper_js, &format!("cavetto://dev-hook/{hook_id}.js"))
@@ -3398,10 +3398,7 @@ impl CavettoRuntime {
                     .or_else(|| p.get("id"))
                     .and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing hookId".into(), false))?;
-                let restore_js = format!(
-                    "(function(){{ var db = globalThis.__cavettoDevHooks; if (db && db[{id}]) {{ var e = db[{id}]; if (typeof e.orig === 'function') globalThis[e.targetFn] = e.orig; delete db[{id}]; return JSON.stringify({{ restored: true, hits: e.hits || 0 }}); }} return JSON.stringify({{ restored: false, hits: 0 }}); }})()",
-                    id = serde_json::to_string(hook_id).unwrap(),
-                );
+                let restore_js = test_control::hook_restore_source(hook_id);
                 let host_ack = self
                     .host
                     .eval_source_in_scene(&restore_js, &format!("cavetto://dev-hook-remove/{hook_id}.js"))
@@ -9030,6 +9027,52 @@ mod tests {
         });
         assert_eq!(cmp_after_upd["ok"], true);
         assert_eq!(cmp_after_upd["data"]["outcome"]["matched"], true);
+    }
+
+    #[test]
+    fn hook_registration_rejects_invalid_families_before_host_work() {
+        let (_dir, rt) = make_runtime(true);
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "hook-family".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        let invalid = json!({"hookId":"probe","targetFn":"unavailable","family":null});
+        assert_eq!(call("dev.hook.install", invalid)["error"]["code"], "PERMISSION_DENIED");
+        assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
+        let events = |name: &str| rt.evidence.query_events(None, None, Some(name), 16).unwrap();
+        for family in [json!("unknown"), json!(""), json!("Lifecycle"), json!(null), json!({}), json!(3)] {
+            let reply = call("dev.hook.install", json!({"hookId":"probe","targetFn":"unavailable","family":family}));
+            assert_eq!(reply["ok"], false);
+            assert_eq!(reply["error"]["code"], "INVALID_ARGUMENT");
+            assert_eq!(reply["error"]["retryable"], false);
+        }
+        assert_eq!(call("dev.hook.list", json!({}))["data"]["hooks"], json!([]));
+        assert!(events("test_control.hook.registered").is_empty());
+
+        for (family, expected) in [
+            (Some("lifecycle"), "lifecycle"),
+            (Some("observability"), "observability"),
+            (Some("intervention"), "intervention"),
+            (None, "intervention"),
+        ] {
+            let mut params = json!({"hookId":"probe"});
+            if let Some(family) = family {
+                params["family"] = json!(family);
+            }
+            let installed = call("dev.hook.install", params);
+            assert_eq!(installed["ok"], true);
+            assert_eq!(installed["data"]["hostWrapped"], false);
+            let hooks = call("dev.hook.list", json!({}));
+            assert_eq!(hooks["data"]["hooks"][0]["family"], expected);
+            assert_eq!(hooks["data"]["hooks"][0]["invocations"], 0);
+            assert_eq!(call("dev.hook.remove", json!({"hookId":"probe"}))["data"]["removed"], true);
+        }
+        assert_eq!(call("dev.hook.list", json!({}))["data"]["hooks"], json!([]));
+        assert_eq!(events("test_control.hook.registered").len(), 4);
+        assert_eq!(events("test_control.hook.unregistered").len(), 4);
     }
 
     #[test]
