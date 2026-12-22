@@ -1,5 +1,19 @@
 export type LeaseRole = "observer" | "controller" | "owner";
 
+/** Read-only cursor; sequence remains decimal text for the full u64 watermark. */
+export interface MotionWatchCursor {
+  generationId: string;
+  sequence: string;
+  trackId: string | null;
+  stateDigest: string;
+}
+
+export interface MotionWatchOptions {
+  trackId?: string;
+  after?: MotionWatchCursor;
+  limit?: number;
+}
+
 export interface RuntimeResponse<T = unknown> {
   ok: boolean;
   summary?: string;
@@ -144,6 +158,7 @@ export declare class CavettoTestSdkClient {
   clockReset(startUs?: number, mode?: string): Promise<RuntimeResponse>;
   clockAdvance(deltaMs?: number): Promise<RuntimeResponse>;
   clockStepFrame(dtMs?: number | null): Promise<RuntimeResponse>;
+  motionWatch(options?: MotionWatchOptions): Promise<RuntimeResponse>;
   motionSnapshot(filter?: Record<string, unknown>): Promise<RuntimeResponse>;
   motionGraph(): Promise<RuntimeResponse>;
   motionTrace(limit?: number): Promise<RuntimeResponse>;

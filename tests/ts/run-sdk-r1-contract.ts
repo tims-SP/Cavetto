@@ -327,7 +327,36 @@ async function testInspectorParameters(ClientCtor: typeof TsClient) {
   });
 }
 
+async function testMotionWatch(ClientCtor: typeof TsClient) {
+  const calls: RpcCallRecord[] = [];
+  const cursor = {
+    generationId: "motion-generation", sequence: "18446744073709551615",
+    trackId: null, stateDigest: "motion-digest",
+  };
+  const stale = { ok: false, error: { code: "STALE_CURSOR", message: "Cursor expired", retryable: false } };
+  let reject = false;
+  await withMockRpcServer((method, params) => {
+    assert.equal(method, "motion.watch");
+    calls.push({ method, params });
+    return reject ? stale : { ok: true, data: { cursor } };
+  }, async (endpoint) => {
+    const client = new ClientCtor({ endpoint, token: testToken });
+    assert.equal((await client.motionWatch()).ok, true);
+    const options = { trackId: "motion-track", after: cursor, limit: 2 };
+    assert.deepEqual(await client.motionWatch(options), { ok: true, data: { cursor } });
+    reject = true;
+    assert.deepEqual(await client.motionWatch({ after: cursor }), stale);
+    assert.deepEqual(calls, [
+      { method: "motion.watch", params: {} },
+      { method: "motion.watch", params: options },
+      { method: "motion.watch", params: { after: cursor } },
+    ]);
+  });
+}
+
 async function main() {
+  await testMotionWatch(TsClient);
+  await testMotionWatch(MjsClient as unknown as typeof TsClient);
   await testInspectorParameters(TsClient);
   await testInspectorParameters(MjsClient as unknown as typeof TsClient);
   await testClient("ts", TsClient);
