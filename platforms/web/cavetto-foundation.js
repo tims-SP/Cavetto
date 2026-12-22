@@ -262,6 +262,20 @@ const STATE_PATHS = {
   "videos.json": ["sandboxes", "video", "business", "videos.json"],
 };
 const SANDBOX_AREAS = ["storage", "business", "cache"];
+const BOARD_LIMIT = 4096;
+const BOARD_BYTES = 512 * 1024;
+function validBoard(value) {
+  return Array.isArray(value) && value.length <= BOARD_LIMIT &&
+    new Set(value).size === value.length &&
+    value.every(id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id));
+}
+function checkBoard(current, expected, next) {
+  if (!validBoard(current) || !validBoard(expected) || !validBoard(next) ||
+      JSON.stringify(current) !== JSON.stringify(expected)) {
+    throw Error("Board changed or is unreadable. Check the saved collection and retry.");
+  }
+}
+
 
 function statePath(key) {
   if (typeof key !== "string" || !Object.hasOwn(STATE_PATHS, key)) {
@@ -800,6 +814,11 @@ export async function openLibrary(installation, authority) {
       },
       read:(key, fallback, limit) => readPath(root, statePath(key), fallback, limit),
       store:(key, value, limit) => writePath(root, statePath(key), value, limit),
+      storeBoard:(expected, next) => navigator.locks.request(lock, async () => {
+        const current = await readPath(root, statePath("board.json"), [], BOARD_BYTES);
+        checkBoard(current, expected, next);
+        await writePath(root, statePath("board.json"), next, BOARD_BYTES);
+      }),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
       stats:opfsSpaceReport,
@@ -985,6 +1004,26 @@ export async function openLibrary(installation, authority) {
       if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
       return transaction("state", "readwrite", t => t.put(value, idbStateKey(key)));
     },
+    storeBoard(expected, next) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction("state", "readwrite");
+        const state = tx.objectStore("state");
+        const key = idbStateKey("board.json");
+        const request = state.get(key);
+        let failure;
+        request.onsuccess = () => {
+          try {
+            checkBoard(request.result === undefined ? [] : request.result, expected, next);
+            state.put(next, key);
+          } catch (error) {
+            failure = error;
+            tx.abort();
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(failure || tx.error || Error("Board update aborted"));
+      });
+    },
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
     cleanupCaches:cleanupIdbCaches,
@@ -1169,14 +1208,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // case the standard Shell itself provides both slots, just as on native.
   const shellFor = layout => layout === "deck" && boot.hasDeck !== false ? "shell-deck" : "shell";
   let currentShell = shellFor(skin);
-  const boardLimit = 4096;
+  const boardLimit = BOARD_LIMIT;
   let board = [];
   let boardUnavailable = false;
   async function restoreBoard() {
     try {
       const saved = await library.read("board.json", [], 512 * 1024);
-      if (!Array.isArray(saved) || saved.length > boardLimit || new Set(saved).size !== saved.length ||
-          !saved.every(id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id))) {
+      if (!validBoard(saved)) {
         throw Error("Invalid board data");
       }
       board = saved;
@@ -1805,13 +1843,27 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         return;
       }
       const next = [id, ...board.filter(item => item !== id)];
-      await library.store("board.json", next, 512 * 1024);
+      try {
+        await library.storeBoard(board, next);
+      } catch {
+        await restoreBoard();
+        active = 2;
+        status = "Board changed or is unreadable. Check the saved collection and retry.";
+        return;
+      }
       board = next;
       status = "Added to board";
       if (skin !== "deck") active = 2;
     } else if (owner === 2 && action === "remove" && board.includes(id)) {
       const next = board.filter(item => item !== id);
-      await library.store("board.json", next, 512 * 1024);
+      try {
+        await library.storeBoard(board, next);
+      } catch {
+        await restoreBoard();
+        active = 2;
+        status = "Board changed or is unreadable. Check the saved collection and retry.";
+        return;
+      }
       board = next;
       status = "Removed from board";
     } else if (owner === 2 && action === "save_as" && board.includes(id)) {

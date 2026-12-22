@@ -135,8 +135,50 @@ async () => {
   await restored.writeHome("a/b/c/d/hidden-by-depth.png", bytes("excluded"));
   const images = await restored.scanHome(["png"], 1024);
   require(images.length === 101 && images.includes("Imports/asset-99.png"), "image scan stopped too early");
+  const first = "a".repeat(64);
+  const second = "b".repeat(64);
+  const third = "c".repeat(64);
+  const board = () => restored.read("board.json", []);
+  await restored.store("board.json", [first]);
+  await restored.storeBoard([first], [first, second]);
+  require(JSON.stringify(await board()) === JSON.stringify([first, second]), "Board update lost data");
+  for (const replacement of [[third], [], {damaged:true}]) {
+    await restored.store("board.json", replacement);
+    await rejects(() => restored.storeBoard([first, second], [first]), "stale Board mutation");
+    require(JSON.stringify(await board()) === JSON.stringify(replacement), "stale page replaced external Board");
+  }
+  if (opfs) {
+    const dir = await root.getDirectoryHandle("sandboxes");
+    const app = await dir.getDirectoryHandle("staging-board");
+    await (await app.getDirectoryHandle("business")).removeEntry("board.json");
+  } else {
+    const external = await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = external.transaction("state", "readwrite");
+      tx.objectStore("state").delete("sandboxes/staging-board/business/board.json");
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    external.close();
+  }
+  await rejects(() => restored.storeBoard([first], [second]), "deleted Board");
+  require((await board()).length === 0, "stale page recreated deleted Board");
+  await restored.storeBoard([], [first]);
+  const writers = await Promise.allSettled([
+    restored.storeBoard([first], [first, second]),
+    restored.storeBoard([first], [first, third]),
+  ]);
+  require(writers.filter(result => result.status === "fulfilled").length === 1, "Board writers both committed");
+  require((await board()).length === 2, "Board winner was lost");
+  await restored.storeBoard(await board(), []);
+  require((await board()).length === 0, "explicit empty Board was rejected");
   restored.close?.();
-  return {backend:library.backend, home:before.cavetto_home, receipts, imageCandidates:images.length};
+  return {backend:library.backend, home:before.cavetto_home, receipts, imageCandidates:images.length,
+    boardRecovery:"replacement, empty, damaged, deletion and concurrent writers"};
 }
 """
 
