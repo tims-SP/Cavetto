@@ -171,15 +171,11 @@ impl Session {
         let status = match request.handoff.next(&self.receiver, foreground, current()) {
             Ok(Event::Open) => self.open(core).err().map(|_| "Camera access unavailable"),
             Ok(Event::Denied) => {
-                if let Ok(gateway) = core.gateway(&request.subject) {
-                    if gateway
-                        .revoke(request.subject.generation(), CAMERA)
-                        .is_err()
-                    {
-                        log::warn!("Camera revocation could not be persisted");
-                    }
-                }
-                Some("Android camera permission denied")
+                // OS consent and application consent are separate. Ending this Session
+                // releases its camera handle. Do not turn an OS denial into a durable
+                // app revocation that no Android UI can review. A new attempt still
+                // passes the native confirmation and Android permission prompt.
+                Some("Android camera permission denied. Take photo to confirm and try again.")
             }
             Ok(Event::Saved) => Some("Photo saved in Imports. Open Files to see it."),
             Ok(Event::SyncUnconfirmed) => Some("Photo added to Imports. Disk sync not confirmed."),
@@ -202,6 +198,15 @@ pub(super) fn available(core: &Core) -> bool {
             .is_ok_and(|manifest| manifest.capabilities.iter().any(|id| id == CAMERA))
 }
 
+fn camera_confirmation(state: PermissionState, os_prompt: bool) -> Option<bool> {
+    match state {
+        PermissionState::NotRequested | PermissionState::PromptRequired => Some(true),
+        PermissionState::Granted => Some(os_prompt),
+        // An OS retry cannot undo an explicit application denial or revocation.
+        _ => None,
+    }
+}
+
 pub(super) fn capture(core: &Core, subject: &Subject) -> Result<Session, String> {
     if subject.app() != "images"
         || !core
@@ -216,16 +221,13 @@ pub(super) fn capture(core: &Core, subject: &Subject) -> Result<Session, String>
     let storage = core.hold_app_storage(subject, ())?;
     let permissions = gateway.permissions().clone();
     android_camera::refresh(&permissions);
-    let prompt = match permissions
+    let os_prompt = matches!(observe(), State::Prompt);
+    let prompt = permissions
         .list_capabilities()
         .into_iter()
         .find(|(d, _, _)| d.id == CAMERA)
-        .map(|(_, _, state)| state)
-    {
-        Some(PermissionState::NotRequested | PermissionState::PromptRequired) => true,
-        Some(PermissionState::Granted) => false,
-        _ => return Err("Camera unavailable".into()),
-    };
+        .and_then(|(_, _, state)| camera_confirmation(state, os_prompt))
+        .ok_or("Camera unavailable")?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let (events, receiver) = mpsc::sync_channel(2);
     let request = Arc::new(Request {
@@ -487,4 +489,67 @@ fn saved_photo_is_listed_in_files() {
     let saved = cavetto_core::storage::read_home_file(home.path(), &path).unwrap();
     assert_eq!(saved, bytes);
     assert_eq!(image::load_from_memory(&saved).unwrap().width(), 48);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn os_retry_requires_confirmation_without_restoring_app_revocation() {
+        assert_eq!(camera_confirmation(PermissionState::Granted, true), Some(true));
+        assert_eq!(camera_confirmation(PermissionState::Granted, false), Some(false));
+        assert_eq!(camera_confirmation(PermissionState::NotRequested, false), Some(true));
+        assert_eq!(camera_confirmation(PermissionState::PromptRequired, true), Some(true));
+        for state in [PermissionState::Denied, PermissionState::Revoked, PermissionState::Unsupported] {
+            assert_eq!(camera_confirmation(state, true), None);
+            assert_eq!(camera_confirmation(state, false), None);
+        }
+    }
+}
+
+#[test]
+fn denial_and_save_receipts_follow_the_mounted_session() -> Result<(), String> {
+    let root = tempfile::tempdir().unwrap();
+    let mut core = Core::open(root.path())?;
+    crate::install_bundled(&mut core, "images")?;
+    let subject = core.activate("images", |_| Ok(()))?;
+    let gateway = core.gateway(&subject)?;
+    let session = || -> Result<Session, String> {
+        let (events, receiver) = mpsc::sync_channel(2);
+        let request = Arc::new(Request {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            subject: subject.clone(),
+            session: gateway.execution_context().session_id.clone(),
+            permissions: gateway.permissions().clone(),
+            storage: core.hold_app_storage(&subject, ())?,
+            home: core.home_root().to_owned(),
+            camera: OnceLock::new(),
+            handoff: Handoff::new(),
+            events,
+        });
+        Ok(Session { request, receiver, prompt: true })
+    };
+    let denied = session()?;
+    denied.request.events.send(Event::Denied).unwrap();
+    assert_eq!(
+        denied.poll(&core, true, Some(&subject)),
+        Poll::Ready(Some("Android camera permission denied. Take photo to confirm and try again."))
+    );
+    drop(denied);
+
+    let retry = session()?;
+    assert!(retry.request.handoff.accept());
+    assert_eq!(retry.poll(&core, false, Some(&subject)), Poll::Pending);
+    assert!(retry.request.handoff.claim());
+    retry.request.events.send(Event::Saved).unwrap();
+    assert_eq!(
+        retry.poll(&core, false, Some(&subject)),
+        Poll::Ready(Some("Photo saved in Imports. Open Files to see it."))
+    );
+
+    let retired = session()?;
+    retired.request.events.send(Event::Denied).unwrap();
+    assert_eq!(retired.poll(&core, true, None), Poll::Ready(None));
+    Ok(())
 }
