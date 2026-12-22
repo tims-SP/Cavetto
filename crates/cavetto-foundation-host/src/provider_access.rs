@@ -422,7 +422,7 @@ impl Workspace {
             Rule::current(runtime, &self.apps, link)?
         } else {
             request.connection.revoke(&mut self.core);
-            self.cancel_transfer();
+            self.cancel_transfer(Some(link));
             Rule::Revoked
         };
         if policy.commit(&self.core).is_err() {
@@ -460,11 +460,13 @@ impl Workspace {
         self.refresh_reader_appearance(runtime)
     }
 
-    fn cancel_transfer(&mut self) {
-        if self.picker.is_some() {
+    fn cancel_transfer(&mut self, changed: Option<Link>) {
+        let affected = |origin: Option<Link>| changed.is_none() || changed == Some(Link::Save) || origin.is_none() || changed == origin;
+        if self.picker.as_ref().is_some_and(|picker| affected(Some(picker.link))) {
             self.cancel();
         }
         if let Some((task, _)) = &self.active_task {
+            if !affected(self.active_source) {return;}
             // An already committed copy stays in Home. Revoke can still
             // stop work before commit, and cannot grant access to a new copy.
             let _ = self.core.tasks().cancel(&self.apps[&FILES].subject, task);
@@ -478,6 +480,6 @@ impl Workspace {
                 connection.revoke(&mut self.core);
             }
         }
-        self.cancel_transfer();
+        self.cancel_transfer(None);
     }
 }

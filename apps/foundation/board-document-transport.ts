@@ -1,5 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
 import {BOARD_BYTES, boardByteLength, changeBoardDocument, readBoardDocument, writeBoardDocument} from "./board-document.ts";
+import {exportSourceExcerpt} from "./source-excerpt.ts";
 import type {BoardChange} from "./board-document.ts";
 
 const CHUNK_BYTES = 16 * 1024;
@@ -97,6 +98,15 @@ export class BoardDocumentTransport {
       const change = JSON.parse(current.input) as BoardChange;
       current.output = changeBoardDocument(current.original, change);
       current.input = "";
+      current.phase = "output";
+      return {bytes:boardByteLength(current.output), snapshot:current.snapshot};
+    }
+    if (value.op === "render_excerpt") {
+      if (current.phase !== "ready" || typeof value.key !== "string") throw Error("Excerpt snapshot is not ready");
+      const entry = readBoardDocument(current.original).entries.find(entry => entry.kind + ":" + entry.id === value.key);
+      if (entry?.kind !== "excerpt") throw Error("Excerpt snapshot changed");
+      current.output = exportSourceExcerpt(entry.snapshot);
+      if (boardByteLength(current.output) > BOARD_BYTES) throw Error("Excerpt export exceeds its transport limit");
       current.phase = "output";
       return {bytes:boardByteLength(current.output), snapshot:current.snapshot};
     }

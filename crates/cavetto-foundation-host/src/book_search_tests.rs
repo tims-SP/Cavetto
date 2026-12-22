@@ -374,7 +374,7 @@ fn compiled_books_collects_source_snapshot_with_independent_permission() -> Resu
     input(&mut app, &mut runtime, "board-excerpt-prev", "click", Value::Null)?;
     assert_eq!(app.provider_payload(BOARD)?.unwrap()["excerpt"]["text"], first_part);
     assert_eq!(collected["items"][0]["kind"], "excerpt");
-    assert_eq!(collected["items"][0]["canSave"], false);
+    assert_eq!(collected["items"][0]["canSave"], true);
     assert_eq!(collected["items"][1]["id"], reader);
     let board_file = app.core.data_dir(&app.apps[&BOARD].subject)?.join("board.json");
     let persisted = fs::read(&board_file).map_err(|e| e.to_string())?;
@@ -391,14 +391,123 @@ fn compiled_books_collects_source_snapshot_with_independent_permission() -> Resu
     assert_eq!(app.provider_payload(BOARD)?.unwrap()["excerpt"]["text"], first_part);
     assert!(app.apply(&mut runtime, BOOKS, Action::BooksCollect {index:0,key:"0".repeat(64)}).is_err());
     assert_eq!(fs::read(&board_file).map_err(|e| e.to_string())?, persisted);
+    // A storage grant restored before confirmation cannot revive the picker
+    // prepared under the retired handle, even though the connection is allowed.
+    input(&mut app, &mut runtime, "save-as", "click", Value::Null)?;
+    assert_eq!(app.active, FILES);
+    assert_eq!(app.provider_payload(FILES)?.unwrap()["picker"], original["excerpts"][0]["title"]);
+    app.core.gateway(&books_owner)?.revoke(books_owner.generation(), "storage.app")?;
+    app.core.gateway(&books_owner)?.grant(books_owner.generation(), "storage.app", serde_json::from_value(json!({"kind":"session"})).map_err(|e| e.to_string())?)?;
+    assert!(input(&mut app, &mut runtime, "save-documents", "click", Value::Null).is_err());
+    assert!(app.picker.is_none() && !app.saving());
+    assert!(storage::files(&home).map_err(|e| e.to_string())?.is_empty());
+    app.apply(&mut runtime, SHELL, Action::Board)?;
+    app.publish(&mut runtime)?;
+    input(&mut app, &mut runtime, "save-as", "click", Value::Null)?;
+    let lock = fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".save.lock")).map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    input(&mut app, &mut runtime, "save-documents", "click", Value::Null)?;
+    assert!(app.saving());
+    app.apply(&mut runtime, SHELL, Action::Workspace {section:workspace::Section::Apps})?;
+    app.publish(&mut runtime)?;
+    access(&mut app, &mut runtime, "provider-collect-revoke")?;
+    for _ in 0..8 {std::thread::sleep(std::time::Duration::from_millis(25)); app.poll(&mut runtime)?;}
+    assert!(app.saving(), "unrelated Reader revocation cancelled the Books task");
+    drop(lock);
+    let wait = |app: &mut Workspace, runtime: &mut Runtime| -> Result<(),String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.saving() && std::time::Instant::now() < deadline {std::thread::sleep(std::time::Duration::from_millis(10)); app.poll(runtime)?;}
+        if app.saving() {return Err("Files task did not finish".into());}
+        Ok(())
+    };
+    wait(&mut app, &mut runtime)?;
+    let Some(Receipt::Saved {file,sha256,bytes}) = app.receipt.as_ref() else {return Err("missing verified excerpt save receipt".into())};
+    let saved_excerpt = fs::read(home.join(file)).map_err(|e| e.to_string())?;
+    assert_eq!(*sha256, sha256_hex(&saved_excerpt));
+    assert_eq!(*bytes, saved_excerpt.len());
+    let copy = std::str::from_utf8(&saved_excerpt).map_err(|e| e.to_string())?;
+    assert!(copy.starts_with(original["excerpts"][0]["text"].as_str().unwrap()));
+    assert!(copy.contains(original["excerpts"][0]["revision"].as_str().unwrap()));
+    // A fresh save remains available through Books while Reader sharing is off.
+    app.apply(&mut runtime, SHELL, Action::Board)?;
+    app.publish(&mut runtime)?;
+    assert_eq!(app.provider_payload(BOARD)?.unwrap()["items"][0]["canSave"], true);
+    input(&mut app, &mut runtime, "save-as", "click", Value::Null)?;
+    input(&mut app, &mut runtime, "save-archive", "click", Value::Null)?;
+    wait(&mut app, &mut runtime)?;
+    let Some(Receipt::Saved {file,..}) = app.receipt.as_ref() else {return Err("missing independent Archive receipt".into())};
+    assert_eq!(fs::read(home.join(file)).map_err(|e| e.to_string())?, saved_excerpt);
+    app.apply(&mut runtime, SHELL, Action::Workspace {section:workspace::Section::Apps})?;
+    app.publish(&mut runtime)?;
+    access(&mut app, &mut runtime, "provider-collect-allow")?;
+    access(&mut app, &mut runtime, "provider-collect-confirm")?;
+    app.apply(&mut runtime, SHELL, Action::Board)?;
+    app.publish(&mut runtime)?;
+    input(&mut app, &mut runtime, "board-next", "click", Value::Null)?;
+    input(&mut app, &mut runtime, "save-as", "click", Value::Null)?;
+    let lock = fs::File::options().read(true).write(true).open(home.join(".save.lock")).map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    input(&mut app, &mut runtime, "save-archive", "click", Value::Null)?;
     app.apply(&mut runtime, SHELL, Action::Workspace {section:workspace::Section::Apps})?;
     app.publish(&mut runtime)?;
     access(&mut app, &mut runtime, "provider-books_collect-revoke")?;
+    for _ in 0..8 {std::thread::sleep(std::time::Duration::from_millis(25)); app.poll(&mut runtime)?;}
+    assert!(app.saving(), "unrelated Books revocation cancelled the Reader task");
+    drop(lock);
+    wait(&mut app, &mut runtime)?;
+    assert!(matches!(app.receipt, Some(Receipt::Saved {..})));
     let hidden = app.provider_payload(BOARD)?.unwrap();
     assert_eq!(hidden["items"][0]["canRead"], false);
     assert!(hidden["excerpt"].is_null());
     assert_eq!(fs::read(&board_file).map_err(|e| e.to_string())?, persisted);
     assert!(app.provider_allowed(Link::Collect) && app.provider_allowed(Link::Save));
+    access(&mut app, &mut runtime, "provider-books_collect-allow")?;
+    access(&mut app, &mut runtime, "provider-books_collect-confirm")?;
+    app.apply(&mut runtime, SHELL, Action::Board)?;
+    app.publish(&mut runtime)?;
+    input(&mut app, &mut runtime, "board-prev", "click", Value::Null)?;
+    input(&mut app, &mut runtime, "save-as", "click", Value::Null)?;
+    let journal = app.core.data_dir(&app.apps[&FILES].subject)?.join("last-save.json");
+    let verified_journal = fs::read(&journal).map_err(|e| e.to_string())?;
+    let files_before = storage::files(&home).map_err(|e| e.to_string())?;
+    let preserved: Vec<_> = files_before.iter().map(|path| Ok((path.clone(), fs::read(home.join(path)).map_err(|e| e.to_string())?))).collect::<Result<_,String>>()?;
+    let lock = fs::File::options().read(true).write(true).open(home.join(".save.lock")).map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    input(&mut app, &mut runtime, "save-documents", "click", Value::Null)?;
+    let task = app.active_task.as_ref().unwrap().0.clone();
+    let files_owner = app.apps[&FILES].subject.clone();
+    let mut watch = app.core.tasks().watch(&files_owner, &task)?;
+    app.core.gateway(&books_owner)?.revoke(books_owner.generation(), "storage.app")?;
+    // The worker must notice its producer lease independently of Workspace
+    // polling while it still cannot acquire the library lock.
+    assert_eq!(watch.wait(std::time::Duration::from_secs(10))?.status, Status::Cancelled);
+    assert_eq!(fs::read(&journal).map_err(|e| e.to_string())?, verified_journal);
+    drop(lock);
+    app.poll(&mut runtime)?;
+    assert!(matches!(app.receipt, Some(Receipt::Cancelled)));
+    for (path,bytes) in &preserved {assert_eq!(fs::read(home.join(path)).map_err(|e| e.to_string())?, *bytes);}
+    app.core.gateway(&books_owner)?.grant(books_owner.generation(), "storage.app", serde_json::from_value(json!({"kind":"session"})).map_err(|e| e.to_string())?)?;
+    app.poll(&mut runtime)?;
+    // Adapter boundary only: prepare a real parser-preserved publication and
+    // persisted source without claiming the oversized Books UI state is a
+    // valid GUI message. All formatter transfers are still bounded chunks.
+    let oversized = format!("a{}", "\u{0301}".repeat((storage::ARTICLE_LIMIT - 1) / 2));
+    fs::write(home.join("oversize.txt"), oversized).map_err(|e| e.to_string())?;
+    app.media.books.import(&book_dir, &home, "oversize.txt")?;
+    let large = app.media.books.payload(&home,&book_dir);
+    let revision = large["current"]["revision"].as_str().unwrap();
+    app.media.books.append_excerpt(&book_dir, revision, 0, 1)?;
+    let large = app.media.books.payload(&home,&book_dir);
+    assert_eq!(large["excerpts"][1]["text"].as_str().unwrap().len(), storage::ARTICLE_LIMIT - 1);
+    let large_key = large["excerpts"][1]["key"].as_str().unwrap().to_owned();
+    app.apply(&mut runtime, BOOKS, Action::BooksCollect {index:1,key:large_key.clone()})?;
+    let complete_snapshot = fs::read(&board_file).map_err(|e| e.to_string())?;
+    app.apply(&mut runtime, BOARD, Action::SaveAs{id:format!("excerpt:{large_key}")})?;
+    assert!(app.status.contains("Files save limit"));
+    assert!(app.picker.is_none() && !app.saving());
+    assert_eq!(fs::read(&board_file).map_err(|e| e.to_string())?, complete_snapshot);
+    assert_eq!(storage::files(&home).map_err(|e| e.to_string())?, files_before);
+    for (path,bytes) in &preserved {assert_eq!(fs::read(home.join(path)).map_err(|e| e.to_string())?, *bytes);}
     app.close(&mut runtime);
     Ok(())
 }

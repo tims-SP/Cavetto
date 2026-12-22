@@ -8,8 +8,10 @@ import { createCursor, createImportCursor, createRemoval } from "./media-selecti
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { acceptBookChunk, beginBookSearch, searchText } from "./book-search.ts";
 import type { BookSearchState } from "./book-search.ts";
+import { BoardDocumentTransport } from "./board-document-transport.ts";
 import { passageAnnotationValue, readPassageAnnotation } from "./book-annotations.ts";
 
+const excerptDocuments = new BoardDocumentTransport();
 const MAX_EXCERPTS = 500;
 let receivePassages: (value: unknown) => boolean = () => false;
 
@@ -446,4 +448,4 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       <MediaFeedback id="book" status={state().status} receipt={state().receipt} />
     </column>
   );
-}, {book_passages:value => receivePassages(value)});
+}, {book_passages:value => receivePassages(value), book_excerpt_document:value => excerptDocuments.receive(value)});

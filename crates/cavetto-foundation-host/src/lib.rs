@@ -39,7 +39,7 @@ pub use feed::FeedRequest;
 pub use provider_access::ProviderAccessRequest;
 use providers::{BooksState, HomeState, ImagesState, VideosState};
 use reading::{reader_article, BoardState, Position};
-use save::{queue_save, receipt_from_status, reconcile_startup_receipt};
+use save::{queue_save, queue_save_with_storage, receipt_from_status, reconcile_startup_receipt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -437,10 +437,13 @@ impl Action {
             }
             (BOARD, SaveAs { id })
                 if workspace.board.as_slice().contains(id)
-                    && (!workspace.provider_allowed(provider_access::Link::Collect)
+                    && (!workspace.provider_allowed(if id.starts_with("excerpt:") {provider_access::Link::BooksCollect} else {provider_access::Link::Collect})
                         || !workspace.provider_allowed(provider_access::Link::Save)) =>
             {
                 Some("Save access is off. Review connections in Apps.")
+            }
+            (BOARD, SaveAs {id}) if workspace.board.excerpt(id).is_some() => {
+                Some("Could not prepare this excerpt. Check Books and Files access. Saved data is unchanged.")
             }
             (BOARD, Remove { id }) if workspace.board.as_slice().contains(id) => {
                 Some("Cannot update the board. Check file access and available space.")
@@ -495,7 +498,10 @@ impl Action {
 // A picker is an outstanding offer to one Files generation. No article
 // bytes cross to Files until the user confirms and Core rechecks the lease.
 struct Picker {
-    article: usize,
+    title: String,
+    link: provider_access::Link,
+    source_storage: Option<(Subject, AppStorageLease)>,
+    offer: Option<(Subject, ResourceRef)>,
     lease: Lease,
     request: SaveRequest,
     storage: AppStorageLease,
@@ -645,6 +651,7 @@ pub struct Workspace {
     picker: Option<Picker>,
     library: library::Library,
     active_task: Option<(TaskId, String)>,
+    active_source: Option<provider_access::Link>,
     snapshot: Option<Value>,
     last_task_rev: u64,
     receipt: Option<Receipt>,
@@ -780,6 +787,7 @@ impl Workspace {
                 picker: None,
                 library: library::Library::default(),
                 active_task: None,
+                active_source: None,
                 snapshot: None,
                 last_task_rev: 0,
                 receipt: state.receipt,
@@ -847,6 +855,7 @@ impl Workspace {
         self.save_title_anchor();
         if let Some(picker) = self.picker.take() {
             self.core.exchange().release(&picker.lease);
+            if let Some((owner, resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner, resource);}
         }
         for app in self.apps.values() {
             self.core.close(app.subject.app());
@@ -1084,7 +1093,8 @@ impl Workspace {
                 // The Board owns its opaque references. A title is Reader
                 // content, so restoring a reference does not restore access.
                 let sharing = self.provider_allowed(provider_access::Link::Collect);
-                let save_blocked = !sharing || !self.provider_allowed(provider_access::Link::Save);
+                let files_sharing = self.provider_allowed(provider_access::Link::Save);
+                let save_blocked = !sharing || !files_sharing;
                 let books_sharing = self.provider_allowed(provider_access::Link::BooksCollect) && self.permits_projection(BOOKS);
                 let books_source = if books_sharing {self.apps.get(&BOOKS).and_then(|owner| self.core.data_dir(&owner.subject).ok())
                     .and_then(|dir| BooksState::load(&dir).ok())} else {None};
@@ -1100,7 +1110,7 @@ impl Workspace {
                             let chapter = snapshot["chapter"].as_str().unwrap_or_default();
                             let (short_title, title_end) = board_documents::fragment(title, 0, 512).unwrap_or_default();
                             let (short_chapter, chapter_end) = board_documents::fragment(chapter, 0, 512).unwrap_or_default();
-                            return if readable {json!({"id":id,"kind":"excerpt","title":short_title,"canRead":true,"canSave":false,
+                            return if readable {json!({"id":id,"kind":"excerpt","title":short_title,"canRead":true,"canSave":files_sharing,
                                 "chapter":short_chapter,"passage":snapshot["passage"],"metadataTruncated":title_end < title.len() || chapter_end < chapter.len()})}
                                 else {json!({"id":id,"kind":"excerpt","title":"Excerpt unavailable","canRead":false,"canSave":false})};
                         }
@@ -1148,7 +1158,7 @@ impl Workspace {
                     "importStatus": self.library.status,
                     "files": files,
                     "listError": list_error,
-                    "picker": self.picker.as_ref().map(|p| &self.articles[p.article].title),
+                    "picker": self.picker.as_ref().map(|p| &p.title),
                     "receipt": self.receipt,
                     "task": self.snapshot,
                     "storage": storage_report,
@@ -1431,8 +1441,7 @@ impl Workspace {
     }
 
     fn save_provider(&self) -> Result<Subject, String> {
-        let board = self.collect_provider()?;
-        self.core.resolve_dependency(&board, Operation::Save, 1)
+        self.core.resolve_dependency(&self.apps[&BOARD].subject, Operation::Save, 1)
     }
 
     // Bind input to the provider snapshot used by composition. Looking up the
@@ -1806,6 +1815,45 @@ impl Workspace {
                 self.active = FILES;
                 self.status = "Save already in progress".into();
             }
+            (BOARD, SaveAs { id }) if self.board.excerpt(&id).is_some() => {
+                let board_storage = operation.ok_or(provider_storage::DENIED)?;
+                if !self.provider_allowed(provider_access::Link::BooksCollect) {return Err("Books sharing is off".into());}
+                let source_storage = self.provider_storage(BOOKS, ())?;
+                let owner = self.apps.get(&BOOKS).ok_or("Books unavailable")?.subject.clone();
+                let key = id.strip_prefix("excerpt:").ok_or("excerpt unavailable")?;
+                let snapshot = self.board.excerpt(&id).cloned().ok_or("excerpt unavailable")?;
+                let fresh = BooksState::load(&self.core.data_dir(&owner)?)?;
+                if !fresh.has_excerpt_snapshot(key, &snapshot) {return Err("excerpt source changed".into());}
+                let target = self.apps[&BOOKS].target;
+                let document = board_documents::source_model(runtime, target, None,
+                    Some(json!({"type":"collect","entry":{"kind":"excerpt","id":key,"snapshot":snapshot}})), None)?;
+                let data = board_documents::source_model(runtime, target, Some(&document), None, Some(&id))?;
+                if data.is_empty() || data.len() > storage::ARTICLE_LIMIT {
+                    self.status = "This excerpt exceeds the Files save limit. The complete snapshot is unchanged; use Export excerpt in Books.".into();
+                    return Ok(());
+                }
+                let board = self.core.resolve_dependency(&owner, Operation::Collect, 1)?;
+                if board != self.apps[&BOARD].subject || !board_storage.permits(&board) || !source_storage.permits(&owner) {return Err(provider_storage::DENIED.into());}
+                let files = self.core.resolve_dependency(&board, Operation::Save, 1)?;
+                let resource = self.core.exchange().publish(&owner, &format!("{key}:export"), data)?;
+                let admitted = (|| {
+                    let lease = self.core.exchange().collect(&owner, &board, &resource, std::time::Duration::from_secs(300))?;
+                    let request = self.core.exchange().delegate_save(&owner, &lease, &files)
+                        .and_then(|()| self.core.exchange().request_save(&board, &files, &lease));
+                    match request {Ok(request) => Ok((lease, request)), Err(error) => {self.core.exchange().release(&lease); Err(error)}}
+                })();
+                let (lease, request) = match admitted {Ok(pair) => pair, Err(error) => {let _ = self.core.exchange().unpublish(&owner, &resource); return Err(error)}};
+                self.library.cancel();
+                let title = snapshot["title"].as_str().unwrap_or("Excerpt");
+                let (mut caption, end) = board_documents::fragment(title, 0, 512)?;
+                if end < title.len() {caption.push('…');}
+                self.picker = Some(Picker {title:caption, storage:board_storage, link:provider_access::Link::BooksCollect, source_storage:Some((owner.clone(), source_storage)),
+                    offer:Some((owner,resource)), lease, request});
+                self.receipt = None;
+                self.snapshot = None;
+                self.active = FILES;
+                self.status = "Choose a destination".into();
+            }
             (BOARD, SaveAs { id }) if self.board.as_slice().contains(&id) => {
                 let Some(index) = self.articles.iter().position(|a| a.id == id) else {
                     self.status = "Source changed or missing. Reopen the article in Reader.".into();
@@ -1833,7 +1881,10 @@ impl Workspace {
                     Ok(request) => {
                         self.library.cancel();
                         self.picker = Some(Picker {
-                            article: index,
+                            title: self.articles[index].title.clone(),
+                            link: provider_access::Link::Collect,
+                            source_storage: None,
+                            offer: None,
                             storage,
                             lease,
                             request,
@@ -1871,10 +1922,11 @@ impl Workspace {
             }
             (FILES, choice @ (Documents | Archive)) if !self.saving() => {
                 let files_provider = self.save_provider()?;
-                let board_sub = self.collect_provider()?;
+                let board_sub = self.apps[&BOARD].subject.clone();
                 let picker = self.picker.take().ok_or("no save request")?;
-                if !picker.storage.permits(&board_sub) {
+                if !picker.storage.permits(&board_sub) || picker.source_storage.as_ref().is_some_and(|(owner,lease)| !lease.permits(owner)) {
                     self.core.exchange().release(&picker.lease);
+                    if let Some((owner,resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner,resource);}
                     return Err(provider_storage::DENIED.into());
                 }
                 let result = self
@@ -1882,6 +1934,7 @@ impl Workspace {
                     .exchange()
                     .accept_save(&files_provider, picker.request);
                 self.core.exchange().release(&picker.lease);
+                if let Some((owner,resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner,resource);}
                 let data = match result {
                     Ok(bytes) => bytes,
                     Err(reason) => {
@@ -1895,15 +1948,13 @@ impl Workspace {
                 } else {
                     Folder::Archive
                 };
-                let (task_id, rel_file) = match queue_save(
-                    &mut self.core,
-                    &board_sub,
-                    &files_provider,
-                    picker.storage,
-                    &self.root,
-                    folder,
-                    data,
-                ) {
+                let queued = if picker.source_storage.is_some() {
+                    queue_save_with_storage(&mut self.core, &board_sub, &files_provider, picker.storage,
+                        &self.root, folder, data, picker.source_storage)
+                } else {
+                    queue_save(&mut self.core, &board_sub, &files_provider, picker.storage, &self.root, folder, data)
+                };
+                let (task_id, rel_file) = match queued {
                     Ok(job) => job,
                     Err(reason) => {
                         self.receipt = Some(Receipt::Failed {
@@ -1916,6 +1967,7 @@ impl Workspace {
                 let snap = self.core.tasks().snapshot(&files_provider, &task_id)?;
                 self.last_task_rev = snap.revision;
                 self.snapshot = Some(task_to_json(&snap));
+                self.active_source = Some(picker.link);
                 self.active_task = Some((task_id, rel_file));
                 self.status = "Saving…".into();
             }
@@ -2159,6 +2211,7 @@ impl Workspace {
     fn cancel(&mut self) {
         if let Some(picker) = self.picker.take() {
             self.core.exchange().release(&picker.lease);
+            if let Some((owner, resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner, resource);}
         }
         self.receipt = Some(Receipt::Cancelled);
         self.status = "Save cancelled".into();
@@ -2293,6 +2346,7 @@ impl Workspace {
             });
         }
         let (_, rel_file) = self.active_task.take().unwrap();
+        self.active_source = None;
         self.last_task_rev = snap.revision;
         self.snapshot = Some(task_to_json(&snap));
         let receipt = receipt_from_status(&rel_file, &snap.status);

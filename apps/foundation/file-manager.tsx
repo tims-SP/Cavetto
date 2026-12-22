@@ -65,20 +65,21 @@ function detail(result?: SaveReceipt) {
 // The reason can come from the host or a saved record. Never display raw
 // diagnostics. A new attempt starts on Board, with no retained write grant.
 function recovery(result?: SaveReceipt) {
-  if (result?.status === "cancelled") return "To try again, select the article on Board and choose Save as…";
+  if (result?.status === "cancelled") return "To try again, select the item on Board and choose Save as…";
   if (result?.status !== "failed") return;
   switch (result.reason) {
     case "Destination unavailable":
       return "The folder is unavailable. On Board, choose Save as… and pick a different folder.";
     case "Save access expired or denied":
     case "Board storage access expired":
+    case "Source storage access expired":
       return "Check access in Apps before starting a new save from Board.";
     case "I/O failure":
     case "Library unavailable":
     case "Files storage unavailable":
       return "Check storage space and file access. On Board, choose Save as… to try again.";
     default:
-      return "Check your files first. To try again, select the article on Board and choose Save as…";
+      return "Check your files first. To try again, select the item on Board and choose Save as…";
   }
 }
 

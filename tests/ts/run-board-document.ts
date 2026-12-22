@@ -102,3 +102,26 @@ replay.receive({op:"chunk", generation:"vm-7", transaction:1, now:101, text:"[]"
 assert.throws(() => replay.receive({op:"chunk", generation:"vm-7", transaction:1, now:101, text:"[]", offset:0}));
 assert.throws(() => replay.receive({op:"begin", generation:"vm-7", transaction:1, now:102, snapshot:"missing", bytes:0}));
 console.log("PASS Board transport: bounded Unicode chunks, VM/transaction binding, ordered completion, replay/expiry fail closed");
+
+const {exportSourceExcerpt} = await import("../../apps/foundation/source-excerpt.ts");
+const expectedCopy = snapshot.text + "\n\n— A source 🙂 · A chapter · passage 2\nSource revision: " + revision + "\n";
+assert.equal(exportSourceExcerpt(snapshot), expectedCopy);
+assert.throws(() => exportSourceExcerpt({...snapshot, revision:""}));
+const renderer = new BoardDocumentTransport();
+const renderToken = {generation:"books-vm-9",transaction:1,now:100};
+renderer.receive({...renderToken,op:"begin",bytes:boardByteLength(encoded),snapshot:revision});
+renderer.receive({...renderToken,op:"chunk",offset:0,text:encoded});
+renderer.receive({...renderToken,op:"finish"});
+const rendering = renderer.receive({...renderToken,op:"render_excerpt",key:"excerpt:" + first}) as {bytes:number};
+const rendered = renderer.receive({...renderToken,op:"pull",offset:0}) as {text:string;next:number;done:boolean};
+assert.equal(rendered.text, expectedCopy);
+assert.equal(rendered.next, rendering.bytes);
+assert.equal(rendered.done, true);
+renderer.receive({...renderToken,op:"complete"});
+console.log("PASS source excerpt export: complete quotation, source metadata/context and bounded owned-realm rendering");
+const fileLimit = 256 * 1024;
+const overhead = boardByteLength(exportSourceExcerpt({...snapshot,text:""}));
+const atLimit = exportSourceExcerpt({...snapshot,text:"x".repeat(fileLimit - overhead)});
+assert.equal(boardByteLength(atLimit), fileLimit);
+assert.equal(boardByteLength(exportSourceExcerpt({...snapshot,text:"x".repeat(fileLimit - overhead) + "🙂"})), fileLimit + 4);
+console.log("PASS source export byte boundary includes metadata and full Unicode bytes without truncation");

@@ -112,8 +112,24 @@ pub(super) fn queue_save(
     folder: Folder,
     data: Vec<u8>,
 ) -> Result<(TaskId, String), &'static str> {
-    if !storage.permits(caller) {
-        return Err("Board storage access expired");
+    queue_save_with_storage(core, caller, provider, storage, home, folder, data, None)
+}
+
+// Generic additional authority for a producer's private snapshot. The existing
+// Board lease, size limit, writer, task and receipt mechanics remain shared.
+pub(super) fn queue_save_with_storage(
+    core: &mut Core,
+    caller: &Subject,
+    provider: &Subject,
+    storage: AppStorageLease,
+    home: &Path,
+    folder: Folder,
+    data: Vec<u8>,
+    source: Option<(Subject, AppStorageLease)>,
+) -> Result<(TaskId, String), &'static str> {
+    if !storage.permits(caller) {return Err("Board storage access expired");}
+    if source.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner)) {
+        return Err("Source storage access expired");
     }
     if data.is_empty() || data.len() > ARTICLE_LIMIT {
         return Err("Invalid article size");
@@ -136,7 +152,7 @@ pub(super) fn queue_save(
         .map_err(|_| "Files storage unavailable")?;
     let owner = caller.clone();
     let writer = LibraryWriter {
-        authorized: Box::new(move || storage.permits(&owner)),
+        authorized: Box::new(move || storage.permits(&owner) && source.as_ref().is_none_or(|(owner,lease)| lease.permits(owner))),
         home,
         state_dir,
         record: LastSave {

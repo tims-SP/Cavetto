@@ -58,14 +58,16 @@ start<BoardState>({ items: [] }, (state, request) => {
     return Math.max(0, items.findIndex(entry => entry.id === selected.id));
   };
   const item = () => state().items[position()];
+  const saveAllowed = (entry: BoardItem | undefined) => entry !== undefined &&
+    (entry.canSave === undefined ? state().saveBlocked !== true : entry.canSave);
   const previousRequest = createMemo(() => {
     const id = lastRequest();
-    if (!id || id === item()?.id || state().unavailable || state().saveBlocked) return;
-    return state().items.find(entry => entry.id === id && entry.canRead === true);
+    if (!id || id === item()?.id || state().unavailable) return;
+    return state().items.find(entry => entry.id === id && entry.canRead === true && saveAllowed(entry));
   });
   function saveAs() {
     const entry = item();
-    if (!entry || state().unavailable || entry.canSave === false || state().saveBlocked) return;
+    if (!entry || state().unavailable || !saveAllowed(entry)) return;
     setLastRequest(entry.canRead === true ? entry.id : undefined);
     request("save_as", { id: entry.id });
   }
@@ -157,7 +159,7 @@ start<BoardState>({ items: [] }, (state, request) => {
                   <Action id="board-read" disabled={item()?.canRead !== true}
                     onClick={() => { const entry = item(); if (entry) readCollected(entry); }}>Open in Reader</Action>
                 </Show>
-                <Action id="save-as" primary disabled={state().saveBlocked === true || item()?.canSave === false} onClick={saveAs}>Save as…</Action>
+                <Action id="save-as" primary disabled={!saveAllowed(item())} onClick={saveAs}>Save as…</Action>
                 <Action id="board-remove" danger onClick={() => request("remove", { id: item()?.id })}>Remove from board</Action>
               </row>
               <Show when={item()?.kind === "excerpt" && item()?.canRead === true}>
@@ -201,8 +203,10 @@ start<BoardState>({ items: [] }, (state, request) => {
                   </row>
                 </Show>
               </Show>
-              <Show when={state().saveBlocked === true}>
-                <label id="save-blocked" width="full" color={theme().warn}>Saving requires both connections. Review Reader to Board and Board to Files in Apps.</label>
+              <Show when={!saveAllowed(item())}>
+                <label id="save-blocked" width="full" color={theme().warn}>{item()?.kind === "excerpt"
+                  ? "Saving requires both connections. Review Books to Board and Board to Files in Apps."
+                  : "Saving requires both connections. Review Reader to Board and Board to Files in Apps."}</label>
               </Show>
               <panel height={1} width="full" background={theme().line} />
               <Show when={previousRequest()}>

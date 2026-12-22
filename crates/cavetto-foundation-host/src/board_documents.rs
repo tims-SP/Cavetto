@@ -10,6 +10,14 @@ const MAILBOX: usize = 128 * 1024;
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 pub(super) fn model(runtime: &mut Runtime, target: Target, original: Option<&[u8]>, change: Option<Value>) -> Result<Vec<u8>, String> {
+    transact(runtime, target, "board_document", original, change, None)
+}
+
+pub(super) fn source_model(runtime: &mut Runtime, target: Target, original: Option<&[u8]>, change: Option<Value>, render: Option<&str>) -> Result<Vec<u8>, String> {
+    transact(runtime, target, "book_excerpt_document", original, change, render)
+}
+
+fn transact(runtime: &mut Runtime, target: Target, channel: &str, original: Option<&[u8]>, change: Option<Value>, render: Option<&str>) -> Result<Vec<u8>, String> {
     let transaction = NEXT.fetch_add(1, Ordering::Relaxed);
     if transaction == 0 || transaction > (1_u64 << 53) - 1 { return Err("collection transaction exhausted".into()); }
     let generation = format!("{target:?}");
@@ -19,7 +27,7 @@ pub(super) fn model(runtime: &mut Runtime, target: Target, original: Option<&[u8
         command["generation"] = json!(generation);
         command["transaction"] = json!(transaction);
         command["now"] = json!(started.elapsed().as_millis() as u64);
-        let message = json!({"type":"board_document", "value":command});
+        let message = json!({"type":channel, "value":command});
         if serde_json::to_vec(&message).map_err(|e| e.to_string())?.len() > MAILBOX { return Err("collection message exceeds transport limit".into()); }
         let response = runtime.message(target, &message)?;
         if serde_json::to_vec(&response).map_err(|e| e.to_string())?.len() > MAILBOX { return Err("collection response exceeds transport limit".into()); }
@@ -48,7 +56,8 @@ pub(super) fn model(runtime: &mut Runtime, target: Target, original: Option<&[u8
             send(json!({"op":"change", "bytes":content.len()}))?;
             chunks(&mut send, &content)?;
             send(json!({"op":"finish"}))?
-        } else { send(json!({"op":"read"}))? };
+        } else if let Some(key) = render {send(json!({"op":"render_excerpt", "key":key}))?}
+        else { send(json!({"op":"read"}))? };
         let length = descriptor["bytes"].as_u64().filter(|length| *length <= LIMIT as u64).ok_or("invalid collection output length")? as usize;
         if descriptor["snapshot"] != snapshot { return Err("collection output changed snapshots".into()); }
         let mut output = Vec::with_capacity(length);

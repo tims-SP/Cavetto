@@ -120,6 +120,7 @@ fn board_document_fixture() -> &'static str {
     for (path, source) in [
         ("apps/foundation/board-document.ts", include_bytes!("../../../apps/foundation/board-document.ts").as_slice()),
         ("apps/foundation/board-document-transport.ts", include_bytes!("../../../apps/foundation/board-document-transport.ts").as_slice()),
+        ("apps/foundation/source-excerpt.ts", include_bytes!("../../../apps/foundation/source-excerpt.ts").as_slice()),
     ] { assert_eq!(sha256_hex(source), manifest["modules"][path], "stale Board fixture; run node tools/build-board-model-fixture.mjs"); }
     output
 }
@@ -238,7 +239,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         FILES,
         json!({"action":"remove","id":article}),
     );
-    assert_eq!(app.picker.as_ref().map(|p| p.article), Some(0));
+    assert_eq!(app.picker.as_ref().map(|p| p.title.as_str()), Some(app.articles[0].title.as_str()));
     assert_eq!(app.board.as_slice(), std::slice::from_ref(&article));
     assert!(!root.join("board.json").exists());
     assert!(app
