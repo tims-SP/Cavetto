@@ -23,6 +23,7 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
   const [details, setDetails] = createSignal<{ app: Installed; focused: boolean }>();
   const focused = () => details()?.focused ? details()?.app : undefined;
   const installed = () => props.state.workspace?.installed ?? [];
+  const android = () => props.state.workspace?.platform === "android";
   const matching = createMemo(() => {
     const term = searchKey(query().trim());
     // Preserve catalog positions. Launch gestures are tied to these IDs by Host.
@@ -37,7 +38,9 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
     <Box title="Installed apps">
       <Show when={!props.state.workspace?.managerAvailable}>
         <label id="apps-manager-unavailable" color={theme().muted}>
-          Package management is unavailable in this session.
+          {android()
+            ? "Opening installed apps is unavailable in this session."
+            : "Package management is unavailable in this session."}
         </label>
       </Show>
       <Show when={props.state.workspace?.catalogLoading}>
@@ -52,7 +55,7 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
       <Show when={!installed().length && !props.state.workspace?.catalogLoading
         && !props.state.workspace?.catalogIncomplete}>
         <label id="apps-empty" width="full" color={theme().muted}>
-          {props.state.workspace?.managerAvailable
+          {props.state.workspace?.managerAvailable || android()
             ? "No additional apps installed."
             : "Open the Cavetto desktop app to check installed packages."}
         </label>
@@ -126,14 +129,17 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                         : !app()?.enabled ? "Disabled" : !app()?.publisher ? "Publisher unverified" : "Package unverified"}
                     </label>
                   }>
-                    <Action id={"apps-launch-" + index} compact primary onClick={() =>
-                      props.request("launch_installed", { id: app()?.id })}>Open</Action>
+                    <Show when={!android()}>
+                      <Action id={"apps-launch-" + index} compact primary onClick={() =>
+                        props.request("launch_installed", { id: app()?.id })}>Open</Action>
+                    </Show>
                   </Show>
                 </row>
                 <Show when={expanded()}>
                   <column id={"apps-details-" + index} minWidth={0} gap={8} padding={12} radius={10}
                     background={theme().group}>
-                    <Show when={!focused() && props.state.workspace?.managerAvailable && app()?.publisher && app()?.digest}>
+                    <Show when={!focused() && (android() || props.state.workspace?.managerAvailable)
+                      && app()?.publisher && app()?.digest}>
                       <row>
                         <Action id={"apps-focus-" + index} compact onClick={() => inspect(true)}>Focus on this app</Action>
                       </row>
@@ -142,13 +148,13 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     <label id={"apps-capabilities-" + index} fontSize={13} color={theme().ink}>
                       {app()?.capabilities?.join(", ") || (app()?.capabilities ? "None" : "No manifest available.")}
                     </label>
-                    <Show when={app()?.capabilities?.includes("storage.app")}>
+                    <Show when={!android() && app()?.capabilities?.includes("storage.app")}>
                       <label id={"apps-storage-access-" + index} width="full" fontSize={13} color={theme().muted}>
                         Unless denied, this app can use its private storage on launch, including retained data.
                         This does not include Home files.
                       </label>
                     </Show>
-                    <Show when={app()?.capabilities?.includes("file.picker")}>
+                    <Show when={!android() && app()?.capabilities?.includes("file.picker")}>
                       <label id={"apps-picker-access-" + index} width="full" fontSize={13} color={theme().muted}>
                         {props.state.workspace?.platform === "web"
                           ? "Feed requests for installed apps are unavailable on the web."
@@ -156,7 +162,7 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                             + "You choose each time. The app receives the text without the file name or path."}
                       </label>
                     </Show>
-                    <Show when={app()?.capabilities?.some(cap => cap !== "storage.app" && cap !== "file.picker")}>
+                    <Show when={!android() && app()?.capabilities?.some(cap => cap !== "storage.app" && cap !== "file.picker")}>
                       <label width="full" fontSize={13} color={theme().muted}>
                         Capabilities that need your permission still require approval.
                       </label>

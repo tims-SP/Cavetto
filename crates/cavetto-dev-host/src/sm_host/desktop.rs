@@ -50,6 +50,8 @@ type Scan = io::Result<(AppCatalog, Vec<InstalledSummary>)>;
 
 pub(super) struct Desktop {
     profile: Option<PathBuf>,
+    #[cfg(target_os = "android")]
+    android_catalog_root: Option<PathBuf>,
     context: DesktopContext,
     catalog: Arc<AppCatalog>,
     selection: Option<Selection>,
@@ -67,10 +69,19 @@ impl Desktop {
             _ => None,
         };
         let _ = root;
+        #[cfg(target_os = "android")]
+        let android_catalog_root = matches!(
+            source,
+            Some(BundleSource::EmbeddedFramework { framework }) if framework == "foundation"
+        )
+        .then(|| root.to_path_buf());
+        let catalog_loading = profile.is_some();
+        #[cfg(target_os = "android")]
+        let catalog_loading = catalog_loading || android_catalog_root.is_some();
         let context = DesktopContext {
             platform: std::env::consts::OS.to_owned(),
             manager_available: profile.is_some(),
-            catalog_loading: profile.is_some(),
+            catalog_loading,
             provider_access_available: DESKTOP && source.is_some(),
             android_connections_available: cfg!(target_os = "android")
                 && matches!(source, Some(BundleSource::EmbeddedFramework { framework }) if framework == "foundation"),
@@ -81,6 +92,8 @@ impl Desktop {
         };
         Self {
             profile,
+            #[cfg(target_os = "android")]
+            android_catalog_root,
             context,
             catalog: Arc::default(),
             selection: None,
@@ -251,6 +264,16 @@ impl Desktop {
         Ok(())
     }
 
+    // Android displays the same verified catalog without acquiring the
+    // desktop manager or process-launch capabilities of a desktop profile.
+    fn catalog_root(&self) -> Option<&Path> {
+        #[cfg(target_os = "android")]
+        if let Some(root) = &self.android_catalog_root {
+            return Some(root);
+        }
+        self.profile.as_deref()
+    }
+
     // Return the time until the next pending job. A workspace with no open
     // child and a hidden Apps tab sleeps on its command queue indefinitely.
     pub(super) fn tick(
@@ -258,7 +281,7 @@ impl Desktop {
         workspace: &mut Workspace,
         rt: &mut Runtime,
     ) -> Result<Option<Duration>, String> {
-        if self.profile.is_none() {
+        if self.catalog_root().is_none() {
             return Ok(None);
         }
         let now = Instant::now();
@@ -315,7 +338,10 @@ impl Desktop {
         }
         if workspace.apps_visible() {
             if self.scanning.is_none() && now >= self.next_scan {
-                let path = self.profile.clone().expect("checked desktop profile");
+                let path = self
+                    .catalog_root()
+                    .expect("checked catalog root")
+                    .to_path_buf();
                 let previous = self.catalog.clone();
                 self.next_scan = now + INDEX_INTERVAL;
                 let worker = Builder::new().name("app-catalog".into()).spawn(move || {
