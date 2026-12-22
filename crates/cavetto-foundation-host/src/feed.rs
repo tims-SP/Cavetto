@@ -204,7 +204,7 @@ impl Workspace {
     }
 
     fn can_select_feed(&self) -> bool {
-        self.dashboard.provider_management()
+        self.dashboard.has_native_picker()
             && matches!(self.feed.source, Source::Welcome | Source::Local)
             && self
                 .core
@@ -255,7 +255,6 @@ impl Workspace {
 
     fn accepts_feed_intent(&self, intent: Intent) -> bool {
         self.reader_active()
-            && self.dashboard.provider_management()
             && !self.saving()
             && self.picker.is_none()
             && self.library.request.is_none()
