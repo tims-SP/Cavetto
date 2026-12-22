@@ -13,6 +13,8 @@ use cavetto_core::{
 };
 #[cfg(target_os = "android")]
 mod android_camera;
+#[cfg(target_os = "android")]
+mod android_document;
 mod feed;
 mod generation;
 mod library;
@@ -36,6 +38,8 @@ use cavetto_scene_mutation::{
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use generation::{close_targets, Applications, MediaState, Mounted, Restore, Staged};
 pub use feed::FeedRequest;
+#[cfg(any(target_os = "ios", test))]
+pub use feed::ReaderPoll;
 pub use provider_access::ProviderAccessRequest;
 use providers::{BooksState, HomeState, ImagesState, VideosState};
 use reading::{reader_article, BoardState, Position};

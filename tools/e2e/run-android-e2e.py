@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 from PIL import Image, ImageStat
 
-from android_elf import verify_android_library
+from android_elf import ARCHITECTURES, verify_android_library
 from dev_credentials import android_token, control_env
 from foundation_mobile import PACKAGE
 
@@ -315,7 +315,7 @@ def main() -> int:
                     help="Defaults to Foundation unless --all is passed")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
-    ap.add_argument("--package-abis", default=None, help="Comma-separated ABIs packaged into app-release.apk")
+    ap.add_argument("--package-abis", default=None, help="Comma-separated ABIs required in each APK, in addition to --abi")
     ap.add_argument("--profile", default="release", choices=["debug", "release"])
     ap.add_argument("--steps", type=int, default=15)
     ap.add_argument("--replays", type=int, default=20)
@@ -345,6 +345,18 @@ def main() -> int:
         ap.error("--release-apk requires --apk and a standard runtime suite")
     if args.all and args.profile == "release" and apk_path and not release_apk:
         ap.error("A release run of --all requires both --release-apk and --apk")
+    pkg_abis = []
+    for abi in (args.package_abis or "").split(","):
+        abi = abi.strip()
+        if not abi:
+            continue
+        if abi not in ARCHITECTURES:
+            ap.error(f"Unsupported --package-abis entry: {abi}")
+        if abi not in pkg_abis:
+            pkg_abis.append(abi)
+    if args.abi not in pkg_abis:
+        pkg_abis.append(args.abi)
+
     if apk_path is None:
         bundle_env = subprocess.check_output(
             ["python3", "tools/build_mobile_bundles.py", "--out-dir", "target/dev-sm-bundles"],
@@ -356,9 +368,6 @@ def main() -> int:
                 k, v = line.split("=", 1)
                 build_env[k.strip()] = v.strip()
 
-        pkg_abis = [x.strip() for x in (args.package_abis or args.abi).split(",") if x.strip()]
-        if args.abi not in pkg_abis:
-            pkg_abis.append(args.abi)
         android_proj = Path("platforms/mobile/cavetto-dev-host")
         jni_libs = android_proj / "app/src/main/jniLibs"
         if jni_libs.exists():
@@ -390,9 +399,12 @@ def main() -> int:
         subprocess.check_call([gradle, *tasks, "--no-daemon"], cwd=android_proj, env=build_env)
         apk_path = outputs / "debug/app-debug.apk"
 
-    library = native_library(apk_path, args.abi)
-    if release_apk and native_library(release_apk, args.abi) != library:
-        raise RuntimeError("Debug and release APKs contain different Dev Host libraries")
+    libraries = {abi: native_library(apk_path, abi) for abi in pkg_abis}
+    if release_apk:
+        for abi, digest in libraries.items():
+            if native_library(release_apk, abi) != digest:
+                raise RuntimeError(f"Debug and release APKs contain different Dev Host libraries for {abi}")
+    library = libraries[args.abi]
     if args.build_only:
         for variant, path in (("debug", apk_path), ("release", release_apk)):
             if path:

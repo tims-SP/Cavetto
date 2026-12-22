@@ -441,3 +441,162 @@ fn retry_preserves_replaced_policy_and_handles_a_completed_rename() -> Result<()
     }
     Ok(())
 }
+
+/// Synthetic installation continuity only. No APK, signature or device input is simulated.
+#[test]
+fn android_retained_profile_recovers_article_connections() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let root = dir.path().join("apps/foundation");
+    let spaces = Workspace::native_spaces(root.clone(), dir.path().join("system"))?;
+    let sources = dashboard_sources();
+    let article = sources.articles[0].id.clone();
+    let expected = sources.articles[0].bytes.clone();
+    let existing = sources.articles[1].id.clone();
+    let roles = [READER, BOARD, FILES];
+    // Install the actual packaged roles before the first policy-aware startup.
+    // Do not create a new profile and delete its policy to imitate an old one.
+    let (identities, board_dir, original) = {
+        let mut core = Core::open_spaces(spaces.clone())?;
+        for index in roles {
+            install_bundled(&mut core, APPS[index])?;
+        }
+        let reader = activate_core_app(&mut core, APPS[READER])?;
+        let board = activate_core_app(&mut core, APPS[BOARD])?;
+        let files = activate_core_app(&mut core, APPS[FILES])?;
+        let identities =
+            [reader, board.clone(), files].map(|subject| subject.installation().to_owned());
+        let data = core.data_dir(&board)?;
+        let original = serde_json::to_vec(&[&existing]).map_err(|e| e.to_string())?;
+        fs::write(data.join("board.json"), &original).map_err(|e| e.to_string())?;
+        assert!(!core
+            .spaces()
+            .system_root
+            .join("presentation/provider-access.json")
+            .exists());
+        (identities, data, original)
+    };
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces.clone())?;
+    let android = || DesktopContext {
+        platform: "android".into(),
+        android_connections_available: true,
+        ..Default::default()
+    };
+    assert!(!app.provider_allowed(Collect) && !app.provider_allowed(Save));
+    assert_eq!(app.board.as_slice(), std::slice::from_ref(&existing));
+    let hidden = app
+        .provider_payload(BOARD)?
+        .ok_or("missing retained Board")?;
+    assert_eq!(hidden["items"][0]["canRead"], false);
+    assert_eq!(hidden["saveBlocked"], true);
+    apps(&mut app, &mut runtime)?;
+    assert!(request(&mut app, &mut runtime, "collect", "allow").is_err());
+    app.set_desktop_context(
+        &mut runtime,
+        DesktopContext {
+            platform: "ios".into(),
+            ..android()
+        },
+    )?;
+    assert_eq!(app.provider_state()["available"], false);
+    app.set_desktop_context(&mut runtime, android())?;
+    assert!(!app.dashboard.provider_management() && !app.dashboard.has_native_picker());
+    let state = app.provider_state();
+    assert_eq!(state["available"], true);
+    assert_eq!(state["links"].as_array().map(Vec::len), Some(2));
+    assert!(app
+        .provider_request(
+            crate::provider_access::Link::BooksCollect,
+            crate::provider_access::Change::Allow
+        )
+        .is_err());
+    assert!(request(&mut app, &mut runtime, "collect", "confirm").is_err());
+    // A discarded request (e.g. a non-native dispatch) cannot start a review.
+    let _discarded = request(&mut app, &mut runtime, "collect", "allow")?;
+    assert!(request(&mut app, &mut runtime, "collect", "confirm").is_err());
+    act(&mut app, &mut runtime, "collect", "allow")?;
+    assert!(!app.provider_allowed(Collect));
+    act(&mut app, &mut runtime, "collect", "confirm")?;
+    assert!(app.provider_allowed(Collect) && !app.provider_allowed(Save));
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    assert_eq!(app.workspace_state(&runtime)["blockedConnection"], "save");
+    assert!(send(
+        &mut app,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":existing})
+    )
+    .is_err());
+    assert!(app.picker.is_none() && !app.saving());
+    apps(&mut app, &mut runtime)?;
+    assert!(request(&mut app, &mut runtime, "save", "confirm").is_err());
+    // The current Shell selects the mounted recipient using the projected choice.
+    let access = app.provider_state();
+    let choice = access["links"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["capability"] == "save"))
+        .ok_or("missing Files connection")?["choice"]
+        .clone();
+    let select = gesture(
+        &app,
+        "provider-save-allow",
+        json!({
+            "action":"provider_access","capability":"save","change":{"select":choice}
+        }),
+    );
+    app.dispatch(&mut runtime, &[select])?;
+    let Some(DesktopRequest::ProviderAccess(review)) = app.take_desktop_request() else {
+        return Err("missing save review".into());
+    };
+    app.apply_provider_access(&mut runtime, review)?;
+    assert!(!app.provider_allowed(Save));
+    act(&mut app, &mut runtime, "save", "confirm")?;
+    assert!(app.provider_allowed(Collect) && app.provider_allowed(Save));
+    assert!(!app.provider_allowed(crate::provider_access::Link::BooksCollect));
+    assert_eq!(
+        fs::read(board_dir.join("board.json")).map_err(|e| e.to_string())?,
+        original
+    );
+    send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+    send(
+        &mut app,
+        &mut runtime,
+        READER,
+        json!({"action":"collect","id":article}),
+    )?;
+    send(
+        &mut app,
+        &mut runtime,
+        BOARD,
+        json!({"action":"save_as","id":article}),
+    )?;
+    send(&mut app, &mut runtime, FILES, json!({"action":"documents"}))?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.saving() {
+        assert!(Instant::now() < deadline);
+        app.poll(&mut runtime)?;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let Some(Receipt::Saved { file, sha256, .. }) = app.receipt.as_ref() else {
+        return Err("missing verified save".into());
+    };
+    assert_eq!(sha256, &article);
+    let saved = root.join(file);
+    app.close(&mut runtime);
+    drop(runtime);
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut reopened = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces)?;
+    assert!(reopened.provider_allowed(Collect) && reopened.provider_allowed(Save));
+    assert!(!reopened.provider_allowed(crate::provider_access::Link::BooksCollect));
+    for (index, identity) in roles.into_iter().zip(identities) {
+        assert_eq!(reopened.apps[&index].subject.installation(), identity);
+    }
+    assert_eq!(
+        reopened.core.data_dir(&reopened.apps[&BOARD].subject)?,
+        board_dir
+    );
+    assert_eq!(reopened.board.as_slice(), &[article, existing]);
+    assert_eq!(fs::read(saved).map_err(|e| e.to_string())?, expected);
+    reopened.close(&mut runtime);
+    Ok(())
+}

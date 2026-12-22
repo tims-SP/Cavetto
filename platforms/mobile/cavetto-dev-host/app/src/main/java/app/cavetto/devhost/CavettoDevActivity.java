@@ -40,5 +40,6 @@ public class CavettoDevActivity extends RuneActivity {
         }
         super.onCreate(savedInstanceState);
         Camera2Session.attach(this);
+        DocumentPickerSession.attach(this);
     }
 }

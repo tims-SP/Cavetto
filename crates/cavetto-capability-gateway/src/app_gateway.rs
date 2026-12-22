@@ -368,6 +368,32 @@ impl AppGateway {
         self.network.authorize_http_origin(&self.ctx, origin)
     }
 
+    /// Register one-shot consent only on the bound installation. Neither the
+    /// generic host registry nor an app invocation can provide a picked path.
+    #[cfg(target_os = "ios")]
+    pub fn bind_coordinated_picker(&self, generation: &str) -> Result<(), String> {
+        let _state = self.active(generation)?;
+        self.permissions.register_capability(
+            crate::CapabilityDescriptor {
+                id: "file.picker".into(),
+                category: "storage".into(),
+                requires_permission: true,
+                description: crate::file_dialog::CONFIRMATION_DESCRIPTION.into(),
+            },
+            crate::CapabilitySupport::Supported {
+                backend: "ios-coordinated-selection".into(),
+            },
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(crate) fn confirm_coordinated_path(&self, path: &Path) -> Result<(), String> {
+        let path = path.to_str().filter(|s| !s.is_empty()).ok_or("invalid picker path")?;
+        self.permissions.evaluate(&self.ctx, "file.picker", None, Some(path), false)
+            .allowed.then_some(()).ok_or_else(|| "file selection denied".into())
+    }
+
     // The system chooser may itself obtain one-shot consent. A recorded
     // denial, revocation or unavailable capability must block even that UI.
     pub(crate) fn file_dialog_lease(&self, generation: &str) -> Result<Arc<()>, String> {

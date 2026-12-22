@@ -3,6 +3,11 @@
 #include <utility>
 
 namespace cavetto_ios {
+// UIKit may change scene or detach the tapped window between queue turns.
+inline bool current_window(bool sameWindow, bool sameScene, bool visible, bool foreground) {
+    return sameWindow && sameScene && visible && foreground;
+}
+
 // Main queue only. Never recycle a token, even after a host reload.
 class PickerState {
     uint64_t next = 1;

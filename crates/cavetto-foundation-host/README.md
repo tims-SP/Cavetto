@@ -11,7 +11,7 @@
 - `Workspace::set_desktop_context` 接受宿主提供的应用名称、ID、版本、启用状态、能力声明、发布者指纹和签名包摘要。未核验指纹或摘要的条目不能从 Shell 启动。每次变更都会使未消费的请求失效。宿主应在一次真实本地用户输入后同步调用 `take_desktop_request`，检查最新安装记录、签名和发布者身份，再交给受信管理界面处理。JS 不能授权启动、安装、移除应用或传入本地路径。
 - Apps 页按 `DesktopContext.catalog_incomplete` 区分没有安装记录和部分条目读取或验签失败。其他合法条目仍可查找并发起启动请求。首次读取时显示等待状态。活动标识只表示当前宿主持有对应直接子进程，未向脚本暴露进程号或路径。在其他页收到清单或退出更新时，不会替换正在操作的场景。Activity 页最多投影最近 50 条保存任务的短标识、进度、版本和阶段，以及最新回读结果摘要。路径、摘要值、完整任务句柄和内部诊断不会发给 Shell。
 - `provider_access.rs` 将两条跨根连接绑定到调用方与提供方的安装身份、授权代次、已选发行版本和契约版本。仅 Reader、Board、Files 三者首次预装且没有现存策略时，可启用这两条已配置的内置连接。其他情况缺少策略时拒绝访问，损坏或无法读取时暂停授权并保留原件。升级或撤销会持久记录旧授权失效，回退和重装不继承旧授权。
-- 桌面宿主启用 `DesktopContext.provider_access_available` 后，在 Apps 页用真实本地手势审核连接。宿主只能在当次可信命中后把 `DesktopRequest::ProviderAccess` 交给 `Workspace::apply_provider_access`。开启连接需要两次独立操作，撤销一次即可。Dev CLI、脚本和无此入口的宿主不能自动同意请求。移动端和 Web 有独立的界面及验收范围。
+- 桌面宿主启用 `DesktopContext.provider_access_available` 后，在 Apps 页用真实本地手势审核连接。宿主只能在当次可信命中后把 `DesktopRequest::ProviderAccess` 交给 `Workspace::apply_provider_access`。开启连接需要两次独立操作，撤销一次即可。Dev CLI、脚本和无此入口的宿主不能自动同意请求。Android 内置 Foundation 通过独立的 `android_connections_available` 入口仅审核 Reader → Board 和 Board → Files。保留应用数据升级后，若旧安装缺少连接策略，两条连接默认关闭。在 Apps → App connections 分别审阅并确认两项，再收藏、保存并重开核验。无需清除应用数据。此入口不开放应用管理、选源或其他授权。设备验收需使用同签旧 APK 保数据升级，合成旧档只覆盖宿主逻辑。
 - `library.rs` 绑定 Files 点击和原生选择器。文件导入或打开目录必须由 Core 再次校验。应用切换、撤权和同名文件均不能绕过检查。
 - `reading.rs` 处理文章进度和看板索引。损坏的集合在重试读取前保持只读。`save.rs` 和 `storage.rs` 处理写入锁、进度、回读校验和恢复。保存未得到确认时查看 Files 中的实际结果，再决定是否重试。
 - `providers.rs` 与 `providers/` 维护 Home 布局及图片、图书、视频的私有状态。布局恢复不能授予读取其他应用数据的权限。

@@ -737,3 +737,8 @@ mod tests {
         assert_eq!(core.library_support(&files).unwrap_err(), Error::Denied);
     }
 }
+
+#[cfg(target_os = "ios")]
+mod coordinated;
+#[cfg(target_os = "ios")]
+pub use coordinated::{CoordinatedDocumentRead, CoordinatedDocumentRequest};

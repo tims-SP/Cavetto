@@ -1408,6 +1408,11 @@ fn start_configured(
             dependency: dependency.clone(),
             input_observer: Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
             source: Some(bundle_source.clone()),
+            #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+            reader_backend: (profile == "release"
+                && matches!(&bundle_source, BundleSource::Bundled { feed: None })
+                && ui_backend.has_ios_presenter())
+                .then(|| ui_backend.clone()),
         },
     )?;
 
@@ -1598,3 +1603,6 @@ mod frame_tests {
         assert!(!state.has_action_timing(2));
     }
 }
+
+#[cfg(target_os = "ios")]
+pub mod ios_document;
