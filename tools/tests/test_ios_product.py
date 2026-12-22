@@ -78,6 +78,39 @@ class ProductInputs(unittest.TestCase):
                 else:
                     self.assertIn("CAVETTO_IOS_ARCHIVE_VERIFIED:ios-arm64-device", result.stdout)
 
+    def test_archive_rejects_mismatched_shell_inputs(self):
+        manifest = self.dist / "shell.js.manifest.json"
+        shell = json.loads(manifest.read_bytes())
+        shell["modules"] = [{"module_id": "apps/foundation/shell-deck.tsx"}]
+        wrong = json.dumps(shell)
+        shell["modules"].append({"module_id": "apps/foundation/shell.tsx"})
+        valid = json.dumps(shell)
+        duplicate = '{"artifact_id":"shell-deck:release",' + valid[1:]
+        for data, error in ((wrong, "Missing iOS entry module: apps/foundation/shell.tsx"),
+                            (duplicate, "Duplicate iOS manifest field"), (valid, None)):
+            with self.subTest(error=error):
+                manifest.write_text(data)
+                # Embed the same manifest as the reference, isolating input validation.
+                path = self.archive(self.image())
+                result = subprocess.run([sys.executable, "-B", str(product.__file__), "ios-arm64-device",
+                                         "--verify-archive", path.name, "--assets-root", "."],
+                                        cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(error is not None), result.stderr)
+                if error:
+                    self.assertIn("CAVETTO_IOS_ARCHIVE_REJECTED:" + error, result.stderr)
+                    self.assertNotIn("VERIFIED", result.stdout)
+                else:
+                    self.assertIn("CAVETTO_IOS_ARCHIVE_VERIFIED", result.stdout)
+
+    def test_release_inputs_reject_redirected_dist(self):
+        other = self.dist.rename(self.root / "other")
+        try:
+            self.dist.symlink_to(other, target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"Directory symlinks unavailable: {error}")
+        with self.assertRaisesRegex(ValueError, "real iOS dist directory"):
+            product.release_inputs(self.root)
+
     def test_archive_matches_platform_cpu_and_minimum(self):
         self.assertEqual(product.ios_bundle.MIN_IOS, ios.MIN_IOS)
         for cpu, target in ((0x0100000C, "ios-arm64-sim"), (0x01000007, "ios-x86_64-sim")):

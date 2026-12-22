@@ -32,12 +32,35 @@ TARGETS = {t["id"]: t for t in json.loads((ROOT / "tools/matrix_spec.json").read
            if t["os"] == "ios"}
 
 
+def _unique_fields(pairs):
+    # Rust deserializes the embedded manifest into a struct. Do not let the
+    # default JSON decoder silently replace an earlier artifact identity.
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate iOS manifest field")
+    return fields
+
+
 def release_inputs(root: Path) -> list[Path]:
     """Validate every slot consumed by the shared bundled release loader."""
+    dist = root / "dist"
+    # Match the real output directory required by app-build.mjs.
+    if dist.is_symlink() or not dist.is_dir():
+        raise ValueError("Expected a real iOS dist directory")
     files = [root / "apps/foundation/welcome.xml"]
     for role in ROLES:
-        script = root / "dist" / f"{role}.js"
+        script = dist / f"{role}.js"
         manifest, info = verified_bundle(script)
+        if json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields) != info:
+            raise ValueError(f"Changed iOS manifest for {role}")
+        # Minimal trusted manifests need no module graph. When present, it
+        # must contain the exact Foundation entry used by tools/build.mjs.
+        if "modules" in info:
+            modules = info["modules"]
+            entry = f"apps/foundation/{role}.tsx"
+            if not isinstance(modules, list) or not any(
+                    isinstance(module, dict) and module.get("module_id") == entry for module in modules):
+                raise ValueError(f"Missing iOS entry module: {entry}")
         if (info.get("artifact_id") != f"{role}:release" or info.get("framework") != role
                 or info.get("build_profile") != "release" or info.get("artifact_format") != "source_js"
                 or info.get("sourcemap_file") is not None):
