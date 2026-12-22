@@ -89,6 +89,61 @@ pub enum HookFamily {
     Intervention,
 }
 
+pub(crate) fn hook_wrapper_source(
+    hook_id: &str,
+    target_fn: &str,
+    condition: &str,
+    on_hit: &str,
+) -> String {
+    format!(
+        r#"(function() {{
+            var id = {id}, target = {target};
+            var db = globalThis.__cavettoDevHooks || (globalThis.__cavettoDevHooks = Object.create(null));
+            var current = globalThis[target];
+            if (typeof current !== 'function') return JSON.stringify({{ ok: false, error: 'TARGET_FN_NOT_FOUND' }});
+            var previous = Object.hasOwn(db, id) ? db[id] : null;
+            var orig = previous && previous.wrapper === current ? previous.orig : current;
+            var entry = {{ orig: orig, hits: 0, targetFn: target }};
+            entry.wrapper = function() {{
+                var args = Array.prototype.slice.call(arguments);
+                var matched = false;
+                if (globalThis.__cavettoDevHooks === db && db[id] === entry) {{
+                    try {{ matched = Boolean({condition}); }} catch (_) {{ matched = false; }}
+                }}
+                if (matched && globalThis.__cavettoDevHooks === db && db[id] === entry) {{
+                    entry.hits++;
+                    {on_hit}
+                }}
+                return orig.apply(this, args);
+            }};
+            if (previous && previous.targetFn !== target && globalThis[previous.targetFn] === previous.wrapper) {{
+                globalThis[previous.targetFn] = previous.orig;
+            }}
+            Object.defineProperty(db, id, {{ value: entry, configurable: true, writable: true, enumerable: true }});
+            globalThis[target] = entry.wrapper;
+            return JSON.stringify({{ ok: true, wrapped: true }});
+        }})()"#,
+        id = json!(hook_id),
+        target = json!(target_fn),
+    )
+}
+
+pub(crate) fn hook_restore_source(hook_id: &str) -> String {
+    format!(
+        r#"(function() {{
+            var db = globalThis.__cavettoDevHooks, id = {id};
+            if (!db || !Object.hasOwn(db, id)) return JSON.stringify({{ restored: false, hits: 0 }});
+            var entry = db[id];
+            delete db[id];
+            var restored = typeof entry.orig === 'function'
+                && (!entry.wrapper || globalThis[entry.targetFn] === entry.wrapper);
+            if (restored) globalThis[entry.targetFn] = entry.orig;
+            return JSON.stringify({{ restored: restored, hits: entry.hits || 0 }});
+        }})()"#,
+        id = json!(hook_id),
+    )
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HookEntry {
     pub hook_id: String,
@@ -473,6 +528,12 @@ impl TestControlEngine {
             )?;
         }
         Ok(removed)
+    }
+
+    pub(crate) fn hook_has_host_target(&self, hook_id: &str) -> bool {
+        self.inner.lock().hooks.get(hook_id).is_some_and(|entry| {
+            entry.params.get("targetFn").and_then(Value::as_str).is_some()
+        })
     }
 
     pub fn list_hooks(&self) -> Vec<HookEntry> {

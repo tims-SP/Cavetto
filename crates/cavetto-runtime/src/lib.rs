@@ -3333,6 +3333,7 @@ impl CavettoRuntime {
                 Ok((format!("{} active dev hooks", hooks.len()), json!({ "hooks": hooks }), vec![]))
             }
             "dev.hook.install" => {
+                let _code_change = self.code_change.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -3344,10 +3345,16 @@ impl CavettoRuntime {
                     .or_else(|| p.get("id"))
                     .and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing hookId".into(), false))?;
-                let family = match p.get("family").and_then(Value::as_str).unwrap_or("intervention") {
-                    "lifecycle" => HookFamily::Lifecycle,
-                    "observability" => HookFamily::Observability,
-                    _ => HookFamily::Intervention,
+                let family = match p.get("family") {
+                    None => HookFamily::Intervention,
+                    Some(value) => match value.as_str() {
+                        Some("lifecycle") => HookFamily::Lifecycle,
+                        Some("observability") => HookFamily::Observability,
+                        Some("intervention") => HookFamily::Intervention,
+                        Some(_) => return Err(("INVALID_ARGUMENT",
+                            "family must be lifecycle, observability or intervention".into(), false)),
+                        None => return Err(("INVALID_ARGUMENT", "family must be a string".into(), false)),
+                    },
                 };
                 let enabled = p.get("enabled").and_then(Value::as_bool).unwrap_or(true);
                 let ctx = s.execution_context(Some(op_id.to_string()));
@@ -3356,13 +3363,7 @@ impl CavettoRuntime {
                     let cond_raw = p.get("conditionExpr").and_then(Value::as_str).unwrap_or("true").trim();
                     let cond = if cond_raw.is_empty() { "true" } else { cond_raw };
                     let on_hit = p.get("onMatchJs").and_then(Value::as_str).unwrap_or("");
-                    let wrapper_js = format!(
-                        "(function(){{ globalThis.__cavettoDevHooks = globalThis.__cavettoDevHooks || {{}}; var orig = globalThis[{fn_key}]; if (typeof orig !== 'function') return JSON.stringify({{ ok: false, error: 'TARGET_FN_NOT_FOUND' }}); globalThis.__cavettoDevHooks[{id}] = globalThis.__cavettoDevHooks[{id}] || {{ orig: orig, hits: 0, targetFn: {fn_key} }}; globalThis[{fn_key}] = function(){{ var args = Array.prototype.slice.call(arguments); var matched = false; try {{ matched = Boolean({cond}); }} catch(_) {{ matched = false; }} if (matched) {{ globalThis.__cavettoDevHooks[{id}].hits++; {on_hit} }} return orig.apply(this, args); }}; return JSON.stringify({{ ok: true, wrapped: true }}); }})()",
-                        fn_key = serde_json::to_string(target_fn).unwrap(),
-                        id = serde_json::to_string(hook_id).unwrap(),
-                        cond = cond,
-                        on_hit = on_hit,
-                    );
+                    let wrapper_js = test_control::hook_wrapper_source(hook_id, target_fn, cond, on_hit);
                     let raw = self
                         .host
                         .eval_source_in_scene(&wrapper_js, &format!("cavetto://dev-hook/{hook_id}.js"))
@@ -3376,6 +3377,19 @@ impl CavettoRuntime {
                         ));
                     }
                     host_wrapped = true;
+                } else if self.test_control.hook_has_host_target(hook_id) {
+                    // A targetless replacement retires the previous wrapper.
+                    // The restore script only rebinds a function it still owns.
+                    let restore_js = test_control::hook_restore_source(hook_id);
+                    let raw = self.host.eval_source_in_scene(
+                        &restore_js,
+                        &format!("cavetto://dev-hook-remove/{hook_id}.js"),
+                    ).map_err(|error| ("HOOK_INSTALL_FAILED", error, false))?;
+                    let ack: Value = serde_json::from_str(&raw)
+                        .map_err(|_| ("HOOK_INSTALL_FAILED", "invalid hook retirement acknowledgement".into(), false))?;
+                    if ack.get("restored").and_then(Value::as_bool).is_none() {
+                        return Err(("HOOK_INSTALL_FAILED", "missing hook retirement acknowledgement".into(), false));
+                    }
                 }
                 self.test_control
                     .register_hook(&ctx, hook_id, family, enabled, p.clone())
@@ -3387,6 +3401,7 @@ impl CavettoRuntime {
                 ))
             }
             "dev.hook.remove" => {
+                let _code_change = self.code_change.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -3398,10 +3413,7 @@ impl CavettoRuntime {
                     .or_else(|| p.get("id"))
                     .and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing hookId".into(), false))?;
-                let restore_js = format!(
-                    "(function(){{ var db = globalThis.__cavettoDevHooks; if (db && db[{id}]) {{ var e = db[{id}]; if (typeof e.orig === 'function') globalThis[e.targetFn] = e.orig; delete db[{id}]; return JSON.stringify({{ restored: true, hits: e.hits || 0 }}); }} return JSON.stringify({{ restored: false, hits: 0 }}); }})()",
-                    id = serde_json::to_string(hook_id).unwrap(),
-                );
+                let restore_js = test_control::hook_restore_source(hook_id);
                 let host_ack = self
                     .host
                     .eval_source_in_scene(&restore_js, &format!("cavetto://dev-hook-remove/{hook_id}.js"))
@@ -5603,6 +5615,7 @@ mod tests {
         fixture_values: Mutex<BTreeMap<String, Value>>,
         scene: Mutex<Scene>,
         ownership: Mutex<std::collections::VecDeque<Value>>,
+        hook_restore_replies: Mutex<std::collections::VecDeque<Result<Value, String>>>,
         motion: Mutex<cavetto_motion::MotionDomain>,
         clicks: Mutex<u64>,
         gesture_dispatch_times: Mutex<Vec<(String, std::time::Instant)>>,
@@ -5647,6 +5660,7 @@ mod tests {
                 fixture_values: Mutex::new(BTreeMap::new()),
                 scene: Mutex::new(scene),
                 ownership: Mutex::default(),
+                hook_restore_replies: Mutex::default(),
                 motion: Mutex::new(cavetto_motion::MotionDomain::default()),
                 clicks: Mutex::new(0),
                 gesture_dispatch_times: Mutex::new(Vec::new()),
@@ -5896,6 +5910,11 @@ mod tests {
             true
         }
         fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
+            if source_url.starts_with("cavetto://dev-hook-remove/") {
+                if let Some(reply) = self.hook_restore_replies.lock().pop_front() {
+                    return reply.map(|value| value.to_string());
+                }
+            }
             if source_url == "cavetto://read-ownership.js" {
                 assert!(source.contains("__cavettoReadDevOwnership"));
                 return Ok(self.ownership.lock().pop_front().expect("unexpected ownership query").to_string());
@@ -9030,6 +9049,90 @@ mod tests {
         });
         assert_eq!(cmp_after_upd["ok"], true);
         assert_eq!(cmp_after_upd["data"]["outcome"]["matched"], true);
+    }
+
+    #[test]
+    fn targetless_hook_replacement_requires_retirement_of_the_previous_wrapper() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "hook-replacement".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
+        let wrapped = call("dev.hook.install", json!({"hookId":"probe","targetFn":"save","family":"lifecycle"}));
+        assert_eq!(wrapped["data"]["hostWrapped"], true);
+
+        host.hook_restore_replies.lock().extend([
+            Err("retirement did not run".into()),
+            Ok(json!({"ok":true})),
+            Ok(json!({"restored":false,"hits":1})),
+        ]);
+        let replacement = json!({"hookId":"probe","family":"observability"});
+        for _ in 0..2 {
+            let reply = call("dev.hook.install", replacement.clone());
+            assert_eq!(reply["error"]["code"], "HOOK_INSTALL_FAILED");
+            let list = call("dev.hook.list", json!({}));
+            assert_eq!(list["data"]["hooks"][0]["params"]["targetFn"], "save");
+        }
+        let registered = call("dev.hook.install", replacement.clone());
+        assert_eq!(registered["ok"], true);
+        assert_eq!(registered["data"]["hostWrapped"], false);
+        assert_eq!(call("dev.hook.list", json!({}))["data"]["hooks"][0]["params"], replacement);
+        assert!(host.hook_restore_replies.lock().is_empty());
+
+        host.hook_restore_replies.lock().push_back(Err("unexpected Host call".into()));
+        assert_eq!(call("dev.hook.install", replacement)["ok"], true);
+        assert_eq!(host.hook_restore_replies.lock().len(), 1);
+    }
+
+    #[test]
+    fn hook_registration_rejects_invalid_families_before_host_work() {
+        let (_dir, rt) = make_runtime(true);
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "hook-family".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        let invalid = json!({"hookId":"probe","targetFn":"unavailable","family":null});
+        assert_eq!(call("dev.hook.install", invalid)["error"]["code"], "PERMISSION_DENIED");
+        assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
+        let events = |name: &str| rt.evidence.query_events(None, None, Some(name), 16).unwrap();
+        for family in [json!("unknown"), json!(""), json!("Lifecycle"), json!(null), json!({}), json!(3)] {
+            let reply = call("dev.hook.install", json!({"hookId":"probe","targetFn":"unavailable","family":family}));
+            assert_eq!(reply["ok"], false);
+            assert_eq!(reply["error"]["code"], "INVALID_ARGUMENT");
+            assert_eq!(reply["error"]["retryable"], false);
+        }
+        assert_eq!(call("dev.hook.list", json!({}))["data"]["hooks"], json!([]));
+        assert!(events("test_control.hook.registered").is_empty());
+
+        for (family, expected) in [
+            (Some("lifecycle"), "lifecycle"),
+            (Some("observability"), "observability"),
+            (Some("intervention"), "intervention"),
+            (None, "intervention"),
+        ] {
+            let mut params = json!({"hookId":"probe"});
+            if let Some(family) = family {
+                params["family"] = json!(family);
+            }
+            let installed = call("dev.hook.install", params);
+            assert_eq!(installed["ok"], true);
+            assert_eq!(installed["data"]["hostWrapped"], false);
+            let hooks = call("dev.hook.list", json!({}));
+            assert_eq!(hooks["data"]["hooks"][0]["family"], expected);
+            assert_eq!(hooks["data"]["hooks"][0]["invocations"], 0);
+            assert_eq!(call("dev.hook.remove", json!({"hookId":"probe"}))["data"]["removed"], true);
+        }
+        assert_eq!(call("dev.hook.list", json!({}))["data"]["hooks"], json!([]));
+        assert_eq!(events("test_control.hook.registered").len(), 4);
+        assert_eq!(events("test_control.hook.unregistered").len(), 4);
     }
 
     #[test]
