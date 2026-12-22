@@ -15,13 +15,108 @@ import signed_notes
 product = runpy.run_path(str(Path(__file__).with_name("run-web-product.py")))
 
 RECORD = """async () => {
-  let dir = await navigator.storage.getDirectory();
-  for (const name of ["cavetto-foundation", "system", "packages", "org.example.notes"]) {
-    dir = await dir.getDirectoryHandle(name);
+  let d;
+  if (typeof navigator.storage.getDirectory === "function") {
+    let dir = await navigator.storage.getDirectory();
+    for (const name of ["cavetto-foundation", "system", "packages", "org.example.notes"])
+      dir = await dir.getDirectoryHandle(name);
+    d = JSON.parse(await (await (await dir.getFileHandle("selection.json")).getFile()).text());
+  } else {
+    const request = indexedDB.open("cavetto-foundation");
+    const db = await new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const read = db.transaction("state").objectStore("state").get("system/packages/org.example.notes/selection.json");
+      d = await new Promise((resolve, reject) => {
+        read.onsuccess = () => resolve(read.result);
+        read.onerror = () => reject(read.error);
+      });
+    } finally { db.close(); }
   }
-  const d = JSON.parse(await (await (await dir.getFileHandle("selection.json")).getFile()).text());
+  if (!d) throw Error("Missing signed Notes selection");
   return {state:d.state, highest:d.highest, active:d.active, publisher:d.publisher,
     candidate:d.candidate && {epoch:d.candidate.epoch, version:d.candidate.version}};
+}"""
+
+ACCESS_STATUS = """({snapshot, after, expected}) => {
+  const revision = snapshot.sceneRevision, frame = snapshot.frameSeq;
+  if (!Number.isSafeInteger(revision) || !Number.isSafeInteger(frame) || frame < 1 || revision < 1) return false;
+  if (after && (snapshot.generation !== after.generation || frame <= after.frameSeq ||
+      revision < after.sceneRevision || (expected === "unavailable" && revision === after.sceneRevision))) return false;
+  const names = [], nodes = [snapshot.gcp?.root];
+  while (nodes.length) {
+    const n = nodes.pop();
+    if (!n) continue;
+    if (n.bounds?.width > 0 && n.bounds?.height > 0) names.push(n.name);
+    nodes.push(...(n.children || []));
+  }
+  const states = {allowed:"Storage allowed", blocked:"Access blocked",
+    unavailable:"Could not verify access. Close the app and try again."};
+  return Object.hasOwn(states, expected) && names.includes(states[expected]) &&
+    Object.values(states).filter(label => names.includes(label)).length === 1;
+}"""
+
+ACCESS_SNAPSHOT = """async () => {
+  const {cavetto_web_snapshot} = await import("/pkg/cavetto_rune_web_host.js");
+  return JSON.parse(cavetto_web_snapshot(true));
+}"""
+
+ACCESS_READ_FAULT = """backend => {
+  const proto = backend === "opfs" ? FileSystemFileHandle.prototype : IDBObjectStore.prototype;
+  const method = backend === "opfs" ? "getFile" : "get";
+  const original = proto[method];
+  proto[method] = function(...args) {
+    const selected = backend === "opfs" ? this.name === "selection.json"
+      : this.name === "state" && args[0] === "system/packages/org.example.notes/selection.json";
+    if (selected) {
+      proto[method] = original;
+      throw new DOMException("Read blocked", "NotReadableError");
+    }
+    return original.apply(this, args);
+  };
+}"""
+
+ACCESS_WRITE_GATE = """backend => {
+  const entered = Promise.withResolvers();
+  let release;
+  if (backend === "opfs") {
+    const proto = FileSystemFileHandle.prototype, original = proto.createWritable;
+    const resume = Promise.withResolvers();
+    release = resume.resolve;
+    proto.createWritable = async function(...args) {
+      if (this.name === "selection.json") {
+        proto.createWritable = original;
+        entered.resolve();
+        if (await resume.promise) throw new DOMException("Test write failure", "QuotaExceededError");
+      }
+      return original.apply(this, args);
+    };
+  } else {
+    const proto = IDBObjectStore.prototype, original = proto.put;
+    proto.put = function(...args) {
+      if (this.name !== "state" || args[1] !== "system/packages/org.example.notes/selection.json")
+        return original.apply(this, args);
+      proto.put = original;
+      const result = original.apply(this, args), store = this, transaction = this.transaction;
+      let released = false, failure = false;
+      release = fail => { failure = fail; released = true; };
+      // Keep the genuine transaction open with genuine requests. The final
+      // abort rolls back its real put; no store result or record is fabricated.
+      function keepAlive() {
+        const request = store.get(args[1]);
+        request.onsuccess = () => {
+          if (!released) keepAlive();
+          else if (failure) transaction.abort();
+        };
+      }
+      keepAlive();
+      entered.resolve();
+      return result;
+    };
+  }
+  return {entered:entered.promise, resume:fail => release(fail)};
 }"""
 
 
@@ -29,8 +124,8 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def check_access(page, click, report):
-    """Delay just the OPFS selection write after a real signed install."""
+def check_access(page, click, report, backend):
+    """Gate real selection I/O after a signed install, preserving backend atomicity."""
     click("nav-settings")
     click("settings-open-privacy")
     click("settings-private-storage")
@@ -41,60 +136,42 @@ def check_access(page, click, report):
     status = dialog.locator("[role=status]")
     initial = page.evaluate(RECORD)
     report["changes"] = []
-    def check_status(granted):
-        report.setdefault("accessFrames", []).append(page.evaluate("""async () => {
+    def frame():
+        data = page.evaluate(ACCESS_SNAPSHOT)
+        return {key: data[key] for key in ("generation", "sceneRevision", "frameSeq")}
+
+    def check_status(expected, after=None):
+        wait = """async args => {
           const {cavetto_web_snapshot} = await import("/pkg/cavetto_rune_web_host.js");
-          const nodes = [JSON.parse(cavetto_web_snapshot(true)).gcp.root], labels = [];
-          while (nodes.length) {
-            const n = nodes.pop();
-            if (n.bounds?.width && /storage|verify access|access/i.test(n.name)) labels.push(n.name);
-            nodes.push(...(n.children || []));
-          }
-          return labels;
-        }"""))
-        page.wait_for_function("""async granted => {
-          const {cavetto_web_snapshot} = await import("/pkg/cavetto_rune_web_host.js");
-          const scene = JSON.parse(cavetto_web_snapshot(true)).gcp;
-          const labels = [], nodes = [scene.root];
-          while (nodes.length) {
-            const node = nodes.pop();
-            if (node.bounds?.width > 0) labels.push(node.name);
-            nodes.push(...(node.children || []));
-          }
-          return granted ? labels.includes("Storage allowed") : labels.includes("Could not verify access. Close the app and try again.")
-            && !labels.includes("Storage allowed");
-        }""", arg=granted, timeout=8000)
+          const snapshot = JSON.parse(cavetto_web_snapshot(true));
+          return (""" + ACCESS_STATUS + """)({...args, snapshot});
+        }"""
+        page.wait_for_function(wait, arg={"expected": expected, "after": after}, timeout=8000)
+        report.setdefault("accessFrames", []).append({"expected": expected, **frame()})
+
 
     # Verify a live grant, then interrupt a refresh without changing any policy.
+    initial_frame = frame()
     click("access-storage-0")
     confirm.wait_for()
     assert confirm.inner_text() == "Block private storage"
     close.click()
     dialog.wait_for(state="hidden")
-    check_status(True)
-    page.evaluate("""() => {
-      const proto = FileSystemFileHandle.prototype;
-      const read = proto.getFile;
-      proto.getFile = function(...args) {
-        if (this.name === "selection.json") {
-          proto.getFile = read;
-          throw new DOMException("Read blocked", "NotReadableError");
-        }
-        return read.apply(this, args);
-      };
-    }""")
+    check_status("allowed", initial_frame)
+    granted_frame = frame()
+    page.evaluate(ACCESS_READ_FAULT, backend)
     click("access-storage-0")
     status.filter(has_text="Could not verify access").wait_for()
     assert confirm.is_hidden() and cancel.is_hidden()
     close.click()
     dialog.wait_for(state="hidden")
-    check_status(False)
+    check_status("unavailable", granted_frame)
     page.wait_for_function("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
-    check_status(False)
+    check_status("unavailable", granted_frame)
     assert page.evaluate(RECORD) == initial
     report["failedRefreshKeptPolicy"] = True
     for before, after, fail in (("granted", "denied", True), ("granted", "denied", False),
-                                ("denied", "granted", False)):
+                                ("denied", "granted", True), ("denied", "granted", False)):
         click("access-storage-0")
         confirm.wait_for()
         label = "Block" if before == "granted" else "Allow"
@@ -104,24 +181,14 @@ def check_access(page, click, report):
         assert confirm.inner_text() == label + " private storage"
         assert page.evaluate(RECORD)["active"]["storage"] == before
         # A one-shot barrier on the browser API, with no changes to product code.
-        gate = page.evaluate_handle("""() => {
-          const proto = FileSystemFileHandle.prototype;
-          const create = proto.createWritable;
-          const entered = Promise.withResolvers(), resume = Promise.withResolvers();
-          proto.createWritable = async function(...args) {
-            if (this.name === "selection.json") {
-              proto.createWritable = create;
-              entered.resolve();
-              if (await resume.promise) throw new DOMException("Test write failure", "QuotaExceededError");
-            }
-            return create.apply(this, args);
-          };
-          return {entered:entered.promise, resume:resume.resolve};
-        }""")
+        check_status("allowed" if before == "granted" else "blocked")
+        before_write_frame = frame()
+        gate = page.evaluate_handle(ACCESS_WRITE_GATE, backend)
         confirm.click()
         confirm.click()
         gate.evaluate("gate => Promise.race([gate.entered, new Promise((_, reject) => "
                       "setTimeout(() => reject(Error('No selection write')), 5000))])")
+        pending_read = None
         try:
             page.keyboard.press("Escape")
             assert dialog.is_visible() and close.is_disabled()
@@ -132,15 +199,32 @@ def check_access(page, click, report):
             # not bring the previous controls or the previous grant back.
             cancel.dispatch_event("click")
             assert cancel.is_hidden() and confirm.is_hidden() and status.inner_text() == pending
-            assert page.evaluate(RECORD)["active"]["storage"] == before
+            if backend == "opfs":
+                assert page.evaluate(RECORD)["active"]["storage"] == before
+            else:
+                pending_read = page.evaluate_handle("() => { const read = (" + RECORD + """)();
+                  let settled = false;
+                  read.then(() => {settled = true;}, () => {settled = true;});
+                  return {read, settled:() => settled};
+                }""")
+                page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                assert pending_read.evaluate("p => !p.settled()"), "An independent reader observed an open write transaction"
+                report["pendingReadIsolation"] = True
         finally:
             gate.evaluate("(gate, fail) => gate.resume(fail)", fail)
             gate.dispose()
+        if pending_read is not None:
+            try:
+                pending = pending_read.evaluate("async p => await p.read")
+                assert pending["active"]["storage"] == (before if fail else after)
+            finally:
+                pending_read.dispose()
         if fail:
             status.filter(has_text="Could not confirm the change").wait_for()
             assert close.is_enabled() and cancel.is_hidden() and confirm.is_hidden()
             close.click()
         dialog.wait_for(state="hidden")
+        check_status("unavailable" if fail else "allowed" if after == "granted" else "blocked", before_write_frame)
         result = page.evaluate(RECORD)
         expected = before if fail else after
         assert result == {**initial, "active": {**initial["active"], "storage": expected}}
@@ -151,6 +235,8 @@ def run(args, pw, profile, origin, mode, report):
     offline = mode != "install"
     with pw.chromium.launch_persistent_context(profile, executable_path=args.executable,
             offline=offline, viewport={"width":1170, "height":960}) as context:
+        if args.backend == "idb":
+            context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
         page = context.new_page()
         for tab in context.pages:
             if tab != page:
@@ -243,7 +329,7 @@ def run(args, pw, profile, origin, mode, report):
             if mode == "install":
                 select(1)
                 if args.access_only:
-                    check_access(page, click, report)
+                    check_access(page, click, report, args.backend)
                     assert set(page.workers) == original
                     return
                 select(3, interrupt=True)
@@ -277,11 +363,12 @@ def main():
     parser.add_argument("--update", type=Path)
     parser.add_argument("--executable", default=shutil.which("chromium"))
     parser.add_argument("--access-only", action="store_true", help="Exercise storage changes after v1 install")
+    parser.add_argument("--backend", choices=["opfs", "idb"], default="opfs")
     signed_notes.arguments(parser)
     args = parser.parse_args()
     signed_notes.verified(parser, args, upgrade=not args.access_only)
     args.out.mkdir(parents=True)
-    report = dict(errors=[], workers=[], requests=[], reviewSHA256=sha(args.site / "package-review.js"))
+    report = dict(errors=[], workers=[], requests=[], backend=args.backend, reviewSHA256=sha(args.site / "package-review.js"))
     try:
         with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
             with product["serve"](args.site, report["requests"]) as origin:
