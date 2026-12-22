@@ -372,18 +372,29 @@ impl Workspace {
             .is_ok_and(|connection| connection.allowed(&mut self.core))
     }
 
+    // Android's embedded article workflow does not opt into desktop role management.
+    // Use the same list for navigation, Apps controls and request admission.
+    fn reviewable_connections(&self) -> &'static [Link] {
+        if self.dashboard.android_connections() {
+            &[Link::Collect, Link::Save]
+        } else if self.dashboard.provider_management() {
+            &Link::ALL
+        } else {
+            &[]
+        }
+    }
+
     // Only suggest a connection the user can review here. Keep identities
     // and confirmation state inside Apps, even when Board is mounted on Home.
     pub(super) fn blocked_connection(&mut self) -> Option<Link> {
         if self.dashboard.section != Section::Home
-            || !self.dashboard.provider_management()
             || self.access.policy.is_none()
             || self.access.retry_revoke.is_some()
         {
             return None;
         }
         let board = self.active == BOARD || self.companion() == Some(BOARD);
-        Link::ALL.into_iter().find(|&link| {
+        self.reviewable_connections().iter().copied().find(|&link| {
             ((board && link != Link::BooksCollect) || (link == Link::Collect && self.active == READER) || (link == Link::BooksCollect && self.active == BOOKS))
                 && self
                     .connection(link)
@@ -395,11 +406,15 @@ impl Workspace {
         let mut rows = Vec::new();
         let mut review_visible = false;
         let mut retry = None;
+        let controls = self.reviewable_connections();
         for link in Link::ALL {
+            if !controls.is_empty() && !controls.contains(&link) {
+                continue;
+            }
             let Ok(connection) = self.connection(link) else {
                 continue;
             };
-            if self.dashboard.provider_management()
+            if controls.contains(&link)
                 && self.access.retry_revoke.as_ref() == Some(&connection)
             {
                 retry = Some(link);
@@ -428,7 +443,7 @@ impl Workspace {
         }
         json!({
             "links": rows,
-            "available": self.dashboard.provider_management() && self.access.policy.is_some()
+            "available": !controls.is_empty() && self.access.policy.is_some()
                 && self.access.retry_revoke.is_none(),
             "unreadable": self.access.policy.is_none(),
             "retryRevoke": retry,
@@ -440,7 +455,7 @@ impl Workspace {
         link: Link,
         change: Change,
     ) -> Result<(String, ProviderAccessRequest), String> {
-        if !self.dashboard.provider_management() || self.access.policy.is_none() {
+        if !self.reviewable_connections().contains(&link) || self.access.policy.is_none() {
             return Err(DENIED.into());
         }
         // Expire an observed withdrawal even if a new frame has not yet

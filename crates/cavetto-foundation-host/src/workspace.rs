@@ -69,6 +69,8 @@ pub struct DesktopContext {
     pub catalog_incomplete: bool,
     /// Set by a trusted host capable of distinguishing OS input from RPCs.
     pub provider_access_available: bool,
+    /// Embedded Android Foundation can review its article links with verified native input.
+    pub android_connections_available: bool,
     /// Preflight for offering an optional role update. Grants no authority.
     pub file_picker_available: bool,
     pub installed: Vec<InstalledSummary>,
@@ -194,6 +196,10 @@ fn read_preferences(core: &Core) -> Result<Preferences, String> {
 impl Dashboard {
     pub(super) fn has_native_picker(&self) -> bool {
         self.context.file_picker_available
+    }
+
+    pub(super) fn android_connections(&self) -> bool {
+        self.context.platform == "android" && self.context.android_connections_available
     }
 
     pub(super) fn provider_management(&self) -> bool {
@@ -335,6 +341,7 @@ impl Workspace {
             && previous.manager_available == current.manager_available
             && previous.control_available == current.control_available
             && previous.provider_access_available == current.provider_access_available
+            && previous.android_connections_available == current.android_connections_available
             && previous.file_picker_available == current.file_picker_available
             && previous.platform == current.platform
         {
