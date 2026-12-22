@@ -29,6 +29,7 @@ mod book_search_tests;
 mod providers;
 mod reading;
 mod save;
+pub mod save_mounts;
 mod storage;
 mod workspace;
 use cavetto_scene_mutation::{

@@ -32,3 +32,31 @@ cargo run --locked -p cavetto-foundation-host --example library -- dist
 ## 关联契约
 
 参见[运行时与 Core](../../docs/specs/runtime-and-core.md)、[文章保存](../../docs/product/features/FTR-ECO-003-article-save.md)及[架构图](../../docs/ARCHITECTURE_MAP.zh-CN.md)。项目分层和允许的依赖方向由[架构策略](../../docs/architecture-policy.json)约束。
+
+### Verified Native Save mounts
+
+The opt-in [Save mount input](src/save_mounts.rs) accepts stopped, stable, preinstalled
+signed Core releases. A trusted Native caller supplies the complete signed envelope
+and its existing publisher pin for Board and for each receiver. The
+signature covers the Core manifest and the executable UTF-8 JavaScript
+payload. Board retains its bundled declarations except for the explicit
+Save v1 alternatives and release version. The provided receivers must match
+that set exactly, and each must declare Save v1 and file.picker. A digest
+without a pinned publisher signature cannot enter this path.
+
+`SaveMountInputs::activate` binds the verified releases to independent
+subjects, sandboxes, workers and presentation mounts in a single Core and
+Runtime. It returns Native-only surface handles and checks the selected
+provider's declaration and live mount on each resolution. Discovery and
+mounting issue no grants. Use the same exact subject for explicit invocation
+approval, destination confirmation and receipt ownership. Its `access_links`
+produces the Save rows for `workspace.access.links`. The choice correlates the
+current mount and approval epoch; a retired mount or revoked-and-restored
+grant cannot reuse the previous review. Close the mounts when their
+composition ends.
+
+This API does not add an installer, publisher pin, or SDK permission. The
+bundled eight-role launch and Apps page still use their existing stock Files
+composition. Integrating the opt-in mounts with Apps requires a trusted
+Native caller to supply the verified installation inputs and bind the
+selected surface through the existing review and save flow.

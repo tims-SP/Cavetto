@@ -162,6 +162,13 @@ impl Manifest {
         Ok(bytes)
     }
 
+    /// Inspect signed bytes by the same validation used at installation.
+    /// The trusted Host supplies the pin independently of the input. This
+    /// neither installs the package nor authorizes starting it.
+    pub fn inspect<'a>(bytes: &'a [u8], source: Source<'_>) -> Result<(Self, &'a [u8]), String> {
+        Self::unpack(bytes, source)
+    }
+
     pub(crate) fn unpack<'a>(
         bytes: &'a [u8],
         source: Source<'_>,
