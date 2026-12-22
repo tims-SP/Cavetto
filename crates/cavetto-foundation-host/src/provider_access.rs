@@ -447,7 +447,7 @@ impl Workspace {
     pub(super) fn refresh_connections(&mut self, runtime: &mut Runtime) -> Result<(), String> {
         // The Board VM can remain mounted off screen. Retire its projection of
         // Reader titles immediately, without waiting for the next navigation.
-        if let Some(mut state) = self.provider_payload(BOARD)? {
+        if let Some(mut state) = self.board_provider_payload(runtime)? {
             state["theme"] = json!(self.dashboard.theme());
             self.update(runtime, BOARD, state)?;
         }

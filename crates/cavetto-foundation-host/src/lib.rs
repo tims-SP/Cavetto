@@ -304,6 +304,7 @@ enum Action {
         id: String,
     },
     RetryBoard,
+    BoardWindow { intent: Value },
     BoardReadExcerpt {id:String, offset:usize},
     Collect {
         id: String,
@@ -645,6 +646,9 @@ pub struct Workspace {
     articles: Vec<Article>,
     board: BoardState,
     board_excerpt: Option<(String, usize)>,
+    board_protocol: Option<(Target, bool)>,
+    board_view: Option<Value>,
+    board_focus: Option<String>,
     active: usize,
     dashboard: workspace::Dashboard,
     access: provider_access::ProviderAccess,
@@ -784,6 +788,9 @@ impl Workspace {
                 articles: std::mem::take(&mut staged.articles),
                 board: state.board,
                 board_excerpt: None,
+                board_protocol: None,
+                board_view: None,
+                board_focus: None,
                 picker: None,
                 library: library::Library::default(),
                 active_task: None,
@@ -877,6 +884,9 @@ impl Workspace {
         self.feed = staged.feed;
         self.board = state.board;
         self.board_excerpt = None;
+        self.board_protocol = None;
+        self.board_view = None;
+        self.board_focus = None;
         self.active = staged.initial;
         self.dashboard.reset_navigation();
         self.snapshot = None;
@@ -1082,6 +1092,117 @@ impl Workspace {
             }
         }
         out
+    }
+
+    fn board_page(
+        &mut self,
+        runtime: &mut Runtime,
+        intent: Value,
+    ) -> Result<Option<Value>, String> {
+        if !self.permits_projection(BOARD) {
+            self.board_view = None;
+            return Err(provider_storage::DENIED.into());
+        }
+        let sharing = self.provider_allowed(provider_access::Link::Collect);
+        let can_save = self.provider_allowed(provider_access::Link::Save);
+        let books_sharing = self.provider_allowed(provider_access::Link::BooksCollect)
+            && self.permits_projection(BOOKS);
+        let BoardState::Snapshot { raw, .. } = &self.board else {
+            return Ok(None);
+        };
+        let target = self.apps[&BOARD].target;
+        let references = board_documents::view(runtime, target, raw.as_deref(), None)?;
+        let ids = references["articles"]
+            .as_array()
+            .ok_or("invalid Board references")?;
+        // Older explicit sources retain their bounded legacy path. The current
+        // local-feed contract supplies at most 64 actual Reader references.
+        if ids.len() > 64 {
+            return Ok(None);
+        }
+        let articles: Vec<_> = ids
+            .iter()
+            .filter_map(|id| {
+                self.articles
+                    .iter()
+                    .find(|article| sharing && id.as_str() == Some(article.id.as_str()))
+                    .map(|article| json!({"id":article.id,"title":article.title}))
+            })
+            .collect();
+        let books = if books_sharing {
+            self.apps
+                .get(&BOOKS)
+                .and_then(|owner| self.core.data_dir(&owner.subject).ok())
+                .and_then(|dir| BooksState::load(&dir).ok())
+        } else {
+            None
+        };
+        let excerpts: Vec<_> = self
+            .board
+            .as_slice()
+            .iter()
+            .filter_map(|id| {
+                let key = id.strip_prefix("excerpt:")?;
+                let snapshot = self.board.excerpt(id)?;
+                books
+                    .as_ref()
+                    .is_some_and(|state| state.has_excerpt_snapshot(key, snapshot))
+                    .then_some(key)
+            })
+            .collect();
+        let request = json!({"context":{"articles":articles,
+            "canSave":can_save,"readableExcerpts":excerpts},"intent":intent});
+        let view = board_documents::view(runtime, target, raw.as_deref(), Some(request))?;
+        self.board_view = Some(view.clone());
+        Ok(Some(view))
+    }
+
+    fn board_provider_payload(&mut self, runtime: &mut Runtime) -> Result<Option<Value>, String> {
+        if let Some(redacted) = self.denied_projection(BOARD) {
+            self.board_view = None;
+            return Ok(Some(redacted));
+        }
+        if self.board.unavailable() {
+            self.board_view = None;
+            return self.provider_payload(BOARD);
+        }
+        let target = self.apps[&BOARD].target;
+        if self.board_protocol.as_ref().map(|(current, _)| *current) != Some(target) {
+            self.board_view = None;
+            let supported = runtime
+                .message(target, &json!({"type":"board_list_protocol"}))
+                .is_ok_and(|reply| reply["version"] == 1);
+            self.board_protocol = Some((target, supported));
+        }
+        if self.board_protocol == Some((target, true)) {
+            let intent = self.board_focus.as_ref().map_or_else(
+                || json!({"kind":"refresh"}),
+                |id| json!({"kind":"refresh","focus":id}),
+            );
+            match self.board_page(runtime, intent) {
+                Ok(Some(view)) => {
+                    self.board_focus = None;
+                    let excerpt = self.board_excerpt.as_ref().and_then(|(id, offset)| {
+                        let visible = view["selected"]["id"] == *id && view["selected"]["canRead"] == true;
+                        if !visible { return None; }
+                        let text = self.board.excerpt(id)?["text"].as_str()?;
+                        let (part, next) = board_documents::fragment(text, *offset, 16 * 1024).ok()?;
+                        Some(json!({"id":id,"offset":offset,"next":next,"total":text.len(),"text":part}))
+                    });
+                    return Ok(Some(
+                        json!({"items":view["items"],"view":view,"excerpt":excerpt}),
+                    ));
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    self.board_view = None;
+                    return Ok(Some(json!({"items":[],"unavailable":true,
+                        "displayError":"Could not display this collection. Saved entries are unchanged. Check the current Board release."})));
+                }
+            }
+        }
+        self.board_view = None;
+        self.provider_payload(BOARD)
     }
 
     fn provider_payload(&mut self, index: usize) -> Result<Option<Value>, String> {
@@ -1360,7 +1481,8 @@ impl Workspace {
 
         let mut msgs: Vec<(Target, Value)> = Vec::new();
         for &idx in &sync_apps {
-            if let Some(mut payload) = self.provider_payload(idx)? {
+            let payload = if idx == BOARD { self.board_provider_payload(runtime)? } else { self.provider_payload(idx)? };
+            if let Some(mut payload) = payload {
                 if matches!(idx, IMAGES | BOOKS | VIDEO) {
                     self.library.suggest(&mut payload);
                 }
@@ -1517,8 +1639,24 @@ impl Workspace {
         self.finish_input(runtime, owner, first, request)
     }
 
-    fn finish_input(&mut self, runtime: &mut Runtime, owner: usize, first: &HostEvent, request: Value) -> Result<(), String> {
+    fn finish_input(&mut self, runtime: &mut Runtime, owner: usize, first: &HostEvent, mut request: Value) -> Result<(), String> {
         if !request.is_null() {
+            if owner == BOARD && (self.board_view.is_some() || request.get("boardCursor").is_some()) {
+                let operation = match request["action"].as_str() {
+                    Some("save_as") => Some("save"), Some("remove") => Some("remove"),
+                    Some("read_collected" | "board_read_excerpt") => Some("read"), _ => None,
+                };
+                if let Some(operation) = operation {
+                    if self.board_view.is_none() { return Err("Board view changed".into()); }
+                    let intent = json!({"kind":"use","cursor":request["boardCursor"],
+                        "sequence":request["boardSequence"],"id":request["id"],"action":operation});
+                    let view = self.board_page(runtime, intent)?.ok_or("Board paging unavailable")?;
+                    if view["accepted"] != true { return Err("Board view changed".into()); }
+                    if let Some(object) = request.as_object_mut() {
+                        object.remove("boardCursor"); object.remove("boardSequence");
+                    }
+                }
+            }
             let action: Action = serde_json::from_value(request).map_err(|e| e.to_string())?;
             self.check_library_gesture(owner, first, &action)?;
             if let Action::TitleAnchor { id } = action {
@@ -1572,7 +1710,22 @@ impl Workspace {
 
     fn change_board(&mut self, runtime: &mut Runtime, change: Value) -> Result<(), String> {
         let state_dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
-        self.board.commit_model(runtime, self.apps[&BOARD].target, &state_dir, change)
+        let focus = if change["type"] == "collect" {
+            change["entry"]["id"].as_str().map(|id| {
+                if change["entry"]["kind"] == "article" {
+                    id.to_owned()
+                } else {
+                    format!("excerpt:{id}")
+                }
+            })
+        } else {
+            None
+        };
+        self.board
+            .commit_model(runtime, self.apps[&BOARD].target, &state_dir, change)?;
+        self.board_focus = focus;
+        self.board_excerpt = None;
+        Ok(())
     }
 
     fn switch_skin_with_probe(
@@ -1748,6 +1901,11 @@ impl Workspace {
             }
             (READER, ReadProgress { id, page }) => {
                 self.read_progress(id, page)?;
+            }
+            (BOARD, BoardWindow { intent }) => {
+                if self.board_view.is_none() { return Err("Board paging unavailable".into()); }
+                let view = self.board_page(runtime, intent)?.ok_or("Board paging unavailable")?;
+                if view["accepted"] != true { self.status = "Board view changed. Check the selected entry and retry.".into(); }
             }
             (BOARD, RetryBoard) if self.board.unavailable() => {
                 let dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
@@ -2375,3 +2533,157 @@ mod input_tests;
 
 #[cfg(feature = "devtools")]
 mod paused;
+
+
+#[cfg(test)]
+mod board_pagination_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires current Foundation debug bundles; build --all --profile=debug first"]
+    fn compiled_native_board_pages_large_feed_and_retires_revoked_titles() -> Result<(), String> {
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let feed = temp.path().join("feed.xml");
+        let records = (0..64).map(|index| {
+            let prefix = format!("Entry {index:02} ");
+            let title = format!("{prefix}{}", "甲".repeat(1024 - prefix.chars().count()));
+            format!("<item><guid>entry-{index}</guid><title>{title}</title><description>Body {index}</description></item>")
+        }).collect::<String>();
+        fs::write(
+            &feed,
+            format!(
+                "<rss version=\"2.0\"><channel><title>Board pages</title>{records}</channel></rss>"
+            ),
+        )
+        .map_err(|error| error.to_string())?;
+        let home = temp.path().join("home");
+        fs::create_dir(&home).map_err(|error| error.to_string())?;
+        let mut runtime = Runtime::new(
+            temp.path().join("runtime"),
+            std::time::Duration::from_secs(30),
+        )?;
+        let mut app = Workspace::start(
+            &mut runtime,
+            Sources::load(&root.join("dist"), "debug", &feed)?,
+            home.clone(),
+        )?;
+        app.set_desktop_context(&mut runtime, DesktopContext {
+            platform: "linux".into(), provider_access_available: true, ..Default::default()
+        })?;
+        let ids: Vec<_> = app
+            .articles
+            .iter()
+            .take(40)
+            .map(|article| article.id.clone())
+            .collect();
+        for id in &ids {
+            app.apply(&mut runtime, READER, Action::Collect { id: id.clone() })
+                .map_err(|error| format!("collect reference {id}: {error}"))?;
+        }
+        let board_file = app
+            .core
+            .data_dir(&app.apps[&BOARD].subject)?
+            .join("board.json");
+        let original = fs::read(&board_file).map_err(|error| error.to_string())?;
+        let legacy = app
+            .provider_payload(BOARD)?
+            .ok_or("missing Board payload")?;
+        assert!(
+            legacy["displayError"].is_string(),
+            "fixture did not reach the old 120KiB guard"
+        );
+        let first = app
+            .board_provider_payload(&mut runtime)?
+            .ok_or("missing Board page")?;
+        assert_eq!(first["view"]["total"], 40);
+        assert_eq!(first["items"].as_array().map(Vec::len), Some(4));
+        assert!(
+            serde_json::to_vec(&first)
+                .map_err(|error| error.to_string())?
+                .len()
+                < 120 * 1024
+        );
+        assert_eq!(first["view"]["selected"]["id"], ids[39]);
+        let cursor = first["view"]["cursor"].clone();
+        let sequence = first["view"]["sequence"]
+            .as_u64()
+            .ok_or("missing sequence")?
+            + 1;
+        app.apply(
+            &mut runtime,
+            BOARD,
+            Action::BoardWindow {
+                intent: json!({
+                    "kind":"page","cursor":cursor,"sequence":sequence,"delta":1
+                }),
+            },
+        )?;
+        let next = app
+            .board_provider_payload(&mut runtime)?
+            .ok_or("missing next page")?;
+        assert_eq!(next["view"]["offset"], 4);
+        assert_eq!(
+            next["view"]["selected"]["id"], ids[39],
+            "paging silently changed selection"
+        );
+        let rejected = app
+            .board_page(
+                &mut runtime,
+                json!({"kind":"use","cursor":cursor,
+            "sequence":sequence+1,"id":ids[39],"action":"remove"}),
+            )?
+            .ok_or("missing rejection")?;
+        assert_eq!(rejected["accepted"], false);
+        app.apply(&mut runtime, BOARD, Action::BoardWindow { intent: json!({
+            "kind":"query","cursor":next["view"]["cursor"],"sequence":sequence+2,"query":"Entry 03 "
+        }) })?;
+        let filtered = app
+            .board_provider_payload(&mut runtime)?
+            .ok_or("missing filtered page")?;
+        assert_eq!(filtered["view"]["matched"], 1);
+        assert_eq!(filtered["items"][0]["id"], ids[3]);
+        assert_eq!(filtered["view"]["selected"]["id"], ids[39]);
+        assert_eq!(
+            fs::read(&board_file).map_err(|error| error.to_string())?,
+            original
+        );
+        app.apply(
+            &mut runtime,
+            SHELL,
+            Action::Workspace {
+                section: workspace::Section::Apps,
+            },
+        )?;
+        app.publish(&mut runtime).map_err(|error| format!("publish Apps before revoke: {error}"))?;
+        let button = "provider-collect-revoke";
+        let scene = app.scene();
+        let node = scene.find_by_public_id(button).ok_or("missing current revoke control")?;
+        let event: HostEvent = serde_json::from_value(json!({
+            "event_id":1,"event_type":"click","target_node_id":node,"public_id":button,
+            "window_id":"board-native-contract","scene_revision":scene.revision(),"phase":"target",
+            "value":null,"pointer_capture":false,"sequence":1,"timestamp_monotonic_ns":0
+        })).map_err(|error| error.to_string())?;
+        app.dispatch(&mut runtime, &[event])?;
+        let Some(DesktopRequest::ProviderAccess(request)) = app.take_desktop_request() else {
+            return Err("missing admitted revoke request".into());
+        };
+        app.apply_provider_access(&mut runtime, request)?;
+        let hidden = app
+            .board_provider_payload(&mut runtime)?
+            .ok_or("missing revoked page")?;
+        assert_eq!(hidden["view"]["selected"]["canRead"], false);
+        assert_eq!(hidden["view"]["matched"], 0);
+        assert_eq!(hidden["view"]["selected"]["title"], "Article unavailable");
+        assert!(hidden["items"].as_array().is_some_and(Vec::is_empty));
+        assert_eq!(
+            fs::read(&board_file).map_err(|error| error.to_string())?,
+            original
+        );
+        assert!(storage::files(&home)
+            .map_err(|error| error.to_string())?
+            .is_empty());
+        app.close(&mut runtime);
+        Ok(())
+    }
+}
