@@ -131,6 +131,12 @@ impl Workspace {
             self.media
                 .resume_images(&self.core, &self.apps[&role].subject, &lease)?;
         }
+        if role == BOOKS {
+            // A new projection lease may follow a revoke/regrant between polls.
+            self.media.defer_books();
+            self.media
+                .resume_books(&self.core, &self.apps[&role].subject, &lease)?;
+        }
         Ok(lease)
     }
 
@@ -153,6 +159,9 @@ impl Workspace {
         }
         if role == IMAGES {
             self.media.defer_images();
+        }
+        if role == BOOKS {
+            self.media.defer_books();
         }
         if let Some(revision) = revision {
             self.projections
@@ -184,6 +193,7 @@ impl Workspace {
                 return Err(DENIED.into());
             }
             (IMAGES, _) if self.media.images_deferred => return Err(DENIED.into()),
+            (BOOKS, _) if !self.permits_projection(BOOKS) => return Err(DENIED.into()),
             // Opening a decoder takes a separate cancellable stream lease.
             (VIDEO, Action::VideoPlay) => return Ok(None),
             _ if owns_private_data(owner) => owner,

@@ -27,6 +27,7 @@ pub(super) struct MediaState {
     // An inaccessible index must never be mistaken for a new, empty library.
     pub(super) images_deferred: bool,
     pub(super) books: BooksState,
+    pub(super) books_deferred: bool,
     pub(super) videos: VideosState,
 }
 
@@ -56,6 +57,31 @@ impl MediaState {
         Ok(())
     }
 
+    pub(super) fn defer_books(&mut self) {
+        self.books = BooksState::default();
+        self.books_deferred = true;
+    }
+
+    pub(super) fn resume_books(
+        &mut self,
+        core: &Core,
+        owner: &Subject,
+        lease: &AppStorageLease,
+    ) -> Result<(), String> {
+        if self.books_deferred {
+            if !lease.permits(owner) {
+                return Err(super::provider_storage::DENIED.into());
+            }
+            let books = BooksState::load(&core.data_dir(owner)?)?;
+            if !lease.permits(owner) {
+                return Err(super::provider_storage::DENIED.into());
+            }
+            self.books = books;
+            self.books_deferred = false;
+        }
+        Ok(())
+    }
+
     fn load(&mut self, index: usize, core: &Core, owner: &Subject) -> Result<(), String> {
         if index == IMAGES {
             self.defer_images();
@@ -64,9 +90,15 @@ impl MediaState {
             }
             return Ok(());
         }
+        if index == BOOKS {
+            self.defer_books();
+            if let Ok(lease) = core.hold_app_storage(owner, ()) {
+                self.resume_books(core, owner, &lease)?;
+            }
+            return Ok(());
+        }
         let dir = &core.data_dir(owner)?;
         match index {
-            BOOKS => self.books = BooksState::load(dir)?,
             VIDEO => self.videos = VideosState::load(dir)?,
             _ => return Err("not an optional application".into()),
         }
@@ -315,7 +347,7 @@ impl Workspace {
     ) -> Result<(), String> {
         match index {
             IMAGES => self.media.images = ImagesState::default(),
-            BOOKS => self.media.books = BooksState::default(),
+            BOOKS => self.media.defer_books(),
             VIDEO => self.media.videos = VideosState::default(),
             _ => return Err("not an optional application".into()),
         }
