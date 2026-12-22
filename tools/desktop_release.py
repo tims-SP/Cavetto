@@ -353,8 +353,21 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
         digest = build_media.digest(archive)
         (result / "SHA256SUMS").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
         out.mkdir(exist_ok=True)
-        if any(out.iterdir()):
+        if out.is_symlink() or any(out.iterdir()):
             raise ValueError("Desktop output directory changed")
-        for path in (archive, result / "SHA256SUMS"):
-            path.rename(out / path.name)
+        staged = archive.lstat()
+        delivered = archive.rename(out / archive.name)
+        try:
+            (result / "SHA256SUMS").rename(out / "SHA256SUMS")
+        except OSError:
+            # Leave a replacement or changed file alone if the output changed during the move.
+            try:
+                current = delivered.lstat()
+                if (os.path.samestat(staged, current)
+                        and current.st_size == staged.st_size
+                        and current.st_mtime_ns == staged.st_mtime_ns):
+                    delivered.unlink()
+            except FileNotFoundError:
+                pass
+            raise
         print(out / archive.name, digest)

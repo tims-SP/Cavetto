@@ -1,7 +1,10 @@
 """Archive and header fixtures only. No simulated desktop or platform signing."""
 import json
+import os
 from pathlib import Path
 import plistlib
+import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -175,6 +178,78 @@ class DesktopBuildTest(unittest.TestCase):
                 report = verify.verify_desktop_dir(unpacked, system, [arch])
                 self.assertEqual(report["binary_bytes"], len(header))
                 self.assertEqual((unpacked / desktop.EXE[system]).read_bytes(), header)
+
+    def test_failed_output_move_keeps_desktop_archive_retryable(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        version = "1.2.3"
+        manifest = self.root / "crates/cavetto-dev-host/Cargo.toml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(f'[package]\nversion = "{version}"\n', encoding="utf-8")
+        rename = Path.rename
+        for system, arch, header, extension in (
+                ("windows", "x86_64", pe(), "zip"),
+                ("macos", "arm64", macho(0x0100000C), "tar.gz")):
+            with self.subTest(system=system):
+                input_binary = self.root / "input"
+                input_binary.write_bytes(header)
+                out = self.root / system
+                out.mkdir()
+                out.chmod(0o750)
+                original_output = out.stat()
+                original_members = set(self.root.iterdir())
+                archive = out / f"Cavetto-{version}-{system}-{arch}-unsigned.{extension}"
+                sums = out / "SHA256SUMS"
+
+                def fail_output_move(source, destination):
+                    if destination == sums:
+                        raise OSError("injected desktop output move failure")
+                    return rename(source, destination)
+
+                def replace_archive_then_fail(source, destination):
+                    if destination == sums:
+                        replacement = self.root / "replacement"
+                        replacement.write_bytes(b"another writer's archive")
+                        replacement.replace(archive)
+                    return fail_output_move(source, destination)
+
+                with (patch.object(desktop, "ROOT", self.root),
+                      patch.dict(desktop.HOSTS, {system: sys.platform}),
+                      patch.object(desktop.subprocess, "check_output",
+                                   return_value=f"host: {desktop.TRIPLES[system][arch]}\n"),
+                      patch.object(desktop.subprocess, "run"),
+                      patch.object(desktop, "release_assets", return_value={}),
+                      patch.object(desktop, "build", return_value=input_binary),
+                      patch.object(desktop, "inspect_launch")):
+                    with patch.object(Path, "rename", fail_output_move):
+                        with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
+                            desktop.package(system, out, None)
+                    self.assertEqual(list(out.iterdir()), [])
+                    self.assertCountEqual(self.root.iterdir(), original_members)
+                    self.assertTrue(os.path.samestat(out.stat(), original_output))
+                    with patch.object(Path, "rename", replace_archive_then_fail):
+                        with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
+                            desktop.package(system, out, None)
+                    self.assertEqual(archive.read_bytes(), b"another writer's archive")
+                    self.assertFalse(sums.exists())
+                    archive.unlink()
+                    desktop.package(system, out, None)
+                    with self.assertRaisesRegex(ValueError, "empty desktop output directory"):
+                        desktop.package(system, out, None)
+                self.assertTrue(os.path.samestat(out.stat(), original_output))
+                self.assertEqual(stat.S_IMODE(out.stat().st_mode), stat.S_IMODE(original_output.st_mode))
+                self.assertCountEqual(out.iterdir(), (archive, sums))
+                self.assertEqual(sums.read_text("ascii"), f"{desktop.build_media.digest(archive)}  {archive.name}\n")
+                extracted = self.root / f"{system}-extracted"
+                shutil.unpack_archive(archive, extracted, filter="data" if system == "macos" else None)
+                root = extracted / ("Cavetto.app" if system == "macos" else "Cavetto")
+                notice = "Contents/Resources/README.txt" if system == "macos" else "README.txt"
+                self.assertEqual((root / desktop.EXE[system]).read_bytes(), header)
+                self.assertEqual((root / notice).read_text("utf-8").splitlines()[0], f"Cavetto {version}")
+                report = verify.verify_desktop_dir(root, system, [arch])
+                if system == "macos":
+                    self.assertEqual(report["version"], version)
 
     def test_command_refuses_wrong_os_or_option_before_build(self):
         from tools import desktop_release as desktop
