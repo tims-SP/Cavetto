@@ -28,11 +28,12 @@ use cavetto_scene_mutation::contract::{
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{Color, El};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(crate) struct InputState {
     menu_search: menu::Search,
+    secondary_starts: BTreeSet<u64>,
     generation: u64,
     scene: Scene,
     fields: BTreeMap<u64, fields::Field>,
@@ -56,6 +57,7 @@ impl InputState {
         } else if self.scene.same_snapshot(scene) {
             return;
         }
+        self.secondary_starts.clear();
         self.slider_preview.clear();
         // The preview belongs to the old Scene, but Android can still deliver
         // its terminal event after any number of intervening publications.
@@ -390,7 +392,7 @@ fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
 // Register a context action only at an explicit button. Rune handles pointer
 // capture, release outside, keyboard menus and touch holds. Never take a menu
 // from an embedded control, text selection or another application.
-fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
+fn context_action(view: &RuneView, node: &SceneNode, mut el: El) -> El {
     let id = node.id;
     if !view.scene.has_listener(id, "contextmenu") || !view.scene.input_path(id, id) {
         return el;
@@ -414,18 +416,43 @@ fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
     }
     let generation = view.generation;
     let scene = view.scene.clone();
-    el.on_secondary_press(move |view: &mut RuneView, point, tx| {
+    // Rune captures a rectangular target and delivers only the release point.
+    // Check the down point against the masks in its own frame, without taking
+    // capture or choosing a target on Rune's behalf.
+    let masked = crate::renderer::rounded_clips(view, id).next().is_some();
+    if masked {
+        el = el.on_any_press(move |view: &mut RuneView, button, p, tx| {
+            tx.live_only();
+            if button != rune::PointerButton::Secondary {
+                return;
+            }
+            view.inputs.secondary_starts.remove(&id);
+            if (0.0..p.w).contains(&p.x) && (0.0..p.h).contains(&p.y) {
+                crate::renderer::if_inside_rounded_clips(
+                    view,
+                    id,
+                    [p.window_x, p.window_y],
+                    tx,
+                    move |view, _| {
+                        view.inputs.secondary_starts.insert(id);
+                    },
+                );
+            }
+        });
+    }
+    el.on_secondary_press_local(move |view: &mut RuneView, p, tx| {
         if view.generation != generation || !view.scene.same_snapshot(&scene) {
             return;
         }
-        let point = [point.x, point.y];
-        let open = move |view: &RuneView, point| {
+        let point = [p.window_x, p.window_y];
+        let open = move |view: &mut RuneView, point| {
             view.emit(id, "contextmenu", |event| event.point = Some(point));
         };
         // Keyboard and accessibility requests use a synthetic edge anchor.
         if tx.press_clicks() == 0 {
             open(view, point);
-        } else {
+        } else if !masked || p.touch() || view.inputs.secondary_starts.remove(&id) {
+            // Rune turns a touch hold into down and up at the same origin.
             crate::renderer::if_inside_rounded_clips(view, id, point, tx, open);
         }
     })

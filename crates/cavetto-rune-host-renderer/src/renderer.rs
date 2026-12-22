@@ -11,7 +11,7 @@ use serde_json::Value;
 
 mod custom_paint;
 mod rounded_clip;
-pub(super) use rounded_clip::if_inside_rounded_clips;
+pub(super) use rounded_clip::{if_inside_rounded_clips, rounded_clips};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Type {
