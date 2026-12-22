@@ -1334,7 +1334,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     packageReview.onchange = () => { if (!closed) { catalogChanged = true; wake(); } };
     await packageReview.recover();
   }
-  let builtinAccess, builtinBundles;
+  let builtinAccess, builtinBundles, builtinWakeReady=false;
   const close = () => {
     if (closed) return;
     closed = true;
@@ -2815,7 +2815,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         read:()=>library.read(BUILTIN_ACCESS_KEY,undefined,BUILTIN_ACCESS_LIMIT),
         transact:(expected,next,guard)=>library.compareAndStore(BUILTIN_ACCESS_KEY,expected,next,BUILTIN_ACCESS_LIMIT,guard),
       },()=>({trusted:!closed,scope:section,identities:Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,builtinBundles[index])])),
-        actors:Object.fromEntries(APPS.map((role,index)=>[role,stopped(index) ? undefined : vms[index]]))}),wake);
+        actors:Object.fromEntries(APPS.map((role,index)=>[role,stopped(index) ? undefined : vms[index]]))}),()=>{if(builtinWakeReady)wake();});
       try {await builtinAccess.initialize();} catch {status="Books connection · Saved access could not be read. Retry in Apps.";}
     }
     workspace = Boolean(hasButton(vms[0], "nav-apps"));
@@ -2828,8 +2828,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       catch { prefsError = true; }
     }
     await updateReader();
+    const initial=await publish();
+    // The engine binds its wake owner only after foundation returns. Initial
+    // authority discovery is already included in this initial publication.
+    builtinWakeReady=true;
     return {
-      initial:await publish(), close, dispatch, recoverStopped,
+      initial, close, dispatch, recoverStopped,
       checkpoint:checkpointVideo,
       mediaFrame:() => { if (player.active) player.place(); },
       revokeMedia:() => { playbackChanged = true; player.revoke(); },
