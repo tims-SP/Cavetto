@@ -235,7 +235,6 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
     const current = access();
     return current && !current.unreadable && !current.available ? current.retryRevoke : null;
   };
-  const files = () => props.state.workspace?.apps.find(app => app.name === "files");
   const sharing = () => links().some(link => (link.capability === "collect" || link.capability === "books_collect") && link.allowed);
   const scopedLinks = createMemo(() => links().filter(link => !props.app || related(link, props.app.id)));
   const choices = createMemo(() => scopedLinks().filter(link => link.capability === "save"));
@@ -313,6 +312,9 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           const prefix = "provider-" + link.capability + "-";
           const choice = saveChoice(link);
           const recipient = link.provider === "file-manager" ? "Files" : link.provider;
+          // The running Files slot may belong to a previously selected offer.
+          const releaseVersion = "releaseVersion" in link ? link.releaseVersion : undefined;
+          const generation = "generation" in link ? link.generation : undefined;
           const mountedFiles = choice && link.provider === "file-manager";
           const canRevoke = () => collect || access()?.links.filter(row => row.capability === "save" && row.allowed).length === 1;
           let decided = false;
@@ -342,18 +344,19 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
               <row gap={8} align="center" flexWrap={true}>
                 <column width={300} minWidth={0} flexGrow={1} flexShrink={1} gap={4}>
                   <Heading level={3}>{editing ? "Board article editing" : books ? "Books to Board" : collect ? "Reader to Board" : "Board to " + recipient}</Heading>
-                  <Show when={!collect && link.provider === "file-manager" && (choice || link.confirming) && files()}
+                  <Show when={!collect}
                     fallback={
                       <label color={theme().muted} fontSize={13}>
                         {editing ? "Private Board storage" : link.caller + " → " + link.provider + " · " + link.capability + " v" + link.version}
                       </label>
                     }>
-                    {app => (
-                      <label id="provider-save-recipient" width="full" color={theme().ink} fontSize={13}>
-                        {["Save v1", link.provider, providerVersion(app()), runtimeIdentity(app())]
-                          .filter(Boolean).join(" · ")}
-                      </label>
-                    )}
+                    <label id="provider-save-recipient" width="full" color={theme().ink} fontSize={13}>
+                      {["Save v" + link.version, link.provider,
+                        typeof releaseVersion === "number" && Number.isSafeInteger(releaseVersion) && releaseVersion >= 0
+                          ? "Version " + releaseVersion : undefined,
+                        typeof generation === "string" && generation ? "Generation " + generation : undefined,
+                      ].filter(Boolean).join(" · ")}
+                    </label>
                   </Show>
                 </column>
                 <label id={prefix + "status"} color={theme().ink} fontSize={13}>

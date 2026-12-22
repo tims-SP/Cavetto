@@ -35,10 +35,13 @@ for (const bundle of ["shell", "shell-deck"]) {
     sharing = true, running = true, retryRevoke?: "collect" | "save") {
     text.length = 0;
     ids.clear();
-    const apps = [{ name: "board", running: true }, { name: "files", version: 7, generation, running }];
+    const apps = [
+      { name: "board", running: true },
+      { name: "files", version: 7, generation, running },
+    ];
     const links = [
       { capability: "collect", caller: "feed-reader", provider: "staging-board", version: 1, allowed: sharing },
-      { ...save, choice: [...choice], confirming, allowed },
+      { ...save, choice: [...choice], releaseVersion: 7, generation, confirming, allowed },
     ];
     const workspace = { section: "apps", platform: "linux", theme: "dark", apps, installed: [],
       access: { available: !retryRevoke, unreadable: false, links, retryRevoke } };
@@ -98,15 +101,17 @@ for (const bundle of ["shell", "shell-deck"]) {
     capability: "board_edit", version: 1, caller: "staging-board", provider: "staging-board",
     allowed: false, confirming: false, available: true,
   };
-  function receiveOffers(offers: readonly (typeof a | typeof editor)[],
-    policy: { available?: boolean; unreadable?: boolean; retryRevoke?: "save" } = {}) {
+  type SaveOffer = Omit<typeof a, "choice"> & { choice?: number[]; releaseVersion?: number; generation?: string };
+  function receiveOffers(offers: readonly (SaveOffer | typeof editor)[],
+    policy: { available?: boolean; unreadable?: boolean; retryRevoke?: "save" } = {},
+    files = { name: "files", version: 0, generation: "ab123456", bundled: true, running: true }) {
     text.length = 0;
     ids.clear();
     scene.__cavettoReceive({ type: "state", value: {
       selected: "board", skin: bundle === "shell" ? "columns" : "deck",
       workspace: {
         section: "apps", platform: "linux", theme: "dark", installed: [],
-        apps: [{ name: "board", running: true }, { name: "files", version: 7, running: true }],
+        apps: [{ name: "board", running: true }, files],
         access: { available: true, unreadable: false, links: offers, ...policy },
       },
     } });
@@ -228,6 +233,69 @@ for (const bundle of ["shell", "shell-deck"]) {
   assert.ok(!ids.has("provider-save-allow"), bundle + " must require a new selection after the provider returns");
   click("provider-save-choice-1");
   click("provider-save-allow", request({ select: replacement.choice }));
+
+  // A signed receiver can still occupy the Files role after its approval
+  // is revoked. That role's release metadata cannot identify the next offer.
+  const signedA = { ...a, releaseVersion: 1, generation: "a1234567" };
+  const signedB = { ...b, releaseVersion: 2, generation: "b709aead" };
+  receiveOffers([signedA, signedB]);
+  drain(null);
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: second }));
+  receiveOffers([signedA, { ...signedB, confirming: true }]);
+  drain(null);
+  const bConfirm = ids.get("provider-save-confirm");
+  assert.ok(bConfirm);
+  const bLabel = text.includes("Save v1 · org.example.archive · Version 2 · Generation b709aead");
+  click("provider-save-confirm", request("confirm"));
+
+  const signedBSlot = { name: "files", version: 2, generation: "b709aead", bundled: false, running: true };
+  receiveOffers([signedA, { ...signedB, choice: replacement.choice, allowed: true }], {}, signedBSlot);
+  drain(null);
+  click("provider-save-revoke", request("revoke"));
+  const revokedB = { ...signedB, choice: Array.from({ length: 32 }, () => 85) };
+  receiveOffers([signedA, revokedB], {}, signedBSlot);
+  drain(null);
+  click("provider-save-choice-0");
+  click("provider-save-allow", request({ select: first }));
+  receiveOffers([{ ...signedA, confirming: true }, revokedB], {}, signedBSlot);
+  click("provider-save-confirm", null, bConfirm);
+  const aLabel = "Save v1 · file-manager";
+  assert.ok(text.includes(aLabel + " · Version 1 · Generation a1234567"), bundle + " must label A without B's Files release");
+  assert.ok(!text.includes(aLabel + " · Version 2 · Generation b709aead"));
+  assert.ok(bLabel, bundle + " must disclose B's own release before confirmation");
+  const aConfirm = ids.get("provider-save-confirm");
+  assert.ok(aConfirm);
+
+  const nextA = { ...signedA, generation: "a7654321", choice: Array.from({ length: 32 }, () => 86) };
+  const nextB = { ...revokedB, generation: "b7654321", choice: Array.from({ length: 32 }, () => 87) };
+  receiveOffers([nextA, nextB], {}, signedBSlot);
+  click("provider-save-confirm", null, aConfirm);
+  assert.ok(!ids.has("provider-save-allow"));
+  click("provider-save-choice-0");
+  click("provider-save-allow", request({ select: nextA.choice }));
+  receiveOffers([{ ...nextA, confirming: true }, nextB], {}, signedBSlot);
+  drain(null);
+  assert.ok(text.includes(aLabel + " · Version 1 · Generation a7654321"));
+  click("provider-save-confirm", request("confirm"));
+  receiveOffers([{ ...nextA, allowed: true }, nextB], {}, signedBSlot);
+  drain(null);
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: nextB.choice }));
+  receiveOffers([{ ...nextA, allowed: true }, { ...nextB, confirming: true }], {}, signedBSlot);
+  drain(null);
+  assert.ok(text.includes("Save v1 · org.example.archive · Version 2 · Generation b7654321"));
+  click("provider-save-confirm", request("confirm"));
+
+  // Legacy Native and Web offers can both lack release metadata.
+  const legacy = { ...save, confirming: false, allowed: false };
+  for (const only of [a, legacy]) {
+    receiveOffers([only], {}, signedBSlot);
+    drain(null);
+    assert.ok(text.includes(aLabel));
+    assert.ok(!text.some(label => label.startsWith(aLabel + " · ")));
+    click("provider-save-allow", request(only === a ? { select: first } : "allow"));
+  }
 
   // Leaving the local Connections review cancels it even when a press on the
   // previous confirmation is already queued. This is not a revocation check.
