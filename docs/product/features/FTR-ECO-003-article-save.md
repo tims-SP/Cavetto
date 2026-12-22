@@ -19,6 +19,8 @@ On the Board, choose Open in Reader. This button is disabled when Reader sharing
 
 On the native Foundation host, **Titles** scrolls when more than four unfiltered articles are available. Closing and reopening the list or clearing a search restores the last viewed range by article ID. On orderly exit or reload, Reader saves that ID separately from the reading page. If the article disappears, the list shows the current selection or its first entries. An explicit `--feed` uses a separate position. Hosts without this capability retain manual paging.
 
+Web temporary feeds keep their reading position only in the current coordinator session. They neither load nor overwrite the ordinary `reader-progress.json` checkpoint. Reopening a temporary source starts fresh; no cross-process temporary-source restoration is promised. Its body and source URI are not added to checkpoint storage. The compiled/module regression in `tests/ts/run-reader-progress.ts` is connected through the existing Foundation shell check; it uses isolated memory storage and does not establish browser persistence or native-window acceptance.
+
 ## Finding a passage
 
 Choose **Find text** in Reader to search the bodies of all readable articles in the current feed. **Titles** searches titles only. Typing and clearing leave the current article and page in place. **Matches** counts matching pages, including the current page. A phrase spanning two pages counts on the page where it starts. Repeated occurrences on one page count once.

@@ -129,12 +129,22 @@ function verifyReader() {
   const { update, act, operations, warnings, created } = provider("feed-reader");
   update({ articles: [a], trackProgress: true, progress: { id: "gone", page: 3 } });
   assert.ok(!created("article-resume") && !created("article-next") && !created("article-prev"));
+  const oldBody = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "article-body")?.[1];
+  assert.equal(typeof oldBody, "number");
   update({ articles: [a, b], trackProgress: true, progress: { id: "b", page: 2 } });
   assert.ok(!created("article-resume"));
   update({ articles: [a, b], trackProgress: true, progress: { id: "b", page: 1 } });
   assert.ok(created("article-resume"));
   act("article-resume", { action: "read_progress", id: "b", page: 1 });
-  assert.ok(operations.some(op => op[0] === "text" && op[2] === "beta-2"));
+  const newBody = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "article-body")?.[1];
+  assert.equal(typeof newBody, "number");
+  assert.notEqual(newBody, oldBody, "Resume must create a new body selection identity");
+  assert.ok(operations.some(op => op[0] === "remove" && op[2] === oldBody), "retire the old selection node");
+  assert.ok(operations.some(op => op[0] === "attr" && op[1] === newBody && op[2] === "selectable" && op[3] === true));
+  const text = operations.find(op => op[0] === "create" && op[2] === "text" && op[4] === "beta-2")?.[1];
+  assert.equal(typeof text, "number");
+  assert.ok(operations.some(op => op[0] === "insert" && op[1] === newBody && op[2] === text),
+    "the new active body must contain the exact resumed page");
   act("article-page-prev", { action: "read_progress", id: "b", page: 0 });
   act("article-page", { action: "read_progress", id: "b", page: 1 });
   act("article-next", { action: "read_progress", id: "a", page: 0 });
@@ -1031,3 +1041,6 @@ verify("shell-deck");
   assert.deepEqual(reader.warnings,[]);
 }
 console.log("FOUNDATION_SHELL_NAVIGATION_OK");
+
+// Keep ordinary/session checkpoint isolation in the existing compiled Reader gate.
+await import("./run-reader-progress.js");
