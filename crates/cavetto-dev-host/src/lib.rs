@@ -15,6 +15,7 @@ pub use cavetto_scene_mutation::ui_backend::{
     UiDispatchResult as HostDispatchResult, UiEventSink, UiHostState as SharedHostState,
     UiInputJob as HostInputJob, UiMotionCommand as MotionHostCmd,
 };
+use cavetto_evidence_store::ExecutionContext;
 use cavetto_scene_mutation::Scene;
 use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
@@ -22,6 +23,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
+#[cfg(feature = "devtools")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "control-server")]
@@ -183,7 +186,56 @@ fn percentile_us(sorted: &[u64], pct: f64) -> u64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
+/// Marks a trusted dispatch retired on every return path, including timeouts.
+#[cfg(feature = "devtools")]
+#[derive(Default)]
+struct InputTraceLifetime(Arc<AtomicBool>);
+
+#[cfg(feature = "devtools")]
+impl Drop for InputTraceLifetime {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(feature = "devtools")]
+struct TracedInputSink {
+    queue: JsQueue,
+    permit: UiInputPermit,
+    retired: Arc<AtomicBool>,
+    context: ExecutionContext,
+}
+
+#[cfg(feature = "devtools")]
+impl UiEventSink for TracedInputSink {
+    fn dispatch_events(
+        &self,
+        generation: u64,
+        events: Vec<HostEvent>,
+        reply: Option<Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        let reply = reply.ok_or("traced input requires a dispatch receipt")?;
+        self.queue.send(JsCmd::TracedInput {
+            generation,
+            events,
+            reply,
+            permit: self.permit.clone(),
+            retired: self.retired.clone(),
+            context: self.context.clone(),
+        })
+    }
+}
+
 pub enum JsCmd {
+    #[cfg(feature = "devtools")]
+    TracedInput {
+        generation: u64,
+        events: Vec<HostEvent>,
+        reply: Sender<Result<(), String>>,
+        permit: UiInputPermit,
+        retired: Arc<AtomicBool>,
+        context: ExecutionContext,
+    },
     /// Reflect a real control transport attachment in the desktop dashboard.
     ControlAttached(bool),
     /// A desktop window command, never a HostEvent or a trusted activation.
@@ -481,6 +533,14 @@ impl HostDriver for LiveBridge {
     }
 
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+        self.dispatch_traced_host_input(req, None)
+    }
+
+    fn dispatch_traced_host_input(
+        &self,
+        req: &HostInputRequest,
+        context: Option<&ExecutionContext>,
+    ) -> Result<HostInputOutcome, String> {
         // Wait for named hitboxes to catch up without blocking the UI. Pointer
         // input uses the visible snapshot. Neither may cross a generation.
         let (frame_before, rev_before, generation) = {
@@ -502,11 +562,30 @@ impl HostDriver for LiveBridge {
         let (reply_tx, reply_rx) = mpsc::channel();
         let deadline = Instant::now() + Duration::from_secs(5);
         let permit = UiInputPermit::until(deadline);
+        #[cfg(feature = "devtools")]
+        let trace = context
+            .filter(|_| self.framework == "redux" && self.profile == "debug")
+            .map(|context| (context, InputTraceLifetime::default()));
+        #[cfg(feature = "devtools")]
+        let sink = trace.as_ref().map(|(context, lifetime)| {
+            Arc::new(TracedInputSink {
+                queue: self.js_tx.clone(),
+                permit: permit.clone(),
+                retired: lifetime.0.clone(),
+                context: (*context).clone(),
+            }) as Arc<dyn UiEventSink>
+        });
+        #[cfg(not(feature = "devtools"))]
+        let sink = {
+            let _ = context;
+            None
+        };
         self.host_input_tx
             .try_send(HostInputJob {
                 permit: permit.clone(),
                 req: req.clone(),
                 generation,
+                sink,
                 reply: reply_tx,
             })
             .map_err(|_| "host window unavailable for host.input".to_string())?;
@@ -1444,9 +1523,9 @@ fn start_configured(
     if framework == "redux" && profile == "debug" {
         let weak = Arc::downgrade(&runtime);
         let subject = runtime.session_snapshot().app_id;
-        *dependency.lock() = Some(Arc::new(move |generation, port| {
+        *dependency.lock() = Some(Arc::new(move |generation, port, parent| {
             weak.upgrade().ok_or_else(|| "DEPENDENCY_CONTEXT_CLOSED".to_string())?
-                .consume_controlled_dependency(&subject, generation, port)
+                .consume_input_dependency(&subject, generation, port, parent)
         }));
         js_tx.send(JsCmd::DebugSync)?;
     }

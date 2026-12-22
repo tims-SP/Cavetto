@@ -1320,6 +1320,19 @@ impl Runtime {
         self.lookup_mut(target)?.dispatch(events)
     }
 
+    /// Dispatch one native Debug input and take the dependency requests on each
+    /// side of the synchronous listener, before the VM runs pending jobs.
+    #[cfg(feature = "devtools")]
+    pub fn dispatch_with_dependency_calls(
+        &mut self,
+        target: Target,
+        events: &[HostEvent],
+    ) -> Result<[String; 2], String> {
+        let payload = encode_events(self.scene(target)?, events)?;
+        let result = self.turn(target, Input::DependencyEvents(payload))?;
+        serde_json::from_str(&result).map_err(|error| error.to_string())
+    }
+
     /// Execute one benchmark step in the live standalone benchmark bundle (`__cavettoDispatchEvent`).
     pub fn dispatch_bench_step(&mut self, target: Target, event: &HostEvent) -> Result<(), String> {
         let _ = self.scene(target)?;

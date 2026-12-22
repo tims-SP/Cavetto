@@ -138,6 +138,8 @@ pub struct UiInputJob {
     pub permit: UiInputPermit,
     pub req: UiInputRequest,
     pub generation: u64,
+    /// Optional per-job sink for trusted context carried by an injected input.
+    pub sink: Option<Arc<dyn UiEventSink>>,
     pub reply: Sender<Result<UiDispatchResult, String>>,
 }
 
