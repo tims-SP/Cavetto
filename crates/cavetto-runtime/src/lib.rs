@@ -4539,7 +4539,10 @@ impl CavettoRuntime {
                 }
                 let steps = expand_gesture_steps(&spec);
                 let mut receipts = Vec::with_capacity(steps.len());
-                let step_sleep = if spec.duration_ms > 0 && steps.len() > 1 {
+                let step_sleep = if spec.kind == "long_press" {
+                    // Two edges delimit the hold; holdMs is not a HostInputRequest field.
+                    spec.duration_ms.max(450)
+                } else if spec.duration_ms > 0 && steps.len() > 1 {
                     spec.duration_ms / (steps.len() as u64)
                 } else {
                     0
@@ -5435,6 +5438,7 @@ mod tests {
         ownership: Mutex<std::collections::VecDeque<Value>>,
         motion: Mutex<cavetto_motion::MotionDomain>,
         clicks: Mutex<u64>,
+        gesture_dispatch_times: Mutex<Vec<(String, std::time::Instant)>>,
         supports_debug: bool,
         generation: Mutex<u64>,
         paint_confirmed: bool,
@@ -5475,6 +5479,7 @@ mod tests {
                 ownership: Mutex::default(),
                 motion: Mutex::new(cavetto_motion::MotionDomain::default()),
                 clicks: Mutex::new(0),
+                gesture_dispatch_times: Mutex::new(Vec::new()),
                 supports_debug,
                 generation: Mutex::new(1),
                 paint_confirmed: true,
@@ -5544,6 +5549,7 @@ mod tests {
             crate::visual::encode_rgba_png(&image::RgbaImage::new(1, 1))
         }
         fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+            self.gesture_dispatch_times.lock().push((req.action.clone(), std::time::Instant::now()));
             use cavetto_scene_mutation::ui_backend::UiInputPermit;
             match req.target_id.as_deref() {
                 Some("expired") => return Err(UiInputPermit::EXPIRED.into()),
@@ -9143,6 +9149,73 @@ mod tests {
         });
         assert_eq!(fl_dump["ok"], true);
         assert!(fl_dump["data"]["count"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    fn long_press_change_preserves_drag_and_unsupported_gestures() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "drag-lease".into(), principal_id: "drag-agent".into(),
+            lease_epoch: None, method: "session.lease.acquire".into(),
+            params: json!({"role": "controller"}),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        for kind in ["drag", "swipe", "pinch", "multitouch"] {
+            host.gesture_dispatch_times.lock().clear();
+            let result = rt.handle_request(RuntimeRequest {
+                request_id: kind.into(), principal_id: "drag-agent".into(),
+                lease_epoch: Some(epoch), method: "gesture.trajectory".into(),
+                params: json!({"kind": kind, "target_id": "save-btn", "start": [30, 35],
+                    "end": [35, 35], "steps": 4, "duration_ms": 100}),
+            });
+            let events = host.gesture_dispatch_times.lock();
+            if kind == "drag" || kind == "swipe" {
+                assert_eq!(result["ok"], true, "{result}");
+                let actions: Vec<_> = events.iter().map(|(action, _)| action.as_str()).collect();
+                assert_eq!(actions, ["pointer_down", "pointer_move", "pointer_move", "pointer_move", "pointer_up"]);
+                let span = events.last().unwrap().1.duration_since(events[0].1);
+                assert!(span >= std::time::Duration::from_millis(80));
+                eprintln!("{kind} dispatch_span_us={}", span.as_micros());
+            } else {
+                assert_eq!(result["ok"], false, "{result}");
+                assert!(events.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn long_press_holds_between_real_host_dispatches() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "hold-lease".into(), principal_id: "hold-agent".into(),
+            lease_epoch: None, method: "session.lease.acquire".into(),
+            params: json!({"role": "controller"}),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let mut failures = Vec::new();
+        for duration_ms in [0_u64, 225, 450, 900] {
+            host.gesture_dispatch_times.lock().clear();
+            let start = std::time::Instant::now();
+            let result = rt.handle_request(RuntimeRequest {
+                request_id: format!("hold-{duration_ms}"), principal_id: "hold-agent".into(),
+                lease_epoch: Some(epoch), method: "gesture.trajectory".into(),
+                params: json!({"kind": "long_press", "target_id": "save-btn",
+                    "start": [30, 35], "duration_ms": duration_ms}),
+            });
+            assert_eq!(result["ok"], true, "{result}");
+            let events = host.gesture_dispatch_times.lock();
+            assert_eq!(events.len(), 2);
+            assert_eq!(events[0].0, "pointer_down");
+            assert_eq!(events[1].0, "pointer_up");
+            let span = events[1].1.duration_since(events[0].1);
+            let minimum = std::time::Duration::from_millis(duration_ms.max(450));
+            eprintln!("long_press requested_ms={duration_ms} dispatch_span_us={} rpc_elapsed_us={} minimum_ms={}",
+                span.as_micros(), start.elapsed().as_micros(), minimum.as_millis());
+            if span < minimum { failures.push(duration_ms); }
+        }
+        assert!(failures.is_empty(), "short long_press durations: {failures:?}");
     }
 
     #[test]
