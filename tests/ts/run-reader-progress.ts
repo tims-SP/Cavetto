@@ -1,0 +1,123 @@
+// Spec: docs/product/features/FTR-ECO-003-article-save.md
+// Compiled Reader + actual Web coordinator blocks; storage is an isolated Map.
+// This does not claim browser OPFS, native Host input or rendered frames.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { debugBundle } from "./foundation-bundle.js";
+
+const web = readFileSync("platforms/web/cavetto-foundation.js", "utf8");
+function block(start: string, end: string) {
+  const from = web.indexOf(start);
+  const to = web.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, start);
+  return web.slice(from, to);
+}
+interface Position { id: string; page: number }
+interface Article { id: string; title: string; pages: string[] }
+const saved = new Map<string, Position>();
+const writes: string[] = [];
+const paths: { statePath: (key: string) => string[] } = vm.runInNewContext(
+  block("const STATE_PATHS =", "async function directoryPath(") + "\n({statePath})");
+const library = {
+  async read(key: string, fallback: null) {
+    paths.statePath(key); // Enforce the real private-state allowlist too.
+    return structuredClone(saved.get(key) ?? fallback);
+  },
+  async store(key: string, value: Position) {
+    paths.statePath(key);
+    saved.set(key, structuredClone(value));
+    writes.push(key);
+  },
+};
+const { file, source } = debugBundle("feed-reader");
+async function open(feedSource: "local" | "override", articles: Article[]) {
+  const operations: unknown[][] = [];
+  const context: Record<string, unknown> & {
+    __cavettoReceive?: (message: { type: string; value?: unknown }) => string;
+    __cavettoDispatchEvent?: (event: { publicId: string; eventType: string }) => void;
+    __cavettoTick?: () => void;
+  } = { console, setTimeout, clearTimeout, queueMicrotask,
+    cavettoEmit(batch: string) { operations.push(...JSON.parse(batch)); } };
+  vm.runInNewContext(source, context, {filename: file});
+  const { __cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick } = context;
+  assert.ok(receive && dispatch && tick);
+  const host: { updateReader: () => void; apply: (owner: number, request: unknown) => Promise<void> } =
+    await vm.runInNewContext("(async () => {\n" +
+      block("  function validProgress(", "  if (profile ===") +
+      block("  function updateReader(", "  async function readSelection(") +
+      block("  async function apply(owner", "  async function applyImages(") +
+      "\nreturn {updateReader, apply};})()", {
+      entries: new Map(articles.map(reader => [reader.id, {reader}])), feedSource, library,
+      state(_index: number, value: unknown) { receive({type: "state", value}); },
+      feedRevision: 0, canOpenFeed: false, feedTask: null, opmlTask: null, opmlBusy: false,
+      feedStatus: "", boot: {}, canOpenOpml: false, opmlCatalog: {}, opmlPreview: null,
+      opmlUnavailable: false, opmlStatus: "", status: "Ready",
+    });
+  host.updateReader();
+  await tick();
+  function contains(text: string) {
+    return operations.some(op => (op[0] === "text" && op[2] === text)
+      || (op[0] === "create" && op[2] === "text" && op[4] === text));
+  }
+  return {
+    contains,
+    resumeAvailable: operations.some(op => op[0] === "attr" && op[2] === "id" && op[3] === "article-resume"),
+    async click(publicId: string, expected: Position) {
+      operations.length = 0;
+      dispatch({publicId, eventType: "click"});
+      await tick();
+      const request: unknown = JSON.parse(receive({type: "drain"}));
+      assert.deepEqual(request, {action: "read_progress", ...expected}, publicId);
+      await host.apply(1, request);
+      host.updateReader();
+      await tick();
+    },
+  };
+}
+const ordinary = [
+  {id: "first", title: "Ordinary first", pages: ["Ordinary first page"]},
+  {id: "shared", title: "Ordinary second", pages: ["Ordinary two / 1", "Ordinary two / 2", "Ordinary two / 3"]},
+];
+// Reuse the ID deliberately, with different text, titles and page count.
+const temporary = [
+  {id: "first", title: "Temporary first", pages: ["Temporary first page"]},
+  {id: "shared", title: "Temporary second", pages: ["Temporary two / 1", "Temporary two / 2", "Temporary two / 3", "Temporary two / 4"]},
+];
+let reader = await open("local", ordinary);
+await reader.click("article-next", {id: "shared", page: 0});
+await reader.click("article-page", {id: "shared", page: 1});
+assert.ok(reader.contains("Ordinary two / 2"));
+reader = await open("override", temporary);
+assert.ok(reader.contains("Temporary first page"), "never resume the ordinary source in a temporary feed");
+await reader.click("article-next", {id: "shared", page: 0});
+await reader.click("article-page", {id: "shared", page: 1});
+await reader.click("article-page", {id: "shared", page: 2});
+assert.ok(reader.contains("Temporary two / 3"));
+reader = await open("local", ordinary);
+await reader.click("article-resume", {id: "shared", page: 1});
+assert.ok(reader.contains("Ordinary two / 2"));
+await reader.click("article-page-prev", {id: "shared", page: 0});
+// Web temporary feeds are session-only: reopening starts fresh, without
+// reading the ordinary checkpoint or writing a durable session checkpoint.
+reader = await open("override", temporary);
+assert.equal(reader.resumeAvailable, false);
+assert.ok(reader.contains("Temporary first page"));
+await reader.click("article-next", {id: "shared", page: 0});
+await reader.click("article-page", {id: "shared", page: 1});
+assert.ok(reader.contains("Temporary two / 2"));
+reader = await open("local", ordinary);
+await reader.click("article-resume", {id: "shared", page: 0});
+assert.ok(reader.contains("Ordinary two / 1"));
+const otherTemporary = temporary.map(article => ({...article,
+  title: "Different " + article.title, pages: article.pages.map(text => "Different " + text)}));
+reader = await open("override", otherTemporary);
+assert.equal(reader.resumeAvailable, false, "different temporary source must not inherit another cursor");
+assert.ok(reader.contains("Different Temporary first page"));
+await reader.click("article-next", {id: "shared", page: 0});
+await reader.click("article-page", {id: "shared", page: 1});
+assert.ok(reader.contains("Different Temporary two / 2"));
+assert.deepEqual(saved.get("reader-progress.json"), {id: "shared", page: 0});
+assert.deepEqual(Array.from(saved.keys()), ["reader-progress.json"]);
+assert.ok(writes.length > 0 && writes.every(key => key === "reader-progress.json"));
+console.log("Reader ordinary progress isolated from session-only temporary sources in both directions (compiled/module checks)");
