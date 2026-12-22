@@ -146,6 +146,59 @@ for (const bundle of ["shell", "shell-deck"]) {
   scene.__cavettoDispatchEvent({ publicId: "provider-save-confirm", eventType: "click" });
   drain({ action: "dismiss_provider_access" });
 
+  // The same Host identity is initially unapproved and remains reviewable
+  // across an unapproved refresh. Revocation retires a previously allowed choice.
+  receiveOffers([a, b]);
+  drain(null);
+  click("provider-save-choice-1");
+  receiveOffers([a, { ...b }]);
+  drain(null);
+  const originalReview = ids.get("provider-save-allow");
+  assert.ok(originalReview);
+  click("provider-save-allow", request({ select: second }));
+  receiveOffers([a, { ...b, confirming: true }]);
+  drain(null);
+  const originalConfirm = ids.get("provider-save-confirm");
+  assert.ok(originalConfirm);
+  click("provider-save-confirm", request("confirm"));
+  receiveOffers([a, { ...b, allowed: true }]);
+  drain(null);
+  assert.ok(ids.has("provider-save-revoke"));
+  click("provider-save-revoke", request("revoke"));
+
+  receiveOffers([a, { ...b }]);
+  click("provider-save-confirm", null, originalConfirm);
+  click("provider-save-allow", null, originalReview);
+  assert.ok(!ids.has("provider-save-allow"), bundle + " must require a new selection after same-token revocation");
+  click("provider-save-allow");
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: second }));
+  receiveOffers([a, { ...b, confirming: true }]);
+  drain(null);
+  const regrantConfirm = ids.get("provider-save-confirm");
+  assert.ok(regrantConfirm);
+  click("provider-save-confirm", request("confirm"));
+  receiveOffers([a, { ...b, allowed: true }]);
+  drain(null);
+  assert.ok(ids.has("provider-save-revoke"));
+
+  receiveOffers([a, replacement]);
+  click("provider-save-confirm", null, regrantConfirm);
+  assert.ok(!ids.has("provider-save-allow"), bundle + " must require a new selection after generation change");
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: replacement.choice }));
+  receiveOffers([a, { ...replacement, confirming: true }]);
+  drain(null);
+  const disappearingConfirm = ids.get("provider-save-confirm");
+  assert.ok(disappearingConfirm);
+  receiveOffers([a]);
+  click("provider-save-confirm", null, disappearingConfirm);
+  receiveOffers([a, { ...replacement }]);
+  drain(null);
+  assert.ok(!ids.has("provider-save-allow"), bundle + " must require a new selection after the provider returns");
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: replacement.choice }));
+
   // Leaving the local Connections review cancels it even when a press on the
   // previous confirmation is already queued. This is not a revocation check.
   receiveOffers([a, b]);

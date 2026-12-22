@@ -236,8 +236,14 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
   const sharing = () => links().some(link => link.capability !== "save" && link.allowed);
   const scopedLinks = createMemo(() => links().filter(link => !props.app || related(link, props.app.id)));
   const choices = createMemo(() => scopedLinks().filter(link => link.capability === "save"));
-  const [selected, setSelected] = createSignal<string | undefined>(previous =>
-    choices().some(link => saveChoice(link)?.join(",") === previous) ? previous : undefined);
+  const [selected, setSelected] = createSignal<{ choice: string; allowed: boolean } | undefined>(previous => {
+    const offers = choices();
+    if (!previous) return undefined;
+    const current = offers.find(link => saveChoice(link)?.join(",") === previous.choice);
+    // A live offer can retain its token when its grant is revoked.
+    if (!current || (previous.allowed && !current.allowed)) return undefined;
+    return current.allowed === previous.allowed ? previous : { ...previous, allowed: current.allowed };
+  });
   const reviews = () => access()?.links.filter(link => link.capability === "save" && link.confirming) ?? [];
   const activeSave = createMemo(() => {
     const pending = reviews();
@@ -248,7 +254,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
     const current = choices();
     if (current.length === 1) return current[0];
     const approved = current.filter(link => link.allowed);
-    return current.find(link => saveChoice(link)?.join(",") === selected())
+    return current.find(link => saveChoice(link)?.join(",") === selected()?.choice)
       ?? (approved.length === 1 ? approved[0] : undefined);
   });
   const visibleLinks = createMemo(() => scopedLinks().filter(link => link.capability !== "save" || link === activeSave()));
@@ -256,7 +262,8 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
     flush();
     if (!mounted || !access()?.available || reviews().length
       || offer.available === false || !choices().includes(offer)) return;
-    setSelected(saveChoice(offer)?.join(","));
+    const choice = saveChoice(offer);
+    if (choice) setSelected({ choice: choice.join(","), allowed: offer.allowed });
   }
   return (
     <Box title={props.app ? props.app.label + " connections" : "App connections"}>
