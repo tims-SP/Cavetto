@@ -39,9 +39,9 @@ function requireScopeGuard(guard) {
   }
 }
 
-async function write(dir, name, data, scopeGuard) {
+async function write(dir, name, data, scopeGuard, rollbackNewEmpty = false) {
   requireScopeGuard(scopeGuard);
-  const prior = scopeGuard === undefined ? true : await existing(dir, name);
+  const prior = scopeGuard === undefined && !rollbackNewEmpty ? true : await existing(dir, name);
   let handle, writer;
   try {
     for (let attempt = 0; ; attempt++) {
@@ -64,8 +64,11 @@ async function write(dir, name, data, scopeGuard) {
     try {await writer?.abort();} catch (failure) {cleanupFailures.push({step:"abort",message:String(failure?.message || failure)});}
     // Guarded state writes run under the cooperative CAS lock. Remove only a
     // newly created name; existing committed state must never be deleted.
-    if (scopeGuard !== undefined && !prior) {
-      try {await dir.removeEntry(name);} catch (failure) {
+    if ((scopeGuard !== undefined || rollbackNewEmpty) && !prior) {
+      try {
+        const current = handle && await existing(dir, name);
+        if (current && await current.isSameEntry(handle) && (await current.getFile()).size === 0) await dir.removeEntry(name);
+      } catch (failure) {
         if (failure?.name !== "NotFoundError") cleanupFailures.push({step:"remove",message:String(failure?.message || failure)});
       }
     }
@@ -378,12 +381,12 @@ async function readPath(root, segments, fallback, limit = Infinity) {
   }
 }
 
-async function writePath(root, segments, value, limit = Infinity, scopeGuard) {
+async function writePath(root, segments, value, limit = Infinity, scopeGuard, rollbackNewEmpty = false) {
   const data = new Blob([JSON.stringify(value)], {type:"application/json"});
   if (data.size > limit) throw Error("Saved state exceeds the size limit");
   requireScopeGuard(scopeGuard);
   const dir = await directoryPath(root, segments.slice(0, -1), true);
-  await write(dir, segments[segments.length - 1], data, scopeGuard);
+  await write(dir, segments[segments.length - 1], data, scopeGuard, rollbackNewEmpty);
 }
 
 async function directoryStats(dir) {
@@ -468,7 +471,11 @@ async function lastSave(library, remote) {
     if (!Object.values(FOLDERS).includes(folder) || typeof sha256 !== "string" ||
         !/^[0-9a-f]{64}$/.test(sha256) || !Number.isInteger(bytes) ||
         bytes <= 0 || bytes > 256 * 1024) return {status:"unknown"};
-    const file = folder + "/article-" + sha256.slice(0, 16) + ".txt";
+    // A confirmed Books excerpt uses its own canonical digest-based name.
+    // Accept only that exact journal path; successful recovery still reads
+    // the current bytes and checks both size and digest below.
+    const excerpt = folder + "/excerpt-" + sha256.slice(0, 16) + ".txt";
+    const file = result?.file === excerpt ? excerpt : folder + "/article-" + sha256.slice(0, 16) + ".txt";
     if (result?.status === "conflict" && result.file === file) return {status:"conflict", file};
     if (result?.status === "cancelled") return {status:"cancelled"};
     if (result?.status === "failed") return {status:"failed"};
@@ -865,7 +872,7 @@ export async function openLibrary(installation, authority) {
         requireScopeGuard(()=>authority.condition(policy));
       }
       requireScopeGuard(scopeGuard);
-      await writePath(root, statePath(key), value, limit, scopeGuard);
+      await writePath(root, statePath(key), value, limit, scopeGuard, key === "board.json");
     });
     const scanHome = async (extensions, limit) => {
       const found = [];
