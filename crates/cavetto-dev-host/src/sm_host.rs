@@ -231,7 +231,10 @@ impl WorkspacePoll {
 }
 
 #[cfg(feature = "devtools")]
-pub(super) type DependencyConsumer = Arc<dyn Fn(u64, &str) -> Result<Option<Value>, String> + Send + Sync>;
+pub(super) type DependencyConsumer = Arc<
+    dyn Fn(u64, &str, Option<&cavetto_evidence_store::ExecutionContext>) -> Result<Option<Value>, String>
+        + Send + Sync,
+>;
 #[cfg(feature = "devtools")]
 pub(super) type DependencySlot = Arc<Mutex<Option<DependencyConsumer>>>;
 
@@ -383,12 +386,23 @@ impl App {
         if self.workspace.is_some() { return Ok(()); }
         let Some(consume) = self.dependency.lock().clone() else { return Ok(()); };
         self.core.dev_call(self.target, c"__cavettoSetDependencyBridge", json!({"enabled":true}))?;
-        let requests: Vec<Value> = serde_json::from_str(&self.core.dev_call(self.target, c"__cavettoTakeDependencyCalls", json!({}))?).map_err(|error|error.to_string())?;
+        let requests = self.core.dev_call(self.target, c"__cavettoTakeDependencyCalls", json!({}))?;
+        self.resolve_dependencies(&consume, &requests, || None)
+    }
+
+    #[cfg(feature = "devtools")]
+    fn resolve_dependencies<'a>(
+        &mut self,
+        consume: &DependencyConsumer,
+        raw_requests: &str,
+        parent: impl Fn() -> Option<&'a cavetto_evidence_store::ExecutionContext>,
+    ) -> Result<(), String> {
+        let requests: Vec<Value> = serde_json::from_str(raw_requests).map_err(|error| error.to_string())?;
         if requests.len() > 16 { return Err("too many dependency requests".into()); }
         for request in requests {
             let id = request["id"].as_u64().ok_or("invalid dependency request")?;
             let port = request["port"].as_str().filter(|port| *port == "settings.storage").ok_or("dependency port denied")?;
-            let result = consume(self.generation, port);
+            let result = consume(self.generation, port, parent());
             let response = match result { Ok(value)=>json!({"id":id,"value":value}),Err(error)=>json!({"id":id,"error":error}) };
             self.core.dev_call(self.target, c"__cavettoResolveDependencyCall", response)?;
         }
@@ -596,6 +610,47 @@ impl App {
                     request.reject("stale input generation");
                 } else {
                     request.dispatch(|command| self.handle(command));
+                }
+            }
+            #[cfg(feature = "devtools")]
+            JsCmd::TracedInput {
+                generation,
+                events,
+                reply,
+                permit,
+                retired,
+                context,
+            } => {
+                let consume = self.dependency.lock().clone().filter(|_| self.workspace.is_none());
+                if let Some(consume) = consume {
+                    let out = if generation != self.generation {
+                        self.shared.0.lock().stale_dispatches += 1;
+                        Err("stale input generation".into())
+                    } else {
+                        let started = Instant::now();
+                        let result = self.core.dispatch_with_dependency_calls(self.target, &events)
+                            .and_then(|[before, during]| {
+                                self.resolve_dependencies(&consume, &before, || None)?;
+                                self.resolve_dependencies(&consume, &during, || {
+                                    (!permit.expired()
+                                        && !retired.load(std::sync::atomic::Ordering::Acquire))
+                                        .then_some(&context)
+                                })?;
+                                self.publish(Some(started))
+                            });
+                        if result.is_err() {
+                            self.shared.0.lock().failed_dispatches += 1;
+                        }
+                        result
+                    };
+                    let _ = reply.send(out);
+                } else {
+                    self.handle(JsCmd::DispatchEvents {
+                        generation,
+                        events,
+                        reply: Some(reply),
+                        native: false,
+                    });
                 }
             }
             JsCmd::DispatchEvents {

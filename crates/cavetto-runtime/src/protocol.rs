@@ -214,6 +214,15 @@ pub trait HostDriver: Send + Sync {
     fn dispatch_host_input(&self, _req: &HostInputRequest) -> Result<HostInputOutcome, String> {
         Err("UNSUPPORTED_CAPABILITY: host.input is not implemented by this host".into())
     }
+    /// Deliver an input with its trusted Runtime operation context when supported.
+    /// The context is internal and is never read from the RPC payload.
+    fn dispatch_traced_host_input(
+        &self,
+        request: &HostInputRequest,
+        _context: Option<&cavetto_evidence_store::ExecutionContext>,
+    ) -> Result<HostInputOutcome, String> {
+        self.dispatch_host_input(request)
+    }
     fn invoke_framework_action(
         &self,
         _target_id: &str,

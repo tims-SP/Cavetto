@@ -388,6 +388,8 @@ pub(crate) enum Input {
     #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
     PickerEvents(String),
     Events(String),
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    DependencyEvents(String),
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     CollectGarbage,
     #[cfg(feature = "devtools")]
@@ -1044,6 +1046,17 @@ pub(super) fn run(
                     result.handle_mut(),
                 )?;
                 Ok(String::new())
+            }
+            #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+            Input::DependencyEvents(payload) => {
+                // No Promise jobs or other input are run between these calls.
+                // Late requests stay in the ordinary, unscoped publish path.
+                call(cx, global, c"__cavettoTakeDependencyCalls", "null", result.handle_mut())?;
+                let before = value_string(cx, result.handle())?;
+                call(cx, global, c"__cavettoDispatchEvent", &payload, result.handle_mut())?;
+                call(cx, global, c"__cavettoTakeDependencyCalls", "null", result.handle_mut())?;
+                let synchronous = value_string(cx, result.handle())?;
+                serde_json::to_string(&[before, synchronous]).map_err(|error| error.to_string())
             }
             #[cfg(feature = "devtools")]
             Input::Evaluate { source, url } => {

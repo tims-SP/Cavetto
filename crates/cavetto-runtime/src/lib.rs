@@ -1326,7 +1326,7 @@ impl CavettoRuntime {
                 .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
 
                 tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, None, None, None);
-                let outcome = match self.host.dispatch_host_input(&input_req) {
+                let outcome = match self.host.dispatch_traced_host_input(&input_req, Some(tracker.context())) {
                     Ok(outcome) if outcome.event_dispatched && outcome.route == "host_input" => outcome,
                     rejected => {
                         let message = rejected.err().unwrap_or_else(|| "host did not dispatch input".into());
