@@ -24,13 +24,21 @@
 
 如果只看到 **Enable local feeds**，请先查看更新说明。**Cancel** 可继续使用旧版。选择 **Update Reader** 会保留阅读位置和收藏，关闭旧版向 Board 分享文章的权限。需要再次收藏时，在 **Apps → App connections → Reader to Board** 中选择 **Review access → Allow sharing**。每次读取仍需在系统对话框中确认文件。
 
-Reader 在自己的存储空间保存所选文件的副本。原文件被移动或删除后，重启仍可阅读。取消选择或打开无效文件会保留上次的内容。更换文件后，Board 中缺少对应原文的收藏将暂时显示 **Article unavailable**。重新打开含相同文章的文件即可恢复，已导出的文件不受影响。用 `cavetto --feed /path/to/feed.xml` 启动仅在本次会话中采用指定内容，下次正常启动仍打开原来的阅读列表。
+Reader 在自己的存储空间保存所选文件的副本。原文件被移动或删除后，重启仍可阅读。在系统对话框中取消选择，或打开无效文件，都会保留上次的内容。返回 Reader 后先核对当前文章和页码；需要继续查找时，点 **Find text**，再点 **Search article text** 输入。更换文件后，Board 中缺少对应原文的收藏将暂时显示 **Article unavailable**。重新打开含相同文章的文件即可恢复，已导出的文件不受影响。
+
+重新正常启动并打开 Reader 后，若出现 **Continue reading**，点击它并核对恢复的文章和页码。用 `cavetto --feed /path/to/feed.xml` 启动会采用指定的临时源，不替换保存的普通源；下次正常启动仍打开原来的阅读列表。原生宿主为普通源和临时源分别记录阅读位置，重开相同临时源时只提供仍有效的文章和页码。Web 临时源只保留当前会话的位置，不读取或覆写普通源的进度；关闭并重新启动 Web 临时源会话后从头阅读。
 
 本机 Web Preview 以开发模式运行时，可从回环地址打开预览。在未加载签名安装包、没有指定 `--feed` 且浏览器支持文件选择时，也可通过 **Source** 选取文件。预览服务在本机解析，浏览器按当前来源和配置保存文章副本。清除站点数据可能移除副本。Web Preview 和桌面使用独立存储。
 
 ### 收集、保存和导入
 
-在 Reader 中用 **Titles** 找标题，或用 **Find text** 搜索当前订阅源的正文。**Matches** 按页计数，跨页短语计入起始页。输入或清空搜索词会保留阅读位置。用 **Next match** 或 **Previous match** 跳到匹配页，确认当前文章后点 **Add to board**。打开 Board，选 **Save as…**，再在 Files 选择 **Documents** 或 **Archive**。确认保存后可展开 **Show receipt** 查看文件名和 SHA-256。相同名称不会覆盖现有文件。更多细节见[文章保存契约](../../docs/product/features/FTR-ECO-003-article-save.md)。
+Reader 有多篇文章时，可用 **Titles** 找标题。查找正文时，点 **Find text**，再点 **Search article text** 输入搜索词。**Matches** 按页计数，跨页短语计入起始页；输入或清空搜索词会保留阅读位置。用 **Next match** 或 **Previous match** 跳到匹配页，核对当前文章标题和正文，再点 **Add to board** 收藏整篇文章。点 **Close search** 关闭正文查找。
+
+在 Board 先核对当前文章；若显示 **Titles**，可打开它选择要保存的文章。同名文章可用标题前的短标识区分；需要核对原文时，使用可用的 **Open in Reader**。确认目标后，在 Board 点 **Save as…**，在 Files 核对保存标题及同名标识，再选 **Documents** 或 **Archive**。保存成功后展开 **Show receipt**，核对相对文件名和 SHA-256。
+
+导出文件名根据内容摘要生成。同标题、不同正文的文章可以保存为不同文件；相同内容再次保存到同一文件夹时会提示文件已存在，并保留原文件。可在 Files 查看已有副本，或重新发起保存并选择另一个提供的文件夹。
+
+在 Files 尚未确认目标文件夹时，点 **Cancel** 可取消本次选择，不写入该文件。要重试，回到 Board 重新选择文章并点 **Save as…**。取消后要继续输入，先点击所需输入框，或用 Tab 定位到该控件后再操作。更多细节见[文章保存契约](../../docs/product/features/FTR-ECO-003-article-save.md)。
 
 支持系统文件选择器的环境可在 **Files** 选择 **Import a file…**，将单个受支持的图片、文本类图书或视频复制到 Cavetto Home 的 `Imports/`。上限为 32 MiB，Linux 本地字幕文件上限为 512 KiB。拒绝隐藏名、空文件和已有目标。**Open folder** 仅在宿主支持打开 Cavetto Home 时出现。
 
