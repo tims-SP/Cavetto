@@ -3,7 +3,30 @@
 use super::*;
 use cavetto_core::{app, storage::UninstallLevel, Core};
 use serde_json::json;
-use std::fs;
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    rc::Rc,
+};
+
+type BeforeUninstallReload = Box<dyn FnOnce(&Path) -> Result<()>>;
+
+thread_local! {
+    static UNINSTALL_ATTEMPTS: Cell<usize> = const { Cell::new(0) };
+    static BEFORE_UNINSTALL_RELOAD: RefCell<Option<BeforeUninstallReload>> =
+        const { RefCell::new(None) };
+}
+
+pub(super) fn record_uninstall_attempt() {
+    UNINSTALL_ATTEMPTS.set(UNINSTALL_ATTEMPTS.get() + 1);
+}
+
+pub(super) fn before_uninstall_inventory_reload(root: &Path) -> Result<()> {
+    if let Some(hold_inventory_lock) = BEFORE_UNINSTALL_RELOAD.take() {
+        hold_inventory_lock(root)?;
+    }
+    Ok(())
+}
 
 pub(super) const APP: &str = "org.example.journal";
 
@@ -190,6 +213,58 @@ fn uninstall_receipt_survives_busy_inventory_until_read_only_retry() -> Result<(
         assert!(manager.notice.is_empty());
         fs::remove_dir_all(root)?;
     }
+    Ok(())
+}
+
+#[test]
+fn delete_confirmation_stays_visible_and_inventory_retry_does_not_uninstall_again() -> Result<()> {
+    let root = profile();
+    let file = save(&root, "private note");
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    let receipt = "Uninstalled and deleted private app data. Home files were kept.";
+    let deletion = "Uninstall and delete data";
+
+    UNINSTALL_ATTEMPTS.set(0);
+    choose(&mut manager, "Manage")?;
+    choose(&mut manager, deletion)?;
+    assert_eq!(UNINSTALL_ATTEMPTS.get(), 0);
+    assert!(file.try_exists()?);
+
+    // Take the real profile lease between the successful commit and its first refresh.
+    let inventory_lock = Rc::new(RefCell::new(None));
+    let held = Rc::clone(&inventory_lock);
+    BEFORE_UNINSTALL_RELOAD.set(Some(Box::new(move |root| {
+        *held.borrow_mut() = Some(Core::open_apps(root)?);
+        Ok(())
+    })));
+    let result = choose(&mut manager, deletion);
+    assert!(BEFORE_UNINSTALL_RELOAD.take().is_none());
+    assert!(inventory_lock.borrow().is_some());
+    let error = result.expect_err("The first inventory refresh must encounter the lease");
+    assert!(format!("{error:#}").contains("installation busy"));
+    manager.fault(&error);
+
+    assert_eq!(UNINSTALL_ATTEMPTS.get(), 1);
+    assert!(!file.try_exists()?);
+    assert!(matches!(manager.page, Page::Unavailable));
+    assert!(shows(&manager, receipt)?);
+    assert!(shows(
+        &manager,
+        "The application list could not be loaded."
+    )?);
+    let (_, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
+    assert_eq!(actions.len(), 1);
+    assert!(matches!(actions.values().next(), Some(Action::Library)));
+
+    drop(inventory_lock.borrow_mut().take().unwrap());
+    choose(&mut manager, "Try again")?;
+    assert!(matches!(manager.page, Page::Library));
+    assert!(manager.library.is_empty());
+    assert!(shows(&manager, receipt)?);
+    assert!(!manager.error);
+    assert!(!file.try_exists()?);
+    assert_eq!(UNINSTALL_ATTEMPTS.get(), 1);
+    fs::remove_dir_all(root)?;
     Ok(())
 }
 
