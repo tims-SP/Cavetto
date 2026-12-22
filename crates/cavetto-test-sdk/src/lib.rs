@@ -170,6 +170,11 @@ impl CavettoTestClient {
         self.call("motion.graph", json!({}))
     }
 
+    /// Read one motion observation page; pass its cursor on the next poll.
+    pub fn motion_watch(&self, track_id: Option<&str>, after: Option<Value>, limit: usize) -> Result<Value, String> {
+        self.call("motion.watch", json!({"trackId":track_id,"after":after,"limit":limit}))
+    }
+
     pub fn motion_trace(&self, limit: usize) -> Result<Value, String> {
         self.call("motion.trace", json!({ "limit": limit }))
     }

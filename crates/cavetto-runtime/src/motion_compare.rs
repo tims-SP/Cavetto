@@ -3,7 +3,7 @@ use cavetto_motion::TrackSnapshotView;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-fn tracks(value: &Value) -> Result<BTreeMap<&str, &Value>, String> {
+pub(super) fn tracks(value: &Value) -> Result<BTreeMap<&str, &Value>, String> {
     let snapshot = match value.get("ok") {
         Some(Value::Bool(true)) => value
             .get("data")

@@ -4,6 +4,7 @@
 mod package;
 mod png_output;
 mod motion_baseline;
+mod motion_watch;
 mod preview_action;
 mod registry;
 mod release;
@@ -477,10 +478,15 @@ enum Cmd {
         arg2: Option<String>,
     },
     Motion {
-        sub: String, // snapshot | list | inspect | graph | trace | evaluate | report | trajectory | compare
+        sub: String, // snapshot | list | inspect | graph | trace | watch | evaluate | report | trajectory | compare
         target: Option<String>,
         #[arg(long)]
         file: Option<PathBuf>,
+        /// JSON cursor returned by motion watch; bound to generation and selected track.
+        #[arg(long)]
+        after: Option<String>,
+        #[arg(long)]
+        timeout_ms: Option<u64>,
     },
     /// Inspect actual render statistics from the latest frame.
     Render {
@@ -1815,7 +1821,8 @@ fn run(cli: &Cli) -> Result<Value, String> {
             }
             other => Err(format!("unknown clock subcommand '{other}'")),
         },
-        Cmd::Motion { sub, target, file } => match sub.as_str() {
+        Cmd::Motion { sub, target, file, after, timeout_ms } => match sub.as_str() {
+            "watch" => motion_watch::run(cli, target.as_deref(), after.as_deref(), timeout_ms.unwrap_or(30_000)),
             "snapshot" | "list" => rpc(cli, "motion.snapshot", json!({})),
             "inspect" => rpc(cli, "motion.inspect", json!({ "trackId": target })),
             "graph" => rpc(cli, "motion.graph", json!({})),
@@ -1905,6 +1912,20 @@ fn run(cli: &Cli) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn motion_watch_arguments_keep_source_watch_distinct() {
+        let cli = Cli::try_parse_from(["cavetto-dev", "motion", "watch", "card-x", "--after", "{}", "--timeout-ms", "0"]).unwrap();
+        match cli.cmd {
+            Cmd::Motion { sub, target, after, timeout_ms, .. } => {
+                assert_eq!(sub, "watch"); assert_eq!(target.as_deref(), Some("card-x"));
+                assert_eq!(after.as_deref(), Some("{}")); assert_eq!(timeout_ms, Some(0));
+            }
+            _ => panic!("motion watch was not parsed as motion"),
+        }
+        let source = Cli::try_parse_from(["cavetto-dev", "watch", "--after", "session:1"]).unwrap();
+        assert!(matches!(source.cmd, Cmd::Watch { .. }));
+    }
+
     use super::*;
 
     #[test]

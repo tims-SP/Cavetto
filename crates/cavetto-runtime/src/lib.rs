@@ -7,6 +7,7 @@ mod fixtures;
 mod golden;
 mod host_input;
 mod motion_compare;
+mod motion_watch;
 pub mod inspector;
 pub mod intervention;
 pub mod jobs;
@@ -271,7 +272,7 @@ fn minimum_role(request: &RuntimeRequest) -> LeaseRole {
         | "inspect.history" | "debug.targets.list" | "debug.stack" | "debug.scopes"
         | "debug.variables" | "debug.snapshot" | "dev.hook.list" | "source.lookup"
         | "trace.query" | "motion.list" | "motion.inspect" | "motion.snapshot"
-        | "motion.graph" | "motion.trace" | "motion.evaluate" | "capability.list"
+        | "motion.graph" | "motion.trace" | "motion.watch" | "motion.evaluate" | "capability.list"
         | "platform.providers" | "platform.environment" | "platform.matrix"
         | "state.list" | "state.read" | "fixture.list" | "mock.list"
         | "intervention.list" | "intervention.inspect" | "test.list" | "test.inspect"
@@ -2131,6 +2132,18 @@ impl CavettoRuntime {
             "motion.graph" => {
                 let graph = self.host.motion_graph().map_err(|e| ("MOTION_ERROR", e, false))?;
                 Ok(("motion graph view".into(), graph, vec![]))
+            }
+            "motion.watch" => {
+                let generation = self.session.lock().generation_id.clone();
+                let page = motion_watch::read(&p, &generation, |limit| {
+                    let trace = self.host.motion_trace(limit)?;
+                    let snapshot = self.host.motion_snapshot()?;
+                    Ok((trace, snapshot))
+                })?;
+                if self.session.lock().generation_id != generation {
+                    return Err(("STALE_GENERATION", "Motion generation changed while observing".into(), false));
+                }
+                Ok(("motion watch observation".into(), page, vec![]))
             }
             "motion.trace" => {
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize;
@@ -9587,6 +9600,114 @@ mod tests {
             assert_eq!(denied["error"]["code"], "PERMISSION_DENIED", "{mut_method}");
         }
     }
+    fn watch_descriptor(id: &str) -> cavetto_motion::MotionTrackDescriptor {
+        use cavetto_motion::*;
+        MotionTrackDescriptor {
+            track_id: id.into(), identity: MotionIdentity { scene_id: "watch".into(), element_id: id.into(), scope_id: None, shared_id: None },
+            channel: MotionPropertyChannel::Left, driver: DriverKind::Spring { preset: SpringPreset::Snappy },
+            from: MotionValue::Scalar { value: 0. }, to: MotionValue::Scalar { value: 300. },
+            initial_velocity: vec![], interruption: InterruptionPolicy::RetargetPreserveVelocity,
+            composition: CompositionRule::Replace, priority: 0, delay_ms: 0, repeat_count: None,
+            auto_reverse: false, reduce_motion_fallback: None, declared_fallback: None, group_id: None, source: None,
+        }
+    }
+
+    fn observe_motion(rt: &CavettoRuntime, params: Value) -> Value {
+        let reader = cavetto_control::ControlPrincipal { principal_id: "motion-reader".into(), max_role: LeaseRole::Observer };
+        cavetto_control::ControlTarget::handle_authenticated(rt, &reader, RuntimeRequest {
+            request_id: String::new(), principal_id: "motion-reader".into(), lease_epoch: None,
+            method: "motion.watch".into(), params,
+        }).unwrap_or_else(|error| error)
+    }
+
+    #[test]
+    fn motion_watch_actual_domain_cursor_deduplicates_and_reports_removal() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let first = observe_motion(&rt, json!({"trackId":"card-x"}));
+        assert_eq!(first["ok"], true, "{first}");
+        assert!(first["data"]["tracks"].as_array().unwrap().is_empty());
+        let before = host.motion.lock().snapshot();
+        let quiet = observe_motion(&rt, json!({"trackId":"card-x","after":first["data"]["cursor"]}));
+        assert_eq!(quiet["ok"], true, "{quiet}");
+        assert_eq!(quiet["data"]["changed"], false);
+        assert_eq!(before, host.motion.lock().snapshot(), "watch cannot advance clock or change tracks");
+        {
+            let mut motion = host.motion.lock();
+            motion.clock.reset(0, Some(cavetto_motion::ClockMode::DeterministicTest));
+            motion.submit_track(watch_descriptor("card-x")).unwrap();
+            motion.advance_ms(50.);
+        }
+        let changed = observe_motion(&rt, json!({"trackId":"card-x","after":quiet["data"]["cursor"]}));
+        assert_eq!(changed["ok"], true, "{changed}");
+        assert_eq!(changed["data"]["changed"], true);
+        assert_eq!(changed["data"]["tracks"].as_array().unwrap().len(), 1);
+        assert!(!changed["data"]["events"].as_array().unwrap().is_empty());
+        let repeated = observe_motion(&rt, json!({"trackId":"card-x","after":changed["data"]["cursor"]}));
+        assert_eq!(repeated["data"]["changed"], false);
+        assert!(repeated["data"]["events"].as_array().unwrap().is_empty());
+        host.motion.lock().advance_ms(16.);
+        let later = observe_motion(&rt, json!({"trackId":"card-x","after":repeated["data"]["cursor"]}));
+        for event in later["data"]["events"].as_array().unwrap() {
+            assert!(event["seq"].as_u64().unwrap() > changed["data"]["cursor"]["sequence"].as_str().unwrap().parse::<u64>().unwrap());
+        }
+        // Root retirement really removes the domain's tracks without a per-track event.
+        host.motion.lock().retire_root();
+        let removed = observe_motion(&rt, json!({"trackId":"card-x","after":later["data"]["cursor"]}));
+        assert_eq!(removed["ok"], true, "{removed}");
+        assert_eq!(removed["data"]["changed"], true);
+        assert!(removed["data"]["tracks"].as_array().unwrap().is_empty());
+        let final_quiet = observe_motion(&rt, json!({"trackId":"card-x","after":removed["data"]["cursor"]}));
+        assert_eq!(final_quiet["data"]["changed"], false);
+        let wrong_track = observe_motion(&rt, json!({"trackId":"other","after":removed["data"]["cursor"]}));
+        assert_eq!(wrong_track["error"]["code"], "STALE_MOTION_CURSOR");
+    }
+
+    #[test]
+    fn motion_watch_actual_trace_reports_gaps_and_refuses_reset_or_invalid_cursors() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let first = observe_motion(&rt, json!({"trackId":"card-x","limit":3}));
+        assert_eq!(first["ok"], true, "{first}");
+        {
+            let mut motion = host.motion.lock();
+            motion.clock.reset(0, Some(cavetto_motion::ClockMode::DeterministicTest));
+            // Use public APIs to fill the actual 4096-entry domain ring.
+            for target in 0..2200 {
+                let mut descriptor = watch_descriptor("card-x");
+                descriptor.to = cavetto_motion::MotionValue::Scalar { value: 300. + target as f32 };
+                motion.submit_track(descriptor).unwrap();
+                motion.step_frame(Some(1.));
+            }
+        }
+        let gap = observe_motion(&rt, json!({"trackId":"card-x","limit":3,"after":first["data"]["cursor"]}));
+        assert_eq!(gap["ok"], true, "{gap}");
+        assert!(gap["data"]["missedEvents"].as_u64().unwrap() > 0);
+        assert!(gap["data"]["stats"]["dropped_events"].as_u64().unwrap() > 0);
+        let quiet = observe_motion(&rt, json!({"trackId":"card-x","after":gap["data"]["cursor"]}));
+        assert_eq!(quiet["data"]["changed"], false, "{quiet}");
+        assert_eq!(quiet["data"]["missedEvents"], 0);
+        let mut future = gap["data"]["cursor"].clone();
+        future["sequence"] = json!(u64::MAX.to_string());
+        assert_eq!(observe_motion(&rt, json!({"trackId":"card-x","after":future}))["error"]["code"], "STALE_MOTION_CURSOR");
+        let mut changed_generation = gap["data"]["cursor"].clone();
+        changed_generation["generationId"] = json!("another-generation");
+        assert_eq!(observe_motion(&rt, json!({"trackId":"card-x","after":changed_generation}))["error"]["code"], "STALE_MOTION_CURSOR");
+        for limit in [0, 4097] {
+            assert_eq!(observe_motion(&rt, json!({"limit":limit}))["error"]["code"], "INVALID_ARGUMENT");
+        }
+    }
+
+    #[test]
+    fn motion_watch_snapshot_failure_is_not_an_empty_success() {
+        let mut host = MockHost::new(true);
+        host.motion_snapshot_failure = true;
+        let (_dir, rt) = make_runtime_with_host(Arc::new(host));
+        let result = observe_motion(&rt, json!({"trackId":"card-x"}));
+        assert_eq!(result["ok"], false, "{result}");
+        assert_eq!(result["error"]["code"], "MOTION_ERROR");
+    }
+
 }
 
 

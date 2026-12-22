@@ -73,3 +73,9 @@
 - **可观测面**：通过 [`CavettoRuntime`](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::new) 与 `cavetto-dev motion` 暴露 `MotionGraphView`、轨道生命周期事件（`MotionTrace`）与实时属性覆盖，但所有干预必须留痕且不绕过 Host 呈现边界。
 
 `motion.compare` 按 `track_id` 对称比较轨道的完整状态，报告新增、移除及字段变化；快照的帧号和时钟元数据变化不算轨道差异。基线可使用含 `tracks` 的快照、含 `snapshot` 的宿主结果，或成功 RPC 回执的 `data`。CLI 的 `motion compare --file` 可直接消费 `motion snapshot` 保存的成功回执。失败回执、缺失或非法的轨道数组、空轨道身份与重复 ID 必须报错。当前宿主读取失败也必须报错，不能当成空快照并报告零差异。
+
+### 持续观察
+
+`motion.watch` 是只读游标页，CLI、MCP、Rust/TS Test SDK 共用同一方法。可按 `trackId` 选择轨道，返回选中轨道状态、游标之后的新追踪事件、原追踪溢出统计及 `missedEvents`（全局序号窗口已不可读取的事件数）。重用返回的 `cursor` 后，相同事件不会重复；无事件的轨道移除也由完整轨道状态变化识别。当前状态和轨迹分别采样，不表示原子绘制帧。读取失败不能伪装成空轨道。
+
+游标绑定运行时代次和选轨范围，包含十进制字符串 `sequence`，避免 JavaScript 丢失 u64 精度。换代、换选轨范围或序号重置必须重新取初始页。无游标时读取初始页；CLI `motion watch card-x --after '<cursor JSON>' --timeout-ms 30000` 等待下一次变化，超时返回 `WATCH_TIMEOUT` 和可续用游标。`limit` 为 1–4096，默认 200；截断窗口会明确报告缺失事件，不能声称追踪完整。该入口不改变时钟、源文件、轨道或授权。
