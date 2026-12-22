@@ -976,9 +976,10 @@ impl BooksState {
         let shelf: Vec<_> = self
             .shelf
             .iter()
-            .map(|book| json!({"id":book.id, "name":book.name, "title":book.title, "author":book.author, "passages":book.passages}))
+            .map(|book| json!({"id":book.id, "name":book.name, "title":book.title, "author":book.author, "passages":book.passages, "revision":book.revision}))
             .collect();
-        let current = self.current.as_deref().and_then(|id| self.open(business, id).ok()).map(|(record, book)| {
+        let reading = self.current.as_deref().and_then(|id| self.open(business, id).ok());
+        let current = reading.as_ref().map(|(record, book)| {
             let requested = self.positions.get(&record.id).copied().unwrap_or(0);
             let position = requested.min(book.passages.len().saturating_sub(1));
             let chapter = book.chapter(position);
@@ -999,7 +1000,15 @@ impl BooksState {
             .excerpts
             .iter()
             .enumerate()
-            .map(|(index, excerpt)| json!({"index":index, "title":excerpt.title, "chapter":excerpt.chapter, "passage":excerpt.passage, "text":excerpt.text, "revision":excerpt.revision}))
+            .map(|(index, excerpt)| {
+                // The same bytes can produce different passages under a different parser.
+                let matches = reading.as_ref().filter(|(record, _)| record.revision == excerpt.revision)
+                    .map(|(_, book)| {
+                        excerpt.passage.checked_sub(1).and_then(|i| book.passages.get(i)) == Some(&excerpt.text)
+                    });
+                json!({"index":index, "title":excerpt.title, "chapter":excerpt.chapter,
+                    "passage":excerpt.passage, "text":excerpt.text, "revision":excerpt.revision, "matchesCurrent":matches})
+            })
             .collect();
         json!({
             "shelf":shelf,
@@ -1661,6 +1670,33 @@ mod tests {
         assert!(state.edit(&business, &cache, &id, "unknown").is_err());
         assert!(ImagesState::load(&business).unwrap().items[0].favorite);
         assert!(library_path(&root, "../escape.png", IMAGE_EXTENSIONS, IMAGE_LIMIT).is_err());
+    }
+
+    #[test]
+    fn excerpt_projection_survives_same_bytes_reimported_as_markdown() {
+        let temp = tempfile::tempdir().unwrap();
+        let business = temp.path().join("business");
+        let home = temp.path().join("home");
+        fs::create_dir(&business).unwrap();
+        fs::create_dir(&home).unwrap();
+        for path in ["story.txt", "story.md"] {
+            fs::write(home.join(path), "# North\n\nEast\n").unwrap();
+        }
+        let mut state = BooksState::default();
+        state.import(&business, &home, "story.txt").unwrap();
+        let revision = state.shelf[0].revision.clone();
+        state.append_excerpt(&business, &revision, 0, 0).unwrap();
+        let id = state.current.clone().unwrap();
+        state.remove(&business, &id).unwrap();
+        state.import(&business, &home, "story.md").unwrap();
+        assert_eq!(state.shelf[0].revision, revision);
+        state.append_excerpt(&business, &revision, 0, 1).unwrap();
+        let restored = BooksState::load(&business).unwrap();
+        let payload = restored.payload(&home, &business);
+        assert_ne!(restored.excerpts[0].text, restored.excerpts[1].text);
+        assert_eq!(payload["excerpts"][0]["matchesCurrent"], false);
+        assert_eq!(payload["excerpts"][1]["matchesCurrent"], true);
+        assert!(restored.excerpts[0].to_string().ends_with(&revision));
     }
 
     #[test]

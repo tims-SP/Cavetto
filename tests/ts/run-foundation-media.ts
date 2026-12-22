@@ -10,7 +10,7 @@ import { themes } from "../../packages/ui-kit/tokens.js";
 
 interface AppContext {
   __cavettoReceive?: (message: { type: string; value?: unknown; theme?: string }) => string;
-  __cavettoDispatchEvent?: (event: { publicId: string; eventType: string; value?: string; inputEpoch?: number }) => void;
+  __cavettoDispatchEvent?: (event: { publicId: string; targetNodeId?: number | undefined; eventType: string; value?: string; inputEpoch?: number }) => void;
   __cavettoTick?: () => void;
 }
 
@@ -47,9 +47,15 @@ function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board
       receive({ type: "state", value });
       await tick();
     },
-    async click(publicId: string, expected: unknown = null) {
+    handle(publicId: string) {
+      const op = batches.flatMap(batch => JSON.parse(batch) as unknown[][])
+        .find(entry => entry[0] === "attr" && entry[2] === "id" && entry[3] === publicId);
+      assert.equal(typeof op?.[1], "number", publicId);
+      return Number(op?.[1]);
+    },
+    async click(publicId: string, expected: unknown = null, targetNodeId?: number) {
       batches.length = 0;
-      dispatch({ publicId, eventType: "click" });
+      dispatch({ publicId, eventType: "click", targetNodeId });
       await tick();
       assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected, publicId);
     },
@@ -663,6 +669,37 @@ async function verifyNotesLookup() {
   books.clean();
 }
 
+async function verifyReadingContext() {
+  const reader = open("books");
+  const first = { id: "a".repeat(16), title: "Entry", name: "story.txt", passages: 3, revision: "a".repeat(64) };
+  const other = { ...first, name: "flight.txt", id: "b".repeat(16), revision: "b".repeat(64) };
+  const note = { index: 0, title: first.title, chapter: "Entry", passage: 1, text: "# North", revision: first.revision };
+  const excerpts = [note, { ...note, index: 1, revision: other.revision, text: "South" }];
+  const shelf = [first, other];
+  await reader.load({ shelf, current: { ...first, position: 0, text: note.text }, excerpts });
+  const save = reader.handle("book-excerpt");
+  const next = reader.handle("book-page-next");
+  const exported = reader.handle("book-export");
+  await reader.load({ shelf, current: { ...other, position: 1, text: "East" }, excerpts });
+  await reader.click("book-excerpt", null, save);
+  await reader.click("book-page-next", null, next);
+  await reader.click("book-excerpt", { action: "books_excerpt", revision: other.revision, position: 1, index: 2 });
+  await reader.click("book-excerpt-prev");
+  await reader.click("book-export", null, exported);
+  await reader.click("book-export", { action: "books_export", index: 0 });
+
+  // Reimporting the same bytes as Markdown changes the passage projection.
+  const altered = { ...first, name: "story.md" };
+  const replaced = { shelf: [altered], excerpts: [{ ...note, matchesCurrent: false }] };
+  await reader.load({ ...replaced, current: { ...altered, position: 1, text: "East" } });
+  await reader.click("book-excerpt-return");
+  await reader.load({ ...replaced, current: { ...altered, position: 0, text: "North" } });
+  await reader.click("book-excerpt", { action: "books_excerpt", revision: first.revision, position: 0, index: 1 });
+  await reader.load({ shelf: [], excerpts: [note] });
+  await reader.click("book-export", { action: "books_export", index: 0 });
+  reader.clean();
+}
+
 async function verifyExcerptSource() {
   const books = open("books");
   const original = { id: "a".repeat(16), title: "Journeys", name: "first.txt", passages: 8 };
@@ -836,6 +873,7 @@ await verifyCollectedReading();
 await verifyExportRetrieval();
 await verifyShelfLookup();
 await verifyNotesLookup();
+await verifyReadingContext();
 await verifyExcerptSource();
 await verifyTagEditing();
 await verifyTagsLookup();

@@ -29,8 +29,8 @@ impl std::fmt::Display for Excerpt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{}\n\n— {} · {} · passage {}",
-            self.text, self.title, self.chapter, self.passage
+            "{}\n\n— {} · {} · passage {} · SHA-256 {}",
+            self.text, self.title, self.chapter, self.passage, self.revision
         )
     }
 }

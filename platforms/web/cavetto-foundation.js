@@ -1746,8 +1746,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       };
     }
     return {
-      shelf:books.shelf.map(book => ({id:book.id, name:book.name, title:book.title, author:book.author || "", passages:book.passages.length})),
-      available:[], current, excerpts:books.excerpts.map((e, index) => ({...e, index})),
+      shelf:books.shelf.map(book => ({id:book.id, name:book.name, title:book.title, author:book.author || "", revision:book.revision, passages:book.passages.length})),
+      available:[], current, excerpts:books.excerpts.map((e, index) => ({
+        ...e, index, matchesCurrent:record?.revision === e.revision ? record.passages[e.passage - 1] === e.text : null,
+      })),
       status:books.status, receipt:books.receipt,
     };
   }
@@ -2333,7 +2335,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (!Number.isInteger(index) || index < 0) throw new Error("Invalid excerpt index");
       const excerpt = books.excerpts[index];
       if (!excerpt) throw Error("excerpt unavailable");
-      const excerptText = `${excerpt.text}\n\n— ${excerpt.title} · ${excerpt.chapter} · passage ${excerpt.passage}\n`;
+      const excerptText = `${excerpt.text}\n\n— ${excerpt.title} · ${excerpt.chapter} · passage ${excerpt.passage} · SHA-256 ${excerpt.revision}\n`;
       const bytes = new TextEncoder().encode(excerptText);
       const sha256 = await digest(bytes);
       const name = excerptExportPath(sha256);

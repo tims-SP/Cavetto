@@ -8,6 +8,7 @@ import { createCursor, createImportCursor, createRemoval } from "./media-selecti
 const MAX_EXCERPTS = 500;
 
 interface BookSummary {
+  revision?: string;
   id: string;
   name: string;
   title: string;
@@ -33,7 +34,7 @@ interface BookState {
   available?: string[];
   recentImport?: string;
   current?: BookCurrent | null;
-  excerpts?: Array<{ index: number; title: string; chapter: string; passage: number; text: string; revision?: string }>;
+  excerpts?: Array<{ index: number; title: string; chapter: string; passage: number; text: string; revision?: string; matchesCurrent?: boolean | null }>;
   status?: string;
   receipt?: Record<string, unknown> | null;
 }
@@ -73,6 +74,15 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const last = excerptCount() - 1;
     return createCursor(excerpts, note => String(note.index), () => String(excerpts()[last]?.index));
   });
+  // A delayed pointer event must stay tied to the reading position or quotation that created it.
+  const pageKey = () => {
+    const page = state().current;
+    return page && JSON.stringify([page.id, page.revision, page.position, page.text]);
+  };
+  const noteKey = () => {
+    const note = notes().item();
+    return note && JSON.stringify([note.index, note.revision, note.passage, note.text]);
+  };
   const bookmarks = createMemo(() => {
     const current = state().current;
     const marks = current?.bookmarks ?? [];
@@ -102,6 +112,8 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const matches = state().shelf.filter(entry => entry.id === id);
     const source = matches[0];
     if (matches.length !== 1 || !source || !Number.isSafeInteger(source.passages)
+      || (source.revision && source.revision !== note.revision) || note.matchesCurrent === false
+      || (source.id === state().current?.id && state().current?.revision && state().current?.revision !== note.revision)
       || note.passage < 1 || note.passage > source.passages) return;
     return source;
   });
@@ -151,7 +163,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const current = state().current;
     if (!current?.revision) return;
     return excerpts().find(note =>
-      note.revision === current.revision && note.passage === current.position + 1);
+      note.revision === current.revision && note.passage === current.position + 1 && note.matchesCurrent !== false);
   });
   const excerptFull = () => excerptCount() >= MAX_EXCERPTS && !savedExcerpt();
   function saveExcerpt() {
@@ -216,50 +228,54 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           </column>
         </Show>
         <column width={390} flexGrow={4} flexShrink={1} minWidth={236} gap={16} padding={6}>
-          <Show when={state().current} fallback={
+          <Show when={pageKey()} keyed fallback={
             <label id="book-empty" color={theme().muted}>
               {shelf.count() ? "Choose a book on the shelf and select Open book. Keep the entry to retain progress and bookmarks."
                 : "Open a book to start reading."}
             </label>
           }>
-            <row align="center" justify="between" gap={8} flexWrap={true}>
-              <ReadingSize id="book" size={size()} onChange={changeSize} />
-              <Action id="book-bookmark" onClick={toggleBookmark}>
-                {bookmarks().marked ? "Remove bookmark" : "Bookmark"}
-              </Action>
-            </row>
-            <column gap={6} minWidth={0}>
-              <label id="book-title" fontSize={26} fontWeight="bold" color={theme().ink}>{state().current?.title}</label>
-              <Show when={state().current?.author}>
-                <label id="book-author" color={theme().muted}>{state().current?.author}</label>
-              </Show>
-              <label id="book-chapter" color={theme().muted} fontSize={14}>
-                {(state().current?.chapter || "Passage") + " · " +
-                  ((state().current?.position ?? 0) + 1) + " / " + (state().current?.passages ?? 0)}
-              </label>
-            </column>
-            <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
-            <row flexWrap={true} gap={8}>
-              <Show when={(state().current?.position ?? 0) > 0}>
-                <Action id="book-page-prev" onClick={() => turnPage(-1)}>Previous page</Action>
-              </Show>
-              <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
-                <Action id="book-page-next" onClick={() => turnPage(1)}>Next page</Action>
-              </Show>
-              <Action id="book-excerpt" primary disabled={excerptFull()} onClick={saveExcerpt}>
-                {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
-              </Action>
-            </row>
-            <Show when={bookmarks().previous !== undefined || bookmarks().next !== undefined}>
-              <row flexWrap={true} gap={8}>
-                <Show when={bookmarks().previous !== undefined}>
-                  <Action id="book-bookmark-prev" compact quiet onClick={() => jump(bookmarks().previous)}>Previous bookmark</Action>
+            {_page => (
+              <column width="full" minWidth={0} gap={16}>
+                <row align="center" justify="between" gap={8} flexWrap={true}>
+                  <ReadingSize id="book" size={size()} onChange={changeSize} />
+                  <Action id="book-bookmark" onClick={toggleBookmark}>
+                    {bookmarks().marked ? "Remove bookmark" : "Bookmark"}
+                  </Action>
+                </row>
+                <column gap={6} minWidth={0}>
+                  <label id="book-title" fontSize={26} fontWeight="bold" color={theme().ink}>{state().current?.title}</label>
+                  <Show when={state().current?.author}>
+                    <label id="book-author" color={theme().muted}>{state().current?.author}</label>
+                  </Show>
+                  <label id="book-chapter" color={theme().muted} fontSize={14}>
+                    {(state().current?.chapter || "Passage") + " · " +
+                      ((state().current?.position ?? 0) + 1) + " / " + (state().current?.passages ?? 0)}
+                  </label>
+                </column>
+                <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
+                <row flexWrap={true} gap={8}>
+                  <Show when={(state().current?.position ?? 0) > 0}>
+                    <Action id="book-page-prev" onClick={() => turnPage(-1)}>Previous page</Action>
+                  </Show>
+                  <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
+                    <Action id="book-page-next" onClick={() => turnPage(1)}>Next page</Action>
+                  </Show>
+                  <Action id="book-excerpt" primary disabled={excerptFull()} onClick={saveExcerpt}>
+                    {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
+                  </Action>
+                </row>
+                <Show when={bookmarks().previous !== undefined || bookmarks().next !== undefined}>
+                  <row flexWrap={true} gap={8}>
+                    <Show when={bookmarks().previous !== undefined}>
+                      <Action id="book-bookmark-prev" compact quiet onClick={() => jump(bookmarks().previous)}>Previous bookmark</Action>
+                    </Show>
+                    <Show when={bookmarks().next !== undefined}>
+                      <Action id="book-bookmark-next" compact quiet onClick={() => jump(bookmarks().next)}>Next bookmark</Action>
+                    </Show>
+                  </row>
                 </Show>
-                <Show when={bookmarks().next !== undefined}>
-                  <Action id="book-bookmark-next" compact quiet onClick={() => jump(bookmarks().next)}>Next bookmark</Action>
-                </Show>
-              </row>
-            </Show>
+              </column>
+            )}
           </Show>
           <panel height={1} width="full" background={theme().line} />
           <label id="book-excerpts" fontSize={16} fontWeight="semibold" color={theme().ink}>
@@ -271,31 +287,33 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               keywords={(note) => [note.chapter, note.text]}
               placeholder="Search excerpts" onPick={note => notes().pin(note)} />
           </Show>
-          <Show when={notes().item()}>
-            <column minWidth={0} padding={14} gap={9} radius={10} background={theme().group}>
-              <label id="book-excerpt-location" color={theme().muted} fontSize={13}>
-                {notes().item()?.title + " · " + notes().item()?.chapter + " · " + notes().item()?.passage}
-              </label>
-              <Show when={notes().item()?.revision && !excerptSource()}>
-                <label id="book-excerpt-missing" fontSize={13} color={theme().muted}>
-                  Source unavailable. You can still export this excerpt.
+          <Show when={noteKey()} keyed>
+            {_note => (
+              <column minWidth={0} padding={14} gap={9} radius={10} background={theme().group}>
+                <label id="book-excerpt-location" color={theme().muted} fontSize={13}>
+                  {notes().item()?.title + " · " + notes().item()?.chapter + " · " + notes().item()?.passage}
                 </label>
-              </Show>
-              <label id="book-excerpt-text" width="full" color={theme().ink}>{notes().item()?.text}</label>
-              <row flexWrap={true} gap={6}>
-                <Show when={excerptCount() > 1}>
-                  <Action id="book-excerpt-prev" compact onClick={() => notes().move(-1)}>Previous excerpt</Action>
-                  <Action id="book-excerpt-next" compact onClick={() => notes().move(1)}>Next excerpt</Action>
+                <Show when={notes().item()?.revision && !excerptSource()}>
+                  <label id="book-excerpt-missing" fontSize={13} color={theme().muted}>
+                    Source unavailable. You can still export this excerpt.
+                  </label>
                 </Show>
-                <Show when={excerptSource() && excerptSource()?.id !== state().current?.id}>
-                  <Action id="book-excerpt-open" compact onClick={() => openBook(excerptSource())}>Open source book</Action>
-                </Show>
-                <Show when={excerptPosition() !== undefined}>
-                  <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>
-                </Show>
-                <Action id="book-export" compact onClick={exportExcerpt}>Export excerpt</Action>
-              </row>
-            </column>
+                <label id="book-excerpt-text" width="full" color={theme().ink}>{notes().item()?.text}</label>
+                <row flexWrap={true} gap={6}>
+                  <Show when={excerptCount() > 1}>
+                    <Action id="book-excerpt-prev" compact onClick={() => notes().move(-1)}>Previous excerpt</Action>
+                    <Action id="book-excerpt-next" compact onClick={() => notes().move(1)}>Next excerpt</Action>
+                  </Show>
+                  <Show when={excerptSource() && excerptSource()?.id !== state().current?.id}>
+                    <Action id="book-excerpt-open" compact onClick={() => openBook(excerptSource())}>Open source book</Action>
+                  </Show>
+                  <Show when={excerptPosition() !== undefined}>
+                    <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>
+                  </Show>
+                  <Action id="book-export" compact onClick={exportExcerpt}>Export excerpt</Action>
+                </row>
+              </column>
+            )}
           </Show>
         </column>
       </row>
