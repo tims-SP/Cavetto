@@ -34,6 +34,7 @@ interface StorageInfo {
 interface FileState {
   backend?: string;
   picker?: string;
+  webdavAccess?: "allow" | "revoke";
   remoteOffer?: { id: string; label: string };
   remoteCheck?: { id: string; label: string };
   files: string[];
@@ -255,6 +256,16 @@ start<FileState>({ files: [] }, (state, request) => {
           <label id="file-storage" color={theme().muted} fontSize={13}>{"Browser library · " + state().backend}</label>
         </Show>
       </row>
+      <Show when={state().webdavAccess} keyed>
+        {access => (
+          <Action id="file-webdav-access" onClick={() => {
+            flush();
+            if (state().webdavAccess === access) request("webdav_access", { id: access });
+          }}>
+            {access === "allow" ? "Choose WebDAV folder" : "Revoke WebDAV access"}
+          </Action>
+        )}
+      </Show>
       <Show when={picker()} keyed>
         {current => {
           const offer = remoteDestination(current.frame.remoteOffer);

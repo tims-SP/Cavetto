@@ -46,6 +46,16 @@ Cancel save is offered while waiting or preparing. The request may race with the
 
 This is a local provider projection. Revision is scoped to one task. Durable stream cursors, replay, multiple subscribers, provider-independent Task operations and remote cancellation are still open in [Task and Event design](../../rfcs/APPLICATION_TASK_EVENT_DESIGN.md).
 
+## Optional WebDAV destination on the standalone Web site
+
+The default site offers the local library. For a private deployment with an existing same-origin HTTPS collection at `/dav/`, the operator can opt in with `python3 tools/package_web.py --out site --webdav`. Only enable this on a trusted private service that enforces conditional creation with `If-None-Match: *`, returns 201 for new files and supports immediate read-back. Requests omit credentials, prohibit redirects and bypass the offline asset cache. A browser sign-in cookie cannot authorize the transfer. The operator remains responsible for restricting access to the collection. Never expose it as a public writable directory.
+
+In Files, use **Choose WebDAV folder** and check the origin and directory before allowing access for this tab. Choose **Save as** in Board, select the WebDAV destination, review the article and confirm the upload. **Back** returns to the choices. **Cancel** leaves the destination unchanged. Revoking access stops new transfers and ends an in-flight read-back. A request already sent may still have written the file.
+
+A verified save requires a byte-for-byte read-back. A conflict keeps the existing file. On disconnection the result can be unknown. The latest saved article's digest and byte count remain in the Files journal. Reloading neither restores access nor repeats the upload. Grant access again and click **Check remote copy** to compare the content using a single read. A match verifies the current bytes while leaving the interrupted upload unconfirmed. This flow is specific to the standalone Web site. Native and Preview destinations require their own verification.
+
+Run `tools/e2e/run-web-remote-article.py --site site --out evidence` with an opted-in build for isolated loopback checks. The test uses synthetic feed data and a temporary in-memory collection.
+
 ## Platform storage and animation
 
 Native Hosts export under the app's private library. Browser Hosts use origin-private files (OPFS) and Web Locks where both are present. On browsers without these APIs the local library uses an IndexedDB object store with unique file keys, transactional inserts and independent read-back. Files labels the backend. An IndexedDB entry is a library object, not an OS-visible download. State belongs to the current browser origin and profile. Quota, private browsing and site-data removal can limit retention. Do not silently fall back to volatile storage after a write error.

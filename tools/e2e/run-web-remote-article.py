@@ -28,6 +28,7 @@ class Destination:
         self.case = case
         self.data = EXISTING if case in ("409", "412") else None
         self.confirming = False
+        self.rechecking = False
         self.calls = []
 
     def handle(self, request):
@@ -55,8 +56,9 @@ class Destination:
                 request.close_connection = True
                 return request.connection.shutdown(socket.SHUT_RDWR)
             entry["status"] = int(self.case)
-        elif (method == "GET" and self.case == "201" and len(self.calls) == 2
-              and self.calls[0]["status"] == 201 and path == self.path):
+        elif (method == "GET" and len(self.calls) == 2 and path == self.path and
+              ((self.case == "201" and self.calls[0]["status"] == 201) or
+               (self.case == "drop" and self.rechecking and self.calls[0]["status"] == "drop"))):
             body = self.data
             entry.update(status=200, bytes=len(body))
         else:
@@ -69,6 +71,10 @@ class Destination:
 
     def verify(self):
         expected = {"cancel": [], "201": [201, 200], "409": [409], "412": [412], "drop": ["drop"]}
+        if self.rechecking:
+            assert self.case == "drop"
+            expected["drop"] = ["drop", 200]
+            assert [call["method"] for call in self.calls] == ["PUT", "GET"]
         assert [call["status"] for call in self.calls] == expected[self.case], self.calls
         if self.case in ("409", "412"):
             assert self.data == EXISTING
@@ -129,6 +135,13 @@ def cancel_picker(view):
 
 def confirm(view, dav, report):
     # Compare browser timestamps, not the time Python started locating the button.
+    # A lost response leaves Playwright request.timing.startTime at zero.
+    # Record Chromium's request dispatch even when no headers ever arrive.
+    network = view.page.context.new_cdp_session(view.page)
+    starts = []
+    network.on("Network.requestWillBeSent", lambda event: starts.append(event["wallTime"] * 1000)
+               if event["request"]["method"] == "PUT" else None)
+    network.send("Network.enable")
     puts = []
     view.page.on("request", lambda req: puts.append(req) if req.method == "PUT" else None)
     release = view.page.evaluate_handle("""() => {
@@ -143,17 +156,38 @@ def confirm(view, dav, report):
     try:
         item = view.click("save-remote-confirm", "file-receipt")
         assert len(puts) == 1, len(puts)
-        delta = puts[0].timing["startTime"] - release.json_value()["at"]
+        assert len(starts) == 1
+        delta = starts[0] - release.json_value()["at"]
+        if puts[0].timing["startTime"] > 0:
+            assert puts[0].timing["startTime"] >= release.json_value()["at"]
         report["putAfterReleaseMs"] = delta
         assert delta >= 0, delta
         return item
     finally:
         dav.confirming = False
+        network.detach()
         release.dispose()
+
+
+def consent(view):
+    page = view.page
+    target, before = view.node("file-webdav-access", "Choose WebDAV folder")
+    bounds = target["bounds"]
+    rect = page.locator("canvas[data-rune-canvas]").bounding_box()
+    point = [rect[k] + bounds[k] + bounds[size] / 2 for k, size in (("x", "width"), ("y", "height"))]
+    assert page.evaluate("([x,y]) => document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')", point)
+    page.mouse.click(*point)
+    dialog = page.get_by_role("dialog", name="WebDAV save location")
+    assert page.url.rstrip("/") + "/dav/" in dialog.inner_text()
+    dialog.get_by_role("button", name="Allow for this tab", exact=True).click()
+    _, after = view.node("file-webdav-access", "Revoke WebDAV access", before + 1)
+    view.report["clicks"].append({"id":"file-webdav-access", "point":point, "before":before,
+                                  "committed":after, "observed":"Revoke WebDAV access"})
 
 
 def article(view, dav, report):
     open_picker(view)
+    consent(view)
     click = view.click
     click("save-remote", "save-remote-confirm")
     assert not dav.calls, dav.calls
@@ -208,18 +242,24 @@ def exercise(options, browser, case):
             assert len([w for w in page.workers if w.url.endswith("/cavetto-spidermonkey-worker.js")]) == 8
             view = StaticCanvas(context, report)
             view.node("home")
-            choose = page.get_by_role("button", name="Choose WebDAV folder", exact=True)
-            choose.wait_for()
             if reopen:
                 view.click("nav-board", "board-title", "Autumn")
                 view.click("nav-files", "file-storage")
                 report["reopened"] = True
+                assert json.loads(view.node("file-receipt")[0]["value"]) == {"status":"unknown"}
+                dav.verify()
+                consent(view)
+                view.node("file-check-remote")
+                dav.verify()
+                dav.rechecking = dav.confirming = True
+                try:
+                    verified = view.click("file-check-remote", "file-receipt", "Original save unconfirmed")
+                    report["rechecked"] = json.loads(verified["value"])
+                    assert report["rechecked"] == {"status":"recovered", "bytes":len(product.EXPORT),
+                                                    "sha256":product.DIGEST}
+                finally:
+                    dav.confirming = False
             else:
-                choose.click()
-                dialog = page.get_by_role("dialog", name="WebDAV save location")
-                assert origin + "dav/" in dialog.inner_text()
-                dialog.get_by_role("button", name="Allow for this tab", exact=True).click()
-                page.get_by_role("button", name="Revoke WebDAV access", exact=True).wait_for()
                 article(view, dav, report)
             page.screenshot(path=out / ("reopened.png" if reopen else "receipt.png"))
             dav.verify()

@@ -58,6 +58,11 @@ export function mountSaveLocation(parent, site, changed = () => {}) {
 
   action.addEventListener("click", event => {
     if (!direct(event) || !panel.isConnected) return;
+    toggle();
+  }, {signal});
+
+  function toggle() {
+    if (signal.aborted || !panel.isConnected || panel.querySelector("dialog[open]")) return;
     if (access) return update(null);
 
     const dialog = document.createElement("dialog");
@@ -87,7 +92,7 @@ export function mountSaveLocation(parent, site, changed = () => {}) {
     });
     panel.append(dialog);
     dialog.showModal();
-  }, {signal});
+  }
 
   function dispose() {
     lifetime.abort();
@@ -100,6 +105,11 @@ export function mountSaveLocation(parent, site, changed = () => {}) {
   return Object.freeze({
     get current() {
       return access && panel.isConnected ? Object.freeze({url, signal:access.signal}) : null;
+    },
+    // A Rune button can use the same dialog via a claimed physical event.
+    /** @param {() => boolean} gesture */
+    request(gesture) {
+      if (gesture?.() === true) toggle();
     },
     dispose,
   });

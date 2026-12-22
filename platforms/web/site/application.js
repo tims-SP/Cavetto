@@ -6,6 +6,7 @@ import init, {
   cavetto_web_start, cavetto_web_validate_batches, parse_local_feed,
 } from "./pkg/cavetto_rune_web_host.js";
 import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
+import { filesWebDAV } from "./files-webdav.js";
 import { packageReview } from "./package-review.js";
 import { fileGesture, trackFileGestures } from "./cavetto-local-file.js";
 
@@ -79,6 +80,7 @@ async function cavetto_web_verify_app(bytes, key) {
 
 const resources = {
   canSelectFeed:true,
+  filesWebDAV,
   packageReview:(store, digest, open) => packageReview(store, digest, {
     verify:cavetto_web_verify_app, open, hostModule,
   }),
