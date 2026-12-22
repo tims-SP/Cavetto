@@ -25,7 +25,9 @@ npm run build
 
 ## 连接本地开发工具
 
-解压配套开发工具，设置 CAVETTO_DEV_HOME 为包含 bin 目录的绝对路径。只在信任的源码目录运行开发命令。启动器会执行该项目的 npm 构建脚本并仅在回环地址绑定开发服务。
+从与 SDK 同一次源码构建的开发套件中解压 `cavetto-dev`，将 `CAVETTO_DEV_HOME` 设为该目录的绝对路径。分别取得 SDK 和套件时，先用构建记录核对两者的源码提交及产物摘要，并确认套件架构与本机一致。只在信任的源码目录运行开发命令。启动器会执行该项目的 npm 构建脚本并仅在回环地址绑定开发服务。
+
+如果启动时报 `Set CAVETTO_DEV_HOME to the absolute path of the Cavetto development tools`，请检查变量是否已导出并指向解压后的套件根目录。应用已安装或构建成功后，原生启动仍需该目录中的可执行文件 `bin/cavetto-dev-host` 和 `bin/cavetto-dev`。Web Preview 使用 `bin/cavetto-web-bridge` 和 `bin/cavetto-dev`。如果报 `ENOENT` 或 `EACCES` 且错误路径位于 `bin/`，请检查该文件是否存在且可执行。
 
 ~~~sh
 export CAVETTO_DEV_HOME="$HOME/cavetto-dev"
@@ -39,6 +41,16 @@ Web 启动器会在执行应用构建前核对浏览器导入的宿主函数、�
 ~~~sh
 npm run dev -- --web
 ~~~
+
+如果无法取得同版 Linux 开发套件，可检出 SDK 对应的源码提交，按仓库 `docs/specs/devtools-and-ci-runbook.md` 的「Linux 开发套件和 Web Preview」准备工具链和媒体依赖。在该检出目录运行 `npm run dev:core:web` 并正常退出，保留生成的 `pkg`、媒体缓存和 Cargo 目标目录，再执行：
+
+~~~sh
+cargo build --locked -p cavetto-dev-host -p cavetto-dev-cli \
+  --bin cavetto-dev-host --bin cavetto-dev --bin cavetto-web-bridge
+python3 tools/package_core.py linux --dev-kit --out target/linux-kit
+~~~
+
+输出目录须为空。在产物目录运行 `sha256sum -c SHA256SUMS` 校验 `Cavetto-DevKit-linux-$(uname -m).tar.gz`，解压后在 `cavetto-dev/` 内运行同一命令校验套件内容。套件内的 `cavetto-sdk-*.tgz` 来自同一次构建。
 
 每个目标有独立的就绪文件。终端给出就绪信息后，可以从同一项目目录另开终端执行以下命令。Web 使用 .cavetto/web-runtime-ready.json。如开发服务设置了 CAVETTO_DEV_RUNTIME_TOKEN，CLI 也需要从受信环境继承它。不要把令牌写入项目文件。
 
