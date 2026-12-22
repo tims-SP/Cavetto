@@ -198,7 +198,8 @@ function saveChoice(link: Connection) {
 
 function connections(state: PaneProps["state"]) {
   const access = state.workspace?.access;
-  if (!access || access.unreadable) return [];
+  if (!access) return [];
+  if (access.unreadable) return access.links.filter(link => link.capability === "board_edit");
   const saves = access.links.filter(link => link.capability === "save");
   // Core negotiates one recipient. An additional registration must neither
   // replace it nor acquire a second copy of its approval controls.
@@ -206,12 +207,12 @@ function connections(state: PaneProps["state"]) {
     && link.provider && saveChoice(link));
   if (offers.length === 1 && (offers[0]?.provider !== "file-manager"
     || canOpenApplication(state, "files"))) {
-    return access.links.filter(link => (link.capability === "collect" || link.capability === "books_collect") || link === offers[0]);
+    return access.links.filter(link => (link.capability === "collect" || link.capability === "books_collect" || link.capability === "board_edit") || link === offers[0]);
   }
   const [save] = saves;
   if (saves.length === 1 && save?.version === 1 && !("choice" in save)
     && save.caller === "staging-board" && save.provider === "file-manager") return access.links;
-  return access.links.filter(link => (link.capability === "collect" || link.capability === "books_collect"));
+  return access.links.filter(link => (link.capability === "collect" || link.capability === "books_collect" || link.capability === "board_edit"));
 }
 
 function Connections(props: PaneProps & { app?: BuiltIn }) {
@@ -222,7 +223,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
     return current && !current.unreadable && !current.available ? current.retryRevoke : null;
   };
   const files = () => props.state.workspace?.apps.find(app => app.name === "files");
-  const sharing = () => links().some(link => link.capability !== "save" && link.allowed);
+  const sharing = () => links().some(link => (link.capability === "collect" || link.capability === "books_collect") && link.allowed);
   return (
     <Box title={props.app ? props.app.label + " connections" : "App connections"}>
       <Show when={retry()}>
@@ -248,6 +249,8 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
         {(link: Connection) => {
           const collect = link.capability !== "save";
           const books = link.capability === "books_collect";
+          const editing = link.capability === "board_edit";
+          const canChange = () => link.available !== false && (editing || access()?.available);
           const prefix = "provider-" + link.capability + "-";
           const choice = saveChoice(link);
           const recipient = link.provider === "file-manager" ? "Files" : link.provider;
@@ -261,11 +264,11 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
             <column minWidth={0} gap={8}>
               <row gap={8} align="center" flexWrap={true}>
                 <column width={300} minWidth={0} flexGrow={1} flexShrink={1} gap={4}>
-                  <Heading level={3}>{books ? "Books to Board" : collect ? "Reader to Board" : "Board to " + recipient}</Heading>
+                  <Heading level={3}>{editing ? "Board article editing" : books ? "Books to Board" : collect ? "Reader to Board" : "Board to " + recipient}</Heading>
                   <Show when={!collect && link.provider === "file-manager" && (choice || link.confirming) && files()}
                     fallback={
                       <label color={theme().muted} fontSize={13}>
-                        {link.caller + " → " + link.provider + " · " + link.capability + " v" + link.version}
+                        {editing ? "Private Board storage" : link.caller + " → " + link.provider + " · " + link.capability + " v" + link.version}
                       </label>
                     }>
                     {app => (
@@ -282,7 +285,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                 <Show when={retry() === link.capability && !link.allowed}>
                   <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>Retry revocation</Action>
                 </Show>
-                <Show when={access()?.available && link.available !== false && !link.confirming}>
+                <Show when={canChange() && !link.confirming}>
                   <Show when={link.allowed} fallback={
                     <Action id={prefix + "allow"} compact onClick={() => ask("allow")}>
                       {choice ? "Review " + recipient : "Review access"}
@@ -306,10 +309,10 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   </Show>
                 </row>
               </Show>
-              <Show when={access()?.available && link.available !== false && link.confirming && !link.allowed}>
+              <Show when={canChange() && link.confirming && !link.allowed}>
                 <column id={prefix + "review"} minWidth={0} padding={12} gap={10} radius={10} background={theme().group}>
                   <label color={theme().ink}>
-                    {books ? "Allow Board to read the excerpts you send from Books, including source titles, chapters, passages and text?" : collect
+                    {editing ? "Allow Board to read the selected article and save edited copies in its private storage?" : books ? "Allow Board to read the excerpts you send from Books, including source titles, chapters, passages and text?" : collect
                       ? "Allow Board to read the articles you add from Reader, including their titles and text?"
                       : "Allow " + recipient + " to receive the selected article or source excerpt from Board after you choose a save location?"}
                   </label>
@@ -319,7 +322,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   <row gap={8} flexWrap={true}>
                     <Action id={prefix + "cancel"} onClick={() => props.request("dismiss_provider_access")}>Cancel</Action>
                     <Action id={prefix + "confirm"} primary onClick={() => ask("confirm")}>
-                      {collect ? "Allow sharing" : "Allow saving"}
+                      {editing ? "Allow editing" : collect ? "Allow sharing" : "Allow saving"}
                     </Action>
                   </row>
                 </column>

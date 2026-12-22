@@ -23,6 +23,12 @@ Web temporary feeds keep their reading position only in the current coordinator 
 
 A failed reading-position write leaves the previous checkpoint intact. A later successful write clears only the reading-position warning; it preserves newer permission or Files feedback. The compiled progress regression checks retrying from page two to page three and reopening **Continue reading** at page three. The [Linux](../../../tools/e2e/run-linux-reader-progress.py) and [static Web](../../../tools/e2e/run-web-reader-progress.py) runners check that reopen before their existing unrelated-error scenarios; these scripts still require separate live execution.
 
+## Edit a private article copy
+
+On the standalone Web release with Editor support, review **Board article editing** in Apps and choose **Allow editing**. Return to Board, select a readable collected article and choose **Edit article copy**. The editor opens the saved copy or starts with the selected original. Edit up to 16 KiB of UTF-8 text and choose **Save article copy**. Board confirms the save only after the private write commits. Open the same article copy again to read the stored text.
+
+A copy belongs to Board and stays associated with the immutable source digest. Original reading, **Save as**, article reference identity and Books sharing keep their existing behavior. The editing permission is separate from Files saving and Books sharing. Revoking it retires open editors and leaves previously saved copies intact. Restoring access requires a new editor session. A write failure keeps the current input for retry. If another writer changed the copy, reopen the editor to read the new saved version.
+
 ## Finding a passage
 
 Choose **Find text** in Reader to search the bodies of all readable articles in the current feed. **Titles** searches titles only. Typing and clearing leave the current article and page in place. **Matches** counts matching pages, including the current page. A phrase spanning two pages counts on the page where it starts. Repeated occurrences on one page count once.
