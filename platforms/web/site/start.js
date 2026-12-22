@@ -30,7 +30,19 @@ function fail(message) {
 
 async function cacheApplication() {
   if (!navigator.serviceWorker) throw new Error("Offline storage unavailable");
-  const registration = await navigator.serviceWorker.register("/offline.js", {updateViaCache:"none"});
+  // Registration can stall independently of activation. Neither phase may
+  // permanently hold the online workspace behind offline setup.
+  /** @type {ServiceWorkerRegistration} */
+  const registration = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Offline registration timed out")), 8000);
+    navigator.serviceWorker.register("/offline.js", {updateViaCache:"none"}).then(value => {
+      clearTimeout(timeout);
+      resolve(value);
+    }, error => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+  });
   // An update can start after register() resolves, or already be waiting
   // after a refresh. Keep the current generation until the last tab closes.
   /** @type {ServiceWorker | undefined} */
@@ -53,6 +65,38 @@ async function cacheApplication() {
   }
   registration.addEventListener("updatefound", watch);
   watch();
+  // A first-load Firefox worker must finish activation before the workspace
+  // starts dedicated workers that can block in Atomics.wait. An activated
+  // registration is sufficient: clients.claim/controllerchange is not a gate.
+  await new Promise((resolve, reject) => {
+    /** @type {ServiceWorker | undefined} */
+    let current;
+    let finished = false;
+    const timeout = setTimeout(() => finish(new Error("Offline activation timed out")), 8000);
+    /** @param {Error=} error */
+    function finish(error) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      current?.removeEventListener("statechange", changed);
+      registration.removeEventListener("updatefound", changed);
+      if (error) reject(error);
+      else resolve(undefined);
+    }
+    function changed() {
+      const worker = registration.active ?? registration.installing ?? registration.waiting;
+      if (worker !== current) {
+        current?.removeEventListener("statechange", changed);
+        current = worker ?? undefined;
+        current?.addEventListener("statechange", changed);
+      }
+      if (!current) finish(new Error("Offline worker unavailable"));
+      else if (current.state === "activated") finish();
+      else if (current.state === "redundant") finish(new Error("Offline activation failed"));
+    }
+    registration.addEventListener("updatefound", changed);
+    changed();
+  });
 }
 
 async function start() {
@@ -72,10 +116,10 @@ async function start() {
       fail("Cavetto is open in another tab. Close that tab before opening this workspace here.");
       return;
     }
+    await cacheApplication().catch(() => warn("Offline use is unavailable. Stay online to reopen Cavetto."));
     const {launch} = await import("./application.js");
     await launch(warn, fail);
     startup.setAttribute("hidden", "");
-    cacheApplication().catch(() => warn("Offline use is unavailable. Stay online to reopen Cavetto."));
     // The browser drops this lock when it destroys the document. A restored
     // back/forward-cache page must never resume from stale private indexes.
     await new Promise(resolve => window.addEventListener("pagehide", resolve, {once:true}));
