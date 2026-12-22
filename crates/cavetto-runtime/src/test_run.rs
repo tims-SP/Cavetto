@@ -403,6 +403,7 @@ impl TestRunEngine {
             }
             detail.run.status = "failed".into();
             detail.run.active_step_id = None;
+            detail.run.completed_utc = Some(now);
             self.evidence.upsert_test_run(&detail.run)?;
             self.evidence.flush()?;
             self.emit_event(
@@ -452,10 +453,11 @@ impl TestRunEngine {
         }
     }
 
-    fn completion_exists(
+    fn terminal_event_exists(
         &self,
         run_id: &str,
         attempt: Option<&TestAttemptRecord>,
+        event_name: &str,
     ) -> Result<bool, String> {
         // Use committed event order, since retries can inherit a completion
         // timestamp and wall time can go backwards.
@@ -465,13 +467,13 @@ impl TestRunEngine {
                 .ok_or("missing retry start evidence")?,
             _ => 0,
         };
-        Ok(self.find_run_event(run_id, "test_run.completed", after, None)?.is_some())
+        Ok(self.find_run_event(run_id, event_name, after, None)?.is_some())
     }
 
-    fn emit_completion(&self, ctx: &ExecutionContext, run: &TestRunRecord) -> Result<(), String> {
+    fn emit_terminal(&self, ctx: &ExecutionContext, run: &TestRunRecord, event_name: &str) -> Result<(), String> {
         self.emit_event(
             ctx,
-            "test_run.completed",
+            event_name,
             json!({ "run_id": run.run_id, "status": run.status }),
         )
     }
@@ -515,16 +517,15 @@ impl TestRunEngine {
         if detail.run.status == "passed"
             || (!passed && detail.run.status == "failed" && detail.run.completed_utc.is_some())
         {
-            if self.completion_exists(run_id, attempt)? {
-                return Ok(detail.run);
+            if !self.terminal_event_exists(run_id, attempt, "test_run.completed")? {
+                if detail.attempts.len() > 1 && expected_attempt_id.is_none() {
+                    return Err("TEST_ATTEMPT_REQUIRED: identify the current attempt to record completion".into());
+                }
+                // The Run already records its terminal time and outcome.
+                // Recover only the missing receipt.
+                self.emit_terminal(ctx, &detail.run, "test_run.completed")?;
             }
-            // A persisted terminal Run can survive a failed event write.
-            // On a retry, a failed step can also have inherited the previous
-            // completion timestamp. Let the ordinary finish persist its time.
-            if passed || attempt.is_none_or(|a| a.attempt_index == 1) {
-                self.emit_completion(ctx, &detail.run)?;
-                return Ok(detail.run);
-            }
+            return Ok(detail.run);
         }
         if let Some(att_id) = active_attempt_id {
             let active_step_failed = detail
@@ -559,7 +560,7 @@ impl TestRunEngine {
         detail.run.completed_utc = Some(now);
         self.evidence.upsert_test_run(&detail.run)?;
         self.evidence.flush()?;
-        self.emit_completion(ctx, &detail.run)?;
+        self.emit_terminal(ctx, &detail.run, "test_run.completed")?;
         Ok(detail.run)
     }
 
@@ -568,6 +569,7 @@ impl TestRunEngine {
         ctx: &ExecutionContext,
         run_id: &str,
         action: &str,
+        expected_attempt_id: Option<&str>,
     ) -> Result<TestRunRecord, String> {
         let _transition = self.transition.lock();
         let mut detail = self
@@ -590,7 +592,18 @@ impl TestRunEngine {
                 "test_run.resumed"
             }
             "abort" => {
+                let active_attempt = detail.run.active_attempt_id.as_deref();
+                if expected_attempt_id.is_some_and(|id| Some(id) != active_attempt) {
+                    return Err("TEST_ATTEMPT_MISMATCH: abort does not identify the active attempt".into());
+                }
                 if detail.run.status == "aborted" {
+                    let attempt = detail.attempts.iter().find(|a| Some(a.attempt_id.as_str()) == active_attempt);
+                    if !self.terminal_event_exists(run_id, attempt, "test_run.aborted")? {
+                        if detail.attempts.len() > 1 && expected_attempt_id.is_none() {
+                            return Err("TEST_ATTEMPT_REQUIRED: identify the current attempt to recover the abort".into());
+                        }
+                        self.emit_terminal(ctx, &detail.run, "test_run.aborted")?;
+                    }
                     return Ok(detail.run);
                 }
                 if !matches!(detail.run.status.as_str(), "running" | "paused") {

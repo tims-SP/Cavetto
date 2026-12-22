@@ -3002,8 +3002,16 @@ impl CavettoRuntime {
                 let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
                 let action = req.method.strip_prefix("test.").unwrap_or("pause");
+                let attempt_id = if action == "abort" {
+                    p.get("attemptId").or_else(|| p.get("attempt_id"))
+                        .map(|value| value.as_str().filter(|id| !id.is_empty())
+                            .ok_or(("INVALID_ARGUMENT", "attemptId must be a nonempty string".into(), false)))
+                        .transpose()?
+                } else {
+                    None
+                };
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let run = self.test_run.set_run_control(&ctx, run_id, action).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
+                let run = self.test_run.set_run_control(&ctx, run_id, action, attempt_id).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
                 Ok((format!("test run '{}' -> {}", run.run_id, run.status), json!({ "run": run }), vec![]))
             }
             "test.list" => {

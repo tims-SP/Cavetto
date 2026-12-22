@@ -340,9 +340,13 @@ fn terminal_requests(case: &str) {
 
     if !passed {
         // A retry can retain the previous run timestamp until it closes.
-        assert_eq!(call("test.attempt", run.clone())["ok"], true);
+        let attempt = call("test.attempt", run.clone());
+        assert_eq!(attempt["ok"], true);
         assert_eq!(end(&begin(), false)["ok"], true);
-        assert_eq!(finish(false)["ok"], true);
+        assert_eq!(finish(false)["ok"], false);
+        assert_eq!(call("test.finish", json!({
+            "runId":id,"passed":false,"attemptId":attempt["data"]["attempt"]["attempt_id"]
+        }))["ok"], true);
         let retry = inspect();
         assert_eq!(retry["attempts"][0], closed["attempts"][0]);
         assert_eq!(retry["attempts"][1]["status"], "failed");
@@ -490,5 +494,64 @@ fn finish_recovers_missing_completion_once_after_store_reopen() {
         let restored = engine.inspect_run(&run.run_id).unwrap();
         assert_eq!(restored.attempts[0].completed_utc, attempt.completed_utc);
         assert_eq!(restored.steps[0].receipt, detail.steps[0].receipt);
+    }
+}
+
+#[test]
+fn abort_recovers_only_the_current_attempts_missing_event() {
+    let (dir, engine, ctx) = setup();
+    let (mut run, first) = engine.start_run(&ctx, "suite", "abort retry", json!({}), None).unwrap();
+    engine.set_run_control(&ctx, &run.run_id, "abort", Some(&first.attempt_id)).unwrap();
+    let mut current = engine.start_retry_attempt(&ctx, &run.run_id, None).unwrap();
+    let time = Utc::now().to_rfc3339();
+    current.status = "aborted".into();
+    current.completed_utc = Some(time.clone());
+    engine.evidence.upsert_test_attempt(&current).unwrap();
+    run.active_attempt_id = Some(current.attempt_id.clone());
+    run.status = "aborted".into();
+    run.completed_utc = Some(time.clone());
+    engine.evidence.upsert_test_run(&run).unwrap();
+    drop(engine);
+    let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("e.sqlite"), dir.path().join("artifacts")).unwrap());
+    let engine = TestRunEngine::new(store);
+    let aborted = || engine.evidence.query_events(None, None, Some("test_run.aborted"), 8).unwrap();
+
+    assert_eq!(aborted().len(), 1);
+    assert!(engine.set_run_control(&ctx, &run.run_id, "abort", Some(&first.attempt_id)).is_err());
+    assert!(engine.set_run_control(&ctx, &run.run_id, "abort", None).is_err());
+    assert_eq!(aborted().len(), 1);
+    for _ in 0..2 {
+        let restored = engine.set_run_control(&ctx, &run.run_id, "abort", Some(&current.attempt_id)).unwrap();
+        assert_eq!(restored.status, "aborted");
+        assert_eq!(restored.completed_utc.as_ref(), Some(&time));
+        assert_eq!(aborted().len(), 2);
+    }
+}
+
+#[test]
+fn finish_restores_a_failed_retry_event_without_rewriting_terminal_time() {
+    let (dir, engine, ctx) = setup();
+    let (run, first) = engine.start_run(&ctx, "suite", "failed retry", json!({}), None).unwrap();
+    let closed = engine.finish_run(&ctx, &run.run_id, Some(&first.attempt_id), false).unwrap();
+    let current = engine.start_retry_attempt(&ctx, &run.run_id, None).unwrap();
+    let step = begin(&engine, &ctx, &run.run_id, "retry step").unwrap();
+    let step = engine.end_step(&ctx, &run.run_id, &step.step_id, false, None, json!({"failed":true}), None).unwrap();
+    let failed = engine.inspect_run(&run.run_id).unwrap();
+    assert_ne!(failed.run.completed_utc, closed.completed_utc);
+    assert_eq!(failed.run.completed_utc, step.completed_utc);
+    drop(engine);
+    let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("e.sqlite"), dir.path().join("artifacts")).unwrap());
+    let engine = TestRunEngine::new(store);
+    let completed = || engine.evidence.query_events(None, None, Some("test_run.completed"), 8).unwrap();
+
+    assert_eq!(completed().len(), 1);
+    assert!(engine.finish_run(&ctx, &run.run_id, Some(&first.attempt_id), false).is_err());
+    assert!(engine.finish_run(&ctx, &run.run_id, None, false).is_err());
+    assert_eq!(completed().len(), 1);
+    for _ in 0..2 {
+        let restored = engine.finish_run(&ctx, &run.run_id, Some(&current.attempt_id), false).unwrap();
+        assert_eq!(restored.status, "failed");
+        assert_eq!(restored.completed_utc, failed.run.completed_utc);
+        assert_eq!(completed().len(), 2);
     }
 }
