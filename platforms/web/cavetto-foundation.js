@@ -1591,7 +1591,24 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const source = await localFiles.readLocalFeed(file);
     if (!source.ok) return {code:source.code};
     if (closed || selection !== feedTask) return {code:"CANCELLED"};
-    const records = await resources.parseFeed(source.text, AbortSignal.timeout(6500));
+    const signal = AbortSignal.timeout(6500);
+    let records;
+    try {
+      records = await resources.parseFeed(source.text, signal);
+    } catch (error) {
+      // Trusted parser adapters distinguish invalid input from service failure.
+      if (error?.code === "INVALID_FILE") return {code:"INVALID_FILE"};
+      if (error?.code === "READER_UNAVAILABLE") return {code:"READER_UNAVAILABLE"};
+      if (error?.status === 400) return {code:"INVALID_FILE"};
+      if (error?.status === 429) return {code:"READER_BUSY"};
+      // Transport failures do not make the chosen, already decoded file invalid.
+      if (signal.aborted || error?.name === "TimeoutError" || error?.status === 408 || error?.status === 504) {
+        return {code:"READER_TIMEOUT"};
+      }
+      if (error?.name === "AbortError") return {code:"READER_CANCELLED"};
+      if (error?.name === "TypeError" && error.message === "Failed to fetch") return {code:"READER_DISCONNECTED"};
+      return {code:"READER_UNAVAILABLE"};
+    }
     return {records:await checkedArticles(records)};
   }
   function selectFeed(gesture) {
@@ -1599,7 +1616,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const selection = localFiles.chooseLocalFile(gesture);
     feedTask = selection;
     feedStatus = "";
-    readSelection(selection).catch(() => ({code:"INVALID_FILE"})).then(outcome => {
+    readSelection(selection).catch(() => ({code:"READER_UNAVAILABLE"})).then(outcome => {
       if (closed || selection !== feedTask) return;
       selection.outcome = outcome;
       wake();
@@ -1713,6 +1730,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         DENIED:"Select Open feed directly in the browser to allow file access.",
         BUSY:"Finish choosing the other file first.", IO_ERROR:"Could not read that file.",
         TOO_LARGE:"Choose a feed up to 2 MiB.",
+        READER_BUSY:"Reader is busy. Wait a moment and choose the file again.",
+        READER_TIMEOUT:"Reader request timed out. Choose the file again.",
+        READER_DISCONNECTED:"Reader connection failed. Check the connection and choose the file again.",
+        READER_CANCELLED:"Reader request was cancelled. Choose the file again.",
+        READER_UNAVAILABLE:"Reader service is temporarily unavailable. Choose the file again.",
       }[code] ?? "Could not load that file. Choose a UTF-8 RSS or Atom feed with 1–64 articles.";
     }
     feedTask = null;

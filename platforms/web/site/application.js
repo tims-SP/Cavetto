@@ -46,9 +46,9 @@ async function parseReader(data, signal) {
       signal.addEventListener("abort", () => reject(signal.reason), {once:true});
       parser.onmessage = ({data}) => {
         if (data && typeof data === "object") resolve(data);
-        else reject(new Error("Invalid local feed"));
+        else reject(Object.assign(new Error("Invalid local feed"), {code:"INVALID_FILE"}));
       };
-      parser.onerror = () => reject(new Error("Reader unavailable"));
+      parser.onerror = () => reject(Object.assign(new Error("Reader unavailable"), {code:"READER_UNAVAILABLE"}));
       parser.postMessage({module:hostModule, ...data});
     });
   } finally {
