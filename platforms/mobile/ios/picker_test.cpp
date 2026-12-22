@@ -19,6 +19,9 @@ static void done(uint64_t id, CVPickerResult result) {
 }
 
 int main() {
+    for (unsigned flags = 0; flags < 16; ++flags) {
+        assert(current_window(flags & 1, flags & 2, flags & 4, flags & 8) == (flags == 15));
+    }
     auto first = state.begin(done);
     assert(first && !state.begin(done));
     assert(state.finish(first, CVPickerCancelled));

@@ -22,6 +22,8 @@
 
 在 Linux 桌面启动 Cavetto 后，选择 **Home → Reader → Source → Open feed**，再在系统对话框中选择一个 UTF-8 编码的 RSS 或 Atom 文件。可选扩展名为 `.xml`、`.rss` 或 `.atom`。文件不超过 2 MiB，包含 1 至 64 篇有正文的文章。频道和文章标题各最多 1024 个 Unicode 标量，每篇导出文本最多 256 KiB。Reader 不会跟踪文件变化，也不会访问文中的链接。再次选择文件即可刷新。
 
+iOS 正式包的 Reader 入口待 Apple 真机验证。使用默认来源时，若 **Home → Reader → Source** 显示 **Open feed**，点按后在系统选择器中确认一个文件。取消后原阅读列表不变，等选择器关闭即可再次点按 **Open feed**。若没有此按钮，可继续阅读当前内容。指定来源的会话不会替换已保存的列表。此入口不提供 Files、OPML 或目录访问。
+
 如果只看到 **Enable local feeds**，请先查看更新说明。**Cancel** 可继续使用旧版。选择 **Update Reader** 会保留阅读位置和收藏，关闭旧版向 Board 分享文章的权限。需要再次收藏时，在 **Apps → App connections → Reader to Board** 中选择 **Review access → Allow sharing**。每次读取仍需在系统对话框中确认文件。
 
 Reader 在自己的存储空间保存所选文件的副本。原文件被移动或删除后，重启仍可阅读。取消选择或打开无效文件会保留上次的内容。更换文件后，Board 中缺少对应原文的收藏将暂时显示 **Article unavailable**。重新打开含相同文章的文件即可恢复，已导出的文件不受影响。用 `cavetto --feed /path/to/feed.xml` 启动仅在本次会话中采用指定内容，下次正常启动仍打开原来的阅读列表。
