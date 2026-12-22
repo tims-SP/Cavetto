@@ -18,45 +18,55 @@ fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
     dx * dx + dy * dy <= r * r
 }
 
-pub(super) fn press(view: &RuneView, id: u64, point: [f32; 2], tx: &mut Tx) {
+pub(crate) fn rounded_clips(
+    view: &RuneView,
+    id: u64,
+) -> impl Iterator<Item = (u64, [f32; 4])> + '_ {
+    std::iter::successors(view.scene.node(id), |node| {
+        // A portal leaves the invoking component's clip stack.
+        if NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::OverlayScope {
+            None
+        } else {
+            node.parent.and_then(|id| view.scene.node(id))
+        }
+    })
+    .filter_map(|node| {
+        if !node.attrs.contains_key("clip") && !node.attrs.contains_key("overflow") {
+            return None;
+        }
+        let (mut layout, mut visual, _, _) = view.scene.parse_node_layout(node, &mut Vec::new());
+        view.stream
+            .apply_to_node(&view.scene, node, &mut visual, &mut layout);
+        if layout.overflow != Some(OverflowProp::Hidden) && layout.clip != Some(true) {
+            return None;
+        }
+        let corners = visual
+            .corner_radii
+            .unwrap_or([visual.radius.unwrap_or_default(); 4]);
+        corners
+            .iter()
+            .any(|r| *r > 0.)
+            .then_some((node.id, corners))
+    })
+}
+
+pub(super) fn press(view: &mut RuneView, id: u64, point: [f32; 2], tx: &mut Tx) {
     if_inside_rounded_clips(view, id, point, tx, move |view, point| {
         activate(view, id, Some(point))
     });
 }
 
 pub(crate) fn if_inside_rounded_clips(
-    view: &RuneView,
+    view: &mut RuneView,
     id: u64,
     point: [f32; 2],
     tx: &mut Tx,
-    commit: impl FnOnce(&RuneView, [f32; 2]) + 'static,
+    commit: impl FnOnce(&mut RuneView, [f32; 2]) + 'static,
 ) {
     let generation = view.generation;
     let mut masks = Vec::new();
-    let mut next = Some(id);
-    while let Some(node) = next.and_then(|id| view.scene.node(id)) {
-        // A portal leaves the invoking component's clip stack.
-        next = if NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::OverlayScope {
-            None
-        } else {
-            node.parent
-        };
-        if !node.attrs.contains_key("clip") && !node.attrs.contains_key("overflow") {
-            continue;
-        }
-        let (mut layout, mut visual, _, _) = view.scene.parse_node_layout(node, &mut Vec::new());
-        view.stream
-            .apply_to_node(&view.scene, node, &mut visual, &mut layout);
-        if layout.overflow != Some(OverflowProp::Hidden) && layout.clip != Some(true) {
-            continue;
-        }
-        let corners = visual
-            .corner_radii
-            .unwrap_or([visual.radius.unwrap_or_default(); 4]);
-        if !corners.iter().any(|r| *r > 0.) {
-            continue;
-        }
-        let key = node_key(generation, node.id);
+    for (mask, corners) in rounded_clips(view, id) {
+        let key = node_key(generation, mask);
         // Picked::rect is a transformed window box. Pair Picked::local with
         // the untransformed size from the same frame instead.
         let size = Rc::new(Cell::new(None));
