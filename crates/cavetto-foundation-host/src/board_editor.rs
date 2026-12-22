@@ -368,10 +368,13 @@ mod tests {
         let opened = app.article_edit_payload().unwrap()["document"].clone();
         assert!(opened["revision"].is_null());
         assert_eq!(opened["text"], article.body);
+        let input = |app: &mut Workspace, vm: &mut Runtime, draft: &str| {
+            let mut event = serde_json::to_value(gesture(app, "board-edit-text", json!(draft))).unwrap();
+            event["event_type"] = json!("input");
+            app.dispatch(vm, &[serde_json::from_value(event).unwrap()])
+        };
         let draft = "A private edit from the mounted Board";
-        let mut input = serde_json::to_value(gesture(&app, "board-edit-text", json!(draft))).unwrap();
-        input["event_type"] = json!("input");
-        app.dispatch(&mut runtime, &[serde_json::from_value(input).unwrap()])?;
+        input(&mut app, &mut runtime, draft)?;
         click(&mut app, &mut runtime, "board-edit-save")?;
         let saved = app.article_edit_payload().unwrap()["document"].clone();
         assert_eq!(saved["result"], json!({"request":1,"status":"saved"}));
@@ -389,8 +392,55 @@ mod tests {
         assert_eq!(reopened["revision"], saved["revision"]);
         assert_eq!(reopened["text"], draft);
         assert!(reopened.get("result").is_none());
-        let lease = app.article_edit.as_ref().unwrap().lease.clone();
-        assert_eq!(app.core.exchange().read(&board, &lease)?, original);
+        assert!(saved["revision"].as_str().is_some_and(|revision| !revision.is_empty()));
+        let backup = path.with_extension("test-preserved");
+        let committed = fs::read(&path).unwrap();
+        fs::rename(&path, &backup).unwrap();
+        fs::create_dir(&path).unwrap();
+        input(&mut app, &mut runtime, "Draft during write failure")?;
+        click(&mut app, &mut runtime, "board-edit-save")?;
+        let failed = app.article_edit_payload().unwrap()["document"].clone();
+        assert_eq!(failed["result"], json!({"request":1,"status":"failed"}));
+        assert_eq!(failed["revision"], reopened["revision"]);
+        assert_eq!(failed["text"], reopened["text"]);
+        assert_eq!(fs::read(&backup).unwrap(), committed);
+        assert!(path.is_dir());
+        fs::remove_dir(&path).unwrap();
+        fs::rename(&backup, &path).unwrap();
+
+        let restored = CopyRecord { revision: token(&board), text: "Externally restored private copy".into() };
+        let changed = serde_json::to_vec(&restored).unwrap();
+        storage::write_private(&path, &changed).unwrap();
+        click(&mut app, &mut runtime, "board-edit-save")?;
+        let conflict = app.article_edit_payload().unwrap()["document"].clone();
+        assert_eq!(conflict["result"], json!({"request":2,"status":"conflict"}));
+        assert_eq!(conflict["revision"], reopened["revision"]);
+        assert_eq!(conflict["text"], reopened["text"]);
+        assert_eq!(fs::read(&path).unwrap(), changed);
+        click(&mut app, &mut runtime, "board-edit-close")?;
+        click(&mut app, &mut runtime, "board-edit")?;
+        let latest = app.article_edit_payload().unwrap();
+        let current = &latest["document"];
+        assert_ne!(current["session"], reopened["session"]);
+        assert_eq!(current["revision"], restored.revision);
+        assert_eq!(current["text"], restored.text);
+        assert!(current.get("result").is_none());
+
+        let reader = app.apps[&READER].subject.clone();
+        let source = app.resources[0].clone();
+        let original_lease = app.core.exchange().collect(&reader, &board, &source, Duration::from_secs(30))?;
+        assert_eq!(app.core.exchange().read(&board, &original_lease)?, original);
+        input(&mut app, &mut runtime, "Do not save after revoke")?;
+        let old_event = gesture(&app, "board-edit-save", Value::Null);
+        app.core.exchange().revoke(&reader, &board, Operation::Collect, 1);
+        app.core.exchange().grant(&reader, &board, Operation::Collect, 1)?;
+        assert_eq!(app.dispatch(&mut runtime, &[old_event]), Err(provider_storage::DENIED.into()));
+        let new_scope = app.article_edit_payload().unwrap();
+        assert_ne!(new_scope["grant"], latest["grant"]);
+        assert!(new_scope.get("document").is_none());
+        assert_eq!(fs::read(&path).unwrap(), changed);
+        let read_again = app.core.exchange().collect(&reader, &board, &source, Duration::from_secs(30))?;
+        assert_eq!(app.core.exchange().read(&board, &read_again)?, original);
         assert!(storage::files(&app.root).unwrap().is_empty());
         app.close(&mut runtime);
         Ok(())
