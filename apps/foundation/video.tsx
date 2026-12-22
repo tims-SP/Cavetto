@@ -195,6 +195,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
           </Show>
           <Show when={subtitleTarget()} keyed>
             {target => {
+              const captions = createCursor(() => state().subtitle_files ?? [], file => file, target.path);
               function candidateFile() {
                 const file = captions.item();
                 // Even a lone file may be unrelated to the restored copy.
