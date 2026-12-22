@@ -1,4 +1,5 @@
 """Archive and header fixtures only. No simulated desktop or platform signing."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from threading import Event, current_thread
 import unittest
 
 from tools import verify_package as verify
@@ -226,7 +228,10 @@ class DesktopBuildTest(unittest.TestCase):
                         with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
                             desktop.package(system, out, None)
                     self.assertEqual(list(out.iterdir()), [])
-                    self.assertCountEqual(self.root.iterdir(), original_members)
+                    self.assertTrue(original_members <= set(self.root.iterdir()))
+                    sidecar, = set(self.root.iterdir()) - original_members
+                    self.assertRegex(sidecar.name, r"^\.cavetto-desktop-[0-9a-f]+-[0-9a-f]+\.lock$")
+                    self.assertEqual(sidecar.stat().st_size, 0)
                     self.assertTrue(os.path.samestat(out.stat(), original_output))
                     with patch.object(Path, "rename", replace_archive_then_fail):
                         with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
@@ -234,7 +239,38 @@ class DesktopBuildTest(unittest.TestCase):
                     self.assertEqual(archive.read_bytes(), b"another writer's archive")
                     self.assertFalse(sums.exists())
                     archive.unlink()
-                    desktop.package(system, out, None)
+
+                    reached_move, allow_move = Event(), Event()
+
+                    def hold_failing_writer(source, destination):
+                        if not current_thread().name.startswith("desktop-owner"):
+                            return rename(source, destination)
+                        if destination == archive:
+                            reached_move.set()
+                            if not allow_move.wait(10):
+                                raise AssertionError("Timed out waiting for competing desktop packager")
+                        return fail_output_move(source, destination)
+
+                    alias = self.root / "crates" / ".." / system
+                    with (patch.object(Path, "rename", hold_failing_writer),
+                          ThreadPoolExecutor(1, thread_name_prefix="desktop-owner") as worker):
+                        owner = worker.submit(desktop.package, system, out, None)
+                        try:
+                            self.assertTrue(reached_move.wait(10))
+                            with self.assertRaisesRegex(OSError, "Cannot lock desktop output directory"):
+                                desktop.package(system, alias, None)
+                        finally:
+                            allow_move.set()
+                        with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
+                            owner.result(timeout=10)
+                    self.assertEqual(list(out.iterdir()), [])
+
+                    archive.write_bytes(b"user-owned file")
+                    with self.assertRaisesRegex(ValueError, "empty desktop output directory"):
+                        desktop.package(system, alias, None)
+                    self.assertEqual(archive.read_bytes(), b"user-owned file")
+                    archive.unlink()
+                    desktop.package(system, alias, None)
                     with self.assertRaisesRegex(ValueError, "empty desktop output directory"):
                         desktop.package(system, out, None)
                 self.assertTrue(os.path.samestat(out.stat(), original_output))
