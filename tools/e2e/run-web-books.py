@@ -3,7 +3,7 @@
 import argparse,hashlib,json,runpy,tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
 a.out.mkdir(parents=True,exist_ok=False)
 ROOT=Path(__file__).resolve().parents[2]
 product=runpy.run_path(str(ROOT/'tools/e2e/run-web-product.py'))
@@ -41,7 +41,8 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
    chooser.value.set_files({'name':filename,'mimeType':'application/octet-stream','buffer':data})
    result=node(target,text,before['revision']);report['steps'].append({'action':key,'result':target,'name':result['name']});return result
   def fill(key,value):
-   report['phase']=key;_,xy=point(key);page.mouse.click(*xy);page.keyboard.press('Control+A');page.keyboard.insert_text(value)
+   report['phase']=key;before,xy=point(key);page.mouse.click(*xy);page.keyboard.press('Control+A');page.keyboard.insert_text(value)
+   page.wait_for_function("""({snapshot,key,value,after})=>{const snap=JSON.parse(snapshot(true));if(snap.sceneRevision<=after)return false;const stack=[snap.gcp?.root];while(stack.length){const node=stack.pop();if(!node)continue;if(node.id===key && node.value===value)return true;stack.push(...(node.children||[]));}return false;}""",arg={'snapshot':snapshot,'key':key,'value':value,'after':before['revision']},timeout=20000)
   try:
    page.goto(origin);snapshot=boot();report['browser']=context.browser.version
    click('nav-files','files-import')
@@ -62,9 +63,47 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratc
    assert stored['excerpts'][0]['revision']==stored['shelf'][0]['context']
    assert stored['excerpts'][0]['revision']!=stored['shelf'][0]['revision']
    report['excerpt']={'text':stored['excerpts'][0]['text'],'revision':stored['excerpts'][0]['revision']}
+   if a.sharing:
+    report['scope']='actual packaged formal Web Rune canvas Books→reviewed Board→Files complete source export'
+    click('nav-apps','provider-books_collect-status','Not allowed')
+    click('provider-books_collect-allow','provider-books_collect-confirm')
+    click('provider-books_collect-confirm','provider-books_collect-status','Allowed')
+    click('nav-books','book-collect')
+    click('book-collect','board-title',stored['excerpts'][0]['title'])
+    click('board-excerpt-read','board-excerpt-text','needle final target')
+    click('save-as','picker-title',stored['excerpts'][0]['title'])
+    click('save-documents','file-receipt-toggle')
+    assert json.loads(node('file-receipt')['value'])['status']=='saved'
+    source_audit=page.evaluate("""async()=>{const {openLibrary}=await import('/cavetto-foundation.js');const library=await openLibrary();try{
+      const intent=await library.read('last-save.json');const board=await library.read('board.json');const access=await library.read('builtin-access.json');
+      const bytes=await library.contents(intent.result.file,intent.bytes);return {board,access,intent,text:new TextDecoder().decode(bytes)};
+    }finally{library.close?.();}}""")
+    excerpt=stored['excerpts'][0]
+    expected=excerpt['text']+'\n\n— '+excerpt['title']+' · '+excerpt['chapter']+' · passage '+str(excerpt['passage'])+'\nSource revision: '+excerpt['revision']+'\n'
+    assert source_audit['text']==expected,source_audit
+    assert source_audit['intent']['result']['sha256']==hashlib.sha256(expected.encode()).hexdigest()
+    assert source_audit['board']['version']==2 and len(source_audit['board']['entries'])==1
+    assert source_audit['board']['entries'][0]['snapshot']=={k:excerpt[k] for k in ['title','chapter','passage','revision','text']}
+    report['sourceExport']=source_audit
+    page.screenshot(path=a.out/'source-export.png')
+    click('nav-apps','provider-books_collect-status','Allowed')
+    click('provider-books_collect-revoke','provider-books_collect-status','Not allowed')
+    click('nav-board','board-excerpt-text','needle final target')
+    click('nav-books','book-note','A saved passage note.')
    page.screenshot(path=a.out/'books-note-and-excerpt.png')
    report['phase']='reload';page.reload();snapshot=boot()
    click('nav-books','book-note','A saved passage note.');node('book-highlight','Clear highlight');node('book-passage','needle final target');node('book-excerpt-text','needle final target')
+   if a.sharing:
+    click('book-remove','book-remove-confirm')
+    click('book-remove-confirm','book-status','removed')
+    click('nav-board','board-title',stored['excerpts'][0]['title'])
+    click('board-excerpt-read','board-excerpt-text','needle final target')
+    retained=page.evaluate("""async()=>{const {openLibrary}=await import('/cavetto-foundation.js');const library=await openLibrary();try{
+      const books=await library.read('books.json');const intent=await library.read('last-save.json');return {shelf:books.shelf.length,excerpt:books.excerpts[0],text:new TextDecoder().decode(await library.contents(intent.result.file,intent.bytes))};
+    }finally{library.close?.();}}""")
+    assert retained['shelf']==0 and retained['excerpt']==stored['excerpts'][0]
+    assert retained['text']==expected
+    report['afterSourceRemoval']=retained
    page.screenshot(path=a.out/'reopened.png')
    assert not report['errors'],report['errors'];report['passed']=True
   except Exception:
