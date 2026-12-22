@@ -798,6 +798,12 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       }
     }).catch(() => {
       if (signal.aborted) return;
+      // The previous display is not evidence of the current grant. Only the
+      // same live installation can receive a failed review result.
+      if ((reviewOnly || decision) && review.installed.includes(item)) {
+        item.access = {capability:"storage.app", state:"unavailable"};
+        review.onchange?.();
+      }
       permission.hidden = cancel.hidden = true;
       close.disabled = false;
       status.textContent = decision ? "Could not confirm the change. Close this window and check access again."

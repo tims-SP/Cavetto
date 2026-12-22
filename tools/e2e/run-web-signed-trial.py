@@ -41,6 +41,58 @@ def check_access(page, click, report):
     status = dialog.locator("[role=status]")
     initial = page.evaluate(RECORD)
     report["changes"] = []
+    def check_status(granted):
+        report.setdefault("accessFrames", []).append(page.evaluate("""async () => {
+          const {cavetto_web_snapshot} = await import("/pkg/cavetto_rune_web_host.js");
+          const nodes = [JSON.parse(cavetto_web_snapshot(true)).gcp.root], labels = [];
+          while (nodes.length) {
+            const n = nodes.pop();
+            if (n.bounds?.width && /storage|verify access|access/i.test(n.name)) labels.push(n.name);
+            nodes.push(...(n.children || []));
+          }
+          return labels;
+        }"""))
+        page.wait_for_function("""async granted => {
+          const {cavetto_web_snapshot} = await import("/pkg/cavetto_rune_web_host.js");
+          const scene = JSON.parse(cavetto_web_snapshot(true)).gcp;
+          const labels = [], nodes = [scene.root];
+          while (nodes.length) {
+            const node = nodes.pop();
+            if (node.bounds?.width > 0) labels.push(node.name);
+            nodes.push(...(node.children || []));
+          }
+          return granted ? labels.includes("Storage allowed") : labels.includes("Could not verify access. Close the app and try again.")
+            && !labels.includes("Storage allowed");
+        }""", arg=granted, timeout=8000)
+
+    # Verify a live grant, then interrupt a refresh without changing any policy.
+    click("access-storage-0")
+    confirm.wait_for()
+    assert confirm.inner_text() == "Block private storage"
+    close.click()
+    dialog.wait_for(state="hidden")
+    check_status(True)
+    page.evaluate("""() => {
+      const proto = FileSystemFileHandle.prototype;
+      const read = proto.getFile;
+      proto.getFile = function(...args) {
+        if (this.name === "selection.json") {
+          proto.getFile = read;
+          throw new DOMException("Read blocked", "NotReadableError");
+        }
+        return read.apply(this, args);
+      };
+    }""")
+    click("access-storage-0")
+    status.filter(has_text="Could not verify access").wait_for()
+    assert confirm.is_hidden() and cancel.is_hidden()
+    close.click()
+    dialog.wait_for(state="hidden")
+    check_status(False)
+    page.wait_for_function("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    check_status(False)
+    assert page.evaluate(RECORD) == initial
+    report["failedRefreshKeptPolicy"] = True
     for before, after, fail in (("granted", "denied", True), ("granted", "denied", False),
                                 ("denied", "granted", False)):
         click("access-storage-0")
@@ -229,7 +281,7 @@ def main():
     args = parser.parse_args()
     signed_notes.verified(parser, args, upgrade=not args.access_only)
     args.out.mkdir(parents=True)
-    report = dict(errors=[], workers=[], requests=[])
+    report = dict(errors=[], workers=[], requests=[], reviewSHA256=sha(args.site / "package-review.js"))
     try:
         with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
             with product["serve"](args.site, report["requests"]) as origin:

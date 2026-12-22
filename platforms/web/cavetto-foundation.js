@@ -52,6 +52,46 @@ async function write(dir, name, data) {
   return handle;
 }
 
+// Both callers hold the library save lock. Publish only after close. An
+// interrupted first write must not reserve the destination for the next try.
+async function writeNew(dir, name, bytes) {
+  if (typeof globalThis.FileSystemFileHandle?.prototype.move === "function") {
+    const slot = ".cavetto-" + crypto.randomUUID();
+    const staging = await dir.getDirectoryHandle(slot, {create:true});
+    let published = false;
+    try {
+      const file = await write(staging, name, bytes);
+      if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
+      await file.move(dir, name);
+      published = true;
+      return file;
+    } finally {
+      // Do not remove the destination, even when the move result is unknown.
+      if (!published) await staging.removeEntry(name).catch(() => {});
+      await dir.removeEntry(slot).catch(() => {});
+    }
+  }
+  // OPFS implementations without move can roll back only the unchanged
+  // placeholder this locked operation created. Keep ambiguous results.
+  const handle = await dir.getFileHandle(name, {create:true});
+  const empty = await handle.getFile();
+  if (empty.size) throw Error("conflict: file already exists in Cavetto Home");
+  try {
+    return await write(dir, name, bytes);
+  } catch (error) {
+    try {
+      const current = await existing(dir, name);
+      if (current && await current.isSameEntry(handle)) {
+        const file = await current.getFile();
+        if (!file.size && file.lastModified === empty.lastModified) await dir.removeEntry(name);
+      }
+    } catch {
+      // An unverifiable entry may be user data.
+    }
+    throw error;
+  }
+}
+
 async function existingDirectory(dir, name) {
   try { return await dir.getDirectoryHandle(name); }
   catch (error) {
@@ -483,7 +523,7 @@ async function save(root, folder, {file, name, sha256, bytes}, verifying) {
   const dir = await folderHandle(root, folder);
   if (await existing(dir, name)) return {status:"conflict", file};
   try {
-    const handle = await write(dir, name, bytes);
+    const handle = await writeNew(dir, name, bytes);
     verifying();
     const actual = await (await handle.getFile()).arrayBuffer();
     if (await digest(actual) === sha256) {
@@ -654,6 +694,13 @@ const packages = Symbol("signed packages");
 const businessPath = (id, installation, slot) =>
   ["sandboxes", id, "business", installation, slot + ".json"];
 
+class BoardChanged extends Error {}
+
+function matchesBoard(saved, expected) {
+  return Array.isArray(saved) && saved.length === expected.length &&
+    saved.every((id, index) => id === expected[index]);
+}
+
 export async function openLibrary(installation, authority) {
   const name = installation ? "cavetto-foundation-" + installation : "cavetto-foundation";
   const lock = "cavetto-save/" + name;
@@ -751,7 +798,7 @@ export async function openLibrary(installation, authority) {
         const dir = await directoryPath(home, parts.slice(0, -1), true);
         const leaf = parts[parts.length - 1];
         if (await existing(dir, leaf)) throw Error("conflict: file already exists in Cavetto Home");
-        await write(dir, leaf, bytes);
+        await writeNew(dir, leaf, bytes);
       });
     };
     const scanHome = async (extensions, limit) => {
@@ -777,8 +824,12 @@ export async function openLibrary(installation, authority) {
     };
     // Serialize the absence check, creation and rollback across Board writers
     // for this library. Never infer ownership from an empty index on restore.
-    const storeBoard = (value, limit = Infinity) => navigator.locks.request("cavetto-board/" + name, async () => {
+    const storeBoard = (value, limit = Infinity, expected) => navigator.locks.request("cavetto-board/" + name, async () => {
       const path = statePath("board.json");
+      if (expected !== undefined) {
+        const saved = await readPath(root, path, [], limit).catch(() => null);
+        if (!matchesBoard(saved, expected)) throw new BoardChanged();
+      }
       const dir = await directoryPath(root, path.slice(0, -1), true);
       const leaf = path.at(-1);
       if (await existing(dir, leaf)) return writePath(root, path, value, limit);
@@ -879,8 +930,8 @@ export async function openLibrary(installation, authority) {
         return file.size === size ? file.arrayBuffer() : null;
       },
       read:(key, fallback, limit) => readPath(root, statePath(key), fallback, limit),
-      store:(key, value, limit) => key === "board.json"
-        ? storeBoard(value, limit) : writePath(root, statePath(key), value, limit),
+      store:(key, value, limit, expected) => key === "board.json"
+        ? storeBoard(value, limit, expected) : writePath(root, statePath(key), value, limit),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying),
       stats:opfsSpaceReport,
@@ -1078,8 +1129,22 @@ export async function openLibrary(installation, authority) {
       if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
       return value;
     },
-    async store(key, value, limit = Infinity) {
+    async store(key, value, limit = Infinity, expected) {
       if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
+      if (key === "board.json" && expected !== undefined) {
+        // Keep the comparison and replacement inside a single write transaction.
+        return transaction("state", "readwrite", table => {
+          const path = idbStateKey(key);
+          const request = table.get(path);
+          request.onsuccess = () => {
+            const saved = request.result === undefined ? [] : request.result;
+            if (matchesBoard(saved, expected)) table.put(value, path);
+          };
+          return request;
+        }).then(saved => {
+          if (!matchesBoard(saved === undefined ? [] : saved, expected)) throw new BoardChanged();
+        });
+      }
       return transaction("state", "readwrite", t => t.put(value, idbStateKey(key)));
     },
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
@@ -1288,6 +1353,19 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return !boardUnavailable;
   }
   await restoreBoard();
+  async function commitBoard(next) {
+    try {
+      await library.store("board.json", next, 512 * 1024, board);
+      board = next;
+      return true;
+    } catch (error) {
+      if (!(error instanceof BoardChanged)) throw error;
+      boardUnavailable = true;
+      active = 2;
+      status = "Board changed. Retry to load the saved collection.";
+      return false;
+    }
+  }
   function validProgress(progress) {
     const article = entries.get(progress?.id)?.reader;
     return Boolean(article && Number.isSafeInteger(progress.page) && progress.page >= 0 &&
@@ -2040,14 +2118,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         return;
       }
       const next = [id, ...board.filter(item => item !== id)];
-      await library.store("board.json", next, 512 * 1024);
-      board = next;
+      if (!await commitBoard(next)) return;
       status = "Added to board";
       if (skin !== "deck") active = 2;
     } else if (owner === 2 && action === "remove" && board.includes(id)) {
       const next = board.filter(item => item !== id);
-      await library.store("board.json", next, 512 * 1024);
-      board = next;
+      if (!await commitBoard(next)) return;
       if (picker?.id === id) cancel();
       status = "Removed from board";
     } else if (owner === 2 && action === "save_as" && board.includes(id)) {

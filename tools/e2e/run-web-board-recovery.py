@@ -79,6 +79,13 @@ INDEX = """async seedEmpty => {
 }"""
 
 
+REPLACE = """async value => {
+  const library = await (await import("/cavetto-foundation.js")).openLibrary();
+  try { await library.store("board.json", value); }
+  finally { library.close?.(); }
+}"""
+
+
 def fail_add(view):
     page = view.page
     bounds = view.node("collect")[0]["bounds"]
@@ -99,7 +106,7 @@ def exercise(pw, args, origin, backend, profile):
     article = ElementTree.parse(args.site / "welcome.xml").find("./channel/item")
     export = TITLE + "\n\n" + article.findtext("description") + "\n"
     digest = hashlib.sha256(export.encode()).hexdigest()
-    for phase in ("first-failure", "add", "update-failure", "existing-empty", "retry-empty"):
+    for phase in ("first-failure", "add", "update-failure", "external-add", "external-remove", "existing-empty", "retry-empty"):
         context = pw.chromium.launch_persistent_context(
             profile, executable_path=args.executable, viewport={"width": 1440, "height": 1120})
         if backend == "IndexedDB":
@@ -138,13 +145,28 @@ def exercise(pw, args, origin, backend, profile):
                 fail_add(view)
                 assert page.evaluate(INDEX, False) == saved
                 assert not page.evaluate("boardProbe.removals")
+            elif phase in ("external-add", "external-remove"):
+                view.node("board-title", TITLE)
+                assert record["before"] == saved
+                if phase == "external-add":
+                    view.click("nav-reader", "article-title", TITLE)
+                    view.click("article-next", "article-title", "Bring your own reading list")
+                page.evaluate(REPLACE, [])
+                before = page.evaluate("({...boardProbe})")
+                view.click("collect" if phase == "external-add" else "board-remove", "board-unavailable")
+                assert page.evaluate(INDEX, False) == "[]"
+                assert page.evaluate("boardProbe") == before
+                view.click("board-retry", "board-empty")
+                page.evaluate(REPLACE, [digest])
             elif phase == "existing-empty":
                 view.node("board-title", TITLE)
                 assert record["before"] == saved
                 view.click("board-read", "article-title", TITLE)
                 # An empty entry appeared after restore, before this write.
                 assert page.evaluate(INDEX, True) == ""
-                fail_add(view)
+                before = page.evaluate("({...boardProbe})")
+                view.click("collect", "board-unavailable")
+                assert page.evaluate("boardProbe") == before
                 assert page.evaluate(INDEX, False) == ""
                 assert not page.evaluate("boardProbe.removals")
             else:
