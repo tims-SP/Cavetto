@@ -17,45 +17,83 @@ fn acquire(rt: &CavettoRuntime) -> Option<u64> {
     Some(result["data"]["lease_epoch"].as_u64().unwrap())
 }
 
+const ROOT: &str = "CAVETTO_SCENARIO_RESTART_TEST_ROOT";
+
+fn child(root: &std::path::Path, phase: &str) -> u32 {
+    let process = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::scenario_actions::restart_requires_an_actual_process_transition_and_fresh_lease"])
+        .env(ROOT, root)
+        .env("CAVETTO_SCENARIO_PHASE", phase)
+        .stdout(std::process::Stdio::piped())
+        .spawn().unwrap();
+    let pid = process.id();
+    let output = process.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(!is_pid_alive(pid));
+    let receipt: Value = serde_json::from_slice(&std::fs::read(root.join(phase)).unwrap()).unwrap();
+    assert_eq!(receipt["pid"], pid);
+    pid
+}
+
+#[test]
+fn restart_rejects_a_substitute_pid_while_predecessor_is_alive() {
+    let dir = TempDir::new().unwrap();
+    run_phase(dir.path(), "live");
+}
+
 #[test]
 fn restart_requires_an_actual_process_transition_and_fresh_lease() {
-    const ROOT: &str = "CAVETTO_SCENARIO_RESTART_TEST_ROOT";
-    let Ok(root) = std::env::var(ROOT) else {
-        let dir = TempDir::new().unwrap();
-        let sentinel = dir.path().join("user-data");
-        std::fs::write(&sentinel, "retained").unwrap();
-        for phase in ["before", "after"] {
-            let output = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tests::scenario_actions::restart_requires_an_actual_process_transition_and_fresh_lease"])
-                .env(ROOT, dir.path())
-                .env("CAVETTO_SCENARIO_PHASE", phase)
-                .output().unwrap();
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
-            assert!(dir.path().join(phase).is_file());
-            assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "retained");
-        }
+    if let Ok(root) = std::env::var(ROOT) {
+        run_phase(std::path::Path::new(&root), &std::env::var("CAVETTO_SCENARIO_PHASE").unwrap());
         return;
-    };
-    let root = std::path::Path::new(&root);
+    }
+    let dir = TempDir::new().unwrap();
+    let sentinel = dir.path().join("user-data");
+    std::fs::write(&sentinel, "retained").unwrap();
+    let old = child(dir.path(), "before");
+    assert_ne!(child(dir.path(), "after"), old);
+    assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "retained");
+}
+
+fn run_phase(root: &std::path::Path, phase: &str) {
     let services = RuntimeServices::open(root, None, |path, perms| {
         Ok(Arc::new(LinuxHostBackend::new(path, perms).map_err(|e| e.to_string())?))
     }).unwrap();
     let session = SessionState::new("test", "local", "settings", "solid", "debug");
-    let identity = json!({"pid":std::process::id(), "sessionId":session.session_id,
+    let mut identity = json!({"pid":std::process::id(), "sessionId":session.session_id,
                           "processInstanceId":session.runtime_process_instance_id});
-    let rt = CavettoRuntime::bind(session, services, Arc::new(MockHost::new(true)));
+    let host = Arc::new(MockHost::new(true));
+    let rt = CavettoRuntime::bind(session, services, host.clone());
     let request = |from: &Value, epoch| call(&rt, "scenario.run", json!({
         "restartFrom":from, "scenario":{
             "scenario_id":"relaunch", "scenario_version":"1", "description":"check replacement",
-            "lifecycle_policy":"restart_app", "fixtures":[["probe",{}]], "steps":[],
-            "assertions":[{"assertion_id":"present","kind":"element_exists","target_id":"status","expected":true}]
+            "lifecycle_policy":"restart_app", "fixtures":[["probe",{}]],
+            "steps":[{"action":"click","target_id":"save-btn"}],
+            "assertions":[{"assertion_id":"saved","kind":"text_equals","target_id":"status","expected":"saved-1"}]
         }
     }), epoch);
-    let phase = std::env::var("CAVETTO_SCENARIO_PHASE").unwrap();
     assert_eq!(request(&identity, None)["error"]["code"], "PERMISSION_DENIED");
     let epoch = acquire(&rt);
     assert_eq!(request(&identity, epoch)["error"]["code"], "UNSUPPORTED_CAPABILITY");
     assert!(rt.test_control.fixtures().is_empty());
+    identity["leaseEpoch"] = json!(epoch);
+    if phase == "overlap" {
+        let mut old: Value = serde_json::from_slice(&std::fs::read(root.join("live")).unwrap()).unwrap();
+        let live_pid = old["pid"].as_u64().unwrap() as u32;
+        assert!(is_pid_alive(live_pid));
+        assert_eq!(request(&old, epoch)["error"]["code"], "UNSUPPORTED_CAPABILITY");
+        // A different process exiting does not prove that our predecessor exited.
+        let mut other = Command::new(std::env::current_exe().unwrap())
+            .arg("--list").stdout(std::process::Stdio::null()).spawn().unwrap();
+        assert!(other.wait().unwrap().success());
+        assert!(!is_pid_alive(other.id()));
+        old["pid"] = json!(other.id());
+        let reply = request(&old, epoch);
+        assert!(is_pid_alive(live_pid));
+        assert_eq!(reply["error"]["code"], "UNSUPPORTED_CAPABILITY", "{reply}");
+        assert!(rt.test_control.fixtures().is_empty());
+        assert_eq!(*host.clicks.lock(), 0);
+    }
     if phase == "after" {
         let old: Value = serde_json::from_slice(&std::fs::read(root.join("before")).unwrap()).unwrap();
         for key in ["pid", "sessionId", "processInstanceId"] {
@@ -68,13 +106,33 @@ fn restart_requires_an_actual_process_transition_and_fresh_lease() {
         invalid["processInstanceId"] = json!("unknown");
         assert_eq!(request(&invalid, epoch)["error"]["code"], "UNSUPPORTED_CAPABILITY");
         assert_eq!(request(&old, Some(0))["error"]["code"], "PERMISSION_DENIED");
+        let stale = old["leaseEpoch"].as_u64().unwrap();
+        let replay = request(&old, Some(stale));
+        assert_eq!(replay["error"]["code"], "PERMISSION_DENIED", "{replay}");
+        assert_ne!(epoch, Some(stale));
+        assert_eq!(request(&old, None)["error"]["code"], "PERMISSION_DENIED");
+        assert!(rt.test_control.fixtures().is_empty());
+        assert_eq!(*host.clicks.lock(), 0);
         let result = request(&old, epoch);
         assert_eq!(result["data"]["outcome"], "passed", "{result}");
+        assert_eq!(result["data"]["evidence"]["status"], "committed");
         assert_eq!(request(&old, epoch)["error"]["code"], "UNSUPPORTED_CAPABILITY");
+        assert_eq!(*host.clicks.lock(), 1);
+        // Ordinary session reuse still permits an omitted epoch for the holder.
+        let reused = call(&rt, "scenario.run", json!({
+            "scenario_id":"reuse", "scenario_version":"1", "description":"continue after restart",
+            "lifecycle_policy":"reuse_session", "steps":[{"action":"click","target_id":"save-btn"}],
+            "assertions":[{"assertion_id":"saved","kind":"text_equals","target_id":"status","expected":"saved-2"}]
+        }), None);
+        assert_eq!(reused["data"]["outcome"], "passed", "{reused}");
     }
-    assert!(matches!(phase.as_str(), "before" | "after"));
+    assert!(matches!(phase, "before" | "after" | "live" | "overlap"));
     let file = std::fs::File::create_new(root.join(phase)).unwrap();
     serde_json::to_writer(file, &identity).unwrap();
+    if phase == "live" {
+        child(root, "overlap");
+        assert_eq!(rt.session_snapshot().lease_epoch, epoch.unwrap());
+    }
 }
 
 #[test]

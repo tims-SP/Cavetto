@@ -37,6 +37,10 @@ impl SessionState {
         framework: impl Into<String>,
         build_profile: impl Into<String>,
     ) -> Self {
+        // Lease events persist this opaque identity in their execution context.
+        #[cfg(any(unix, windows))]
+        let proc_id = format!("proc-{}-{}", std::process::id(), Uuid::new_v4());
+        #[cfg(not(any(unix, windows)))]
         let proc_id = format!("proc-{}", Uuid::new_v4());
         Self {
             project_id: project_id.into(),
@@ -54,6 +58,13 @@ impl SessionState {
             build_profile: build_profile.into(),
             preview_url: None,
         }
+    }
+
+    pub(super) fn process_pid(instance: &str) -> Option<u32> {
+        let (pid, nonce) = instance.strip_prefix("proc-")?.split_once('-')?;
+        // Older proc-{uuid} records carry no PID, even for a numeric first group.
+        Uuid::parse_str(nonce).ok()?;
+        pid.parse().ok().filter(|pid| *pid != 0)
     }
 
     pub fn with_preview_url(mut self, preview_url: impl Into<String>) -> Self {
@@ -97,7 +108,6 @@ impl SessionState {
                     return Err(format!("owner already held by '{existing}'"));
                 }
             }
-            self.owner_principal = Some(principal_id.to_string());
         }
         if role >= LeaseRole::Controller {
             if let Some(ref existing) = self.controller_principal {
@@ -107,9 +117,19 @@ impl SessionState {
                     ));
                 }
             }
-            self.lease_epoch += 1;
-            self.controller_principal = Some(principal_id.to_string());
-            self.lease_expires_at = Some(exp);
+            // A replacement process must not issue its predecessor's epoch
+            // again to the same controller on the same evidence store.
+            let mut last = self.lease_epoch;
+            if last == 0 {
+                if let Some(ev) = evidence {
+                    let prior = ev.query_events(None, None, Some("runtime.lease.acquired"), 1)?;
+                    if let Some(event) = prior.last() {
+                        last = event.envelope.payload["lease_epoch"].as_u64()
+                            .ok_or("invalid previous lease epoch")?;
+                    }
+                }
+            }
+            let epoch = last.checked_add(1).ok_or("lease epoch exhausted")?;
 
             if let Some(ev) = evidence {
                 let ctx = self.execution_context(None);
@@ -121,7 +141,7 @@ impl SessionState {
                 let rec = make_event(
                     "runtime.lease.acquired",
                     json!({
-                        "lease_epoch": self.lease_epoch,
+                        "lease_epoch": epoch,
                         "holder_instance_id": principal_id,
                         "expires_at_utc": exp.to_rfc3339(),
                         "role": role_str,
@@ -133,10 +153,16 @@ impl SessionState {
                     OriginChannel::Cli,
                     &ctx,
                     PersistenceClass::Critical,
-                    self.lease_epoch,
+                    epoch,
                 );
                 ev.submit(rec)?;
             }
+            if role == LeaseRole::Owner {
+                self.owner_principal = Some(principal_id.to_string());
+            }
+            self.lease_epoch = epoch;
+            self.controller_principal = Some(principal_id.to_string());
+            self.lease_expires_at = Some(exp);
         }
         Ok(self.lease_epoch)
     }

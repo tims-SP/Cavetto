@@ -1891,6 +1891,9 @@ impl CavettoRuntime {
                 let restart = matches!(def.lifecycle_policy, ScenarioLifecyclePolicy::RestartApp);
                 let _guard = restart.then(|| self.code_change.lock());
                 if restart {
+                    if req.lease_epoch != Some(s.lease_epoch) {
+                        return Err(("PERMISSION_DENIED", "restart_app requires the current lease epoch".into(), false));
+                    }
                     let leases = self.evidence.query_events(None, None, Some("runtime.lease.acquired"), 2)
                         .map_err(|e| ("STORE_ERROR", e, false))?;
                     let started = self.evidence.query_events(Some(&s.session_id), None, Some("scenario.run.started"), 1)
@@ -1903,9 +1906,11 @@ impl CavettoRuntime {
                             let old = &previous.envelope.context;
                             let new = &active.envelope.context;
                             let from = &p["restartFrom"];
-                            let exited = from["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok())
-                                .is_some_and(|pid| pid != 0 && !is_pid_alive(pid));
+                            let old_pid = old.runtime_process_instance_id.as_deref().and_then(SessionState::process_pid);
+                            let exited = old_pid.is_some_and(|pid| from["pid"] == pid && !is_pid_alive(pid));
                             cfg!(any(unix, windows)) && exited
+                                && SessionState::process_pid(&s.runtime_process_instance_id) == Some(std::process::id())
+                                && previous.envelope.payload["lease_epoch"].as_u64().is_some_and(|ep| ep < s.lease_epoch)
                                 && old.session_id.as_deref().is_some_and(|id| id != s.session_id && from["sessionId"] == id)
                                 && old.runtime_process_instance_id.as_deref().is_some_and(|id|
                                     id != s.runtime_process_instance_id && from["processInstanceId"] == id)
