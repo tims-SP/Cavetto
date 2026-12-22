@@ -5,6 +5,8 @@ export type {
   LatencyStats,
   LeaseRole,
   MatchedBenchResult,
+  MotionWatchCursor,
+  MotionWatchOptions,
   RuntimeResponse,
   ScenarioAssertion,
   ScenarioSpec,

@@ -516,6 +516,10 @@ class CavettoTestSdkClient {
   motionGraph() {
     return this.call("motion.graph", {});
   }
+  /** Read one cursor page; subsequent polls return only new trace events or changed track state. */
+  motionWatch(options = {}) {
+    return this.call("motion.watch", { ...options });
+  }
   /**
    * Queries recent motion trace records.
    *
