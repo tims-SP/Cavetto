@@ -396,6 +396,9 @@ async function verifyBooks() {
   await books.click("book-export", { action: "books_export", index: 0 });
   await books.click("book-excerpt-next");
   await books.load({ shelf: [c, b], current, available, excerpts });
+  // A missing match flag cannot turn the old text at this ordinal into today's passage.
+  await books.click("book-excerpt", { action: "books_excerpt", revision: current.revision, position: 0, index: 2 });
+  await books.load({ shelf: [c, b], current: { ...current, text: "First note" }, available, excerpts });
   await books.click("book-excerpt");
   books.rendered("First note");
   await books.click("book-export", { action: "books_export", index: 0 });
@@ -428,11 +431,15 @@ async function verifyBooks() {
 
   // Saving a new passage must not redirect the next export if the write fails.
   const retry = open("books");
-  const pending = { shelf: [b, c], current: marked, excerpts };
+  const pending = { shelf: [b, c], current: { ...marked, text: "Third note" }, excerpts };
   const append = { action: "books_excerpt", revision: current.revision, position: 3, index: 2 };
   await retry.load(pending);
   await retry.click("book-excerpt-prev");
   await retry.click("book-excerpt", append);
+  await retry.load({ shelf: [], current: null, excerpts: [], status: "Book storage access is unavailable." });
+  await retry.click("book-export");
+  await retry.load(pending);
+  await retry.click("book-export", { action: "books_export", index: 0 });
   await retry.load({ ...pending, status: "Cannot update this book." });
   await retry.click("book-export", { action: "books_export", index: 0 });
   await retry.click("book-excerpt", append);
@@ -443,7 +450,7 @@ async function verifyBooks() {
   await retry.click("book-export", { action: "books_export", index: 7 });
   // Full libraries still let readers select a prior excerpt. A different
   // revision with the same short identifier must not match.
-  const library = { shelf: [{ ...b, passages: 500 }], current: { ...marked, passages: 500 } };
+  const library = { shelf: [{ ...b, passages: 500 }], current: { ...marked, text: "Excerpt 3", passages: 500 } };
   const full = Array.from({ length: 500 }, (_, index) => ({
     ...excerpts[0], index, passage: index + 1, text: "Excerpt " + index,
   }));

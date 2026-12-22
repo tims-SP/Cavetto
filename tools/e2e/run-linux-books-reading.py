@@ -77,8 +77,11 @@ def drive(options, env, *, host, cli, storage, **_):
         absent("book-remove-confirm")
         absent("book-passage")
         require(index.read_bytes() == saved, "Unavailable copy changed progress")
-        parked.rename(copy)
-        view.click("book-select", "book-passage", "Bravo third")
+        view.click("book-restore-copy", "book-passage", "Bravo third")
+        require(index.read_bytes() == saved, "Restore replaced the saved checkpoint")
+        require(copy.read_bytes() == parked.read_bytes() == original.read_bytes(), "Wrong restored copy")
+        view.node("book-count", "Books · 2")
+        parked = copy.with_suffix(".interrupted")
         view.node("book-bookmark", "Remove bookmark")
         # A temporary interruption can also occur within one Books realm.
         # A prompt hidden by the missing copy must not revive on its return.
@@ -91,6 +94,7 @@ def drive(options, env, *, host, cli, storage, **_):
         parked.rename(copy)
         view.click("nav-books", "book-passage", "Bravo third")
         absent("book-remove-confirm")
+        view.node("book-bookmark", "Remove bookmark")
         view.click("book-prev", "book-selection", "Alpha.txt")
         view.click("book-select", "book-passage", "Alpha second")
         view.snapshot("recovered")
