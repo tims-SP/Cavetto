@@ -1044,3 +1044,5 @@ console.log("FOUNDATION_SHELL_NAVIGATION_OK");
 
 // Keep ordinary/session checkpoint isolation in the existing compiled Reader gate.
 await import("./run-reader-progress.js");
+// L37: keep the Reader source-entry busy contract on the compiled gate.
+await import("./run-reader-busy.js");

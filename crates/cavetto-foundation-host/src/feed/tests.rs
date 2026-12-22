@@ -421,3 +421,44 @@ fn picker_failure_exposes_only_a_code_until_the_next_status() -> Result<(), Stri
     app.close(&mut rt);
     Ok(())
 }
+
+#[test]
+fn save_busy_projection_preserves_source_and_permission() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, default_sources(), spaces)?;
+    let before = app.feed_state();
+    let ids = app
+        .articles
+        .iter()
+        .map(|article| article.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(before["saveBusy"], false);
+    // Projection-only fixture: this is not a queued save or a native picker run.
+    app.active_task = Some((
+        crate::TaskId::new("reader-busy-projection"),
+        String::new(),
+    ));
+    let busy = app.feed_state();
+    assert_eq!(busy["saveBusy"], true);
+    assert_eq!(busy["pending"], false);
+    assert_eq!(busy["canOpen"], before["canOpen"]);
+    assert!(!app.accepts_feed_intent(Intent::Open));
+    app.active_task = None;
+    assert_eq!(app.feed_state(), before);
+    app.feed.dismiss();
+    let cancelled = app.feed_state();
+    for key in ["source", "revision", "canOpen", "saveBusy"] {
+        assert_eq!(cancelled[key], before[key]);
+    }
+    assert_eq!(
+        app.articles
+            .iter()
+            .map(|article| article.id.clone())
+            .collect::<Vec<_>>(),
+        ids
+    );
+    app.close(&mut rt);
+    Ok(())
+}

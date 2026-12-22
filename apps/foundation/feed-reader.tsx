@@ -64,6 +64,7 @@ interface LocalFeed {
   titleAnchor?: string | null;
   canOpen: boolean;
   pending: boolean;
+  saveBusy?: boolean;
   notice?: string;
   status?: string | null;
   selectionError?: string | null;
@@ -191,6 +192,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const feed = () => state().feed;
   const feedback = createMemo(() => feedFeedback(feed()));
   const choosing = () => !!feed()?.pending || feed()?.upgrade === "confirm";
+  const sourceBusy = () => !!feed()?.pending || !!feed()?.saveBusy;
   // Keep the visible article (including the first implicit selection) on
   // reorder or refresh. Only a committed source change starts a new list.
   type Cursor = { article: Article; page: number; explicit: boolean };
@@ -352,12 +354,12 @@ start<FeedState>({ articles: [] }, (state, request) => {
             </row>
           </Show>
           <Show when={feed()?.canOpen && !feed()?.upgrade && feed()?.source !== "override"}>
-            <Action id="reader-open-feed" compact primary disabled={!!feed()?.pending}
+            <Action id="reader-open-feed" compact primary disabled={sourceBusy()}
               onClick={() => request("open_feed")}>
-              {feed()?.pending ? "Choosing file…" : "Open feed"}
+              {feed()?.pending ? "Choosing file…" : feed()?.saveBusy ? "Saving…" : "Open feed"}
             </Action>
           </Show>
-          <SubscriptionPanel value={feed()?.opml} pending={!!feed()?.pending} request={request} />
+          <SubscriptionPanel value={feed()?.opml} pending={sourceBusy()} request={request} />
           <Show when={feedback()}>
             <label id="reader-feed-status" width="full" color={theme().ink}>{feedback()}</label>
           </Show>

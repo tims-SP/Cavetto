@@ -2220,6 +2220,7 @@ impl Workspace {
                 self.active_source = Some(picker.link);
                 self.active_task = Some((task_id, rel_file));
                 self.status = "Saving…".into();
+                self.refresh_reader_appearance(runtime)?;
             }
             (HOME, HomeAdd { provider }) => {
                 let dir = self.core.data_dir(&self.apps[&HOME].subject)?;
@@ -2514,7 +2515,7 @@ impl Workspace {
         let library = self.poll_library();
         let feed = self.poll_feed(runtime)?;
         let book = self.poll_book_scan(runtime)?;
-        if self.poll_save()?
+        if self.poll_save(runtime)?
             || changed
             || library
             || feed
@@ -2582,7 +2583,7 @@ impl Workspace {
         }
     }
 
-    fn poll_save(&mut self) -> Result<bool, String> {
+    fn poll_save(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
         let Some((ref task_id, _)) = self.active_task else {
             return Ok(false);
         };
@@ -2615,6 +2616,7 @@ impl Workspace {
             _ => "Save result unknown. Check Files.".into(),
         };
         self.receipt = Some(receipt);
+        self.refresh_reader_appearance(runtime)?;
         Ok(true)
     }
 }
