@@ -182,13 +182,18 @@ struct Endpoint {
 }
 
 impl Endpoint {
-    fn live(&self, core: &Core, runtime: &Runtime) -> bool {
+    fn held(&self, core: &Core) -> bool {
         self.subject.is_live()
+            && self.vm.is_live()
             && core.subject(self.subject.app()).as_ref().is_ok_and(|subject| *subject == self.subject)
-            && runtime.subject(self.target).is_ok_and(|vm| vm == &self.vm)
-            && runtime.scene(self.target).is_ok_and(|scene| self.producer.owns(scene) && scene.root_id().is_some())
             && core.presentation_state().scene(self.mount).is_ok_and(|scene|
                 self.producer.owns(scene) && scene.root_id().is_some())
+    }
+
+    fn live(&self, core: &Core, runtime: &Runtime) -> bool {
+        self.held(core)
+            && runtime.subject(self.target).is_ok_and(|vm| vm == &self.vm)
+            && runtime.scene(self.target).is_ok_and(|scene| self.producer.owns(scene) && scene.root_id().is_some())
     }
 
     fn close(self, core: &mut Core, runtime: &mut Runtime) {
@@ -232,10 +237,10 @@ pub struct SaveLink<'a> {
     capability: &'static str,
     version: u32,
     caller: &'a str,
-    provider: &'a str,
+    pub(super) provider: &'a str,
     choice: [u8; 32],
     allowed: bool,
-    confirming: bool,
+    pub(super) confirming: bool,
 }
 
 /// Opaque Native review binding. Beginning or completing review does not
@@ -264,8 +269,23 @@ impl MountedSaveInputs {
     pub fn access_links(
         &self, core: &mut Core, runtime: &Runtime, review: Option<&SaveReview>,
     ) -> Vec<SaveLink<'_>> {
+        self.project_links(core, Some(runtime), review)
+    }
+
+    pub(super) fn held_access_links(
+        &self, core: &mut Core, review: Option<&SaveReview>,
+    ) -> Vec<SaveLink<'_>> {
+        self.project_links(core, None, review)
+    }
+
+    fn project_links(
+        &self, core: &mut Core, runtime: Option<&Runtime>, review: Option<&SaveReview>,
+    ) -> Vec<SaveLink<'_>> {
         self.receivers.iter().filter_map(|receiver| {
-            self.resolve(core, runtime, &receiver.subject).ok()?;
+            self.resolve_held(core, &receiver.subject).ok()?;
+            if let Some(runtime) = runtime {
+                self.resolve(core, runtime, &receiver.subject).ok()?;
+            }
             let choice = self.choice(core, receiver);
             let allowed = core.exchange().has_grant(
                 &self.board.subject, &receiver.subject, Operation::Save, VERSION,
@@ -288,8 +308,16 @@ impl MountedSaveInputs {
     pub fn begin_review(
         &self, core: &mut Core, runtime: &Runtime, choice: [u8; 32],
     ) -> Result<SaveReview, String> {
+        let review = self.begin_held_review(core, choice)?;
+        self.resolve(core, runtime, &review.receiver)?;
+        Ok(review)
+    }
+
+    pub(super) fn begin_held_review(
+        &self, core: &mut Core, choice: [u8; 32],
+    ) -> Result<SaveReview, String> {
         let mut matches = self.receivers.iter().filter(|receiver| {
-            self.resolve(core, runtime, &receiver.subject).is_ok()
+            self.resolve_held(core, &receiver.subject).is_ok()
                 && self.choice(core, receiver) == choice
                 && !core.exchange().has_grant(
                     &self.board.subject, &receiver.subject, Operation::Save, VERSION,
@@ -305,9 +333,20 @@ impl MountedSaveInputs {
     pub fn finish_review(
         &self, core: &mut Core, runtime: &Runtime, review: SaveReview,
     ) -> Result<SaveSurface<'_>, String> {
-        let current = self.begin_review(core, runtime, review.choice)?;
+        let selected = self.held_review_subject(core, &review)?;
+        self.resolve(core, runtime, &selected)
+    }
+
+    pub(super) fn held_review_subject(
+        &self, core: &mut Core, review: &SaveReview,
+    ) -> Result<Subject, String> {
+        let current = self.begin_held_review(core, review.choice)?;
         if current.receiver != review.receiver { return Err(UNAVAILABLE.into()); }
-        self.resolve(core, runtime, &current.receiver)
+        Ok(current.receiver)
+    }
+
+    pub(super) fn targets(&self) -> impl Iterator<Item = Target> + '_ {
+        std::iter::once(self.board.target).chain(self.receivers.iter().map(|entry| entry.target))
     }
 
     /// Get the Board surface for native composition.
@@ -329,6 +368,14 @@ impl MountedSaveInputs {
         let receiver = self.receivers.iter()
             .find(|receiver| &receiver.subject == selected)
             .filter(|receiver| self.board.live(core, runtime) && receiver.live(core, runtime))
+            .ok_or(UNAVAILABLE)?;
+        self.resolve_held(core, &receiver.subject)
+    }
+
+    fn resolve_held(&self, core: &Core, selected: &Subject) -> Result<SaveSurface<'_>, String> {
+        let receiver = self.receivers.iter()
+            .find(|receiver| &receiver.subject == selected)
+            .filter(|receiver| self.board.held(core) && receiver.held(core))
             .ok_or(UNAVAILABLE)?;
         core.resolve_selected_dependency(&self.board.subject, Operation::Save, VERSION, &receiver.subject)
             .map_err(|_| UNAVAILABLE)?;
@@ -577,4 +624,189 @@ mod tests {
         replacement.close(&mut core, &mut runtime);
         Ok(())
     }
+    #[test]
+    #[ignore = "requires same-version Board and Files release JavaScript"]
+    fn workspace_apps_binds_the_signed_receiver_through_save_and_revoke() -> Result<(), String> {
+        use crate::{
+            permissions::{dashboard_sources, gesture}, provider_access::Link,
+            Action, DesktopContext, DesktopRequest, Receipt, StorageSpaces, Workspace,
+        };
+        let dist = PathBuf::from(std::env::var("CAVETTO_TEST_SAVE_MOUNTS_DIST").map_err(|e| e.to_string())?);
+        let read = |name: &str| fs::read(dist.join(name)).map_err(|e| e.to_string());
+        let (board, a, b) = declarations()?;
+        let b_id = b.app.clone();
+        let board = SignedPackage::pack(&board, &read("staging-board.js")?)?;
+        let files = read("file-manager.js")?;
+        let a = SignedPackage::pack(&a, &files)?;
+        let b = SignedPackage::pack(&b, &files)?;
+        let dir = tempfile::tempdir().unwrap();
+        let spaces = StorageSpaces::unified(dir.path());
+        {
+            let mut core = Core::open_spaces(spaces.clone())?;
+            board.install(&mut core)?;
+            a.install(&mut core)?;
+            b.install(&mut core)?;
+        }
+        let mut runtime = Runtime::new(dir.path().join("vm"), Duration::from_secs(10))?;
+        let start = |runtime: &mut Runtime| {
+            let verified = SaveMountInputs::verify(board.release(), vec![a.release(), b.release()])?;
+            let mut app = Workspace::start_with_save_mount_inputs(runtime, dashboard_sources(), spaces.clone(), verified)?;
+            app.set_desktop_context(runtime, DesktopContext {
+                platform: "linux".into(), provider_access_available: true, ..DesktopContext::default()
+            })?;
+            Ok::<_, String>(app)
+        };
+        let send = |app: &mut Workspace, runtime: &mut Runtime, button: &str, action| {
+            app.dispatch(runtime, &[gesture(app, button, action)])
+        };
+        let access = |app: &mut Workspace, runtime: &mut Runtime, capability: &str, verb: &str, change| {
+            send(app, runtime, &format!("provider-{capability}-{verb}"), json!({
+                "action":"provider_access", "capability":capability, "change":change,
+            }))?;
+            match app.take_desktop_request() {
+                Some(DesktopRequest::ProviderAccess(request)) => Ok(request),
+                _ => Err("missing native Apps access request".to_owned()),
+            }
+        };
+        let navigate = |app: &mut Workspace, runtime: &mut Runtime, section: &str| {
+            send(app, runtime, &format!("nav-{section}"), json!({"action":"workspace","section":section}))
+        };
+        let frame = |app: &mut Workspace, runtime: &Runtime| app.workspace_state(runtime)["access"].clone();
+        let row = |frame: &serde_json::Value, id: &str| {
+            frame["links"].as_array().unwrap().iter().find(|row|
+                row["capability"] == "save" && row["provider"] == id
+            ).unwrap().clone()
+        };
+        let mut app = start(&mut runtime)?;
+        let a = app.apps[&FILES].subject.clone();
+        let b = app.core.subject(&b_id)?;
+        let caller = app.apps[&BOARD].subject.clone();
+        navigate(&mut app, &mut runtime, "apps")?;
+        let ready = frame(&mut app, &runtime);
+        let choice = row(&ready, b.app())["choice"].clone();
+        assert_eq!(row(&ready, a.app())["allowed"], false);
+        assert_eq!(row(&ready, b.app())["allowed"], false);
+        assert_ne!(row(&ready, a.app())["choice"], choice);
+        let select = access(&mut app, &mut runtime, "save", "allow", json!({"select":choice}))?;
+        assert_eq!(select.provider(), b.app());
+        app.apply_provider_access(&mut runtime, select)?;
+        let review = frame(&mut app, &runtime);
+        assert_eq!(row(&review, b.app())["confirming"], true);
+        assert_eq!(row(&review, a.app())["confirming"], false);
+        let confirm = access(&mut app, &mut runtime, "save", "confirm", json!("confirm"))?;
+        assert_eq!(confirm.provider(), b.app());
+        app.apply_provider_access(&mut runtime, confirm.clone())?;
+        assert!(app.apply_provider_access(&mut runtime, confirm.clone()).is_err());
+        assert_eq!(app.save_provider()?, b);
+        assert!(!app.core.exchange().has_grant(&caller, &a, Operation::Save, VERSION));
+        let approved = frame(&mut app, &runtime);
+        for verb in ["allow", "confirm"] {
+            let request = access(&mut app, &mut runtime, "collect", verb, json!(verb))?;
+            app.apply_provider_access(&mut runtime, request)?;
+        }
+        navigate(&mut app, &mut runtime, "home")?;
+        let id = app.articles[0].id.clone();
+        app.apply(&mut runtime, READER, Action::Collect { id: id.clone() })?;
+        app.publish(&mut runtime)?;
+        for button in ["save-as", "save-documents"] {
+            let mut event = gesture(&app, button, serde_json::Value::Null);
+            event.public_id = Some(button.into());
+            event.value = None;
+            app.dispatch(&mut runtime, &[event])?;
+        }
+        if let Some((task, _)) = &app.active_task {
+            app.core.tasks().watch(&b, task)?.wait(Duration::from_secs(10))?;
+            app.poll(&mut runtime)?;
+        }
+        let Some(Receipt::Saved { file, sha256, bytes }) = app.receipt.clone() else {
+            return Err("missing selected Files receipt".into());
+        };
+        let saved = app.root.join(file);
+        let content = fs::read(&saved).map_err(|e| e.to_string())?;
+        assert_eq!((sha256_hex(&content), content.len()), (id.clone(), bytes));
+        assert_eq!(sha256, id);
+        assert_eq!(app.core.tasks().history(&b)?.len(), 1);
+        assert!(app.core.tasks().history(&a)?.is_empty());
+        assert!(app.core.data_dir(&b)?.join("last-save.json").is_file());
+        assert!(!app.core.data_dir(&a)?.join("last-save.json").exists());
+        app.close(&mut runtime);
+
+        let mut app = start(&mut runtime)?;
+        let a = app.core.subject(APPS[FILES])?;
+        let b = app.core.subject(&b_id)?;
+        assert_eq!(app.save_provider()?, b);
+        assert!(app.provider_allowed(Link::Save));
+        assert!(matches!(&app.receipt,
+            Some(Receipt::Saved { file, sha256, bytes })
+                if app.root.join(file) == saved && *sha256 == id && *bytes == content.len()
+        ), "reopened receiver receipt: {:?}", app.receipt);
+        navigate(&mut app, &mut runtime, "apps")?;
+        let before_revoke = frame(&mut app, &runtime);
+        let reader = app.apps[&READER].subject.clone();
+        let caller = app.apps[&BOARD].subject.clone();
+        let lease = app.core.exchange().collect(
+            &reader, &caller, &app.resources[0], Duration::from_secs(10),
+        )?;
+        app.core.exchange().delegate_save(&reader, &lease, &b)?;
+        let stale_b = app.core.exchange().request_save(&caller, &b, &lease)?;
+        let stale_a = app.core.exchange().request_save(&caller, &b, &lease)?;
+        let revoke = access(&mut app, &mut runtime, "save", "revoke", json!("revoke"))?;
+        assert_eq!(revoke.provider(), b.app());
+        app.apply_provider_access(&mut runtime, revoke)?;
+        let revoked = frame(&mut app, &runtime);
+        assert_eq!(row(&revoked, b.app())["allowed"], false);
+        assert_ne!(row(&revoked, b.app())["choice"], row(&before_revoke, b.app())["choice"]);
+        assert_eq!(row(&revoked, a.app())["choice"], row(&before_revoke, a.app())["choice"]);
+        assert!(app.core.exchange().accept_save(&b, stale_b).is_err());
+        assert!(app.core.exchange().accept_save(&a, stale_a).is_err());
+        assert!(app.apply_provider_access(&mut runtime, confirm).is_err());
+        assert!(access(&mut app, &mut runtime, "save", "allow", json!({"select":choice})).is_err());
+        navigate(&mut app, &mut runtime, "home")?;
+        assert!(app.apply(&mut runtime, BOARD, Action::SaveAs { id }).is_err());
+        assert!(app.picker.is_none());
+        assert_eq!(app.core.tasks().history(&b)?.len(), 1);
+        assert!(app.core.tasks().history(&a)?.is_empty());
+        assert_eq!(fs::read(&saved).map_err(|e| e.to_string())?, content);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            navigate(&mut app, &mut runtime, "apps")?;
+            let current = row(&revoked, b.app())["choice"].clone();
+            let select = access(&mut app, &mut runtime, "save", "allow", json!({"select":current}))?;
+            app.apply_provider_access(&mut runtime, select)?;
+            let confirm = access(&mut app, &mut runtime, "save", "confirm", json!("confirm"))?;
+            app.apply_provider_access(&mut runtime, confirm)?;
+            let regranted = frame(&mut app, &runtime);
+            let revoke = access(&mut app, &mut runtime, "save", "revoke", json!("revoke"))?;
+            let folder = spaces.system_root.join("presentation");
+            let permissions = fs::metadata(&folder).map_err(|e| e.to_string())?.permissions();
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).map_err(|e| e.to_string())?;
+            let denied = app.apply_provider_access(&mut runtime, revoke);
+            fs::set_permissions(&folder, permissions).map_err(|e| e.to_string())?;
+            assert!(denied.is_err());
+            let retry_frame = frame(&mut app, &runtime);
+            assert_eq!(retry_frame["retryRevoke"], "save");
+            assert_eq!(retry_frame["available"], false);
+            let offers: Vec<_> = retry_frame["links"].as_array().unwrap().iter()
+                .filter(|row| row["capability"] == "save").collect();
+            assert_eq!(offers.len(), 1);
+            assert_eq!(offers[0]["provider"], b.app());
+            let retry = access(&mut app, &mut runtime, "save", "revoke", json!("revoke"))?;
+            assert_eq!(retry.provider(), b.app());
+            app.apply_provider_access(&mut runtime, retry)?;
+            assert!(frame(&mut app, &runtime)["retryRevoke"].is_null());
+            assert!(!app.provider_allowed(Link::Save));
+            assert_eq!(app.core.tasks().history(&b)?.len(), 1);
+            assert!(app.core.tasks().history(&a)?.is_empty());
+            println!("Workspace Apps retry frames: {}", json!({
+                "regranted":regranted, "retry":retry_frame, "retried":frame(&mut app, &runtime),
+            }));
+        }
+        println!("Workspace Apps access frames: {}", json!({
+            "ready":ready, "review":review, "approved":approved, "revoked":revoked,
+        }));
+        app.close(&mut runtime);
+        Ok(())
+    }
+
 }

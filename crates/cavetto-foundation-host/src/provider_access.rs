@@ -7,6 +7,7 @@ use super::{
     Workspace, APPS, BOARD, BOOKS, FILES, READER,
 };
 use selection::SaveBinding;
+use crate::{generation::Mounted, save_mounts::{MountedSaveInputs, SaveReview, SaveSurface}};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -308,6 +309,7 @@ impl Policy {
 pub(super) struct ProviderAccess {
     policy: Option<Policy>,
     confirmation: Option<Connection>,
+    mounted_review: Option<SaveReview>,
     save: Option<SaveBinding>,
     // Keep the last verified policy for comparison only. Neither endpoint
     // nor the scope of the failed revocation may be supplied by the Shell.
@@ -320,6 +322,35 @@ impl ProviderAccess {
         runtime: &Runtime,
         apps: &Applications,
         fresh: bool,
+    ) -> Result<Self, String> {
+        Self::activate_inner(core, runtime, apps, fresh, None)
+    }
+
+    pub(super) fn activate_with_mounts(
+        core: &mut Core,
+        runtime: &Runtime,
+        apps: &mut Applications,
+        mounts: Option<&MountedSaveInputs>,
+    ) -> Result<Self, String> {
+        if let (Some(mounts), Ok(Some(policy))) = (mounts, Policy::load(core)) {
+            for surface in mounts.candidates(core, runtime) {
+                let mut candidate = apps.clone();
+                candidate.insert(FILES, mounted(surface));
+                if policy.save == Rule::current(runtime, &candidate, Link::Save)? {
+                    *apps = candidate;
+                    break;
+                }
+            }
+        }
+        Self::activate_inner(core, runtime, apps, false, mounts)
+    }
+
+    fn activate_inner(
+        core: &mut Core,
+        runtime: &Runtime,
+        apps: &Applications,
+        fresh: bool,
+        mounts: Option<&MountedSaveInputs>,
     ) -> Result<Self, String> {
         // Core holds the exclusive profile lock. Only a new trio with no prior
         // policy receives the original built-in defaults. Missing records in
@@ -336,7 +367,10 @@ impl ProviderAccess {
             books_collect: Rule::Revoked,
         });
         policy.version = POLICY_VERSION;
-        let save = SaveBinding::capture(core, apps, runtime).ok();
+        let save = match mounts {
+            Some(mounts) => SaveBinding::capture_verified(core, apps, runtime, mounts),
+            None => SaveBinding::capture(core, apps, runtime),
+        }.ok();
         let mut grants = Vec::new();
         for link in Link::ALL {
             let connection = match link.resolve(core, apps, save.as_ref()) {
@@ -371,6 +405,7 @@ impl ProviderAccess {
         Ok(Self {
             policy: Some(policy),
             confirmation: None,
+            mounted_review: None,
             save,
             retry_revoke: None,
         })
@@ -382,7 +417,17 @@ impl ProviderAccess {
 
     pub(super) fn dismiss(&mut self) {
         self.confirmation = None;
+        self.mounted_review = None;
     }
+
+    pub(super) fn save_approved(&self, core: &mut Core, apps: &Applications) -> bool {
+        Link::Save.resolve(core, apps, self.save.as_ref())
+            .is_ok_and(|connection| connection.allowed(core))
+    }
+}
+
+fn mounted(surface: SaveSurface<'_>) -> Mounted {
+    Mounted { target: surface.target, subject: surface.subject.clone(), mount: surface.mount }
 }
 
 impl Workspace {
@@ -457,6 +502,22 @@ impl Workspace {
             if !controls.is_empty() && !controls.contains(&link) {
                 continue;
             }
+            if let (Link::Save, Some(mounts)) = (link, &self.signed_save) {
+                let mut links =
+                    mounts.held_access_links(&mut self.core, self.access.mounted_review.as_ref());
+                if let Some(pending) = self.access.retry_revoke.as_ref().filter(|pending| pending.link == link) {
+                    // The existing retry control is shown only for a single exact endpoint.
+                    links.retain(|row| row.provider == pending.provider.app());
+                    if controls.contains(&link) && self.connection(link).as_ref() == Ok(pending)
+                        && links.len() == 1
+                    {
+                        retry = Some(link);
+                    }
+                }
+                review_visible |= links.iter().any(|row| row.confirming);
+                rows.extend(links.into_iter().map(|row| json!(row)));
+                continue;
+            }
             let Ok(connection) = self.connection(link) else {
                 continue;
             };
@@ -504,6 +565,9 @@ impl Workspace {
         if !self.reviewable_connections().contains(&link) || self.access.policy.is_none() {
             return Err(DENIED.into());
         }
+        if link == Link::Save && self.signed_save.is_some() {
+            return self.mounted_save_request(change);
+        }
         // Expire an observed withdrawal even if a new frame has not yet
         // replaced the old confirmation control.
         let current = self.connection(link);
@@ -543,6 +607,43 @@ impl Workspace {
                 revision,
             },
         ))
+    }
+
+    fn mounted_save_request(&mut self, change: Change) -> Result<(String, ProviderAccessRequest), String> {
+        let mounts = self.signed_save.as_ref().ok_or(DENIED)?;
+        let link = Link::Save;
+        let connection = match change {
+            Change::Allow => return Err(DENIED.into()),
+            Change::Select(_) | Change::Confirm
+                if self.saving() || self.picker.is_some() || self.library.request.is_some()
+                    || self.access.retry_revoke.is_some() => return Err(DENIED.into()),
+            Change::Select(choice) => {
+                if self.access.reviewing() { return Err(DENIED.into()); }
+                let review = mounts.begin_held_review(&mut self.core, choice)?;
+                let provider = mounts.held_review_subject(&mut self.core, &review)?;
+                Connection { link, caller: self.apps[&BOARD].subject.clone(), provider }
+            }
+            Change::Confirm => {
+                let review = self.access.mounted_review.as_ref().ok_or(DENIED)?;
+                let provider = mounts.held_review_subject(&mut self.core, review)?;
+                let connection = Connection { link, caller: self.apps[&BOARD].subject.clone(), provider };
+                if self.access.confirmation.as_ref() != Some(&connection) { return Err(DENIED.into()); }
+                connection
+            }
+            Change::Revoke => {
+                let connection = self.connection(link)?;
+                if let Some(pending) = &self.access.retry_revoke {
+                    if pending != &connection || connection.allowed(&mut self.core) {
+                        return Err(DENIED.into());
+                    }
+                } else if !connection.allowed(&mut self.core) {
+                    return Err(DENIED.into());
+                }
+                connection
+            }
+        };
+        let revision = self.scene.revision().checked_add(1).ok_or(DENIED)?;
+        Ok((change.button(link), ProviderAccessRequest { connection, change, revision }))
     }
 
     /// Apply one physical Apps-page press, verified by the trusted host.
@@ -585,17 +686,34 @@ impl Workspace {
             return Err(DENIED.into());
         }
         if matches!(request.change, Change::Allow | Change::Select(_)) {
+            if let (Change::Select(choice), Some(mounts)) = (request.change, &self.signed_save) {
+                self.access.mounted_review = Some(mounts.begin_review(&mut self.core, runtime, choice)?);
+            }
             self.access.confirmation = Some(request.connection);
             self.status = "Review this connection before allowing access.".into();
             return self.publish(runtime);
         }
-        self.access.dismiss();
         let grant = request.allow();
+        let switch = if grant && link == Link::Save {
+            if let Some(mounts) = &self.signed_save {
+                let surface = mounts.resolve(&self.core, runtime, &request.connection.provider)?;
+                let mut candidate = self.apps.clone();
+                candidate.insert(FILES, mounted(surface));
+                let rule = Rule::current(runtime, &candidate, Link::Save)?;
+                let binding = SaveBinding::capture_verified(&self.core, &candidate, runtime, mounts)?;
+                Some((candidate, rule, binding))
+            } else { None }
+        } else { None };
+        self.access.dismiss();
         if grant && link == Link::Save {
             policy.issue_save_approval(&request.connection.caller)?;
         }
         *policy.rule(link) = if grant {
-            Rule::current(runtime, &self.apps, link)?
+            if let Some((_, rule, _)) = &switch {
+                rule.clone()
+            } else {
+                Rule::current(runtime, &self.apps, link)?
+            }
         } else {
             request.connection.revoke(&mut self.core);
             self.cancel_transfer(Some(link));
@@ -620,6 +738,30 @@ impl Workspace {
         self.access.policy = Some(policy);
         self.access.retry_revoke = None;
         if grant {
+            if let Some((candidate, _, binding)) = switch {
+                let changed = self.apps[&FILES].subject != request.connection.provider;
+                if changed {
+                    self.revoke_mounted_save();
+                    self.receipt = None;
+                    self.snapshot = None;
+                    self.last_task_rev = 0;
+                    self.active_source = None;
+                    self.library.cancel();
+                    self.dashboard.activity = Default::default();
+                }
+                self.apps = candidate;
+                self.access.save = Some(binding);
+                if changed {
+                    let provider = &request.connection.provider;
+                    if let Ok(dir) = self.core.data_dir(provider) {
+                        if let Ok((receipt, _)) = super::reconcile_startup_receipt(
+                            &self.root, &dir, &mut self.core, provider,
+                        ) {
+                            self.receipt = receipt;
+                        }
+                    }
+                }
+            }
             request.connection.grant(&mut self.core)?;
             self.status = "Access allowed for the current installation.".into();
         } else if retry {
@@ -660,12 +802,23 @@ impl Workspace {
         }
     }
 
+    fn revoke_mounted_save(&mut self) {
+        self.core.exchange().revoke(
+            &self.apps[&BOARD].subject,
+            &self.apps[&FILES].subject,
+            Operation::Save,
+            VERSION,
+        );
+    }
+
     fn suspend_access(&mut self) {
         self.access.dismiss();
         self.access.policy = None;
         self.access.retry_revoke = None;
         for link in Link::ALL {
-            if let Ok(connection) = self.connection(link) {
+            if link == Link::Save && self.signed_save.is_some() {
+                self.revoke_mounted_save();
+            } else if let Ok(connection) = self.connection(link) {
                 connection.revoke(&mut self.core);
             }
         }

@@ -20,6 +20,28 @@ impl SaveBinding {
         runtime: &Runtime,
     ) -> Result<Self, String> {
         let offer = Connection::mounted_save_offer(core, apps, runtime)?;
+        Self::capture_offer(apps, runtime, offer)
+    }
+
+    pub(super) fn capture_verified(
+        core: &Core,
+        apps: &Applications,
+        runtime: &Runtime,
+        mounts: &crate::save_mounts::MountedSaveInputs,
+    ) -> Result<Self, String> {
+        let board = mounts.board(core, runtime)?;
+        let files = mounts.resolve(core, runtime, &apps[&FILES].subject)?;
+        for (index, surface) in [(BOARD, &board), (FILES, &files)] {
+            let app = apps.get(&index).ok_or(DENIED)?;
+            if &app.subject != surface.subject || app.mount != surface.mount || app.target != surface.target {
+                return Err(DENIED.into());
+            }
+        }
+        let offer = Connection { link: Link::Save, caller: board.subject.clone(), provider: files.subject.clone() };
+        Self::capture_offer(apps, runtime, offer)
+    }
+
+    fn capture_offer(apps: &Applications, runtime: &Runtime, offer: Connection) -> Result<Self, String> {
         let endpoint = |role| {
             let app = apps.get(&role).ok_or(DENIED)?;
             Ok::<_, String>((
