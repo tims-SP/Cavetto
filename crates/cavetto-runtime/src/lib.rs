@@ -5087,9 +5087,10 @@ impl CavettoRuntime {
                     let tid = a.target_id.as_deref().unwrap_or("");
                     let actual_text = scene
                         .find_by_public_id(tid)
-                        .map(|nid| scene.text_content(nid))
-                        .unwrap_or_default();
-                    let passed = a.expected.as_str() == Some(actual_text.as_str());
+                        .map(|nid| scene.text_content(nid));
+                    let passed = actual_text.as_deref()
+                        .is_some_and(|text| a.expected.as_str() == Some(text));
+                    let actual_text = actual_text.unwrap_or_default();
                     assertion_results.push(AssertionResult {
                         assertion_id: a.assertion_id.clone(),
                         status: if passed { "passed" } else { "failed" }.into(),
@@ -7327,6 +7328,40 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn scenario_text_equals_distinguishes_missing_target_from_existing_empty_text() {
+        let host = Arc::new(MockHost::new(true));
+        host.scene.lock().apply_batch(&[
+            json!(["create", 90, "element", "label", ""]),
+            json!(["attr", 90, "id", "empty-target"]),
+            json!(["insert", 1, 90, null]),
+        ]).unwrap();
+        let (_dir, rt) = make_runtime_with_host(host);
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(), principal_id: "scenario-empty-agent".into(),
+            lease_epoch: None, method: method.into(), params,
+        });
+        assert_eq!(call("session.lease.acquire", json!({}))["ok"], true);
+        for (target, expected_status, expected_exists) in [
+            ("missing-target", "failed", false), ("empty-target", "passed", true),
+            ("status", "failed", true)
+        ] {
+            let result = call("scenario.run", json!({"scenario": {
+                "scenario_id":format!("empty-{target}"), "scenario_version":"0.1.0",
+                "description":"Missing targets cannot match empty text", "lifecycle_policy":"reset_fixture",
+                "steps":[], "assertions":[
+                    {"assertion_id":"text", "target_id":target, "kind":"text_equals", "expected":""},
+                    {"assertion_id":"exists", "target_id":target, "kind":"element_exists", "expected":expected_exists}
+                ]
+            }}));
+            assert_eq!(result["ok"], true, "{result}");
+            let assertions = result["data"]["assertions"].as_array().unwrap();
+            assert_eq!(assertions[0]["status"], expected_status, "{result}");
+            assert_eq!(assertions[1]["actual"], expected_exists, "{result}");
+            assert_eq!(assertions[1]["status"], if expected_exists { "passed" } else { "failed" }, "{result}");
+        }
+    }
     #[test]
     fn r1_1_through_r1_5_and_dt0_7_regressions() {
         // R1.5: Minimal HostDriver defaults reject unimplemented breakpoint, state edit, override, and replay
