@@ -5,13 +5,14 @@ use crate::{
     permissions::{dashboard_sources, gesture},
     Runtime, StorageSpaces, Workspace, BOARD, FILES,
 };
-use cavetto_core::tasks::Snapshot;
+use cavetto_core::tasks::{Snapshot, TaskCursor};
 use serde_json::{json, Value};
 use std::{process, sync::mpsc};
 
 const CHILD: &str = "CAVETTO_TEST_FILES_RESTART";
 const STAGE: &str = "CAVETTO_TEST_FILES_STAGE";
 const EXIT: i32 = 71;
+const VERIFIED: &str = "recovery-verified";
 const WAIT: Duration = Duration::from_secs(10);
 
 struct Interrupt {
@@ -282,7 +283,8 @@ fn closing_board_keeps_only_the_admitted_task_and_never_reuses_its_lease() -> Re
 
 fn publish(root: &Path, stage: String) -> Result<(), String> {
     let use_release = stage == "release-bound";
-    let stage = if use_release {
+    let check_recovery = stage == "bound-check";
+    let stage = if use_release || check_recovery {
         "bound".to_owned()
     } else {
         stage
@@ -301,7 +303,15 @@ fn publish(root: &Path, stage: String) -> Result<(), String> {
     let caller = app.apps[&BOARD].subject.clone();
     let core = &mut app.core;
     let storage = core.hold_app_storage(&caller, ())?;
-    let mut writer = writer(core.home_root(), &core.data_dir(&provider)?);
+    let files_state = core.data_dir(&provider)?;
+    if check_recovery {
+        fs::write(
+            root.join("files-state.json"),
+            serde_json::to_vec(&files_state).unwrap(),
+        )
+        .unwrap();
+    }
+    let mut writer = writer(core.home_root(), &files_state);
     let owner = caller.clone();
     writer.authorized = Box::new(move || storage.permits(&owner));
     let name = writer
@@ -448,7 +458,8 @@ fn recover(root: &Path, scenario: &str) -> Result<Value, String> {
     )
 }
 
-fn child(root: &Path, stage: &str, expected_exit: i32) -> u32 {
+fn child(root: &Path, stage: &str, expected_exit: impl Into<Option<i32>>) -> u32 {
+    let expected_exit = expected_exit.into();
     let mut child = process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "save::tests::restart::process_exit_reopens_one_terminal_task_without_replaying_the_save"])
         .env(CHILD, root)
@@ -457,7 +468,13 @@ fn child(root: &Path, stage: &str, expected_exit: i32) -> u32 {
     let deadline = Instant::now() + 3 * WAIT;
     loop {
         if let Some(status) = child.try_wait().unwrap() {
-            assert_eq!(status.code(), Some(expected_exit), "checkpoint {stage}");
+            let code = expected_exit.expect("recovery exited before the verification marker");
+            assert_eq!(status.code(), Some(code), "checkpoint {stage}");
+            return child.id();
+        }
+        if expected_exit.is_none() && root.join(VERIFIED).is_file() {
+            child.kill().unwrap();
+            assert!(!child.wait().unwrap().success());
             return child.id();
         }
         if Instant::now() >= deadline {
@@ -510,6 +527,9 @@ fn process_exit_reopens_one_terminal_task_without_replaying_the_save() -> Result
     if let Some(root) = std::env::var_os(CHILD) {
         let root = Path::new(&root);
         let stage = std::env::var(STAGE).unwrap();
+        if let Some(stage) = stage.strip_prefix("verify-bound-") {
+            return verify_bound_recovery(root, stage);
+        }
         if let Some(expected) = stage.strip_prefix("recover-") {
             let first = recover(root, expected)?;
             fs::write(root.join("first.json"), serde_json::to_vec(&first).unwrap()).unwrap();
@@ -532,6 +552,135 @@ fn process_exit_reopens_one_terminal_task_without_replaying_the_save() -> Result
         println!("Files {stage}, writer {writer} exit {EXIT}, recovery {reader}, reopen {}, receipt {expected}, resumed once without duplicate, terminal task revision {}", process::id(), first["snapshot"]["revision"]);
     }
     Ok(())
+}
+
+fn verify_bound_recovery(root: &Path, stage: &str) -> Result<(), String> {
+    let observed: Snapshot =
+        serde_json::from_slice(&fs::read(root.join("observer.json")).unwrap()).unwrap();
+    let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(
+        &mut runtime,
+        dashboard_sources(),
+        StorageSpaces::unified(root),
+    )?;
+    let files = app.apps[&FILES].subject.clone();
+    let board = app.apps[&BOARD].subject.clone();
+    let state = app.core.data_dir(&files)?;
+    let record = read_record(&state).unwrap().unwrap();
+    let task = &record.binding.as_ref().unwrap().task;
+    assert_eq!(task, &observed.id);
+    let snapshot = app.core.tasks().snapshot(&files, task)?;
+    assert_eq!(snapshot.status, Status::Failed(SaveError::UnknownOutcome));
+    assert_eq!(app.core.tasks().history(&files)?, vec![snapshot.clone()]);
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+
+    if stage == "foreign" {
+        let selected: Value =
+            serde_json::from_slice(&fs::read(state.join("activity-save.json")).unwrap()).unwrap();
+        assert_eq!(selected["task"], serde_json::to_value(task).unwrap());
+        let cursor: TaskCursor = serde_json::from_value(selected["cursor"].clone()).unwrap();
+        assert_eq!(app.core.tasks().snapshot(&board, task)?, snapshot);
+        let error = app
+            .core
+            .tasks()
+            .resume(&board, task, &cursor)
+            .err()
+            .expect("Board must not consume the original Files checkpoint");
+        assert!(error.contains("RESYNC_REQUIRED"));
+        let home = app.root.clone();
+        assert_eq!(
+            record.bound_status(&mut app.core, &home, &files),
+            Some(Status::Failed(SaveError::UnknownOutcome))
+        );
+        assert!(record.bound_status(&mut app.core, &home, &board).is_none());
+    } else {
+        if stage == "exit" {
+            super::super::activity::AFTER_BOUND_VERIFICATION
+                .with(|hook| {
+                    hook.set(Some(|| {
+                        let root = PathBuf::from(std::env::var_os(CHILD).unwrap());
+                        fs::write(root.join(VERIFIED), []).unwrap();
+                        // The parent stops this process while the result is still unconsumed.
+                        loop {
+                            thread::park();
+                        }
+                    }));
+                });
+        }
+        let row = open_activity(&mut app, &mut runtime)?;
+        assert_eq!(row["id"], &task.as_str()[..8]);
+        assert_eq!(row["phase"], "unknown");
+        assert_eq!(row["revision"], snapshot.revision);
+        let view = app.workspace_state(&runtime);
+        assert_eq!(
+            view["latestSave"],
+            json!({"status":"recovered","bytes":ARTICLE.len()})
+        );
+        assert_eq!(view["activityWatch"]["updated"], stage == "once");
+        assert_eq!(view["activityWatch"]["error"], false);
+        assert_eq!(app.take_activity_completion()?, None);
+        assert_eq!(app.core.tasks().history(&files)?, vec![snapshot]);
+    }
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn bound_recovery_restarts_during_verification_without_rewriting_publication() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    child(root, "bound-check", EXIT);
+
+    let files_state: PathBuf =
+        serde_json::from_slice(&fs::read(root.join("files-state.json")).unwrap()).unwrap();
+    let journal = files_state.join(LAST_SAVE);
+    let checkpoint = files_state.join("activity-save.json");
+    let original_journal = fs::read(&journal).unwrap();
+    let pending = fs::read(&checkpoint).unwrap();
+    let record = read_record(&files_state).unwrap().unwrap();
+    assert!(matches!(record.result, Some(Receipt::Saved { .. })));
+    let home = StorageSpaces::unified(root).home_root;
+    let target = home.join(&record.file);
+    let before = target.metadata().unwrap();
+    let assert_unchanged = || {
+        assert_eq!(fs::read(&target).unwrap(), ARTICLE);
+        assert_eq!(fs::read(&journal).unwrap(), original_journal);
+        assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+        let after = target.metadata().unwrap();
+        assert_eq!(after.len(), before.len());
+        assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+        assert_eq!(
+            after.permissions().readonly(),
+            before.permissions().readonly()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!((after.dev(), after.ino()), (before.dev(), before.ino()));
+            assert_eq!(
+                (after.ctime(), after.ctime_nsec()),
+                (before.ctime(), before.ctime_nsec())
+            );
+            assert_eq!(after.mode(), before.mode());
+        }
+    };
+
+    child(root, "verify-bound-exit", None);
+    assert_eq!(fs::read(&checkpoint).unwrap(), pending);
+    assert_unchanged();
+
+    child(root, "verify-bound-foreign", 0);
+    assert_eq!(fs::read(&checkpoint).unwrap(), pending);
+    assert_unchanged();
+
+    child(root, "verify-bound-once", 0);
+    let consumed = fs::read(&checkpoint).unwrap();
+    assert_ne!(consumed, pending);
+    assert_unchanged();
+
+    child(root, "verify-bound-again", 0);
+    assert_eq!(fs::read(&checkpoint).unwrap(), consumed);
+    assert_unchanged();
 }
 
 #[test]
