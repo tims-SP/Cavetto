@@ -1,0 +1,148 @@
+// @ts-check
+// Spec: docs/product/features/FTR-ECO-003-article-save.md
+// The deployment fixes one collection on this origin. Only the trusted page
+// owns its URL, permission lifetime and the per-request network authority.
+import { mountSaveLocation } from "./save-location.js";
+import { prepareArticleWebDAV, verifyArticleWebDAV } from "./article-webdav.js";
+
+/**
+ * @typedef {{bytes:number, sha256:string}} Version
+ * @typedef {{id:string, label:string}} Destination
+ * @typedef {{webdavAccess:"allow"|"revoke", remoteOffer?:Destination, remoteCheck?:Destination}} View
+ * @typedef {{status?:string} | null} Receipt
+ * @typedef {{url:string, signal:AbortSignal}} Grant
+ * @typedef {() => boolean} Gesture
+ */
+
+/** @param {unknown} record */
+function previousStatus(record) {
+  if (!record || typeof record !== "object" || !("result" in record)) return;
+  const result = record.result;
+  if (result === null) return null;
+  if (typeof result === "object" && result && Object.keys(result).join() === "status" &&
+      "status" in result && typeof result.status === "string") return result.status;
+}
+
+/** @param {unknown} record @returns {Version | null} */
+function pendingVersion(record) {
+  const status = previousStatus(record);
+  if (!record || typeof record !== "object" || !("webdav" in record) || record.webdav !== 1 ||
+      Object.keys(record).sort().join() !== "bytes,result,sha256,webdav" ||
+      !("sha256" in record) || typeof record.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(record.sha256) ||
+      !("bytes" in record) || typeof record.bytes !== "number" || !Number.isSafeInteger(record.bytes) ||
+      record.bytes < 1 || record.bytes > 262144 ||
+      (status !== null && (!status || !["unknown", "recovered", "saved"].includes(status)))) return null;
+  return {sha256:record.sha256, bytes:record.bytes};
+}
+
+/** @param {() => void} changed */
+export function filesWebDAV(changed) {
+  const settings = document.querySelectorAll('meta[name="cavetto-webdav"]');
+  if (settings.length !== 1 || !(settings[0] instanceof HTMLMetaElement) || settings[0].content !== "/dav/" ||
+      !AbortSignal.any || !AbortSignal.timeout || !crypto.randomUUID) return null;
+  const slot = document.createElement("div");
+  slot.id = "files-location";
+  document.body.append(slot);
+  /** @type {{candidate:object, grant:Grant, id:string} | null} */
+  let offer = null;
+  /** @type {Version | null} */
+  let pending = null;
+  const locationPanel = mountSaveLocation(slot, {webdav:settings[0].content}, () => {
+    offer = null;
+    changed();
+  });
+  if (!locationPanel) {
+    slot.remove();
+    return null;
+  }
+
+  const ui = locationPanel;
+  /** @param {unknown} record */
+  function restore(record) {
+    pending = pendingVersion(record);
+    // A previous session cannot attest to the current remote content. No
+    // automatic probe on cold start, including after a successful upload.
+    const status = previousStatus(record) ?? "unknown";
+    return {status:["conflict", "failed", "cancelled"].includes(status) ? status : "unknown"};
+  }
+
+  /** @param {object | null} picker @param {Receipt} receipt @param {unknown} busy */
+  function project(picker, receipt, busy) {
+    const grant = ui.current;
+    /** @type {View} */
+    const state = {webdavAccess:grant ? "revoke" : "allow"};
+    const candidate = picker || (receipt?.status === "unknown" && pending);
+    if (busy || !grant || !candidate || grant.signal.aborted) {
+      offer = null;
+      return state;
+    }
+    if (offer?.candidate !== candidate || offer.grant.signal !== grant.signal) {
+      offer = {candidate, grant, id:crypto.randomUUID()};
+    }
+    state[picker ? "remoteOffer" : "remoteCheck"] = {id:offer.id, label:"Site folder"};
+    return state;
+  }
+
+  /** @param {unknown} id @param {object | null} picker @param {Receipt} receipt @param {Gesture | undefined} gesture */
+  function claim(id, picker, receipt, gesture) {
+    const candidate = picker || (receipt?.status === "unknown" && pending);
+    if (!candidate || !offer || offer.candidate !== candidate || offer.id !== id ||
+        offer.grant.signal !== ui.current?.signal || offer.grant.signal.aborted || !gesture?.()) return null;
+    const {grant} = offer;
+    offer = null;
+    const verify = picker ? null : pending;
+    const purposes = verify ? ["verify"] : ["create", "readback"];
+    function live() {
+      return !grant.signal.aborted && ui.current?.signal === grant.signal;
+    }
+    return {
+      verify, live,
+      /** @param {{sha256:string, name:string, bytes:number|Uint8Array<ArrayBuffer>}} data @param {() => void} reading */
+      async send(data, reading) {
+        const {sha256, name} = data;
+        const bytes = typeof data.bytes === "number" ? data.bytes : data.bytes.length;
+        const directory = grant.url;
+        /** @type {Parameters<typeof verifyArticleWebDAV>[1]} */
+        const host = {
+          signal:grant.signal, developmentLoopback:location.protocol === "http:",
+          authorize(scope) {
+            if (!live() || scope.purpose !== purposes[0] || scope.directory !== directory ||
+                scope.target !== directory + name || scope.sha256 !== sha256 || scope.bytes !== bytes ||
+                scope.method !== (scope.purpose === "create" ? "PUT" : "GET")) return false;
+            purposes.shift();
+            if (scope.method === "GET") reading();
+            return true;
+          },
+        };
+        let result;
+        if (verify) {
+          if (bytes !== verify.bytes || sha256 !== verify.sha256) return {status:"unknown"};
+          result = await verifyArticleWebDAV({directory, name, bytes, sha256}, host);
+        } else {
+          if (!(data.bytes instanceof Uint8Array)) return {status:"failed"};
+          const upload = await prepareArticleWebDAV({directory, name, bytes:data.bytes, sha256}, host);
+          result = await upload.create();
+        }
+        if (result.status === "denied") return {status:verify ? "unknown" : "failed"};
+        if (result.status === "recovered" || result.status === "saved") {
+          return {status:result.status, sha256, bytes};
+        }
+        return {status:result.status};
+      },
+    };
+  }
+
+  return {
+    restore, project, claim,
+    /** @param {unknown} id @param {Gesture | undefined} gesture */
+    setAccess(id, gesture) {
+      if (gesture && id === (ui.current ? "revoke" : "allow")) ui.request(gesture);
+    },
+    dispose() { ui.dispose(); slot.remove(); },
+    /** @param {unknown} record @param {Version} version */
+    matches(record, version) {
+      const current = pendingVersion(record);
+      return current && current.sha256 === version.sha256 && current.bytes === version.bytes;
+    },
+  };
+}

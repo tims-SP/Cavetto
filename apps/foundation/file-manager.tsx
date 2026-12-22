@@ -35,6 +35,9 @@ interface StorageInfo {
 interface FileState {
   backend?: string;
   picker?: string;
+  webdavAccess?: "allow" | "revoke";
+  remoteOffer?: { id: string; label: string };
+  remoteCheck?: { id: string; label: string };
   files: string[];
   listError?: string;
   task?: FileTask;
@@ -45,6 +48,36 @@ interface FileState {
   canOpenHome?: boolean;
   importPending?: boolean;
   importStatus?: string;
+}
+
+// The provider supplies a display name, never a URL or an account credential.
+// Keep the opaque handle out of labels, node IDs and diagnostic values.
+function remoteDestination(offer: FileState["remoteOffer"]) {
+  if (!offer || typeof offer.id !== "string" || !offer.id.trim() || typeof offer.label !== "string") return;
+  const label = offer.label.trim();
+  if (!label || label.includes(offer.id)) return;
+  if (/[:@?#%=\\\p{C}]|\/\/|\b(?:bearer|password|token)\b/iu.test(label)) return;
+  return { id: offer.id, label };
+}
+
+// Scene values are observable even when the UI only shows a generic error.
+function publicReceipt(result: SaveReceipt | undefined, remote: boolean): SaveReceipt | undefined {
+  if (!result) return;
+  const { status, file, reason, bytes, sha256 } = result;
+  if (status === "failed") {
+    return reason && failureHelp(reason) ? { status, reason } : { status };
+  }
+  if (status === "cancelled") return { status };
+  if (status !== "saved" && status !== "recovered" && status !== "conflict") return { status: "unknown" };
+  const receipt: SaveReceipt = { status };
+  if (!remote && typeof file === "string" && /^(Documents|Archive)\/article-[a-f0-9]{16}\.txt$/.test(file)) {
+    receipt.file = file;
+  }
+  if (status !== "conflict") {
+    if (typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0) receipt.bytes = bytes;
+    if (typeof sha256 === "string" && /^[a-f0-9]{64}$/.test(sha256)) receipt.sha256 = sha256;
+  }
+  return receipt;
 }
 
 function quantity(value: number, unit: "app" | "file" | "byte") {
@@ -84,7 +117,11 @@ function receiptValue(result?: SaveReceipt) {
 function recovery(result?: SaveReceipt) {
   if (result?.status === "cancelled") return "To try again, select the article on Board and choose Save as…";
   if (result?.status !== "failed") return;
-  switch (result.reason) {
+  return failureHelp(result.reason) ?? "Check your files first. To try again, select the article on Board and choose Save as…";
+}
+
+function failureHelp(reason?: string) {
+  switch (reason) {
     case "Destination unavailable":
       return "The folder is unavailable. On Board, choose Save as… and pick a different folder.";
     case "Save access expired or revoked":
@@ -96,8 +133,6 @@ function recovery(result?: SaveReceipt) {
     case "Library unavailable":
     case "Files storage unavailable":
       return "Check storage space and file access. On Board, choose Save as… to try again.";
-    default:
-      return "Check your files first. To try again, select the article on Board and choose Save as…";
   }
 }
 
@@ -166,13 +201,24 @@ start<FileState>({ files: [] }, (state, request) => {
     return typeof value === "string" ? value : value.exact;
   };
   const [receiptDetails, setReceiptDetails] = createSignal<string>();
-  const receipt = () => state().receipt;
+  // A one-use grant may disappear before its result arrives. A matching
+  // local basename does not make a remote receipt a Cavetto Home reference.
+  const [remoteResult, setRemoteResult] = createSignal(false);
+  const receipt = createMemo(() => publicReceipt(state().receipt, remoteResult() || !!state().remoteCheck));
   const saving = () => state().task && state().task?.phase !== "finished";
   // A held press follows progress on one task, never a replacement save.
   const cancellableId = () => {
     const task = state().task;
     return task?.phase === "waiting" || task?.phase === "preparing" ? task.id : undefined;
   };
+  const check = createMemo(() => {
+    const frame = state();
+    // Only the original status is authoritative. Unknown display fallbacks
+    // and upload offers cannot grant permission to read a remote object.
+    if (frame.picker || frame.importPending || saving() || frame.receipt?.status !== "unknown") return;
+    const grant = remoteDestination(frame.remoteCheck);
+    if (grant) return { frame, id: grant.id };
+  });
   // The title can repeat across Save As requests. Without a picker ID, keep
   // presses scoped to the host snapshot that presented these destinations.
   const picker = createMemo(() => {
@@ -223,21 +269,80 @@ start<FileState>({ files: [] }, (state, request) => {
           <label id="file-storage" color={theme().muted} fontSize={13}>{"Browser library · " + state().backend}</label>
         </Show>
       </row>
-      <Show when={picker()} keyed>
-        {current => (
-          <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
-            <Heading id="picker-title" level={3}>{"Save “" + current.title + "” in Cavetto Home"}</Heading>
-            {/* The host offers only a title. Import and sync support confer no remote save grant. */}
-            <label id="save-destination-scope" role="status" width="full" color={theme().muted} fontSize={13}>
-              WebDAV is unavailable for this save.
-            </label>
-            <row flexWrap={true} gap={6}>
-              <Action id="save-documents" primary onClick={() => { if (state() === current.frame) request("documents"); }}>Documents</Action>
-              <Action id="save-archive" onClick={() => { if (state() === current.frame) request("archive"); }}>Archive</Action>
-              <Action id="save-cancel" quiet onClick={() => { if (state() === current.frame) request("cancel"); }}>Cancel</Action>
-            </row>
-          </column>
+      <Show when={state().webdavAccess} keyed>
+        {access => (
+          <Action id="file-webdav-access" onClick={() => {
+            flush();
+            if (state().webdavAccess === access) request("webdav_access", { id: access });
+          }}>
+            {access === "allow" ? "Choose WebDAV folder" : "Revoke WebDAV access"}
+          </Action>
         )}
+      </Show>
+      <Show when={picker()} keyed>
+        {current => {
+          const offer = remoteDestination(current.frame.remoteOffer);
+          const [step, setStep] = createSignal<"choose" | "review" | "pending">("choose");
+          function currentRequest() {
+            // Solid batches writes. A replacement state or Back can arrive
+            // before the tick that removes a queued press's original target.
+            flush();
+            return state() === current.frame && step() !== "pending";
+          }
+          function finish(action: "documents" | "archive" | "cancel" | "save_remote") {
+            if (!currentRequest()) return;
+            if (action === "save_remote") {
+              if (!offer || step() !== "review") return;
+              setRemoteResult(true);
+              request("save_remote", { id: offer.id });
+            } else {
+              if (action !== "cancel") {
+                if (step() !== "choose") return;
+                setRemoteResult(false);
+              }
+              request(action);
+            }
+            if (offer) setStep("pending");
+          }
+          function prompt() {
+            if (!offer) return "WebDAV is unavailable for this save.";
+            if (step() === "pending") return "Waiting for Files…";
+            if (step() === "review") return "Upload a copy to WebDAV · " + offer.label + "?";
+            return "Choose Cavetto Home or WebDAV.";
+          }
+          return (
+            <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
+              <Heading id="picker-title" level={3}>{"Save “" + current.title + "”" + (offer ? "" : " in Cavetto Home")}</Heading>
+              <label id="save-destination-scope" role="status" width="full" color={theme().muted} fontSize={13}>
+                {prompt()}
+              </label>
+              <Show when={step() === "choose" && offer} keyed>
+                {target => (
+                  <Action id="save-remote" fullWidth onClick={() => { if (currentRequest()) setStep("review"); }}>
+                    {"WebDAV · " + target.label}
+                  </Action>
+                )}
+              </Show>
+              <Show when={step() === "review"}>
+                <Action id="save-remote-back" fullWidth onClick={() => { if (currentRequest()) setStep("choose"); }}>
+                  Back to destinations
+                </Action>
+              </Show>
+              <row flexWrap={true} gap={6}>
+                <Show when={step() === "choose"}>
+                  <Action id="save-documents" primary onClick={() => finish("documents")}>Documents</Action>
+                  <Action id="save-archive" onClick={() => finish("archive")}>Archive</Action>
+                </Show>
+                <Show when={step() === "review"}>
+                  <Action id="save-remote-confirm" primary onClick={() => finish("save_remote")}>Confirm upload</Action>
+                </Show>
+                <Show when={step() !== "pending"}>
+                  <Action id="save-cancel" quiet onClick={() => finish("cancel")}>Cancel</Action>
+                </Show>
+              </row>
+            </column>
+          );
+        }}
       </Show>
       <Show when={state().task}>
         <row gap={10} align="center" flexWrap={true}>
@@ -267,12 +372,27 @@ start<FileState>({ files: [] }, (state, request) => {
               </Action>
             </Show>
           </row>
+          <Show when={check()} keyed>
+            {current => {
+              const [pending, setPending] = createSignal(false);
+              function verify() {
+                flush();
+                if (state() !== current.frame || pending()) return;
+                setPending(true);
+                setRemoteResult(true);
+                request("check_remote", { id: current.id });
+              }
+              return <Action id="file-check-remote" disabled={pending()} onClick={verify}>Check remote copy</Action>;
+            }}
+          </Show>
           <Show when={!saving() && !state().picker && recovery(receipt())}>
             <label id="file-recovery" width="full" fontSize={13} color={theme().muted}>{recovery(receipt())}</label>
           </Show>
           <Show when={expanded()}>
             <column gap={8} radius={9} padding={10} background={theme().group}>
-              <label id="file-receipt-path" color={theme().ink}>{receipt()?.file}</label>
+              <Show when={receiptPath()}>
+                <label id="file-receipt-path" color={theme().ink}>{receiptPath()}</label>
+              </Show>
               <Show when={receiptPath() && !state().listError}>
                 <Show when={listed()} fallback={
                   <label role="status" color={theme().warn} fontSize={13}>This path is no longer listed in Home.</label>

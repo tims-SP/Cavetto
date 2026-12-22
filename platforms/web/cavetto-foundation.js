@@ -373,10 +373,11 @@ async function migrateLegacyHome(root, home) {
 
 // Keep one confirmed request per library, independent of the active article.
 // Recovery is read-only. Finding the expected bytes never proves authorship.
-async function lastSave(library) {
+async function lastSave(library, remote) {
   try {
     const record = await library.read(LAST_SAVE, null);
     if (record === null) return null;
+    if (record.webdav === 1) return remote?.restore(record) ?? {status:"unknown"};
     const {folder, sha256, bytes, result} = record;
     if (!Object.values(FOLDERS).includes(folder) || typeof sha256 !== "string" ||
         !/^[0-9a-f]{64}$/.test(sha256) || !Number.isInteger(bytes) ||
@@ -402,9 +403,9 @@ async function lastSave(library) {
 
 // Files owns the cancellation boundary. A view can detach and later read
 // the latest snapshot. Only the current generation can observe its task.
-function startSave(library, folder, record, id, wake) {
+function startSave(library, folder, record, id, wake, remote, transfer) {
   const controller = new AbortController();
-  const totalBytes = new TextEncoder().encode(record.text).length;
+  const totalBytes = transfer?.verify?.bytes ?? new TextEncoder().encode(record.text).length;
   const task = {
     snapshot:{id, revision:1, phase:"waiting", preparedBytes:0, totalBytes},
     result:null,
@@ -426,10 +427,21 @@ function startSave(library, folder, record, id, wake) {
     clearTimeout(timer);
     if (cancelled()) return {status:"cancelled"};
     update("preparing");
-    const data = await exportData(folder, record);
+    const verify = transfer?.verify;
+    const data = verify
+      ? {...verify, name:"article-" + verify.sha256.slice(0, 16) + ".txt"}
+      : await exportData(folder, record);
     if (cancelled()) return {status:"cancelled"};
-    const intent = {folder, sha256:data.sha256, bytes:totalBytes, result:null};
-    await library.store(LAST_SAVE, intent);
+    if (transfer && !transfer.live()) return {status:verify ? "unknown" : "failed"};
+    const intent = {...(transfer ? {webdav:1} : {folder}), sha256:data.sha256, bytes:totalBytes, result:null};
+    // Check the current durable version under the same lock as local saves.
+    // A read-only check never overwrites a newer journal or admits a PUT.
+    if (verify) {
+      if (!remote.matches(await library.read(LAST_SAVE, null), verify)) return {status:"unknown"};
+    } else {
+      await library.store(LAST_SAVE, intent);
+      if (transfer) remote.restore(intent);
+    }
     try {
       let result;
       if (cancelled()) {
@@ -438,9 +450,14 @@ function startSave(library, folder, record, id, wake) {
         // No await between the final cancellation check and committing.
         // From here only a verified storage outcome can settle the task.
         update("committing", totalBytes);
-        result = await library.save(folder, data, () => update("verifying"));
+        const reading = () => update("verifying");
+        result = transfer ? await transfer.send(data, reading) : await library.save(folder, data, reading);
       }
-      await library.store(LAST_SAVE, {...intent, result});
+      if (!verify) {
+        const journal = {...intent, result:transfer ? {status:result.status} : result};
+        await library.store(LAST_SAVE, journal);
+        if (transfer) remote.restore(journal);
+      }
       return result;
     } catch {
       return {status:"unknown"};
@@ -1191,7 +1208,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let closed = false, player;
   const packageReview = profile === "release" && !boot.installation
     ? resources.packageReview?.(library[packages], digest, open) : null;
-  let catalogChanged = false;
+  let catalogChanged = false, remote = null;
   if (packageReview) {
     packageReview.onchange = () => { if (!closed) { catalogChanged = true; wake(); } };
     await packageReview.recover();
@@ -1200,6 +1217,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (closed) return;
     closed = true;
     packageReview?.close();
+    remote?.dispose();
     task?.stop(sequence);
     importTask?.cancel();
     feedTask?.cancel();
@@ -1286,7 +1304,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       // Progress is optional and a damaged checkpoint cannot block reading.
     }
   }
-  let receipt = await lastSave(library);
+  if (profile === "release" && resources.open && !boot.installation) {
+    remote = resources.filesWebDAV?.(() => {
+      if (!closed) { catalogChanged = true; wake(); }
+    });
+  }
+  let receipt = await lastSave(library, remote);
   // Dismissing a picker changes the Files result, but never starts a task.
   // Preserve the last admitted save separately, without its path or stop ID.
   let lastTask = receipt ? {phase:receipt.status, bytes:receipt.bytes} : null;
@@ -1636,6 +1659,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       lastTask = {phase:receipt.status, bytes:receipt.bytes};
       task = null;
       status = receipt.status === "saved" ? "Saved. Open Files for the receipt." :
+        receipt.status === "recovered" ? "Content verified. Original save unconfirmed." :
         receipt.status === "conflict" ? "Already exists. Existing file unchanged." :
         receipt.status === "cancelled" ? "Save cancelled" :
         receipt.status === "unknown" ? "Save result unknown. Check Files." : "Save failed";
@@ -1814,6 +1838,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     if (index === 3) {
       const data = {files:[], picker:picker?.title, task:snapshot, receipt, backend:library.backend,
+        ...remote?.project(picker, receipt, task || importTask),
         canImportFiles:!importTask && !task && !picker, canOpenHome:false, importStatus};
       try {
         const names = fileManagerNames(await library.list(), importExtensions);
@@ -1841,6 +1866,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     home = next;
     homeNotice = "";
   }
+  // A Files-local review click changes the app's own scene. Re-sending the
+  // identical picker state would replace its confirmation before it can be
+  // used. A new request, a grant change or a remount must still invalidate it.
+  let lastOfferFrame = null;
   async function publish(layout = skin) {
     observe();
     if (!VALID_SKINS.has(layout)) throw Error("Unknown shell layout");
@@ -1876,7 +1905,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})
         : state(0, shellState)];
+      let nextOfferFrame = null;
       for (const [i, payload] of providerStates.entries()) {
+        if (mounted[i] === 3 && payload?.remoteOffer) {
+          nextOfferFrame = {vm:vms[3], value:JSON.stringify(payload)};
+          if (!candidate && lastOfferFrame?.vm === vms[3] &&
+              lastOfferFrame.value === nextOfferFrame.value) continue;
+        }
         if (payload) pending.push(state(mounted[i], payload));
       }
       const results = await Promise.allSettled(pending);
@@ -1906,6 +1941,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         skin = layout;
         status = nextStatus;
       }
+      lastOfferFrame = nextOfferFrame;
       for (const batches of changes) batches.length = 0;
       const nodeTotal = mounted.reduce((sum, idx) => sum + vms[idx].nodes, vms[0].nodes) - mounts.length;
       return {batches:[packet], revision:++revision, engine:vms[0].initial.engine,
@@ -2034,8 +2070,18 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       active = 2;
     } else if (owner === 3 && task && action === "stop") {
       if (task.stop(id)) status = "Cancelling…";
-    } else if (owner === 3 && picker && !task && Object.hasOwn(FOLDERS, action)) {
+    } else if (owner === 3 && remote && action === "webdav_access") {
+      remote.setAccess(id, gesture);
+    } else if (owner === 3 && remote && !task && !importTask && !picker && action === "check_remote") {
+      const transfer = remote.claim(id, null, receipt, gesture);
+      if (!transfer?.verify) return;
+      task = startSave(library, null, null, ++sequence, wake, remote, transfer);
+      status = "Checking remote copy…";
+    } else if (owner === 3 && picker && !task && !importTask &&
+        (Object.hasOwn(FOLDERS, action) || action === "save_remote")) {
       const offer = picker;
+      const transfer = action === "save_remote" && remote?.claim(id, offer, receipt, gesture);
+      if (action === "save_remote" && !transfer) return;
       picker = null;
       const source = entries.get(offer.id);
       if (!source || !board.includes(offer.id) || performance.now() >= offer.expires) {
@@ -2043,7 +2089,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         receipt = {status:"failed", reason:status};
         return;
       }
-      task = startSave(library, FOLDERS[action], source, ++sequence, wake);
+      task = startSave(library, FOLDERS[action], source, ++sequence, wake, remote, transfer);
       status = "Saving…";
     } else if (owner === 3 && !task && action === "cleanup_caches") {
       const c = await library.cleanupCaches("all_caches");
@@ -2417,6 +2463,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           first.public_id !== (reader ? "reader-open-feed" : "files-import")) {
         throw Error("File selection requires a direct action on the file button");
       }
+    }
+    const controls = {save_remote:"save-remote-confirm", check_remote:"file-check-remote",
+      webdav_access:"file-webdav-access"};
+    if (Object.hasOwn(controls, action?.action) && (owner !== 3 || events.length !== 1 ||
+        events[0].phase !== "target" || events[0].origin_node_id != null ||
+        events[0].event_type !== "click" || events[0].public_id !== controls[action.action])) {
+      gesture = undefined;
     }
     if (action?.action === "books_restore" && (owner !== 6 || events.length !== 1 ||
         events[0].phase !== "target" || events[0].origin_node_id != null ||
