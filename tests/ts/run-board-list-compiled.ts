@@ -1,0 +1,57 @@
+// Spec: docs/product/features/FTR-ECO-003-article-save.md. Compiled app/model behavior only, not a Rune/GUI or permission receipt.
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {debugBundle} from "./foundation-bundle.js";
+import {boardByteLength} from "../../apps/foundation/board-document.ts";
+import type {BoardDocument} from "../../apps/foundation/board-document.ts";
+import type {BoardListProjection} from "../../apps/foundation/board-list.ts";
+interface App {
+  __cavettoReceive?:(message:{type:string;value?:unknown})=>string;
+  __cavettoDispatchEvent?:(event:{publicId:string;eventType:"click" | "input";value?:string;inputEpoch?:number})=>void;
+  __cavettoTick?:()=>void;
+}
+const operations:unknown[][]=[];
+const ids=new Map<string,unknown>();
+const warnings:string[]=[];
+const context:App & Record<string,unknown>={console:{...console,warn:(...values:unknown[])=>warnings.push(values.join(" "))},queueMicrotask,setTimeout,clearTimeout,performance,
+  cavettoEmit:(batch:string)=>{const rows:unknown[][]=JSON.parse(batch);for(const row of rows)if(row[0]==="attr" && row[2]==="id" && typeof row[3]==="string")ids.set(row[3],row[1]);operations.push(...rows);}};
+const bundle=debugBundle("staging-board");vm.runInNewContext(bundle.source,context,{filename:bundle.file});
+const receive=context.__cavettoReceive,dispatch=context.__cavettoDispatchEvent,tick=context.__cavettoTick;
+assert.ok(receive && dispatch && tick);
+const id=(index:number)=>index.toString(16).padStart(64,"0");
+let document:BoardDocument={version:2,entries:Array.from({length:12},(_,index)=>({kind:"article",id:id(index)}))};
+const display={articles:document.entries.map((entry,index)=>({id:entry.id,title:index===10 ? "Needle far page" : "Story "+index})),canSave:true,readableExcerpts:"all"};
+let transaction=0;
+const project=(intent:unknown):BoardListProjection=>{
+  const run=(mode:"references" | "view",request?:string):Record<string,unknown>=>{
+    const binding={generation:"compiled-1",transaction:++transaction,now:0};
+    const send=(value:Record<string,unknown>)=>JSON.parse(receive({type:"board_document",value:{...binding,...value}})) as Record<string,unknown>;
+    const input=JSON.stringify(document);
+    const chunk=(text:string)=>{let part="",bytes=0,offset=0;for(const character of text){const size=boardByteLength(character);if(bytes+size>16384){send({op:"chunk",offset,text:part});offset+=bytes;part="";bytes=0;}part+=character;bytes+=size;}if(part)send({op:"chunk",offset,text:part});};
+    send({op:"begin",bytes:boardByteLength(input),snapshot:id(99)});chunk(input);send({op:"finish"});
+    if(mode === "references")send({op:"references"});
+    else {assert.ok(request);send({op:"view",bytes:boardByteLength(request)});chunk(request);send({op:"finish"});}
+    let output="",offset=0;for(;;){const reply=send({op:"pull",offset});assert.equal(typeof reply.text,"string");const text=reply.text as string;output+=text;offset+=boardByteLength(text);if(reply.done)break;}
+    send({op:"complete"});return JSON.parse(output) as Record<string,unknown>;
+  };
+  const references=run("references");assert.ok(Array.isArray(references.articles));
+  const articles=references.articles.map(key=>display.articles.find(article=>article.id===key)).filter(value=>value!==undefined);
+  const request=JSON.stringify({context:{...display,articles},intent});
+  return run("view",request) as unknown as BoardListProjection;
+};
+let view=project({kind:"refresh"});
+const update=()=>{operations.length=0;receive({type:"state",value:{items:view.items,view}});tick();};
+const act=(publicId:string,eventType:"click" | "input"="click",value?:string)=>{dispatch({publicId,eventType,...(value===undefined ? {} : {value,inputEpoch:1})});tick();return JSON.parse(receive({type:"drain"})) as {action:string;intent?:Record<string,unknown>;boardCursor?:unknown;boardSequence?:number;id?:string} | null;};
+update();assert.equal(view.selected?.id,id(0));act("board-titles");assert.ok(ids.has("board-list-next"));const nextButton=ids.get("board-list-next");
+let action=act("board-list-next");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.offset,4);assert.equal(view.selected?.id,id(0));assert.equal(ids.get("board-list-next"),nextButton,"paging preserves the actual compiled navigation node for focus");
+action=act("board-pick-"+id(5));assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.selected?.id,id(5));
+action=act("board-remove");assert.equal(action?.id,id(5));assert.deepEqual(action?.boardCursor,view.cursor);assert.ok(action?.boardSequence);
+const old=structuredClone(action);document={version:2,entries:document.entries.filter(entry=>entry.id!==id(5))};view=project({kind:"refresh"});update();assert.equal(view.selected?.id,id(6));
+const declined=project({kind:"use",cursor:old?.boardCursor,sequence:old?.boardSequence,id:old?.id,action:"remove"});assert.equal(declined.accepted,false,"old compiled removal request cannot retarget the replacement selection");
+action=act("board-search","input","Needle");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.matched,1);assert.equal(view.items[0]?.id,id(10));assert.equal(view.selected?.id,id(6),"global filtering does not open the matching entry");
+action=act("board-pick-"+id(10));view=project(action?.intent);update();assert.equal(view.selected?.id,id(10));
+assert.deepEqual(JSON.parse(receive({type:"board_list_protocol"})),{version:1});
+// Old hosts still supply their existing full, bounded DTO and expect the same action shape.
+receive({type:"state",value:{items:[{id:id(0),title:"Legacy zero",canRead:true}]}});tick();action=act("save-as");assert.deepEqual(action,{action:"save_as",id:id(0)});
+assert.deepEqual(warnings,[],"compiled app must not hide reactive diagnostics");
+console.log("PASS compiled Board: streamed model view, real page/search/selection controls, stable next-page node, captured old-request rejection, zero digest and old-host DTO compatibility");

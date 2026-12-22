@@ -118,6 +118,12 @@ export class BoardDocumentTransport {
       current.phase = "output";
       return {bytes:boardByteLength(current.output), snapshot:current.snapshot};
     }
+    if (value.op === "references") {
+      if (current.phase !== "ready" || !this.view) throw new Error("Board reference view is unavailable");
+      current.output=JSON.stringify(this.view.references(readBoardDocument(current.original)));
+      current.phase="output";
+      return {bytes:boardByteLength(current.output),snapshot:current.snapshot};
+    }
     if (value.op === "read") {
       if (current.phase !== "ready") throw Error("Collection snapshot is not ready");
       current.output = writeBoardDocument(readBoardDocument(current.original));

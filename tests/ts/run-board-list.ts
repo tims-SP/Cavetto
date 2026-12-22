@@ -11,7 +11,7 @@ assert.ok(boardByteLength(raw)<=512*1024);
 const oldMetadata=document.entries.map(entry=>({id:entry.id,title:context.articles.find(article=>article.id===entry.id)?.title ?? "Article unavailable",canRead:true}));
 assert.ok(boardByteLength(JSON.stringify({items:oldMetadata}))>120*1024,"fixture must exceed the previous all-at-once metadata gate");
 const model=new BoardList();
-const project=(doc:BoardDocument,intent:unknown,display=context)=>model.project(doc,{context:display,intent},"vm-1");
+const project=(doc:BoardDocument,intent:unknown,display=context)=>model.project(doc,{context:{...display,articles:display.articles.filter(article=>doc.entries.some(entry=>entry.kind === "article" && entry.id===article.id))},intent},"vm-1");
 let view=project(readBoardDocument(raw),{kind:"refresh"});
 assert.equal(view.total,4096);assert.equal(view.items.length,BOARD_PAGE_SIZE);assert.equal(view.selected?.id,id(0));
 assert.ok(boardByteLength(JSON.stringify(view))<64*1024);const original=structuredClone(document);
@@ -73,3 +73,6 @@ for (;;) {
 assert.equal(offset,descriptor.bytes);assert.equal(send({op:"complete"}).complete,true);
 const projected=JSON.parse(output) as {total:number;items:unknown[]};assert.equal(projected.total,4096);assert.equal(projected.items.length,4);assert.ok(chunks>20);
 console.log("PASS existing 16KiB transport streams legal full document plus Reader context into an app-owned bounded view; storage schema and budgets unchanged");
+
+assert.deepEqual(list.references(mixed),{articles:[id(0)]},"the application requests only real article references, not source digest aliases");
+assert.throws(()=>new BoardList().project({version:2,entries:[]},{context:display,intent:{kind:"refresh"}},"private"),"uncollected Reader titles cannot silently enter the view contract");
