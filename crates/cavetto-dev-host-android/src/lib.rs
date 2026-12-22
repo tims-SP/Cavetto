@@ -31,7 +31,7 @@ mod android_entry {
 
     struct Session {
         admission: Admission,
-        _resources: Retirement<Resources>,
+        resources: Retirement<Resources>,
         queue: JsQueue,
         // Captures only this instance's wake receiver, never a slot-based handle.
         stop_wake: Box<dyn Fn() + Send + Sync>,
@@ -43,6 +43,7 @@ mod android_entry {
             self.admission.retire_once(|| {
                 self.queue.retire_android();
                 (self.stop_wake)();
+                self.resources.release();
             });
         }
     }
@@ -182,7 +183,7 @@ mod android_entry {
         let wake = init.wake_rx.clone();
         let session = Arc::new(Session {
             admission: Admission::new(),
-            _resources: resources,
+            resources,
             queue: init.js_tx,
             stop_wake: Box::new(move || {
                 wake.close();

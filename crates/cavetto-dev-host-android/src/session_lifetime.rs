@@ -25,8 +25,9 @@ impl Admission {
         self.retire_once(|| {});
     }
 
-    // Serialize with enqueue and other retirement callers. The action may only
-    // close this Session's queue/wake: no JS wait or Admission re-entry.
+    // Serialize with enqueue and other retirement callers. The action may
+    // close this Session's queue/wake and signal its reaper without waiting
+    // for JS or re-entering Admission.
     pub(crate) fn retire_once(&self, action: impl FnOnce()) -> bool {
         let mut open = self.0.lock().unwrap_or_else(|error| error.into_inner());
         if !*open {
@@ -39,11 +40,11 @@ impl Admission {
 }
 
 // Start before creating a HostLifetime. The worker retains the resource slot
-// until the release sender disconnects, so Drop never sends/owns a resource
-// whose failed delivery could synchronously join a JS worker on the UI thread.
+// until the release sender disconnects. Explicit retirement can disconnect
+// it even while a queued renderer callback still owns the Session.
 pub(crate) struct Retirement<T: Send + 'static> {
     slot: Arc<Mutex<Option<T>>>,
-    release: Option<mpsc::Sender<()>>,
+    release: Mutex<Option<mpsc::Sender<()>>>,
 }
 
 impl<T: Send + 'static> Retirement<T> {
@@ -63,12 +64,20 @@ impl<T: Send + 'static> Retirement<T> {
             })?;
         Ok(Self {
             slot,
-            release: Some(release),
+            release: Mutex::new(Some(release)),
         })
     }
 
-    // Reject replacement without dropping either resource on this thread.
+    // Reject replacement or reuse after release without dropping the resource.
     pub(crate) fn attach(&mut self, resource: T) -> Result<(), T> {
+        if self
+            .release
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_none()
+        {
+            return Err(resource);
+        }
         let mut slot = self.slot.lock().unwrap_or_else(|error| error.into_inner());
         if slot.is_some() {
             return Err(resource);
@@ -76,11 +85,16 @@ impl<T: Send + 'static> Retirement<T> {
         *slot = Some(resource);
         Ok(())
     }
-}
 
-impl<T: Send + 'static> Drop for Retirement<T> {
-    fn drop(&mut self) {
-        drop(self.release.take());
+    // Disconnect the worker's wait without transferring or destroying any
+    // resource on this thread. Final Drop also disconnects an unused sender.
+    pub(crate) fn release(&self) {
+        let sender = self
+            .release
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        drop(sender);
     }
 }
 
@@ -180,6 +194,39 @@ mod tests {
         drop(owner);
         assert_ne!(received.recv().unwrap(), thread::current().id());
         assert!(received.recv().is_err());
+    }
+
+    #[test]
+    fn explicit_release_reclaims_resources_while_a_callback_retains_the_owner() {
+        let (done, received) = mpsc::channel();
+        let mut owner = Retirement::new().unwrap();
+        assert!(owner.attach(Resource(done)).is_ok());
+        let owner = Arc::new(owner);
+        let callback = Arc::clone(&owner);
+
+        owner.release();
+        owner.release();
+        assert_ne!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            thread::current().id()
+        );
+        assert!(matches!(
+            received.recv_timeout(std::time::Duration::from_secs(2)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        drop(callback);
+
+        let mut owner =
+            Arc::try_unwrap(owner).unwrap_or_else(|_| panic!("only the caller remains"));
+        let (done, rejected) = mpsc::channel();
+        let resource = owner
+            .attach(Resource(done))
+            .err()
+            .expect("owner was released");
+        drop(resource);
+        assert_eq!(rejected.try_recv().unwrap(), thread::current().id());
     }
 
     #[test]
