@@ -115,6 +115,7 @@ pub struct RouteState {
 }
 
 struct TestControlInner {
+    dependency_identities: BTreeMap<String, String>,
     fixtures: BTreeMap<String, FixtureEntry>,
     overrides: BTreeMap<String, DependencyOverride>,
     hooks: BTreeMap<String, HookEntry>,
@@ -137,6 +138,7 @@ impl TestControlEngine {
             fixture_lifecycle: Mutex::new(()),
             fixture_identities: Mutex::new(BTreeMap::new()),
             inner: Mutex::new(TestControlInner {
+                dependency_identities: BTreeMap::new(),
                 fixtures: BTreeMap::new(),
                 overrides: BTreeMap::new(),
                 hooks: BTreeMap::new(),
@@ -275,6 +277,13 @@ impl TestControlEngine {
         ctx: &ExecutionContext,
         override_spec: DependencyOverride,
     ) -> Result<(), String> {
+        self.install_override_bound(ctx, override_spec, None)
+    }
+    pub(crate) fn controlled_override(&self, port: &str) -> Option<(DependencyOverride, String)> {
+        let state = self.inner.lock();
+        Some((state.overrides.get(port)?.clone(), state.dependency_identities.get(port)?.clone()))
+    }
+    pub(crate) fn install_override_bound(&self, ctx: &ExecutionContext, override_spec: DependencyOverride, identity: Option<&str>) -> Result<(), String> {
         let seq = {
             let mut g = self.inner.lock();
             g.seq += 1;
@@ -297,10 +306,12 @@ impl TestControlEngine {
             "requested",
             seq,
         )?;
-        self.inner
-            .lock()
-            .overrides
-            .insert(override_spec.port_id.clone(), override_spec.clone());
+        {
+            let mut state = self.inner.lock();
+            state.dependency_identities.remove(&override_spec.port_id);
+            if let Some(identity) = identity { state.dependency_identities.insert(override_spec.port_id.clone(), identity.into()); }
+            state.overrides.insert(override_spec.port_id.clone(), override_spec.clone());
+        }
         self.emit_intervention_event(
             ctx,
             "test_control.intervention.activated",
@@ -320,6 +331,8 @@ impl TestControlEngine {
         g.fixtures.retain(|_, f| f.scope != scope);
         self.fixture_identities.lock().retain(|id, _| g.fixtures.contains_key(id));
         g.overrides.retain(|_, o| o.scope != scope);
+        let remaining: std::collections::BTreeSet<_> = g.overrides.keys().cloned().collect();
+        g.dependency_identities.retain(|id, _| remaining.contains(id));
     }
 
     pub fn remove_fixture(&self, ctx: &ExecutionContext, fixture_id: &str) -> Result<bool, String> {

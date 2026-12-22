@@ -1391,6 +1391,8 @@ fn start_configured(
     };
 
     let ui_backend_identity = ui_backend.identity();
+    #[cfg(feature = "devtools")]
+    let dependency: sm_host::DependencySlot = Default::default();
     let (js_tx, engine_version, owner) = sm_host::spawn(
         bundle,
         data_dir.join("apps"),
@@ -1402,6 +1404,8 @@ fn start_configured(
             node_artifacts,
             #[cfg(feature = "devtools")]
             tools: tools.clone(),
+            #[cfg(feature = "devtools")]
+            dependency: dependency.clone(),
             input_observer: Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
             source: Some(bundle_source.clone()),
         },
@@ -1431,6 +1435,17 @@ fn start_configured(
     });
 
     let runtime = CavettoRuntime::bind(session, services, driver);
+    #[cfg(feature = "devtools")]
+    if framework == "redux" && profile == "debug" {
+        let weak = Arc::downgrade(&runtime);
+        let subject = runtime.session_snapshot().app_id;
+        *dependency.lock() = Some(Arc::new(move |generation, port| {
+            weak.upgrade().ok_or_else(|| "DEPENDENCY_CONTEXT_CLOSED".to_string())?
+                .consume_controlled_dependency(&subject, generation, port)
+        }));
+        js_tx.send(JsCmd::DebugSync)?;
+    }
+
     {
         let sess = runtime.session_snapshot();
         runtime.inspector.register_module(
