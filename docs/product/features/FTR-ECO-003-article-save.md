@@ -2,6 +2,8 @@
 
 In the [Foundation workspace](FTR-ECO-002-foundation-workspace.md), Shell, Reader, Board and Files collaborate through the [Core product contract](../../specs/runtime-and-core.md). Delivery status and test ownership live in the [product catalog](../catalog.json).
 
+Reader body selection belongs to the current source revision, article and page. Changing any of them retires the old selectable text node, including when the displayed text is identical. Select again before copying with the platform shortcut. An unchanged state echo preserves the node. The compiled [Scene](../../specs/scene-and-host.md) regression is `node tools/run-ts.mjs tests/ts/run-reader-body-selection.ts`; it checks node retirement and selection opt-in, not OS clipboard contents. Real Host selection and clipboard acceptance remain separate.
+
 ## User contract
 
 1. From Home, open Reader. In the bundled Linux desktop with a file chooser or an unsigned local Web Preview with browser file selection, choose **Source → Open feed** and select a UTF-8 RSS or Atom file. With multiple articles, use **Previous** and **Next** or open **Titles** to search. Filtering keeps the current article open until you select another title. Use **Close** to give the text more room. Page controls stop at the beginning and end of the article. Reader does not follow links, execute HTML or fetch external entities. Local selection accepts one `.rss`, `.atom` or `.xml` file up to 2 MiB, with 1–64 nonempty articles. Channel and article titles are limited to 1024 Unicode scalars each. The exported text of each article must fit in 256 KiB.
