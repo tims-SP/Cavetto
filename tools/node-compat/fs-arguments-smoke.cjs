@@ -93,5 +93,6 @@ module.exports = async function checkFileArguments(directory) {
       assert.strictEqual(fs.readFileSync(filename, 'utf8'), expected);
     }
   }
+  await require('./fs-cursor-smoke.cjs')(filename);
   await fsp.unlink(filename);
 };
