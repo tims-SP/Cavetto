@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { Action, applications, Heading, theme } from "./app.tsx";
+import { DataTable } from "../../packages/ui-kit/solid/index.js";
 import {
   Box, canOpenApplication, providerVersion, runningSummary, runtimeLabel, type InstalledAccessState, type PaneProps, type ShellState,
 } from "./workspace-ui.tsx";
@@ -25,28 +26,41 @@ function appStatus(state: ShellState, id: string) {
 }
 
 function RuntimeApps(props: PaneProps) {
+  const [ascending, setAscending] = createSignal(true);
+  const [page, setPage] = createSignal(0);
+  const [pageSize, setPageSize] = createSignal(6);
+  const rows = createMemo(() => applications.map(item => ({
+    id:item.id, name:item.label + " · " + appStatus(props.state,item.id),
+  })).sort((left,right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0) * (ascending() ? 1 : -1)));
+  const lastPage = () => Math.max(0, Math.ceil(rows().length / pageSize()) - 1);
+  const currentPage = () => Math.min(page(),lastPage());
+  const visible = createMemo(() => rows().slice(currentPage()*pageSize(),(currentPage()+1)*pageSize()));
   return (
     <column gap={8} minWidth={0}>
       <Heading level={3}>Built-in apps</Heading>
-      <For each={applications}>
-        {item => (
-          <row justify="between" align="center" flexWrap={true} gap={6}>
-            <label id={"settings-status-" + item.id} fontSize={14}
-              color={props.state.failed?.includes(item.id) ? theme().warn : theme().ink}>
-              {item.label + " · " + appStatus(props.state, item.id)}
-            </label>
-            <Show when={canOpenApplication(props.state, item.id)}>
-              <Action id={"settings-run-" + item.id} compact onClick={() => props.request(item.id)}>
-                {"Open " + item.label}
-              </Action>
-            </Show>
-          </row>
-        )}
-      </For>
-      <row>
-        <Action id="settings-runtime-apps" compact onClick={() =>
-          props.request("workspace", { section: "apps" })}>Review apps</Action>
+      <DataTable id="settings-runtime-table" theme={theme().name} rows={visible()}
+        rowHeight={40} height={visible().length*40}
+        onSort={() => {setAscending(value => !value);setPage(0);}}
+        columns={[
+          {key:"name",header:"Application · state",render:row =>
+            <label id={"settings-status-"+String(row().id)} fontSize={14}>{String(row().name)}</label>},
+          {key:"open",header:"Open",sortable:false,render:row =>
+            <Action id={"settings-run-"+String(row().id)} compact
+              disabled={!canOpenApplication(props.state,String(row().id))}
+              onClick={() => props.request(String(row().id))}>
+              {"Open "+(applications.find(app=>app.id===row().id)?.label ?? "app")}
+            </Action>},
+        ]}/>
+      <row gap={8} flexWrap={true}>
+        <Action id="settings-runtime-page-size" compact onClick={() => {setPageSize(value=>value===6?3:6);setPage(0);}}>
+          {pageSize()===6 ? "Show 3 per page" : "Show all 6"}
+        </Action>
+        <Action id="settings-runtime-previous" compact disabled={currentPage()===0} onClick={()=>setPage(currentPage()-1)}>Previous apps</Action>
+        <label id="settings-runtime-page">{"Page "+(currentPage()+1)+" of "+(lastPage()+1)}</label>
+        <Action id="settings-runtime-next" compact disabled={currentPage()>=lastPage()} onClick={()=>setPage(currentPage()+1)}>Next apps</Action>
       </row>
+      <row><Action id="settings-runtime-apps" compact onClick={() =>
+        props.request("workspace", { section: "apps" })}>Review apps</Action></row>
     </column>
   );
 }

@@ -48,6 +48,19 @@ function checkSettings(bundle: "shell" | "shell-deck") {
   click("settings-open-runtime", null);
   checkText("Scene revision 1", "Reader · In layout", "Board · Status unavailable", "Files · Running",
     "Images · Not installed", "Video · Disabled", "Books · Could not load");
+  // Pagination and sorting use the actual host-projected app rows.
+  click("settings-runtime-page-size", null);
+  checkText("Page 1 of 2");
+  click("settings-runtime-next", null);
+  checkText("Images · Not installed", "Reader · In layout", "Video · Disabled", "Page 2 of 2");
+  click("settings-runtime-previous", null);
+  checkText("Board · Status unavailable", "Books · Could not load", "Files · Running");
+  click("settings-runtime-table-sort-name", null);
+  checkText("Images · Not installed", "Reader · In layout", "Video · Disabled");
+  click("settings-runtime-next", null);
+  checkText("Board · Status unavailable", "Books · Could not load", "Files · Running");
+  click("settings-runtime-page-size", null);
+  click("settings-runtime-table-sort-name", null);
   click("settings-run-books", null);
   click("settings-run-video", null);
   click("settings-run-images", null);

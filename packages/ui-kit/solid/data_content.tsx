@@ -1,14 +1,22 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, For, Show, type Element } from "solid-js";
 import { themes } from "../tokens.js";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ScrollAreaProps extends BaseProps { height?: number | string | undefined; width?: number | string | undefined; }
 interface SidebarProps extends BaseProps { collapsed?: boolean | undefined; width?: number | undefined; }
 interface ResizableProps extends BaseProps { split?: number | undefined; left?: unknown; right?: unknown; }
-interface TableColumn { header: string; key: string; }
+interface TableColumn { header: string; key: string; sortable?: boolean; render?: (row: () => TableRow) => Element; }
 type TableRow = Record<string, unknown>;
 interface TableProps extends BaseProps { columns?: TableColumn[] | undefined; rows?: TableRow[] | undefined; }
-interface DataTableProps extends TableProps { onSort?: ((key: string) => void) | undefined; }
+interface DataTableProps extends TableProps {
+  onSort?: ((key: string) => void) | undefined;
+  rowKey?: ((row: TableRow, index: number) => string | number) | undefined;
+  selectedRowId?: string | number | undefined;
+  onRowSelect?: ((id: string | number, row: TableRow) => void) | undefined;
+  theme?: "dark" | "light" | undefined;
+  height?: number | undefined;
+  rowHeight?: number | undefined;
+}
 interface ChartProps extends BaseProps { name?: string | undefined; values?: readonly number[] | undefined; }
 interface BubbleProps extends BaseProps { text?: unknown; }
 interface CodeBlockProps extends BaseProps { code?: unknown; }
@@ -72,26 +80,59 @@ export function Table(props: TableProps) {
 
 /** UI Kit primitive for the `DataTable` component. */
 export function DataTable(props: DataTableProps) {
-  const cols = () => props.columns || [];
-  const rows = () => props.rows || [];
+  const id = () => props.id || "data-table";
+  const palette = () => themes[props.theme ?? "dark"];
+  const rowHeight = () => props.rowHeight ?? 28;
+  const selected = (key: string) => props.selectedRowId !== undefined && String(props.selectedRowId) === key;
+  const RenderCell = (cell: { render: (row: () => TableRow) => Element; row: () => TableRow }) => cell.render(cell.row);
+  // Iterate stable keys, not newly allocated row objects. Applications own
+  // sorting, filtering and pagination; replacing rows must update live cells.
+  const records = createMemo(() => {
+    const entries = new Map<string, {key: string | number; row: TableRow}>();
+    (props.rows ?? []).forEach((row, index) => {
+      const key = props.rowKey?.(row, index) ?? row.id ?? index;
+      if ((typeof key !== "string" && typeof key !== "number") ||
+          (typeof key === "number" && !Number.isFinite(key)) || String(key).length === 0 || entries.has(String(key))) {
+        throw new Error("DataTable rows require unique string or finite numeric keys");
+      }
+      entries.set(String(key), {key, row});
+    });
+    return entries;
+  });
+  const keys = createMemo(() => Array.from(records().keys()));
   return (
     <column id={props.id} role="grid" gap={4}>
-      <row background={themes.dark.secondary} color={themes.dark.secondaryForeground} padding={6} gap={8}>
-        <For each={cols()}>
-          {(c: TableColumn) => (
-            <button variant="ghost" size="sm" onClick={() => props.onSort?.(c.key)}>{c.header}</button>
-          )}
+      <row background={palette().secondary} color={palette().secondaryForeground} padding={6} gap={8}>
+        <For each={props.columns ?? []}>
+          {column => <panel flex={1}><Show when={Boolean(props.onSort) && column.sortable !== false}
+            fallback={<label flex={1} fontWeight="bold">{column.header}</label>}>
+            <button id={id() + "-sort-" + encodeURIComponent(column.key)} variant="ghost" size="sm"
+              onClick={() => props.onSort?.(column.key)}>{column.header}</button>
+          </Show></panel>}
         </For>
       </row>
-      <virtual_list id={props.id ? `${props.id}-vlist` : undefined} itemCount={rows().length} itemHeight={28}>
-        <For each={rows()}>
-          {(r: TableRow, i: () => number) => (
-            <row id={r.id ? String(r.id) : `row-${i()}`} padding={4} gap={8}>
-              <For each={cols()}>
-                {(c: TableColumn) => <label flex={1}>{String(r[c.key] ?? "")}</label>}
-              </For>
-            </row>
-          )}
+      <virtual_list id={id() + "-vlist"} itemCount={keys().length} itemHeight={rowHeight()}
+        height={props.height ?? Math.min(224, Math.max(rowHeight(), keys().length * rowHeight()))}>
+        <For each={keys()}>
+          {key => {
+            const item = () => records().get(key)!;
+            const Cells = () => <For each={props.columns ?? []}>
+              {column => <panel flex={1}><Show when={column.render} keyed
+                fallback={<label flex={1}>{String(item().row[column.key] ?? "")}</label>}>
+                {render => <RenderCell render={render} row={() => item().row}/>}
+              </Show></panel>}
+            </For>;
+            return <panel height={rowHeight()}><Show when={props.onRowSelect} keyed fallback={
+              <row id={id() + "-row-" + encodeURIComponent(key)} padding={4} gap={8}><Cells/></row>
+            }>
+              {select => <button id={id() + "-row-" + encodeURIComponent(key)} padding={4} gap={8}
+                height={rowHeight()} selected={selected(key)}
+                background={selected(key) ? palette().secondary : palette().background}
+                color={palette().foreground} onClick={() => select(item().key, item().row)}>
+                <row gap={8}><Cells/></row>
+              </button>}
+            </Show></panel>;
+          }}
         </For>
       </virtual_list>
     </column>
