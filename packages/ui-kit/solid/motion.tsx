@@ -1,5 +1,5 @@
 // Spec: docs/ui-kit/README.md, docs/design-system/TOKENS.md (CON-UI-KIT, CON-DESIGN-SYSTEM, CTR-UIK-ARCH-0.1, CTR-UIK-ADAPT-0.1)
-import { createContext, createEffect, createMemo, onSettled, Show, useContext } from "solid-js";
+import { createContext, createEffect, createMemo, onCleanup, onSettled, Show, useContext } from "solid-js";
 import { motion } from "../tokens.js";
 import {
   emitMotion,
@@ -79,24 +79,30 @@ interface AnimatedPresenceProps extends MotionStyleProps {
   spring?: unknown;
 }
 
+// Preserve the initial settled order of shared endpoints. Later prop changes
+// update the Scene declaration even while the owning JSX is detached.
+function publishDeclaration<T>(read: () => T, publish: (value: T) => void) {
+  const current = createMemo(read);
+  onSettled(() => publish(current()));
+  createEffect(current, publish, { defer: true });
+}
+
 const MotionGroupContext = createContext<(() => string) | null>(null);
 
 /** UI Kit primitive for the `MotionGroup` component. */
 export function MotionGroup(props: MotionGroupProps) {
   let nodeRef: SceneNode | null = null;
   const groupId = () => props.groupId || props.id || "motion-group";
-  onSettled(() => {
-    if (!nodeRef) return;
-    registerMotionGroup({
-      node: nodeRef,
-      groupId: groupId(),
-      kind: props.mode === "sequence"
-        ? { kind: "sequence" }
-        : props.staggerMs
-          ? { kind: "stagger", delay_ms: Number(props.staggerMs) }
-          : { kind: "parallel" },
-      trackIds: props.trackIds || [],
-    });
+  publishDeclaration(() => ({
+    groupId: groupId(),
+    kind: props.mode === "sequence"
+      ? { kind: "sequence" }
+      : props.staggerMs
+        ? { kind: "stagger", delay_ms: Number(props.staggerMs) }
+        : { kind: "parallel" },
+    trackIds: props.trackIds || [],
+  }), declaration => {
+    if (nodeRef) registerMotionGroup({ node: nodeRef, ...declaration });
   });
 
   return (
@@ -123,20 +129,26 @@ export function SharedElement(props: SharedElementProps) {
   const groupId = useContext(MotionGroupContext);
   const elId = () => props.id || `shared-${props.sharedId || "item"}`;
 
-  onSettled(() => {
-    const node = nodeRef;
-    if (!node) return;
-    const id = elId();
-    registerSharedElement(node, {
-      sharedId: props.sharedId,
-      autoTransition: props.autoTransition,
-      elementId: id,
-      proxyKind: props.proxyKind || "live_proxy",
-      spring: props.spring || motion.spring.smooth,
-    });
-    return () => {
-      evictMotionElement(node, id, "SharedElement unmounted");
-    };
+  let registeredId: string | undefined;
+  publishDeclaration(() => ({
+    sharedId: props.sharedId,
+    autoTransition: props.autoTransition,
+    elementId: elId(),
+    proxyKind: props.proxyKind || "live_proxy",
+    spring: props.spring || motion.spring.smooth,
+  }), declaration => {
+    if (!nodeRef) return;
+    // Opting out of automatic pairing must not evict an explicit transition.
+    if (registeredId !== undefined && registeredId !== declaration.elementId) {
+      evictMotionElement(nodeRef, registeredId, "SharedElement renamed");
+    }
+    registeredId = declaration.elementId;
+    registerSharedElement(nodeRef, declaration);
+  });
+  onCleanup(() => {
+    if (nodeRef && registeredId !== undefined) {
+      evictMotionElement(nodeRef, registeredId, "SharedElement unmounted");
+    }
   });
 
   return (
@@ -199,7 +211,8 @@ export function Animated(props: AnimatedProps) {
   }, {
     // Changing unrelated state must not restart an animation in progress.
     equals: (a, b) => a.trackId === b.trackId && a.elementId === b.elementId
-      && a.channel === b.channel && a.to === b.to && a.actionOp === b.actionOp,
+      && a.channel === b.channel && a.to === b.to && a.actionOp === b.actionOp
+      && a.groupId === b.groupId,
   });
 
   const submit = (command: ReturnType<typeof trackedAnimated>) => {

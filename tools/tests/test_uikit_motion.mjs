@@ -1,0 +1,91 @@
+// Spec: docs/specs/motion.md
+import assert from "node:assert/strict";
+import test from "node:test";
+import vm from "node:vm";
+import { build } from "esbuild";
+import { buildDefines, solidPlugin } from "../app-build.mjs";
+
+const { outputFiles: [bundle] } = await build({
+  entryPoints: ["tests/ts/motion-remount.tsx"],
+  bundle: true, write: false, format: "iife", platform: "browser",
+  conditions: ["development", "browser", "module", "default"], plugins: [solidPlugin(false)],
+  define: buildDefines(false),
+});
+const script = new vm.Script(bundle.text);
+
+function mount() {
+  const ops = [];
+  const context = vm.createContext({
+    console, performance, queueMicrotask, setTimeout, clearTimeout,
+    cavettoEmit(batch) { ops.push(...JSON.parse(batch)); },
+  });
+  script.runInContext(context);
+  context.__cavettoTick();
+  function click(publicId) {
+    ops.length = 0;
+    context.__cavettoDispatchEvent({ publicId, eventType: "click" });
+    context.__cavettoTick();
+  }
+  function node(name) {
+    return ops.find(([op,, attr, value]) => op === "attr" && attr === "id" && value === name)?.[1];
+  }
+  function motion(kind) {
+    return ops.filter(([op,, command]) => op === "motion" && command.op === kind);
+  }
+  function remount(detached) {
+    click("toggle");
+    assert.ok(ops.some(([op,, child]) => op === "remove" && child === cache));
+    if (detached) {
+      click(detached);
+      assert.ok(!ops.some(([op]) => op === "motion"));
+    }
+    click("toggle");
+    assert.equal(node("cache"), cache);
+  }
+  const cache = node("cache");
+  assert.ok(cache);
+  return { click, node, motion, remount };
+}
+
+test("renaming a Solid motion group updates its registered owner and cached declaration", () => {
+  const { click, node, motion, remount } = mount();
+  const panel = node("panel");
+  const groups = () => motion("register_group").map(([, id, cmd]) => [id, cmd.group.group_id]);
+  assert.deepEqual(groups(), [[panel, "first"]]);
+  click("rename");
+  assert.deepEqual(groups(), [[panel, "second"]]);
+  assert.deepEqual(motion("shared_transition"), []);
+  assert.deepEqual(motion("submit_track").map(([, , cmd]) => cmd.track.group_id), ["second"]);
+  remount();
+  assert.deepEqual(groups(), [[panel, "second"]]);
+  remount("rename");
+  assert.deepEqual(groups(), [[panel, "first"]]);
+});
+
+test("a cached SharedElement respects opt-out and remains an explicit endpoint", () => {
+  const { click, node, motion, remount } = mount();
+  const detail = node("detail");
+  const pairs = () => motion("shared_transition").map(([, , cmd]) =>
+    [cmd.source_element_id, cmd.target_element_id]);
+  assert.deepEqual(pairs(), [["thumb", "detail"]]);
+  click("auto");
+  assert.deepEqual(pairs(), []);
+  assert.deepEqual(motion("evict_element"), []);
+  remount();
+  assert.equal(node("detail"), detail);
+  assert.deepEqual(motion("register_identity").map(([, id, cmd]) =>
+    [id, cmd.identity.element_id, cmd.identity.shared_id]), [[detail, "detail", "photo"]]);
+  assert.deepEqual(pairs(), []);
+  remount("auto");
+  assert.deepEqual(pairs(), [["thumb", "detail"]]);
+  remount("auto");
+  assert.deepEqual(pairs(), []);
+});
+
+test("disposing a Solid owner still evicts its shared endpoint", () => {
+  const { click, node, motion } = mount();
+  const source = node("source");
+  click("dispose");
+  assert.deepEqual(motion("evict_element").map(([, id, cmd]) =>
+    [id, cmd.element_id, cmd.reason]), [[source, "source", "SharedElement unmounted"]]);
+});
