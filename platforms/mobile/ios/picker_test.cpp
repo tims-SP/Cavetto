@@ -6,6 +6,8 @@
 
 using namespace cavetto_ios;
 
+static_assert(CVPickerIOError == 4 && CVPickerUnsupported == 8, "Rust picker result ABI");
+
 static PickerState state;
 static int calls;
 static uint64_t last, retry;
@@ -49,7 +51,8 @@ int main() {
     assert(calls == 4 && last == retry && received == CVPickerIOError);
 
     for (auto result : {CVPickerSelected, CVPickerIOError, CVPickerInvalidFile,
-                        CVPickerInvalidEncoding, CVPickerInvalidContent, CVPickerTooLarge}) {
+                        CVPickerInvalidEncoding, CVPickerInvalidContent, CVPickerTooLarge,
+                        CVPickerUnsupported}) {
         auto id = state.begin(done);
         assert(state.select(id));
         auto status = scoped_read(acquire, release, [&]{ ++reads; return result; });
@@ -58,6 +61,6 @@ int main() {
         assert(!state.finish(id, status));
     }
     auto denied = scoped_read([]{ return false; }, release, [&]{ ++reads; return CVPickerSelected; });
-    assert(denied == CVPickerDenied && stops == 7 && reads == 6 && calls == 10);
+    assert(denied == CVPickerDenied && stops == 8 && reads == 7 && calls == 11);
     std::puts("PASS cancel/retry, busy, duplicate, late read, error recovery, scope balance");
 }

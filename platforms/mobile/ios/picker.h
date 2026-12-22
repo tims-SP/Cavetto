@@ -8,7 +8,8 @@ extern "C" {
 // Host-only bridge. No capability registration or JS entry point.
 typedef enum {
     CVPickerSelected, CVPickerCancelled, CVPickerDenied, CVPickerInvalidFile,
-    CVPickerIOError, CVPickerTooLarge, CVPickerInvalidEncoding, CVPickerInvalidContent
+    CVPickerIOError, CVPickerTooLarge, CVPickerInvalidEncoding, CVPickerInvalidContent,
+    CVPickerUnsupported = 8
 } CVPickerResult;
 
 // Worker thread, synchronous. The coordinated path is borrowed only for this call.

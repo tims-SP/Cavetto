@@ -23,11 +23,49 @@ extern "C" fn read(token:u64,path:*const c_char)->i32 {
     let bytes=unsafe{CStr::from_ptr(path)}.to_bytes();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reader.read(Path::new(std::ffi::OsStr::from_bytes(bytes)))));
     let result = match result { Ok(result) => result, Err(_) => { reader.cancel(); return 4; } };
+    read_code(result)
+}
+
+// CVPickerResult in platforms/mobile/ios/picker.h. Keep transport failures
+// separate from Core's rejection of a document extension.
+const UNSUPPORTED: i32 = 8;
+
+fn read_code(result: Result<(), LibraryError>) -> i32 {
     match result {
-        Ok(())=>0,Err(LibraryError::Denied)=>2,Err(LibraryError::SizeLimit)=>5,
-        Err(LibraryError::InvalidFile)=>3,Err(LibraryError::InvalidEncoding)=>6,Err(LibraryError::InvalidContent)=>7,Err(_)=>4,
+        Ok(()) => 0,
+        Err(LibraryError::Denied) => 2,
+        Err(LibraryError::InvalidFile) => 3,
+        Err(LibraryError::SizeLimit) => 5,
+        Err(LibraryError::InvalidEncoding) => 6,
+        Err(LibraryError::InvalidContent) => 7,
+        Err(LibraryError::Unsupported) => UNSUPPORTED,
+        Err(_) => 4,
     }
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum Completion {
+    Selected,
+    Cancelled,
+}
+
+fn completion(code: i32, admission: Result<(), LibraryError>) -> Result<Completion, LibraryError> {
+    // UIKit also dismisses on withdrawal. Only an admitted request can
+    // report user cancellation, including when Done raced the owner poll.
+    admission?;
+    match code {
+        0 => Ok(Completion::Selected),
+        1 => Ok(Completion::Cancelled),
+        2 => Err(LibraryError::Denied),
+        3 => Err(LibraryError::InvalidFile),
+        5 => Err(LibraryError::SizeLimit),
+        6 => Err(LibraryError::InvalidEncoding),
+        7 => Err(LibraryError::InvalidContent),
+        UNSUPPORTED => Err(LibraryError::Unsupported),
+        _ => Err(LibraryError::Unavailable),
+    }
+}
+
 extern "C" fn done(token:u64,result:i32){
     let entry=pending().lock().ok().and_then(|mut entries|entries.remove(&token));
     if let Some(entry)=entry {
@@ -76,15 +114,12 @@ impl IosDocumentRequest {
             Err(_) => return Err(LibraryError::Unavailable),
         };
         let request = self.request.take().ok_or(LibraryError::Denied)?;
-        match result {
-            0 if (self.live)() => core.finish_coordinated_document(request).map(Some),
-            0 | 2 => Err(LibraryError::Denied),
-            1 => Ok(Some(LibraryResult::Cancelled)),
-            3 => Err(LibraryError::InvalidFile),
-            5 => Err(LibraryError::SizeLimit),
-            6 => Err(LibraryError::InvalidEncoding),
-            7 => Err(LibraryError::InvalidContent),
-            _ => Err(LibraryError::Unavailable),
+        match completion(result, request.check_admission())? {
+            Completion::Cancelled => Ok(Some(LibraryResult::Cancelled)),
+            Completion::Selected if (self.live)() => {
+                core.finish_coordinated_document(request).map(Some)
+            }
+            Completion::Selected => Err(LibraryError::Denied),
         }
     }
 }
@@ -136,3 +171,32 @@ impl BoundIosDocumentRequest {
     }
 }
 impl Drop for BoundIosDocumentRequest{fn drop(&mut self){(self.cancel)();}}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use LibraryError::{
+        Denied, InvalidContent, InvalidEncoding, InvalidFile, SizeLimit, Unavailable, Unsupported,
+    };
+
+    #[test]
+    fn reader_errors_survive_the_native_round_trip() {
+        for error in [
+            Denied, InvalidFile, Unavailable, SizeLimit, InvalidEncoding, InvalidContent, Unsupported,
+        ] {
+            assert_eq!(completion(read_code(Err(error)), Ok(())), Err(error));
+        }
+        assert_eq!(read_code(Err(Unsupported)), 8);
+        assert_eq!(completion(4, Ok(())), Err(Unavailable));
+        assert_eq!(completion(99, Ok(())), Err(Unavailable));
+    }
+
+    #[test]
+    fn withdrawal_takes_precedence_over_dismissal_and_success() {
+        assert_eq!(completion(1, Ok(())), Ok(Completion::Cancelled));
+        assert_eq!(completion(0, Ok(())), Ok(Completion::Selected));
+        for code in [0, 1, 2, UNSUPPORTED] {
+            assert_eq!(completion(code, Err(Denied)), Err(Denied));
+        }
+    }
+}

@@ -18,10 +18,19 @@ struct CoordinatedDocumentState {
     reading: AtomicBool,
 }
 impl CoordinatedDocumentState {
+    fn admitted(&self) -> bool {
+        self.subject.is_live()
+            && self.selection.lock().ok().is_some_and(|ticket| {
+                ticket.as_ref().is_some_and(|ticket| {
+                    self.gateway
+                        .check_coordinated_selection(self.subject.generation(), ticket)
+                        .is_ok()
+                })
+            })
+    }
+
     fn active(&self) -> bool {
-        !self.cancelled.load(Ordering::Acquire) && self.subject.is_live() &&
-        self.selection.lock().ok().is_some_and(|selection| selection.as_ref().is_some_and(|selection|
-            self.gateway.check_coordinated_selection(self.subject.generation(), selection).is_ok()))
+        !self.cancelled.load(Ordering::Acquire) && self.admitted()
     }
 }
 impl Drop for CoordinatedDocumentRequest {
@@ -31,6 +40,15 @@ impl Drop for CoordinatedDocumentRequest {
     }
 }
 impl CoordinatedDocumentRequest {
+    /// Check the original lease even after the native callback retired staging.
+    /// This only classifies a terminal result. It cannot authorize a read.
+    ///
+    /// # Errors
+    /// Returns Denied for a retired subject, withdrawn lease or OS denial.
+    pub fn check_admission(&self) -> Result<(), LibraryError> {
+        self.0.admitted().then_some(()).ok_or(Error::Denied)
+    }
+
     pub fn reader(&self) -> CoordinatedDocumentRead { CoordinatedDocumentRead(self.0.clone()) }
 }
 impl CoordinatedDocumentRead {
@@ -101,5 +119,37 @@ impl Core {
             Prepared::Document(document) => Ok(LibraryResult::Selected(document)),
             Prepared::Import(_) => Err("foreign coordinated operation".into()),
         }).map_err(|_| Error::Denied)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::Manifest;
+    use cavetto_capability_gateway::GrantScope;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn dismissal_retires_staging_but_regrant_does_not_restore_the_original_lease() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = Core::open_spaces(StorageSpaces::unified(dir.path())).unwrap();
+        let mut manifest = Manifest::new("reader", "publisher", 1, 1);
+        manifest.capabilities.push("file.picker".into());
+        let bytes = manifest.pack(b"test").unwrap();
+        core.import_package(&bytes, &format!("{:x}", Sha256::digest(&bytes)))
+            .unwrap();
+        let owner = core.activate("reader", |_| Ok(())).unwrap();
+        core.bind_coordinated_picker(&owner).unwrap();
+        let request = core.begin_coordinated_document(&owner, feed_limit, None).unwrap();
+        request.reader().cancel();
+        assert!(!request.reader().is_active());
+        assert_eq!(request.check_admission(), Ok(()));
+
+        let gateway = core.gateway(&owner).unwrap();
+        gateway.revoke(owner.generation(), "file.picker").unwrap();
+        assert_eq!(request.check_admission(), Err(Error::Denied));
+        gateway.grant(owner.generation(), "file.picker", GrantScope::Session).unwrap();
+        assert_eq!(request.check_admission(), Err(Error::Denied));
+        assert_eq!(core.finish_coordinated_document(request), Err(Error::Denied));
     }
 }
