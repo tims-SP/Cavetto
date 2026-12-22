@@ -52,6 +52,31 @@ async function write(dir, name, data) {
   return handle;
 }
 
+// Both callers hold the library writer lock. Keep incomplete bytes out of
+// the public filename, including on browsers without FileSystemHandle.move.
+async function writeNew(dir, name, data) {
+  if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
+  const temporary = ".cavetto-" + crypto.randomUUID() + ".tmp";
+  let published = false;
+  let created = false;
+  try {
+    const staging = await write(dir, temporary, data);
+    if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
+    if (typeof staging.move === "function") {
+      await staging.move(name);
+    } else {
+      created = true;
+      await write(dir, name, await staging.getFile());
+    }
+    published = true;
+    return await dir.getFileHandle(name);
+  } finally {
+    if (created && !published) await dir.removeEntry(name);
+    try { await dir.removeEntry(temporary); }
+    catch (error) { if (error.name !== "NotFoundError") throw error; }
+  }
+}
+
 async function existingDirectory(dir, name) {
   try { return await dir.getDirectoryHandle(name); }
   catch (error) {
@@ -474,7 +499,7 @@ async function save(root, folder, {file, name, sha256, bytes}, verifying) {
   const dir = await folderHandle(root, folder);
   if (await existing(dir, name)) return {status:"conflict", file};
   try {
-    const handle = await write(dir, name, bytes);
+    const handle = await writeNew(dir, name, bytes);
     verifying();
     const actual = await (await handle.getFile()).arrayBuffer();
     if (await digest(actual) === sha256) {
@@ -742,7 +767,7 @@ export async function openLibrary(installation, authority) {
         const dir = await directoryPath(home, parts.slice(0, -1), true);
         const leaf = parts[parts.length - 1];
         if (await existing(dir, leaf)) throw Error("conflict: file already exists in Cavetto Home");
-        await write(dir, leaf, bytes);
+        await writeNew(dir, leaf, bytes);
       });
     };
     const scanHome = async (extensions, limit) => {

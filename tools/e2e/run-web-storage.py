@@ -135,6 +135,71 @@ async () => {
   await restored.writeHome("a/b/c/d/hidden-by-depth.png", bytes("excluded"));
   const images = await restored.scanHome(["png"], 1024);
   require(images.length === 101 && images.includes("Imports/asset-99.png"), "image scan stopped too early");
+  let saveRecoveryCases = 0;
+  if (opfs) {
+    const proto = FileSystemFileHandle.prototype;
+    const originalCreate = proto.createWritable;
+    const moveDescriptor = Object.getOwnPropertyDescriptor(proto, "move");
+    const documents = await (await root.getDirectoryHandle("home")).getDirectoryHandle("Documents");
+    const payload = bytes("retry preserves the original content");
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", payload)),
+      byte => byte.toString(16).padStart(2, "0")).join("");
+    try {
+      for (const fallback of [false, true]) {
+        if (fallback) Object.defineProperty(proto, "move", {configurable:true, value:undefined});
+        for (const publication of fallback ? [false, true] : [false]) {
+          for (const phase of ["create", "write", "close"]) {
+            for (const article of [false, true]) {
+              const leaf = `retry-${saveRecoveryCases++}.txt`;
+              const path = "Documents/" + leaf;
+              let injected = false;
+              proto.createWritable = async function(...args) {
+                const target = publication ? this.name === leaf :
+                  (this.name.startsWith(".cavetto-") || this.name === leaf);
+                if (target && !injected && phase === "create") {
+                  injected = true;
+                  throw Error("injected create failure");
+                }
+                const stream = await originalCreate.apply(this, args);
+                if (target && !injected && phase !== "create") {
+                  const method = stream[phase].bind(stream);
+                  stream[phase] = async (...params) => {
+                    if (!injected) {
+                      injected = true;
+                      throw Error("injected " + phase + " failure");
+                    }
+                    return method(...params);
+                  };
+                }
+                return stream;
+              };
+              const saveArticle = () => navigator.locks.request(restored.lock, () =>
+                restored.save("Documents", {file:path, name:leaf, sha256:hash, bytes:new Uint8Array(payload)}, () => {}));
+              if (article) require((await saveArticle()).status === "failed", "failed Article publication was reported successful");
+              else await rejects(() => restored.writeHome(path, payload), "Home first write failure");
+              require(injected, "save failure injection did not run");
+              proto.createWritable = originalCreate;
+              if (article) require((await saveArticle()).status === "saved", "Article retry was blocked by failed first write");
+              else await restored.writeHome(path, payload);
+              require(decoder.decode(await restored.readHome(path)) === decoder.decode(payload), "retry bytes differ");
+              await rejects(() => restored.writeHome(path, bytes("replacement")), "existing file protection");
+            }
+          }
+        }
+      }
+      const empty = "Documents/preexisting-empty.txt";
+      await restored.writeHome(empty, new ArrayBuffer(0));
+      await rejects(() => restored.writeHome(empty, payload), "preexisting empty file");
+      require((await restored.readHome(empty)).byteLength === 0, "existing empty file was replaced");
+      for await (const [name] of documents.entries()) {
+        require(!name.startsWith(".cavetto-"), "failed write left a hidden temporary file");
+      }
+    } finally {
+      proto.createWritable = originalCreate;
+      if (moveDescriptor) Object.defineProperty(proto, "move", moveDescriptor);
+      else delete proto.move;
+    }
+  }
   const first = "a".repeat(64);
   const second = "b".repeat(64);
   const third = "c".repeat(64);
@@ -178,7 +243,7 @@ async () => {
   require((await board()).length === 0, "explicit empty Board was rejected");
   restored.close?.();
   return {backend:library.backend, home:before.cavetto_home, receipts, imageCandidates:images.length,
-    boardRecovery:"replacement, empty, damaged, deletion and concurrent writers"};
+    boardRecovery:"replacement, empty, damaged, deletion and concurrent writers", saveRecoveryCases};
 }
 """
 
