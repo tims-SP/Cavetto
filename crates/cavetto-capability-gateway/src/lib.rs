@@ -15,7 +15,8 @@ pub use ios_selection::CoordinatedSelection;
 
 mod file_dialog;
 pub use file_dialog::{
-    FileDialog, FileDialogReport, FileDialogResult, FileDialogSupport, InstallationFile, WebSelection,
+    FileDialog, FileDialogReport, FileDialogResult, FileDialogSupport, InstallationFile,
+    SelectedFileRead, WebSelection,
 };
 
 pub mod linux_host;

@@ -4,6 +4,8 @@
 use crate::AppGateway;
 use cavetto_platform_core::{AvailabilityState, DeploymentReadiness, SupportState};
 use std::{
+    fs::{File, Metadata},
+    io,
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
     thread::JoinHandle,
@@ -88,8 +90,8 @@ impl FileDialogReport {
 }
 
 #[derive(Debug)]
-pub enum FileDialogResult {
-    Selected(PathBuf),
+pub enum FileDialogResult<P = PathBuf> {
+    Selected(P),
     Opened,
     Cancelled,
 }
@@ -115,6 +117,79 @@ pub struct FileDialog {
     response: mpsc::Receiver<Result<FileDialogResult, String>>,
     cancel: Option<oneshot::Sender<()>>,
     worker: Option<JoinHandle<()>>,
+}
+
+/// The path and original picker authorization for one background file read.
+pub struct SelectedFileRead {
+    gateway: Arc<AppGateway>,
+    generation: String,
+    lease: Arc<()>,
+    path: PathBuf,
+    state: FileReadState,
+}
+
+enum FileReadState {
+    Pending,
+    Open(File),
+    Spent,
+}
+
+impl SelectedFileRead {
+    /// The exact OS selection, for the trusted host's path and type policy.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Recheck the original selection before exposing or validating its bytes.
+    pub fn is_active(&self) -> bool {
+        self.authorized_io(|| Ok(())).is_ok()
+    }
+
+    /// Open the OS selection once with the original authorization.
+    ///
+    /// # Errors
+    /// Returns permission denied for a retired selection or repeated open, and
+    /// a file error if the platform cannot open the selected regular file.
+    pub fn open(&mut self) -> io::Result<()> {
+        self.open_with(|path| FileDialog::open_selected(path).map_err(io::Error::other))
+    }
+
+    /// Get the metadata of the opened file under its original authorization.
+    ///
+    /// # Errors
+    /// Returns permission denied if the selection is retired or unopened.
+    pub fn metadata(&self) -> io::Result<Metadata> {
+        self.authorized_io(|| self.open_file()?.metadata())
+    }
+
+    fn open_with(&mut self, open: impl FnOnce(&Path) -> io::Result<File>) -> io::Result<()> {
+        if !matches!(self.state, FileReadState::Pending) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        self.state = FileReadState::Spent;
+        let file = self.authorized_io(|| open(&self.path))?;
+        self.state = FileReadState::Open(file);
+        Ok(())
+    }
+
+    fn open_file(&self) -> io::Result<&File> {
+        match &self.state {
+            FileReadState::Open(file) => Ok(file),
+            _ => Err(io::ErrorKind::PermissionDenied.into()),
+        }
+    }
+
+    fn authorized_io<T>(&self, action: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        self.gateway
+            .under_dialog_lease(&self.generation, &self.lease, || Ok(action()))
+            .map_err(|_| io::ErrorKind::PermissionDenied)?
+    }
+}
+
+impl io::Read for &SelectedFileRead {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.authorized_io(|| io::Read::read(&mut self.open_file()?, buffer))
+    }
 }
 
 /// One outstanding browser chooser. No OS path or bytes cross this boundary.
@@ -307,6 +382,32 @@ impl AppGateway {
             dialog.selected = true;
         }
         Ok(response)
+    }
+
+    /// Poll a result for background reading, retaining the dialog's original
+    /// authorization with the OS-selected path.
+    ///
+    /// # Errors
+    /// Rejects a denied selection or an unavailable worker.
+    pub fn poll_file_dialog_for_read(
+        self: &Arc<Self>,
+        generation: &str,
+        dialog: &mut FileDialog,
+    ) -> Result<Option<FileDialogResult<SelectedFileRead>>, String> {
+        Ok(match self.poll_file_dialog(generation, dialog)? {
+            Some(FileDialogResult::Selected(path)) => {
+                Some(FileDialogResult::Selected(SelectedFileRead {
+                    gateway: self.clone(),
+                    generation: generation.to_owned(),
+                    lease: dialog.app_lease()?.clone(),
+                    path,
+                    state: FileReadState::Pending,
+                }))
+            }
+            Some(FileDialogResult::Opened) => Some(FileDialogResult::Opened),
+            Some(FileDialogResult::Cancelled) => Some(FileDialogResult::Cancelled),
+            None => None,
+        })
     }
 
     /// Check a pending dialog without granting access or issuing a prompt.
@@ -539,6 +640,76 @@ mod tests {
         assert!(app
             .commit_file_selection::<()>("g", &mut request, || panic!("revoked"))
             .is_err());
+    }
+
+    #[test]
+    fn background_read_requires_the_original_picker_authorization() {
+        use std::io::Read;
+
+        let dir = tempfile::tempdir().unwrap();
+        let app = Arc::new(AppGateway::session(dir.path().join("app"), "g").unwrap());
+        let path = dir.path().join("selected.opml");
+        std::fs::write(&path, b"<opml/>").unwrap();
+        let choose = || {
+            let mut request = prompt(&app);
+            let (send, response) = mpsc::channel();
+            send.send(Ok(FileDialogResult::Selected(path.clone())))
+                .unwrap();
+            request.response = response;
+            let Some(FileDialogResult::Selected(selection)) =
+                app.poll_file_dialog_for_read("g", &mut request).unwrap()
+            else {
+                panic!("expected the selected file");
+            };
+            (request, selection)
+        };
+
+        let (_request, mut old) = choose();
+        let (_reading_request, mut reading) = choose();
+        reading.open_with(|path| File::open(path)).unwrap();
+        let mut byte = [0];
+        (&reading).read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"<");
+
+        app.revoke("g", "file.picker").unwrap();
+        app.restore_file_requests("g").unwrap();
+
+        assert!(!old.is_active());
+        assert_eq!(
+            (&reading).read_exact(&mut byte).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(byte, *b"<");
+        assert_eq!(
+            old.open_with(|_| panic!("stale selection reached the opener"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+
+        let (mut fresh_dialog, mut fresh) = choose();
+        #[cfg(all(target_os = "linux", feature = "linux-file-portal"))]
+        fresh.open().unwrap();
+        #[cfg(not(all(target_os = "linux", feature = "linux-file-portal")))]
+        fresh.open_with(|path| File::open(path)).unwrap();
+        let mut contents = Vec::new();
+        (&fresh).read_to_end(&mut contents).unwrap();
+        assert_eq!(contents, b"<opml/>");
+        assert!(fresh.is_active());
+        assert!(fresh
+            .open_with(|_| panic!("selection opened twice"))
+            .is_err());
+        app.commit_file_selection("g", &mut fresh_dialog, || Ok(()))
+            .unwrap();
+
+        let mut cancelled = prompt(&app);
+        let (send, response) = mpsc::channel();
+        send.send(Ok(FileDialogResult::Cancelled)).unwrap();
+        cancelled.response = response;
+        assert!(matches!(
+            app.poll_file_dialog_for_read("g", &mut cancelled).unwrap(),
+            Some(FileDialogResult::Cancelled)
+        ));
     }
 
     #[test]
