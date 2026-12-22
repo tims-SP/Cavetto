@@ -9,7 +9,6 @@ import android.app.DialogFragment;
 import android.content.DialogInterface;
 import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
-import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -26,7 +25,7 @@ import android.media.ImageReader;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Size;
+import android.view.Display;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
@@ -122,8 +121,8 @@ public final class Camera2Session extends DialogFragment {
     private ImageReader reader;
     private TextureView preview;
     private Surface surface;
-    private Size frame;
-    private int orientation;
+    private Camera2Streams streams;
+    private int sensorOrientation, rotation = -1;
     private Button button;
     private final Runnable timeout = () -> stop("Camera timed out", false);
 
@@ -138,14 +137,16 @@ public final class Camera2Session extends DialogFragment {
                 if (opening) open();
             }
             @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int w, int h) {
-                if (surface != null) stop("Reopen the camera after rotating", false);
+                if (surface != null) updatePreview(true);
             }
             @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
                 if (surface != null) stop(null, false);
                 return true;
             }
             @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
-                if (capture != null && !taking && !button.isEnabled() && ready()) button.setEnabled(true);
+                // A 180-degree display rotation need not change the texture size.
+                if (capture == null || taking || !updatePreview(false)) return;
+                if (!button.isEnabled() && ready()) button.setEnabled(true);
             }
         });
         return new AlertDialog.Builder(activity)
@@ -229,19 +230,6 @@ public final class Camera2Session extends DialogFragment {
         return true;
     }
 
-    // Only use a bounded preview/JPEG pair that the selected device advertises.
-    private static Size choose(Size[] sizes, Size aspect) {
-        Size best = null;
-        if (sizes == null) return null;
-        for (Size candidate : sizes) {
-            int w = candidate.getWidth(), h = candidate.getHeight();
-            if (w > 1920 || h > 1080) continue;
-            if (aspect != null && w * aspect.getHeight() != h * aspect.getWidth()) continue;
-            if (best == null || w * h > best.getWidth() * best.getHeight()) best = candidate;
-        }
-        return best;
-    }
-
     @SuppressLint("MissingPermission") // ready() checks CAMERA immediately before openCamera.
     private void open() {
         if (preview != null) preview.setVisibility(View.VISIBLE);
@@ -259,17 +247,18 @@ public final class Camera2Session extends DialogFragment {
                         .equals(info.get(CameraCharacteristics.LENS_FACING))) continue;
                 StreamConfigurationMap map = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
                 if (map == null) continue;
-                Size photo = choose(map.getOutputSizes(ImageFormat.JPEG), null);
-                if (photo == null) continue;
-                frame = choose(map.getOutputSizes(SurfaceTexture.class), photo);
-                if (frame == null) continue;
-                int rotation = preview.getDisplay().getRotation();
-                orientation = (info.get(CameraCharacteristics.SENSOR_ORIENTATION) + 360 - rotation * 90) % 360;
+                Integer sensor = info.get(CameraCharacteristics.SENSOR_ORIENTATION);
+                if (sensor == null) continue;
+                streams = Camera2Streams.choose(map.getOutputSizes(ImageFormat.JPEG),
+                        map.getOutputSizes(SurfaceTexture.class));
+                if (streams == null) continue;
+                sensorOrientation = sensor;
                 SurfaceTexture texture = preview.getSurfaceTexture();
-                texture.setDefaultBufferSize(frame.getWidth(), frame.getHeight());
+                texture.setDefaultBufferSize(streams.frame.getWidth(), streams.frame.getHeight());
                 surface = new Surface(texture);
-                transform(rotation);
-                reader = ImageReader.newInstance(photo.getWidth(), photo.getHeight(), ImageFormat.JPEG, 1);
+                if (!updatePreview(true)) return;
+                reader = ImageReader.newInstance(streams.photo.getWidth(), streams.photo.getHeight(),
+                        ImageFormat.JPEG, 1);
                 reader.setOnImageAvailableListener(this::received, UI);
                 button.setText("Take photo & save");
                 manager.openCamera(id, deviceEvents, UI);
@@ -281,24 +270,30 @@ public final class Camera2Session extends DialogFragment {
         }
     }
 
-    private void transform(int rotation) {
-        float w = preview.getWidth(), h = preview.getHeight();
-        boolean rotated = orientation % 180 != 0;
-        float width = rotated ? frame.getHeight() : frame.getWidth();
-        float height = rotated ? frame.getWidth() : frame.getHeight();
-        float scale = Math.max(w / width, h / height);
-        Matrix matrix = new Matrix();
-        matrix.setRotate(-90 * rotation, w / 2, h / 2);
-        boolean swap = rotation % 2 != 0;
-        matrix.postScale(width * scale / (swap ? h : w), height * scale / (swap ? w : h),
-                w / 2, h / 2);
-        preview.setTransform(matrix);
+    private boolean updatePreview(boolean resized) {
+        try {
+            Display display = preview.getDisplay();
+            if (display == null || preview.getWidth() <= 0 || preview.getHeight() <= 0) {
+                stop(null, false);
+                return false;
+            }
+            int current = display.getRotation();
+            if (resized || current != rotation) {
+                preview.setTransform(streams.transform(sensorOrientation, current,
+                        preview.getWidth(), preview.getHeight()));
+                rotation = current;
+            }
+            return true;
+        } catch (RuntimeException error) {
+            failed(error);
+            return false;
+        }
     }
 
     private final CameraDevice.StateCallback deviceEvents = new CameraDevice.StateCallback() {
         @Override public void onOpened(CameraDevice device) {
             if (!ready()) {
-                device.close();
+                close(device);
                 return;
             }
             camera = device;
@@ -311,11 +306,11 @@ public final class Camera2Session extends DialogFragment {
             }
         }
         @Override public void onDisconnected(CameraDevice device) {
-            device.close();
+            if (device != camera) close(device);
             stop("Camera disconnected", false);
         }
         @Override public void onError(CameraDevice device, int error) {
-            device.close();
+            if (device != camera) close(device);
             stop("Camera unavailable", false);
         }
     };
@@ -323,7 +318,7 @@ public final class Camera2Session extends DialogFragment {
     private final CameraCaptureSession.StateCallback sessionEvents = new CameraCaptureSession.StateCallback() {
         @Override public void onConfigured(CameraCaptureSession session) {
             if (!ready()) {
-                session.close();
+                close(session);
                 return;
             }
             capture = session;
@@ -341,18 +336,22 @@ public final class Camera2Session extends DialogFragment {
     };
 
     private void shoot() {
-        if (taking || !ready()) return;
+        if (taking || !ready() || !updatePreview(false)) return;
         taking = true;
         UI.removeCallbacks(timeout);
         UI.postDelayed(timeout, 15_000);
         try {
             CaptureRequest.Builder shot = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             shot.addTarget(reader.getSurface());
-            shot.set(CaptureRequest.JPEG_ORIENTATION, orientation);
+            shot.set(CaptureRequest.JPEG_ORIENTATION,
+                    Camera2Streams.jpegOrientation(sensorOrientation, rotation));
             capture.capture(shot.build(), new CameraCaptureSession.CaptureCallback() {
                 @Override public void onCaptureFailed(CameraCaptureSession session,
                         CaptureRequest request, CaptureFailure failure) {
-                    stop("Photo capture failed", false);
+                    if (session == capture) stop("Photo capture failed", false);
+                }
+                @Override public void onCaptureSequenceAborted(CameraCaptureSession session, int sequenceId) {
+                    if (session == capture) stop("Photo capture aborted", false);
                 }
             }, UI);
         } catch (CameraAccessException | RuntimeException error) {
@@ -382,7 +381,12 @@ public final class Camera2Session extends DialogFragment {
         detach();
         dismissAllowingStateLoss();
         new Thread(() -> {
-            boolean saved = save(id, jpeg);
+            boolean saved = false;
+            try {
+                saved = save(id, jpeg);
+            } catch (RuntimeException error) {
+                android.util.Log.w(TAG, "Camera save failed");
+            }
             finish(id, saved ? SAVED : FAILED);
         }, "cavetto-photo-save").start();
     }
@@ -391,22 +395,28 @@ public final class Camera2Session extends DialogFragment {
         stop("Camera unavailable", error instanceof SecurityException);
     }
 
-    private void release() {
-        if (capture != null) capture.close();
-        if (camera != null) camera.close();
-        if (reader != null) reader.close();
-        if (surface != null) surface.release();
-        capture = null;
-        camera = null;
-        reader = null;
-        surface = null;
+    // A failing driver must not leave another output open or lose the completion.
+    static void close(AutoCloseable... resources) {
+        for (AutoCloseable resource : resources) {
+            if (resource == null) continue;
+            try {
+                resource.close();
+            } catch (Exception error) {
+                android.util.Log.w(TAG, "Camera resource close failed");
+            }
+        }
     }
 
     private void detach() {
         pending = null;
-        UI.removeCallbacks(timeout);
-        release();
         ticket = 0;
+        UI.removeCallbacks(timeout);
+        CameraCaptureSession session = capture;
+        capture = null;
+        close(session, camera, reader, surface == null ? null : surface::release);
+        camera = null;
+        reader = null;
+        surface = null;
     }
 
     private void stop(String message, boolean denied) {
