@@ -1024,3 +1024,165 @@ fn signed_update_consent() {
         assert_eq!(state("clipboard"), "denied");
     }
 }
+
+// Real local CLI and registry processes install the signed bytes. Support and
+// decisions below are synthetic; no desktop service or SDK code is invoked.
+#[test]
+fn signed_update_consent_with_synthetic_support() {
+    use cavetto_core::execution::SourceGeneration;
+
+    for registry in [true, false] {
+        let work = tempdir().unwrap();
+        let root = work.path();
+        setup(root);
+        let server = registry.then(|| Server::new(root));
+        let both = ["notifications", "clipboard"];
+        for (version, capabilities) in [
+            (1, &[][..]),
+            (2, &both[..]),
+            (3, &both[..]),
+            (4, &both[..1]),
+            (5, &both[..]),
+        ] {
+            let file = version.to_string();
+            let bytes = signed(root, version, &file, "sign.pk8", capabilities);
+            if let Some(server) = &server {
+                assert_eq!(server.upload(version, bytes), 201);
+            }
+        }
+        let install = |version: &str, key: &str| {
+            if let Some(server) = &server {
+                server.install(version, key)
+            } else {
+                command(root)
+                    .args([
+                        "package",
+                        "install",
+                        "--package",
+                        version,
+                        "--public",
+                        key,
+                        "--data-dir",
+                        "user",
+                    ])
+                    .output()
+                    .unwrap()
+            }
+        };
+        let profile = root.join("user");
+        let open = || Core::open_apps(&profile).unwrap();
+        let confirm = || {
+            let mut core = open();
+            let app = core.begin_trusted_app(ID).unwrap();
+            assert!(app.needs_confirmation);
+            core.confirm_app(&app).unwrap();
+            app.installation.clone()
+        };
+        let update = |version| {
+            data(install(version, PUBLIC));
+            confirm()
+        };
+        let synthetic = |cap: &str, grant: bool| {
+            let app = open().begin_trusted_app(ID).unwrap();
+            let (owner, _) = SourceGeneration::prepare_installed(&app).unwrap();
+            let gateway = owner.gateway();
+            gateway.permissions().register_capability(
+                serde_json::from_value(json!({
+                    "id": cap, "category": "test", "requires_permission": true,
+                    "description": "synthetic upgrade consent",
+                }))
+                .unwrap(),
+                serde_json::from_value(json!({"status":"supported", "backend":"synthetic"}))
+                    .unwrap(),
+            );
+            if grant {
+                gateway
+                    .grant(
+                        owner.subject().generation(),
+                        cap,
+                        serde_json::from_value(json!({"kind":"persistent"})).unwrap(),
+                    )
+                    .unwrap();
+            }
+            let state = gateway
+                .permissions()
+                .list_capabilities()
+                .into_iter()
+                .find(|(desc, _, _)| desc.id == cap)
+                .unwrap()
+                .2;
+            serde_json::to_value(state).unwrap()
+        };
+        let state = |cap| synthetic(cap, false);
+        let allow = |cap| {
+            synthetic(cap, true);
+        };
+        let decisions = || {
+            let app = open().begin_trusted_app(ID).unwrap();
+            let (owner, _) = SourceGeneration::prepare_installed(&app).unwrap();
+            both.map(|cap| owner.gateway().permissions().decision_time(cap).unwrap())
+        };
+
+        let installation = update("1");
+        assert_eq!(update("2"), installation);
+        assert_eq!(
+            both.map(state),
+            [json!("not_requested"), json!("not_requested")]
+        );
+        for cap in both {
+            allow(cap);
+        }
+        let saved = decisions();
+        open().rollback(ID).unwrap();
+        // Inspection, a wrong pin, a busy VM and a failed storage snapshot
+        // must leave both decisions intact even though v1 omits them.
+        data(
+            command(root)
+                .args(["package", "verify", "--package", "2", "--public", PUBLIC])
+                .output()
+                .unwrap(),
+        );
+        rejected(install("2", "other.pub"));
+        open().set_app_enabled(ID, false).unwrap();
+        rejected(install("2", PUBLIC));
+        open().set_app_enabled(ID, true).unwrap();
+        let app = open().begin_trusted_app(ID).unwrap();
+        rejected(install("2", PUBLIC));
+        let large = app.sandbox_dir.join("large.bin");
+        let (owner, _) = SourceGeneration::prepare_installed(&app).unwrap();
+        drop(app);
+        // The installation is idle, but another authority lease is still live.
+        rejected(install("2", PUBLIC));
+        drop(owner);
+        fs::File::create(&large)
+            .unwrap()
+            .set_len((32 << 20) + 1)
+            .unwrap();
+        rejected(install("2", PUBLIC));
+        fs::remove_file(large).unwrap();
+        assert_eq!(decisions(), saved);
+        assert_eq!(update("2"), installation);
+        assert_eq!(
+            both.map(state),
+            [json!("denied"), json!("denied")],
+            "registry={registry}"
+        );
+
+        allow("notifications");
+        let choices = decisions();
+        assert_eq!(update("3"), installation);
+        assert_eq!(decisions(), choices);
+        assert_eq!(state("notifications"), "granted");
+        assert_eq!(state("clipboard"), "denied");
+        allow("clipboard");
+        data(install("4", PUBLIC));
+        let pending = open().install_status(ID).unwrap().unwrap();
+        assert!(pending.needs_confirmation);
+        rejected(install("5", PUBLIC));
+        assert_eq!(open().install_status(ID).unwrap().unwrap(), pending);
+        assert_eq!(confirm(), installation);
+        assert_eq!(update("5"), installation);
+        assert_eq!(state("notifications"), "granted");
+        assert_eq!(state("clipboard"), "denied");
+    }
+}

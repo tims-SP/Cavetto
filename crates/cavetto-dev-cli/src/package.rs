@@ -3,7 +3,6 @@
 use anyhow::{ensure, Context, Result};
 use cavetto_core::{
     app,
-    execution::SourceGeneration,
     install::InstallStatus,
     storage::{CleanupScope, UninstallLevel},
     Core,
@@ -117,62 +116,9 @@ pub(super) fn profile(path: Option<&Path>) -> Result<Core> {
     Ok(Core::open_apps(&root)?)
 }
 
-// Match the desktop manager for both local and registry installs. Keep the
-// profile lease through selection and revocation. Never start the candidate.
+// Local packages and registry downloads share Core's installation transaction.
 pub(super) fn install(core: &mut Core, bytes: &[u8], key: &[u8]) -> Result<app::AppInfo> {
-    let next = app::verify(bytes, key)?;
-    let Some(status) = core.install_status(&next.id)?.filter(|s| s.installed) else {
-        // Fresh and retained reinstalls get a new installation identity in Core.
-        return Ok(core.import_app(bytes, key)?);
-    };
-    ensure!(
-        status.publisher == next.publisher,
-        "publisher identity mismatch"
-    );
-    if status.previous.is_none() && status.version == Some(status.highest) {
-        return Ok(core.import_app(bytes, key)?);
-    }
-
-    let previous = core.trusted_app_info(&next.id)?;
-    let mut added = next
-        .capabilities
-        .iter()
-        .filter(|id| {
-            !matches!(id.as_str(), "storage.app" | "file.picker")
-                && !previous.capabilities.contains(id)
-        })
-        .peekable();
-    if added.peek().is_none() {
-        return Ok(core.import_app(bytes, key)?);
-    }
-    ensure!(
-        status.enabled && !status.needs_confirmation,
-        "enable the current app and finish its first launch before adding new permissions"
-    );
-    let current = core.begin_trusted_app(&next.id)?;
-    let (owner, _) = SourceGeneration::prepare_installed(&current)?;
-    // Release the VM lease for selection, retaining the verified authority lock.
-    drop(current);
-    let gateway = owner.gateway();
-    let selected = core.import_app(bytes, key);
-    // A failed snapshot or rejected release must not touch any decisions.
-    // An error after the atomic rename can still mean the new release won.
-    if selected.is_err() && core.trusted_app_info(&next.id)? != next {
-        return selected.map_err(Into::into);
-    }
-    // A provider outage can mask a durable decision as unsupported.
-    for id in added.filter(|id| gateway.permissions().decision_time(id).is_some()) {
-        if let Err(error) = gateway.revoke(owner.subject().generation(), id) {
-            core.rollback(&next.id)
-                .map_err(anyhow::Error::msg)
-                .with_context(|| {
-                    format!("could not reset {id} ({error}) or roll back the update")
-                })?;
-            return Err(anyhow::Error::msg(error))
-                .context("permission reset failed, update rolled back");
-        }
-    }
-    selected.map_err(Into::into)
+    Ok(core.import_app(bytes, key)?)
 }
 
 fn status(core: &Core, state: InstallStatus) -> Result<Value> {
