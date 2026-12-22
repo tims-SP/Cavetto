@@ -180,6 +180,7 @@ struct Session {
     anchor: i64,
     started: Instant,
     displayed_end: i64,
+    video_track_end: Option<i64>,
     audio_started: bool,
     ended: bool,
     last_end: i64,
@@ -187,6 +188,7 @@ struct Session {
 impl Session {
     fn new(decoder: Decoder, display: Surface, position: i64) -> Result<Self, String> {
         let duration_us = decoder.duration();
+        let video_track_end = decoder.video_track_end();
         let mut s = Self {
             decoder,
             display,
@@ -201,6 +203,7 @@ impl Session {
             anchor: 0,
             started: Instant::now(),
             displayed_end: 0,
+            video_track_end,
             audio_started: false,
             ended: false,
             last_end: 0,
@@ -295,8 +298,22 @@ impl Session {
             let end = self
                 .displayed_end
                 .min(self.state.duration_us.unwrap_or(i64::MAX));
-            self.state.position = Some(position.max(now.min(end - 1)));
-            self.state.caption = self.captions.as_ref().and_then(|c| c.text_at(now));
+            let confirmed = position.max(now.min(end - 1));
+            self.state.position = Some(confirmed);
+            // Keep cues on the confirmed picture timeline while this known
+            // video track still has pictures ahead. Its final frame may have
+            // a longer audio tail, which keeps the original transport clock.
+            // Frame PTS + duration may round one microsecond below the track end.
+            // Unknown track timing retains the existing policy.
+            let caption_time = if self
+                .video_track_end
+                .is_some_and(|end| self.displayed_end.saturating_add(1) < end || !self.frames.is_empty())
+            {
+                confirmed
+            } else {
+                now
+            };
+            self.state.caption = self.captions.as_ref().and_then(|c| c.text_at(caption_time));
         }
         Ok(())
     }

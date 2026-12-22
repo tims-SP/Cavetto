@@ -187,6 +187,92 @@ fn real_av_seek_captions_speed_and_completion() {
 }
 
 #[test]
+#[ignore = "requires ffmpeg for a video with a declared track duration"]
+fn lagging_picture_uses_its_confirmed_caption_before_the_last_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("known.mp4");
+    assert!(crate::child_command("ffmpeg")
+        .args([
+            "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=red:s=96x64:r=10:d=10",
+            "-threads", "1", "-c:v", "mpeg4",
+        ])
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success());
+    let decoder =
+        Decoder::open(File::open(file).unwrap(), Arc::new(AtomicBool::new(false))).unwrap();
+    assert_eq!(decoder.video_track_end(), Some(10_000_000));
+    let mut s = Session::new(decoder, Box::new(|_, _, _| true), 0).unwrap();
+    s.captions = Some(TimedCaptions::parse(concat!(
+        "1\n00:00:00,000 --> 00:00:01,500\nShort\n\n",
+        "2\n00:00:01,500 --> 00:00:03,500\nLine 1\nLine 2\n\n",
+        "3\n00:00:05,000 --> 00:00:06,500\nNext\n",
+    )).unwrap());
+    // Freeze the worker clock at the acknowledgement, independently of the last picture.
+    s.state.paused = true;
+    for (pos, now, expected) in [
+        (1_233_333, 1_525_761, Some("Short")),
+        (1_500_000, 3_700_000, Some("Line 1\nLine 2")),
+        (2_100_000, 3_700_000, Some("Line 1\nLine 2")),
+        (3_500_000, 5_100_000, None),
+        (6_000_000, 8_700_000, Some("Next")),
+        (6_500_000, 8_700_000, None),
+    ] {
+        s.state.position = Some(pos - 1);
+        s.displayed_end = pos + 1;
+        s.anchor = now;
+        s.display_due().unwrap();
+        assert_eq!(s.state.position, Some(pos));
+        assert_eq!(s.state.caption.as_deref(), expected);
+    }
+}
+
+#[test]
+#[ignore = "requires ffmpeg and an audio device (e.g. private ALSA null)"]
+fn declared_mp4_and_unknown_mkv_keep_early_audio_tail_captions() {
+    let dir = tempfile::tempdir().unwrap();
+    for (ext, video, end, start, saved) in [
+        ("mp4", "testsrc2=s=96x64:r=10:d=1", Some(1_000_000), 0.8, 1.0),
+        ("mkv", "testsrc2=s=96x64:r=10:d=1", None, 0.8, 1.0),
+        ("mp4", "testsrc2=s=96x64:r=30:d=0.066", Some(66_667), 0., 0.066667),
+    ] {
+        let file = dir.path().join(format!("tail-{saved}.{ext}"));
+        assert!(crate::child_command("ffmpeg")
+            .args([
+                "-nostdin", "-v", "error", "-f", "lavfi", "-i", video,
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=12",
+                "-threads", "1", "-c:v", "mpeg4", "-c:a", "aac",
+            ])
+            .arg(&file)
+            .status()
+            .unwrap()
+            .success());
+        let decoder =
+            Decoder::open(File::open(&file).unwrap(), Arc::new(AtomicBool::new(false))).unwrap();
+        assert_eq!(decoder.video_track_end(), end);
+        assert!(decoder.has_audio());
+        drop(decoder);
+        let mut p = Player::launch_file(File::open(file).unwrap(), start, |_, _, _| true).unwrap();
+        p.set_captions(Some("1\n00:00:01,500 --> 00:00:03,900\nAudio tail\n")).unwrap();
+        wait(&p, |s| s.caption.as_deref() == Some("Audio tail"));
+        p.set_paused(true).unwrap();
+        let paused = wait(&p, |s| s.paused);
+        assert!(!paused.audio_missing);
+        assert_eq!(paused.caption.as_deref(), Some("Audio tail"));
+        let checkpoint = paused.checkpoint_position().unwrap();
+        if end == Some(66_667) {
+            assert!((0.066664..=0.066667).contains(&checkpoint));
+        } else {
+            assert!((checkpoint - saved).abs() < 0.1);
+        }
+        p.seek(0.).unwrap();
+        let first = wait(&p, |s| s.paused && s.checkpoint_position().is_some_and(|p| p < 0.3));
+        assert_eq!(first.caption, None);
+    }
+}
+
+#[test]
 #[ignore = "requires ffmpeg for a slideshow with ten seconds per frame"]
 fn real_pause_and_reopen_inside_a_single_frame() {
     let dir = tempfile::tempdir().unwrap();

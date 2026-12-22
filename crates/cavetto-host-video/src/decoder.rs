@@ -25,6 +25,7 @@ unsafe extern "C" {
     fn cv_next(handle: *mut CvHandle) -> i32;
     fn cv_pts_us(handle: *mut CvHandle) -> i64;
     fn cv_video_end_us(handle: *mut CvHandle) -> i64;
+    fn cv_video_track_end_us(handle: *mut CvHandle) -> i64;
     fn cv_duration_us(handle: *mut CvHandle) -> i64;
     fn cv_has_audio(handle: *mut CvHandle) -> i32;
     fn cv_width(handle: *mut CvHandle) -> u32;
@@ -292,6 +293,12 @@ impl Decoder {
         } else {
             Some(d)
         }
+    }
+
+    pub(crate) fn video_track_end(&self) -> Option<i64> {
+        // SAFETY: the private scalar getter uses this live, thread-bound handle.
+        let end = unsafe { cv_video_track_end_us(self.handle) };
+        (end > 0).then_some(end)
     }
 
     pub(crate) fn has_audio(&self) -> bool {
