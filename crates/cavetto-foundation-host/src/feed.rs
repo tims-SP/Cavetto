@@ -250,7 +250,7 @@ impl Workspace {
         };
         json!({"source":source, "revision":self.feed.revision, "canOpen":can_open, "notice":notice,
             "titleAnchor":self.title_anchor(), "opml":self.feed.opml.state(can_open),
-            "pending":self.feed.selecting(), "status":status, "selectionError":selection_error, "upgrade":upgrade})
+            "pending":self.feed.selecting(), "saveBusy":self.saving(), "status":status, "selectionError":selection_error, "upgrade":upgrade})
     }
 
     fn accepts_feed_intent(&self, intent: Intent) -> bool {
