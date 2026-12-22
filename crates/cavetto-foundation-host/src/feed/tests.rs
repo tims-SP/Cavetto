@@ -436,7 +436,7 @@ fn native_feed_selection_does_not_require_provider_management_ui() -> Result<(),
         file_picker_available: true,
         ..Default::default()
     })?;
-    assert!(app.core.library_support(&app.apps[&READER].subject)?.select_file);
+    assert!(app.core.library_support(&app.apps[&READER].subject).map_err(|error| format!("{error:?}"))?.select_file);
     assert_eq!(app.feed_state()["canOpen"], true);
     assert!(app.accepts_feed_intent(Intent::Open));
     assert!(!app.can_upgrade_reader());
