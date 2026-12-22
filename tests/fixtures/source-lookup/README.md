@@ -19,3 +19,12 @@ component identity. Disposable role tokens stay in private process environment
 and readiness files. The private Bridge log may contain connection descriptors;
 do not publish it. This is Preview evidence, not desktop-window acceptance or
 public SDK installer/distribution acceptance.
+
+`tools/e2e/run-web-preview-recording.py` uses the same arguments and fixture for
+CLI `record start` → actual Canvas `host.input` → isolated native replay. It
+observes real replay Scene nodes through the bounded read-only `scene` query,
+checks that each fresh VM starts at zero, and retains private journal input
+separately from a redacted `.cavtrace`. The script temporarily renames its own
+fixture bundle after activation, restores it in `finally`, and verifies its
+original digest. Use a disposable project copy with no concurrent writer.
+Ordinary physical user-input auto-recording is a separate unverified lifecycle.
