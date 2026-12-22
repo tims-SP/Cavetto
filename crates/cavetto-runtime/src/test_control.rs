@@ -125,6 +125,8 @@ struct TestControlInner {
 }
 
 pub struct TestControlEngine {
+    fixture_lifecycle: Mutex<()>,
+    fixture_identities: Mutex<BTreeMap<String, String>>,
     inner: Mutex<TestControlInner>,
     evidence: Arc<dyn EvidenceStoreBackend>,
 }
@@ -132,6 +134,8 @@ pub struct TestControlEngine {
 impl TestControlEngine {
     pub fn new(evidence: Arc<dyn EvidenceStoreBackend>) -> Self {
         Self {
+            fixture_lifecycle: Mutex::new(()),
+            fixture_identities: Mutex::new(BTreeMap::new()),
             inner: Mutex::new(TestControlInner {
                 fixtures: BTreeMap::new(),
                 overrides: BTreeMap::new(),
@@ -210,6 +214,10 @@ impl TestControlEngine {
         Ok(())
     }
 
+    pub(crate) fn lock_fixture_lifecycle(&self) -> parking_lot::MutexGuard<'_, ()> { self.fixture_lifecycle.lock() }
+    pub(crate) fn fixture_identity(&self, id: &str) -> Option<String> { self.fixture_identities.lock().get(id).cloned() }
+    pub(crate) fn bind_fixture_identity(&self, id: &str, intervention: &str) { self.fixture_identities.lock().insert(id.into(), intervention.into()); }
+
     pub fn load_fixture(
         &self,
         ctx: &ExecutionContext,
@@ -234,7 +242,7 @@ impl TestControlEngine {
             "requested",
             seq,
         )?;
-        self.inner.lock().fixtures.insert(
+        let previous = self.inner.lock().fixtures.insert(
             fixture_id.to_string(),
             FixtureEntry {
                 fixture_id: fixture_id.to_string(),
@@ -243,7 +251,7 @@ impl TestControlEngine {
                 active: true,
             },
         );
-        self.emit_intervention_event(
+        if let Err(error) = self.emit_intervention_event(
             ctx,
             "test_control.intervention.activated",
             InterventionKind::Fixture,
@@ -253,7 +261,12 @@ impl TestControlEngine {
             &data,
             "activated",
             seq + 1,
-        )?;
+        ) {
+            let mut state = self.inner.lock();
+            if let Some(previous) = previous { state.fixtures.insert(fixture_id.into(), previous); }
+            else { state.fixtures.remove(fixture_id); }
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -305,6 +318,7 @@ impl TestControlEngine {
     pub fn reset_scope(&self, scope: &str) {
         let mut g = self.inner.lock();
         g.fixtures.retain(|_, f| f.scope != scope);
+        self.fixture_identities.lock().retain(|id, _| g.fixtures.contains_key(id));
         g.overrides.retain(|_, o| o.scope != scope);
     }
 
@@ -315,6 +329,7 @@ impl TestControlEngine {
             (g.fixtures.remove(fixture_id), g.seq)
         };
         if let Some(f) = removed {
+            self.fixture_identities.lock().remove(fixture_id);
             self.emit_intervention_event(
                 ctx,
                 "test_control.intervention.deactivated",
