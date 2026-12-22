@@ -535,6 +535,23 @@ async function verifyVideo() {
   video.rendered("In playlist · b.mp4");
   await video.click("video-pause", { action: "video_pause" });
   await video.click("video-select", { action: "video_select", id: b.id });
+  // Selecting the highlighted candidate changes playback ownership even when
+  // the candidate itself stays pinned. Its previous removal gesture expires.
+  await video.click("video-remove");
+  const obsoleteSelectConfirmation = video.handle("video-remove-confirm");
+  await video.click("video-select", { action: "video_select", id: b.id });
+  await video.click("video-remove-confirm", null, obsoleteSelectConfirmation);
+  await video.load({ ...state, playlist: [a, b], current: b.id });
+  await video.click("video-remove");
+  await video.click("video-remove-cancel");
+  await video.click("video-remove-confirm");
+  await video.click("video-remove");
+  const sameCurrentConfirmation = video.handle("video-remove-confirm");
+  // Current-item Select is absent: this no-op does not retire a valid prompt.
+  await video.click("video-select");
+  await video.click("video-remove-confirm", { action: "video_remove", id: b.id }, sameCurrentConfirmation);
+  await video.click("video-remove");
+  await video.click("video-remove-confirm", { action: "video_remove", id: b.id });
   video.clean();
 }
 
