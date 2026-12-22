@@ -131,6 +131,19 @@ impl Workspace {
             self.media
                 .resume_images(&self.core, &self.apps[&role].subject, &lease)?;
         }
+        if role == BOOKS {
+            // A new projection lease may follow a revoke/regrant between polls.
+            self.media.defer_books();
+            self.media
+                .resume_books(&self.core, &self.apps[&role].subject, &lease)?;
+        }
+        if role == VIDEO {
+            if !self.media.videos_authorized(&self.apps[&role].subject) {
+                self.release_video_access();
+            }
+            self.media
+                .resume_videos(&self.core, &self.apps[&role].subject, &lease)?;
+        }
         Ok(lease)
     }
 
@@ -154,6 +167,15 @@ impl Workspace {
         if role == IMAGES {
             self.media.defer_images();
         }
+        if role == BOOKS {
+            self.media.defer_books();
+        }
+        if role == VIDEO && !self.apps.get(&VIDEO)
+            .is_some_and(|app| self.media.videos_authorized(&app.subject))
+        {
+            self.media.defer_videos();
+            self.release_video_access();
+        }
         if let Some(revision) = revision {
             self.projections
                 .visible
@@ -167,6 +189,9 @@ impl Workspace {
         owner: usize,
         action: &Action,
     ) -> Result<Option<AppStorageLease>, String> {
+        if owner == VIDEO && !self.permits_projection(VIDEO) {
+            return Err(DENIED.into());
+        }
         let role = match (owner, action) {
             // The launcher remains useful even without the private canvas.
             (HOME, Action::OpenWorkspaceApp { .. }) => return Ok(None),
@@ -184,6 +209,7 @@ impl Workspace {
                 return Err(DENIED.into());
             }
             (IMAGES, _) if self.media.images_deferred => return Err(DENIED.into()),
+            (BOOKS, _) if !self.permits_projection(BOOKS) => return Err(DENIED.into()),
             // Opening a decoder takes a separate cancellable stream lease.
             (VIDEO, Action::VideoPlay) => return Ok(None),
             _ if owns_private_data(owner) => owner,

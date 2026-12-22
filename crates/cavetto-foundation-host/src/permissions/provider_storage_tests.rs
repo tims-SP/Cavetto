@@ -236,6 +236,97 @@ fn revoking_private_indices_hides_content_and_preserves_home_navigation() -> Res
 }
 
 #[test]
+fn books_regrant_reloads_the_changed_index_and_rejects_the_old_book() -> Result<(), String> {
+    books_changed_index_after_regrant(true)
+}
+
+#[test]
+fn books_regrant_between_polls_rejects_the_old_book_before_an_action() -> Result<(), String> {
+    books_changed_index_after_regrant(false)
+}
+
+fn books_changed_index_after_regrant(poll_denied: bool) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+    fs::write(home.join("old.txt"), "Old private passage").unwrap();
+    fs::write(home.join("new.txt"), "New effective passage").unwrap();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"books"}))?;
+    send(&mut app, &mut runtime, BOOKS, json!({"action":"books_import","path":"old.txt"}))?;
+    let old = app.provider_payload(BOOKS)?.unwrap()["current"]["id"].as_str().unwrap().to_owned();
+    let owner = app.apps[&BOOKS].subject.clone();
+    let business = app.core.data_dir(&owner)?;
+    revoke(&app, BOOKS)?;
+    if poll_denied {
+        assert!(app.poll(&mut runtime)?);
+        assert_eq!(app.provider_payload(BOOKS)?.unwrap()["shelf"], json!([]));
+    }
+
+    // An independent writer changes the isolated library while this session has no access.
+    let mut replacement = BooksState::default();
+    replacement.import(&business, &home, "new.txt")?;
+    let effective = fs::read(business.join("books.json")).unwrap();
+    let expected = replacement.payload(&home, &business);
+    app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+    if poll_denied {
+        assert!(app.poll(&mut runtime)?);
+    } else {
+        assert!(send(&mut app, &mut runtime, BOOKS,
+            json!({"action":"books_remove","id":old})).is_err());
+    }
+    let actual = app.provider_payload(BOOKS)?.unwrap();
+    assert_eq!(actual["current"], expected["current"], "regrant must use the effective Books index");
+    assert_eq!(actual["shelf"], expected["shelf"]);
+    assert!(!actual.to_string().contains("Old private passage"));
+    assert!(send(&mut app, &mut runtime, BOOKS,
+        json!({"action":"books_remove","id":old})).is_err());
+    assert!(send(&mut app, &mut runtime, BOOKS,
+        json!({"action":"books_bookmark","id":old,"position":0,"bookmarks":[0]})).is_err());
+    assert_eq!(fs::read(business.join("books.json")).unwrap(), effective);
+    assert!(home.join("old.txt").is_file() && home.join("new.txt").is_file());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn books_regrant_keeps_a_bad_index_hidden_until_a_valid_retry() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+    fs::write(home.join("private.txt"), "Private passage").unwrap();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"books"}))?;
+    send(&mut app, &mut runtime, BOOKS, json!({"action":"books_import","path":"private.txt"}))?;
+    let before = app.provider_payload(BOOKS)?.unwrap();
+    let owner = app.apps[&BOOKS].subject.clone();
+    let index = app.core.data_dir(&owner)?.join("books.json");
+    let valid = fs::read(&index).unwrap();
+    revoke(&app, BOOKS)?;
+    assert!(app.poll(&mut runtime)?);
+    fs::write(&index, b"not valid JSON").unwrap();
+    app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+    assert!(app.poll(&mut runtime)?);
+    let hidden = app.provider_payload(BOOKS)?.unwrap();
+    assert_eq!(hidden["current"], Value::Null);
+    assert_eq!(hidden["shelf"], json!([]));
+    assert!(!hidden.to_string().contains("Private passage"));
+    assert!(send(&mut app, &mut runtime, BOOKS,
+        json!({"action":"books_page","delta":1})).is_err());
+    assert_eq!(fs::read(&index).unwrap(), b"not valid JSON");
+    fs::write(&index, &valid).unwrap();
+    send(&mut app, &mut runtime, SHELL, json!({"action":"books"}))?;
+    let restored = app.provider_payload(BOOKS)?.unwrap();
+    assert_eq!(restored["current"], before["current"]);
+    assert_eq!(restored["excerpts"], before["excerpts"]);
+    assert_eq!(fs::read(&index).unwrap(), valid);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
 fn images_regrant_restores_the_selection_without_another_import() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("library");
