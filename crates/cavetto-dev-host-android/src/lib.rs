@@ -3,11 +3,15 @@
 #[cfg(target_os = "android")]
 rune::android_main!(android_entry::start);
 
+#[cfg(any(all(target_os = "android", feature = "control-server"), test))]
+mod control_slot;
 #[cfg(any(target_os = "android", test))]
 mod session_lifetime;
 
 #[cfg(target_os = "android")]
 mod android_entry {
+    #[cfg(feature = "control-server")]
+    use super::control_slot::{ControlAttachment, ControlSlot};
     use super::session_lifetime::{Admission, Retirement};
     use cavetto_dev_host::{start_host, BundleSource, HostLifetime, JsQueue};
     use cavetto_rune_host_renderer::RuneUiBackend;
@@ -21,11 +25,14 @@ mod android_entry {
         sync::{mpsc::Sender, Arc},
     };
 
+    #[cfg(feature = "control-server")]
+    static DEV_CONTROL: ControlSlot = ControlSlot::new();
+
     // The JNI entry returns before the first Surface exists. Tie both server
     // and JS ownership to the Rune view rather than a stack-local variable.
     struct Resources {
         #[cfg(feature = "control-server")]
-        _control: Option<cavetto_dev_host::control::ControlServer>,
+        _control: Option<ControlAttachment<'static, cavetto_dev_host::control::ControlServer>>,
         _runtime: HostLifetime,
     }
 
@@ -153,23 +160,22 @@ mod android_entry {
                 tls: use_tls,
                 ..Default::default()
             };
-            match options.attach(&init, &data_dir) {
-                Ok(server) => {
-                    if let Some(server) = &server {
-                        let mut ready = server.ready.clone();
-                        ready["ui_backend"] = init.ui_backend.identity().backend_id.into();
-                        log_info(&format!("CAVETTO_DEV_HOST_READY:{ready}"));
-                    }
-                    server
+            match DEV_CONTROL.try_attach(|| options.attach(&init, &data_dir)) {
+                Ok(Some(attachment)) => {
+                    let mut ready = attachment.server().ready.clone();
+                    ready["ui_backend"] = init.ui_backend.identity().backend_id.into();
+                    log_info(&format!("CAVETTO_DEV_HOST_READY:{ready}"));
+                    Some(attachment)
+                }
+                Ok(None) => {
+                    log_info("CAVETTO_ANDROID_DEV_CONTROL_UNAVAILABLE:previous session");
+                    None
                 }
                 Err(error) => {
-                    // Preserve off-UI ownership even on control setup failure.
-                    let _ = resources.attach(Resources {
-                        _control: None,
-                        _runtime: init.lifetime,
-                    });
+                    // The control endpoint is optional. If the address is
+                    // still held, keep the application usable without it.
                     log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:control: {error}"));
-                    return;
+                    None
                 }
             }
         };
