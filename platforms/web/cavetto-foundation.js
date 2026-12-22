@@ -336,6 +336,7 @@ const STATE_PATHS = {
   "images.json": ["sandboxes", "images", "business", "images.json"],
   "images.export.json": ["sandboxes", "images", "business", "images.export.json"],
   "books.json": ["sandboxes", "books", "business", "books.json"],
+  "books.export.json": ["sandboxes", "books", "business", "books.export.json"],
   "books.previous.json": ["sandboxes", "books", "business", "books.previous.json"],
   "books.damaged.json": ["sandboxes", "books", "business", "books.damaged.json"],
   "videos.json": ["sandboxes", "video", "business", "videos.json"],
@@ -1830,6 +1831,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
   }
   let images = await loadMedia(indexes.images);
+  if (typeof mediaRecoveryKeys !== "undefined") mediaRecoveryKeys.set(indexes.books, "books.export.json");
   let books = await loadMedia(indexes.books);
   let bookScan = null;
   let videos = await loadMedia(indexes.video);
