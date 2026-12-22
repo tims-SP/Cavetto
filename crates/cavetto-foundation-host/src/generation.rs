@@ -28,6 +28,7 @@ pub(super) struct MediaState {
     pub(super) images_deferred: bool,
     pub(super) books: BooksState,
     pub(super) videos: VideosState,
+    videos_lease: Option<AppStorageLease>,
 }
 
 impl MediaState {
@@ -56,6 +57,42 @@ impl MediaState {
         Ok(())
     }
 
+    pub(super) fn videos_authorized(&self, owner: &Subject) -> bool {
+        self.videos_lease.as_ref().is_some_and(|lease| lease.permits(owner))
+    }
+
+    pub(super) fn defer_videos(&mut self) {
+        self.videos.stop();
+        self.videos = VideosState::default();
+        self.videos_lease = None;
+    }
+
+    pub(super) fn resume_videos(
+        &mut self,
+        core: &Core,
+        owner: &Subject,
+        lease: &AppStorageLease,
+    ) -> Result<(), String> {
+        if !lease.permits(owner) {
+            return Err(super::provider_storage::DENIED.into());
+        }
+        if self.videos_authorized(owner) {
+            return Ok(());
+        }
+        self.defer_videos();
+        let cache = core.hold_app_storage(owner, ())?;
+        if !cache.permits(owner) {
+            return Err(super::provider_storage::DENIED.into());
+        }
+        let videos = VideosState::load(&core.data_dir(owner)?)?;
+        if !lease.permits(owner) || !cache.permits(owner) {
+            return Err(super::provider_storage::DENIED.into());
+        }
+        self.videos = videos;
+        self.videos_lease = Some(cache);
+        Ok(())
+    }
+
     fn load(&mut self, index: usize, core: &Core, owner: &Subject) -> Result<(), String> {
         if index == IMAGES {
             self.defer_images();
@@ -64,10 +101,16 @@ impl MediaState {
             }
             return Ok(());
         }
+        if index == VIDEO {
+            self.defer_videos();
+            if let Ok(lease) = core.hold_app_storage(owner, ()) {
+                self.resume_videos(core, owner, &lease)?;
+            }
+            return Ok(());
+        }
         let dir = &core.data_dir(owner)?;
         match index {
             BOOKS => self.books = BooksState::load(dir)?,
-            VIDEO => self.videos = VideosState::load(dir)?,
             _ => return Err("not an optional application".into()),
         }
         Ok(())
@@ -316,7 +359,7 @@ impl Workspace {
         match index {
             IMAGES => self.media.images = ImagesState::default(),
             BOOKS => self.media.books = BooksState::default(),
-            VIDEO => self.media.videos = VideosState::default(),
+            VIDEO => self.media.defer_videos(),
             _ => return Err("not an optional application".into()),
         }
         let retired = self
