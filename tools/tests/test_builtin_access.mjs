@@ -6,8 +6,8 @@ const integrity="sha256-" + "A".repeat(43) + "=";
 const bundle=(role,digit="a")=>({manifest:JSON.stringify({artifact_id:role+":release",artifact_digest:digit.repeat(64),build_profile:"release",artifact_format:"source_js"}),builtinIntegrity:integrity});
 function harness(initial) {
  const context={trusted:true,scope:"home",identities:Object.fromEntries(roles.map(role=>[role,builtinIdentity(role,bundle(role))])),actors:Object.fromEntries(roles.map(role=>[role,{}]))};
- const data={value:initial,failRead:false,failWrite:false,beforeWrite:undefined,writes:0};
- const store={async read(){if(data.failRead)throw Error("read failed");return structuredClone(data.value);},
+ const data={value:initial,failRead:false,failWrite:false,beforeWrite:undefined,holdRead:undefined,writes:0};
+ const store={async read(){if(data.failRead)throw Error("read failed");const value=structuredClone(data.value);if(data.holdRead){const hold=data.holdRead;data.holdRead=undefined;await hold;}return value;},
   async transact(expected,next,guard){data.beforeWrite?.();if(data.failWrite)throw Error("write failed");
    if(JSON.stringify(data.value)!==JSON.stringify(expected))throw Error("conflict");if(guard()!==true)throw Error("scope changed");
    data.value=structuredClone(next);data.writes++;}};
@@ -80,4 +80,37 @@ test("two roles cannot borrow one VM and cancelled review does not grant",async(
 test("cancel during guarded publication cannot commit an old confirmation",async()=>{
  const h=harness();await h.model.initialize();const invoker=h.apps();await h.model.review("books_collect",invoker);const stored=structuredClone(h.data.value);
  h.data.beforeWrite=()=>h.model.cancel();await assert.rejects(h.model.confirm("books_collect",invoker));assert.deepEqual(h.data.value,stored);
+});
+
+function holdRead(h) {let release;h.data.holdRead=new Promise(resolve=>release=resolve);return release;}
+test("late allowed read cannot revive a committed revoke or mint a lease",async()=>{
+ const h=harness();await h.model.initialize();await h.allow("books_collect");
+ const release=holdRead(h), pending=h.model.capture("books_collect");const rejected=assert.rejects(pending);
+ await h.model.revoke("books_collect",h.apps());assert.equal(h.data.value.rules.books_collect.grant,null);
+ release();await rejected;assert.equal(h.model.allowed("books_collect"),false);
+});
+test("late denied read cannot overwrite a confirmed grant",async()=>{
+ const h=harness();await h.model.initialize();const release=holdRead(h),pending=h.model.capture("books_collect");const rejected=assert.rejects(pending);
+ await h.allow("books_collect");release();await rejected;assert.equal(h.model.allowed("books_collect"),true);
+ assert.ok(await h.model.capture("books_collect"));
+});
+test("reload and close invalidate pending capture reads",async()=>{
+ for(const action of ["reload","close"]){
+  const h=harness();await h.model.initialize();await h.allow("books_collect");
+  const release=holdRead(h),pending=h.model.capture("books_collect"),rejected=assert.rejects(pending);
+  await h.model[action]();release();await rejected;
+  assert.equal(h.model.allowed("books_collect"),action==="reload");
+ }
+});
+test("unrelated revoke preserves a pending source read and its token",async()=>{
+ const h=harness();await h.model.initialize();await h.allow("books_collect");
+ const release=holdRead(h),pending=h.model.capture("books_collect");await h.model.revoke("collect",h.apps());release();
+ const token=await pending;assert.equal(await h.model.check(token),true);assert.equal(h.model.allowed("collect"),false);
+});
+
+test("an older reload cannot adopt authority after a committed revoke",async()=>{
+ const h=harness();await h.model.initialize();await h.allow("books_collect");
+ const release=holdRead(h),pending=h.model.reload(),rejected=assert.rejects(pending);
+ await h.model.revoke("books_collect",h.apps());release();await rejected;
+ assert.equal(h.data.value.rules.books_collect.grant,null);assert.equal(h.model.allowed("books_collect"),false);
 });
