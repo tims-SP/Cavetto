@@ -36,6 +36,7 @@ public final class Camera2SessionTest {
             check(best.frame.equals(frame), "prefer largest compatible preview");
         }
         check(Camera2Streams.choose(null, photos) == null, "missing photo list");
+        check(Camera2Streams.choose(photos, null) == null, "missing frame list");
         check(Camera2Streams.choose(photos, new Size[0]) == null, "empty frame list");
         check(Camera2Streams.choose(new Size[]{wide}, new Size[]{frame}) == null, "aspect mismatch");
         check(Camera2Streams.choose(new Size[]{huge}, new Size[]{hd}) == null, "JPEG cap");
