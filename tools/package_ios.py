@@ -7,19 +7,22 @@ import mmap
 import os
 from pathlib import Path
 import shutil
+import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 
 if __package__:
     from .e2e import ios_bundle, ios_spidermonkey
     from .package_core import verified_bundle
-    from .verify_package import inspect_macho, verify_ios_archive
+    from .verify_package import inspect_macho
 else:
     from e2e import ios_bundle, ios_spidermonkey
     from package_core import verified_bundle
-    from verify_package import inspect_macho, verify_ios_archive
+    from verify_package import inspect_macho
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_ID = "app.cavetto.mobile"
@@ -46,17 +49,111 @@ def release_inputs(root: Path) -> list[Path]:
     return files
 
 
+def verify_image(image, arch: str, assets: list[Path]) -> None:
+    """Apply the same release payload checks before and after compression."""
+    if inspect_macho(image[:256]) != [arch]:
+        raise ValueError("Unexpected iOS architecture")
+    for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit",
+                   b"CAVETTO_DEV_HOST_READY:"):
+        if image.find(marker) >= 0:
+            raise ValueError("Development control in iOS product")
+    for path in assets:
+        if image.find(path.read_bytes()) < 0:
+            raise ValueError(f"Missing embedded iOS asset: {path.name}")
+
+
 def verify_payload(binary: Path, arch: str, assets: list[Path]) -> None:
     with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
-        if inspect_macho(image[:256]) != [arch]:
-            raise ValueError("Unexpected iOS architecture")
-        for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit",
-                       b"CAVETTO_DEV_HOST_READY:"):
-            if image.find(marker) >= 0:
-                raise ValueError("Development control in iOS product")
-        for path in assets:
-            if image.find(path.read_bytes()) < 0:
-                raise ValueError(f"Missing embedded iOS asset: {path.name}")
+        verify_image(image, arch, assets)
+
+
+def check_target(image: bytes, device: bool, app: str, members: set[str]) -> None:
+    # The two arm64 products share a CPU type. Match the same build platform
+    # that ios_spidermonkey.verify_build checks with vtool on the build host.
+    if len(image) < 32:
+        raise ValueError("Missing iOS executable header")
+    magic, _, _, kind, count, size = struct.unpack_from("<6I", image)
+    end = 32 + size
+    if magic != 0xFEEDFACF or kind != 2 or end > len(image) or count > size // 8:
+        raise ValueError("Expected an iOS Mach-O executable")
+    platform = 2 if device else 7  # PLATFORM_IOS / PLATFORM_IOSSIMULATOR
+    major, minor = map(int, ios_spidermonkey.MIN_IOS.split("."))
+    minimum = (major << 16) | (minor << 8)
+    found = False
+    offset = 32
+    for _ in range(count):
+        if offset + 8 > end:
+            raise ValueError("Truncated iOS load command")
+        cmd, length = struct.unpack_from("<II", image, offset)
+        if length < 8 or length % 8 or offset + length > end:
+            raise ValueError("Invalid iOS load command length")
+        if cmd == 0x32:  # LC_BUILD_VERSION
+            if length < 24 or found:
+                raise ValueError("Invalid iOS build version")
+            actual, min_os, _, tools = struct.unpack_from("<4I", image, offset + 8)
+            if actual != platform or min_os > minimum or length != 24 + tools * 8:
+                raise ValueError("Unexpected iOS build target or minimum OS")
+            found = True
+        elif cmd in (0xC, 0x8000001F, 0x80000023):  # required, re-exported or upward dylib
+            if length < 24:
+                raise ValueError("Truncated iOS library command")
+            start = struct.unpack_from("<I", image, offset + 8)[0]
+            if not 24 <= start < length:
+                raise ValueError("Invalid iOS library name")
+            name, nul, _ = image[offset + start:offset + length].partition(b"\0")
+            if not name or not nul:
+                raise ValueError("Invalid iOS library name")
+            # Only these references are unambiguously local to the main
+            # executable. System libraries and @rpath require the Apple loader.
+            if name.startswith((b"@executable_path/", b"@loader_path/")):
+                local = name.split(b"/", 1)[1].decode("utf-8")
+                if app + local not in members:
+                    raise ValueError("Missing required iOS application library")
+        offset += length
+    if offset != end or not found:
+        raise ValueError("Missing iOS build platform")
+
+
+def verify_product_archive(path: Path, target: dict, assets: list[Path]) -> None:
+    """Check the actual archived executable against trusted release inputs."""
+    device = target["package_format"] == "ipa-unsigned"
+    arch = target["arch"].removesuffix("-sim").removesuffix("-device")
+    app = "Payload/Cavetto.app/" if device else "Cavetto.app/"
+    if not path.is_file():
+        raise ValueError("Missing iOS archive")
+    with zipfile.ZipFile(path) as archive:
+        files, directories = set(), set()
+        for member in archive.infolist():
+            directory = member.is_dir()
+            name = member.filename.removesuffix("/")
+            mode = stat.S_IFMT(member.external_attr >> 16)
+            if (name in files or name in directories or "\\" in name
+                    or any(part in ("", ".", "..") for part in name.split("/"))
+                    or not (name.startswith(app) or (directory and app.startswith(name + "/")))):
+                raise ValueError("Invalid or duplicate iOS archive member")
+            if directory:
+                if mode not in (0, stat.S_IFDIR) or member.file_size:
+                    raise ValueError("Invalid iOS archive directory")
+                directories.add(name)
+            else:
+                if mode not in (0, stat.S_IFREG) or not member.file_size:
+                    raise ValueError("Invalid iOS archive file")
+                files.add(name)
+        if any(str(parent) in files for name in files | directories for parent in Path(name).parents):
+            raise ValueError("Conflicting iOS archive paths")
+        plist, executable = app + "Info.plist", app + "Cavetto"
+        if not {plist, executable} <= files:
+            raise ValueError("Missing iOS launch metadata or executable")
+        if not (archive.getinfo(executable).external_attr >> 16) & 0o111:
+            raise ValueError("iOS entry is not executable")
+        ios_bundle.check_launch(archive.read(plist), "Cavetto", BUNDLE_ID, device=device)
+        image = archive.read(executable)
+        verify_image(image, arch, assets)
+        check_target(image, device, app, files)
+        for name in files - {plist, executable}:
+            with archive.open(name) as stream:
+                while stream.read(1024 * 1024):
+                    pass  # Stream through EOF to check the member CRC.
 
 
 def package(executable: Path, target: dict, out: Path, assets: list[Path]) -> Path:
@@ -78,7 +175,7 @@ def package(executable: Path, target: dict, out: Path, assets: list[Path]) -> Pa
         for entry in sorted(app.rglob("*")):
             if entry.is_file():
                 archive.write(entry, entry.relative_to(out))
-    verify_ios_archive(path, [arch], BUNDLE_ID)
+    verify_product_archive(path, target, assets)
     return path
 
 
@@ -89,7 +186,23 @@ def main() -> None:
     parser.add_argument("--assets-only", action="store_true", help="Build and check release JS only")
     parser.add_argument("--smoke", action="store_true",
                         help="Install and check the ARM64 Simulator archive on a disposable iPhone")
+    parser.add_argument("--verify-archive", type=Path, metavar="ARCHIVE",
+                        help="Check an existing product IPA or simulator ZIP without building or signing")
+    parser.add_argument("--assets-root", type=Path, metavar="ROOT",
+                        help="Trusted matching release root with dist/ and apps/foundation/ (default: repository)")
     args = parser.parse_args()
+    if args.verify_archive is not None:
+        if args.smoke or args.assets_only or args.out is not None:
+            parser.error("--verify-archive cannot build, install or write output")
+        try:
+            assets = release_inputs(args.assets_root or ROOT)
+            verify_product_archive(args.verify_archive, TARGETS[args.target], assets)
+        except (ValueError, OSError, zipfile.BadZipFile, RuntimeError, struct.error, EOFError, zlib.error) as exc:
+            parser.exit(1, f"CAVETTO_IOS_ARCHIVE_REJECTED:{exc}\n")
+        print(f"CAVETTO_IOS_ARCHIVE_VERIFIED:{args.target} (structure and assets only)")
+        return
+    if args.assets_root is not None:
+        parser.error("--assets-root requires --verify-archive")
     if args.smoke and (args.target != "ios-arm64-sim" or args.assets_only):
         parser.error("--smoke requires the full ios-arm64-sim build")
     if not args.assets_only and (sys.platform != "darwin" or not shutil.which("xcrun")):
