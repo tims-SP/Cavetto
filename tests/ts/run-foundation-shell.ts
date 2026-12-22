@@ -1046,3 +1046,6 @@ console.log("FOUNDATION_SHELL_NAVIGATION_OK");
 await import("./run-reader-progress.js");
 // L37: keep the Reader source-entry busy contract on the compiled gate.
 await import("./run-reader-busy.js");
+
+// L51: exercise duplicate and failed OPML imports through the compiled Reader.
+await import("./run-reader-opml-history.js");
