@@ -500,3 +500,6 @@ mod tests {
         ));
     }
 }
+
+#[cfg(target_os = "android")]
+pub use file_dialog::android as android_file_dialog;

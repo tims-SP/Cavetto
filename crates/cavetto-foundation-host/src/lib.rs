@@ -13,6 +13,8 @@ use cavetto_core::{
 };
 #[cfg(target_os = "android")]
 mod android_camera;
+#[cfg(target_os = "android")]
+mod android_document;
 mod feed;
 mod generation;
 mod library;
