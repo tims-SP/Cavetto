@@ -3,14 +3,13 @@
 //! Activity summary to a task. This never authorizes a save or a retry.
 
 use super::{
-    access_stamp, read_record, reconcile,
+    read_record, reconcile,
     storage::{self, Receipt},
     SaveError, Status, TaskId, MAX_RECORD_BYTES,
 };
 use crate::{
-    provider_access::Link,
     workspace::{ActivityWatch, Section},
-    Workspace, APPS, BOARD, FILES,
+    Workspace, APPS, FILES,
 };
 use cavetto_core::tasks::{Snapshot, TaskCursor, Watch};
 use serde::{Deserialize, Serialize};
@@ -149,7 +148,6 @@ impl Workspace {
         );
         self.receipt = Some(Receipt::Unknown);
         if !(followed || rechecking)
-            || !self.provider_allowed(Link::Save)
             || self.root != self.core.home_root()
             || !self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
         {
@@ -165,15 +163,7 @@ impl Workspace {
         let Some(expected) = binding.access.clone() else {
             return;
         };
-        let authorized = |app: &Self| {
-            access_stamp(
-                &app.core,
-                &app.apps[&BOARD].subject,
-                &app.apps[&FILES].subject,
-            )
-            .is_some_and(|actual| actual == expected)
-        };
-        if !authorized(self) {
+        if self.save_recovery_access().as_ref() != Some(&expected) {
             return;
         }
         let verified = reconcile(&self.root, record);
@@ -183,7 +173,7 @@ impl Workspace {
             bytes,
         } = verified
         {
-            if authorized(self) && self.provider_allowed(Link::Save) {
+            if self.save_recovery_access().as_ref() == Some(&expected) {
                 #[cfg(test)]
                 AFTER_BOUND_VERIFICATION.with(|hook| {
                     if let Some(exit) = hook.take() {

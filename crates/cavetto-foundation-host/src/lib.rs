@@ -43,7 +43,7 @@ pub use feed::ReaderPoll;
 pub use provider_access::ProviderAccessRequest;
 use providers::{BooksState, HomeState, ImagesState, VideosState};
 use reading::{reader_article, BoardState, Position};
-use save::{queue_save, queue_save_with_storage, receipt_from_status, reconcile_startup_receipt};
+use save::{queue_save_with_storage, receipt_from_status, reconcile_startup_receipt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -2378,12 +2378,18 @@ impl Workspace {
                 } else {
                     Folder::Archive
                 };
-                let queued = if picker.source_storage.is_some() {
-                    queue_save_with_storage(&mut self.core, &board_sub, &files_provider, picker.storage,
-                        &self.root, folder, data, picker.source_storage)
-                } else {
-                    queue_save(&mut self.core, &board_sub, &files_provider, picker.storage, &self.root, folder, data)
-                };
+                let recovery_access = self.save_recovery_access();
+                let queued = queue_save_with_storage(
+                    &mut self.core,
+                    &board_sub,
+                    &files_provider,
+                    picker.storage,
+                    &self.root,
+                    folder,
+                    data,
+                    picker.source_storage,
+                    recovery_access,
+                );
                 let (task_id, rel_file) = match queued {
                     Ok(job) => job,
                     Err(reason) => {

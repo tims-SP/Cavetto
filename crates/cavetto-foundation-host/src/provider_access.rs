@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 const VERSION: u32 = 1;
-const POLICY_VERSION: u32 = 2;
+const POLICY_VERSION: u32 = 3;
 const DENIED: &str = "provider access request expired or unavailable";
 const POLICY_LIMIT: u64 = 8192;
 
@@ -228,12 +228,24 @@ impl Rule {
     }
 }
 
+// Capture the Core caller generation when issuing an approval. Within that
+// generation, each new Save approval advances the sequence.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SaveApproval {
+    incarnation: String,
+    sequence: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Policy {
     version: u32,
     collect: Rule,
     save: Rule,
+    // Retain the sequence even while Save is revoked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    save_approval: Option<SaveApproval>,
     #[serde(default = "revoked_rule")]
     books_collect: Rule,
 }
@@ -249,6 +261,21 @@ impl Policy {
         }
     }
 
+    fn issue_save_approval(&mut self, caller: &Subject) -> Result<(), String> {
+        let incarnation = caller.generation();
+        let sequence = self
+            .save_approval
+            .as_ref()
+            .filter(|previous| previous.incarnation == incarnation)
+            .map_or(Some(1), |previous| previous.sequence.checked_add(1))
+            .ok_or(DENIED)?;
+        self.save_approval = Some(SaveApproval {
+            incarnation: incarnation.to_owned(),
+            sequence,
+        });
+        Ok(())
+    }
+
     fn path(core: &Core) -> PathBuf {
         core.spaces()
             .system_root
@@ -262,7 +289,7 @@ impl Policy {
             return Ok(None);
         };
         let policy = serde_json::from_slice::<Self>(&bytes).map_err(|e| e.to_string())?;
-        if policy.version != 1 && policy.version != POLICY_VERSION {
+        if !matches!(policy.version, 1 | 2 | POLICY_VERSION) {
             return Err(DENIED.into());
         }
         Ok(Some(policy))
@@ -305,6 +332,7 @@ impl ProviderAccess {
             version: POLICY_VERSION,
             collect: Rule::Revoked,
             save: Rule::Revoked,
+            save_approval: None,
             books_collect: Rule::Revoked,
         });
         policy.version = POLICY_VERSION;
@@ -326,6 +354,9 @@ impl ProviderAccess {
             let default_grant = initial && link != Link::BooksCollect && (link != Link::Save || connection.exact_save(core)?);
             if default_grant || *rule == expected {
                 *rule = expected;
+                if link == Link::Save && policy.save_approval.is_none() {
+                    policy.issue_save_approval(&connection.caller)?;
+                }
                 grants.push(connection);
             } else {
                 *rule = Rule::Revoked;
@@ -370,6 +401,21 @@ impl Workspace {
     pub(super) fn provider_allowed(&mut self, link: Link) -> bool {
         self.connection(link)
             .is_ok_and(|connection| connection.allowed(&mut self.core))
+    }
+
+    pub(super) fn save_recovery_approval(&mut self) -> Option<SaveApproval> {
+        if !self.provider_allowed(Link::Save) {
+            return None;
+        }
+        let policy = self.access.policy.as_ref()?;
+        let stored = Policy::load(&self.core).ok()??;
+        if !matches!(policy.save, Rule::Allowed(_))
+            || policy.save != stored.save
+            || policy.save_approval != stored.save_approval
+        {
+            return None;
+        }
+        stored.save_approval
     }
 
     // Mobile hosts can expose built-in article links independently of desktop role management.
@@ -545,6 +591,9 @@ impl Workspace {
         }
         self.access.dismiss();
         let grant = request.allow();
+        if grant && link == Link::Save {
+            policy.issue_save_approval(&request.connection.caller)?;
+        }
         *policy.rule(link) = if grant {
             Rule::current(runtime, &self.apps, link)?
         } else {
