@@ -334,6 +334,7 @@ const STATE_PATHS = {
   "home.json": ["sandboxes", "home", "business", "home.json"],
   "home.previous.json": ["sandboxes", "home", "business", "home.previous.json"],
   "images.json": ["sandboxes", "images", "business", "images.json"],
+  "images.export.json": ["sandboxes", "images", "business", "images.export.json"],
   "books.json": ["sandboxes", "books", "business", "books.json"],
   "books.previous.json": ["sandboxes", "books", "business", "books.previous.json"],
   "books.damaged.json": ["sandboxes", "books", "business", "books.damaged.json"],
@@ -1716,6 +1717,42 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return {status:"unknown"};
   }
   const mediaSnapshots = new Map();
+  // Keep each fallback in its provider's sandbox. Only a verified export
+  // whose index commit failed needs a separate record.
+  const mediaRecoveryKeys = new Map([[indexes.images, "images.export.json"]]);
+  const snapshotDigest = key => digest(new TextEncoder().encode(JSON.stringify(mediaSnapshots.get(key))));
+  async function rememberMediaExport(key, receipt) {
+    const destination = mediaRecoveryKeys.get(key);
+    if (!destination || receipt?.status !== "saved" || !mediaSnapshots.get(key)) return false;
+    try {
+      const {file, bytes, sha256, copyOf} = receipt;
+      await library.store(destination, {index:await snapshotDigest(key), file, bytes, sha256, copyOf}, 1024);
+      return true;
+    } catch {
+      // Storage can also reject this small record. Leave the export untouched.
+      return false;
+    }
+  }
+  async function recoverMediaExport(key, value) {
+    const source = mediaRecoveryKeys.get(key);
+    if (!source) return;
+    try {
+      const proof = await library.read(source, null, 1024);
+      if (proof === null) return;
+      if (!mediaMap(proof) || typeof proof.index !== "string" || !/^[a-f0-9]{64}$/.test(proof.index)) {
+        return {...value, receipt:{status:"unknown"}, status:unconfirmed};
+      }
+      if (proof.index !== await snapshotDigest(key)) return;
+      const checked = await mediaExportReceipt(key, value, proof);
+      if (checked.status === "saved") {
+        return {...value, receipt:{...checked, status:"recovered", warning:"index_update_failed"},
+          status:"Content verified. Original export unconfirmed."};
+      }
+    } catch {
+      // An unreadable proof must not disable the library or revive an old success.
+    }
+    return {...value, receipt:{status:"unknown"}, status:unconfirmed};
+  }
   async function loadMedia(key) {
     const empty = key === "images.json" ? {items:[], selected:null, status:"", receipt:null} :
       key === "books.json" ? {shelf:[], current:null, positions:{}, bookmarks:{}, annotations:{}, excerpts:[], status:"", receipt:null} :
@@ -1736,6 +1773,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           value.playing = false;
           if (value.status === "Playing") value.status = "Paused";
         } else if (value) {
+          const recovered = await recoverMediaExport(key, value);
+          if (recovered) return recovered;
           const prior = value.receipt;
           if (prior?.status === "saved") {
             value.receipt = await mediaExportReceipt(key, value, prior);
@@ -1758,12 +1797,21 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (key === "books.json") {
         await library.compareAndStore(key, mediaSnapshots.get(key), next, MEDIA_LIMITS[key]);
         mediaSnapshots.set(key, structuredClone(next));
+      } else if (key === indexes.images) {
+        // Identical edits made later must not resurrect an earlier recovery.
+        const committed = {...next, indexRevision:crypto.randomUUID()};
+        await library.store(key, committed, MEDIA_LIMITS[key]);
+        mediaSnapshots.set(key, committed);
       } else await library.store(key, next, MEDIA_LIMITS[key]);
       return next;
     } catch {
       // A Home export is an independent commit. Report it without claiming
       // that the index was updated or attempting to delete a user file.
       const exported = next.receipt?.status === "saved";
+      if (exported && mediaRecoveryKeys.has(key) && !await rememberMediaExport(key, next.receipt)) {
+        return {...previous, receipt:next.receipt,
+          status:"Export saved. Could not update the library index or keep the receipt."};
+      }
       if (next.receipt?.status === "unknown") {
         return {...previous, receipt:next.receipt, status:unconfirmed + " Could not update the library index."};
       }
@@ -2214,6 +2262,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else {
       cachedPreview = undefined;
     }
+    let available;
+    try {
+      available = await library.scanHome(IMAGE_EXT, IMAGE_LIMIT);
+    } catch (error) {
+      // A revoked destination may also block enumeration of import candidates.
+      if (error?.name !== "NotAllowedError" && error?.name !== "SecurityError") throw error;
+      available = [];
+      status = images.receipt?.status === "unknown" ? unconfirmed : "Check access to images in Home.";
+    }
     return {
       items:images.items.map(item => ({
         id:item.id, name:item.name, meta:item.meta, edits:item.edits,
@@ -2221,7 +2278,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         favorite:item.favorite, hidden:item.hidden, tags:item.tags,
         labels:[item.favorite && "Favorite", item.hidden && "Hidden", ...item.tags.map(t => "Tag · " + t)].filter(Boolean).join("    "),
       })),
-      available:await library.scanHome(IMAGE_EXT, IMAGE_LIMIT),
+      available,
       selected:images.selected, status, receipt:images.receipt,
     };
   }
