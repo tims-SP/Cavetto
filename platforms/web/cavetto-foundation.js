@@ -2252,7 +2252,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const bookDigest = value => digest(new TextEncoder().encode(JSON.stringify(value)));
   async function checkedBooks(value) {
     if (!validMediaIndex(indexes.books, value)) return null;
-    const payload = {...bookPayload(value), available:await library.scanHome(BOOK_EXT, BOOK_LIMIT)};
+    const payload = bookPayload(value);
+    try {
+      payload.available = await library.scanHome(BOOK_EXT, BOOK_LIMIT);
+    } catch (error) {
+      // A denied Home candidate must not block an already validated private shelf.
+      if (!["NotAllowedError", "SecurityError", "NotReadableError"].includes(error?.name)) throw error;
+    }
     if (recentImport && payload.available.includes(recentImport)) payload.recentImport = recentImport;
     // Include repeated fields, the import hint and theme in the Worker limit.
     return vms[6].fitsMailbox({message:stateMessage(payload)}) ? payload : null;
