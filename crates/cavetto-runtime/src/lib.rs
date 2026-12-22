@@ -8346,13 +8346,17 @@ mod tests {
         let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
         let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
         let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
-        let sess = SessionState::new("cavetto", "linux-x64", "app-s5", "solid", "debug");
+        let mut sess = SessionState::new("cavetto", "linux-x64", "app-s5", "solid", "debug");
         let expected_png = VisualMockHost::make_png([30, 120, 220, 255], 32, 32);
         let broken_png = VisualMockHost::make_png([240, 20, 20, 255], 32, 32);
         let host = Arc::new(VisualMockHost {
             inner: MockHost::new(true),
             png: StdMutex::new(expected_png.clone()),
         });
+        // The fixture Host and Runtime must describe the same target identity.
+        let target = host.target_descriptor();
+        sess.session_id = target.session_id;
+        sess.generation_id = target.generation_id;
         let rt = CavettoRuntime::new(sess, store, perms, net, caps, host.clone());
         let lease = rt.handle_request(RuntimeRequest {
             request_id: "s5-lease".into(),
