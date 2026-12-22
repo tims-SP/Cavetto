@@ -114,7 +114,7 @@ export function Collapsible(props: CollapsibleProps) {
   };
   return (
     <column id={props.id} gap={4}>
-      <button variant="ghost" onClick={toggle}>{props.title || "Toggle"}</button>
+      <button variant="ghost" expanded={isOpen()} onClick={toggle}>{props.title || "Toggle"}</button>
       <Show when={isOpen() === true}>{props.children}</Show>
     </column>
   );
