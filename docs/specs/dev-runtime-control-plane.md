@@ -148,7 +148,7 @@ cavetto-dev golden diff \
 
 ### 3.1 对象展开与变更历史
 
-先用 `inspect catalog` 找模块，再用 `inspect read <moduleId>` 取得 `root_handle_id`。`inspect expand <handleId>` 返回 `data.page`，其中 `total_items` 是当前句柄快照的条目总数，`offset` 是从零开始的首项位置，`limit` 是限制后的请求页长。省略参数时从第 0 项取 50 项；Runtime 将显式页长限制在 1–100。超过末尾得到空页。属性名与数组下标按句柄保存的快照分页，不随下一次模块发布重新定位。
+先用 `inspect catalog` 找模块，并可从模块摘要取得 `root_handle_id`；`inspect read <moduleId>` 返回 `data.value`，对象或数组可从其中的 `handle_id` 取得可展开句柄。`inspect expand <handleId>` 返回 `data.page`，其中 `total_items` 是当前句柄快照的条目总数，`offset` 是从零开始的首项位置，`limit` 是限制后的请求页长。省略参数时从第 0 项取 50 项；Runtime 将显式页长限制在 1–100。超过末尾得到空页。属性名与数组下标按句柄保存的快照分页，不随下一次模块发布重新定位。
 
 ```sh
 cavetto-dev inspect expand h-current --offset 0 --limit 50
