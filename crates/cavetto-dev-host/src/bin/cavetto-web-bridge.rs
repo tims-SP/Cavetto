@@ -2217,6 +2217,36 @@ fn preview_requests_are_bound_to_the_page_and_fixture_commands_are_separate() {
 }
 
 #[test]
+fn expired_recording_start_result_cannot_revive_a_revoked_capture_epoch() {
+    let driver=Arc::new(WebProxyHostDriver {project:None,build_profile:"debug".into(),
+        shared:Arc::new((Mutex::new(SharedWebState::default()),Condvar::new())),
+        cmd_notify:Arc::new(Notify::new()),framework:"solid".into(),session_id:"test".into(),process_id:"test".into()});
+    driver.shared.0.lock().recording_capture=Some(recording::CaptureEpoch {id:"rec-timeout".into(),
+        artifact_digest:"a".repeat(64),generation:1,page_boot_id:"page".into()});
+    let pending=driver.clone();
+    let request=std::thread::spawn(move || {
+        let result=pending.queue_and_wait("recording_capture",json!({"action":"start","recordingId":"rec-timeout"}),Duration::from_millis(500));
+        if result.is_err() {pending.clear_recording_input_capture();}
+        result
+    });
+    let command={
+        let mut state=driver.shared.0.lock();let deadline=Instant::now()+Duration::from_secs(1);
+        while state.pending_cmds.is_empty() {
+            assert!(Instant::now()<deadline,"recording command was not queued");
+            driver.shared.1.wait_until(&mut state,deadline);
+        }
+        let command=state.pending_cmds.pop_front().unwrap();
+        state.in_flight.insert(command.cmd_id.clone());command
+    };
+    assert!(request.join().unwrap().is_err());
+    let mut state=driver.shared.0.lock();assert!(state.recording_capture.is_none());
+    let reply=BridgeCmdResult {cmd_id:command.cmd_id,ok:true,error:None,
+        data:json!({"recordingId":"rec-timeout","artifactDigest":"a".repeat(64)})};
+    assert!(!state.accept_result(&cavetto_runtime::InspectorRegistry::new(),reply,"late".into()));
+    assert!(state.recording_capture.is_none());assert!(state.cmd_results.is_empty());
+}
+
+#[test]
 fn retrying_a_result_does_not_repeat_the_reload_or_resurrect_a_consumed_reply() {
     let mut state = SharedWebState::default();
     let registry = cavetto_runtime::InspectorRegistry::new();

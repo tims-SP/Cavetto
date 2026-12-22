@@ -6710,6 +6710,12 @@ mod tests {
         let start=call("record.start",json!({}),epoch);assert_eq!(start["ok"],true);
         let id=start["data"]["recording"]["recording_id"].as_str().unwrap();
         assert_eq!(call("host.input",json!({"targetId":"save-btn","action":"click"}),epoch)["ok"],true);
+        for method in ["ui.capture_frame","capture.render","capture.annotated"] {
+            let request=RuntimeRequest{request_id:Uuid::new_v4().to_string(),principal_id:"managed".into(),
+                lease_epoch:epoch,method:method.into(),params:json!({})};
+            assert!(rt.begin_recording_capture(&request).is_none(),
+                "managed deliveries are not committed journal cursors until stop; captures stay unlinked");
+        }
         assert_eq!(call("record.ingest",json!({}),epoch)["error"]["code"],"UNSUPPORTED_RECORDING_BOUNDARY");
         assert_eq!(call("framework.invoke",json!({"targetId":"save-btn","action":"click"}),epoch)["error"]["code"],"UNSUPPORTED_RECORDING_BOUNDARY");
         assert_eq!(call("record.stop",json!({}),epoch)["ok"],true);
