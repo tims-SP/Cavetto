@@ -316,7 +316,8 @@ start<FileState>({ files: [] }, (state, request) => {
             return "Choose Cavetto Home or WebDAV.";
           }
           return (
-            <column id="save-picker" focusScope={true} onDismiss={() => finish("cancel")}
+            <column id="save-picker" focusScope={true} focusable={true} tabIndex={-1}
+              onDismiss={() => finish("cancel")}
               gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
               <Heading id="picker-title" level={3}>{"Save “" + current.title + "”" + (offer ? "" : " in Cavetto Home")}</Heading>
               <label id="save-destination-scope" role="status" width="full" color={theme().muted} fontSize={13}>
