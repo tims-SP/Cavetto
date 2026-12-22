@@ -1,6 +1,7 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md (CON-DEV-RUNTIME, CTR-DEV-RUNTIME-DESIGN, CTR-AGENT-OP-0.2)
 //! `cavetto-dev` CLI: unified developer & agent control surface over the Runtime protocol.
 
+mod inspect;
 mod package;
 mod png_output;
 mod motion_baseline;
@@ -242,8 +243,8 @@ enum Cmd {
         max_mismatch_ratio: f64,
     },
     Inspect {
-        sub: String, // catalog | read | expand | history
-        target: Option<String>,
+        #[command(flatten)]
+        args: inspect::Arguments,
     },
     /// Inspect and control a live debugger. Use detach to clear breakpoints and release a pause.
     Debug {
@@ -1314,12 +1315,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
             }
             Ok(res)
         }
-        Cmd::Inspect { sub, target } => match sub.as_str() {
-            "catalog" => rpc(cli, "inspect.catalog", json!({})),
-            "read" => rpc(cli, "inspect.read", json!({ "moduleId": target })),
-            "expand" => rpc(cli, "inspect.expand", json!({ "handleId": target })),
-            "history" => rpc(cli, "inspect.history", json!({ "moduleId": target })),
-            other => Err(format!("unknown inspect subcommand '{other}'")),
+        Cmd::Inspect { args } => {
+            let (method, params) = args.request()?;
+            rpc(cli, method, params)
         },
         Cmd::Dev {
             sub,
