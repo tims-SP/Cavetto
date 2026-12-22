@@ -247,6 +247,30 @@ function verifyReader() {
   assert.deepEqual(local.warnings, []);
 }
 
+function sameTitleActions() {
+  const { update, operations, act, contains, warnings } = provider("staging-board");
+  const first = { title: "Project log", id: "a".repeat(64), canRead: true };
+  const second = { ...first, id: "a".repeat(16) + "b".repeat(48) };
+  update({ items: [first, second] });
+  const controls = ["board-remove", "save-as", "board-read"].map(id => {
+    const handle = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === id)?.[1];
+    assert.equal(typeof handle, "number");
+    return { id, handle: Number(handle) };
+  });
+  act("board-next", null);
+  for (const { id, handle } of controls) act(id, null, handle);
+  act("board-remove", { action: "remove", id: second.id });
+  act("board-prev", null);
+  assert.ok(contains(first.id.slice(0, 17) + " · Project log"));
+  act("board-next", null);
+  assert.ok(contains(second.id.slice(0, 17) + " · Project log"));
+  update({ items: [second] });
+  assert.ok(contains("Project log"));
+  assert.deepEqual(warnings, []);
+}
+
+sameTitleActions();
+
 function verifyBoard() {
   const { update, act, warnings, created } = provider("staging-board");
   update({ unavailable: true, items: [] });

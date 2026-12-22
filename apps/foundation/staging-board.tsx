@@ -47,6 +47,18 @@ start<BoardState>({ items: [] }, (state, request) => {
     return Math.max(0, items.findIndex(entry => entry.id === selected.id));
   };
   const item = () => state().items[position()];
+  // Use the same digest prefix as the exported filename. Extend it only
+  // when two different references would still be indistinguishable.
+  function referenceTitle(entry: BoardItem | undefined) {
+    if (!entry) return "";
+    const others = state().items.filter(other => other.title === entry.title && other.id !== entry.id);
+    if (!others.length) return entry.title;
+    let length = 16;
+    while (length < entry.id.length && others.some(other => other.id.startsWith(entry.id.slice(0, length)))) {
+      length++;
+    }
+    return entry.id.slice(0, length) + " · " + entry.title;
+  }
   const previousRequest = createMemo(() => {
     const id = lastRequest();
     if (!id || id === item()?.id || state().unavailable || state().saveBlocked) return;
@@ -133,30 +145,35 @@ start<BoardState>({ items: [] }, (state, request) => {
                 </row>
                 <Show when={titles() && hasTitles()}>
                   <WorkList id="board" items={state().items} selected={item()}
-                    title={(entry: BoardItem) => entry.title} placeholder="Search collected titles" onPick={choose} />
+                    title={referenceTitle} placeholder="Search collected titles" onPick={choose} />
                 </Show>
               </column>
             </Show>
             <column width={368} flexGrow={3} flexShrink={1} minWidth={236} gap={12} padding={2}>
               <label id="board-title" selectable={item()?.canRead === true}
                 width="full" color={theme().ink} fontWeight="bold" fontSize={24}>
-                {item()?.title}
+                {referenceTitle(item())}
               </label>
-              <row flexWrap={true} gap={8} align="center" justify="between">
-                {/* Each connection retires its own button without resetting the selected reference. */}
-                <Show when={item()?.canRead === true ? "ready" : "blocked"} keyed>
-                  {access => (
-                    <Action id="board-read" disabled={access === "blocked"}
-                      onClick={() => { const entry = item(); if (entry) readCollected(entry); }}>Open in Reader</Action>
-                  )}
-                </Show>
-                <Show when={state().saveBlocked ? "blocked" : "ready"} keyed>
-                  {access => (
-                    <Action id="save-as" primary disabled={access === "blocked"} onClick={saveAs}>Save as…</Action>
-                  )}
-                </Show>
-                <Action id="board-remove" danger onClick={() => request("remove", { id: item()?.id })}>Remove from board</Action>
-              </row>
+              {/* Retire all action nodes when the selected reference changes. */}
+              <Show when={item()?.id} keyed>
+                {id => (
+                  <row flexWrap={true} gap={8} align="center" justify="between">
+                    {/* Each connection retires its own button without resetting the selected reference. */}
+                    <Show when={item()?.canRead === true ? "ready" : "blocked"} keyed>
+                      {access => (
+                        <Action id="board-read" disabled={access === "blocked"}
+                          onClick={() => { const entry = item(); if (entry) readCollected(entry); }}>Open in Reader</Action>
+                      )}
+                    </Show>
+                    <Show when={state().saveBlocked ? "blocked" : "ready"} keyed>
+                      {access => (
+                        <Action id="save-as" primary disabled={access === "blocked"} onClick={saveAs}>Save as…</Action>
+                      )}
+                    </Show>
+                    <Action id="board-remove" danger onClick={() => request("remove", { id })}>Remove from board</Action>
+                  </row>
+                )}
+              </Show>
               <Show when={item()?.canRead !== true}>
                 <label id="read-unavailable" width="full" color={theme().muted}>
                   {item()?.canRead === false && !state().saveBlocked
