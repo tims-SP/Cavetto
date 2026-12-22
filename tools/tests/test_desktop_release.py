@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from tools import verify_package as verify
+from tools.tests.test_macos_package import macho, universal
 
 
 def pe(cpu=0x8664, flags=2):
@@ -17,17 +18,6 @@ def pe(cpu=0x8664, flags=2):
     struct.pack_into("<I", data, 60, 128)
     struct.pack_into("<4sHH12xHHH", data, 128, b"PE\0\0", cpu, 1, 240, flags, 0x20B)
     return bytes(data)
-
-
-def macho(cpu):
-    return struct.pack("<8I", 0xFEEDFACF, cpu, 0, 2, 1, 8, 0, 0) + bytes(8)
-
-
-def universal():
-    return (struct.pack(">II", 0xCAFEBABE, 2)
-            + struct.pack(">5I", 0x01000007, 0, 48, 40, 3)
-            + struct.pack(">5I", 0x0100000C, 0, 88, 40, 3)
-            + macho(0x01000007) + macho(0x0100000C))
 
 
 class DesktopReleaseTest(unittest.TestCase):
@@ -82,6 +72,12 @@ class DesktopReleaseTest(unittest.TestCase):
         info["CFBundleIdentifier"] = "app.cavetto.devhost"
         self.plist.write_bytes(plistlib.dumps(info))
         with self.assertRaisesRegex(ValueError, "Info.plist"):
+            verify.verify_desktop_dir(self.app, "macos", ["arm64"])
+
+    def test_macos_requires_a_platform_load_command(self):
+        uuid_command = struct.pack("<II16x", 0x1B, 24)  # LC_UUID
+        self.mac.write_bytes(macho(0x0100000C, uuid_command))
+        with self.assertRaisesRegex(ValueError, "Expected macOS platform in Mach-O"):
             verify.verify_desktop_dir(self.app, "macos", ["arm64"])
 
     @unittest.skipIf(sys.platform == "win32", "POSIX executable mode")
