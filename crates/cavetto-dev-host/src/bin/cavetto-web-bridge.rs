@@ -15,7 +15,7 @@ mod scroll;
 mod telemetry;
 
 use clap::Parser;
-use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
+use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor, RecordingInputMode};
 use cavetto_runtime::{
     CavettoRuntime, DebugTargetDescriptor, HostDriver, OperationStage,
     OperationTracker, SessionState, StageStatus,
@@ -128,8 +128,8 @@ struct SharedWebState {
     pending_pause_for_runtime: Option<(String, Vec<Value>)>,
     host_errors: VecDeque<Value>,
     host_overrides: BTreeMap<String, Value>,
-    recording_events: VecDeque<Value>,
     recording_input: Option<(u64, Vec<cavetto_scene_mutation::contract::HostEvent>)>,
+    recording_capture: Option<recording::CaptureEpoch>,
 }
 
 impl SharedWebState {
@@ -211,8 +211,8 @@ impl Default for SharedWebState {
             pending_pause_for_runtime: None,
             host_errors: VecDeque::new(),
             host_overrides: BTreeMap::new(),
-            recording_events: VecDeque::new(),
             recording_input: None,
+            recording_capture: None,
         }
     }
 }
@@ -261,7 +261,7 @@ impl WebProxyHostDriver {
 
     fn queue_and_wait(&self, cmd_type: &str, mut payload: Value, timeout: Duration) -> Result<Value, String> {
         let cmd_id = format!("cmd-{}", uuid::Uuid::new_v4());
-        if matches!(cmd_type, "host_input" | "dispatch_events") {
+        if matches!(cmd_type, "host_input" | "dispatch_events" | "recording_capture") {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .map_err(|_| "invalid host clock")?;
             payload["dispatchUntilMs"] = json!((now + timeout).as_millis());
@@ -379,6 +379,63 @@ impl HostDriver for WebProxyHostDriver {
 
     fn active_recording_bundle(&self) -> Option<(cavetto_runtime::update::ArtifactManifest, Vec<u8>)> {
         self.project.as_ref()?.active_recording_bundle()
+    }
+
+    fn start_recording_input_capture(&self, recording_id: &str, artifact_digest: &str) -> Result<RecordingInputMode, String> {
+        let Some(project) = &self.project else { return Ok(RecordingInputMode::Legacy); };
+        let artifact = project.active_artifact().ok_or("no activated recording source")?;
+        if artifact.artifact_digest != artifact_digest { return Err("recording source changed before capture".into()); }
+        let origin = {
+            let mut state = self.shared.0.lock();
+            if state.project_frame().as_ref().and_then(|frame|frame["code_revision"].as_str()) != Some(artifact.code_revision.as_str()) {
+                return Err("recording source has no current frame".into());
+            }
+            let origin = state.input_origin(false)?;
+            state.recording_capture = Some(recording::CaptureEpoch {id:recording_id.into(),
+                artifact_digest:artifact_digest.into(),generation:state.generation,
+                page_boot_id:origin["pageBootId"].as_str().ok_or("missing recording page identity")?.into()});
+            origin
+        };
+        let response = self.queue_and_wait("recording_capture",
+            json!({"action":"start","recordingId":recording_id,"artifactDigest":artifact_digest,"origin":origin}),Duration::from_secs(8))?;
+        if response["recordingId"].as_str() != Some(recording_id)
+            || response["artifactDigest"].as_str() != Some(artifact_digest)
+            || project.active_artifact().is_none_or(|active|active.artifact_digest != artifact_digest) {
+            return Err("recording start fence identity mismatch".into());
+        }
+        Ok(RecordingInputMode::Managed)
+    }
+
+    fn recording_input_mode(&self) -> RecordingInputMode {
+        if self.shared.0.lock().recording_capture.is_some() {
+            RecordingInputMode::Managed
+        } else { RecordingInputMode::Legacy }
+    }
+
+    fn stop_recording_input_capture(&self, recording_id: &str) -> Result<Vec<Value>, String> {
+        let Some(project) = &self.project else { return Ok(Vec::new()); };
+        let (epoch,origin) = {
+            let state = self.shared.0.lock();
+            let epoch = state.recording_capture.as_ref().ok_or("no managed recording capture")?;
+            let origin = state.input_origin(false)?;
+            if epoch.id != recording_id || epoch.generation != state.generation
+                || origin["pageBootId"].as_str() != Some(epoch.page_boot_id.as_str()) {
+                return Err("recording stop fence identity mismatch".into());
+            }
+            (epoch.clone(),origin)
+        };
+        let response = self.queue_and_wait("recording_capture",
+            json!({"action":"stop","recordingId":recording_id,"artifactDigest":epoch.artifact_digest,"origin":origin}),Duration::from_secs(8))?;
+        if project.active_artifact().is_none_or(|active|active.artifact_digest != epoch.artifact_digest) {
+            return Err("recording source changed during capture".into());
+        }
+        recording::managed_entries(&response,recording_id,&epoch.artifact_digest)
+    }
+
+    fn clear_recording_input_capture(&self) {
+        let mut state = self.shared.0.lock();
+        state.recording_capture = None;
+        state.recording_input = None;
     }
 
     fn take_recording_input(&self, sequence: u64) -> Option<Value> {
@@ -937,11 +994,6 @@ impl HostDriver for WebProxyHostDriver {
         ))
     }
 
-    fn poll_recording_events(&self) -> Vec<Value> {
-        let mut g = self.shared.0.lock();
-        g.recording_events.drain(..).collect()
-    }
-
     fn storage_usage(&self) -> Result<Value, String> {
         if self.framework != "foundation" {
             return Err("UNSUPPORTED_CAPABILITY: storage.usage requires a Foundation workspace".into());
@@ -1434,16 +1486,16 @@ async fn handle_web_conn(
     }
 
     if method == "GET" && path_only == "/bridge/poll" {
-        let cmd = {
+        let (cmd, recording_capture_id) = {
             let mut g = shared.0.lock();
             g.last_browser_poll = Some(Instant::now());
             let command = g.pending_cmds.pop_front();
             if let Some(cmd) = &command {
                 g.in_flight.insert(cmd.cmd_id.clone());
             }
-            command
+            (command, g.recording_capture.as_ref().map(|epoch|epoch.id.clone()))
         };
-        let mut reply = json!({ "command": cmd });
+        let mut reply = json!({ "command": cmd, "recordingCaptureId":recording_capture_id });
         if let Some(stage) = access.project.as_ref().and_then(|p| p.watch.failure()) {
             reply["watchFailure"] = stage.into();
         }

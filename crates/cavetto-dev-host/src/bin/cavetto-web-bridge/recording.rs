@@ -2,6 +2,14 @@
 use cavetto_scene_mutation::contract::HostEvent;
 use serde_json::{Value, json};
 
+#[derive(Clone)]
+pub(super) struct CaptureEpoch {
+    pub(super) id: String,
+    pub(super) artifact_digest: String,
+    pub(super) generation: u64,
+    pub(super) page_boot_id: String,
+}
+
 pub(super) fn captured_events(response: &Value) -> Option<Vec<HostEvent>> {
     let raw = response.get("capturedEvents")?;
     let batch = raw.as_array()?;
@@ -24,6 +32,29 @@ pub(super) fn take_input(slot: &mut Option<(u64, Vec<HostEvent>)>, sequence: u64
     (actual == sequence).then(|| json!({"events":events}))
 }
 
+/// Validate the complete ordered private stream before admitting any prefix.
+pub(super) fn managed_entries(response: &Value, recording_id: &str, artifact_digest: &str) -> Result<Vec<Value>, String> {
+    if response["recordingId"].as_str() != Some(recording_id)
+        || response["artifactDigest"].as_str() != Some(artifact_digest) || !response["failure"].is_null() {
+        return Err("managed recording fence failed".into());
+    }
+    let batches = response["batches"].as_array().ok_or("missing recording batches")?;
+    if batches.len() > 1024 || response.to_string().len() > 4 * 1024 * 1024 {
+        return Err("managed recording exceeded its private buffer budget".into());
+    }
+    let mut total = 0;
+    batches.iter().map(|batch| {
+        let actor = batch["actor"].as_str().filter(|actor|matches!(*actor,"user"|"agent"))
+            .ok_or("invalid recording input actor")?;
+        let events = captured_events(&json!({"capturedEvents":batch["events"]}))
+            .ok_or("invalid managed input event batch")?;
+        total += events.len();
+        if total > 4096 { return Err("managed recording event budget exceeded".into()); }
+        Ok(json!({"family":"host_input","replay_policy":"deterministic",
+            "origin_actor":actor,"payload":{"events":events}}))
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,6 +62,23 @@ mod tests {
         json!({"capturedEvents":[{"event_id":1,"event_type":"click","target_node_id":2,
             "public_id":"increment","window_id":"web-main","scene_revision":1,"phase":"target",
             "pointer_capture":false,"sequence":1,"timestamp_monotonic_ns":1}]})
+    }
+
+    #[test]
+    fn managed_stream_keeps_mixed_actor_order_and_rejects_any_invalid_tail() {
+        let events = response()["capturedEvents"].clone();
+        let mut stream = json!({"recordingId":"rec-a","artifactDigest":"digest-a","failure":null,"batches":[
+            {"actor":"user","events":events},{"actor":"agent","events":events},
+            {"actor":"user","events":events}]});
+        let entries = managed_entries(&stream,"rec-a","digest-a").unwrap();
+        assert_eq!(entries.iter().map(|entry|entry["origin_actor"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["user","agent","user"]);
+        assert!(managed_entries(&stream,"retired","digest-a").is_err());
+        assert!(managed_entries(&stream,"rec-a","retired-digest").is_err());
+        stream["batches"][2]["events"] = json!([{}]);
+        assert!(managed_entries(&stream,"rec-a","digest-a").is_err());
+        stream["failure"] = json!("overflow");
+        assert!(managed_entries(&stream,"rec-a","digest-a").is_err());
     }
 
     #[test]

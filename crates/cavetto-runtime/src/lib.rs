@@ -649,6 +649,18 @@ impl CavettoRuntime {
         req: &RuntimeRequest,
     ) -> Result<(String, Value, Vec<Value>), (&'static str, String, bool)> {
         let p = &req.params;
+        if self.recording.is_recording()
+            && self.host.recording_input_mode() == protocol::RecordingInputMode::Managed
+            && minimum_role(req) >= LeaseRole::Controller
+            && !req.method.starts_with("replay.")
+            && !matches!(req.method.as_str(), "host.input" | "record.start" | "record.stop"
+                | "session.lease.acquire" | "session.lease.renew" | "session.lease.release" | "capture.annotated")
+        {
+            self.session.lock().require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                .map_err(|error| ("PERMISSION_DENIED",error,false))?;
+            return Err(("UNSUPPORTED_RECORDING_BOUNDARY",
+                "Stop managed input recording before a manual ingest or another mutating control boundary".into(),false));
+        }
         // A stop has one consumer. In particular, do not let a poll publish
         // new pause IDs while a controller is acknowledging the same stop.
         let _debug = if req.method.starts_with("debug.") {
@@ -1350,7 +1362,9 @@ impl CavettoRuntime {
                     }
                     payload
                 });
-                if self.recording.is_recording() {
+                if self.recording.is_recording()
+                    && self.host.recording_input_mode() != protocol::RecordingInputMode::Managed
+                {
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
                     let _ = self.recording.append_entry(
                         &rctx,
@@ -3603,6 +3617,12 @@ impl CavettoRuntime {
                     bundle_bytes.as_deref(),
                     seg_max,
                 ).map_err(|e| ("RECORDING_ERROR", e, false))?;
+                if self.host.start_recording_input_capture(&rec.recording_id, &rec.artifact_digest).is_err() {
+                    self.host.clear_recording_input_capture();
+                    self.recording.fail_recording(&ctx, "host_capture_start_failed")
+                        .map_err(|error| ("RECORDING_ERROR",error,false))?;
+                    return Err(("RECORDING_CAPTURE_FAILED", "Input capture could not start; recording finalized incomplete".into(),false));
+                }
                 Ok((format!("started recording '{}'", rec.recording_id), json!({ "recording": rec }), vec![]))
             }
             "record.ingest" => {
@@ -3636,14 +3656,26 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                for host_ev in self.host.poll_recording_events() {
+                let recording_id = self.recording.active_recording_id()
+                    .ok_or(("RECORDING_ERROR","NO_ACTIVE_RECORDING".into(),false))?;
+                let mut host_events = match self.host.stop_recording_input_capture(&recording_id) {
+                    Ok(events) => events,
+                    Err(_) => {
+                        self.host.clear_recording_input_capture();
+                        self.recording.fail_recording(&ctx,"host_capture_stop_failed")
+                            .map_err(|error| ("RECORDING_ERROR",error,false))?;
+                        return Err(("RECORDING_CAPTURE_FAILED","Input capture fence failed; recording finalized incomplete".into(),false));
+                    }
+                };
+                host_events.extend(self.host.poll_recording_events());
+                for host_ev in host_events {
                     let family: InputFamily = serde_json::from_value(
                         host_ev.get("family").cloned().unwrap_or_else(|| json!("host_input"))
                     ).unwrap_or(InputFamily::HostInput);
                     let policy: ReplayPolicy = serde_json::from_value(
                         host_ev.get("replay_policy").cloned().unwrap_or_else(|| json!("capture_result"))
                     ).unwrap_or(ReplayPolicy::CaptureResult);
-                    let _ = self.recording.append_entry(
+                    let appended = self.recording.append_entry(
                         &ctx,
                         family,
                         policy,
@@ -3653,8 +3685,16 @@ impl CavettoRuntime {
                         host_ev.get("expected_state_hash").and_then(Value::as_str).map(str::to_string),
                         host_ev.get("expected_scene_rev").and_then(Value::as_u64),
                     );
+                    if appended.is_err() {
+                        self.host.clear_recording_input_capture();
+                        self.recording.fail_recording(&ctx,"host_capture_persistence_failed")
+                            .map_err(|error| ("RECORDING_ERROR",error,false))?;
+                        return Err(("RECORDING_CAPTURE_FAILED","Captured input could not be persisted; recording finalized incomplete".into(),false));
+                    }
                 }
-                let rec = self.recording.stop_recording(&ctx).map_err(|e| ("RECORDING_ERROR", e, false))?;
+                let finalized = self.recording.stop_recording(&ctx);
+                self.host.clear_recording_input_capture();
+                let rec = finalized.map_err(|e| ("RECORDING_ERROR", e, false))?;
                 Ok((format!("stopped recording '{}' ({})", rec.recording_id, rec.completeness), json!({ "recording": rec }), vec![]))
             }
             "record.list" => {
@@ -5377,6 +5417,11 @@ mod tests {
         motion_snapshot_failure: bool,
         recording_source: Option<(ArtifactManifest,Vec<u8>)>,
         recording_input: Mutex<Option<(u64,Value)>>,
+        managed_capture: bool,
+        capture_active: Mutex<bool>,
+        capture_entries: Mutex<Vec<Value>>,
+        capture_start_failure: bool,
+        capture_stop_failure: bool,
     }
 
     impl MockHost {
@@ -5412,12 +5457,33 @@ mod tests {
                 motion_snapshot_failure: false,
                 recording_source: None,
                 recording_input: Mutex::new(None),
+                managed_capture: false,
+                capture_active: Mutex::new(false),
+                capture_entries: Mutex::new(Vec::new()),
+                capture_start_failure: false,
+                capture_stop_failure: false,
             }
         }
     }
 
     impl HostDriver for MockHost {
         // Unit-test HostDriver contract only; this is not renderer execution evidence.
+        fn start_recording_input_capture(&self, _id:&str, _digest:&str) -> Result<protocol::RecordingInputMode,String> {
+            if !self.managed_capture { return Ok(protocol::RecordingInputMode::Legacy); }
+            *self.capture_active.lock() = true;
+            if self.capture_start_failure { return Err("start fence unavailable".into()); }
+            Ok(protocol::RecordingInputMode::Managed)
+        }
+        fn recording_input_mode(&self) -> protocol::RecordingInputMode {
+            if *self.capture_active.lock() {protocol::RecordingInputMode::Managed}
+            else {protocol::RecordingInputMode::Legacy}
+        }
+        fn stop_recording_input_capture(&self, _id:&str) -> Result<Vec<Value>,String> {
+            if self.capture_stop_failure { return Err("stop fence unavailable".into()); }
+            Ok(std::mem::take(&mut *self.capture_entries.lock()))
+        }
+        fn clear_recording_input_capture(&self) { *self.capture_active.lock()=false; }
+
         fn take_recording_input(&self, sequence:u64) -> Option<Value> {
             let (actual,payload)=self.recording_input.lock().take()?;
             (actual==sequence).then_some(payload)
@@ -6631,6 +6697,44 @@ mod tests {
         });
         assert_eq!(hmr_paused["data"]["receipt"]["status"], "escalated_to_full_reload");
         assert_eq!(hmr_paused["data"]["receipt"]["new_generation_id"], "gen-3");
+    }
+
+    #[test]
+    fn managed_recording_stream_preserves_order_without_duplicate_cli_or_manual_boundaries() {
+        let mut host=MockHost::new(true);host.managed_capture=true;
+        *host.capture_entries.lock()=vec![json!({"family":"host_input","replay_policy":"deterministic","origin_actor":"user","payload":{"events":[{"event_type":"click"}]}}),
+            json!({"family":"host_input","replay_policy":"deterministic","origin_actor":"agent","payload":{"events":[{"event_type":"click"}]}})];
+        let host=Arc::new(host);let (_dir,rt)=make_runtime_with_host(host.clone());
+        let call=|method:&str,params:Value,epoch|rt.handle_request(RuntimeRequest{request_id:Uuid::new_v4().to_string(),principal_id:"managed".into(),lease_epoch:epoch,method:method.into(),params});
+        let epoch=call("session.lease.acquire",json!({"role":"controller"}),None)["data"]["lease_epoch"].as_u64();
+        let start=call("record.start",json!({}),epoch);assert_eq!(start["ok"],true);
+        let id=start["data"]["recording"]["recording_id"].as_str().unwrap();
+        assert_eq!(call("host.input",json!({"targetId":"save-btn","action":"click"}),epoch)["ok"],true);
+        assert_eq!(call("record.ingest",json!({}),epoch)["error"]["code"],"UNSUPPORTED_RECORDING_BOUNDARY");
+        assert_eq!(call("framework.invoke",json!({"targetId":"save-btn","action":"click"}),epoch)["error"]["code"],"UNSUPPORTED_RECORDING_BOUNDARY");
+        assert_eq!(call("record.stop",json!({}),epoch)["ok"],true);
+        let inspected=call("record.inspect",json!({"recordingId":id}),epoch);
+        let entries=inspected["data"]["entries"].as_array().unwrap();assert_eq!(entries.len(),2);
+        assert_eq!(entries[0]["origin_actor"],"user");assert_eq!(entries[1]["origin_actor"],"agent");
+        assert!(!*host.capture_active.lock());
+    }
+
+    #[test]
+    fn failed_managed_start_and_stop_revoke_capture_and_persist_incomplete() {
+        for start_failure in [true,false] {
+            let mut host=MockHost::new(true);host.managed_capture=true;
+            host.capture_start_failure=start_failure;host.capture_stop_failure=!start_failure;
+            let host=Arc::new(host);let (_dir,rt)=make_runtime_with_host(host.clone());
+            let lease=rt.handle_request(RuntimeRequest{request_id:"lease".into(),principal_id:"managed".into(),lease_epoch:None,
+                method:"session.lease.acquire".into(),params:json!({"role":"controller"})});
+            let call=|method:&str|rt.handle_request(RuntimeRequest{request_id:Uuid::new_v4().to_string(),principal_id:"managed".into(),
+                lease_epoch:lease["data"]["lease_epoch"].as_u64(),method:method.into(),params:json!({})});
+            let started=call("record.start");
+            let failed=if start_failure {started} else {assert_eq!(started["ok"],true);call("record.stop")};
+            assert_eq!(failed["error"]["code"],"RECORDING_CAPTURE_FAILED");
+            assert!(!*host.capture_active.lock());assert!(!rt.recording.is_recording());
+            let listed=call("record.list");assert_eq!(listed["data"]["recordings"][0]["completeness"],"incomplete");
+        }
     }
 
     #[test]

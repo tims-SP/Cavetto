@@ -336,6 +336,27 @@ impl RecordingReplayEngine {
         Ok(rec)
     }
 
+    pub fn active_recording_id(&self) -> Option<String> {
+        self.inner.lock().active_recording.as_ref().map(|buffer|buffer.manifest.recording_id.clone())
+    }
+
+    pub fn fail_recording(&self, ctx: &ExecutionContext, reason: &str) -> Result<RecordingManifestRecord, String> {
+        let manifest = {
+            let mut state = self.inner.lock();
+            let buffer = state.active_recording.as_mut().ok_or("NO_ACTIVE_RECORDING")?;
+            buffer.manifest.completeness = "incomplete".into();
+            buffer.partial_reason = Some(reason.into());
+            if let Some(meta) = buffer.manifest.manifest.as_object_mut() {
+                meta.insert("partial_reason".into(), json!(reason));
+            }
+            buffer.manifest.clone()
+        };
+        // Persist failure before finalization; a failed final flush must not leave
+        // an apparently complete capture or keep collecting private input.
+        self.evidence.upsert_recording_manifest(&manifest)?;
+        self.stop_recording(ctx)
+    }
+
     pub fn is_recording(&self) -> bool {
         self.inner.lock().active_recording.is_some()
     }
