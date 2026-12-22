@@ -27,6 +27,25 @@ fn isolated(test: impl FnOnce(&Path, RuntimeReadyDescriptor) -> io::Result<()>) 
 }
 
 #[test]
+fn first_publication_creates_missing_parents_before_opening_records() -> io::Result<()> {
+    isolated(|dir, desc| {
+        let registry = dir.join("runtime/new/targets");
+        let explicit = dir.join("launcher/new/ready.json");
+        let target = registry.join(format!("target-{}.json", desc.pid));
+        assert!(!registry.try_exists()?);
+        assert!(!explicit.parent().unwrap().try_exists()?);
+        let owner = ControlPublication::publish_in(&registry, &desc, Some(&explicit), None)?;
+        for path in [&target, &explicit] {
+            assert_eq!(load_ready_file(path).unwrap().session_id, desc.session_id);
+        }
+        assert!(!credential_path(&registry, desc.pid).try_exists()?);
+        drop(owner);
+        assert!(!explicit.try_exists()? && !target.try_exists()?);
+        Ok(())
+    })
+}
+
+#[test]
 fn only_an_exact_private_registration_can_authorize_a_local_client() -> io::Result<()> {
     isolated(|dir, desc| {
         let registry = dir.join("registry");
