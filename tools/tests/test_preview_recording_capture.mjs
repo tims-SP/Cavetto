@@ -19,7 +19,10 @@ const digest='a'.repeat(64);
 const payload=(action,id='rec-a')=>({action,recordingId:id,artifactDigest:digest,
  origin:{pageBootId:'page-a',generation:1},dispatchUntilMs:Date.now()+60000});
 const event=id=>[{event_id:id,event_type:'click',target_node_id:2,text:'private contents'}];
-await capture.delivery('user',async()=>{},()=>event(0));
+let sent=false;const original=Promise.resolve();
+assert.equal(capture.delivery('user',()=>{sent=true;return original;},()=>{throw Error('no private read outside capture');}),original);
+assert.equal(sent,true,'non-recording delivery must preserve synchronous send and the original promise');
+await original;
 assert.equal(capture.state().active,false,'outside explicit recording no input is retained');
 capture.sync('rec-a');await capture.fence(payload('start'));
 let release;const delayed=new Promise(resolve=>{release=resolve;});

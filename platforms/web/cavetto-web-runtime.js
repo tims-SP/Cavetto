@@ -514,12 +514,15 @@ function failRecordingCapture(capture, reason) {
 
 function recordingDelivery(actor, deliver, events) {
   const capture = recordingCapture?.accepting ? recordingCapture : null;
+  if (!capture) return deliver();
   let slot = null;
   if (capture) {
     if (capture.batches.length >= 1024) failRecordingCapture(capture, "recording_batch_budget_exceeded");
     else { slot = {actor, events:null}; capture.batches.push(slot); }
   }
-  const task = Promise.resolve().then(deliver).then(result => {
+  let delivery;
+  try { delivery = deliver(); } catch (error) { delivery = Promise.reject(error); }
+  const task = Promise.resolve(delivery).then(result => {
     if (capture && slot && !capture.failure) {
       const delivered = events();
       if (frameSnapshot().generation !== capture.generation) {
