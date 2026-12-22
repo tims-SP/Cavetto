@@ -65,7 +65,7 @@ for (const bundle of ["shell", "shell-deck"]) {
   click("provider-save-confirm", null, oldConfirm);
   click("provider-save-confirm", request("confirm"));
   publish(second, "cd654321", false, true, false);
-  assert.ok(text.includes("Allow Reader to share with Board before saving."));
+  assert.ok(text.includes("Allow the source application to share with Board before saving."));
   click("provider-save-board");
   publish(second, "cd654321", false, true);
   assert.ok(text.includes("Save v1 · file-manager · Version 7 · Generation cd654321"));
@@ -90,5 +90,161 @@ for (const bundle of ["shell", "shell-deck"]) {
     publish(second, "cd654321", false, false, false);
     click(retry, null, stale);
   }
+  // Exercise the frontend with two offers in the same Host frame. The model
+  // uses the existing wire shape. Actual mounted receivers are tested by the Host.
+  const a = { ...save, choice: first, confirming: false, allowed: false };
+  const b = { ...a, provider: "org.example.archive", choice: second };
+  const editor = {
+    capability: "board_edit", version: 1, caller: "staging-board", provider: "staging-board",
+    allowed: false, confirming: false, available: true,
+  };
+  function receiveOffers(offers: readonly (typeof a | typeof editor)[],
+    policy: { available?: boolean; unreadable?: boolean; retryRevoke?: "save" } = {}) {
+    text.length = 0;
+    ids.clear();
+    scene.__cavettoReceive({ type: "state", value: {
+      selected: "board", skin: bundle === "shell" ? "columns" : "deck",
+      workspace: {
+        section: "apps", platform: "linux", theme: "dark", installed: [],
+        apps: [{ name: "board", running: true }, { name: "files", version: 7, running: true }],
+        access: { available: true, unreadable: false, links: offers, ...policy },
+      },
+    } });
+  }
+  // Editor approval and revocation are available independently of built-in policy.
+  const edit = (change: string) => ({ action: "provider_access", capability: "board_edit", change });
+  receiveOffers([a, b, editor], { available: false, unreadable: true });
+  drain(null);
+  assert.ok(!ids.has("provider-save-allow"));
+  assert.ok(text.includes("Private Board storage"));
+  click("provider-board_edit-allow", edit("allow"));
+  receiveOffers([a, b, { ...editor, confirming: true }], { available: false, unreadable: true });
+  drain(null);
+  click("provider-board_edit-confirm", edit("confirm"));
+  receiveOffers([a, b, { ...editor, allowed: true }], { available: false, retryRevoke: "save" });
+  drain(null);
+  click("provider-board_edit-revoke", edit("revoke"));
+
+  // Editor review and permission are independent of Save selection and sharing.
+  receiveOffers([a, b, { ...editor, confirming: true }]);
+  drain(null);
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: second }));
+  receiveOffers([{ ...a, allowed: true }, { ...editor, allowed: true }]);
+  drain(null);
+  assert.ok(text.includes("Allow the source application to share with Board before saving."));
+  assert.ok(!ids.has("provider-save-board"));
+  click("provider-save-revoke", request("revoke"));
+
+  receiveOffers([a, b]);
+  drain(null);
+  assert.ok(text.includes("Choose Files"));
+  assert.ok(text.includes("Choose org.example.archive"));
+  assert.notEqual(ids.get("provider-save-choice-0"), ids.get("provider-save-choice-1"));
+  click("provider-save-allow");
+  click("provider-save-choice-1");
+  assert.ok(text.includes("Review org.example.archive"));
+  const oldReview = ids.get("provider-save-allow");
+  assert.ok(oldReview);
+  click("provider-save-allow", request({ select: second }));
+
+  // The review belongs to the provider identified in the current Host response.
+  receiveOffers([a, { ...b, confirming: true }]);
+  drain(null);
+  assert.ok(text.includes("Allow org.example.archive to receive the selected article or source excerpt from Board after you choose a save location?"));
+  const priorConfirm = ids.get("provider-save-confirm");
+  assert.ok(priorConfirm);
+  click("provider-save-confirm", request("confirm"));
+
+  const replacement = { ...b, choice: Array.from({ length: 32 }, () => 42) };
+  // Replace the offer before ticking to include a still-mounted stale listener.
+  receiveOffers([a, replacement]);
+  click("provider-save-confirm", null, priorConfirm);
+  click("provider-save-allow", null, oldReview);
+  click("provider-save-allow", null);
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: replacement.choice }));
+
+  // Two labels for the same wire identity must not produce a review.
+  receiveOffers([{ ...a, choice: replacement.choice }, replacement]);
+  drain(null);
+  assert.ok(ids.has("provider-save-unavailable"));
+  click("provider-save-allow", null);
+  receiveOffers([a, { ...b, confirming: true }]);
+  drain(null);
+  scene.__cavettoDispatchEvent({ publicId: "provider-save-cancel", eventType: "click" });
+  scene.__cavettoDispatchEvent({ publicId: "provider-save-confirm", eventType: "click" });
+  drain({ action: "dismiss_provider_access" });
+
+  // The same Host identity is initially unapproved and remains reviewable
+  // across an unapproved refresh. Revocation retires a previously allowed choice.
+  receiveOffers([a, b]);
+  drain(null);
+  click("provider-save-choice-1");
+  receiveOffers([a, { ...b }]);
+  drain(null);
+  const originalReview = ids.get("provider-save-allow");
+  assert.ok(originalReview);
+  click("provider-save-allow", request({ select: second }));
+  receiveOffers([a, { ...b, confirming: true }]);
+  drain(null);
+  const originalConfirm = ids.get("provider-save-confirm");
+  assert.ok(originalConfirm);
+  click("provider-save-confirm", request("confirm"));
+  receiveOffers([a, { ...b, allowed: true }]);
+  drain(null);
+  assert.ok(ids.has("provider-save-revoke"));
+  click("provider-save-revoke", request("revoke"));
+
+  receiveOffers([a, { ...b }]);
+  click("provider-save-confirm", null, originalConfirm);
+  click("provider-save-allow", null, originalReview);
+  assert.ok(!ids.has("provider-save-allow"), bundle + " must require a new selection after same-token revocation");
+  click("provider-save-allow");
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: second }));
+  receiveOffers([a, { ...b, confirming: true }]);
+  drain(null);
+  const regrantConfirm = ids.get("provider-save-confirm");
+  assert.ok(regrantConfirm);
+  click("provider-save-confirm", request("confirm"));
+  receiveOffers([a, { ...b, allowed: true }]);
+  drain(null);
+  assert.ok(ids.has("provider-save-revoke"));
+
+  receiveOffers([a, replacement]);
+  click("provider-save-confirm", null, regrantConfirm);
+  assert.ok(!ids.has("provider-save-allow"), bundle + " must require a new selection after generation change");
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: replacement.choice }));
+  receiveOffers([a, { ...replacement, confirming: true }]);
+  drain(null);
+  const disappearingConfirm = ids.get("provider-save-confirm");
+  assert.ok(disappearingConfirm);
+  receiveOffers([a]);
+  click("provider-save-confirm", null, disappearingConfirm);
+  receiveOffers([a, { ...replacement }]);
+  drain(null);
+  assert.ok(!ids.has("provider-save-allow"), bundle + " must require a new selection after the provider returns");
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: replacement.choice }));
+
+  // Leaving the local Connections review cancels it even when a press on the
+  // previous confirmation is already queued. This is not a revocation check.
+  receiveOffers([a, b]);
+  drain(null);
+  click("builtin-info-board", null);
+  click("builtin-connections-board", null);
+  click("provider-save-choice-1");
+  click("provider-save-allow", request({ select: second }));
+  receiveOffers([a, { ...b, confirming: true }]);
+  drain(null);
+  const closingConfirm = ids.get("provider-save-confirm");
+  assert.ok(closingConfirm);
+  scene.__cavettoDispatchEvent({ publicId: "connections-back", eventType: "click" });
+  scene.__cavettoDispatchEvent({
+    publicId: "provider-save-confirm", targetNodeId: closingConfirm, eventType: "click",
+  });
+  drain({ action: "dismiss_provider_access" });
   console.log(bundle, "MOUNTED_FILES_OK");
 }
