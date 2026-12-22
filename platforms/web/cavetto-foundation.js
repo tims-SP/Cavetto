@@ -1948,10 +1948,20 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function readSelection(selection) {
     const {file, code} = await selection.result;
     if (!file) return {code};
-    const source = await localFiles.readLocalFeed(file);
+    const signal = AbortSignal.timeout(6500);
+    let onTimeout;
+    const timeout = new Promise(resolve => {
+      onTimeout = () => resolve({ok:false, code:"READER_TIMEOUT"});
+      signal.addEventListener("abort", onTimeout, {once:true});
+    });
+    let source;
+    try {
+      source = await Promise.race([localFiles.readLocalFeed(file), timeout]);
+    } finally {
+      signal.removeEventListener("abort", onTimeout);
+    }
     if (!source.ok) return {code:source.code};
     if (closed || selection !== feedTask) return {code:"CANCELLED"};
-    const signal = AbortSignal.timeout(6500);
     let records;
     try {
       records = await resources.parseFeed(source.text, signal);
