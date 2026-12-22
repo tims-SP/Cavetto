@@ -687,3 +687,112 @@ fn android_retained_profile_recovers_article_connections() -> Result<(), String>
     reopened.close(&mut runtime);
     Ok(())
 }
+
+#[test]
+fn books_excerpt_save_keeps_the_reviewed_mounted_files_recipient() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let home = spaces.home_root.clone();
+    let mut core = Core::open_spaces(spaces.clone())?;
+    let mut other = bundled_manifest(APPS[FILES])?;
+    other.app = "fixture-a".into();
+    let mut board_manifest = bundled_manifest(APPS[BOARD])?;
+    let dependency = &mut board_manifest.dependencies[0];
+    dependency.alternatives.push(dependency.provider.clone());
+    dependency.provider = other.app.clone();
+    for manifest in [&board_manifest, &other] {
+        let package = manifest.pack(b"fixture")?;
+        core.import_package(&package, &sha256_hex(&package))?;
+    }
+    // An unmounted registration is deliberately the default Core recipient.
+    let fallback = core.activate(&other.app, |_| Ok(()))?;
+    fs::write(home.join("source.txt"), b"Excerpt routing proof.").unwrap();
+    let mut runtime = Runtime::new_with_spaces(spaces, Duration::from_secs(10))?;
+    let mut app = Workspace::start_with_core(&mut runtime, dashboard_sources(), home.clone(), core)?;
+    desktop(&mut app, &mut runtime)?;
+    apps(&mut app, &mut runtime)?;
+    let board = app.apps[&BOARD].subject.clone();
+    let files = app.apps[&FILES].subject.clone();
+    let books = app.apps[&BOOKS].subject.clone();
+    assert_eq!(app.core.resolve_dependency(&board, Operation::Save, 1)?, fallback);
+    assert!(!app.provider_allowed(Save));
+    // Isolate Save selection from the independent Books-to-Board grant.
+    app.core.exchange().grant(&books, &board, Operation::Collect, 1)?;
+    send(&mut app, &mut runtime, SHELL, json!({"action":"books"}))?;
+    send(&mut app, &mut runtime, BOOKS, json!({"action":"books_import","path":"source.txt"}))?;
+    let business = app.core.data_dir(&books)?;
+    let current = app.media.books.payload(&home, &business);
+    send(&mut app, &mut runtime, BOOKS, json!({
+        "action":"books_excerpt","revision":current["current"]["revision"],"position":0,"index":0
+    }))?;
+    let data = app.media.books.payload(&home, &business);
+    let excerpt = &data["excerpts"][0];
+    let key = excerpt["key"].as_str().ok_or("missing excerpt key")?;
+    send(&mut app, &mut runtime, BOOKS, json!({"action":"books_collect","index":0,"key":key}))?;
+    let save = json!({"action":"save_as","id":format!("excerpt:{key}")});
+    // Even an allowed Core default cannot stand in for a mounted selection.
+    app.core.exchange().grant(&board, &fallback, Operation::Save, 1)?;
+    assert!(send(&mut app, &mut runtime, BOARD, save.clone()).is_err());
+    assert!(app.picker.is_none() && !app.saving());
+
+    apps(&mut app, &mut runtime)?;
+    let access = app.provider_state();
+    let rows = access["links"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["capability"] == "save").unwrap();
+    assert_eq!(row["provider"], files.app());
+    assert!(!rows.iter().any(|row| row["provider"] == fallback.app()));
+    let select = gesture(
+        &app,
+        "provider-save-allow",
+        json!({"action":"provider_access","capability":"save","change":{"select":row["choice"]}}),
+    );
+    app.dispatch(&mut runtime, &[select])?;
+    let Some(DesktopRequest::ProviderAccess(review)) = app.take_desktop_request() else {
+        return Err("missing native Files review".into());
+    };
+    assert_eq!(review.provider(), files.app());
+    app.apply_provider_access(&mut runtime, review)?;
+    act(&mut app, &mut runtime, "save", "confirm")?;
+    assert!(app.provider_allowed(Save));
+
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    send(&mut app, &mut runtime, BOARD, save.clone())
+        .map_err(|error| format!("Save as must use the reviewed Files connection: {error}"))?;
+    assert_eq!(app.active, FILES);
+    assert!(app.picker.is_some());
+    send(&mut app, &mut runtime, FILES, json!({"action":"documents"}))?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.saving() && Instant::now() < deadline {
+        app.poll(&mut runtime)?;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!app.saving());
+    let Some(Receipt::Saved { file, sha256, bytes }) = &app.receipt else {
+        return Err("missing reviewed Files receipt".into());
+    };
+    let written = fs::read(home.join(file)).unwrap();
+    assert!(written.starts_with(excerpt["text"].as_str().unwrap().as_bytes()));
+    assert_eq!(*bytes, written.len());
+    assert_eq!(*sha256, sha256_hex(&written));
+    let history = app.core.tasks().history(&files)?;
+    assert_eq!(history.len(), 1);
+    let files_journal = app.core.data_dir(&files)?.join("last-save.json");
+    let journal = fs::read(&files_journal).unwrap();
+    let fallback_journal = app.core.data_dir(&fallback)?.join("last-save.json");
+    let destination = home.join(file);
+    assert!(!fallback_journal.try_exists().unwrap());
+
+    apps(&mut app, &mut runtime)?;
+    act(&mut app, &mut runtime, "save", "revoke")?;
+    assert!(!app.provider_allowed(Save));
+    send(&mut app, &mut runtime, SHELL, json!({"action":"board"}))?;
+    assert!(send(&mut app, &mut runtime, BOARD, save).is_err());
+    assert!(app.picker.is_none() && !app.saving());
+    assert_eq!(app.core.tasks().history(&files)?, history);
+    assert!(app.core.tasks().history(&fallback)?.is_empty());
+    assert!(!fallback_journal.try_exists().unwrap());
+    assert_eq!(fs::read(files_journal).unwrap(), journal);
+    assert_eq!(fs::read(destination).unwrap(), written);
+    app.close(&mut runtime);
+    Ok(())
+}

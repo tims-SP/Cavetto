@@ -80,11 +80,13 @@ fn provider_script(
                 ["insert", 1, node, null]);
         });
         cavettoEmit(JSON.stringify(batch));
-        const documents = role === "staging-board" ? new cavettoBoardDocumentFixture.BoardDocumentTransport() : null;
+        const documentChannel = role === "staging-board" ? "board_document"
+            : role === "books" ? "book_excerpt_document" : null;
+        const documents = documentChannel ? new cavettoBoardDocumentFixture.BoardDocumentTransport() : null;
         let request = null;
         globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
         globalThis.__cavettoReceive = message => {
-            if (message.type === "board_document" && documents) return JSON.stringify(documents.receive(message.value));
+            if (documents && message.type === documentChannel) return JSON.stringify(documents.receive(message.value));
             if (message.type === "state") {
                 if (message.value.workspace?.findRequest && role !== "shell")
                     throw Error("Find command leaked to " + role);
@@ -100,7 +102,7 @@ fn provider_script(
             return JSON.stringify(value);
         };
     "#;
-    let fixture = if name == APPS[BOARD] { board_document_fixture() } else { "" };
+    let fixture = if name == APPS[BOARD] || name == APPS[BOOKS] { board_document_fixture() } else { "" };
     let script = format!("{fixture}\n{setup}\n{script}").replace("ROLE", name)
         .replace("BUTTONS", &json!(buttons).to_string());
     let manifest = json!({
