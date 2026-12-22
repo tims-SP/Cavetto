@@ -22,6 +22,7 @@ use tempfile::TempDir;
 struct SdkMockHost {
     scene: Mutex<Scene>,
     clicks: Mutex<usize>,
+    motion: Mutex<Option<Value>>,
 }
 
 impl SdkMockHost {
@@ -48,11 +49,16 @@ impl SdkMockHost {
         Self {
             scene: Mutex::new(sc),
             clicks: Mutex::new(0),
+            motion: Mutex::new(None),
         }
     }
 }
 
 impl HostDriver for SdkMockHost {
+    fn motion_snapshot(&self) -> Result<Value, String> {
+        self.motion.lock().clone().ok_or("snapshot unavailable".into())
+    }
+
     fn snapshot_scene(&self) -> Scene {
         self.scene.lock().clone()
     }
@@ -175,6 +181,82 @@ impl HostDriver for SdkMockHost {
     fn step_or_continue_debugger(&self, _action: &str) -> Result<(), String> {
         Ok(())
     }
+}
+
+#[test]
+fn motion_compare_sdk_and_mcp_share_selected_baseline_removal_and_rejection() {
+    let track = |id: &str| json!({"track_id":id,"element_id":"panel","shared_id":null,
+        "channel":"opacity","model":"spring","state":"running",
+        "current_value":{"kind":"scalar","value":0.5},"target_value":{"kind":"scalar","value":1.0},
+        "velocity":[0.1],"elapsed_ms":10.0,"interruption_count":0,"capability":{"status":"supported"}});
+    let a = track("a");
+    let b = track("b");
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("artifacts")).unwrap());
+    let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
+    let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
+    let cap = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
+    let host = Arc::new(SdkMockHost::new());
+    *host.motion.lock() = Some(json!({"snapshot":{"tracks":[a.clone(),b.clone()]}}));
+    let rt = CavettoRuntime::new(SessionState::new("motion", "linux", "fixture", "solid", "debug"),
+        store, perms, net, cap, host.clone());
+    let mut sdk = CavettoTestClient::in_process(rt.clone(), "motion-compare");
+    let baseline = sdk.call("motion.snapshot", json!({"trackId":"a"})).unwrap();
+    assert_eq!(baseline["ok"], true);
+    assert_eq!(baseline["data"]["tracks"].as_array().unwrap().len(), 1);
+    assert_eq!(sdk.motion_compare(baseline.clone(), Some("a")).unwrap()["error"]["code"], "PERMISSION_DENIED");
+    let principal = TokenPrincipal { principal_id: "motion-compare".into(), max_role: LeaseRole::Owner };
+    let no_lease = handle_mcp_jsonrpc(rt.as_ref(), &principal, &json!({"jsonrpc":"2.0","id":1,
+        "method":"tools/call","params":{"name":"motion.compare",
+        "arguments":{"baseline":baseline,"trackId":"a"}}}));
+    assert_eq!(no_lease["result"]["isError"], true);
+    assert_eq!(no_lease["result"]["structuredContent"]["error"]["code"], "PERMISSION_DENIED");
+    let epoch = sdk.acquire_controller().unwrap();
+    for args in [json!({"baseline":baseline,"trackId":"a","leaseEpoch":epoch+1})] {
+        let denied = handle_mcp_jsonrpc(rt.as_ref(), &principal, &json!({"jsonrpc":"2.0","id":1,
+            "method":"tools/call","params":{"name":"motion.compare","arguments":args}}));
+        assert_eq!(denied["result"]["isError"], true);
+        assert_eq!(denied["result"]["structuredContent"]["error"]["code"], "PERMISSION_DENIED");
+    }
+    let observer = TokenPrincipal { principal_id: "observer".into(), max_role: LeaseRole::Observer };
+    let denied = handle_mcp_jsonrpc(rt.as_ref(), &observer, &json!({"jsonrpc":"2.0","id":1,
+        "method":"tools/call","params":{"name":"motion.compare",
+        "arguments":{"baseline":baseline,"trackId":"a","leaseEpoch":epoch}}}));
+    assert_eq!(denied["result"]["isError"], true);
+    assert_eq!(denied["result"]["structuredContent"]["ok"], false);
+    let mcp = |baseline: Value, id: Option<&str>| {
+        let mut args = json!({"baseline":baseline,"leaseEpoch":epoch});
+        if let Some(id) = id { args["trackId"] = json!(id); }
+        handle_mcp_jsonrpc(rt.as_ref(), &principal, &json!({"jsonrpc":"2.0","id":1,
+            "method":"tools/call","params":{"name":"motion.compare","arguments":args}}))
+    };
+    let same = sdk.motion_compare(baseline.clone(), Some("a")).unwrap();
+    assert_eq!(same["ok"], true, "{same}");
+    assert_eq!(same["data"]["diffCount"], 0);
+    let mcp_same = mcp(baseline.clone(), Some("a"));
+    assert_eq!(mcp_same["result"]["isError"], false);
+    assert_eq!(mcp_same["result"]["structuredContent"]["data"], same["data"]);
+    assert_eq!(sdk.motion_compare(baseline.clone(), None).unwrap()["data"]["diffCount"], 1);
+    assert_eq!(mcp(baseline.clone(), None)["result"]["structuredContent"]["data"]["diffCount"], 1);
+    *host.motion.lock() = Some(json!({"snapshot":{"tracks":[b]}}));
+    let removed = sdk.motion_compare(baseline.clone(), Some("a")).unwrap();
+    assert_eq!(removed["data"]["diffCount"], 1);
+    assert_eq!(removed["data"]["diffs"][0]["removed"], a);
+    assert_eq!(mcp(baseline.clone(), Some("a"))["result"]["structuredContent"]["data"], removed["data"]);
+    for invalid in [json!({"ok":false,"data":{"tracks":[]}}), json!({"tracks":null}),
+        json!({"tracks":[{}]}), json!({"tracks":[a.clone(),a]})] {
+        let rejected = sdk.motion_compare(invalid.clone(), Some("a")).unwrap();
+        assert_eq!(rejected["ok"], false);
+        assert_eq!(rejected["error"]["code"], "INVALID_ARGUMENT");
+        let response = mcp(invalid, Some("a"));
+        assert_eq!(response["result"]["isError"], true);
+        assert_eq!(response["result"]["structuredContent"]["error"]["code"], "INVALID_ARGUMENT");
+    }
+    *host.motion.lock() = None;
+    assert_eq!(sdk.motion_compare(baseline.clone(), Some("a")).unwrap()["error"]["code"], "MOTION_ERROR");
+    let unavailable = mcp(baseline, Some("a"));
+    assert_eq!(unavailable["result"]["isError"], true);
+    assert_eq!(unavailable["result"]["structuredContent"]["error"]["code"], "MOTION_ERROR");
 }
 
 #[tokio::test]

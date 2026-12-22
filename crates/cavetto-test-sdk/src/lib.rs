@@ -166,6 +166,18 @@ impl CavettoTestClient {
         self.call("motion.snapshot", json!({}))
     }
 
+    /// Compare a raw snapshot or successful response, optionally selecting one track.
+    ///
+    /// # Errors
+    /// Returns an error if the RPC transport fails.
+    pub fn motion_compare(&self, baseline: Value, track_id: Option<&str>) -> Result<Value, String> {
+        let mut params = json!({"baseline":baseline});
+        if let Some(id) = track_id {
+            params["trackId"] = json!(id);
+        }
+        self.call("motion.compare", params)
+    }
+
     pub fn motion_graph(&self) -> Result<Value, String> {
         self.call("motion.graph", json!({}))
     }

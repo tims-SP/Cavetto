@@ -7,6 +7,7 @@ export type {
   MatchedBenchResult,
   MotionWatchCursor,
   MotionWatchOptions,
+  MotionCompareOptions,
   RuntimeResponse,
   ScenarioAssertion,
   ScenarioSpec,

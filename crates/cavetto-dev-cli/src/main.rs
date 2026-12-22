@@ -1821,7 +1821,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
         },
         Cmd::Motion { sub, target, file, after, timeout_ms } => match sub.as_str() {
             "watch" => motion_watch::run(cli, target.as_deref(), after.as_deref(), timeout_ms.unwrap_or(30_000)),
-            "snapshot" | "list" => rpc(cli, "motion.snapshot", json!({})),
+            "snapshot" | "list" => rpc(cli, "motion.snapshot", target.as_ref().map_or_else(|| json!({}), |id| json!({"trackId":id}))),
             "inspect" => rpc(cli, "motion.inspect", json!({ "trackId": target })),
             "graph" => rpc(cli, "motion.graph", json!({})),
             "trace" => rpc(
@@ -1846,7 +1846,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 let path = file.as_ref().ok_or_else(|| "motion compare requires --file <baseline.json>".to_string())?;
                 let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
                 let baseline: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-                rpc(cli, "motion.compare", json!({ "baseline": motion_baseline::read(baseline)? }))
+                rpc(cli, "motion.compare", motion_baseline::request(baseline, target.as_deref())?)
             }
             other => Err(format!("unknown motion subcommand '{other}'")),
         },
@@ -1910,6 +1910,16 @@ fn run(cli: &Cli) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn motion_compare_and_snapshot_parse_the_same_selected_track() {
+        for sub in ["snapshot", "compare"] {
+            let mut args = vec!["cavetto-dev", "motion", sub, "a"];
+            if sub == "compare" { args.extend(["--file", "baseline.json"]); }
+            let cli = Cli::try_parse_from(args).unwrap();
+            assert!(matches!(cli.cmd, Cmd::Motion { target: Some(id), .. } if id == "a"));
+        }
+    }
+
     #[test]
     fn motion_watch_arguments_keep_source_watch_distinct() {
         let cli = Cli::try_parse_from(["cavetto-dev", "motion", "watch", "card-x", "--after", "{}", "--timeout-ms", "0"]).unwrap();

@@ -3,18 +3,34 @@ use cavetto_motion::TrackSnapshotView;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+fn snapshot_data(value: &Value) -> Result<&Value, String> {
+    match value.get("ok") {
+        Some(Value::Bool(true)) => value.get("data").ok_or("missing successful snapshot data".into()),
+        Some(_) => Err("snapshot response was not successful".into()),
+        None => Ok(value),
+    }
+}
+
 pub(super) fn tracks(value: &Value) -> Result<BTreeMap<&str, &Value>, String> {
-    let snapshot = match value.get("ok") {
-        Some(Value::Bool(true)) => value
-            .get("data")
-            .ok_or("missing successful snapshot data")?,
-        Some(_) => return Err("snapshot response was not successful".into()),
-        None => value,
-    };
-    let snapshot = snapshot.get("snapshot").unwrap_or(snapshot);
-    let values = snapshot
-        .get("tracks")
-        .and_then(Value::as_array)
+    let snapshot = snapshot_data(value)?;
+    snapshot_tracks(snapshot.get("snapshot").unwrap_or(snapshot))
+}
+
+fn comparison_tracks(value: &Value) -> Result<BTreeMap<&str, &Value>, String> {
+    let snapshot = snapshot_data(value)?;
+    // Filtered observation responses carry selected tracks beside the full host snapshot.
+    if snapshot.get("tracks").is_some() {
+        if let Some(full) = snapshot.get("snapshot") {
+            snapshot_tracks(full)?;
+        }
+        snapshot_tracks(snapshot)
+    } else {
+        snapshot_tracks(snapshot.get("snapshot").unwrap_or(snapshot))
+    }
+}
+
+fn snapshot_tracks(snapshot: &Value) -> Result<BTreeMap<&str, &Value>, String> {
+    let values = snapshot.get("tracks").and_then(Value::as_array)
         .ok_or("snapshot requires a tracks array")?;
     let mut tracks = BTreeMap::new();
     for value in values {
@@ -34,9 +50,17 @@ pub(super) fn tracks(value: &Value) -> Result<BTreeMap<&str, &Value>, String> {
     Ok(tracks)
 }
 
-pub(super) fn compare(baseline: &Value, current: &Value) -> Result<Value, String> {
-    let baseline = tracks(baseline)?;
-    let current = tracks(current)?;
+pub(super) fn compare(baseline: &Value, current: &Value, track_id: Option<&str>) -> Result<Value, String> {
+    // Validate both entire inputs before restricting comparison to the requested identity.
+    let mut baseline = comparison_tracks(baseline)?;
+    let mut current = comparison_tracks(current)?;
+    if let Some(id) = track_id {
+        if id.is_empty() {
+            return Err("motion compare trackId must not be empty".into());
+        }
+        baseline.retain(|key, _| *key == id);
+        current.retain(|key, _| *key == id);
+    }
     let mut diffs = Vec::new();
     for (id, before) in &baseline {
         match current.get(id) {
@@ -72,11 +96,11 @@ mod tests {
         let b = track("b");
         let baseline = json!({"tracks":[a.clone(),b.clone()], "frame_index":1});
         let same = json!({"snapshot":{"tracks":[b.clone(),a.clone()], "frame_index":9}});
-        assert_eq!(compare(&baseline, &same).unwrap()["diffCount"], 0);
-        let removed = compare(&baseline, &json!({"tracks":[a.clone()]})).unwrap();
+        assert_eq!(compare(&baseline, &same, None).unwrap()["diffCount"], 0);
+        let removed = compare(&baseline, &json!({"tracks":[a.clone()]}), None).unwrap();
         assert_eq!(removed["diffCount"], 1);
         assert_eq!(removed["diffs"][0]["removed"], b);
-        let added = compare(&json!({"tracks":[]}), &baseline).unwrap();
+        let added = compare(&json!({"tracks":[]}), &baseline, None).unwrap();
         assert_eq!(added["diffCount"], 2);
         for (field, value) in [
             ("target_value", json!({"kind":"scalar","value":2.0})),
@@ -93,8 +117,40 @@ mod tests {
             let mut changed = a.clone();
             changed[field] = value;
             let result =
-                compare(&json!({"tracks":[a.clone()]}), &json!({"tracks":[changed]})).unwrap();
+                compare(&json!({"tracks":[a.clone()]}), &json!({"tracks":[changed]}), None).unwrap();
             assert_eq!(result["diffCount"], 1, "{field}");
+        }
+    }
+
+    #[test]
+    fn motion_compare_uses_selected_tracks_from_original_success_response() {
+        let a = track("a");
+        let mut b = track("b");
+        let baseline = json!({"ok":true,"data":{"tracks":[a.clone()],
+            "snapshot":{"tracks":[a.clone(),b.clone()]}}});
+        b["elapsed_ms"] = json!(90.0);
+        let current = json!({"tracks":[a.clone()],"snapshot":{"tracks":[a,b]}});
+        assert_eq!(compare(&baseline, &current, None).unwrap()["diffCount"], 0);
+    }
+
+    #[test]
+    fn motion_compare_selection_excludes_other_tracks_and_keeps_real_removal() {
+        let a = track("a");
+        let b = track("b");
+        let baseline = json!({"ok":true,"data":{"tracks":[a.clone()],
+            "snapshot":{"tracks":[a.clone(),b.clone()]}}});
+        let current = json!({"snapshot":{"tracks":[a.clone(),b.clone()]}});
+        assert_eq!(compare(&baseline, &current, Some("a")).unwrap()["diffCount"], 0);
+        assert_eq!(compare(&baseline, &current, None).unwrap()["diffCount"], 1);
+        let removed = compare(&baseline, &json!({"tracks":[b]}), Some("a")).unwrap();
+        assert_eq!(removed["diffCount"], 1);
+        assert_eq!(removed["diffs"][0]["removed"], a);
+        for invalid in [json!({"ok":false,"data":{"tracks":[]}}),
+            json!({"tracks":null,"snapshot":{"tracks":[]}}),
+            json!({"tracks":[track("a"),track("a")]}), json!({"tracks":[{}]}),
+            json!({"tracks":[],"snapshot":{"tracks":[{}]}})] {
+            assert!(compare(&invalid, &current, Some("absent")).is_err());
+            assert!(compare(&current, &invalid, Some("absent")).is_err());
         }
     }
 
@@ -111,11 +167,11 @@ mod tests {
             json!({"ok":true}),
             json!({"tracks":[track("")]}),
         ] {
-            assert!(compare(&invalid, &empty).is_err(), "{invalid}");
-            assert!(compare(&empty, &invalid).is_err(), "{invalid}");
+            assert!(compare(&invalid, &empty, None).is_err(), "{invalid}");
+            assert!(compare(&empty, &invalid, None).is_err(), "{invalid}");
         }
         assert_eq!(
-            compare(&json!({"ok":true,"data":{"snapshot":empty}}), &empty).unwrap()["diffCount"],
+            compare(&json!({"ok":true,"data":{"snapshot":empty}}), &empty, None).unwrap()["diffCount"],
             0
         );
     }
