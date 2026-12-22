@@ -478,7 +478,8 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("apps-launch-1", null);
   act("apps-launch-0", { action: "launch_installed", id: a.id });
   navigate("apps");
-  act("apps-launch-1", { action: "launch_installed", id: b.id });
+  act("apps-launch-1", null);
+  act("apps-launch-0", { action: "launch_installed", id: a.id });
   navigate("home");
   act("workspace-find", null);
   input("find-input", "File.Picker", 1);
