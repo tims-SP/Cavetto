@@ -5,7 +5,11 @@ use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use uuid::Uuid;
+
+const HISTORY_CAPACITY: usize = 256;
+const WATCH_CAPACITY: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -88,11 +92,56 @@ struct StoredObject {
     raw: Value,
 }
 
+struct InspectorWatch {
+    principal_id: String,
+    generation_id: String,
+    module_id: String,
+    delivered_through: u64,
+    overflowed: bool,
+}
+
+impl InspectorWatch {
+    fn pending(&self, record: &ChangeRecord) -> bool {
+        record.generation_id == self.generation_id
+            && record.module_id == self.module_id
+            && record.change_id > self.delivered_through
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InspectorWatchPage {
+    events: Vec<ChangeRecord>,
+    has_more: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum InspectorWatchError {
+    ModuleNotFound,
+    WatchNotFound,
+    Limit,
+    Overflow,
+}
+
+impl InspectorWatchError {
+    pub(crate) fn into_operation_error(self) -> (&'static str, String, bool) {
+        let (code, message) = match self {
+            Self::ModuleNotFound => ("NOT_FOUND", "no inspectable module with this moduleId in the current generation"),
+            Self::WatchNotFound => ("NOT_FOUND", "no active inspector watch with this watchId"),
+            Self::Limit => ("INSPECT_WATCH_LIMIT", "the active inspector watch limit was reached"),
+            Self::Overflow => ("INSPECT_WATCH_OVERFLOW", "unread inspector changes were evicted; stop and start a new watch"),
+        };
+        (code, message.into(), false)
+    }
+}
+
 struct InspectorInner {
     modules: BTreeMap<String, (ModuleSummary, Value)>,
     handles: BTreeMap<String, StoredObject>,
     redact_keys: Vec<String>,
     watched_modules: Vec<String>,
+    watches: BTreeMap<String, InspectorWatch>,
+    retired_generations: BTreeSet<String>,
     history: VecDeque<ChangeRecord>,
     next_seq: u64,
 }
@@ -122,7 +171,9 @@ impl InspectorRegistry {
                     "authorization".into(),
                 ],
                 watched_modules: Vec::new(),
-                history: VecDeque::with_capacity(256),
+                watches: BTreeMap::new(),
+                retired_generations: BTreeSet::new(),
+                history: VecDeque::with_capacity(HISTORY_CAPACITY),
                 next_seq: 1,
             }),
         }
@@ -148,18 +199,6 @@ impl InspectorRegistry {
         let mut g = self.inner.lock();
         g.next_seq += 1;
         let handle_id = format!("h-{}-{}", generation_id, g.next_seq);
-        let previous = g.modules.get(&mid);
-        let unchanged = previous.is_some_and(|(module, previous_value)| {
-            module.generation_id == generation_id && previous_value == &value
-        });
-        let prev = previous.map(|(_, value)| value.clone());
-        g.handles.insert(
-            handle_id.clone(),
-            StoredObject {
-                generation_id: generation_id.to_string(),
-                raw: value.clone(),
-            },
-        );
         let summary = ModuleSummary {
             module_id: mid.clone(),
             owner_kind: owner_kind.into(),
@@ -167,6 +206,21 @@ impl InspectorRegistry {
             root_handle_id: handle_id,
             capability_note: capability_note.into(),
         };
+        if g.retired_generations.contains(generation_id) {
+            return summary;
+        }
+        let previous = g.modules.get(&mid);
+        let unchanged = previous.is_some_and(|(module, previous_value)| {
+            module.generation_id == generation_id && previous_value == &value
+        });
+        let prev = previous.map(|(_, value)| value.clone());
+        g.handles.insert(
+            summary.root_handle_id.clone(),
+            StoredObject {
+                generation_id: generation_id.to_string(),
+                raw: value.clone(),
+            },
+        );
         g.modules
             .insert(mid.clone(), (summary.clone(), value.clone()));
 
@@ -188,8 +242,11 @@ impl InspectorRegistry {
             }
             let cid = g.next_seq;
             g.next_seq += 1;
-            if g.history.len() >= 256 {
-                g.history.pop_front();
+            if g.history.len() == HISTORY_CAPACITY {
+                let evicted = g.history.pop_front().expect("full history");
+                for watch in g.watches.values_mut().filter(|watch| watch.pending(&evicted)) {
+                    watch.overflowed = true;
+                }
             }
             g.history.push_back(ChangeRecord {
                 change_id: cid,
@@ -390,6 +447,71 @@ impl InspectorRegistry {
         }
     }
 
+    pub(crate) fn start_watch(
+        &self,
+        module_id: &str,
+        generation_id: &str,
+        principal_id: &str,
+    ) -> Result<String, InspectorWatchError> {
+        let mut g = self.inner.lock();
+        if !g.modules.get(module_id).is_some_and(|(module, _)| module.generation_id == generation_id) {
+            return Err(InspectorWatchError::ModuleNotFound);
+        }
+        if g.watches.len() >= WATCH_CAPACITY {
+            return Err(InspectorWatchError::Limit);
+        }
+        let watch_id = format!("watch-{}", Uuid::new_v4());
+        let delivered_through = g.next_seq;
+        g.watches.insert(watch_id.clone(), InspectorWatch {
+            principal_id: principal_id.into(),
+            generation_id: generation_id.into(),
+            module_id: module_id.into(),
+            delivered_through,
+            overflowed: false,
+        });
+        Ok(watch_id)
+    }
+
+    pub(crate) fn read_watch(
+        &self,
+        watch_id: &str,
+        generation_id: &str,
+        principal_id: &str,
+        limit: usize,
+    ) -> Result<InspectorWatchPage, InspectorWatchError> {
+        let mut g = self.inner.lock();
+        let InspectorInner { watches, history, .. } = &mut *g;
+        let watch = watches.get_mut(watch_id)
+            .filter(|watch| watch.generation_id == generation_id && watch.principal_id == principal_id)
+            .ok_or(InspectorWatchError::WatchNotFound)?;
+        if watch.overflowed {
+            return Err(InspectorWatchError::Overflow);
+        }
+        let mut pending = history.iter().filter(|entry| watch.pending(entry));
+        let events: Vec<_> = pending.by_ref().take(limit).cloned().collect();
+        let has_more = pending.next().is_some();
+        if let Some(last) = events.last() {
+            watch.delivered_through = last.change_id;
+        }
+        Ok(InspectorWatchPage { events, has_more })
+    }
+
+    pub(crate) fn stop_watch(
+        &self,
+        watch_id: &str,
+        generation_id: &str,
+        principal_id: &str,
+    ) -> Result<(), InspectorWatchError> {
+        let mut g = self.inner.lock();
+        if !g.watches.get(watch_id).is_some_and(|watch| {
+            watch.generation_id == generation_id && watch.principal_id == principal_id
+        }) {
+            return Err(InspectorWatchError::WatchNotFound);
+        }
+        g.watches.remove(watch_id);
+        Ok(())
+    }
+
     pub fn history(&self, module_id: Option<&str>, limit: usize) -> Vec<ChangeRecord> {
         self.inner
             .lock()
@@ -404,6 +526,8 @@ impl InspectorRegistry {
 
     pub fn teardown_generation(&self, old_generation: &str) {
         let mut g = self.inner.lock();
+        g.retired_generations.insert(old_generation.into());
+        g.watches.retain(|_, watch| watch.generation_id != old_generation);
         g.handles
             .retain(|_, obj| obj.generation_id != old_generation);
         g.modules
