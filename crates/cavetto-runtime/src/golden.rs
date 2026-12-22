@@ -20,9 +20,9 @@ type Failure = (&'static str, String, bool);
 type Reply = Result<(String, Value, Vec<Value>), Failure>;
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod freshness_tests;
+#[cfg(test)]
+mod tests;
 
 fn invalid(message: &'static str) -> Failure {
     ("INVALID_ARGUMENT", message.into(), false)
@@ -236,15 +236,27 @@ impl Operation<'_> {
             || view.logical_scene_revision != view.rendered_scene_revision
             || !view.logical_scene.same_snapshot(&view.rendered_scene)
         {
-            return Err(("FRAME_NOT_READY", "Golden requires the current coherent rendered scene".into(), true));
+            return Err((
+                "FRAME_NOT_READY",
+                "Golden requires the current coherent rendered scene".into(),
+                true,
+            ));
         }
         Ok(view)
     }
 
-    fn capture(&self, width: Option<u32>, height: Option<u32>, scale: Option<f32>) -> Result<Vec<u8>, Failure> {
+    fn capture(
+        &self,
+        width: Option<u32>,
+        height: Option<u32>,
+        scale: Option<f32>,
+    ) -> Result<Vec<u8>, Failure> {
         let before = self.checked_view()?;
         let code_revision = self.runtime.update_manager.active_code_revision();
-        let bytes = self.runtime.host.capture_render_png(width, height, scale)
+        let bytes = self
+            .runtime
+            .host
+            .capture_render_png(width, height, scale)
             .map_err(|error| ("FRAME_CAPTURE_UNSUPPORTED", error, false))?;
         let after = self.checked_view()?;
         // Repaints of the same immutable scene are permitted. A different VM
@@ -254,7 +266,11 @@ impl Operation<'_> {
             || after.frame_seq < before.frame_seq
             || self.runtime.update_manager.active_code_revision() != code_revision
         {
-            return Err(("FRAME_CHANGED", "Golden scene or application identity changed during readback".into(), true));
+            return Err((
+                "FRAME_CHANGED",
+                "Golden scene or application identity changed during readback".into(),
+                true,
+            ));
         }
         Ok(bytes)
     }
