@@ -3,6 +3,22 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        let source = "../../platforms/mobile/ios";
+        for name in ["picker.mm", "picker.h", "picker_state.hpp", "picker_provider.hpp"] {
+            println!("cargo:rerun-if-changed={source}/{name}");
+        }
+        let mut build = cc::Build::new();
+        build.cpp(true).file(format!("{source}/picker.mm"))
+            .flag("-std=c++17").flag("-fobjc-arc");
+        if env::var("CARGO_CFG_TARGET_ABI").as_deref() == Ok("sim") {
+            build.flag("-mios-simulator-version-min=16.0");
+        } else { build.flag("-mios-version-min=16.0"); }
+        build.compile("cavetto_ios_picker");
+        println!("cargo:rustc-link-lib=framework=UIKit");
+        println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
+    }
+
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let dest = out_dir.join("mobile_bundles.rs");
 

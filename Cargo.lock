@@ -950,6 +950,7 @@ dependencies = [
 name = "cavetto-dev-host"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "anyhow",
  "async-channel",
  "base64 0.22.1",
