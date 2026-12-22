@@ -16,8 +16,14 @@ def drive(options, env, *, host, cli, storage, **_):
     report = view.report
     report["samples"] = []
 
+    def identity(context):
+        return tuple(context[k] for k in ("runtime_process_instance_id", "session_id", "generation_id"))
+
     def sample(stage, stale=0):
-        state = cli("status")["telemetry"]
+        status = cli("status")
+        if stage != "restored":
+            require(identity(status["session"]) == original, stage + ": runtime or session changed")
+        state = status["telemetry"]
         queue = state["js_queue"]
         row = {k: state[k] for k in ("failed_dispatches", "stale_dispatches", "failed_publishes")}
         row.update({k: queue[k] for k in ("native_pending", "pending", "rejected", "cancelled", "peak")})
@@ -40,7 +46,7 @@ def drive(options, env, *, host, cli, storage, **_):
             if payload.get("target_element_id") == "article-next" and payload["input_kind"] == "click":
                 require(payload["backend"] == "rune" and event["origin"]["channel"] == "host_ui"
                         and event["origin"]["actor"] == "user", "Expected native Rune input")
-                require(event["context"]["generation_id"] == report["generation"], "Wrong input generation")
+                require(identity(event["context"]) == original, "Wrong input runtime, session or generation")
                 accepted.append(row["store_sequence"])
         return accepted
 
@@ -60,11 +66,22 @@ def drive(options, env, *, host, cli, storage, **_):
                     and target["framework"] == "foundation", "Expected the native Foundation debugger")
             view.click("nav-reader", "article-title", "First article")
             pixels = report["titles"] = [title_pixels("before")]
+            original = identity(cli("status")["session"])
+            view.node("skin-switch", "Sidebar")
             sample("before")
             stop = until(pause, "Shell interrupt", timeout=10)
             try:
                 require(stop["frames"] and stop["reason"] == "interrupt", "No Shell interrupt")
                 report["generation"] = stop["generation_id"]
+                require(report["generation"] == original[2], "Wrong Shell generation")
+                # Exercise a Shell ordering barrier before any native Reader input.
+                try:
+                    cli("invoke", "skin-switch", "--action", "click")
+                except RuntimeError as error:
+                    require(str(error).endswith(", HOST_ACTION_EXPIRED)"), "Expected pre-admission expiry")
+                    report["pausedInvoke"] = "HOST_ACTION_EXPIRED"
+                else:
+                    raise AssertionError("Shell invoke completed during pause")
                 # Issue repeats before the next paint. The number of paints is
                 # platform dependent. Account for every click without replay.
                 x, y, w, h = view.bounds(view.node("article-next")[0])
@@ -109,6 +126,14 @@ def drive(options, env, *, host, cli, storage, **_):
                 require(cli("debug", "detach")["detached"], "Detach failed")
             sample("detached", stale)
             view.click("nav-board", "board-empty")
+            # The navigation fences the expired invoke. The same action must
+            # still work once on the live Shell after debugger disconnect.
+            _, before = view.node("skin-switch", "Sidebar")
+            action = cli("invoke", "skin-switch", "--action", "click")["outcome"]
+            require(action["route"] == "framework_invoke" and action["frameworkFlushed"],
+                    "Live Shell invoke did not flush")
+            view.node("skin-switch", "Top tabs", before + 1)
+            view.click("skin-switch", "skin-switch", "Sidebar")
             resumed = until(pause, "reattached Shell", timeout=10)
             try:
                 try:
