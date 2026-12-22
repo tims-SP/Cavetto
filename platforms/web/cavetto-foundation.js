@@ -1385,19 +1385,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return true;
   }
   let home = defaultHome(), homeNotice = "";
-  try {
-    const saved = await library.read("home.json", null);
-    if (saved !== null) {
-      if (validHome(saved)) home = saved;
-      else {
-        const previous = await library.read("home.previous.json", null);
-        if (validHome(previous)) { home = previous; homeNotice = "Could not load this layout. Showing the previous one."; }
-        else homeNotice = "Could not load this layout. Showing the built-in layout.";
-      }
-    }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    homeNotice = "Could not load this layout. Showing the built-in layout.";
+  let savedHome = null, corruptHome = false;
+  try { savedHome = await library.read("home.json", null); }
+  catch (error) { if (!(error instanceof SyntaxError)) throw error; corruptHome = true; }
+  if (savedHome !== null && validHome(savedHome)) home = savedHome;
+  else if (corruptHome || savedHome !== null) {
+    let previous = null;
+    try { previous = await library.read("home.previous.json", null); }
+    catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+    if (validHome(previous)) { home = previous; homeNotice = "Could not load this layout. Showing the previous one."; }
+    else homeNotice = "Could not load this layout. Showing the built-in layout.";
   }
   const unavailable = new Set();
   const indexes = {images:"images.json", books:"books.json", video:"videos.json"};
@@ -1787,7 +1784,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   function homePayload(layout) {
     const primary = workspace && active === 4;
-    return {placements:home.placements, next_id:home.next_id, status:homeNotice || (status.startsWith("Home") ? status : ""),
+    return {placements:home.placements, next_id:home.next_id, status:status.startsWith("Home") ? status : homeNotice,
       primary, ...(primary ? {skin:layout, recent} : {}), unavailable:[], disabled:[], failed:failedProviders(),
       notice:homeNotice, providers:["news","files"]};
   }
@@ -1889,10 +1886,18 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return media;
   }
   async function saveHome(next) {
-    if (home.placements.every(p => p.contract === 1)) await library.store("home.previous.json", home);
-    await library.store("home.json", next);
+    try {
+      if (home.placements.every(p => p.contract === 1)) await library.store("home.previous.json", home);
+      await library.store("home.json", next);
+    } catch {
+      // Do not reject the shared dispatch queue. Keep the displayed projection
+      // and recovery notice until a write is confirmed; later input may retry.
+      status = "Home · Could not confirm layout save. The displayed layout is unchanged. Retry when storage is available.";
+      return false;
+    }
     home = next;
     homeNotice = "";
+    return true;
   }
   async function publish(layout = skin) {
     observe();
@@ -2131,8 +2136,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (next.placements.length >= 20 || next.next_id >= 0xffffffff) throw Error("Home supports up to 20 placements");
       next.placements.push({id:next.next_id, provider:provider === "news" ? "News" : "Files", contract:1, size:"Standard", hidden:false});
       next.next_id += 1;
-      await saveHome(next);
-      status = "Home · Widget added";
+      if (await saveHome(next)) status = "Home · Widget added";
     } else if (owner === 4 && action === "home_edit") {
       const next = structuredClone(home);
       const idx = next.placements.findIndex(p => p.id === id);
@@ -2149,11 +2153,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       else if (edit === "earlier" && idx > 0) [next.placements[idx - 1], next.placements[idx]] = [next.placements[idx], next.placements[idx - 1]];
       else if (edit === "later" && idx + 1 < next.placements.length) [next.placements[idx + 1], next.placements[idx]] = [next.placements[idx], next.placements[idx + 1]];
       else if (!["earlier","later"].includes(edit)) throw Error("unknown Home edit");
-      await saveHome(next);
-      status = "Home · Layout · " + edit;
+      if (await saveHome(next)) status = "Home · Layout · " + edit;
     } else if (owner === 4 && action === "home_reset") {
-      await saveHome(defaultHome());
-      status = "Home · Layout reset";
+      if (await saveHome(defaultHome())) status = "Home · Layout reset";
     } else if (owner === 5) {
       images = await updateMedia("images.json", images, applyImages, request);
     } else if (owner === 6 && action === "books_search") {

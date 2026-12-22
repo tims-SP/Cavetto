@@ -146,3 +146,10 @@ For Web, build the bridge, Rune and SpiderMonkey WASM assets, Dev CLI and Founda
 python3 tools/e2e/run-web-media.py --storage OPFS --require-static --out target/reports/web-media-opfs
 python3 tools/e2e/run-web-media.py --storage IndexedDB --require-static --out target/reports/web-media-indexeddb
 ```
+
+Home layout recovery distinguishes malformed saved JSON from unavailable storage.
+Malformed current JSON may use a valid previous layout without overwriting it;
+permission or other read failures retain their existing failure boundary. A failed
+layout write keeps the displayed layout and recovery notice, reports an
+unconfirmed save, and leaves the shared input queue available for an explicit
+retry. Only confirmed writes clear the recovery notice and publish success.
