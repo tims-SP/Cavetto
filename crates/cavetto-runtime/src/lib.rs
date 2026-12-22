@@ -460,6 +460,14 @@ impl CavettoRuntime {
         self.session.lock().clone()
     }
 
+    fn coverage_platform(&self, session: &SessionState) -> &'static str {
+        if session.preview_url.is_some() || session.target_environment_id == "web-wasm32" {
+            "web"
+        } else {
+            self.host.target_descriptor().platform()
+        }
+    }
+
     fn observed_target(&self) -> Value {
         let mut descriptor = json!(self.host.target_descriptor());
         descriptor["backend"] = json!(self.host.ui_backend_name());
@@ -2887,7 +2895,15 @@ impl CavettoRuntime {
                 let suite_id = p.get("suiteId").or_else(|| p.get("suite_id")).and_then(Value::as_str).unwrap_or("default-suite");
                 let test_name = p.get("testName").or_else(|| p.get("test_name")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing testName".into(), false))?;
-                let profile = p.get("targetProfile").cloned().unwrap_or_else(|| json!({ "os": std::env::consts::OS }));
+                let platform = self.coverage_platform(&s);
+                let profile = p.get("targetProfile").cloned().unwrap_or_else(|| json!({
+                    "os": platform, "framework": &s.framework, "buildProfile": &s.build_profile
+                }));
+                if platform == "web" && profile.get("os").is_some_and(|os| {
+                    !os.as_str().is_some_and(|os| os.eq_ignore_ascii_case("web"))
+                }) {
+                    return Err(("INVALID_ARGUMENT", "Web TestRun targetProfile.os must be web when provided".into(), false));
+                }
                 let code_rev = p.get("codeRevision").and_then(Value::as_str);
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let (run, attempt) = self.test_run.start_run(&ctx, suite_id, test_name, profile, code_rev)
@@ -3953,7 +3969,20 @@ impl CavettoRuntime {
                 let behavior_id = p.get("behaviorId").or_else(|| p.get("behavior_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing behaviorId".into(), false))?;
                 let dimension = p.get("dimension").and_then(Value::as_str).unwrap_or("behavior");
-                let profile = p.get("targetProfile").or_else(|| p.get("target_profile")).and_then(Value::as_str).unwrap_or("linux-solid");
+                let default_profile;
+                let profile = match p.get("targetProfile").or_else(|| p.get("target_profile")) {
+                    Some(value) => value.as_str().filter(|value| !value.trim().is_empty())
+                        .ok_or(("INVALID_ARGUMENT", "targetProfile must be a nonempty string".into(), false))?,
+                    None => {
+                        let platform = self.coverage_platform(&s);
+                        default_profile = if s.framework.is_empty() {
+                            platform.to_owned()
+                        } else {
+                            format!("{platform}-{}", s.framework)
+                        };
+                        &default_profile
+                    }
+                };
                 let state_s = p.get("state").and_then(Value::as_str).unwrap_or("executed");
                 let state = CoverageState::parse(state_s).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
                 let run_ref = p.get("runRef").or_else(|| p.get("run_ref")).and_then(Value::as_str);
@@ -7442,6 +7471,55 @@ mod tests {
         }
         fn trigger_debugger_pause(&self) -> Result<Option<Vec<Value>>, String> { Err("UNSUPPORTED".into()) }
         fn step_or_continue_debugger(&self, _: &str) -> Result<(), String> { Err("UNSUPPORTED".into()) }
+    }
+
+    #[test]
+    fn web_preview_coverage_does_not_default_to_the_bridge_os() {
+        let (_dir, rt) = make_runtime_with_host(Arc::new(MinimalNoopHost { web: true }));
+        {
+            let mut session = rt.session.lock();
+            session.target_environment_id = "web-wasm32".into();
+            session.preview_url = Some("http://localhost:0/".into());
+        }
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "coverage-preview".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
+        let start = call("test.start", json!({"suiteId":"preview","testName":"implicit profile"}));
+        let run = &start["data"]["run"];
+        assert_eq!(run["target_profile"], json!({"os":"web","framework":"solid","buildProfile":"debug"}));
+        assert_eq!(call("test.finish", json!({"runId":run["run_id"],"passed":true}))["ok"], true);
+        let evidence = format!("test://{}", run["run_id"].as_str().unwrap());
+        let mut record = json!({
+            "featureId":"FTR-TST-007","behaviorId":"preview","state":"evidenced","evidenceRefs":[evidence]
+        });
+        let implicit = call("coverage.record", record.clone());
+        assert_eq!(implicit["data"]["coverage"]["target_profile"], "web-solid");
+        assert_eq!(implicit["data"]["coverage"]["state"], "evidenced");
+
+        record["targetProfile"] = json!("linux-solid");
+        let explicit = call("coverage.record", record.clone());
+        assert_eq!(explicit["data"]["coverage"]["target_profile"], "linux-solid");
+        assert_eq!(explicit["data"]["coverage"]["state"], "inconclusive");
+
+        record["targetProfile"] = Value::Null;
+        assert_eq!(call("coverage.record", record.clone())["error"]["code"], "INVALID_ARGUMENT");
+        let linux = call("test.start", json!({"testName":"invalid platform","targetProfile":{"os":"linux"}}));
+        assert_eq!(linux["error"]["code"], "INVALID_ARGUMENT");
+
+        let partial = call("test.start", json!({"testName":"partial","targetProfile":{"framework":"solid"}}));
+        let partial_id = partial["data"]["run"]["run_id"].as_str().unwrap();
+        assert_eq!(call("test.finish", json!({"runId":partial_id,"passed":true}))["ok"], true);
+        record.as_object_mut().unwrap().remove("targetProfile");
+        record["behaviorId"] = json!("missing source OS");
+        record["evidenceRefs"] = json!([format!("test://{partial_id}")]);
+        let unclassified = call("coverage.record", record);
+        assert_eq!(unclassified["data"]["coverage"]["target_profile"], "web-solid");
+        assert_eq!(unclassified["data"]["coverage"]["state"], "inconclusive");
     }
 
     #[test]
