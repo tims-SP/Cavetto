@@ -74,6 +74,12 @@ impl Desktop {
             provider_access_available: DESKTOP && source.is_some(),
             android_connections_available: cfg!(target_os = "android")
                 && matches!(source, Some(BundleSource::EmbeddedFramework { framework }) if framework == "foundation"),
+            #[cfg(all(
+                target_os = "ios",
+                feature = "bundled-desktop",
+                not(feature = "control-server")
+            ))]
+            ios_connections_available: matches!(source, Some(BundleSource::Bundled { feed: None })),
             file_picker_available: DESKTOP
                 && source.is_some()
                 && cavetto_capability_gateway::FileDialog::system_support().select_file,

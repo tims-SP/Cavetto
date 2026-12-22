@@ -442,6 +442,93 @@ fn retry_preserves_replaced_policy_and_handles_a_completed_rename() -> Result<()
     Ok(())
 }
 
+/// Exercises the workspace projection and policy without iOS device input.
+#[test]
+fn ios_article_review_requires_explicit_regrant_after_reopen() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let root = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    let ios = || DesktopContext {
+        platform: "ios".into(),
+        ios_connections_available: true,
+        ..DesktopContext::default()
+    };
+    apps(&mut app, &mut runtime)?;
+    app.set_desktop_context(
+        &mut runtime,
+        DesktopContext {
+            platform: "ios".into(),
+            ..DesktopContext::default()
+        },
+    )?;
+    assert_eq!(app.provider_state()["available"], false);
+    assert!(request(&mut app, &mut runtime, "collect", "revoke").is_err());
+    app.set_desktop_context(&mut runtime, ios())?;
+    assert!(!app.dashboard.provider_management() && !app.dashboard.has_native_picker());
+    assert_eq!(app.provider_state()["available"], true);
+    assert_eq!(app.provider_state()["links"].as_array().map(Vec::len), Some(2));
+    assert!(app
+        .provider_request(
+            crate::provider_access::Link::BooksCollect,
+            crate::provider_access::Change::Allow
+        )
+        .is_err());
+    for capability in ["collect", "save"] {
+        act(&mut app, &mut runtime, capability, "revoke")?;
+    }
+    app.close(&mut runtime);
+
+    let mut reopened = Workspace::start(&mut runtime, dashboard_sources(), root)?;
+    let policy = reopened
+        .core
+        .spaces()
+        .system_root
+        .join("presentation/provider-access.json");
+    let revoked = fs::read(&policy).map_err(|error| error.to_string())?;
+    // The iOS flag is inert when projected to another platform.
+    reopened.set_desktop_context(
+        &mut runtime,
+        DesktopContext {
+            platform: "linux".into(),
+            ..ios()
+        },
+    )?;
+    assert_eq!(reopened.provider_state()["available"], false);
+    reopened.set_desktop_context(&mut runtime, ios())?;
+    assert!(!reopened.provider_allowed(Collect) && !reopened.provider_allowed(Save));
+    assert_eq!(fs::read(&policy).map_err(|error| error.to_string())?, revoked);
+    apps(&mut reopened, &mut runtime)?;
+    assert!(request(&mut reopened, &mut runtime, "collect", "confirm").is_err());
+    act(&mut reopened, &mut runtime, "collect", "allow")?;
+    assert!(!reopened.provider_allowed(Collect) && !reopened.provider_allowed(Save));
+    act(&mut reopened, &mut runtime, "collect", "confirm")?;
+    assert!(reopened.provider_allowed(Collect) && !reopened.provider_allowed(Save));
+
+    assert!(request(&mut reopened, &mut runtime, "save", "confirm").is_err());
+    let access = reopened.provider_state();
+    let choice = access["links"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["capability"] == "save"))
+        .ok_or("missing Files connection")?["choice"]
+        .clone();
+    let select = gesture(
+        &reopened,
+        "provider-save-allow",
+        json!({"action":"provider_access","capability":"save","change":{"select":choice}}),
+    );
+    reopened.dispatch(&mut runtime, &[select])?;
+    let Some(DesktopRequest::ProviderAccess(review)) = reopened.take_desktop_request() else {
+        return Err("missing save review".into());
+    };
+    reopened.apply_provider_access(&mut runtime, review)?;
+    assert!(!reopened.provider_allowed(Save));
+    act(&mut reopened, &mut runtime, "save", "confirm")?;
+    assert!(reopened.provider_allowed(Collect) && reopened.provider_allowed(Save));
+    reopened.close(&mut runtime);
+    Ok(())
+}
+
 /// Synthetic installation continuity only. No APK, signature or device input is simulated.
 #[test]
 fn android_retained_profile_recovers_article_connections() -> Result<(), String> {
