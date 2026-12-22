@@ -5,6 +5,7 @@ import init, {
   CavettoCaptions, cavetto_web_commit_batch, cavetto_web_snapshot,
   cavetto_web_start, cavetto_web_validate_batches, parse_local_feed,
 } from "./pkg/cavetto_rune_web_host.js";
+import * as hostBindings from "./pkg/cavetto_rune_web_host.js";
 import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
 import { packageReview } from "./package-review.js";
 import { fileGesture, trackFileGestures } from "./cavetto-local-file.js";
@@ -36,19 +37,19 @@ async function bundle(name, signal) {
 /** @type {WebAssembly.Module} */
 let hostModule;
 
-/** @param {string} text @param {AbortSignal} signal */
-async function parseFeed(text, signal) {
+/** @param {{text?:string,mode?:string,catalog?:unknown,name?:string}} data @param {AbortSignal} signal */
+async function parseReader(data, signal) {
   const parser = new Worker("./reader.js", {type:"module"});
   try {
     return await new Promise((resolve, reject) => {
       signal.throwIfAborted();
       signal.addEventListener("abort", () => reject(signal.reason), {once:true});
       parser.onmessage = ({data}) => {
-        if (Array.isArray(data)) resolve(data);
+        if (data && typeof data === "object") resolve(data);
         else reject(new Error("Invalid local feed"));
       };
       parser.onerror = () => reject(new Error("Reader unavailable"));
-      parser.postMessage({module:hostModule, text});
+      parser.postMessage({module:hostModule, ...data});
     });
   } finally {
     parser.terminate();
@@ -83,15 +84,23 @@ const resources = {
     verify:cavetto_web_verify_app, open, hostModule,
   }),
   bundle,
-  parseFeed,
+  parseFeed:(text,signal) => parseReader({text},signal),
+  get canSelectOpml() {
+    if (!(hostModule instanceof WebAssembly.Module)) return false;
+    const exports=new Set(WebAssembly.Module.exports(hostModule).map(entry=>entry.name));
+    return typeof hostBindings.preview_local_opml === "function" && typeof hostBindings.export_local_opml === "function"
+      && exports.has("preview_local_opml") && exports.has("export_local_opml");
+  },
+  previewOpml:(text,catalog,signal) => parseReader({mode:"preview-opml",text,catalog},signal),
+  exportOpml:(catalog,name,signal) => parseReader({mode:"export-opml",catalog,name},signal),
   /** @param {AbortSignal} signal */
   async open(signal) {
     const [shell, xml] = await Promise.all([
       bundle("shell.js", signal),
       asset("/welcome.xml", signal).then(response => response.text()),
     ]);
-    const feed = await parseFeed(xml, signal);
-    return {...shell, feed, feedSource:"welcome", hasDeck:true, videoEngine:"static"};
+    const feed = await parseReader({text:xml}, signal);
+    return {...shell, feed, feedSource:"welcome", opmlAvailable:resources.canSelectOpml, hasDeck:true, videoEngine:"static"};
   },
 };
 

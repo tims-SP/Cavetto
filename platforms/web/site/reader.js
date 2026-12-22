@@ -1,14 +1,22 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md
 // Worker-only projection of cavetto-host-feeds, matching Foundation's
 // plain-text exports. The parent terminates a slow or cancelled selection.
-import init, { parse_local_feed } from "./pkg/cavetto_rune_web_host.js";
+import init, * as host from "./pkg/cavetto_rune_web_host.js";
 
 /** @param {MessageEvent<{module:WebAssembly.Module, text:string}>} event */
 self.onmessage = async event => {
   try {
     await init({module_or_path:event.data.module});
     const encoder = new TextEncoder();
-    const stories = JSON.parse(parse_local_feed(encoder.encode(event.data.text)));
+    if (event.data.mode === "preview-opml") {
+      self.postMessage(JSON.parse(host.preview_local_opml(encoder.encode(event.data.text),JSON.stringify(event.data.catalog))));
+      return;
+    }
+    if (event.data.mode === "export-opml") {
+      self.postMessage(JSON.parse(host.export_local_opml(JSON.stringify(event.data.catalog), event.data.name)));
+      return;
+    }
+    const stories = JSON.parse(host.parse_local_feed(encoder.encode(event.data.text)));
     const records = [];
     const ids = new Set();
     for (const story of stories) {

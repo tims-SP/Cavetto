@@ -290,6 +290,7 @@ const STATE_PATHS = {
   "board.json": ["sandboxes", "staging-board", "business", "board.json"],
   "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
   "reader-source.json": ["sandboxes", "feed-reader", "business", "reader-source.json"],
+  "reader-subscriptions.json": ["sandboxes", "feed-reader", "business", "reader-subscriptions.json"],
   "last-save.json": ["sandboxes", "file-manager", "business", "last-save.json"],
   "home.json": ["sandboxes", "home", "business", "home.json"],
   "home.previous.json": ["sandboxes", "home", "business", "home.previous.json"],
@@ -1203,6 +1204,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // A session-local marker. Reordering or cancelling a selection must not
   // reset the current article, even when two feeds share article ids.
   let feedRevision = 0;
+  let opmlTask = null, opmlPreview = null, opmlStatus = "", opmlUnavailable = false, opmlBusy = false;
+  let opmlSaved, opmlCatalog = {version:1,entries:[]};
+  const OPML_KEY = "reader-subscriptions.json";
+  const OPML_LIMIT = 256 * 1024;
   const canOpenFeed = feedSource === "welcome" && !boot.installation && localFiles &&
     resources.canSelectFeed;
   if (canOpenFeed) {
@@ -1224,6 +1229,22 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let closed = false, player;
   const packageReview = profile === "release" && !boot.installation
     ? resources.packageReview?.(library[packages], digest, open) : null;
+  const canOpenOpml = Boolean(canOpenFeed && boot.opmlAvailable === true && resources.canSelectOpml && resources.previewOpml && resources.exportOpml && typeof library.compareAndStore === "function");
+  async function validateOpml(catalog) {
+    if (catalog?.version !== 1 || !Array.isArray(catalog.entries) || catalog.entries.length > 32
+        || Object.keys(catalog).sort().join() !== "entries,version"
+        || !catalog.entries.every(entry => entry && typeof entry.url === "string" && typeof entry.title === "string" && typeof entry.folder === "string")) throw Error("Invalid subscriptions");
+    if (catalog.entries.length) await resources.exportOpml(catalog,"validation.opml",AbortSignal.timeout(6500));
+  }
+  async function restoreOpml() {
+    try {
+      const saved = await library.read(OPML_KEY,undefined,OPML_LIMIT);
+      const catalog = saved === undefined ? {version:1,entries:[]} : saved;
+      await validateOpml(catalog);
+      opmlSaved=saved; opmlCatalog=catalog; opmlUnavailable=false;
+    } catch { opmlUnavailable=true; opmlStatus="Could not read subscriptions. Restore the directory and try Preview again."; }
+  }
+  if (canOpenOpml) await restoreOpml();
   let catalogChanged = false;
   if (packageReview) {
     packageReview.onchange = () => { if (!closed) { catalogChanged = true; wake(); } };
@@ -1236,6 +1257,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     task?.stop(sequence);
     importTask?.cancel();
     feedTask?.cancel();
+    opmlTask?.cancel();
     player?.close();
     vms.forEach(vm => vm.close());
     library.close?.();
@@ -1544,7 +1566,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
         boot.installation ? "Local feed selection is not granted to this installed package." :
         "Open a local Web Preview on this computer to choose files.";
-      value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), pending:Boolean(feedTask), status:feedStatus, notice};
+      value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), pending:Boolean(feedTask || opmlTask || opmlBusy), status:feedStatus, notice,
+        opml:{available:canOpenOpml, catalog:opmlCatalog, preview:opmlPreview, unavailable:opmlUnavailable, status:opmlStatus}};
     }
     return state(1, value);
   }
@@ -1558,7 +1581,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return {records:await checkedArticles(records)};
   }
   function selectFeed(gesture) {
-    if (feedTask || !canOpenFeed) return;
+    if (feedTask || opmlTask || opmlBusy || !canOpenFeed) return;
     const selection = localFiles.chooseLocalFile(gesture);
     feedTask = selection;
     feedStatus = "";
@@ -1592,8 +1615,65 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (bookScan) requestAnimationFrame(() => { if (!closed && bookScan === scan) wake(); });
     return true;
   }
+  function selectOpml(gesture) {
+    if (feedTask || opmlTask || opmlBusy || !canOpenOpml) return;
+    const selection=localFiles.chooseLocalFile(gesture,["opml"]);
+    opmlTask=selection; opmlPreview=null; opmlStatus="Choose one local OPML file.";
+    (async () => {
+      await restoreOpml();
+      if (opmlUnavailable) {selection.cancel();return {code:"DIRECTORY_UNAVAILABLE"};}
+      const {file,code}=await selection.result;
+      if (!file) return {code};
+      if (!file.name.toLowerCase().endsWith(".opml") || file.size < 1 || file.size > (2 << 20)) throw Error("Invalid OPML file");
+      const bytes=await file.arrayBuffer();
+      if (bytes.byteLength !== file.size || closed || selection !== opmlTask) throw Error("Selection retired");
+      const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+      const parsed=await resources.previewOpml(text,opmlCatalog,AbortSignal.timeout(6500));
+      if (!parsed || !Array.isArray(parsed.entries) || !Number.isSafeInteger(parsed.skipped)) throw Error("Invalid preview");
+      return {preview:{...parsed,token:crypto.randomUUID()}};
+    })().catch(() => ({code:"INVALID_FILE"})).then(outcome => {
+      if (closed || selection !== opmlTask) return;
+      selection.outcome=outcome; wake();
+    });
+    return updateReader();
+  }
+  async function applyOpml(request, gesture) {
+    if (!canOpenOpml || feedTask || opmlTask || opmlBusy) return;
+    if (request.action === "open_opml") return selectOpml(gesture);
+    opmlBusy=true;
+    try {
+      await updateReader();
+    if (request.action === "cancel_opml") {opmlPreview=null;opmlStatus="Import cancelled. Subscriptions unchanged.";}
+    else if (request.action === "confirm_opml") {
+      try {
+        if (opmlUnavailable || !opmlPreview || request.token !== opmlPreview.token) throw Error("Preview retired");
+        await validateOpml(request.catalog);
+        await library.compareAndStore(OPML_KEY,opmlSaved,request.catalog,OPML_LIMIT);
+        opmlSaved=opmlCatalog=JSON.parse(JSON.stringify(request.catalog)); opmlPreview=null;
+        opmlStatus="Subscriptions saved. No feeds were fetched; your current article is unchanged.";
+      } catch {opmlUnavailable=true;opmlStatus="Could not confirm the save. Preview again to recheck saved subscriptions before retrying.";}
+    } else if (request.action === "export_opml") {
+      try {
+        if (opmlUnavailable) throw Error("Directory unavailable");
+        const saved=await library.read(OPML_KEY,undefined,OPML_LIMIT);
+        if (JSON.stringify(saved) !== JSON.stringify(opmlSaved)) throw Error("Directory changed");
+        const exported=await resources.exportOpml(opmlCatalog,request.name,AbortSignal.timeout(6500));
+        if (typeof exported.text !== "string" || !Number.isSafeInteger(exported.count)) throw Error("Invalid export");
+        await library.writeHome(request.name,new TextEncoder().encode(exported.text).buffer);
+        opmlStatus="Exported "+exported.count+" subscriptions. Open Files to find "+request.name+".";
+      } catch {opmlStatus="Could not export. Choose a new .opml filename and check Files.";}
+    }
+    } finally {opmlBusy=false;}
+    return updateReader();
+  }
   async function poll() {
     const bookChanged = await pollBookScan();
+    if (opmlTask?.outcome) {
+      const outcome=opmlTask.outcome; opmlTask=null;
+      if (outcome.preview) {opmlPreview=outcome.preview;opmlStatus="Review the proposed subscriptions. Nothing has been imported or fetched.";}
+      else opmlStatus=outcome.code === "DIRECTORY_UNAVAILABLE" ? "Saved subscriptions are unavailable. Restore the directory and retry." : outcome.code === "CANCELLED" ? "Selection cancelled. Subscriptions unchanged." : "Could not preview OPML. Choose a UTF-8 .opml file up to 2 MiB and retry.";
+      await updateReader(); return publish();
+    }
     const refreshApps = catalogChanged;
     catalogChanged = false;
     const videoChanged = playbackChanged || player.pending;
@@ -1923,6 +2003,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       section = "home";
       active = NAMES.indexOf(action);
       if (action !== "home") return action;
+    } else if (owner === 1 && ["open_opml","confirm_opml","cancel_opml","export_opml"].includes(action)) {
+      await applyOpml(request,gesture);
     } else if (owner === 1 && action === "open_feed") {
       await selectFeed(gesture);
     } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
@@ -2372,6 +2454,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           first.public_id !== (reader ? "reader-open-feed" : "files-import")) {
         throw Error("File selection requires a direct action on the file button");
       }
+    }
+    const opmlControl={open_opml:"reader-open-opml",confirm_opml:"reader-confirm-opml",cancel_opml:"reader-cancel-opml",export_opml:"reader-export-opml"}[action?.action];
+    if (opmlControl && (owner !== 1 || events.length !== 1 || events[0].phase !== "target" ||
+        events[0].origin_node_id != null || events[0].event_type !== "click" || events[0].public_id !== opmlControl || !gesture?.())) {
+      throw Error("Choose the OPML action directly in Reader.");
     }
     if (action?.action === "video_play" && (owner !== 7 || events.length !== 1 ||
         events[0].phase !== "target" || events[0].origin_node_id != null ||

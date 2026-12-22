@@ -3,7 +3,54 @@ import { start, Heading, Action, searchKey, theme } from "./app.tsx";
 import { FilterSummary, ReadingSize, WorkList } from "./work-list.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
-import { Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+
+import { planSubscriptions, type SubscriptionDirectory, type SubscriptionPreview } from "./reader-subscriptions.ts";
+
+interface OpmlState {
+  available: boolean;
+  unavailable?: boolean;
+  catalog: SubscriptionDirectory;
+  preview?: SubscriptionPreview | null;
+  status?: string;
+}
+
+function SubscriptionPanel(props: {
+  value: OpmlState | undefined;
+  pending: boolean;
+  request: (action: string, data?: Record<string, unknown>) => void;
+}) {
+  const [name, setName] = createSignal("Subscriptions.opml");
+  const plan = createMemo(() => {
+    const value = props.value;
+    return value?.preview ? planSubscriptions(value.catalog, value.preview) : undefined;
+  });
+  return (
+    <column id="reader-subscriptions" gap={8} width="full">
+      <Heading level={3}>Subscriptions · OPML</Heading>
+      <label color={theme().muted}>Import previews a local directory. No feed is fetched and your current article stays open.</label>
+      <Show when={props.value?.available} fallback={<label color={theme().muted}>OPML is unavailable in this Host build.</label>}>
+        <label id="reader-subscription-count" color={theme().ink}>{(props.value?.unavailable ? "Directory unavailable · last known " : "Saved directory · ") + (props.value?.catalog.entries.length ?? 0) + " subscriptions"}</label>
+        <Action id="reader-open-opml" compact disabled={props.pending} onClick={() => props.request("open_opml")}>Preview OPML file</Action>
+        <Show when={plan()}>{selected => (
+          <column gap={6}>
+            <label id="reader-opml-preview" role="status" color={theme().ink}>{selected().added.length} new · {selected().skipped} skipped</label>
+            <For each={selected().added}>{entry => <label width="full" color={theme().ink}>{entry.title + " · " + entry.url + (entry.folder ? " · " + entry.folder : "")}</label>}</For>
+            <row gap={8}>
+              <Action id="reader-cancel-opml" compact disabled={props.pending} onClick={() => props.request("cancel_opml")}>Cancel import</Action>
+              <Action id="reader-confirm-opml" primary compact disabled={props.pending || !selected().added.length || !!props.value?.unavailable}
+                onClick={() => props.request("confirm_opml", {token: props.value?.preview?.token, catalog: selected().catalog})}>Import subscriptions</Action>
+            </row>
+          </column>
+        )}</Show>
+        <Input id="reader-opml-name" name="OPML export filename" value={name()} onInput={setName} theme={theme().name} />
+        <Action id="reader-export-opml" compact disabled={props.pending || !props.value?.catalog.entries.length || !!props.value?.unavailable}
+          onClick={() => props.request("export_opml", {name: name()})}>Export OPML to Files</Action>
+      </Show>
+      <Show when={props.value?.status}><label id="reader-opml-status" role="status" color={theme().ink}>{props.value?.status}</label></Show>
+    </column>
+  );
+}
 
 interface Article {
   id: string;
@@ -21,6 +68,7 @@ interface LocalFeed {
   status?: string | null;
   selectionError?: string | null;
   upgrade?: "available" | "confirm";
+  opml?: OpmlState;
 }
 
 function feedFeedback(feed: LocalFeed | undefined) {
@@ -289,6 +337,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
               {feed()?.pending ? "Choosing file…" : "Open feed"}
             </Action>
           </Show>
+          <SubscriptionPanel value={feed()?.opml} pending={!!feed()?.pending} request={request} />
           <Show when={feedback()}>
             <label id="reader-feed-status" width="full" color={theme().ink}>{feedback()}</label>
           </Show>

@@ -2,6 +2,7 @@
 //! Bounded feed parsing and subscription state. Article descriptions are
 //! projected to plain text; links are never fetched during parsing.
 mod local;
+pub mod directory;
 pub use local::read_local_feed;
 
 use roxmltree::Node;
@@ -238,6 +239,18 @@ pub struct Import {
 
 impl Import {
     pub fn preview(bytes: &[u8], cache: &Cache) -> Result<Self, String> {
+        let pending = Self::inspect(bytes, cache)?;
+        if pending.entries.is_empty() {
+            return Err(format!("No new HTTPS subscriptions · {} skipped (limit {MAX_SOURCES})", pending.skipped));
+        }
+        Ok(pending)
+    }
+
+    /// Parse a local preview, including a valid document with no new entries.
+    ///
+    /// # Errors
+    /// Rejects invalid XML, encoding, or a missing OPML body.
+    pub fn inspect(bytes: &[u8], cache: &Cache) -> Result<Self, String> {
         let data = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
         let doc = roxmltree::Document::parse_with_options(
             data,
@@ -294,12 +307,6 @@ impl Import {
                 .take(80)
                 .collect();
             pending.entries.insert(url, (title, folder));
-        }
-        if pending.entries.is_empty() {
-            return Err(format!(
-                "No new HTTPS subscriptions · {} skipped (limit {MAX_SOURCES})",
-                pending.skipped
-            ));
         }
         Ok(pending)
     }

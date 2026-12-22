@@ -1110,6 +1110,7 @@ async fn read_request_body(stream: &mut TcpStream) -> Option<HttpRequest> {
     let max = match path.split('?').next() {
         Some("/bridge/telemetry" | "/bridge/cmd-result") => 32 * 1024 * 1024,
         Some(feed::ROUTE) => feed::LIMIT,
+        Some("/bridge/feed/opml" | "/bridge/feed/opml-export") => feed::OPML_REQUEST_LIMIT,
         Some(project::PICKER) => project::PICKER_LIMIT,
         _ => 128 * 1024,
     };
@@ -1270,9 +1271,9 @@ async fn handle_web_conn(
     let path_only = raw_path.split('?').next().unwrap_or("/");
     let coop_coep = true;
 
-    if method == "POST" && path_only == feed::ROUTE {
+    if method == "POST" && matches!(path_only, feed::ROUTE | "/bridge/feed/opml" | "/bridge/feed/opml-export") {
         let result = match feed {
-            Some(reader) => reader.parse(body).await,
+            Some(reader) => if path_only == feed::ROUTE {reader.parse(body).await} else {reader.opml(body,path_only.ends_with("-export")).await},
             None => Err(("403 Forbidden", "Only the Foundation Reader can select a local feed.")),
         };
         match result {
@@ -1317,7 +1318,7 @@ async fn handle_web_conn(
                 let input = if role == "shell" { feed.as_deref() } else { None };
                 return serde_json::to_vec(&json!({
                     "source":source,"manifest":manifest,"feed":input.map(|f| &f.records),"installation":session.id(),
-                    "feedSource":input.map(feed::Reader::source),
+                    "feedSource":input.map(feed::Reader::source), "opmlAvailable":input.is_some(),
                     "videoEngine":input.map(|_| access.video_engine),
                     "controlAvailable":access.control_available,
                     "hasDeck":role == "shell" && session.skin("shell-deck")?.is_some()
@@ -1345,7 +1346,7 @@ async fn handle_web_conn(
             let source = fs::read_to_string(source).map_err(|e| e.to_string())?;
             serde_json::to_vec(&json!({
                 "source":source, "manifest":manifest, "feed":input.map(|f| &f.records), "hasDeck":has_deck,
-                "feedSource":input.map(feed::Reader::source),
+                "feedSource":input.map(feed::Reader::source), "opmlAvailable":input.is_some(),
                 "videoEngine":input.map(|_| access.video_engine),
                 "controlAvailable":access.control_available,
             })).map_err(|e|e.to_string())

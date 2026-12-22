@@ -175,6 +175,28 @@ pub fn parse_local_feed(input: &[u8]) -> Result<String, JsValue> {
         .map_err(|_| JsValue::from_str("Could not prepare reading list"))
 }
 
+/// Parse a local OPML proposal without fetching its URLs.
+#[cfg(feature = "static-web")]
+#[wasm_bindgen]
+pub fn preview_local_opml(input: &[u8], catalog: &str) -> Result<String, JsValue> {
+    let directory:cavetto_host_feeds::directory::Directory=serde_json::from_str(catalog)
+        .map_err(|_| JsValue::from_str("Invalid subscription directory"))?;
+    let preview = cavetto_host_feeds::directory::preview_with(input,&directory)
+        .map_err(|_| JsValue::from_str("Invalid local OPML document"))?;
+    serde_json::to_string(&preview).map_err(|_| JsValue::from_str("Could not prepare OPML preview"))
+}
+
+/// Export an application's confirmed directory using the common L2 writer.
+#[cfg(feature = "static-web")]
+#[wasm_bindgen]
+pub fn export_local_opml(catalog: &str, name: &str) -> Result<String, JsValue> {
+    let directory: cavetto_host_feeds::directory::Directory = serde_json::from_str(catalog)
+        .map_err(|_| JsValue::from_str("Invalid subscription directory"))?;
+    let (count,text) = directory.cache().and_then(|cache|cache.export_opml(name))
+        .map_err(|_| JsValue::from_str("Could not export subscriptions"))?;
+    Ok(serde_json::json!({"count":count,"text":text}).to_string())
+}
+
 #[cfg(not(feature = "static-web"))]
 fn preview(state: &RuneView, cx: &mut Cx<RuneView>) -> El {
     // Keep Rune's full-window mode so its CPU renderer remains available.
