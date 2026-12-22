@@ -2539,6 +2539,21 @@ mod paused;
 mod board_pagination_tests {
     use super::*;
 
+    fn click(app: &mut Workspace, runtime: &mut Runtime, id: &str) -> Result<(), String> {
+        let scene = app.scene();
+        let node = scene
+            .find_by_public_id(id)
+            .ok_or_else(|| format!("missing Native control {id}"))?;
+        let event: HostEvent = serde_json::from_value(json!({
+            "event_id":1,"event_type":"click","target_node_id":node,"public_id":id,
+            "window_id":"board-native-contract","scene_revision":scene.revision(),"phase":"target",
+            "value":null,"pointer_capture":false,"sequence":1,"timestamp_monotonic_ns":0
+        }))
+        .map_err(|error| error.to_string())?;
+        app.dispatch(runtime, &[event])
+            .map_err(|error| format!("{id}: {error}"))
+    }
+
     #[test]
     #[ignore = "requires current Foundation debug bundles; build --all --profile=debug first"]
     fn compiled_native_board_pages_large_feed_and_retires_revoked_titles() -> Result<(), String> {
@@ -2563,14 +2578,17 @@ mod board_pagination_tests {
             temp.path().join("runtime"),
             std::time::Duration::from_secs(30),
         )?;
-        let mut app = Workspace::start(
+        let sources = Sources::load(&root.join("dist"), "debug", &feed)?;
+        let expected_export = sources.articles[3].bytes.clone();
+        let mut app = Workspace::start(&mut runtime, sources, home.clone())?;
+        app.set_desktop_context(
             &mut runtime,
-            Sources::load(&root.join("dist"), "debug", &feed)?,
-            home.clone(),
+            DesktopContext {
+                platform: "linux".into(),
+                provider_access_available: true,
+                ..Default::default()
+            },
         )?;
-        app.set_desktop_context(&mut runtime, DesktopContext {
-            platform: "linux".into(), provider_access_available: true, ..Default::default()
-        })?;
         let ids: Vec<_> = app
             .articles
             .iter()
@@ -2648,6 +2666,39 @@ mod board_pagination_tests {
             fs::read(&board_file).map_err(|error| error.to_string())?,
             original
         );
+        app.publish(&mut runtime)?;
+        click(&mut app, &mut runtime, "board-titles")?;
+        click(&mut app, &mut runtime, &format!("board-pick-{}", ids[3]))?;
+        assert_eq!(
+            app.board_view.as_ref().ok_or("missing selected view")?["selected"]["id"],
+            ids[3]
+        );
+        click(&mut app, &mut runtime, "save-as")?;
+        assert_eq!(app.active, FILES);
+        click(&mut app, &mut runtime, "save-documents")?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.saving() && std::time::Instant::now() < deadline {
+            app.poll(&mut runtime)?;
+            std::thread::yield_now();
+        }
+        assert!(!app.saving(), "selected article export did not complete");
+        let Some(Receipt::Saved {
+            file,
+            sha256,
+            bytes,
+        }) = app.receipt.as_ref()
+        else {
+            return Err("missing selected article verified save receipt".into());
+        };
+        let exported_file = file.clone();
+        let exported = fs::read(home.join(&exported_file)).map_err(|error| error.to_string())?;
+        assert_eq!(exported, expected_export);
+        assert_eq!(*bytes, exported.len());
+        assert_eq!(*sha256, sha256_hex(&exported));
+        assert_eq!(
+            fs::read(&board_file).map_err(|error| error.to_string())?,
+            original
+        );
         app.apply(
             &mut runtime,
             SHELL,
@@ -2655,16 +2706,9 @@ mod board_pagination_tests {
                 section: workspace::Section::Apps,
             },
         )?;
-        app.publish(&mut runtime).map_err(|error| format!("publish Apps before revoke: {error}"))?;
-        let button = "provider-collect-revoke";
-        let scene = app.scene();
-        let node = scene.find_by_public_id(button).ok_or("missing current revoke control")?;
-        let event: HostEvent = serde_json::from_value(json!({
-            "event_id":1,"event_type":"click","target_node_id":node,"public_id":button,
-            "window_id":"board-native-contract","scene_revision":scene.revision(),"phase":"target",
-            "value":null,"pointer_capture":false,"sequence":1,"timestamp_monotonic_ns":0
-        })).map_err(|error| error.to_string())?;
-        app.dispatch(&mut runtime, &[event])?;
+        app.publish(&mut runtime)
+            .map_err(|error| format!("publish Apps before revoke: {error}"))?;
+        click(&mut app, &mut runtime, "provider-collect-revoke")?;
         let Some(DesktopRequest::ProviderAccess(request)) = app.take_desktop_request() else {
             return Err("missing admitted revoke request".into());
         };
@@ -2680,9 +2724,14 @@ mod board_pagination_tests {
             fs::read(&board_file).map_err(|error| error.to_string())?,
             original
         );
-        assert!(storage::files(&home)
-            .map_err(|error| error.to_string())?
-            .is_empty());
+        assert_eq!(
+            storage::files(&home).map_err(|error| error.to_string())?,
+            vec![exported_file.clone()]
+        );
+        assert_eq!(
+            fs::read(home.join(exported_file)).map_err(|error| error.to_string())?,
+            exported
+        );
         app.close(&mut runtime);
         Ok(())
     }
