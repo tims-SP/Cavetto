@@ -303,3 +303,141 @@ fn revoking_save_cancels_a_waiting_task_without_blocking_other_operations() -> R
     app.close(&mut runtime);
     Ok(())
 }
+
+// Exercise real atomic replacement with a readable index and no permission
+// to create a sibling temporary file. Run as an ordinary desktop user.
+#[cfg(unix)]
+fn fail_write(app: &mut Workspace, runtime: &mut Runtime, press: ProviderAccessRequest) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = app.core.spaces().system_root.join("presentation");
+    let permissions = fs::metadata(&folder).unwrap().permissions();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+    let result = app.apply_provider_access(runtime, press);
+    fs::set_permissions(&folder, permissions).unwrap();
+    assert!(result.is_err());
+    assert!(!app.provider_allowed(Collect) && !app.provider_allowed(Save));
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_revoke_only_retries_the_same_denial_and_reopens_denied() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    desktop(&mut app, &mut runtime)?;
+    apps(&mut app, &mut runtime)?;
+    let index = app
+        .core
+        .spaces()
+        .system_root
+        .join("presentation/provider-access.json");
+    let original = fs::read(&index).unwrap();
+    let press = request(&mut app, &mut runtime, "collect", "revoke")?;
+    fail_write(&mut app, &mut runtime, press.clone());
+    assert_eq!(fs::read(&index).unwrap(), original);
+    let state = app.provider_state();
+    assert_eq!(state["retryRevoke"], "collect");
+    assert_eq!(state["available"], false);
+    assert_eq!(state["unreadable"], false);
+    assert!(app.apply_provider_access(&mut runtime, press).is_err());
+    app.set_desktop_context(&mut runtime, DesktopContext::default())?;
+    assert!(app.provider_state()["retryRevoke"].is_null());
+    assert!(request(&mut app, &mut runtime, "collect", "revoke").is_err());
+    desktop(&mut app, &mut runtime)?;
+    assert_eq!(app.provider_state()["retryRevoke"], "collect");
+    for change in ["allow", "confirm"] {
+        for link in ["collect", "save"] {
+            assert!(request(&mut app, &mut runtime, link, change).is_err());
+        }
+    }
+    assert!(request(&mut app, &mut runtime, "save", "revoke").is_err());
+    assert_eq!(fs::read(&index).unwrap(), original);
+    let again = request(&mut app, &mut runtime, "collect", "revoke")?;
+    fail_write(&mut app, &mut runtime, again);
+    assert_eq!(app.provider_state()["retryRevoke"], "collect");
+    let stale = request(&mut app, &mut runtime, "collect", "revoke")?;
+    apps(&mut app, &mut runtime)?;
+    assert!(app.apply_provider_access(&mut runtime, stale).is_err());
+    assert_eq!(fs::read(&index).unwrap(), original);
+    let retry = request(&mut app, &mut runtime, "collect", "revoke")?;
+    app.apply_provider_access(&mut runtime, retry.clone())?;
+    assert!(app.apply_provider_access(&mut runtime, retry).is_err());
+    assert!(app.provider_state()["retryRevoke"].is_null());
+    assert!(!app.provider_allowed(Collect) && !app.provider_allowed(Save));
+    let mut expected: Value = serde_json::from_slice(&original).unwrap();
+    expected["collect"] = json!("Revoked");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&index).unwrap()).unwrap(),
+        expected
+    );
+    app.close(&mut runtime);
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root)?;
+    assert!(!app.provider_allowed(Collect) && app.provider_allowed(Save));
+    desktop(&mut app, &mut runtime)?;
+    apps(&mut app, &mut runtime)?;
+    assert!(request(&mut app, &mut runtime, "collect", "confirm").is_err());
+    act(&mut app, &mut runtime, "collect", "allow")?;
+    assert!(!app.provider_allowed(Collect));
+    act(&mut app, &mut runtime, "collect", "confirm")?;
+    assert!(app.provider_allowed(Collect));
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn retry_preserves_replaced_policy_and_handles_a_completed_rename() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    for case in ["corrupt", "changed", "renamed"] {
+        let mut app = Workspace::start(&mut runtime, dashboard_sources(), dir.path().join(case))?;
+        desktop(&mut app, &mut runtime)?;
+        apps(&mut app, &mut runtime)?;
+        let index = app
+            .core
+            .spaces()
+            .system_root
+            .join("presentation/provider-access.json");
+        let press = request(&mut app, &mut runtime, "save", "revoke")?;
+        fail_write(&mut app, &mut runtime, press);
+        assert_eq!(app.provider_state()["retryRevoke"], "save");
+        let mut policy: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+        policy["save"] = json!("Revoked");
+        if case == "changed" {
+            policy["collect"]["Allowed"][0]["installation"] = json!("different");
+        }
+        let bytes = if case == "corrupt" {
+            b"bad".to_vec()
+        } else {
+            serde_json::to_vec(&policy).unwrap()
+        };
+        fs::write(&index, &bytes).unwrap();
+        let result = act(&mut app, &mut runtime, "save", "revoke");
+        assert!(!app.provider_allowed(Collect) && !app.provider_allowed(Save));
+        assert!(app.provider_state()["retryRevoke"].is_null());
+        if case == "renamed" {
+            result?;
+            assert_eq!(
+                serde_json::from_slice::<Value>(&fs::read(&index).unwrap()).unwrap(),
+                policy
+            );
+            act(&mut app, &mut runtime, "save", "allow")?;
+            let confirm = request(&mut app, &mut runtime, "save", "confirm")?;
+            fail_write(&mut app, &mut runtime, confirm);
+            assert!(app.provider_state()["retryRevoke"].is_null());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&fs::read(&index).unwrap()).unwrap(),
+                policy
+            );
+        } else {
+            assert!(result.is_err());
+            assert_eq!(fs::read(&index).unwrap(), bytes);
+        }
+        assert_eq!(app.provider_state()["unreadable"], true);
+        assert!(request(&mut app, &mut runtime, "save", "allow").is_err());
+        app.close(&mut runtime);
+    }
+    Ok(())
+}

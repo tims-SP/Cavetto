@@ -272,6 +272,9 @@ pub(super) struct ProviderAccess {
     policy: Option<Policy>,
     confirmation: Option<Connection>,
     save: Option<SaveBinding>,
+    // Keep the last verified policy for comparison only. Neither endpoint
+    // nor the scope of the failed revocation may be supplied by the Shell.
+    retry_revoke: Option<Connection>,
 }
 
 impl ProviderAccess {
@@ -326,6 +329,7 @@ impl ProviderAccess {
             policy: Some(policy),
             confirmation: None,
             save,
+            retry_revoke: None,
         })
     }
 
@@ -362,6 +366,7 @@ impl Workspace {
         if self.dashboard.section != Section::Home
             || !self.dashboard.provider_management()
             || self.access.policy.is_none()
+            || self.access.retry_revoke.is_some()
         {
             return None;
         }
@@ -377,10 +382,16 @@ impl Workspace {
     pub(super) fn provider_state(&mut self) -> Value {
         let mut rows = Vec::new();
         let mut review_visible = false;
+        let mut retry = None;
         for link in Link::ALL {
             let Ok(connection) = self.connection(link) else {
                 continue;
             };
+            if self.dashboard.provider_management()
+                && self.access.retry_revoke.as_ref() == Some(&connection)
+            {
+                retry = Some(link);
+            }
             let allowed = connection.allowed(&mut self.core);
             let confirming = !allowed && self.access.confirmation.as_ref() == Some(&connection);
             review_visible |= confirming;
@@ -405,8 +416,10 @@ impl Workspace {
         }
         json!({
             "links": rows,
-            "available": self.dashboard.provider_management() && self.access.policy.is_some(),
+            "available": self.dashboard.provider_management() && self.access.policy.is_some()
+                && self.access.retry_revoke.is_none(),
             "unreadable": self.access.policy.is_none(),
+            "retryRevoke": retry,
         })
     }
 
@@ -439,7 +452,11 @@ impl Workspace {
         }
         let allowed = connection.allowed(&mut self.core);
         let confirming = self.access.confirmation.as_ref() == Some(&connection);
-        if allowed != (change == Change::Revoke)
+        if let Some(pending) = &self.access.retry_revoke {
+            if change != Change::Revoke || pending != &connection || allowed {
+                return Err(DENIED.into());
+            }
+        } else if allowed != (change == Change::Revoke)
             || (!allowed && confirming != (change == Change::Confirm))
         {
             return Err(DENIED.into());
@@ -475,8 +492,19 @@ impl Workspace {
             return Err(DENIED.into());
         }
         let mut policy = self.access.policy.clone().ok_or(DENIED)?;
+        let retry = self.access.retry_revoke.is_some();
+        if retry && *policy.rule(link) != Rule::current(runtime, &self.apps, link)? {
+            return Err(DENIED.into());
+        }
+        // write_private can fail syncing the directory after replacement.
+        // Accept only our original snapshot or that exact one-link denial.
         let current = Policy::load(&self.core);
-        if !current.is_ok_and(|stored| stored.as_ref() == Some(&policy)) {
+        if retry {
+            *policy.rule(link) = Rule::Revoked;
+        }
+        if !current.is_ok_and(|stored| {
+            stored == self.access.policy || (retry && stored.as_ref() == Some(&policy))
+        }) {
             self.suspend_access();
             self.refresh_connections(runtime)?;
             self.status = "App access changed. Reopen Cavetto to check this profile.".into();
@@ -498,17 +526,28 @@ impl Workspace {
             Rule::Revoked
         };
         if policy.commit(&self.core).is_err() {
+            let previous = self.access.policy.take();
             self.suspend_access();
+            if !grant {
+                self.access.policy = previous;
+                self.access.retry_revoke = Some(request.connection);
+            }
             self.refresh_connections(runtime)?;
-            self.status =
-                "Access suspended. The change could not be saved. Check profile access.".into();
+            self.status = if grant {
+                "Access suspended. The change could not be saved. Check profile access."
+            } else {
+                "Connections paused for this session. Access may return on restart. Check storage and retry revocation."
+            }.into();
             self.publish(runtime)?;
             return Err(DENIED.into());
         }
         self.access.policy = Some(policy);
+        self.access.retry_revoke = None;
         if grant {
             request.connection.grant(&mut self.core)?;
             self.status = "Access allowed for the current installation.".into();
+        } else if retry {
+            self.status = "Revocation saved. Other paused connections may return on restart.".into();
         } else {
             self.status = "Access revoked. Previously saved copies are unchanged.".into();
         }
