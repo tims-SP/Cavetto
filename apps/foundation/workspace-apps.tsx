@@ -2,7 +2,7 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, applications, DestinationAction, Heading, searchKey, theme } from "./app.tsx";
-import { Box, providerVersion, runtimeIdentity, type Connection, type PaneProps } from "./workspace-ui.tsx";
+import { Box, canOpenApplication, providerVersion, runtimeIdentity, type Connection, type PaneProps } from "./workspace-ui.tsx";
 
 export interface AppsProps extends PaneProps {
   installedSearch: { term: string } | null;
@@ -204,7 +204,8 @@ function connections(state: PaneProps["state"]) {
   // replace it nor acquire a second copy of its approval controls.
   const offers = saves.filter(link => link.version === 1 && link.caller === "staging-board"
     && link.provider && saveChoice(link));
-  if (offers.length === 1) {
+  if (offers.length === 1 && (offers[0]?.provider !== "file-manager"
+    || canOpenApplication(state, "files"))) {
     return access.links.filter(link => link.capability === "collect" || link === offers[0]);
   }
   const [save] = saves;
@@ -217,6 +218,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
   const access = () => props.state.workspace?.access;
   const links = createMemo(() => connections(props.state));
   const files = () => props.state.workspace?.apps.find(app => app.name === "files");
+  const sharing = () => links().some(link => link.capability === "collect" && link.allowed);
   return (
     <Box title={props.app ? props.app.label + " connections" : "App connections"}>
       <Show when={access()?.unreadable}>
@@ -236,6 +238,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           const prefix = "provider-" + link.capability + "-";
           const choice = saveChoice(link);
           const recipient = link.provider === "file-manager" ? "Files" : link.provider;
+          const mountedFiles = choice && link.provider === "file-manager";
           const ask = (change: "allow" | "confirm" | "revoke") =>
             props.request("provider_access", {
               capability: link.capability,
@@ -246,9 +249,19 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
               <row gap={8} align="center" flexWrap={true}>
                 <column width={300} minWidth={0} flexGrow={1} flexShrink={1} gap={4}>
                   <Heading level={3}>{collect ? "Reader to Board" : "Board to " + recipient}</Heading>
-                  <label color={theme().muted} fontSize={13}>
-                    {link.caller + " → " + link.provider + " · " + link.capability + " v" + link.version}
-                  </label>
+                  <Show when={!collect && link.provider === "file-manager" && (choice || link.confirming) && files()}
+                    fallback={
+                      <label color={theme().muted} fontSize={13}>
+                        {link.caller + " → " + link.provider + " · " + link.capability + " v" + link.version}
+                      </label>
+                    }>
+                    {app => (
+                      <label id="provider-save-recipient" width="full" color={theme().ink} fontSize={13}>
+                        {["Save v1", link.provider, providerVersion(app()), runtimeIdentity(app())]
+                          .filter(Boolean).join(" · ")}
+                      </label>
+                    )}
+                  </Show>
                 </column>
                 <label id={prefix + "status"} color={theme().ink} fontSize={13}>
                   {link.allowed ? "Allowed" : "Not allowed"}
@@ -263,16 +276,22 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   </Show>
                 </Show>
               </row>
+              <Show when={mountedFiles && !link.confirming}>
+                <row gap={8} align="center" flexWrap={true}>
+                  <label minWidth={180} flex={1} color={theme().muted} fontSize={13}>
+                    {link.allowed && !sharing()
+                      ? "Allow Reader to share with Board before saving."
+                      : "Files receives only the article you select on Board, after you choose a destination."}
+                  </label>
+                  <Show when={link.allowed && sharing() && canOpenApplication(props.state, "board")}>
+                    <Action id="provider-save-board" compact onClick={() => props.request("board")}>
+                      Return to Board
+                    </Action>
+                  </Show>
+                </row>
+              </Show>
               <Show when={access()?.available && link.confirming && !link.allowed}>
                 <column id={prefix + "review"} minWidth={0} padding={12} gap={10} radius={10} background={theme().group}>
-                  <Show when={!collect && link.provider === "file-manager" && files()}>
-                    {recipient => (
-                      <label id="provider-save-recipient" width="full" color={theme().ink}>
-                        {["Save v1", link.provider, providerVersion(recipient()), runtimeIdentity(recipient())]
-                          .filter(Boolean).join(" · ")}
-                      </label>
-                    )}
-                  </Show>
                   <label color={theme().ink}>
                     {collect
                       ? "Allow Board to read the articles you add from Reader, including their titles and text?"
