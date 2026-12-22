@@ -3,6 +3,8 @@
 //! override has its own position and never reads the saved feed into its VM.
 mod upgrade;
 mod opml;
+#[cfg(target_os = "linux")]
+mod persistence;
 
 use super::{
     sha256_hex, storage, workspace::Section, Action, Article, Core, HostEvent, Runtime, Subject,
@@ -159,26 +161,39 @@ impl Feed {
             return;
         }
         if let Ok(dir) = core.data_dir(owner) { self.opml.restore(&dir); }
-        let bytes = core.data_dir(owner).and_then(|dir| {
-            storage::read_index(&dir.join(FILE), storage::LIMIT).map_err(|_| STORAGE.into())
-        });
-        match bytes {
-            Ok(None) => {}
-            Err(_) => {
-                self.source = Source::Unavailable;
-                self.status =
-                    Some("Cannot read your saved feed. Check Reader storage access.".into());
+        const READ: &str = "Cannot read your saved feed. Check Reader storage access.";
+        let saved = core.data_dir(owner).map_err(|_| READ).and_then(|dir| {
+            #[cfg(target_os = "linux")]
+            {
+                persistence::FeedFile::new(&dir).load()
             }
-            Ok(Some(bytes)) => {
-                self.digest = Some(sha256_hex(&bytes));
-                match storage::parse_selected_feed(&bytes) {
-                    Ok(selected) => {
-                        *articles = selected;
-                        self.source = Source::Local;
+            #[cfg(not(target_os = "linux"))]
+            {
+                storage::read_index(&dir.join(FILE), storage::LIMIT)
+                    .map(|bytes| (bytes, None))
+                    .map_err(|_| READ)
+            }
+        });
+        match saved {
+            Err(error) => {
+                self.source = Source::Unavailable;
+                self.status = Some(error.into());
+            }
+            Ok((bytes, notice)) => {
+                if let Some(bytes) = bytes {
+                    self.digest = Some(sha256_hex(&bytes));
+                    match storage::parse_selected_feed(&bytes) {
+                        Ok(selected) => {
+                            *articles = selected;
+                            self.source = Source::Local;
+                        }
+                        Err(_) => {
+                            self.status = Some("The saved feed is damaged. Opening a valid file keeps a recovery copy.".into());
+                        }
                     }
-                    Err(_) => {
-                        self.status = Some("The saved feed is damaged. Opening a valid file keeps a recovery copy.".into());
-                    }
+                }
+                if let Some(notice) = notice {
+                    self.status = Some(notice.into());
                 }
             }
         }
@@ -186,41 +201,51 @@ impl Feed {
 
     // Check the exact bytes seen at load time. Preserve an unreadable XML
     // document in the same private directory before a user replaces it.
-    fn commit(&mut self, dir: &Path, bytes: &[u8]) -> Result<(), &'static str> {
+    fn commit(&mut self, dir: &Path, bytes: &[u8]) -> Result<Option<&'static str>, &'static str> {
         // Session-local marker only. Never expose source paths, content
         // fingerprints or the filename to a provider.
-        let path = dir.join(FILE);
-        let last = storage::read_index(&path, storage::LIMIT).map_err(|_| STORAGE)?;
+        #[cfg(target_os = "linux")]
+        let source = persistence::FeedFile::new(dir);
+        #[cfg(target_os = "linux")]
+        let last = source.prepare()?;
+        #[cfg(not(target_os = "linux"))]
+        let last = storage::read_index(&dir.join(FILE), storage::LIMIT).map_err(|_| STORAGE)?;
         if last.as_deref().map(sha256_hex) != self.digest {
             return Err(CHANGED);
         }
         // A retry of the verified local copy must not replace the file or
         // reset the Reader cursor. Always check for external edits first.
         if self.source == Source::Local && last.as_deref() == Some(bytes) {
-            return Ok(());
+            return Ok(None);
         }
         let revision = self.revision.checked_add(1).ok_or(STORAGE)?;
         if self.source == Source::Welcome {
-            if let Some(previous) = last {
-                let backup = dir.join(format!("reader-recovery-{}.xml", sha256_hex(&previous)));
+            if let Some(previous) = last.as_deref() {
+                let backup = dir.join(format!("reader-recovery-{}.xml", sha256_hex(previous)));
                 let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|_| STORAGE)?;
-                tmp.write_all(&previous).map_err(|_| STORAGE)?;
+                tmp.write_all(previous).map_err(|_| STORAGE)?;
                 tmp.as_file().sync_all().map_err(|_| STORAGE)?;
                 if tmp.persist_noclobber(&backup).is_err()
                     && storage::read_index(&backup, storage::LIMIT)
                         .map_err(|_| STORAGE)?
                         .as_deref()
-                        != Some(previous.as_slice())
+                        != Some(previous)
                 {
                     return Err(STORAGE);
                 }
             }
         }
-        storage::write_private(&path, bytes).map_err(|_| STORAGE)?;
+        #[cfg(target_os = "linux")]
+        let notice = source.replace(last.as_deref(), bytes)?;
+        #[cfg(not(target_os = "linux"))]
+        let notice = {
+            storage::write_private(&dir.join(FILE), bytes).map_err(|_| STORAGE)?;
+            None
+        };
         self.source = Source::Local;
         self.revision = revision;
         self.digest = Some(sha256_hex(bytes));
-        Ok(())
+        Ok(notice)
     }
 }
 
@@ -535,14 +560,17 @@ impl Workspace {
             }
             self.feed.commit(&dir, bytes)
         })();
-        if let Err(error) = selected {
-            for resource in &staged {
-                if !self.resources.contains(resource) {
-                    let _ = self.core.exchange().unpublish(owner, resource);
+        let notice = match selected {
+            Ok(notice) => notice,
+            Err(error) => {
+                for resource in &staged {
+                    if !self.resources.contains(resource) {
+                        let _ = self.core.exchange().unpublish(owner, resource);
+                    }
                 }
+                return Err(error.into());
             }
-            return Err(error.into());
-        }
+        };
         // Core exclusively owns this generation throughout the transition.
         // Old Board references remain stored, but no stale bytes or leases do.
         for old in &self.resources {
@@ -552,7 +580,9 @@ impl Workspace {
         }
         self.articles = next;
         self.resources = staged;
-        Ok(if self.articles.len() == 1 {
+        Ok(if let Some(notice) = notice {
+            notice.into()
+        } else if self.articles.len() == 1 {
             "Opened one article. A private copy is saved.".into()
         } else {
             format!(
