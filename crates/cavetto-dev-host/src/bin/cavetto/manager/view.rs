@@ -1,7 +1,7 @@
 //! Spec: docs/specs/rune-backend.md. Only host-defined controls enter
 //! this Scene. Package-supplied values are text, never actions or styles.
 use super::{
-    model::{Change, Draft, Entry, Permission, Review},
+    model::{Change, Draft, Entry, Permission, RequestChanges, Review},
     registry, Action, FileDialog, InstallationFile, Manager, Page, RuneUiBackend,
 };
 use cavetto_core::{
@@ -18,22 +18,17 @@ const MUTED: &str = "#A1A1AA";
 const ALERT: &str = "#FFA4A4";
 const SUCCESS: &str = "#64E2B5";
 
-fn request_changes(previous: Option<&[String]>, next: &[String]) -> Vec<String> {
-    let Some(previous) = previous else {
+fn request_changes(changes: Option<&RequestChanges>) -> Vec<String> {
+    let Some(changes) = changes else {
         return vec!["Could not verify the installed app to compare requests.".into()];
     };
     let mut lines = Vec::new();
-    for (label, requests, other) in [
-        ("New requests", next, previous),
-        ("No longer requested", previous, next),
+    for (label, requests) in [
+        ("New requests", &changes.added),
+        ("No longer requested", &changes.removed),
     ] {
-        let changes: Vec<_> = requests
-            .iter()
-            .filter(|name| !other.contains(name))
-            .map(String::as_str)
-            .collect();
-        if !changes.is_empty() {
-            lines.push(format!("{label}  ·  {}", changes.join(", ")));
+        if !requests.is_empty() {
+            lines.push(format!("{label}  ·  {}", requests.join(", ")));
         }
     }
     lines
@@ -452,8 +447,8 @@ impl Tree {
             }
             if let Review::Select {
                 previous: Some(previous),
-                previous_requests,
-                app,
+                changes,
+                ..
             } = review
             {
                 let previous = previous.status();
@@ -464,7 +459,7 @@ impl Tree {
                         14,
                         DIM,
                     );
-                    for line in request_changes(previous_requests.as_deref(), &app.capabilities) {
+                    for line in request_changes(changes.as_ref()) {
                         self.text(card, &line, 14, INK);
                     }
                 } else if previous.sandbox_retained {
@@ -738,15 +733,19 @@ mod tests {
         let old = ["storage.app".to_owned(), "file.picker".to_owned()];
         let next = [old[1].clone(), old[0].clone()];
         assert_eq!(
-            request_changes(Some(&old[..1]), &next[..1]),
+            request_changes(Some(&RequestChanges::between(&old[..1], &next[..1]))),
             [
                 "New requests  ·  file.picker",
                 "No longer requested  ·  storage.app"
             ]
         );
-        assert!(request_changes(Some(&old), &next).is_empty());
+        assert!(request_changes(Some(&RequestChanges::between(&old, &next))).is_empty());
         assert_eq!(
-            request_changes(None, &next),
+            request_changes(Some(&RequestChanges::between(&[], &next[..1]))),
+            ["New requests  ·  file.picker"]
+        );
+        assert_eq!(
+            request_changes(None),
             ["Could not verify the installed app to compare requests."]
         );
     }
