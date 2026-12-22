@@ -8,6 +8,10 @@ export interface MotionWatchCursor {
   stateDigest: string;
 }
 
+export interface MotionCompareOptions {
+  trackId?: string;
+}
+
 export interface MotionWatchOptions {
   trackId?: string;
   after?: MotionWatchCursor;
@@ -160,6 +164,7 @@ export declare class CavettoTestSdkClient {
   clockStepFrame(dtMs?: number | null): Promise<RuntimeResponse>;
   motionWatch(options?: MotionWatchOptions): Promise<RuntimeResponse>;
   motionSnapshot(filter?: Record<string, unknown>): Promise<RuntimeResponse>;
+  motionCompare(baseline: RuntimeResponse | Record<string, unknown>, options?: MotionCompareOptions): Promise<RuntimeResponse>;
   motionGraph(): Promise<RuntimeResponse>;
   motionTrace(limit?: number): Promise<RuntimeResponse>;
   motionEvaluate(spec: Record<string, unknown>): Promise<RuntimeResponse>;

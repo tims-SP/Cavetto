@@ -74,6 +74,12 @@
 
 `motion.compare` 按 `track_id` 对称比较轨道的完整状态，报告新增、移除及字段变化；快照的帧号和时钟元数据变化不算轨道差异。基线可使用含 `tracks` 的快照、含 `snapshot` 的宿主结果，或成功 RPC 回执的 `data`。CLI 的 `motion compare --file` 可直接消费 `motion snapshot` 保存的成功回执。失败回执、缺失或非法的轨道数组、空轨道身份与重复 ID 必须报错。当前宿主读取失败也必须报错，不能当成空快照并报告零差异。
 
+选轨比较在三入口使用同一 `trackId`，同时限制基线和当前快照；省略时保留全量比较。成功选轨回执的顶层 `tracks` 是基线轨道，附带的完整 `snapshot` 不扩大选择范围。选中轨道真实消失时返回 `removed`，不能把其他轨道报告为新增。校验仍检查完整输入中的非法轨道和失败回执；比较保留 Controller/Owner 权限与有效租约要求。
+
+- CLI：先保存 `cavetto-dev motion snapshot card-x` 的成功 JSON 回执，再用 `cavetto-dev motion compare card-x --file baseline.json`；全量比较省略两处 `card-x`。
+- TS SDK：`client.motionSnapshot({ trackId: "card-x" })` 的原始成功回执可直接传给 `client.motionCompare(baseline, { trackId: "card-x" })`。Rust SDK 对应 `call("motion.snapshot", ...)` 与 `motion_compare(baseline, Some("card-x"))`。
+- MCP：`tools/call` 的工具名为 `motion.compare`，`arguments` 包含原始成功回执 `baseline`、相同 `trackId` 及有效 `leaseEpoch`。失败以 `isError` 和 `structuredContent.error` 返回。CLI 的基准预读错误在发请求前返回；SDK/MCP 保留 Runtime 错误回执。失败当前快照或非法基准均不能作为零差异通过。
+
 ### 持续观察
 
 `motion.watch` 是只读游标页，CLI、MCP、Rust/TS Test SDK 共用同一方法。可按 `trackId` 选择轨道，返回选中轨道状态、游标之后的新追踪事件、原追踪溢出统计及 `missedEvents`（全局序号窗口已不可读取的事件数）。重用返回的 `cursor` 后，相同事件不会重复；无事件的轨道移除也由完整轨道状态变化识别。当前状态和轨迹分别采样，不表示原子绘制帧。读取失败不能伪装成空轨道。

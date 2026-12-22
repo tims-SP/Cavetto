@@ -5,6 +5,11 @@ export interface MotionWatchCursor {
   trackId: string | null;
   stateDigest: string;
 }
+/** Selection shared by motion comparison and the baseline snapshot. */
+export interface MotionCompareOptions {
+  trackId?: string;
+}
+
 export interface MotionWatchOptions {
   trackId?: string;
   after?: MotionWatchCursor;
@@ -669,6 +674,13 @@ export class CavettoTestSdkClient {
    */
   motionSnapshot(filter: Record<string, unknown> = {}) {
     return this.call("motion.snapshot", filter);
+  }
+  /** Compare a raw snapshot or successful snapshot response; omit trackId for all tracks. */
+  motionCompare(baseline: RuntimeResponse | Record<string, unknown>, options: MotionCompareOptions = {}) {
+    return this.call("motion.compare", {
+      baseline,
+      ...(options.trackId === undefined ? {} : { trackId: options.trackId }),
+    });
   }
   /**
    * Queries the motion dependency graph.

@@ -2195,11 +2195,16 @@ impl CavettoRuntime {
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let baseline = p.get("baseline")
                     .ok_or(("INVALID_ARGUMENT", "missing baseline snapshot".into(), false))?;
+                let track_id = match p.get("trackId") {
+                    None => None,
+                    Some(Value::String(id)) if !id.is_empty() => Some(id.as_str()),
+                    Some(_) => return Err(("INVALID_ARGUMENT", "trackId must be a non-empty string".into(), false)),
+                };
                 let current = match p.get("current") {
                     Some(current) => current.clone(),
                     None => self.host.motion_snapshot().map_err(|e| ("MOTION_ERROR", e, false))?,
                 };
-                let cmp = motion_compare::compare(baseline, &current)
+                let cmp = motion_compare::compare(baseline, &current, track_id)
                     .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
                 let count = cmp["diffCount"].as_u64().expect("comparison always includes diffCount");
                 self.test_control.record_trajectory_intervention(&ctx, "motion.compare", &cmp)
@@ -6326,6 +6331,40 @@ mod tests {
             assert_eq!(s_res["data"]["outcome"], "passed");
             assert_eq!(s_res["data"]["evidence"]["status"], "committed");
         }
+    }
+
+    #[test]
+    fn motion_compare_selected_original_response_and_lease_boundary() {
+        let host = Arc::new(MockHost::new(true));
+        host.motion.lock().submit_track(watch_descriptor("a")).unwrap();
+        host.motion.lock().submit_track(watch_descriptor("b")).unwrap();
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let call = |method: &str, params: Value, lease_epoch| rt.handle_request(RuntimeRequest {
+            request_id: String::new(), principal_id: "compare-selected".into(),
+            lease_epoch, method: method.into(), params,
+        });
+        let baseline = call("motion.snapshot", json!({"trackId":"a"}), None);
+        assert_eq!(baseline["ok"], true);
+        assert_eq!(baseline["data"]["tracks"].as_array().unwrap().len(), 1);
+        assert_eq!(baseline["data"]["snapshot"]["tracks"].as_array().unwrap().len(), 2);
+        let params = json!({"baseline":baseline,"trackId":"a"});
+        assert_eq!(call("motion.compare", params.clone(), None)["error"]["code"], "PERMISSION_DENIED");
+        let lease = call("session.lease.acquire", json!({"role":"controller"}), None);
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let same = call("motion.compare", params.clone(), Some(epoch));
+        assert_eq!(same["ok"], true, "{same}");
+        assert_eq!(same["data"]["diffCount"], 0);
+        let all = call("motion.compare", json!({"baseline":baseline}), Some(epoch));
+        assert_eq!(all["data"]["diffCount"], 1);
+        for id in [json!(null), json!(1), json!("")] {
+            assert_eq!(call("motion.compare", json!({"baseline":baseline,"trackId":id}), Some(epoch))["error"]["code"], "INVALID_ARGUMENT");
+        }
+        host.motion.lock().retire_root();
+        let removed = call("motion.compare", params.clone(), Some(epoch));
+        assert_eq!(removed["ok"], true, "{removed}");
+        assert_eq!(removed["data"]["diffCount"], 1);
+        assert_eq!(removed["data"]["diffs"][0]["removed"]["track_id"], "a");
+        assert_eq!(call("motion.compare", params, Some(epoch + 1))["error"]["code"], "PERMISSION_DENIED");
     }
 
     #[test]

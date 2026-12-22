@@ -39,3 +39,27 @@ function checkPublicMotionWatch(client: Public) {
   client.motionWatch({ limit: "2" });
   return [initial, next];
 }
+
+// Compare has a selected-track option, without exposing an unrelated explicit current snapshot.
+import type { MotionCompareOptions } from "@cavetto/test-sdk";
+import type { MotionCompareOptions as ShippedCompareOptions } from "../../packages/cavetto-test-sdk/index.mjs";
+import type { MotionCompareOptions as SourceCompareOptions } from "../../packages/cavetto-test-sdk/src/index.ts";
+export type DeclaredCompareOptions = CheckClient<SourceCompareOptions, MotionCompareOptions>;
+export type ImplementedCompareOptions = CheckClient<MotionCompareOptions, SourceCompareOptions>;
+export type ShippedMotionCompareOptions = CheckClient<MotionCompareOptions, ShippedCompareOptions>;
+function checkPublicMotionCompare(client: Public) {
+  const baseline = { ok: true, data: { tracks: [] } };
+  const all: Promise<RuntimeResponse> = client.motionCompare(baseline);
+  const selected: Promise<RuntimeResponse> = client.motionCompare(baseline, { trackId: "a" });
+  // @ts-expect-error A selected track identity must be a string.
+  client.motionCompare(baseline, { trackId: 1 });
+  // @ts-expect-error Explicit current is not part of the public compare helper.
+  client.motionCompare(baseline, { current: { tracks: [] } });
+  return [all, selected];
+}
+
+async function checkOriginalMotionSnapshotResponse(client: Public) {
+  const baseline = await client.motionSnapshot({ trackId: "a" });
+  const result: Promise<RuntimeResponse> = client.motionCompare(baseline, { trackId: "a" });
+  return result;
+}

@@ -220,6 +220,14 @@ pub fn mcp_tools_manifest() -> Value {
 fn inspection_schema(name: &str) -> Value {
     let mut schema = json!({"type":"object","additionalProperties":true});
     match name {
+        "motion.compare" => {
+            schema["required"] = json!(["baseline"]);
+            schema["properties"] = json!({
+                "baseline":{"type":"object","description":"Raw snapshot, host snapshot result, or successful motion.snapshot RPC response"},
+                "trackId":{"type":"string","minLength":1,"description":"Compare only this track on both sides; omit for all tracks"},
+                "leaseEpoch":{"type":"integer","description":"Active controller lease epoch"},
+            });
+        }
         "inspect.expand" => {
             schema["required"] = json!(["handleId"]);
             schema["properties"] = json!({
@@ -603,6 +611,15 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_compare_schema_exposes_baseline_selection_and_lease() {
+        let schema = inspection_schema("motion.compare");
+        assert_eq!(schema["required"], json!(["baseline"]));
+        assert_eq!(schema["properties"]["trackId"]["minLength"], 1);
+        assert_eq!(schema["properties"]["leaseEpoch"]["type"], "integer");
+        assert!(schema["properties"].get("current").is_none());
+    }
 
     #[test]
     fn inspect_expand_schema_describes_compatible_pagination() {

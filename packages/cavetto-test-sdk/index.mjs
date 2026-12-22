@@ -507,6 +507,13 @@ class CavettoTestSdkClient {
   motionSnapshot(filter = {}) {
     return this.call("motion.snapshot", filter);
   }
+  /** Compare a raw snapshot or successful snapshot response; omit trackId for all tracks. */
+  motionCompare(baseline, options = {}) {
+    return this.call("motion.compare", {
+      baseline,
+      ...options.trackId === void 0 ? {} : { trackId: options.trackId }
+    });
+  }
   /**
    * Queries the motion dependency graph.
    *

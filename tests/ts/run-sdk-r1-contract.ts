@@ -327,6 +327,33 @@ async function testInspectorParameters(ClientCtor: typeof TsClient) {
   });
 }
 
+async function testMotionCompare(ClientCtor: typeof TsClient) {
+  const calls: RpcCallRecord[] = [];
+  const baseline = { ok: true, data: { tracks: [], snapshot: { tracks: [] } } };
+  const errors = ["INVALID_ARGUMENT", "MOTION_ERROR", "PERMISSION_DENIED"];
+  let reply: { ok: boolean; data?: unknown; error?: unknown } = { ok: true, data: { diffCount: 0, diffs: [] } };
+  await withMockRpcServer((method, params) => {
+    calls.push({ method, params });
+    return reply;
+  }, async endpoint => {
+    const client = new ClientCtor({ endpoint, token: testToken });
+    assert.deepEqual(await client.motionCompare(baseline), reply);
+    assert.deepEqual(await client.motionCompare(baseline, { trackId: "a" }), reply);
+    reply = { ok: true, data: { diffCount: 1, diffs: [{ track_id: "a", removed: { track_id: "a" } }] } };
+    assert.deepEqual(await client.motionCompare(baseline, { trackId: "a" }), reply);
+    for (const code of errors) {
+      reply = { ok: false, error: { code, message: "Rejected", retryable: false } };
+      assert.deepEqual(await client.motionCompare({ ok: false }, { trackId: "a" }), reply);
+    }
+    assert.deepEqual(calls, [
+      { method: "motion.compare", params: { baseline } },
+      ...[baseline, baseline, ...errors.map(() => ({ ok: false }))].map(value => ({
+        method: "motion.compare", params: { baseline: value, trackId: "a" },
+      })),
+    ]);
+  });
+}
+
 async function testMotionWatch(ClientCtor: typeof TsClient) {
   const calls: RpcCallRecord[] = [];
   const cursor = {
@@ -355,6 +382,8 @@ async function testMotionWatch(ClientCtor: typeof TsClient) {
 }
 
 async function main() {
+  await testMotionCompare(TsClient);
+  await testMotionCompare(MjsClient as unknown as typeof TsClient);
   await testMotionWatch(TsClient);
   await testMotionWatch(MjsClient as unknown as typeof TsClient);
   await testInspectorParameters(TsClient);
