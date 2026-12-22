@@ -61,6 +61,76 @@ action=act("board-search","input","queued old query");assert.equal(action?.actio
 document={version:2,entries:document.entries.filter(entry=>entry.id!==id(11))};view=project({kind:"refresh"});update();
 assert.ok(operations.some(op=>op[0]==="attr" && op[2]==="value" && op[3]==="Needle"),"data change restores the actually applied query after expiring pending input");
 assert.equal(project(action?.intent).accepted,false,"the late old-data query cannot apply after the current filter is restored");
+// An article copy is offered only by the active provider. The Board never
+// substitutes its original save request or writes into the collection.
+const selectedId=id(10);
+const original="Needle far page\n\nOriginal article.";
+const changedText="A user revision\nwith another line.";
+const editAccess={id:selectedId,grant:"grant-1"};
+const granted={session:"edit-1",revision:null,text:original};
+const editState=(projection:unknown, storageDenied=false)=>{
+  operations.length=0;
+  receive({type:"state",value:{items:view.items,view,storageDenied,articleEdit:projection}});
+  tick();
+};
+const textShown=(value:string)=>operations.some(op=>
+  (op[0]==="text" && op[2]===value) || (op[0]==="create" && op[2]==="text" && op[4]===value));
+const emitted={
+  id:selectedId,grant:"grant-1",session:"edit-1",revision:null,text:changedText,
+};
+const collectionBeforeEdit=JSON.stringify(document);
+editState({id:id(6),grant:"wrong"});
+assert.equal(act("board-edit"),null,"an offer for another selected ID cannot open an editor");
+editState(editAccess);
+let editAction=act("board-edit");
+assert.ok(editAction?.boardSequence);
+assert.deepEqual(editAction,{action:"board_open_edit",...editAccess,boardCursor:view.cursor,boardSequence:editAction?.boardSequence});
+editState({...editAccess,document:granted});
+assert.equal(act("board-edit-save"),null,"opening the supplied source does not save a copy");
+assert.equal(act("board-edit-text","input",changedText),null);
+assert.equal(act("board-edit-close"),null,"closing discards the local draft without sending a write");
+assert.equal(act("board-edit-save"),null);
+editAction=act("board-edit");
+assert.equal(editAction?.action,"board_open_edit");
+const reopened={...granted,session:"edit-2"};
+editState({...editAccess,document:reopened});
+assert.equal(act("board-edit-text","input",changedText),null);
+editAction=act("board-edit-save");
+assert.deepEqual(editAction,{action:"board_save_edit",...emitted,session:"edit-2",request:1,
+  boardCursor:view.cursor,boardSequence:editAction?.boardSequence});
+assert.equal(act("board-edit-save"),null,"a pending click does not mint a second request");
+view={...view,cursor:{...view.cursor,view:view.cursor.view+1}};
+editState({...editAccess,document:reopened});
+assert.equal(act("board-edit-save"),null,"updating the same selection cursor keeps the pending request");
+
+editState({...editAccess,document:{...reopened,result:{request:7,status:"saved"}}});
+assert.equal(act("board-edit-save"),null,"an unrelated reply cannot settle the pending request");
+assert.ok(!textShown("Article copy saved."));
+editState({...editAccess,document:{...reopened,result:{request:1,status:"failed"}}});
+assert.ok(textShown("Could not save the article copy."));
+editAction=act("board-edit-save");
+assert.deepEqual(editAction,{action:"board_save_edit",...emitted,session:"edit-2",request:2,
+  boardCursor:view.cursor,boardSequence:editAction?.boardSequence});
+editState({...editAccess,document:{...reopened,text:changedText,revision:"stored-1",result:{request:2,status:"saved"}}});
+assert.ok(textShown("Article copy saved."));
+assert.equal(act("board-edit-save"),null);
+assert.equal(act("board-edit-text","input","Revoked local draft"),null);
+assert.equal(act("board-edit-save")?.action,"board_save_edit");
+editState({...editAccess,document:{...reopened,text:changedText,revision:"stored-1",result:{request:3,status:"conflict"}}});
+assert.ok(textShown("The saved copy changed. Reopen the editor to load it."));
+assert.equal(act("board-edit-save"),null,"a conflict retires the current save until the document is reopened");
+
+editState(undefined,true);
+assert.equal(act("board-edit-save"),null);
+editState({...editAccess,grant:"grant-2"});
+assert.equal(act("board-edit-save"),null,"a restored grant does not replay the previous edit");
+editAction=act("board-edit");
+assert.equal(editAction?.action,"board_open_edit");
+assert.equal(editAction?.id,selectedId);
+editState({...editAccess,grant:"grant-2",document:{session:"edit-3",revision:"stored-1",text:changedText}});
+assert.ok(operations.some(op=>op[0]==="attr" && op[2]==="value" && op[3]===changedText),"reopen reads the provider's saved copy");
+assert.equal(JSON.stringify(document),collectionBeforeEdit);
+assert.equal(act("save-as")?.action,"save_as","original export retains its distinct action");
 // A compatibility fallback must preserve a still-live selected ID outside the last result window.
 receive({type:"state",value:{items:document.entries.map(entry=>({id:entry.id,title:"Legacy "+entry.id,canRead:true}))}});tick();
 action=act("save-as");assert.deepEqual(action,{action:"save_as",id:id(10)},"mode fallback cannot retarget the selected subject");
