@@ -1458,20 +1458,31 @@ impl HomeState {
 
     pub fn edit(&mut self, dir: &Path, edit: &str, id: Option<u32>) -> Result<(), String> {
         let id = id.unwrap_or_default();
-        let action = match edit {
-            "duplicate" => Edit::Duplicate(id),
-            "resize" => Edit::Resize(id),
-            "hide" => Edit::Hide(id),
-            "remove" => Edit::Remove(id),
-            "earlier" => Edit::Earlier(id),
-            "later" => Edit::Later(id),
-            _ => return Err("unknown Home edit".into()),
-        };
         let mut next = self.layout.clone();
-        next.edit(action)?;
+        match edit {
+            "duplicate" => next.edit(Edit::Duplicate(id))?,
+            "resize" => next.edit(Edit::Resize(id))?,
+            "hide" => next.edit(Edit::Hide(id))?,
+            "remove" => next.edit(Edit::Remove(id))?,
+            "remove_incompatible" => {
+                let compatible = |p: &Placement| p.contract == cavetto_host_home::VERSION;
+                if !next.placements.iter().any(|p| p.id == id && !compatible(p)) {
+                    return Err("Incompatible widget was removed".into());
+                }
+                // Intermediate layouts would still fail validate_save.
+                next.placements.retain(compatible);
+            }
+            "earlier" => next.edit(Edit::Earlier(id))?,
+            "later" => next.edit(Edit::Later(id))?,
+            _ => return Err("unknown Home edit".into()),
+        }
         self.layout = self.save(dir, &next)?;
         self.notice.clear();
-        self.status = format!("Layout · {edit}");
+        self.status = if edit == "remove_incompatible" {
+            "Incompatible widgets removed".into()
+        } else {
+            format!("Layout · {edit}")
+        };
         Ok(())
     }
 
@@ -2237,4 +2248,50 @@ mod tests {
         assert!(HomeState::load(dir).unwrap().notice.is_empty());
     }
 
+    #[test]
+    fn home_removes_incompatible_widgets_together_and_keeps_the_good_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let current = dir.join(HOME_FILE);
+        let backup = dir.join(HOME_PREVIOUS);
+        let prior = Layout::default().export_json().unwrap();
+        fs::write(&backup, &prior).unwrap();
+        let mut mixed = Layout::default();
+        mixed.add(HomeProvider::News, Size::Wide).unwrap();
+        mixed.add(HomeProvider::Files, Size::Compact).unwrap();
+        mixed.placements[0].contract = 2;
+        mixed.placements[0].hidden = true;
+        mixed.placements[1].contract = 0;
+        mixed.placements[3].hidden = true;
+        mixed.placements.swap(0, 3);
+        let raw = serde_json::to_vec(&mixed).unwrap();
+        fs::write(&current, &raw).unwrap();
+        let mut state = HomeState::load(dir).unwrap();
+
+        // Neither a partial removal nor a stale request may replace the layout.
+        assert!(state.edit(dir, "remove", Some(2)).is_err());
+        assert!(state.edit(dir, "remove_incompatible", Some(4)).is_err());
+        assert_eq!(fs::read(&current).unwrap(), raw);
+        assert_eq!(state.layout, mixed);
+
+        #[cfg(unix)]
+        {
+            let blocked = dir.join("blocked");
+            fs::hard_link(&current, &blocked).unwrap();
+            assert!(state.edit(dir, "remove_incompatible", Some(2)).is_err());
+            assert_eq!(state.layout, mixed);
+            assert_eq!(fs::read(&current).unwrap(), raw);
+            assert_eq!(fs::read(&backup).unwrap(), prior);
+            fs::remove_file(blocked).unwrap();
+        }
+
+        state.edit(dir, "remove_incompatible", Some(2)).unwrap();
+        let mut expected = mixed;
+        expected.placements.remove(3);
+        expected.placements.remove(1);
+        assert_eq!(state.layout, expected);
+        assert_eq!(HomeState::load(dir).unwrap().layout, expected);
+        assert!(state.edit(dir, "remove_incompatible", Some(2)).is_err());
+        assert_eq!(fs::read(&backup).unwrap(), prior);
+    }
 }

@@ -1646,14 +1646,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       ],
     };
   }
-  function validHome(value) {
+  // A known placement with a different widget contract can be removed in
+  // the editor. It must never become a saved layout or a recovery backup.
+  function validHome(value, allowIncompatible = false) {
     if (!value || value.version !== 1 || !Number.isInteger(value.next_id) ||
         !Array.isArray(value.placements) || value.placements.length > 20 ||
         value.next_id <= 1 || value.next_id >= 0xffffffff) return false;
     const seen = new Set();
     for (const p of value.placements) {
       if (!p || !Number.isInteger(p.id) || p.id <= 0 || p.id >= value.next_id || seen.has(p.id) ||
-          !["News","Files"].includes(p.provider) || p.contract !== 1 ||
+          !["News","Files"].includes(p.provider) || !Number.isInteger(p.contract) ||
+          p.contract < 0 || p.contract > 65535 || (!allowIncompatible && p.contract !== 1) ||
           !["Compact","Standard","Wide"].includes(p.size) || typeof p.hidden !== "boolean") return false;
       seen.add(p.id);
     }
@@ -1670,7 +1673,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   let home = defaultHome(), homeNotice = "";
   const savedHome = await readHomeLayout("home.json");
-  if (validHome(savedHome)) home = savedHome;
+  if (validHome(savedHome, true)) home = savedHome;
   else if (savedHome !== undefined) {
     const previous = await readHomeLayout("home.previous.json");
     if (validHome(previous)) {
@@ -2372,7 +2375,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function saveHome(next) {
     if (!validHome(next)) throw Error("Invalid Home layout");
     try {
-      if (!homeNotice) await library.store("home.previous.json", home);
+      if (!homeNotice && validHome(home)) await library.store("home.previous.json", home);
       await library.store("home.json", next);
     } catch {
       // Do not reject the shared dispatch queue. Keep the displayed projection
@@ -2720,7 +2723,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const idx = next.placements.findIndex(p => p.id === id);
       if (idx < 0) throw Error("Placement was removed");
       const item = next.placements[idx];
-      if (edit === "duplicate") {
+      if (edit === "remove_incompatible") {
+        if (item.contract === 1) throw Error("Incompatible widget was removed");
+        next.placements = next.placements.filter(p => p.contract === 1);
+      } else if (edit === "duplicate") {
         if (next.placements.length >= 20) throw Error("Home supports up to 20 placements");
         next.placements.push({...item, id:next.next_id});
         next.next_id += 1;
@@ -2731,7 +2737,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       else if (edit === "earlier" && idx > 0) [next.placements[idx - 1], next.placements[idx]] = [next.placements[idx], next.placements[idx - 1]];
       else if (edit === "later" && idx + 1 < next.placements.length) [next.placements[idx + 1], next.placements[idx]] = [next.placements[idx], next.placements[idx + 1]];
       else if (!["earlier","later"].includes(edit)) throw Error("unknown Home edit");
-      if (await saveHome(next)) status = "Home · Layout · " + edit;
+      if (await saveHome(next)) {
+        status = edit === "remove_incompatible" ? "Home · Incompatible widgets removed" : "Home · Layout · " + edit;
+      }
     } else if (owner === 4 && action === "home_reset") {
       if (await saveHome(defaultHome())) status = "Home · Layout reset";
     } else if (owner === 5) {

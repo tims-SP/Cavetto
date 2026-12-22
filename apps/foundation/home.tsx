@@ -67,6 +67,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
   const count = () => state().placements.length;
   const full = () => count() >= MAX_WIDGETS;
   const visible = createMemo(() => state().placements.filter(entry => !entry.hidden));
+  const incompatible = createMemo(() => state().placements.filter(item => item.contract !== 1));
   const position = createMemo(() => Math.max(0, state().placements.findIndex(item => item.id === selection())));
   const selected = () => state().placements[position()];
   const primary = () => state().primary !== false;
@@ -168,6 +169,18 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
           </row>
           <Show when={full()}>
             <label color={theme().warn} fontSize={13}>The canvas holds up to 20 widgets.</label>
+          </Show>
+          <Show when={incompatible()[0]?.id} keyed>
+            {id => (
+              <row flexWrap={true} align="center" gap={6}>
+                <Action id="home-remove-incompatible" compact danger onClick={() => {
+                  request("home_edit", { edit: "remove_incompatible", id });
+                }}>{"Remove incompatible widgets (" + incompatible().length + ")"}</Action>
+                <Show when={incompatible().some(item => item.hidden)}>
+                  <label color={theme().warn} fontSize={13}>Includes hidden widgets</label>
+                </Show>
+              </row>
+            )}
           </Show>
           <Show when={selected()}>
             <label id="home-placement" color={theme().ink} fontSize={15}>
