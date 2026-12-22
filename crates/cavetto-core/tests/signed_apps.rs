@@ -1620,3 +1620,153 @@ fn unavailable_evidence_never_prevents_blocking_or_silently_restores_access() {
     assert_eq!(events[1]["envelope"]["origin"], json!({"actor":"user","channel":"host_ui"}));
     assert_eq!(events[1]["envelope"]["payload"]["reason"], "restored");
 }
+
+// Register synthetic support only: these tests never call a desktop service.
+fn synthetic_decision(
+    core: &mut Core,
+    capability: &str,
+    decision: Option<bool>,
+) -> cavetto_capability_gateway::PermissionState {
+    use cavetto_capability_gateway::{CapabilityDescriptor, CapabilitySupport, GrantScope};
+    let app = core.begin_trusted_app(ID).unwrap();
+    let (owner, _) = endpoint(&app);
+    let gateway = owner.gateway();
+    gateway.permissions().register_capability(
+        CapabilityDescriptor {
+            id: capability.into(),
+            category: "test".into(),
+            requires_permission: true,
+            description: "synthetic upgrade consent".into(),
+        },
+        CapabilitySupport::Supported {
+            backend: "synthetic".into(),
+        },
+    );
+    if let Some(allow) = decision {
+        if allow {
+            gateway
+                .grant(
+                    owner.subject().generation(),
+                    capability,
+                    GrantScope::Persistent,
+                )
+                .unwrap();
+        } else {
+            gateway
+                .revoke(owner.subject().generation(), capability)
+                .unwrap();
+        }
+    }
+    gateway
+        .permissions()
+        .list_capabilities()
+        .into_iter()
+        .find(|(desc, _, _)| desc.id == capability)
+        .unwrap()
+        .2
+}
+
+fn consent_package(publisher: &Publisher, version: u64, capabilities: &[&str]) -> Vec<u8> {
+    let mut metadata = publisher.sidecar(ID, version);
+    metadata["capabilities"] = json!(capabilities);
+    publisher.build(metadata);
+    let file = publisher
+        .dir
+        .path()
+        .join(format!("consent-{version}.cavetto"));
+    app::pack(publisher.dir.path(), &publisher.secret, &file).unwrap();
+    app::read_package(&file).unwrap()
+}
+
+fn confirm_consent_release(core: &mut Core) {
+    let app = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&app).unwrap();
+}
+
+#[test]
+fn upgrade_consent_continuity_and_reintroduction_use_the_common_install_boundary() {
+    use cavetto_capability_gateway::PermissionState::{Denied, Granted};
+    for capability in ["notifications", "clipboard"] {
+        for allow in [true, false] {
+            let publisher = Publisher::new();
+            let root = tempdir().unwrap();
+            let mut core = Core::open_apps(root.path()).unwrap();
+            let declared = ["storage.app", capability];
+            let first = consent_package(&publisher, 1, &declared);
+            core.import_app(&first, &publisher.public).unwrap();
+            confirm_consent_release(&mut core);
+            let expected = if allow { Granted } else { Denied };
+            assert_eq!(
+                synthetic_decision(&mut core, capability, Some(allow)),
+                expected
+            );
+            let continuous = consent_package(&publisher, 2, &declared);
+            core.import_app(&continuous, &publisher.public).unwrap();
+            confirm_consent_release(&mut core);
+            assert_eq!(synthetic_decision(&mut core, capability, None), expected);
+            let omitted = consent_package(&publisher, 3, &["storage.app"]);
+            core.import_app(&omitted, &publisher.public).unwrap();
+            confirm_consent_release(&mut core);
+            let reintroduced = consent_package(&publisher, 4, &declared);
+            core.import_app(&reintroduced, &publisher.public).unwrap();
+            confirm_consent_release(&mut core);
+            assert_eq!(
+                synthetic_decision(&mut core, capability, None),
+                Denied,
+                "{capability}: reintroduced request inherited an old decision"
+            );
+        }
+    }
+}
+
+#[test]
+fn canceled_and_failed_upgrade_selection_preserve_both_desktop_decisions() {
+    for allow in [true, false] {
+        let publisher = Publisher::new();
+        let root = tempdir().unwrap();
+        let mut core = Core::open_apps(root.path()).unwrap();
+        let declared = ["storage.app", "notifications", "clipboard"];
+        let first = consent_package(&publisher, 1, &declared);
+        core.import_app(&first, &publisher.public).unwrap();
+        confirm_consent_release(&mut core);
+        for capability in ["notifications", "clipboard"] {
+            synthetic_decision(&mut core, capability, Some(allow));
+        }
+        let omitted = consent_package(&publisher, 2, &["storage.app"]);
+        core.import_app(&omitted, &publisher.public).unwrap();
+        confirm_consent_release(&mut core);
+        let grants = core
+            .spaces()
+            .sandbox_root
+            .join(sha256(ID.as_bytes()))
+            .join("grants.json");
+        let before = fs::read(&grants).unwrap();
+        let candidate = consent_package(&publisher, 3, &declared);
+        // Verification followed by cancellation does not enter the installer.
+        app::verify(&candidate, &publisher.public).unwrap();
+        assert_eq!(fs::read(&grants).unwrap(), before);
+        assert!(core
+            .import_app(&candidate[..candidate.len() - 1], &publisher.public)
+            .is_err());
+        assert_eq!(fs::read(&grants).unwrap(), before);
+        let app = core.begin_trusted_app(ID).unwrap();
+        let oversized = app.sandbox_dir.join("upgrade-fixture-large.bin");
+        fs::File::create(&oversized)
+            .unwrap()
+            .set_len((32 << 20) + 1)
+            .unwrap();
+        drop(app);
+        assert!(core.import_app(&candidate, &publisher.public).is_err());
+        assert_eq!(core.trusted_app_info(ID).unwrap().version, 2);
+        assert_eq!(fs::read(&grants).unwrap(), before);
+        fs::remove_file(oversized).unwrap();
+        core.import_app(&candidate, &publisher.public).unwrap();
+        confirm_consent_release(&mut core);
+        for capability in ["notifications", "clipboard"] {
+            assert_eq!(
+                synthetic_decision(&mut core, capability, None),
+                cavetto_capability_gateway::PermissionState::Denied
+            );
+        }
+    }
+}

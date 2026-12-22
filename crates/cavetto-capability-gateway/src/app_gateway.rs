@@ -443,6 +443,29 @@ impl AppGateway {
             .map_err(|error| error.to_string())
     }
 
+    /// Reset decisions for newly reintroduced desktop requests of an idle app.
+    /// The installer must hold its profile lease through selection and reset.
+    ///
+    /// # Errors
+    /// Rejects a retired generation, other capability IDs, active resources or
+    /// a failed atomic grant-store replacement. No provider is invoked.
+    pub fn reset_installation_decisions(
+        &self,
+        generation: &str,
+        capabilities: &[String],
+    ) -> Result<(), String> {
+        let _state = self.active(generation)?;
+        if capabilities
+            .iter()
+            .any(|id| !matches!(id.as_str(), "notifications" | "clipboard"))
+        {
+            return Err("invalid upgrade consent capability".into());
+        }
+        self.permissions
+            .reset_installation_decisions(&self.ctx, capabilities)
+            .map_err(|error| error.to_string())
+    }
+
     /// A valid request always denies access and drops resources in memory.
     /// On storage failure retry before admitting another generation. Recovery
     /// can finish a staged revocation but cannot infer an unwritten decision.
