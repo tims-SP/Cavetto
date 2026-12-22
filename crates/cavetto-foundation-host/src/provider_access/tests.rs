@@ -127,4 +127,102 @@ fn save_review_expires_when_the_declared_recipient_disappears() -> Result<(), St
     Ok(())
 }
 
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires same-version Foundation release JavaScript and a non-root process"]
+fn retry_persists_only_the_revoked_connection_across_processes() -> Result<(), String> {
+    use crate::StorageSpaces;
+    use std::{fs, os::unix::fs::PermissionsExt, process};
+
+    const PROFILE: &str = "CAVETTO_TEST_REVOKE_RETRY_PROFILE";
+    const PHASE: &str = "CAVETTO_TEST_REVOKE_RETRY_PHASE";
+    const TEST: &str =
+        "provider_access::tests::retry_persists_only_the_revoked_connection_across_processes";
+
+    let Some(profile) = std::env::var_os(PROFILE) else {
+        let isolated = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let mut pids = Vec::new();
+        for phase in ["retry", "reopen"] {
+            let mut child = process::Command::new(&exe)
+                .args(["--exact", TEST, "--ignored", "--nocapture"])
+                .env(PROFILE, isolated.path())
+                .env(PHASE, phase)
+                .spawn()
+                .map_err(|error| error.to_string())?;
+            pids.push(child.id());
+            let status = child.wait().map_err(|error| error.to_string())?;
+            assert!(status.success(), "{phase} process exited with {status}");
+        }
+        assert_ne!(pids[0], pids[1]);
+        println!("revoke-retry processes: committed in {}, reopened in {}", pids[0], pids[1]);
+        return Ok(());
+    };
+
+    let phase = std::env::var(PHASE).map_err(|error| error.to_string())?;
+    let profile = Path::new(&profile);
+    let spaces = StorageSpaces::unified(profile);
+    let policy = spaces.system_root.join("presentation/provider-access.json");
+    let read_policy = || fs::read(&policy).map_err(|error| error.to_string());
+    let before_open = (phase == "reopen").then(|| read_policy()).transpose()?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sources = Sources::load(&root.join("dist"), "release", &root.join("apps/foundation/welcome.xml"))?;
+    let mut runtime = Runtime::new(profile.join("vm"), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces)?;
+    app.set_desktop_context(
+        &mut runtime,
+        DesktopContext {
+            platform: "linux".into(),
+            provider_access_available: true,
+            ..DesktopContext::default()
+        },
+    )?;
+    click(&mut app, &mut runtime, "nav-apps")?;
+    let files = app.apps[&FILES].subject.clone();
+    assert_eq!(
+        app.core.exchange().providers(Operation::Save, 1).as_slice(),
+        std::slice::from_ref(&files)
+    );
+    let retry_banner = |app: &Workspace| app.scene().find_by_public_id("provider-revoke-failed");
+    match phase.as_str() {
+        "retry" => {
+            assert!(app.provider_allowed(Link::Collect) && app.provider_allowed(Link::Save));
+            let before = read_policy()?;
+            let dir = policy.parent().expect("policy has a parent directory");
+            let permissions = fs::metadata(dir).map_err(|error| error.to_string())?.permissions();
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o500)).map_err(|error| error.to_string())?;
+            let failed = click(&mut app, &mut runtime, "provider-collect-revoke");
+            fs::set_permissions(dir, permissions).map_err(|error| error.to_string())?;
+            assert!(failed.is_err());
+            assert_eq!(read_policy()?, before);
+            assert!(!app.provider_allowed(Link::Collect) && !app.provider_allowed(Link::Save));
+            assert!(retry_banner(&app).is_some());
+            let retry_button = app.scene().find_by_public_id("provider-collect-revoke")
+                .expect("the original target exposes Retry on the Apps page");
+            assert_eq!(app.scene().text_content(retry_button), "Retry revocation");
+
+            click(&mut app, &mut runtime, "provider-collect-revoke")?;
+            assert!(retry_banner(&app).is_none());
+            assert!(app.status.starts_with("Revocation saved."));
+            assert!(!app.provider_allowed(Link::Collect) && !app.provider_allowed(Link::Save));
+            let mut expected: Value = serde_json::from_slice(&before).map_err(|error| error.to_string())?;
+            expected["collect"] = json!("Revoked");
+            assert_eq!(serde_json::from_slice::<Value>(&read_policy()?).map_err(|error| error.to_string())?, expected);
+            println!("retry: Apps showed Retry revocation and saved only the Collect denial");
+        }
+        "reopen" => {
+            assert_eq!(read_policy()?, before_open.expect("reopen has a persisted policy"));
+            assert!(!app.provider_allowed(Link::Collect) && app.provider_allowed(Link::Save));
+            assert!(retry_banner(&app).is_none());
+            assert!(app.scene().find_by_public_id("provider-collect-allow").is_some());
+            assert!(app.scene().find_by_public_id("provider-save-revoke").is_some());
+            println!("reopen: Collect denied, Save allowed, policy unchanged");
+        }
+        _ => return Err("unknown revoke-retry subprocess phase".into()),
+    }
+    app.close(&mut runtime);
+    Ok(())
+}
+
 mod negotiated;
