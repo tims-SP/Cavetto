@@ -1,6 +1,6 @@
 //! Real CLI processes using a loopback TCP listener, independently generated
 //! publisher keys and isolated user profiles. No JavaScript or GUI is run.
-use cavetto_core::{app, Core};
+use cavetto_core::{app, execution::SourceGeneration, Core};
 use cavetto_install::sha256;
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -337,19 +337,33 @@ fn trusted_publish_discover_download_install_and_recover_across_service_restart(
         1
     );
     assert_eq!(data(server.install("2", PUBLIC)), receipt);
-    {
+    let installation = {
         let mut core = Core::open_apps(&profile).unwrap();
         let trial = core.begin_trusted_app(ID).unwrap();
         core.confirm_app(&trial).unwrap();
-    }
-    rejected(server.install("1", PUBLIC));
+        let (_owner, api) = SourceGeneration::prepare_installed(&trial).unwrap();
+        api.invoke(
+            "storage.app",
+            "set",
+            &json!({"key":"draft","value":"v2 draft"}),
+        )
+        .unwrap();
+        trial.installation.clone()
+    };
+    let downgrade = server.install("1", PUBLIC);
+    assert!(String::from_utf8_lossy(&downgrade.stderr).contains("version downgrade"));
+    rejected(downgrade);
+    let mut core = Core::open_apps(&profile).unwrap();
+    let current = core.begin_trusted_app(ID).unwrap();
+    assert_eq!(current.installation, installation);
+    assert_eq!(current.info.version, 2);
+    assert_eq!(current.info.digest, sha256(&second));
+    assert!(!current.needs_confirmation);
+    let (_owner, api) = SourceGeneration::prepare_installed(&current).unwrap();
     assert_eq!(
-        Core::open_apps(&profile)
-            .unwrap()
-            .trusted_app_info(ID)
-            .unwrap()
-            .version,
-        2
+        api.invoke("storage.app", "get", &json!({"key":"draft"}))
+            .unwrap()["value"],
+        "v2 draft"
     );
     server.stop();
 }
@@ -364,6 +378,54 @@ fn publish_error(output: Output, code: &str, status: u16, hint: &str) {
         assert!(!error.contains(private));
     }
     rejected(output);
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_retry_after_directory_sync_failure_recovers_one_signed_object() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let original = package(root, 1, "original.cavetto", "sign.pk8");
+    let changed = package(root, 1, "changed.cavetto", "sign.pk8");
+    let server = Server::new(root);
+    let objects = root.join("store/objects");
+    let path = objects.join(format!("app-{ID}-v1.cavetto"));
+    // Allow creation and rename, but deny opening the directory for sync_all.
+    let permissions = fs::metadata(&objects).unwrap().permissions();
+    fs::set_permissions(&objects, fs::Permissions::from_mode(0o300)).unwrap();
+    if fs::File::open(&objects).is_ok() {
+        fs::set_permissions(&objects, permissions).unwrap();
+        eprintln!("directory permissions bypassed; run as an unprivileged user");
+        return;
+    }
+    let first = server.upload(1, original.clone());
+    let persisted = fs::read(&path);
+    let metadata = fs::metadata(&path);
+    let retry = server.upload(1, original.clone());
+    fs::set_permissions(&objects, permissions).unwrap();
+    assert_eq!((first, retry), (500, 500));
+    assert_eq!(persisted.unwrap(), original);
+    let inode = metadata.unwrap().ino();
+    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+    let list = |service: &Server| data(service.call("list", READ, &[]))["applications"].clone();
+    assert_eq!(list(&server), json!([]));
+
+    assert_eq!(server.upload(1, original.clone()), 200);
+    assert_eq!(server.upload(1, changed), 409);
+    let entries = list(&server);
+    assert_eq!(entries.as_array().unwrap().len(), 1);
+    assert_eq!(entries[0]["digest"], sha256(&original));
+    server.stop();
+
+    let reopened = Server::new(root);
+    assert_eq!(list(&reopened), entries);
+    assert_eq!(fs::read_dir(&objects).unwrap().count(), 1);
+    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    reopened.stop();
 }
 
 #[test]
