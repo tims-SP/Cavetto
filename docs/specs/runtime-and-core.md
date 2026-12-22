@@ -57,6 +57,7 @@ Core 只提供协调机制，**不持有应用业务状态**，不维护全局�
   - `System`（安装与系统元数据）、[`App Sandbox`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（按应用摘要隔离的私有目录）、[`Cavetto Home`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（用户个人文件区）。
   - 分级卸载（[`UninstallLevel`](../../crates/cavetto-core/src/storage.rs::UninstallLevel)）**永不删除 `Cavetto Home`**；[`storage.sync`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified) 当前明确延后并在全平台返回 `UNSUPPORTED_CAPABILITY`。
 - **安装信任（[`InstallStore`](../../crates/cavetto-core/src/install.rs::InstallStore)）**：激活 Release 前校验发布者签名、完整性与兼容基线，原子发布并在崩溃时保留旧有效版本。
+  - Linux 首次安装原签应用时，在写包前于安装索引外持久记录暂存归属和文件身份。只有完整目录才会原子进入索引。同一已验签包重试时，在写租约内只回收可证明是原件且仍未写完的包暂存。旧格式、已写完的就绪件、替换件、陌生文件和活跃事务保留。文件系统不能提供稳定身份时也保留暂存。
   - 桌面应用页通过 [`AppCatalog::scan`](../../crates/cavetto-core/src/install/catalog.rs::AppCatalog::scan) 读取已安装应用。扫描不创建目录、不申请写锁，也不执行恢复。它逐项核对选择和签名，跳过无法核验的条目并提示目录不完整。扫描期间的并发修改可能在下一轮才显示。
   - 只为列表复用相同根目录、发布者、版本、摘要和文件标记的元数据，最多 60 秒。时间戳精度不足时界面可能暂时显示旧信息。点击启动时传递选中版本的摘要，子进程仍须在 Core 租约下验证当前选择和实际签名包。列表不能授予执行权限。
   - [管理器清单](../../crates/cavetto-core/src/install/status.rs::Core::installation_inventory) 区分根目录读失败和单条记录无效。前者禁止对旧列表操作，后者明确计数并保留其他应用的管理入口。要求完整视图的调用继续使用严格的 `installations()`。
