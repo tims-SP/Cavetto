@@ -21,6 +21,8 @@ CvDecoder *cv_open(int64_t length);
 CvDecoder *cv_open_io(int64_t length, CvRead read, void *opaque);
 /* Exclusive end of the most recent CV_VIDEO output, before the next read. */
 int64_t cv_video_end_us(const CvDecoder *s);
+/* Known video-track timeline end, or -1; never the container/audio duration. */
+int64_t cv_video_track_end_us(const CvDecoder *s);
 #endif
 void cv_close(CvDecoder *s);
 int32_t cv_next(CvDecoder *s);

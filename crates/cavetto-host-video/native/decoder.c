@@ -278,6 +278,20 @@ int32_t cv_has_audio(const CvDecoder *s) { return s && s->sound; }
 int64_t cv_pts_us(const CvDecoder *s) { return s ? s->pts : -1; }
 #ifndef __wasm__
 int64_t cv_video_end_us(const CvDecoder *s) { return s ? s->next_video : -1; }
+int64_t cv_video_track_end_us(const CvDecoder *s) {
+    if (!s || s->video < 0) return -1;
+    const AVStream *track = s->format->streams[s->video];
+    if (track->start_time == AV_NOPTS_VALUE || track->duration <= 0 ||
+        track->time_base.num <= 0 || track->time_base.den <= 0) return -1;
+    int64_t start = to_us(track, track->start_time);
+    int64_t duration = to_us(track, track->duration);
+    if (start < -CV_MAX_TIME_US || start > CV_MAX_TIME_US ||
+        duration <= 0 || duration > CV_MAX_TIME_US) return -1;
+    /* Each operand is bounded before addition/subtraction. Unknown track
+     * timing must not be inferred from tags or the longer audio timeline. */
+    int64_t end = start - s->origin + duration;
+    return end > 0 && end <= CV_MAX_TIME_US ? end : -1;
+}
 #endif
 const uint8_t *cv_data(const CvDecoder *s) { return s ? s->data : NULL; }
 uint32_t cv_len(const CvDecoder *s) { return s ? s->len : 0; }
