@@ -22,11 +22,20 @@ struct CaptureHost {
     generation_id: String,
     captures: AtomicUsize,
 }
+impl CaptureHost {
+    fn frame_sequence(&self) -> u64 {
+        match self.mode {
+            6 => 1 + self.captures.load(Ordering::SeqCst) as u64,
+            7 if self.captures.load(Ordering::SeqCst) > 0 => 0,
+            _ => 1,
+        }
+    }
+}
 impl HostDriver for CaptureHost {
     fn snapshot_scene(&self) -> Scene { self.scene.lock().clone() }
     fn layout_bounds(&self) -> BTreeMap<u64,BoundsRect> { BTreeMap::new() }
     fn focused_node(&self) -> Option<u64> { None }
-    fn frame_id(&self) -> Option<String> { Some("frame-1".into()) }
+    fn frame_id(&self) -> Option<String> { Some(format!("frame-{}", self.frame_sequence())) }
     fn target_descriptor(&self) -> DebugTargetDescriptor {
         let mut target=self.inner.target_descriptor();
         target.session_id=self.session_id.clone();target.generation_id=self.generation_id.clone();
@@ -39,7 +48,7 @@ impl HostDriver for CaptureHost {
         CoherentHostSnapshot {logical_scene_revision:logical.revision(),rendered_scene_revision:rendered.revision(),
             logical_scene:logical,rendered_scene:rendered,bounds:BTreeMap::new(),focused_node:None,
             window_id:if self.mode==8 && self.captures.load(Ordering::SeqCst)>0 {"replacement-window".into()} else {"fixture-window".into()},
-            frame_seq:match self.mode {6=>1+self.captures.load(Ordering::SeqCst) as u64,7 if self.captures.load(Ordering::SeqCst)>0=>0,_=>1},
+            frame_seq:self.frame_sequence(),
             frame_id:self.frame_id(),bounds_consistent:self.mode!=2}
     }
     fn capture_frame_png(&self) -> Result<Vec<u8>,String> { self.capture_render_png(None,None,None) }
