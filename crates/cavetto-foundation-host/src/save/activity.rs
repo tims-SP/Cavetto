@@ -20,6 +20,13 @@ const INDEX: &str = "activity-save.json";
 const INVALID: &str = "Refresh Activity and select a current save.";
 const UNAVAILABLE: &str = "Files could not access the Activity selection.";
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static AFTER_BOUND_VERIFICATION: std::cell::Cell<Option<fn()>> = const {
+        std::cell::Cell::new(None)
+    };
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Selection {
@@ -177,6 +184,12 @@ impl Workspace {
         } = verified
         {
             if authorized(self) && self.provider_allowed(Link::Save) {
+                #[cfg(test)]
+                AFTER_BOUND_VERIFICATION.with(|hook| {
+                    if let Some(exit) = hook.take() {
+                        exit();
+                    }
+                });
                 self.receipt = Some(Receipt::Recovered {
                     file,
                     sha256,
