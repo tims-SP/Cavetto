@@ -43,7 +43,7 @@ export interface Task {
 }
 
 export interface Connection {
-  capability: "collect" | "save" | "books_collect";
+  capability: "collect" | "save" | "books_collect" | "board_edit";
   version: number;
   caller: string;
   provider: string;

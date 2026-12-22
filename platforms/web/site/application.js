@@ -80,6 +80,7 @@ async function cavetto_web_verify_app(bytes, key) {
 }
 
 const resources = {
+  boardArticleEdit:true,
   canSelectFeed:true,
   filesWebDAV,
   packageReview:(store, digest, open) => packageReview(store, digest, {

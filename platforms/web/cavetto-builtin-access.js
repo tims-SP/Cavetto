@@ -266,3 +266,156 @@ export class BuiltinAccess {
   }
   close() {this.closed=true;this.pause();}
 }
+
+// Editing has an independent, opt-in lease. Its generation is committed in
+// one private policy record, so no Files or Books connection can grant it.
+export const BOARD_EDIT_ACCESS = "board-edit-access.json";
+export const BOARD_EDITS = "board-edits.json";
+const EDIT_ACCESS_LIMIT = 4096;
+const EDIT_LIMIT = 512 * 1024;
+const EDIT_TEXT_LIMIT = 16 * 1024;
+export const BOARD_EDIT_SNAPSHOT = Symbol("read Board editing snapshot");
+export const BOARD_EDIT_READS = Object.freeze({
+  [BOARD_EDIT_ACCESS]:EDIT_ACCESS_LIMIT, [BOARD_EDITS]:EDIT_LIMIT, "board.json":524288,
+});
+const textFits = text => typeof text === "string" && !/[\uD800-\uDFFF]/u.test(text) &&
+  new TextEncoder().encode(text).length <= EDIT_TEXT_LIMIT;
+
+function editAccess(raw) {
+  if (raw === undefined) return {version:1,generation:0,binding:null};
+  if (!fields(raw,["version","generation","binding"]) || raw.version !== 1 ||
+      !Number.isSafeInteger(raw.generation) || raw.generation < 0 ||
+      (raw.binding !== null && (typeof raw.binding !== "string" || !/^[0-9a-f]{64}\/[0-9a-f]{64}$/.test(raw.binding)))) throw Error("Invalid editing access");
+  return raw;
+}
+
+function edits(raw) {
+  if (raw === undefined) return {version:1,articles:{}};
+  if (!fields(raw,["version","articles"]) || raw.version !== 1 || !object(raw.articles) ||
+      Object.entries(raw.articles).some(([id,record]) => !hex(id) || !fields(record,["revision","text"]) ||
+        typeof record.revision !== "string" || !/^[0-9a-f-]{36}$/.test(record.revision) || !textFits(record.text))) {
+    throw Error("Invalid saved article copies");
+  }
+  return raw;
+}
+
+export class BoardEditing {
+  constructor(library, binding, selection, apps) {
+    this.library=library; this.binding=binding; this.selection=selection; this.apps=apps;
+    this.ready=false; this.paused=false; this.offer=undefined; this.review=undefined;
+  }
+  async refresh() {
+    try {
+      const raw=await this.library.read(BOARD_EDIT_ACCESS,undefined,EDIT_ACCESS_LIMIT);
+      const rule=editAccess(raw);
+      if (this.rule && (rule.generation < this.rule.generation ||
+          (rule.generation === this.rule.generation && !same(rule,this.rule)))) throw Error("Editing access changed without a new generation");
+      this.raw=raw; this.rule=rule; this.ready=true;
+    } catch {
+      this.ready=false;
+    }
+    if (!this.valid(this.offer)) this.offer=undefined;
+  }
+  cancel() {this.review=undefined;}
+  retire() {this.offer=undefined;}
+  projection() {
+    const binding=this.binding();
+    return {capability:"board_edit",version:1,caller:"staging-board",provider:"staging-board",
+      available:this.ready && Boolean(binding),
+      allowed:this.ready && Boolean(binding && binding === this.rule.binding),
+      confirming:Boolean(this.review && this.review.binding === binding && same(this.review.raw,this.raw))};
+  }
+  async change(operation, invoker) {
+    const binding=this.binding();
+    const scope=()=>this.apps(invoker) && Boolean(binding) && this.binding() === binding;
+    if (operation === "revoke") {this.retire();this.paused=true;}
+    await this.refresh();
+    if (!this.ready || !scope()) throw Error("Editing access is unavailable");
+    if (operation === "allow") {
+      this.review={binding,invoker,raw:this.raw};
+      return;
+    }
+    const review=this.review;
+    this.cancel();
+    if (operation === "confirm" && (!review || review.invoker !== invoker ||
+        review.binding !== binding || !same(review.raw,this.raw))) throw Error("Editing review expired");
+    if (!Number.isSafeInteger(this.rule.generation + 1)) throw Error("Editing generation exhausted");
+    const next={version:1,generation:this.rule.generation+1,binding:operation === "confirm" ? binding : null};
+    await this.library.compareAndStore(BOARD_EDIT_ACCESS,this.raw,next,EDIT_ACCESS_LIMIT,scope);
+    this.paused=false;
+    await this.refresh();
+  }
+  valid(offer) {
+    if (!offer || !this.ready || this.paused || this.rule.binding !== this.binding() ||
+        !this.rule.binding || this.rule.generation !== offer.generation) return false;
+    const source=this.selection();
+    return source?.id === offer.id && source.entry === offer.entry && source.vm === offer.vm &&
+      source.feedRevision === offer.feedRevision && same(source.board,offer.board);
+  }
+  payload() {
+    const source=this.selection();
+    if (!source || !this.ready || this.paused || !this.rule.binding ||
+        this.rule.binding !== this.binding()) return;
+    if (!this.valid(this.offer)) {
+      this.offer={...source,generation:this.rule.generation,grant:crypto.randomUUID(),last:0};
+    }
+    const {id,grant,document}=this.offer;
+    return {id,grant,...(document ? {document} : {})};
+  }
+  async open(request) {
+    await this.refresh();
+    const offer=this.offer;
+    if (!this.valid(offer) || offer.opening || offer.id !== request.id ||
+        offer.grant !== request.grant) throw Error("Editing offer expired");
+    offer.opening=true;
+    offer.document=undefined;
+    try {
+      const snapshot=await this.library[BOARD_EDIT_SNAPSHOT]();
+      if (this.offer !== offer || !this.valid(offer) ||
+          !same(snapshot[BOARD_EDIT_ACCESS],this.raw) || !same(snapshot["board.json"],offer.board)) {
+        throw Error("Editing selection or access changed");
+      }
+      const saved=edits(snapshot[BOARD_EDITS]).articles[offer.id];
+      const text=saved?.text ?? offer.entry.text;
+      if (!textFits(text)) throw Error("Article copy exceeds the editing limit");
+      offer.last=0;
+      offer.document={session:crypto.randomUUID(),revision:saved?.revision ?? null,text};
+    } finally {offer.opening=false;}
+  }
+  async save(request) {
+    const offer=this.offer, document=offer?.document;
+    if (!this.valid(offer) || !document || offer.id !== request.id || offer.grant !== request.grant ||
+        document.session !== request.session || !Number.isSafeInteger(request.request) ||
+        request.request <= offer.last) throw Error("Editing request expired");
+    offer.last=request.request;
+    const result=status=>{document.result={request:request.request,status};};
+    if (!textFits(request.text)) {result("failed");return;}
+    if (request.revision !== document.revision) {result("conflict");return;}
+    let raw, conflict=false;
+    const guard=()=>this.offer === offer && offer.document === document && this.valid(offer);
+    try {
+      await this.refresh();
+      requireEditScope(guard());
+      raw=await this.library.read(BOARD_EDITS,undefined,EDIT_LIMIT);
+      const saved=edits(raw);
+      if ((saved.articles[offer.id]?.revision ?? null) !== document.revision) {result("conflict");return;}
+      const revision=crypto.randomUUID();
+      const next={version:1,articles:{...saved.articles,[offer.id]:{revision,text:request.text}}};
+      await this.library.compareAndStoreAuthorized(BOARD_EDITS,raw,next,EDIT_LIMIT,guard,[
+        {key:BOARD_EDIT_ACCESS,limit:EDIT_ACCESS_LIMIT,condition:value=>same(value,this.raw) && guard()},
+        {key:"board.json",limit:524288,condition:value=>{conflict=!same(value,offer.board);return !conflict;}},
+      ]);
+      document.revision=revision;document.text=request.text;result("saved");
+    } catch {
+      if (raw !== undefined || guard()) {
+        try {conflict ||= !same(raw,await this.library.read(BOARD_EDITS,undefined,EDIT_LIMIT));}
+        catch { /* A failed read cannot authorize replacing saved copies. */ }
+      }
+      result(conflict ? "conflict" : "failed");
+    }
+  }
+}
+
+function requireEditScope(valid) {
+  if (!valid) throw Error("Editing request expired");
+}

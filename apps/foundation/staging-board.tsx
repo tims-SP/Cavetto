@@ -4,6 +4,7 @@ import { WorkList } from "./work-list.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import type { BoardCursor, BoardListProjection } from "./board-list.ts";
 import { BoardList } from "./board-list.ts";
+import { BoardArticleEditor, type BoardArticleEdit } from "./board-article-editor.tsx";
 import { BoardDocumentTransport } from "./board-document-transport.ts";
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 
@@ -25,6 +26,7 @@ interface BoardState {
   unavailable?: boolean;
   storageDenied?: boolean;
   displayError?: string;
+  articleEdit?: BoardArticleEdit;
   excerpt?: {id:string; offset:number; next:number; total:number; text:string};
 }
 
@@ -106,6 +108,16 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     if (previous?.key===key) return previous;
     return {key,entry,...(cursor ? {cursor} : {})};
   });
+  const articleEdit = () => {
+    const { articleEdit: edit, unavailable, storageDenied, view } = state();
+    const selected = view?.selected;
+    return !unavailable && !storageDenied && selected?.kind === "article" && selected.canRead === true &&
+      edit?.id === selected.id && edit.grant ? edit : undefined;
+  };
+  const editKey = () => {
+    const edit = articleEdit();
+    return edit ? JSON.stringify([edit.id, edit.grant]) : undefined;
+  };
   const rowBindings=createMemo(()=>state().items.map(entry=>({entry,cursor:state().view?.cursor})));
   // Use the same digest prefix as the exported filename. Extend it only
   // when two different references would still be indistinguishable.
@@ -320,6 +332,14 @@ start<BoardState>({ items: [] }, (incoming, request) => {
             </column>
             )}</Show>
           </row>
+          <Show when={editKey()} keyed>
+            {key => <BoardArticleEditor
+              projection={() => editKey() === key ? articleEdit() : undefined}
+              send={(action, data) => {
+                const cursor = state().view?.cursor;
+                if (cursor && editKey() === key) boundRequest(action, data, cursor);
+              }} />}
+          </Show>
         </Show>
       </Show>
     </column>

@@ -5,7 +5,7 @@ import {
   createBrowserPlayer,
 } from "./cavetto-video.js";
 
-import {BuiltinAccess,BUILTIN_DENIAL_KEY,readBuiltinDenials, builtinIdentity, BUILTIN_ACCESS_KEY, BUILTIN_ACCESS_LIMIT} from "./cavetto-builtin-access.js";
+import {BoardEditing,BOARD_EDIT_ACCESS,BOARD_EDITS,BOARD_EDIT_READS,BOARD_EDIT_SNAPSHOT,BuiltinAccess,BUILTIN_DENIAL_KEY,readBuiltinDenials, builtinIdentity, BUILTIN_ACCESS_KEY, BUILTIN_ACCESS_LIMIT} from "./cavetto-builtin-access.js";
 
 const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"];
 const NAMESPACE = 2 ** 32;
@@ -327,6 +327,8 @@ const STATE_PATHS = {
   "builtin-access.json": ["system", "presentation", "builtin-access.json"],
   "builtin-denial-intent.json": ["system", "presentation", "builtin-denial-intent.json"],
   "board.json": ["sandboxes", "staging-board", "business", "board.json"],
+  [BOARD_EDIT_ACCESS]: ["sandboxes", "staging-board", "business", BOARD_EDIT_ACCESS],
+  [BOARD_EDITS]: ["sandboxes", "staging-board", "business", BOARD_EDITS],
   "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
   "reader-source.json": ["sandboxes", "feed-reader", "business", "reader-source.json"],
   "reader-subscriptions.json": ["sandboxes", "feed-reader", "business", "reader-subscriptions.json"],
@@ -870,9 +872,10 @@ export async function openLibrary(installation, authority) {
     const replaceState = (key, value, limit, validateCurrent, scopeGuard, authority) => navigator.locks.request(lock, async () => {
       const current = await readPath(root, statePath(key), undefined, limit);
       validateCurrent(current);
-      if (authority) {
-        const policy=await readPath(root,statePath(authority.key),undefined,authority.limit);
-        requireScopeGuard(()=>authority.condition(policy));
+      const checks = Array.isArray(authority) ? authority : authority ? [authority] : [];
+      for (const check of checks) {
+        const policy=await readPath(root,statePath(check.key),undefined,check.limit);
+        requireScopeGuard(()=>check.condition(policy));
       }
       requireScopeGuard(scopeGuard);
       await writePath(root, statePath(key), value, limit, scopeGuard, key === "board.json");
@@ -1021,6 +1024,9 @@ export async function openLibrary(installation, authority) {
         const file = await (await dir.getFileHandle(filename)).getFile();
         return file.size === size ? file.arrayBuffer() : null;
       },
+      [BOARD_EDIT_SNAPSHOT]:() => navigator.locks.request(lock, {mode:"shared"}, async () =>
+        Object.fromEntries(await Promise.all(Object.entries(BOARD_EDIT_READS).map(async ([key,limit]) =>
+          [key,await readPath(root,statePath(key),undefined,limit)])))),
       read:(key, fallback, limit) => readPath(root, statePath(key), fallback, limit),
       store:(key, value, limit, expected) => key === "board.json"
         ? storeBoard(value, limit, expected) : writePath(root, statePath(key), value, limit),
@@ -1133,25 +1139,27 @@ export async function openLibrary(installation, authority) {
       const state = tx.objectStore("state");
       const path = idbStateKey(key);
       const request = state.get(path);
-      let failure, dataReady=false, policyReady=!authority, policy;
+      const checks = Array.isArray(authority) ? authority : authority ? [authority] : [];
+      let failure, dataReady=false, missing=checks.length;
+      const policies=[];
       const publish=()=>{
-        if (!dataReady || !policyReady) return;
+        if (!dataReady || missing) return;
         try {
           validateCurrent(request.result);
-          if (authority) requireScopeGuard(()=>authority.condition(policy));
+          checks.forEach((check,index)=>requireScopeGuard(()=>check.condition(policies[index])));
           requireScopeGuard(scopeGuard);
           state.put(value,path);
         } catch(error) {failure=error;tx.abort();}
       };
       request.onsuccess=()=>{dataReady=true;publish();};
-      if (authority) {
-        const policyRequest=state.get(idbStateKey(authority.key));
+      checks.forEach((check,index)=>{
+        const policyRequest=state.get(idbStateKey(check.key));
         policyRequest.onsuccess=()=>{
-          policy=policyRequest.result;
-          if (encodedSize(policy) > authority.limit) {failure=Error("Access policy exceeds its limit");tx.abort();return;}
-          policyReady=true;publish();
+          policies[index]=policyRequest.result;
+          if (encodedSize(policies[index]) > check.limit) {failure=Error("Access check exceeds its limit");tx.abort();return;}
+          missing--;publish();
         };
-      }
+      });
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(failure || tx.error || Error("Library update aborted"));
     });
@@ -1310,6 +1318,20 @@ export async function openLibrary(installation, authority) {
       }
       return result;
     },
+    [BOARD_EDIT_SNAPSHOT]:() => new Promise((resolve,reject) => {
+      const tx=db.transaction("state","readonly"), table=tx.objectStore("state");
+      const snapshot={};
+      let failure;
+      for (const [key,limit] of Object.entries(BOARD_EDIT_READS)) {
+        const get=table.get(idbStateKey(key));
+        get.onsuccess=()=>{
+          if (encodedSize(get.result) > limit) {failure=Error("Board editing state exceeds its limit");tx.abort();return;}
+          snapshot[key]=get.result;
+        };
+      }
+      tx.oncomplete=()=>resolve(snapshot);
+      tx.onabort=()=>reject(failure || tx.error || Error("Board editing read aborted"));
+    }),
     contents:key => read("files", key),
     close:() => db.close(),
     async read(key, fallback, limit = Infinity) {
@@ -1532,7 +1554,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     packageReview.onchange = () => { if (!closed) { catalogChanged = true; wake(); } };
     await packageReview.recover();
   }
-  let builtinAccess, builtinBundles, builtinWakeReady=false;
+  let builtinAccess, builtinBundles, boardEditing, builtinWakeReady=false;
   const close = () => {
     if (closed) return;
     closed = true;
@@ -1645,6 +1667,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const context=preparedContext ?? await boardPageContext();
     boardView=await boardDocumentOperation(boardSaved,undefined,undefined,{context,intent});
     return boardView;
+  }
+  function editingSource() {
+    const selected=boardView?.selected;
+    if (boardUnavailable || section !== "home" || selected?.kind !== "article" ||
+        selected.canRead !== true || !boardEntries.some(entry=>entry.kind === "article" && entry.id === selected.id)) return;
+    const entry=entries.get(selected.id);
+    if (entry) return {id:selected.id, entry, vm:vms[2], feedRevision, board:boardSaved};
   }
   function validProgress(progress) {
     const article = entries.get(progress?.id)?.reader;
@@ -2272,6 +2301,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return lastTask ? [{id:"latest", ...lastTask}] : [];
   }
   function projection(mounted, shell, shellManifest) {
+    const access=builtinAccess?.projection();
+    if (access) {
+      access.links=access.links.filter(link => link.capability !== "collect");
+      if (boardEditing) access.links.push(boardEditing.projection());
+    }
     const apps = vms.map((vm, index) => {
       const manifest = index === 0 ? shellManifest : manifests[index];
       return {
@@ -2284,7 +2318,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     });
     return {
       section, platform:"web", theme, prefsError, revision:revision + 1,
-      access:builtinAccess ? {...builtinAccess.projection(), links:builtinAccess.projection().links.filter(link => link.capability !== "collect")} : undefined,
+      access,
       managerAvailable:Boolean(packageReview), installed:packageReview?.installed ?? [],
       catalogIncomplete:packageReview?.incomplete ?? false, controlAvailable:boot.controlAvailable === true,
       engine:vms[0].initial.engine, apps, tasks:activity(),
@@ -2454,7 +2488,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           const context=await boardPageContext();
           if(context.articles.length<=64) {
             const view=await boardPage({kind:"refresh",...(boardFocus ? {focus:boardFocus} : {})},context);boardFocus=undefined;
-            return {items:view.items,view,excerpt:boardExcerpt};
+            const payload={items:view.items,view,excerpt:boardExcerpt};
+            const articleEdit=boardEditing?.payload();
+            const editing=articleEdit && {...payload,articleEdit};
+            return editing && vms[2].fitsMailbox({message:stateMessage(editing)}) ? editing : payload;
           }
         } catch {return {items:[],unavailable:true,displayError:"Could not display this collection. Saved entries are unchanged. Check the current Board release."};}
       }
@@ -2513,6 +2550,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const companion = companionFor(active, layout);
     const aux = stopped(companion) ? null : companion;
     const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
+    if (boardEditing) {
+      if (!mounted.includes(2)) boardEditing.retire();
+      if (section !== "apps") boardEditing.cancel();
+      if (mounted.includes(2) || section === "apps") await boardEditing.refresh();
+    }
     // Reader may return while Files is saving, or stay open through the completion wake.
     if (mounted.includes(1) && feedSource && readerSaveBusy !== Boolean(task)) await updateReader();
     if (!mounted.includes(7)) {
@@ -3249,14 +3291,22 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (closed) throw Error("Retired workspace");
     if (action?.action === "provider_access" || action?.action === "dismiss_provider_access" || action?.action === "retry_builtin_access") {
       const first=events[0], cap=action.capability, change=action.change;
-      const expected=action.action === "dismiss_provider_access" ? ["provider-books_collect-cancel","provider-save-cancel","connections-back"]
+      const expected=action.action === "dismiss_provider_access" ? ["provider-books_collect-cancel","provider-save-cancel","provider-board_edit-cancel","connections-back"]
         : [action.action === "retry_builtin_access" ? "provider-access-retry" : `provider-${cap}-${change}`];
       if (!builtinAccess || !workspace || owner !== 0 || section !== "apps" || events.length !== 1 ||
           first.phase !== "target" || first.origin_node_id != null || first.event_type !== "click" || !expected.includes(first.public_id) ||
-          (action.action === "provider_access" && (!["books_collect","save"].includes(cap) || !["allow","confirm","revoke"].includes(change)))) {
+          (action.action === "provider_access" && (!(["books_collect","save"].includes(cap) || (cap === "board_edit" && boardEditing)) || !["allow","confirm","revoke"].includes(change)))) {
         throw Error("Choose the connection action directly in Apps.");
       }
       const invoker=vms[0];
+      if (cap === "board_edit") {
+        try {
+          await boardEditing.change(change,invoker);
+          status=boardEditing.projection().allowed ? "Board editing allowed." : "Board editing is not allowed.";
+        } catch {status="Could not update Board editing access. Check access and retry.";}
+        return publish();
+      }
+      if (action.action === "dismiss_provider_access") boardEditing?.cancel();
       try {
         if (action.action === "dismiss_provider_access") builtinAccess.cancel();
         else if (action.action === "retry_builtin_access") await builtinAccess.reload();
@@ -3265,6 +3315,19 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         else await builtinAccess.revoke(cap,invoker);
         status="App connection · " + (builtinAccess.allowed(cap || "books_collect") ? "Allowed for these built-in releases" : "Not allowed");
       } catch {status="Books connection · Could not confirm access. Check the connection and retry.";}
+      return publish();
+    }
+    if (action?.action === "board_open_edit" || action?.action === "board_save_edit") {
+      const first=events[0], opening=action.action === "board_open_edit";
+      try {
+        if (!boardEditing || owner !== 2 || events.length !== 1 || first.phase !== "target" ||
+            first.origin_node_id != null || first.event_type !== "click" ||
+            first.public_id !== (opening ? "board-edit" : "board-edit-save") ||
+            editingSource()?.id !== action.id) throw Error("Editing selection changed");
+        const view=await boardPage({kind:"use",cursor:action.boardCursor,sequence:action.boardSequence,id:action.id,action:"read"});
+        if (!view.accepted || editingSource()?.id !== action.id) throw Error("Editing selection changed");
+        if (opening) await boardEditing.open(action); else await boardEditing.save(action);
+      } catch {status="Could not edit this article copy. Check Board editing access and try again.";}
       return publish();
     }
     if (owner===2 && (boardView || action?.boardCursor !== undefined) && ["save_as","remove","read_collected","board_read_excerpt"].includes(action?.action)) {
@@ -3389,6 +3452,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       builtinAccess=new BuiltinAccess(builtinAccessStore(library),()=>({trusted:!closed,scope:section,identities:Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,builtinBundles[index])])),
         actors:Object.fromEntries(APPS.map((role,index)=>[role,stopped(index) ? undefined : vms[index]]))}),()=>{if(builtinWakeReady)wake();});
       try {await builtinAccess.initialize();} catch {status="Books connection · Saved access could not be read. Retry in Apps.";}
+    }
+    if (builtinAccess && resources.boardArticleEdit === true) {
+      boardEditing=new BoardEditing(library,()=>{
+        if (closed || stopped(1) || stopped(2)) return;
+        return identities["feed-reader"].digest + "/" + identities["staging-board"].digest;
+      },editingSource,invoker=>workspace && section === "apps" && vms[0] === invoker && !stopped(0));
     }
     workspace = Boolean(hasButton(vms[0], "nav-apps"));
     if (workspace) {
