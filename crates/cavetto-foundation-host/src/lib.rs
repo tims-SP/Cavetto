@@ -762,6 +762,7 @@ pub struct Workspace {
     feed: feed::Feed,
     core: Core,
     apps: Applications,
+    signed_save: Option<save_mounts::MountedSaveInputs>,
     bundled_sources: BTreeMap<String, Bundle>,
     resources: Vec<ResourceRef>,
     root: PathBuf,
@@ -809,12 +810,18 @@ struct ProviderState {
 
 impl ProviderState {
     fn load(runtime: &mut Runtime, core: &mut Core, root: &Path, apps: &Applications, board_target: Target) -> Result<Self, String> {
+        Self::load_for_receiver(runtime, core, root, apps, board_target, true)
+    }
+
+    fn load_for_receiver(runtime: &mut Runtime, core: &mut Core, root: &Path, apps: &Applications, board_target: Target, load_files: bool) -> Result<Self, String> {
         let board = BoardState::load_with(runtime, board_target, &core.data_dir(&apps[&BOARD].subject)?);
-        // History belongs to the mounted receiver, even if Board now
-        // negotiates another dependency. Never open a fallback's journal.
-        let provider = &apps[&FILES].subject;
-        let state_dir = core.data_dir(provider)?;
-        let (receipt, status) = reconcile_startup_receipt(root, &state_dir, core, provider)?;
+        let (receipt, status) = if load_files {
+            let provider = &apps[&FILES].subject;
+            let state_dir = core.data_dir(provider)?;
+            reconcile_startup_receipt(root, &state_dir, core, provider)?
+        } else {
+            (None, "Ready".into())
+        };
         let home = HomeState::load(&core.data_dir(&apps[&HOME].subject)?)?;
         Ok(Self {
             board,
@@ -893,19 +900,60 @@ impl Workspace {
         runtime: &mut Runtime,
         sources: Sources,
         root: PathBuf,
-        mut core: Core,
+        core: Core,
     ) -> Result<Self, String> {
-        let mut staged = Staged::prepare(&mut core, runtime, sources)?;
+        Self::start_core_with_save_mounts(runtime, sources, root, core, None)
+    }
+
+    /// Start the ordinary Native workspace using the existing signed mounts
+    /// input in place of the bundled Board and Files. Installed releases are
+    /// revalidated in the same Core; startup never approves a new receiver.
+    pub fn start_with_save_mount_inputs(
+        runtime: &mut Runtime,
+        sources: Sources,
+        spaces: StorageSpaces,
+        save: save_mounts::SaveMountInputs<'_>,
+    ) -> Result<Self, String> {
+        let root = spaces.home_root.clone();
+        let mut core = Core::open_spaces(spaces)?;
+        let signed = save.activate(&mut core, runtime)?;
+        Self::start_core_with_save_mounts(runtime, sources, root, core, Some(signed))
+    }
+
+    fn start_core_with_save_mounts(
+        runtime: &mut Runtime,
+        sources: Sources,
+        root: PathBuf,
+        mut core: Core,
+        mut signed_save: Option<save_mounts::MountedSaveInputs>,
+    ) -> Result<Self, String> {
+        let mut staged = match Staged::prepare_with_save(&mut core, runtime, sources, signed_save.is_some()) {
+            Ok(staged) => staged,
+            Err(error) => {
+                if let Some(mounts) = signed_save.take() { mounts.close(&mut core, runtime); }
+                return Err(error);
+            }
+        };
+        let signed_targets: Vec<_> = signed_save.as_ref().into_iter().flat_map(|mounts| mounts.targets()).collect();
         let start = (|| -> Result<Self, String> {
-            let (apps, resources) = staged.mount(&mut core, runtime)?;
-            let state = ProviderState::load(runtime, &mut core, &root, &apps, apps[&BOARD].target)?;
+            let (mut apps, resources) = staged.mount_with_save(&mut core, runtime, signed_save.as_ref())?;
+            let (access, state) = if let Some(mounts) = &signed_save {
+                let access = provider_access::ProviderAccess::activate_with_mounts(
+                    &mut core, runtime, &mut apps, Some(mounts),
+                )?;
+                let load_files = access.save_approved(&mut core, &apps);
+                let state = ProviderState::load_for_receiver(
+                    runtime, &mut core, &root, &apps, apps[&BOARD].target, load_files,
+                )?;
+                (access, state)
+            } else {
+                let state = ProviderState::load(runtime, &mut core, &root, &apps, apps[&BOARD].target)?;
+                let access = provider_access::ProviderAccess::activate(&mut core, runtime, &apps, staged.fresh_links)?;
+                (access, state)
+            };
             let mut app = Self {
-                access: provider_access::ProviderAccess::activate(
-                    &mut core,
-                    runtime,
-                    &apps,
-                    staged.fresh_links,
-                )?,
+                access,
+                signed_save,
                 dashboard: workspace::Dashboard::load(&core),
                 feed: std::mem::replace(&mut staged.feed, feed::Feed::new(false)),
                 active: staged.initial,
@@ -949,7 +997,7 @@ impl Workspace {
             Ok(app)
         })();
         if start.is_err() {
-            close_targets(runtime, staged.targets.into_values())?;
+            let _ = close_targets(runtime, staged.targets.into_values().chain(signed_targets));
         }
         start
     }
@@ -962,6 +1010,9 @@ impl Workspace {
         sources: Sources,
         on_staged: impl FnOnce(&mut Runtime, Target) -> Result<T, String>,
     ) -> Result<T, String> {
+        if self.signed_save.is_some() {
+            return Err("restart with verified Save mounts to reload this workspace".into());
+        }
         if self.saving() {
             return Err("save in progress".into());
         }
@@ -1151,8 +1202,14 @@ impl Workspace {
                 let _ = self.core.tasks().cancel(&files_provider, task_id);
             }
         }
-        for app in self.apps.into_values() {
-            let _ = runtime.close(app.target);
+        let signed = self.signed_save.is_some();
+        for (role, app) in self.apps {
+            if !signed || !matches!(role, BOARD | FILES) {
+                let _ = runtime.close(app.target);
+            }
+        }
+        if let Some(mounts) = self.signed_save {
+            mounts.close(&mut self.core, runtime);
         }
     }
 
@@ -2861,7 +2918,21 @@ impl Workspace {
         let Some((ref task_id, _)) = self.active_task else {
             return Ok(false);
         };
-        let files_provider = self.save_provider()?;
+        let files_provider = if self.signed_save.is_some() {
+            // The receiver slot is fixed until this task is terminal.
+            let provider = &self.apps[&FILES].subject;
+            if !provider.is_live() {
+                self.active_task = None;
+                self.active_source = None;
+                self.snapshot = None;
+                self.receipt = Some(Receipt::Unknown);
+                self.status = "Save result unknown. Check Files.".into();
+                return Ok(true);
+            }
+            provider.clone()
+        } else {
+            self.save_provider()?
+        };
         let snap = self.core.tasks().snapshot(&files_provider, task_id)?;
         if !snap.is_terminal() {
             if snap.revision == self.last_task_rev {

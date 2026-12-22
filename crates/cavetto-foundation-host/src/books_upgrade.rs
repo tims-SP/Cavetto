@@ -108,7 +108,9 @@ impl Workspace {
             }
             self.bind_books(runtime, 1)?;
         }
-        self.access = ProviderAccess::activate(&mut self.core, runtime, &self.apps, false)?;
+        self.access = ProviderAccess::activate_with_mounts(
+            &mut self.core, runtime, &mut self.apps, self.signed_save.as_ref(),
+        )?;
         self.books_update_status = Some(if upgraded { "Books updated. Your library is unchanged." }
             else { "Update failed. The previous Books was restored." }.into());
         self.refresh_connections(runtime)

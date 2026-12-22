@@ -191,7 +191,14 @@ impl Workspace {
 
     fn activity_index(&self) -> Result<PathBuf, String> {
         let files = self.apps.get(&FILES).ok_or(INVALID)?;
-        if self.dashboard.section != Section::Activity || files.subject.app() != APPS[FILES] {
+        if self.dashboard.section != Section::Activity {
+            return Err(INVALID.into());
+        }
+        if self.signed_save.is_some() {
+            if self.save_provider().as_ref() != Ok(&files.subject) {
+                return Err(INVALID.into());
+            }
+        } else if files.subject.app() != APPS[FILES] {
             return Err(INVALID.into());
         }
         self.core

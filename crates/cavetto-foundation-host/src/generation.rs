@@ -13,6 +13,7 @@ use cavetto_core::storage::AppStorageLease;
 use serde_json::json;
 use std::collections::BTreeMap;
 
+#[derive(Clone)]
 pub(super) struct Mounted {
     pub(super) target: Target,
     pub(super) subject: Subject,
@@ -169,6 +170,15 @@ impl Staged {
         runtime: &mut Runtime,
         sources: Sources,
     ) -> Result<Self, String> {
+        Self::prepare_with_save(core, runtime, sources, false)
+    }
+
+    pub(super) fn prepare_with_save(
+        core: &mut Core,
+        runtime: &mut Runtime,
+        sources: Sources,
+        signed_save: bool,
+    ) -> Result<Self, String> {
         let Sources {
             default_feed,
             bundles,
@@ -192,11 +202,14 @@ impl Staged {
             shell: "shell",
             media: MediaState::default(),
             initial: READER,
-            fresh_links: true,
+            fresh_links: !signed_save,
             skin,
         };
         let prepared = (|| {
             for (index, bundle) in bundles.into_iter().enumerate() {
+                if signed_save && matches!(index, BOARD | FILES) {
+                    continue;
+                }
                 let app = APPS[index];
                 if matches!(index, READER | BOARD | FILES)
                     && core
@@ -297,7 +310,27 @@ impl Staged {
         core: &mut Core,
         runtime: &mut Runtime,
     ) -> Result<(Applications, Vec<ResourceRef>), String> {
+        self.mount_with_save(core, runtime, None)
+    }
+
+    pub(super) fn mount_with_save(
+        &mut self,
+        core: &mut Core,
+        runtime: &mut Runtime,
+        signed_save: Option<&super::save_mounts::MountedSaveInputs>,
+    ) -> Result<(Applications, Vec<ResourceRef>), String> {
         let mut apps = Applications::new();
+        if let Some(mounts) = signed_save {
+            let board = mounts.board(core, runtime)?;
+            let files = mounts.candidates(core, runtime).into_iter()
+                .find(|surface| surface.subject.app() == APPS[FILES])
+                .ok_or("verified canonical Files mount unavailable")?;
+            for (role, surface) in [(BOARD, board), (FILES, files)] {
+                apps.insert(role, Mounted {
+                    subject: surface.subject.clone(), target: surface.target, mount: surface.mount,
+                });
+            }
+        }
         for (index, target) in self.targets.clone() {
             let role = if index == SHELL {
                 self.shell
@@ -340,7 +373,9 @@ impl Staged {
         }
         let reader = &apps[&READER].subject;
         let board = &apps[&BOARD].subject;
-        core.exchange().register(board, Operation::Collect, 1)?;
+        if signed_save.is_none() {
+            core.exchange().register(board, Operation::Collect, 1)?;
+        }
         // Core activation registers the manifest's Save features. Occupying
         // the Files slot alone must never manufacture a Save v1 candidate.
         let resources = self

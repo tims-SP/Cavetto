@@ -57,9 +57,8 @@ fn save_review_expires_when_the_declared_recipient_disappears() -> Result<(), St
         .scene()
         .find_by_public_id("provider-save-recipient")
         .unwrap();
-    let vm = runtime.subject(app.apps[&FILES].target)?;
     let text = app.scene().text_content(label);
-    assert!(text.contains(files.app()) && text.contains(&vm.generation()[..8]));
+    assert_eq!(text, format!("Save v1 · {}", files.app()));
     assert!(!app.provider_allowed(Link::Save));
     app.core.exchange().retire(&files);
     app.publish(&mut runtime)?;

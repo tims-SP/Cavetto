@@ -5,7 +5,7 @@ mod activity;
 use super::{
     sha256_hex,
     storage::{self, Folder, Receipt, ARTICLE_LIMIT},
-    Workspace, BOARD, FILES,
+    Operation, Workspace, BOARD, FILES,
 };
 use cavetto_core::{
     storage::AppStorageLease,
@@ -128,13 +128,12 @@ impl LastSave {
             return None;
         };
         let caller = core.subject(crate::APPS[crate::BOARD]).ok()?;
-        if provider.app() != crate::APPS[crate::FILES]
-            || self.file != *file
-            || self.sha256 != *sha256
-            || self.bytes != Some(*bytes)
-        {
+        if self.file != *file || self.sha256 != *sha256 || self.bytes != Some(*bytes) {
             return None;
         }
+        // History can be read after revocation, but only for the exact
+        // declared recipient and the task bound to its installation.
+        core.resolve_selected_dependency(&caller, Operation::Save, 1, provider).ok()?;
         let root = home.canonicalize().ok()?;
         let expected = scope(&root, self, &caller, provider);
         if binding.scope
