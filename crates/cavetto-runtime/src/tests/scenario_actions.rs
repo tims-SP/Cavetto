@@ -50,9 +50,13 @@ fn restart_requires_an_actual_process_transition_and_fresh_lease() {
     let dir = TempDir::new().unwrap();
     let sentinel = dir.path().join("user-data");
     std::fs::write(&sentinel, "retained").unwrap();
-    let old = child(dir.path(), "before");
-    assert_ne!(child(dir.path(), "after"), old);
-    assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "retained");
+    let mut previous = child(dir.path(), "before");
+    for phase in ["after", "again"] {
+        let current = child(dir.path(), phase);
+        assert_ne!(current, previous);
+        assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "retained");
+        previous = current;
+    }
 }
 
 fn run_phase(root: &std::path::Path, phase: &str) {
@@ -94,8 +98,20 @@ fn run_phase(root: &std::path::Path, phase: &str) {
         assert!(rt.test_control.fixtures().is_empty());
         assert_eq!(*host.clicks.lock(), 0);
     }
-    if phase == "after" {
-        let old: Value = serde_json::from_slice(&std::fs::read(root.join("before")).unwrap()).unwrap();
+    if matches!(phase, "after" | "again") {
+        let previous = if phase == "after" { "before" } else { "after" };
+        let old: Value = serde_json::from_slice(&std::fs::read(root.join(previous)).unwrap()).unwrap();
+        let current = rt.session_snapshot();
+        assert_eq!(current.generation_num, 1);
+        assert_eq!(current.generation_id, host.target_descriptor().generation_id);
+        let leases = rt.evidence.query_events(None, None, Some("runtime.lease.acquired"), 2).unwrap();
+        assert_eq!(leases.len(), 2);
+        for (lease, receipt) in leases.iter().zip([&old, &identity]) {
+            let ctx = &lease.envelope.context;
+            assert_eq!(ctx.session_id.as_deref(), receipt["sessionId"].as_str());
+            assert_eq!(ctx.runtime_process_instance_id.as_deref(), receipt["processInstanceId"].as_str());
+            assert_eq!(lease.envelope.payload["lease_epoch"], receipt["leaseEpoch"]);
+        }
         for key in ["pid", "sessionId", "processInstanceId"] {
             assert_ne!(old[key], identity[key]);
         }
@@ -113,9 +129,21 @@ fn run_phase(root: &std::path::Path, phase: &str) {
         assert_eq!(request(&old, None)["error"]["code"], "PERMISSION_DENIED");
         assert!(rt.test_control.fixtures().is_empty());
         assert_eq!(*host.clicks.lock(), 0);
-        let result = request(&old, epoch);
+        let mut wrong = old.clone();
+        wrong["leaseEpoch"] = json!(epoch);
+        assert_eq!(request(&wrong, epoch)["error"]["code"], "UNSUPPORTED_CAPABILITY");
+        assert_eq!(*host.clicks.lock(), 0);
+        // The original SDK sends only the three process identity fields.
+        let mut from = old.clone();
+        if phase == "again" {
+            from.as_object_mut().unwrap().remove("leaseEpoch");
+        }
+        let result = request(&from, epoch);
         assert_eq!(result["data"]["outcome"], "passed", "{result}");
         assert_eq!(result["data"]["evidence"]["status"], "committed");
+        let runs = rt.evidence.query_events(Some(&current.session_id), None, Some("scenario.run.started"), 2).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].envelope.context.generation_id.as_ref(), Some(&current.generation_id));
         assert_eq!(request(&old, epoch)["error"]["code"], "UNSUPPORTED_CAPABILITY");
         assert_eq!(*host.clicks.lock(), 1);
         // Ordinary session reuse still permits an omitted epoch for the holder.
@@ -126,7 +154,7 @@ fn run_phase(root: &std::path::Path, phase: &str) {
         }), None);
         assert_eq!(reused["data"]["outcome"], "passed", "{reused}");
     }
-    assert!(matches!(phase, "before" | "after" | "live" | "overlap"));
+    assert!(matches!(phase, "before" | "after" | "again" | "live" | "overlap"));
     let file = std::fs::File::create_new(root.join(phase)).unwrap();
     serde_json::to_writer(file, &identity).unwrap();
     if phase == "live" {
