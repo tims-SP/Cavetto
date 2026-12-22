@@ -1524,7 +1524,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const shellFor = layout => layout === "deck" && boot.hasDeck !== false ? "shell-deck" : "shell";
   let currentShell = shellFor(skin);
   const boardLimit = BOARD_LIMIT;
-  let board = [], boardEntries=[], boardSaved, boardExcerpt=null;
+  let board = [], boardEntries=[], boardSaved, boardExcerpt=null, boardFocus, boardView, boardPagingVm, boardPaging=false, boardReferenceVm, boardReferenceSnapshot, boardReferenceIds;
   let boardUnavailable = false;
   async function restoreBoard() {
     try {
@@ -1556,6 +1556,24 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else await library.compareAndStore("board.json",boardSaved,next,524288);
     boardSaved=next;boardEntries=next.entries;board=boardEntries.filter(entry=>entry.kind==="article").map(entry=>entry.id);
     boardExcerpt=null;
+    if (change.type === "collect") boardFocus=change.entry.kind === "article" ? change.entry.id : "excerpt:"+change.entry.id;
+  }
+  async function boardPageContext() {
+    const vm=vms[2], snapshot=boardSaved;
+    if(boardReferenceVm!==vm || boardReferenceSnapshot!==snapshot || !boardReferenceIds) {
+      const references=await boardDocumentOperation(snapshot,undefined,undefined,undefined,true);
+      if(vms[2]!==vm || boardSaved!==snapshot)throw Error("Board references changed");
+      boardReferenceVm=vm;boardReferenceSnapshot=snapshot;boardReferenceIds=references.articles;
+    }
+    // The application chooses its real references before the Host joins the
+    // corresponding Reader titles. Uncollected feed titles never enter Board.
+    return {articles:boardReferenceIds.map(id=>entries.get(id)).filter(Boolean).map(entry=>({id:entry.reader.id,title:entry.reader.title})),
+      canSave:builtinAccess ? builtinAccess.allowed("save") : true,readableExcerpts:"all"};
+  }
+  async function boardPage(intent={kind:"refresh"}, preparedContext) {
+    const context=preparedContext ?? await boardPageContext();
+    boardView=await boardDocumentOperation(boardSaved,undefined,undefined,{context,intent});
+    return boardView;
   }
   function validProgress(progress) {
     const article = entries.get(progress?.id)?.reader;
@@ -1855,7 +1873,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   const boardVmGenerations=new WeakMap();
   let boardGeneration=0, boardTransaction=0, boardQueue=Promise.resolve();
-  function boardDocumentOperation(snapshot, change, renderKey) {
+  function boardDocumentOperation(snapshot, change, renderKey, viewRequest, references=false) {
     const operation=async()=>{
       const vm=vms[2];
       if (!vm || stopped(2)) throw Error("Board unavailable");
@@ -1886,7 +1904,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         await chunks(input);await send({op:"finish"});
         let output;
         if (change) {const encoded=JSON.stringify(change);await send({op:"change",bytes:bytes(encoded)});await chunks(encoded);output=await send({op:"finish"});}
-        else output=await send(renderKey ? {op:"render_excerpt",key:renderKey} : {op:"read"});
+        else if (viewRequest) {const encoded=JSON.stringify(viewRequest);await send({op:"view",bytes:bytes(encoded)});await chunks(encoded);output=await send({op:"finish"});}
+        else output=await send(references ? {op:"references"} : renderKey ? {op:"render_excerpt",key:renderKey} : {op:"read"});
         if (!Number.isSafeInteger(output?.bytes) || output.bytes<0 || output.bytes>524288 || output.snapshot!==descriptor) throw Error("Invalid Board output descriptor");
         let result="",offset=0;
         do {
@@ -2272,6 +2291,22 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function providerPayload(index, layout) {
     if (index === 2) {
       if (boardUnavailable) return {items:[], unavailable:true};
+      if (boardPagingVm !== vms[2]) {
+        const vm=vms[2];
+        boardPagingVm=vm;boardPaging=false;boardView=undefined;
+        try {const protocol=await message(2,{type:"board_list_protocol"});if(vms[2]===vm)boardPaging=protocol?.version===1;}
+        catch { /* Earlier genuine Board artifacts keep their bounded legacy display. */ }
+      }
+      if (boardPaging) {
+        try {
+          const context=await boardPageContext();
+          if(context.articles.length<=64) {
+            const view=await boardPage({kind:"refresh",...(boardFocus ? {focus:boardFocus} : {})},context);boardFocus=undefined;
+            return {items:view.items,view,excerpt:boardExcerpt};
+          }
+        } catch {return {items:[],unavailable:true,displayError:"Could not display this collection. Saved entries are unchanged. Check the current Board release."};}
+      }
+      boardView=undefined;
       const items=boardEntries.map(entry=>entry.kind==="article" ? {id:entry.id,kind:"article",canRead:entries.has(entry.id),canSave:builtinAccess ? builtinAccess.allowed("save") : undefined,title:entries.get(entry.id)?.reader.title ?? "Article unavailable"}
         : {id:"excerpt:"+entry.id,kind:"excerpt",canRead:true,canSave:builtinAccess?.allowed("save")===true,title:entry.snapshot.title.slice(0,512),chapter:entry.snapshot.chapter.slice(0,256),passage:entry.snapshot.passage,metadataTruncated:entry.snapshot.title.length>512 || entry.snapshot.chapter.length>256});
       const payload={items,excerpt:boardExcerpt};
@@ -2472,6 +2507,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       } catch {
         status = saveError;
       }
+    } else if (owner === 2 && action === "board_window") {
+      if (!boardPaging || boardUnavailable) {status="Board paging is unavailable for this release.";return;}
+      try {const view=await boardPage(request.intent);if(!view.accepted)status="Board view changed. Check the selected entry and retry.";}
+      catch {status="Could not change the Board view. Saved entries are unchanged.";}
     } else if (owner === 2 && action === "retry_board") {
       status = await restoreBoard() ? "Board recovered" : "Board unavailable. Check the saved collection.";
     } else if (boardUnavailable && ((owner === 1 && action === "collect") || owner === 2)) {
@@ -3053,6 +3092,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         status="App connection · " + (builtinAccess.allowed(cap || "books_collect") ? "Allowed for these built-in releases" : "Not allowed");
       } catch {status="Books connection · Could not confirm access. Check the connection and retry.";}
       return publish();
+    }
+    if (owner===2 && (boardView || action?.boardCursor !== undefined) && ["save_as","remove","read_collected","board_read_excerpt"].includes(action?.action)) {
+      try {
+        if (!boardView) throw Error("Board view changed");
+        const operation=action.action === "save_as" ? "save" : action.action === "remove" ? "remove" : "read";
+        const view=await boardPage({kind:"use",cursor:action.boardCursor,sequence:action.boardSequence,id:action.id,action:operation});
+        if(!view.accepted){status="Board view changed. Check the selected entry and retry.";return publish();}
+      } catch {status="Could not confirm this Board request. Saved entries are unchanged.";return publish();}
     }
     if (owner === 0 && action?.action === "switch_skin") {
       const layout = action.skin === undefined ? (skin === "columns" ? "rows" : "columns") : action.skin;

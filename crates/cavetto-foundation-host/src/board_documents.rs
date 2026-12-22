@@ -9,15 +9,33 @@ const CHUNK: usize = 16 * 1024;
 const MAILBOX: usize = 128 * 1024;
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
+enum Request<'a> {
+    Document,
+    Transform { operation: &'static str, value: Value },
+    Render(&'a str),
+    References,
+}
+
 pub(super) fn model(runtime: &mut Runtime, target: Target, original: Option<&[u8]>, change: Option<Value>) -> Result<Vec<u8>, String> {
-    transact(runtime, target, "board_document", original, change, None)
+    let request = change.map_or(Request::Document, |value| Request::Transform { operation: "change", value });
+    transact(runtime, target, "board_document", original, request)
 }
 
 pub(super) fn source_model(runtime: &mut Runtime, target: Target, original: Option<&[u8]>, change: Option<Value>, render: Option<&str>) -> Result<Vec<u8>, String> {
-    transact(runtime, target, "book_excerpt_document", original, change, render)
+    let request = change.map_or_else(|| render.map_or(Request::Document, Request::Render),
+        |value| Request::Transform { operation: "change", value });
+    transact(runtime, target, "book_excerpt_document", original, request)
 }
 
-fn transact(runtime: &mut Runtime, target: Target, channel: &str, original: Option<&[u8]>, change: Option<Value>, render: Option<&str>) -> Result<Vec<u8>, String> {
+/// Request the application-owned reference index or a bounded display page.
+/// Selection, queries and cursors remain inside the Board realm.
+pub(super) fn view(runtime: &mut Runtime, target: Target, original: Option<&[u8]>, request: Option<Value>) -> Result<Value, String> {
+    let request = request.map_or(Request::References, |value| Request::Transform { operation: "view", value });
+    let bytes = transact(runtime, target, "board_document", original, request)?;
+    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+}
+
+fn transact(runtime: &mut Runtime, target: Target, channel: &str, original: Option<&[u8]>, request: Request<'_>) -> Result<Vec<u8>, String> {
     let transaction = NEXT.fetch_add(1, Ordering::Relaxed);
     if transaction == 0 || transaction > (1_u64 << 53) - 1 { return Err("collection transaction exhausted".into()); }
     let generation = format!("{target:?}");
@@ -50,14 +68,18 @@ fn transact(runtime: &mut Runtime, target: Target, channel: &str, original: Opti
         }
         if let Some(original) = original { chunks(&mut send, original)?; }
         if send(json!({"op":"finish"}))?["ready"] != json!(true) { return Err("collection snapshot was not accepted".into()); }
-        let descriptor = if let Some(change) = change {
-            let content = serde_json::to_string(&change).map_err(|e| e.to_string())?;
-            if content.len() > LIMIT { return Err("collection change exceeds storage limit".into()); }
-            send(json!({"op":"change", "bytes":content.len()}))?;
-            chunks(&mut send, &content)?;
-            send(json!({"op":"finish"}))?
-        } else if let Some(key) = render {send(json!({"op":"render_excerpt", "key":key}))?}
-        else { send(json!({"op":"read"}))? };
+        let descriptor = match request {
+            Request::Transform { operation, value } => {
+                let content = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+                if content.len() > LIMIT { return Err("collection request exceeds storage limit".into()); }
+                send(json!({"op":operation, "bytes":content.len()}))?;
+                chunks(&mut send, &content)?;
+                send(json!({"op":"finish"}))?
+            }
+            Request::Render(key) => send(json!({"op":"render_excerpt", "key":key}))?,
+            Request::References => send(json!({"op":"references"}))?,
+            Request::Document => send(json!({"op":"read"}))?,
+        };
         let length = descriptor["bytes"].as_u64().filter(|length| *length <= LIMIT as u64).ok_or("invalid collection output length")? as usize;
         if descriptor["snapshot"] != snapshot { return Err("collection output changed snapshots".into()); }
         let mut output = Vec::with_capacity(length);

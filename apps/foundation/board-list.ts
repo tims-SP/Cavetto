@@ -1,0 +1,179 @@
+// Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
+import {boardByteLength, boardEntryKey} from "./board-document.ts";
+import type {BoardDocument, BoardEntry} from "./board-document.ts";
+
+export const BOARD_PAGE_SIZE = 4;
+const VIEW_BYTES = 64 * 1024;
+export interface BoardCursor {generation:string; data:number; view:number}
+export interface BoardRow {
+  id:string; kind:"article" | "excerpt"; title:string; canRead:boolean; canSave:boolean;
+  chapter?:string; passage?:number; metadataTruncated?:boolean;
+}
+export interface BoardListContext {
+  articles:readonly {id:string; title:string}[];
+  canSave:boolean;
+  readableExcerpts:"all" | readonly string[];
+}
+export type BoardListIntent = {kind:"refresh"; focus?:string} | {
+  kind:"query" | "page" | "select" | "move" | "move_readable" | "use";
+  cursor:BoardCursor; sequence:number; query?:string; delta?:number; id?:string; action?:"save" | "read" | "remove";
+};
+export interface BoardListProjection {
+  cursor:BoardCursor; sequence:number; total:number; matched:number; offset:number; pages:number; query:string;
+  selected?:BoardRow; position:number; hasReadable:boolean; items:BoardRow[]; previous?:BoardRow; accepted:boolean; stale:boolean;
+}
+const natural = (value:unknown):value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+const digest = (value:unknown):value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const scalar = (value:unknown):value is string => typeof value === "string" && [...value].every(character => {
+  const point=character.codePointAt(0);
+  return point !== undefined && (point < 0xd800 || point > 0xdfff);
+});
+function publicId(entry:BoardEntry):string {return entry.kind === "article" ? entry.id : boardEntryKey(entry);}
+function normalized(text:string):string {return text.normalize("NFC").toLowerCase();}
+function fragment(value:string):{text:string; shortened:boolean} {
+  let text="";
+  let bytes=0;
+  for (const character of value) {
+    const size=boardByteLength(character);
+    if (bytes+size>512) break;
+    text+=character;
+    bytes+=size;
+  }
+  return {text,shortened:text.length !== value.length};
+}
+function context(value:unknown):BoardListContext {
+  if (!value || typeof value !== "object") throw new Error("Missing Board display context");
+  const input=value as Partial<BoardListContext>;
+  if (!Array.isArray(input.articles) || input.articles.length>64 || typeof input.canSave !== "boolean" ||
+      !(input.readableExcerpts === "all" || (Array.isArray(input.readableExcerpts) && input.readableExcerpts.length<=4096 && input.readableExcerpts.every(digest)))) {
+    throw new Error("Invalid Board display context");
+  }
+  if (!input.articles.every(item=>item && digest(item.id) && scalar(item.title) && [...item.title].length<=1024) ||
+      new Set(input.articles.map(item=>item.id)).size !== input.articles.length) throw new Error("Invalid Reader display references");
+  return {articles:input.articles,canSave:input.canSave,readableExcerpts:input.readableExcerpts};
+}
+
+/** A Board realm owns its complete bounded index. Hosts stream data; they do
+ * not choose result pages, selection, query semantics or removal fallback.
+ * Row commands bind both data and view generations. Query edits may supersede
+ * earlier query edits in the same data generation without reopening an item.
+ */
+export class BoardList {
+  private generation:string | undefined;
+  private signature="";
+  private data=0;
+  private view=0;
+  private sequence=0;
+  private selected:string | undefined;
+  private previous:string | undefined;
+  private ids:string[]=[];
+  private query="";
+  private offset=0;
+
+  private advance(key:"data" | "view"):void {
+    if(this[key]>=Number.MAX_SAFE_INTEGER)throw new Error("Board view generation exhausted");
+    this[key]++;
+  }
+
+  references(document:BoardDocument):{articles:string[]} {
+    return {articles:document.entries.filter(entry=>entry.kind === "article").map(entry=>entry.id)};
+  }
+
+  project(document:BoardDocument, raw:unknown, generation:string):BoardListProjection {
+    if (!raw || typeof raw !== "object" || !generation || generation.length>128) throw new Error("Invalid Board view request");
+    if (this.generation !== undefined && this.generation !== generation) throw new Error("Board view VM changed");
+    this.generation=generation;
+    const request=raw as {context?:unknown; intent?:BoardListIntent};
+    const display=context(request.context);
+    const references=new Set(this.references(document).articles);
+    if(display.articles.some(article=>!references.has(article.id)))throw new Error("Uncollected Reader title in Board view");
+    const intent=request.intent;
+    if (!intent || !["refresh","query","page","select","move","move_readable","use"].includes(intent.kind)) throw new Error("Invalid Board view intent");
+    const ids=document.entries.map(publicId);
+    const signature=JSON.stringify([document,display]);
+    if (signature !== this.signature) {
+      const oldPosition=Math.max(0,this.ids.indexOf(this.selected ?? ""));
+      this.signature=signature;
+      this.advance("data");
+      this.advance("view");
+      if (!ids.includes(this.selected ?? "")) this.selected=ids[Math.min(oldPosition,Math.max(0,ids.length-1))];
+      if (!ids.includes(this.previous ?? "")) this.previous=undefined;
+      this.ids=ids;
+    }
+    const labels=new Map(display.articles.map(article=>[article.id,article.title]));
+    const readable=display.readableExcerpts === "all" ? undefined : new Set(display.readableExcerpts);
+    const rows=document.entries.map(entry=>{
+      if (entry.kind === "article") {
+        const title=labels.get(entry.id);
+        return {id:entry.id,kind:entry.kind,title:title ?? "Article unavailable",canRead:title !== undefined,canSave:title !== undefined && display.canSave};
+      }
+      const canRead=readable === undefined || readable.has(entry.id);
+      const title=fragment(entry.snapshot.title);
+      const chapter=fragment(entry.snapshot.chapter);
+      return {id:publicId(entry),kind:entry.kind,title:canRead ? title.text : "Excerpt unavailable",canRead,canSave:canRead && display.canSave,
+        ...(canRead ? {chapter:chapter.text,passage:entry.snapshot.passage,metadataTruncated:title.shortened || chapter.shortened} : {})};
+    });
+    const searchTitles=new Map(document.entries.map(entry=>[publicId(entry),entry.kind === "article" ? (labels.get(entry.id) ?? "Article unavailable")
+      : (readable === undefined || readable.has(entry.id) ? entry.snapshot.title : "Excerpt unavailable")]));
+    const matching=(query:string)=>rows.filter(row=>normalized(searchTitles.get(row.id) ?? row.title).includes(normalized(query.trim())));
+    let stale=false;
+    let accepted=true;
+    if (intent.kind === "refresh") {
+      if (intent.focus !== undefined && ids.includes(intent.focus)) {this.selected=intent.focus;this.offset=0;this.advance("view");}
+    } else {
+      const token=intent.cursor;
+      const ordered=natural(intent.sequence) && intent.sequence>this.sequence;
+      const bound=token && token.generation===generation && token.data===this.data &&
+        (intent.kind === "query" || token.view===this.view);
+      if (!ordered || !bound) {stale=true;accepted=false;}
+      else {
+        this.sequence=intent.sequence;
+        if (intent.kind === "query") {
+          if (!scalar(intent.query) || [...intent.query].length>1024) throw new Error("Board query exceeds its limit");
+          this.query=intent.query;
+          this.offset=0;
+          this.advance("view");
+        } else if (intent.kind === "page") {
+          if (intent.delta !== -1 && intent.delta !== 1) throw new Error("Invalid Board page movement");
+          this.offset=Math.max(0,this.offset+intent.delta*BOARD_PAGE_SIZE);
+          this.advance("view");
+        } else if (intent.kind === "move" || intent.kind === "move_readable") {
+          if (intent.delta !== -1 && intent.delta !== 1) throw new Error("Invalid Board selection movement");
+          const position=Math.max(0,ids.indexOf(this.selected ?? ""));
+          if (intent.kind === "move_readable") {
+            for (let step=1;step<rows.length;step++) {
+              const candidate=rows[(position+step+rows.length)%rows.length];
+              if (candidate?.canRead) {this.selected=candidate.id;break;}
+            }
+          } else this.selected=ids.length ? ids[(position+intent.delta+ids.length)%ids.length] : undefined;
+          const matched=matching(this.query).findIndex(row=>row.id===this.selected);
+          this.offset=Math.max(0,Math.floor(matched/BOARD_PAGE_SIZE))*BOARD_PAGE_SIZE;
+          this.advance("view");
+        } else if (intent.kind === "select") {
+          const candidates=matching(this.query);
+          if (!candidates.slice(this.offset,this.offset+BOARD_PAGE_SIZE).some(row=>row.id===intent.id)) throw new Error("Board row is no longer on this page");
+          this.selected=intent.id;
+          this.advance("view");
+        } else {
+          if ((intent.id !== this.selected && !(intent.action === "read" && intent.id === this.previous)) || !ids.includes(intent.id ?? "") || !["save","read","remove"].includes(intent.action ?? "")) {stale=true;accepted=false;}
+          else {
+            const row=rows.find(row=>row.id===intent.id);
+            if ((intent.action === "save" && !row?.canSave) || (intent.action === "read" && !row?.canRead)) {stale=true;accepted=false;}
+            else if (intent.action === "save") this.previous=intent.id;
+          }
+        }
+      }
+    }
+    const matches=matching(this.query);
+    const pages=Math.ceil(matches.length/BOARD_PAGE_SIZE);
+    this.offset=Math.min(this.offset,Math.max(0,(pages-1)*BOARD_PAGE_SIZE));
+    const selected=rows.find(row=>row.id===this.selected);
+    const result:BoardListProjection={cursor:{generation,data:this.data,view:this.view},sequence:this.sequence,total:rows.length,matched:matches.length,
+      offset:this.offset,pages,query:this.query,hasReadable:rows.some(row=>row.canRead),...(selected ? {selected} : {}),position:Math.max(0,ids.indexOf(this.selected ?? "")),
+      items:matches.slice(this.offset,this.offset+BOARD_PAGE_SIZE),accepted,stale};
+    const previous=rows.find(row=>row.id===this.previous && row.id!==this.selected);
+    if (previous) result.previous=previous;
+    if (boardByteLength(JSON.stringify(result))>VIEW_BYTES) throw new Error("Board page exceeds its projection limit");
+    return result;
+  }
+}
