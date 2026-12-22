@@ -2982,10 +2982,14 @@ impl CavettoRuntime {
                 };
                 let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
+                let attempt_id = p.get("attemptId").or_else(|| p.get("attempt_id"))
+                    .map(|value| value.as_str().filter(|id| !id.is_empty())
+                        .ok_or(("INVALID_ARGUMENT", "attemptId must be a nonempty string".into(), false)))
+                    .transpose()?;
                 let passed = p.get("passed").and_then(Value::as_bool)
                     .ok_or(("INVALID_ARGUMENT", "missing required boolean 'passed'".into(), false))?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let run = self.test_run.finish_run(&ctx, run_id, passed).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
+                let run = self.test_run.finish_run(&ctx, run_id, attempt_id, passed).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
                 Ok((format!("finished test run '{}' ({})", run.run_id, run.status), json!({ "run": run }), vec![]))
             }
             "test.pause" | "test.resume" | "test.abort" => {

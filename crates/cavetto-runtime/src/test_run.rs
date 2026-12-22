@@ -176,18 +176,37 @@ impl TestRunEngine {
         code_revision: Option<&str>,
     ) -> Result<TestAttemptRecord, String> {
         let _transition = self.transition.lock();
-        let detail = self
+        let mut detail = self
             .evidence
             .get_test_run_detail(run_id)?
             .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
-        if detail.run.active_step_id.is_some() || ((detail.run.status == "running" || detail.run.status == "paused")
+        let now = Utc::now().to_rfc3339();
+        if detail.run.status == "aborted" {
+            // Older aborts could leave the cancelled work marked as running,
+            // even when finish(false) had already cleared the step pointer.
+            let completed_at = detail.run.completed_utc.as_deref().unwrap_or(&now);
+            let previous = detail.run.active_attempt_id.as_deref();
+            for step in detail.steps.iter_mut().filter(|step| {
+                Some(step.attempt_id.as_str()) == previous && step.status == "running"
+            }) {
+                step.status = "aborted".into();
+                step.completed_utc = Some(completed_at.to_owned());
+                self.evidence.upsert_test_step(step)?;
+            }
+            if let Some(attempt) = detail.attempts.iter_mut().find(|attempt| {
+                Some(attempt.attempt_id.as_str()) == previous && attempt.status == "running"
+            }) {
+                attempt.status = "aborted".into();
+                attempt.completed_utc = Some(completed_at.to_owned());
+                self.evidence.upsert_test_attempt(attempt)?;
+            }
+        } else if detail.run.active_step_id.is_some() || ((detail.run.status == "running" || detail.run.status == "paused")
             && detail.steps.iter().any(|step| {
                 Some(&step.attempt_id) == detail.run.active_attempt_id.as_ref() && step.status == "running"
             })) {
             return Err("TEST_STEP_ACTIVE: finish the active step before starting another attempt".into());
         }
         let next_idx = detail.attempts.len() as u32 + 1;
-        let now = Utc::now().to_rfc3339();
         let attempt_id = format!("tatt-{}", Uuid::new_v4());
         let attempt = TestAttemptRecord {
             attempt_id: attempt_id.clone(),
@@ -401,14 +420,29 @@ impl TestRunEngine {
         Ok(step)
     }
 
-    pub fn finish_run(&self, ctx: &ExecutionContext, run_id: &str, passed: bool) -> Result<TestRunRecord, String> {
+    pub fn finish_run(
+        &self,
+        ctx: &ExecutionContext,
+        run_id: &str,
+        expected_attempt_id: Option<&str>,
+        passed: bool,
+    ) -> Result<TestRunRecord, String> {
         let _transition = self.transition.lock();
         let mut detail = self
             .evidence
             .get_test_run_detail(run_id)?
             .ok_or_else(|| format!("unknown test run '{run_id}'"))?;
-        // test.finish identifies only the run. A delayed failure from an
-        // earlier attempt cannot reverse a retry that has already passed.
+        let active_attempt_id = detail.run.active_attempt_id.as_deref();
+        if let Some(expected) = expected_attempt_id {
+            if active_attempt_id != Some(expected) {
+                return Err("TEST_ATTEMPT_MISMATCH: finish does not identify the active attempt".into());
+            }
+        } else if detail.attempts.iter().any(|attempt| {
+            attempt.status == "aborted" && Some(attempt.attempt_id.as_str()) != active_attempt_id
+        }) {
+            return Err("TEST_ATTEMPT_REQUIRED: identify the current attempt after abort and retry".into());
+        }
+        // An unqualified delayed failure cannot reverse an already passed run.
         if detail.run.status == "passed" && !passed {
             return Err("TEST_RUN_FINISHED: a passed test run cannot finish as failed".into());
         }

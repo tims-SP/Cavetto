@@ -65,7 +65,7 @@ fn first_failure_rejects_overlapping_steps_and_preserves_retry_history() {
             None,
         )
         .unwrap();
-    engine.finish_run(&ctx, &run.run_id, true).unwrap();
+    engine.finish_run(&ctx, &run.run_id, None, true).unwrap();
     let detail = engine.inspect_run(&run.run_id).unwrap();
     assert_eq!(detail.run.status, "passed");
     assert_eq!(detail.attempts.len(), 2);
@@ -173,7 +173,7 @@ fn first_failure_explicitly_failed_attempt_can_retry_without_late_result_polluti
         .start_run(&ctx, "suite", "explicit-failure", json!({}), None)
         .unwrap();
     let old = begin(&engine, &ctx, &run.run_id, "old").unwrap();
-    engine.finish_run(&ctx, &run.run_id, false).unwrap();
+    engine.finish_run(&ctx, &run.run_id, None, false).unwrap();
     engine.start_retry_attempt(&ctx, &run.run_id, None).unwrap();
     let active = begin(&engine, &ctx, &run.run_id, "new").unwrap();
     engine
@@ -187,7 +187,7 @@ fn first_failure_explicitly_failed_attempt_can_retry_without_late_result_polluti
             None,
         )
         .unwrap();
-    engine.finish_run(&ctx, &run.run_id, true).unwrap();
+    engine.finish_run(&ctx, &run.run_id, None, true).unwrap();
     assert!(engine
         .end_step(
             &ctx,
@@ -364,4 +364,76 @@ fn passed_run_cannot_be_aborted_or_closed_twice() {
 #[test]
 fn each_failed_attempt_can_close_once() {
     terminal_requests("failed");
+}
+
+#[test]
+fn retry_recovers_aborted_attempts_from_an_old_store() {
+    for had_finish in [false, true] {
+        let (dir, engine, ctx) = setup();
+        let (mut run, mut attempt) = engine
+            .start_run(&ctx, "suite", "legacy abort", json!({}), None)
+            .unwrap();
+        let first = begin(&engine, &ctx, &run.run_id, "completed").unwrap();
+        let first = engine
+            .end_step(&ctx, &run.run_id, &first.step_id, true, None, json!({"saved": true}), None)
+            .unwrap();
+        let old = begin(&engine, &ctx, &run.run_id, "unfinished").unwrap();
+
+        // Older aborts finalized only the Run. An optional finish(false) also
+        // finalized the Attempt and cleared the pointer, but left the Step running.
+        let aborted_at = Utc::now().to_rfc3339();
+        run.status = "aborted".into();
+        run.completed_utc = Some(aborted_at.clone());
+        if had_finish {
+            attempt.status = "aborted".into();
+            attempt.completed_utc = Some(aborted_at.clone());
+            engine.evidence.upsert_test_attempt(&attempt).unwrap();
+        } else {
+            run.active_step_id = Some(old.step_id.clone());
+        }
+        engine.evidence.upsert_test_run(&run).unwrap();
+        drop(engine);
+        let store = Arc::new(
+            SqliteEvidenceStore::open(dir.path().join("e.sqlite"), dir.path().join("artifacts"))
+                .unwrap(),
+        );
+        let engine = TestRunEngine::new(store);
+
+        let retry = engine.start_retry_attempt(&ctx, &run.run_id, None).unwrap();
+        assert_eq!(retry.attempt_index, 2);
+        let current = begin(&engine, &ctx, &run.run_id, "retry").unwrap();
+        for passed in [true, false] {
+            for (attempt_id, expected) in [
+                (None, "TEST_ATTEMPT_REQUIRED"),
+                (Some(attempt.attempt_id.as_str()), "TEST_ATTEMPT_MISMATCH"),
+            ] {
+                assert!(engine.finish_run(&ctx, &run.run_id, attempt_id, passed)
+                    .unwrap_err().contains(expected));
+            }
+        }
+        let recovered = engine.inspect_run(&run.run_id).unwrap();
+        assert_eq!(recovered.attempts[0].status, "aborted");
+        assert_eq!(recovered.attempts[0].completed_utc.as_deref(), Some(aborted_at.as_str()));
+        let step = |id: &str| recovered.steps.iter().find(|s| s.step_id == id).unwrap();
+        assert_eq!(step(&first.step_id).status, "passed");
+        assert_eq!(step(&first.step_id).receipt, first.receipt);
+        assert_eq!(step(&old.step_id).status, "aborted");
+        assert_eq!(step(&old.step_id).completed_utc.as_deref(), Some(aborted_at.as_str()));
+        for passed in [true, false] {
+            assert!(engine
+                .end_step(&ctx, &run.run_id, &old.step_id, passed, None, json!({}), None)
+                .is_err());
+            assert_eq!(
+                engine.inspect_run(&run.run_id).unwrap().run.active_step_id.as_deref(),
+                Some(current.step_id.as_str())
+            );
+        }
+        engine
+            .end_step(&ctx, &run.run_id, &current.step_id, true, None, json!({}), None)
+            .unwrap();
+        assert_eq!(engine.finish_run(&ctx, &run.run_id, Some(&retry.attempt_id), true).unwrap().status, "passed");
+        let detail = engine.inspect_run(&run.run_id).unwrap();
+        assert_eq!(detail.attempts[1].status, "passed");
+        assert_eq!(detail.run.active_step_id, None);
+    }
 }
