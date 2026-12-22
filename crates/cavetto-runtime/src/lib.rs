@@ -4831,7 +4831,7 @@ impl CavettoRuntime {
                 let data = self
                     .host
                     .storage_cleanup(scope, app)
-                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                    .map_err(storage_host_error)?;
                 Ok((format!("storage cleanup ({scope}) completed"), data, vec![]))
             }
             "storage.export" => {
@@ -5253,9 +5253,11 @@ impl CavettoRuntime {
 
 fn storage_host_error(message: String) -> (&'static str, String, bool) {
     // HostDriver uses "CODE: detail". A path or detail can itself contain the code.
-    const UNSUPPORTED: &str = "UNSUPPORTED_CAPABILITY";
-    let code = match message.split(':').next() {
-        Some(UNSUPPORTED) => UNSUPPORTED,
+    use cavetto_scene_mutation::ui_backend::UiInputPermit;
+    let code = match message.as_str() {
+        UiInputPermit::EXPIRED => "HOST_ACTION_EXPIRED",
+        UiInputPermit::UNKNOWN => "HOST_ACTION_RESULT_UNKNOWN",
+        text if text.split(':').next() == Some("UNSUPPORTED_CAPABILITY") => "UNSUPPORTED_CAPABILITY",
         _ => "INVALID_ARGUMENT",
     };
     (code, message, false)
