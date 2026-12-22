@@ -6,7 +6,11 @@ The standalone Web test verifies app-owned pages, not a claim that its prior lim
 import argparse,hashlib,json,runpy,tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False)
+p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS')
+p.add_argument('--chromium',type=Path,default=Path('/usr/bin/chromium'))
+p.add_argument('--profile-root',type=Path)
+a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False)
+profile_root=a.profile_root or a.out/'browser-profiles';profile_root.mkdir(parents=True,exist_ok=True)
 product=runpy.run_path(str(Path(__file__).with_name('run-web-product.py')))
 titles=[f'Entry {i:02d} '+ '甲'*(1024-len(f'Entry {i:02d} ')) for i in range(64)]
 rss=('<rss version="2.0"><channel><title>Board pages</title>'+''.join(f'<item><guid>entry-{i}</guid><title>{title}</title><description>Body {i}</description></item>' for i,title in enumerate(titles))+'</channel></rss>').encode()
@@ -31,8 +35,8 @@ OBSERVER=r'''(()=>{
   }
  }catch(error){window.__boardPages.errors.push(error.name);}}return store.call(Atomics,view,index,value);};
 })();'''
-with sync_playwright() as pw,tempfile.TemporaryDirectory(dir='/workspace/scratch/browser-tmp') as profile,product['serve'](a.site,[]) as origin:
- c=pw.chromium.launch_persistent_context(profile,executable_path='/usr/bin/chromium',viewport={'width':1400,'height':1500});c.add_init_script(OBSERVER)
+with sync_playwright() as pw,tempfile.TemporaryDirectory(dir=profile_root) as profile,product['serve'](a.site,[]) as origin:
+ c=pw.chromium.launch_persistent_context(profile,executable_path=str(a.chromium),viewport={'width':1400,'height':1500});c.add_init_script(OBSERVER)
  if a.storage=='IndexedDB':c.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined});")
  page=c.new_page();page.on('pageerror',lambda e:report['errors'].append(str(e)))
  for other in c.pages:
