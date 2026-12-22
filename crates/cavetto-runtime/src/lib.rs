@@ -513,8 +513,16 @@ impl CavettoRuntime {
         if let Ok(expired) = self.intervention.expire_stale(ctx) {
             for rec in expired {
                 if rec.kind == "fixture" {
-                    let _ = self.test_control.remove_fixture(ctx, &rec.target_id);
-                    let _ = self.host.remove_host_override(&rec.target_id);
+                    let _fixture_guard = self.test_control.lock_fixture_lifecycle();
+                    if self.test_control.fixture_identity(&rec.target_id).as_deref() == Some(&rec.intervention_id) {
+                        if self.host.remove_host_override(&rec.target_id).is_ok() {
+                            let _ = self.test_control.remove_fixture(ctx, &rec.target_id);
+                        } else {
+                            let mut retained = rec.clone();
+                            retained.status = "active".into();
+                            let _ = self.evidence.upsert_intervention(&retained);
+                        }
+                    }
                 } else if rec.kind.starts_with("dependency_") {
                     let _ = self.test_control.remove_override(ctx, &rec.target_id);
                     if let Some(ref port) = rec.field_or_port {
@@ -2516,8 +2524,10 @@ impl CavettoRuntime {
                 let scope = InterventionScope::parse(scope_s).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
                 let data = p.get("data").cloned().unwrap_or_else(|| json!({}));
                 let reason = p.get("reason").and_then(Value::as_str).unwrap_or("live session fixture");
+                let _fixture_guard = self.test_control.lock_fixture_lifecycle();
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let rec = self
+                let previous = self.test_control.fixtures().into_iter().find(|fixture| fixture.fixture_id == fid);
+                let mut rec = self
                     .intervention
                     .record_scoped_intervention(
                         &ctx,
@@ -2539,8 +2549,20 @@ impl CavettoRuntime {
                         p.get("ttlSeconds").and_then(Value::as_u64),
                     )
                     .map_err(|e| ("STORE_ERROR", e, true))?;
-                self.test_control.load_fixture(&ctx, fid, scope_s, data.clone()).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
-                let _ = self.host.install_host_override("fixture", &json!({ "fixtureId": fid, "data": data }));
+                if let Err(error) = self.host.install_host_override("fixture", &json!({ "fixtureId": fid, "data": data })) {
+                    rec.status = "failed".into();
+                    self.evidence.upsert_intervention(&rec).map_err(|e| ("STORE_ERROR", e, true))?;
+                    return Err(("FIXTURE_APPLY_FAILED", error, false));
+                }
+                if let Err(error) = self.test_control.load_fixture(&ctx, fid, scope_s, data.clone()) {
+                    let restored = if let Some(previous) = previous {
+                        self.host.install_host_override("fixture", &json!({"fixtureId":fid,"data":previous.data})).map(|_| ())
+                    } else { self.host.remove_host_override(fid) };
+                    rec.status = "failed".into();
+                    self.evidence.upsert_intervention(&rec).map_err(|e| ("STORE_ERROR",e,true))?;
+                    return Err(("TEST_CONTROL_ERROR", format!("{error}; host rollback: {restored:?}"), false));
+                }
+                self.test_control.bind_fixture_identity(fid, &rec.intervention_id);
                 if self.recording.is_recording() {
                     let _ = self.recording.append_entry(
                         &ctx,
@@ -2564,9 +2586,15 @@ impl CavettoRuntime {
                 };
                 let fid = p.get("fixtureId").or_else(|| p.get("fixture_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing fixtureId".into(), false))?;
+                let _fixture_guard = self.test_control.lock_fixture_lifecycle();
                 let ctx = s.execution_context(Some(op_id.to_string()));
+                let current = self.test_control.fixture_identity(fid);
+                if let Some(requested) = p.get("interventionId").and_then(Value::as_str) {
+                    if current.as_deref() != Some(requested) { return Err(("STALE_INTERVENTION", "Fixture was replaced".into(), false)); }
+                }
+                self.host.remove_host_override(fid).map_err(|e| ("REVOKE_FAILED", e, false))?;
                 let removed = self.test_control.remove_fixture(&ctx, fid).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
-                let _ = self.host.remove_host_override(fid);
+                if let Some(current) = current { self.intervention.mark_revoked(&ctx, &current, "fixture removed").map_err(|e| ("INTERVENTION_ERROR", e, false))?; }
                 if let Some(iv_id) = p.get("interventionId").and_then(Value::as_str) {
                     let _ = self.intervention.mark_revoked(&ctx, iv_id, "fixture removed");
                 }
@@ -2694,6 +2722,12 @@ impl CavettoRuntime {
                 let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?
                     .ok_or(("NOT_FOUND", format!("unknown intervention '{iv_id}'"), false))?;
                 if existing.kind == "fixture" {
+                    let _fixture_guard = self.test_control.lock_fixture_lifecycle();
+                    if existing.session_id.as_deref() != Some(&s.session_id) || existing.generation_id.as_deref() != Some(&s.generation_id) { return Err(("PERMISSION_DENIED", "Fixture belongs to another session or generation".into(), false)); }
+                    if self.test_control.fixture_identity(&existing.target_id).as_deref() != Some(iv_id) {
+                        let updated = self.intervention.mark_revoked(&ctx, iv_id, reason).map_err(|e| ("INTERVENTION_ERROR",e,false))?;
+                        return Ok((format!("revoked replaced fixture intervention '{iv_id}'"),json!({"intervention":updated}),vec![]));
+                    }
                     self.host.remove_host_override(&existing.target_id).map_err(|e| {
                         ("REVOKE_FAILED", format!("host failed to remove fixture '{}': {e}", existing.target_id), false)
                     })?;
@@ -5435,6 +5469,9 @@ mod tests {
     use tempfile::TempDir;
 
     struct MockHost {
+        fixture_install_error: Mutex<bool>,
+        fixture_remove_error: Mutex<bool>,
+        fixture_values: Mutex<BTreeMap<String, Value>>,
         scene: Mutex<Scene>,
         ownership: Mutex<std::collections::VecDeque<Value>>,
         motion: Mutex<cavetto_motion::MotionDomain>,
@@ -5476,6 +5513,9 @@ mod tests {
                 )
                 .unwrap();
             Self {
+                fixture_install_error: Mutex::new(false),
+                fixture_remove_error: Mutex::new(false),
+                fixture_values: Mutex::new(BTreeMap::new()),
                 scene: Mutex::new(scene),
                 ownership: Mutex::default(),
                 motion: Mutex::new(cavetto_motion::MotionDomain::default()),
@@ -5839,9 +5879,15 @@ mod tests {
             Ok(value.clone())
         }
         fn install_host_override(&self, kind: &str, _config: &Value) -> Result<Value, String> {
+            if kind == "fixture" {
+                if *self.fixture_install_error.lock() { return Err("UNSUPPORTED_CAPABILITY: fixture hook unavailable".into()); }
+                self.fixture_values.lock().insert(_config["fixtureId"].as_str().unwrap().into(), _config["data"].clone());
+            }
             Ok(json!({ "applied": true, "simulated": true, "kind": kind }))
         }
         fn remove_host_override(&self, _id: &str) -> Result<(), String> {
+            if *self.fixture_remove_error.lock() { return Err("UNSUPPORTED_CAPABILITY: remove hook unavailable".into()); }
+            self.fixture_values.lock().remove(_id);
             Ok(())
         }
         fn live_capabilities(&self) -> LiveHostCapabilities {
@@ -7361,6 +7407,39 @@ mod tests {
             assert_eq!(assertions[1]["actual"], expected_exists, "{result}");
             assert_eq!(assertions[1]["status"], if expected_exists { "passed" } else { "failed" }, "{result}");
         }
+    }
+
+    #[test]
+    fn l88_fixture_replacement_and_host_failures_are_truthful() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest { request_id: String::new(), principal_id:"owner".into(),lease_epoch:None,method:method.into(),params });
+        assert_eq!(call("session.lease.acquire",json!({}))["ok"],true);
+        let a=call("fixture.apply",json!({"fixtureId":"same","data":{"value":"A"}}));assert_eq!(a["ok"],true);
+        let b=call("fixture.apply",json!({"fixtureId":"same","data":{"value":"B"}}));assert_eq!(b["ok"],true);
+        let old=a["data"]["intervention"]["intervention_id"].as_str().unwrap();
+        assert_eq!(call("intervention.revoke",json!({"interventionId":old}))["ok"],true);
+        assert_eq!(rt.test_control.fixtures().len(),1,"revoking replaced A must preserve B");
+        assert_eq!(host.fixture_values.lock().get("same"),Some(&json!({"value":"B"})));
+        *host.fixture_remove_error.lock()=true;
+        let fail=call("fixture.remove",json!({"fixtureId":"same"}));assert_eq!(fail["ok"],false);
+        assert_eq!(rt.test_control.fixtures().len(),1);
+        *host.fixture_remove_error.lock()=false;
+        assert_eq!(call("fixture.remove",json!({"fixtureId":"same"}))["ok"],true);
+        assert!(rt.test_control.fixtures().is_empty());
+        *host.fixture_install_error.lock()=true;
+        let fail=call("fixture.apply",json!({"fixtureId":"unsupported","data":{}}));assert_eq!(fail["ok"],false);
+        assert!(rt.test_control.fixtures().is_empty());
+        let observer=rt.handle_request(RuntimeRequest{request_id:String::new(),principal_id:"observer".into(),lease_epoch:None,method:"fixture.apply".into(),params:json!({"fixtureId":"denied"})});
+        assert_eq!(observer["error"]["code"],"PERMISSION_DENIED");
+        assert_eq!(call("fixture.apply",json!({"fixtureId":"bad-scope","scope":"invalid"}))["error"]["code"],"INVALID_ARGUMENT");
+        *host.fixture_install_error.lock()=false;
+        assert_eq!(call("fixture.apply",json!({"fixtureId":"ttl","ttlSeconds":0,"data":{"value":"old"}}))["ok"],true);
+        assert_eq!(call("fixture.apply",json!({"fixtureId":"ttl","data":{"value":"new"}}))["ok"],true);
+        call("fixture.list",json!({}));
+        assert!(rt.test_control.fixtures().iter().any(|f| f.fixture_id=="ttl" && f.data==json!({"value":"new"})));
+        assert_eq!(host.fixture_values.lock().get("ttl"),Some(&json!({"value":"new"})));
+
     }
     #[test]
     fn r1_1_through_r1_5_and_dt0_7_regressions() {
