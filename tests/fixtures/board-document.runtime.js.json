@@ -1,0 +1,7 @@
+{
+  "digest": "b24cf4d97f55a5f77232e925cf9cef15421cf73702cc752d6e5b8cd73915b363",
+  "modules": {
+    "apps/foundation/board-document.ts": "98afc240e7239edcc078000ad29cdb4de69316f0f2390c4ecd8ef7d77096ce0a",
+    "apps/foundation/board-document-transport.ts": "b2ace8a864019249cffd3c6eda2a97789e18e280bdd9d531fdefdc739ab4b921"
+  }
+}

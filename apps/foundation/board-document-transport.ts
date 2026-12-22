@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
-import {BOARD_BYTES, boardByteLength, changeBoardDocument, readBoardDocument} from "./board-document.ts";
+import {BOARD_BYTES, boardByteLength, changeBoardDocument, readBoardDocument, writeBoardDocument} from "./board-document.ts";
 import type {BoardChange} from "./board-document.ts";
 
 const CHUNK_BYTES = 16 * 1024;
@@ -97,6 +97,12 @@ export class BoardDocumentTransport {
       const change = JSON.parse(current.input) as BoardChange;
       current.output = changeBoardDocument(current.original, change);
       current.input = "";
+      current.phase = "output";
+      return {bytes:boardByteLength(current.output), snapshot:current.snapshot};
+    }
+    if (value.op === "read") {
+      if (current.phase !== "ready") throw Error("Collection snapshot is not ready");
+      current.output = writeBoardDocument(readBoardDocument(current.original));
       current.phase = "output";
       return {bytes:boardByteLength(current.output), snapshot:current.snapshot};
     }

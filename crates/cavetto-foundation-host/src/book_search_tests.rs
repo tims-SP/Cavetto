@@ -260,3 +260,49 @@ fn real_legacy_books_artifact_requires_current_interface_before_role_update() ->
     current.close(&mut runtime);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires current debug Foundation artifacts"]
+fn compiled_reader_board_uses_bounded_ts_document_migration_and_reopen() -> Result<(), String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let home = temp.path().join("home");
+    fs::create_dir(&home).map_err(|error| error.to_string())?;
+    let mut runtime = Runtime::new(temp.path().join("runtime"), std::time::Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, compiled_sources()?, home.clone())?;
+    let id = app.articles[0].id.clone();
+    app.apply(&mut runtime, SHELL, Action::Reader)?;
+    app.publish(&mut runtime)?;
+    input(&mut app, &mut runtime, "collect", "click", Value::Null)?;
+    let dir = app.core.data_dir(&app.apps[&BOARD].subject)?;
+    let value: Value = serde_json::from_slice(&fs::read(dir.join("board.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    assert_eq!(value["version"], 2, "real Reader collection bypassed the typed TS model");
+    assert_eq!(value["entries"], json!([{"kind":"article", "id":id}]));
+    app.close(&mut runtime);
+    let mut reopened = Workspace::start(&mut runtime, compiled_sources()?, home.clone())?;
+    assert_eq!(reopened.board.as_slice(), &[id.clone()]);
+    assert_eq!(reopened.provider_payload(BOARD)?.unwrap()["items"][0]["id"], id);
+    // An externally restored valid empty array must not be overwritten by the
+    // old displayed collection; the product retry then observes the empty state.
+    fs::write(dir.join("board.json"), b"[]").map_err(|e| e.to_string())?;
+    assert!(reopened.apply(&mut runtime, BOARD, Action::Remove{id:id.clone()}).is_err());
+    assert_eq!(fs::read(dir.join("board.json")).map_err(|e| e.to_string())?, b"[]");
+    reopened.apply(&mut runtime, BOARD, Action::RetryBoard)?;
+    assert!(reopened.board.as_slice().is_empty());
+    reopened.close(&mut runtime);
+    // Full old indexes exceed a single mailbox. Validate and move one
+    // existing Reader reference through the same bounded protocol, with no
+    // truncation or publication until the complete TS output is available.
+    let mut legacy: Vec<String> = (0..4096).map(|index| format!("{index:064x}")).collect();
+    legacy[4000] = id.clone();
+    fs::write(dir.join("board.json"), serde_json::to_vec(&legacy).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let mut full = Workspace::start(&mut runtime, compiled_sources()?, home)?;
+    assert_eq!(full.board.as_slice(), legacy.as_slice());
+    full.apply(&mut runtime, READER, Action::Collect {id:id.clone()})?;
+    assert_eq!(full.board.as_slice().len(), 4096);
+    assert_eq!(full.board.as_slice()[0], id);
+    assert_eq!(full.board.as_slice()[1], legacy[0]);
+    let persisted: Value = serde_json::from_slice(&fs::read(dir.join("board.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    assert_eq!(persisted["entries"].as_array().unwrap().len(), 4096);
+    full.close(&mut runtime);
+    Ok(())
+}

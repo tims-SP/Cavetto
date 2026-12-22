@@ -19,6 +19,7 @@ mod library;
 mod provider_access;
 mod provider_storage;
 mod books_upgrade;
+mod board_documents;
 pub use books_upgrade::BooksUpdateRequest;
 #[cfg(test)]
 mod book_search_tests;
@@ -665,8 +666,8 @@ struct ProviderState {
 }
 
 impl ProviderState {
-    fn load(core: &mut Core, root: &Path, apps: &Applications) -> Result<Self, String> {
-        let board = BoardState::load(&core.data_dir(&apps[&BOARD].subject)?);
+    fn load(runtime: &mut Runtime, core: &mut Core, root: &Path, apps: &Applications, board_target: Target) -> Result<Self, String> {
+        let board = BoardState::load_with(runtime, board_target, &core.data_dir(&apps[&BOARD].subject)?);
         let provider = core.resolve_dependency(&apps[&BOARD].subject, Operation::Save, 1)?;
         let state_dir = core.data_dir(&provider)?;
         let (receipt, status) = reconcile_startup_receipt(root, &state_dir, core, &provider)?;
@@ -753,7 +754,7 @@ impl Workspace {
         let mut staged = Staged::prepare(&mut core, runtime, sources)?;
         let start = (|| -> Result<Self, String> {
             let (apps, resources) = staged.mount(&mut core, runtime)?;
-            let state = ProviderState::load(&mut core, &root, &apps)?;
+            let state = ProviderState::load(runtime, &mut core, &root, &apps, apps[&BOARD].target)?;
             let mut app = Self {
                 access: provider_access::ProviderAccess::activate(
                     &mut core,
@@ -814,7 +815,7 @@ impl Workspace {
         // Read provider state and validate the new VMs while the existing
         // scene, picker, mounts and debugger are still intact.
         let mut staged = Staged::prepare(&mut self.core, runtime, sources)?;
-        let state = match ProviderState::load(&mut self.core, &self.root, &self.apps) {
+        let state = match ProviderState::load(runtime, &mut self.core, &self.root, &self.apps, staged.targets[&BOARD]) {
             Ok(state) => state,
             Err(error) => {
                 close_targets(runtime, staged.targets.into_values())?;
@@ -1529,9 +1530,9 @@ impl Workspace {
         self.publish(runtime)
     }
 
-    fn change_board(&mut self, next: Vec<String>) -> Result<(), String> {
+    fn change_board(&mut self, runtime: &mut Runtime, change: Value) -> Result<(), String> {
         let state_dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
-        self.board.commit(&state_dir, next)
+        self.board.commit_model(runtime, self.apps[&BOARD].target, &state_dir, change)
     }
 
     fn switch_skin_with_probe(
@@ -1710,7 +1711,7 @@ impl Workspace {
             }
             (BOARD, RetryBoard) if self.board.unavailable() => {
                 let dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
-                self.board = BoardState::load(&dir);
+                self.board = BoardState::load_with(runtime, self.apps[&BOARD].target, &dir);
                 self.status = if self.board.unavailable() {
                     "Board unavailable. Check the saved collection."
                 } else {
@@ -1742,10 +1743,7 @@ impl Workspace {
                     self.status = "The board is full. Remove an article and try again.".into();
                     return Ok(());
                 }
-                let mut next = self.board.as_slice().to_vec();
-                next.retain(|k| k != &id);
-                next.insert(0, id);
-                self.change_board(next)?;
+                self.change_board(runtime, json!({"type":"collect", "entry":{"kind":"article", "id":id}}))?;
                 self.status = "Added to board".into();
                 if self.skin() != Skin::deck() {
                     self.active = BOARD;
@@ -1761,14 +1759,8 @@ impl Workspace {
                 self.open_app(READER)?;
             }
             (BOARD, Remove { id }) if self.board.as_slice().contains(&id) => {
-                self.change_board(
-                    self.board
-                        .as_slice()
-                        .iter()
-                        .filter(|k| **k != id)
-                        .cloned()
-                        .collect(),
-                )?;
+                let key = if id.starts_with("excerpt:") {id} else {format!("article:{id}")};
+                self.change_board(runtime, json!({"type":"remove", "key":key}))?;
                 self.status = "Removed from board".into();
             }
             (BOARD, SaveAs { id }) if self.board.as_slice().contains(&id) && self.saving() => {

@@ -2,9 +2,12 @@
 //! The Reader owns article bytes and a small position checkpoint. The Board
 //! stores ordered references only and never rewrites an unreadable collection.
 use super::storage::{self, Article};
+use super::{board_documents, Runtime, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
+#[cfg(test)]
+use std::collections::BTreeSet;
 
 fn progress_name(session: bool) -> &'static str {
     if session {
@@ -106,11 +109,14 @@ impl Position {
 
 #[derive(PartialEq, Eq)]
 pub(super) enum BoardState {
+    #[cfg(test)]
     Ready(Vec<String>),
+    Snapshot {raw:Option<Vec<u8>>, ids:Vec<String>},
     Unavailable,
 }
 
 impl BoardState {
+    #[cfg(test)]
     fn valid(ids: &[String]) -> bool {
         let mut seen = BTreeSet::new();
         ids.len() <= MAX_ENTRIES
@@ -123,6 +129,7 @@ impl BoardState {
             })
     }
 
+    #[cfg(test)]
     pub(super) fn load(dir: &Path) -> Self {
         match storage::read_index(&dir.join(BOARD), BOARD_BYTES) {
             Ok(None) => Self::Ready(Vec::new()),
@@ -134,13 +141,53 @@ impl BoardState {
         }
     }
 
+    // The returned JSON is already validated and migrated by the current
+    // Board realm. Rust only holds its transport projection and original bytes.
+    fn projection(raw: Option<Vec<u8>>, projected: &[u8]) -> Result<Self, String> {
+        let value: Value = serde_json::from_slice(projected).map_err(|e| e.to_string())?;
+        let entries = value["entries"].as_array().ok_or("missing Board projection")?.clone();
+        let ids = entries.iter().map(|entry| {
+            let id = entry["id"].as_str().ok_or("missing Board reference")?;
+            Ok(if entry["kind"] == "article" {id.to_owned()} else {format!("excerpt:{id}")})
+        }).collect::<Result<Vec<_>, String>>()?;
+        Ok(Self::Snapshot {raw, ids})
+    }
+
+    pub(super) fn load_with(runtime: &mut Runtime, target: Target, dir: &Path) -> Self {
+        let result = storage::read_index(&dir.join(BOARD), BOARD_BYTES).map_err(|e| e.to_string())
+            .and_then(|raw| board_documents::model(runtime, target, raw.as_deref(), None)
+                .and_then(|projected| Self::projection(raw, &projected)));
+        result.unwrap_or(Self::Unavailable)
+    }
+
+    pub(super) fn commit_model(&mut self, runtime: &mut Runtime, target: Target, dir: &Path, change: Value) -> Result<(), String> {
+        let Self::Snapshot {raw, ..} = self else {return Err("collection unavailable".into())};
+        let expected = raw.clone();
+        let path = dir.join(BOARD);
+        let current = storage::read_index(&path, BOARD_BYTES).map_err(|e| e.to_string())?;
+        if current != expected { *self = Self::Unavailable; return Err("collection changed or unavailable".into()); }
+        let next = board_documents::model(runtime, target, expected.as_deref(), Some(change))?;
+        let projection = Self::projection(Some(next.clone()), &next)?;
+        // As on the legacy path, reread the complete snapshot immediately before
+        // atomic private publication. A restore to [] is a real conflicting edit.
+        if storage::read_index(&path, BOARD_BYTES).map_err(|e| e.to_string())? != expected {
+            *self = Self::Unavailable;
+            return Err("collection changed or unavailable".into());
+        }
+        storage::write_private(&path, &next).map_err(|e| e.to_string())?;
+        *self = projection;
+        Ok(())
+    }
+
     pub(super) fn unavailable(&self) -> bool {
         matches!(self, Self::Unavailable)
     }
 
     pub(super) fn as_slice(&self) -> &[String] {
         match self {
+            #[cfg(test)]
             Self::Ready(ids) => ids,
+            Self::Snapshot {ids, ..} => ids,
             Self::Unavailable => &[],
         }
     }
@@ -149,6 +196,7 @@ impl BoardState {
         self.as_slice().len() >= MAX_ENTRIES && !self.as_slice().iter().any(|entry| entry == id)
     }
 
+    #[cfg(test)]
     pub(super) fn commit(&mut self, dir: &Path, next: Vec<String>) -> Result<(), String> {
         // Another generation or a restore may have changed the collection
         // since it was displayed. Require a fresh read before any mutation.
