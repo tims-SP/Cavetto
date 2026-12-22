@@ -939,10 +939,26 @@ export async function openLibrary(installation, authority) {
         // Copy the original file, including malformed JSON and non-UTF-8 bytes.
         const dir = await directoryPath(root, statePath("books.json").slice(0, -1), false);
         const file = await (await dir.getFileHandle("books.json")).getFile();
-        const name = await existing(dir, "books.damaged.json")
-          ? "books.damaged-" + crypto.randomUUID() + ".json" : "books.damaged.json";
-        const copy = await (await write(dir, name, file)).getFile();
-        if (copy.size !== file.size) throw Error("Incomplete Books archive");
+        // Compare raw bytes in bounded chunks, including non-UTF-8 input.
+        async function matches(candidate) {
+          if (candidate.size !== file.size) return false;
+          const chunk = 1024 * 1024;
+          for (let offset = 0; offset < file.size; offset += chunk) {
+            const bytes = new Uint8Array(await file.slice(offset, offset + chunk).arrayBuffer());
+            const other = new Uint8Array(await candidate.slice(offset, offset + chunk).arrayBuffer());
+            if (!bytes.every((byte, i) => byte === other[i])) return false;
+          }
+          return true;
+        }
+        const first = "books.damaged.json";
+        let name = first;
+        for await (const [key, entry] of dir.entries()) {
+          if (key === first) name = "books.damaged-" + crypto.randomUUID() + ".json";
+          if (entry.kind !== "file" || !/^books\.damaged(?:-[\da-f-]+)?\.json$/.test(key)) continue;
+          if (await matches(await entry.getFile())) return;
+        }
+        const copy = await writeNew(dir, name, file);
+        if (!await matches(await copy.getFile())) throw Error("Incomplete Books archive");
       },
       ...(authority === packages && {[packages]:{
         async ids() {
@@ -1227,9 +1243,37 @@ export async function openLibrary(installation, authority) {
       const value = await read("state", idbStateKey("books.json"));
       if (value === undefined) throw Error("Missing Books index");
       const first = idbStateKey("books.damaged.json");
-      const prior = await transaction("state", "readonly", t => t.getKey(first));
-      const key = prior === undefined ? first : first.replace(".json", "-" + crypto.randomUUID() + ".json");
-      await transaction("state", "readwrite", t => t.add(value, key));
+      // Only reuse a complete match. JSON serialization alone would, for
+      // example, discard undefined fields or collapse a Map to {}.
+      function sameIndex(a, b, seen = new WeakSet()) {
+        if (Object.is(a, b)) return true;
+        if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+        if (seen.has(a) || seen.has(b)) return false;
+        seen.add(a);
+        seen.add(b);
+        if (Array.isArray(a)) {
+          if (!Array.isArray(b) || a.length !== b.length) return false;
+        } else if (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) {
+          return false;
+        }
+        const keys = Object.keys(a);
+        const other = Object.keys(b);
+        return keys.length === other.length && keys.every((k, i) => k === other[i] && sameIndex(a[k], b[k], seen));
+      }
+      const prefix = first.slice(0, -".json".length);
+      let key = first;
+      const match = await transaction("state", "readonly", table => {
+        const cursor = table.openCursor(IDBKeyRange.bound(prefix + "-", first));
+        cursor.onsuccess = () => {
+          const row = cursor.result;
+          if (!row) return;
+          if (row.key === first) key = prefix + "-" + crypto.randomUUID() + ".json";
+          else if (!/^-[\da-f-]+\.json$/.test(row.key.slice(prefix.length))) return row.continue();
+          if (!sameIndex(value, row.value)) row.continue();
+        };
+        return cursor;
+      });
+      if (!match) await transaction("state", "readwrite", table => table.add(value, key));
     },
     async homeBlob(relative, limit) {
       return new Blob([await this.readHome(relative, limit)]);
@@ -2367,6 +2411,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         if (await checkedBooks(current)) throw Error("Books already repaired");
         await library[archiveBooks]();
         await library.store(indexes.books, copy.index, BOOK_INDEX_LIMIT);
+        mediaSnapshots.set(indexes.books, structuredClone(copy.index));
         books = copy.index;
         unavailable.delete(indexes.books);
         offeredBooks = undefined;

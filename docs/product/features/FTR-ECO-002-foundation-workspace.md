@@ -46,6 +46,8 @@ Books also exposes **Search whole book** for the current publication, including 
 
 If a native reading copy is missing, select the book and choose **Restore copy**. Put the original file back at its Home path first. Books checks its digest and saved reading context before filling the missing copy. The shelf, reading position, bookmarks and excerpts stay intact. An existing private file is never replaced. **Remove from shelf** clears progress and bookmarks.
 
+In Web Preview, **Restore previous version** keeps the damaged Books index before restoring the last verified copy. A retry can reuse a matching archive. Different versions stay separate. If archiving fails, the damaged index stays in place. After a successful restore you can edit bookmarks immediately, without reloading.
+
 **Save excerpt** follows a new passage after the host confirms the append. A failed save keeps the selected quotation for export. While storage access is denied, no excerpts are shown. If access returns in the same session with the same list, the previous selection returns.
 
 Publication actions use a parsed-context revision that binds the raw-byte digest, format and actual title, author, chapters and passage text. Identical bytes imported as TXT and Markdown therefore cannot reuse a location or annotation from a different interpretation. Raw-byte digests still verify the private source copy. Context-free legacy excerpts remain exportable but do not guess a source book from a digest prefix; unknown legacy annotation bindings stay stored without being applied to a new context. Removing and reimporting a different interpretation retires old passage actions and keeps already saved excerpt snapshots and export bytes unchanged.
