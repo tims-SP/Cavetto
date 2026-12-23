@@ -34,11 +34,14 @@ function node(id: string) {
   assert.ok(result !== undefined, id);
   return result;
 }
-const click = (publicId: string, expected: unknown = null, stale?: number) => {
+const dispatchAction = (publicId: string, stale?: number): unknown => {
   const accepted = dispatch({ publicId, eventType: "click", targetNodeId: stale ?? node(publicId) });
   tick();
   assert.equal(accepted, stale === undefined, publicId + " listener lifetime");
-  assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected, publicId);
+  return JSON.parse(receive({ type: "drain" }));
+};
+const click = (publicId: string, expected: unknown = null, stale?: number) => {
+  assert.deepEqual(dispatchAction(publicId, stale), expected, publicId);
 };
 
 function image(id: string) {
@@ -161,3 +164,58 @@ click("image-collection-clear");
 click("image-next", { action: "images_select", id: b.id });
 click("image-export", { action: "images_export", id: b.id });
 console.log("Images named collection membership, filtering and export target passed");
+
+type ShareSelection = { id: string; selectionId: string; selectionGeneration: number; requestId?: string };
+const loadSharing = (selected: string, selection?: ShareSelection, items = [a, b]) => {
+  receive({ type: "state", value: { items, selected, imageSharing: { selection } } });
+  tick();
+  assert.equal(JSON.parse(receive({ type: "drain" })), null);
+};
+const select = (button: string, id: string | null, previousGeneration: number) => {
+  const action = dispatchAction(button);
+  assert.ok(action && typeof action === "object" && "selectionGeneration" in action);
+  const { selectionGeneration } = action;
+  assert.ok(typeof selectionGeneration === "number" && Number.isSafeInteger(selectionGeneration));
+  assert.ok(selectionGeneration > previousGeneration);
+  assert.deepEqual(action, { action: "images_select", id, selectionGeneration });
+  return selectionGeneration;
+};
+assert.ok([...nodes.keys()].every(id => !id.startsWith("image-share-board-")), "legacy host exposes no share");
+loadSharing(b.id);
+const firstGeneration = select("image-prev", a.id, 0);
+const first = { id: a.id, selectionId: "host-select-a", selectionGeneration: firstGeneration };
+loadSharing(a.id, first);
+const firstKey = firstGeneration + "-" + first.selectionId;
+const firstButton = "image-share-board-" + firstKey;
+const firstNode = node(firstButton);
+click(firstButton, { action: "images_share_item", selectionId: first.selectionId, selectionGeneration: firstGeneration });
+loadSharing(a.id, { ...first, requestId: "request-one" });
+const firstCancel = "image-share-board-cancel-" + firstKey + "-request-one";
+const firstCancelNode = node(firstCancel);
+click(firstButton, null, firstNode);
+click(firstCancel, {
+  action: "images_cancel_share", selectionId: first.selectionId, selectionGeneration: firstGeneration,
+  requestId: "request-one",
+});
+loadSharing(a.id, first);
+loadSharing(a.id, { ...first, requestId: "request-two" });
+click(firstCancel, null, firstCancelNode);
+const secondCancel = "image-share-board-cancel-" + firstKey + "-request-two";
+const secondCancelNode = node(secondCancel);
+
+// Reloading the same visible image is still a fresh selection gesture.
+const nextGeneration = select("image-select", a.id, firstGeneration);
+loadSharing(a.id, { ...first, requestId: "request-two" });
+click(secondCancel, null, secondCancelNode);
+loadSharing(a.id, { ...first, id: b.id, selectionGeneration: nextGeneration });
+const activeButton = "image-share-board-" + nextGeneration + "-" + first.selectionId;
+assert.equal(nodes.has(activeButton), false, "a projection for another displayed image is unusable");
+loadSharing(a.id, { ...first, selectionGeneration: nextGeneration });
+click(activeButton, { action: "images_share_item", selectionId: first.selectionId, selectionGeneration: nextGeneration });
+
+const hidden = { ...b, hidden: true };
+loadSharing(a.id, { ...first, selectionGeneration: nextGeneration }, [a, hidden]);
+const hiddenGeneration = select("image-hidden-library", b.id, nextGeneration);
+loadSharing(b.id, undefined, [hidden]);
+select("image-hidden-library", null, hiddenGeneration);
+console.log("Images public single-image share, cancel, selection retirement and legacy actions passed");
