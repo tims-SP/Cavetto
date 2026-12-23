@@ -7,7 +7,7 @@ import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-
 
 import { planSubscriptions, type SubscriptionDirectory, type SubscriptionPreview } from "./reader-subscriptions.ts";
 import {
-  readOnlineSubscriptions, type OnlineSubscriptionAction, type OnlineSubscriptionSource,
+  mergeOnlineSubscriptions, type OnlineSubscriptionAction, type OnlineSubscriptionSource,
   type OnlineSubscriptions, type SubscriptionAuthorization, type SubscriptionRefresh,
 } from "./reader-online-subscriptions.ts";
 
@@ -64,16 +64,58 @@ const subscriptionRefreshLabels: Record<SubscriptionRefresh, string> = {
   failed: "Refresh failed", cancelled: "Refresh cancelled",
 };
 
+interface OnlineReading {
+  sourceId?: string;
+  positions: ReadonlyMap<string, { articleId: string; page: number }>;
+}
+
 function OnlineSubscriptionPanel(props: {
   value: OnlineSubscriptions;
   pending: boolean;
+  reading: OnlineReading;
+  setReading: (update: (previous: OnlineReading) => OnlineReading) => void;
+  retireRequest: (sourceId: string, requestId: string) => void;
   request: (action: string, data?: Record<string, unknown>) => void;
 }) {
   function send(source: OnlineSubscriptionSource, action: OnlineSubscriptionAction) {
     flush();
     if (!props.value.available || props.pending || !props.value.sources.includes(source)) return;
+    if (source.requestId && (action.action === "cancel_subscription_refresh" || action.action === "revoke_subscription")) {
+      props.retireRequest(source.sourceId, source.requestId);
+    }
     const { action: name, ...data } = action;
     props.request(name, data);
+  }
+  const saved = createMemo(() => {
+    const source = props.value.sources.find(row => row.sourceId === props.reading.sourceId);
+    if (!source) return;
+    const position = props.reading.positions.get(source.sourceId);
+    const index = Math.max(0, source.articles.findIndex(article => article.id === position?.articleId));
+    const article = source.articles[index];
+    if (!article) return;
+    const page = position?.articleId === article.id
+      ? Math.min(position.page, Math.max(0, article.pages.length - 1)) : 0;
+    const binding = JSON.stringify([source.sourceId, source.url, source.revision]);
+    return { source, article, index, page, binding };
+  });
+  function read(source: OnlineSubscriptionSource) {
+    flush();
+    if (!props.value.sources.includes(source) || !source.articles.length) return;
+    props.setReading(previous => ({ ...previous, sourceId: source.sourceId }));
+  }
+  function move(binding: string, articleOffset: number, pageOffset: number) {
+    flush();
+    const current = saved();
+    if (!current || current.binding !== binding) return;
+    const article = current.source.articles[current.index + articleOffset];
+    if (!article) return;
+    const page = articleOffset ? 0 : current.page + pageOffset;
+    if (page < 0 || page >= (article.pages.length || 1)) return;
+    props.setReading(previous => {
+      const positions = new Map(previous.positions);
+      positions.set(current.source.sourceId, { articleId: article.id, page });
+      return { sourceId: current.source.sourceId, positions };
+    });
   }
   return (
     <column id="reader-online-subscriptions" gap={8} width="full">
@@ -93,6 +135,9 @@ function OnlineSubscriptionPanel(props: {
             <label id={prefix + "-refresh-state"} role="status">{subscriptionRefreshLabels[source.refresh]}</label>
             <Show when={source.revision !== null}>
               <label id={prefix + "-saved"}>{source.articles.length + " saved articles"}</label>
+              <Show when={source.articles.length > 0}>
+                <Action id={prefix + "-read-saved"} compact onClick={() => read(source)}>Read saved articles</Action>
+              </Show>
             </Show>
             <Show when={props.value.available}>
               <row gap={8} flexWrap={true}>
@@ -119,6 +164,32 @@ function OnlineSubscriptionPanel(props: {
           </column>
         );
       }}</For>
+      <Show when={saved()?.binding} keyed>{binding => (
+        <Show when={saved()}>{current => (
+          <column id="reader-online-reading" gap={8} width="full" minWidth={0}>
+            <row gap={8} flexWrap={true}>
+              <Heading level={3}>{current().source.title}</Heading>
+              <Action id="reader-online-close-reading" compact
+                onClick={() => {
+                  flush();
+                  if (saved()?.binding === binding) props.setReading(previous => ({ positions: previous.positions }));
+                }}>Close saved articles</Action>
+            </row>
+            <label id="reader-online-article-title" width="full" fontWeight="bold">{current().article.title}</label>
+            <label id="reader-online-article-body" width="full" selectable>{current().article.pages[current().page] ?? ""}</label>
+            <row gap={8} flexWrap={true}>
+              <Action id="reader-online-previous-article" compact disabled={current().index === 0}
+                onClick={() => move(binding, -1, 0)}>Previous article</Action>
+              <Action id="reader-online-next-article" compact disabled={current().index + 1 >= current().source.articles.length}
+                onClick={() => move(binding, 1, 0)}>Next article</Action>
+              <Action id="reader-online-previous-page" compact disabled={current().page === 0}
+                onClick={() => move(binding, 0, -1)}>Back a page</Action>
+              <Action id="reader-online-next-page" compact disabled={current().page + 1 >= current().article.pages.length}
+                onClick={() => move(binding, 0, 1)}>Next page</Action>
+            </row>
+          </column>
+        )}</Show>
+      )}</Show>
     </column>
   );
 }
@@ -265,7 +336,10 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const feedback = createMemo(() => feedFeedback(feed()));
   const choosing = () => !!feed()?.pending || feed()?.upgrade === "confirm";
   const sourceBusy = () => !!feed()?.pending || !!feed()?.saveBusy;
-  const onlineSubscriptions = createMemo(() => readOnlineSubscriptions(feed()?.onlineSubscriptions));
+  const retiredSubscriptionRequests = new Map<string, string>();
+  const onlineSubscriptions = createMemo<OnlineSubscriptions>(previous =>
+    mergeOnlineSubscriptions(previous, feed()?.onlineSubscriptions, retiredSubscriptionRequests));
+  const [onlineReading, setOnlineReading] = createSignal<OnlineReading>({ positions: new Map() });
   // Keep the visible article (including the first implicit selection) on
   // reorder or refresh. Only a committed source change starts a new list.
   type Cursor = { article: Article; page: number; explicit: boolean };
@@ -433,7 +507,9 @@ start<FeedState>({ articles: [] }, (state, request) => {
             </Action>
           </Show>
           <SubscriptionPanel value={feed()?.opml} pending={sourceBusy()} request={request} />
-          <OnlineSubscriptionPanel value={onlineSubscriptions()} pending={sourceBusy()} request={request} />
+          <OnlineSubscriptionPanel value={onlineSubscriptions()} pending={sourceBusy()} request={request}
+            reading={onlineReading()} setReading={setOnlineReading}
+            retireRequest={(sourceId, requestId) => { retiredSubscriptionRequests.set(sourceId, requestId); }} />
           <Show when={feedback()}>
             <label id="reader-feed-status" width="full" color={theme().ink}>{feedback()}</label>
           </Show>

@@ -131,15 +131,11 @@ assert.equal(disabled(prefix + "refresh"), true);
 const oldCancel = node(prefix + "cancel")[0];
 click(prefix + "cancel", action("cancel_subscription_refresh", {requestId: "request-1"}));
 
-for (const [refresh, label] of [
-  ["cancelled", "Refresh cancelled"], ["failed", "Refresh failed"], ["succeeded", "Refresh complete"],
-] as const) {
-  update({...active, refresh});
-  assert.equal(text(prefix + "refresh-state"), label);
-  assert.equal(text(prefix + "saved"), "1 saved articles");
-  assert.ok(!find(prefix + "cancel"));
-  assert.equal(text("article-body"), "Local page");
-}
+update({...active, refresh: "cancelled"});
+assert.equal(text(prefix + "refresh-state"), "Refresh cancelled");
+assert.equal(text(prefix + "saved"), "1 saved articles");
+assert.ok(!find(prefix + "cancel"));
+assert.equal(text("article-body"), "Local page");
 
 click(prefix + "revoke", action("revoke_subscription"));
 update(cached);
@@ -151,5 +147,100 @@ click(prefix + "cancel", action("cancel_subscription_refresh", {requestId: "requ
 click("reader-open-feed", {action: "open_feed"});
 
 update({...registered, authorization: "authorized", refresh: "succeeded", requestId: "missing-commit"});
-assert.ok(!find(prefix + "refresh-state"), "a success without a committed revision cannot be displayed");
-console.log("Reader online subscription wire, states and guarded controls passed (compiled component)");
+assert.ok(!find(prefix + "refresh-state") || text(prefix + "refresh-state") !== "Refresh complete",
+  "a success without a committed revision cannot be displayed");
+
+// Existing Reader state is separate from each registered source. The same
+// article ID can exist in two independently committed snapshots.
+const southPrefix = "reader-online-south-";
+const offlineBody = "reader-online-article-body";
+const north: OnlineSubscriptionSource = {
+  ...authorized, revision: 10, articles: [{id: "same", title: "Shared title", pages: ["North 1", "North 2"]}],
+};
+const south: OnlineSubscriptionSource = {
+  ...north, sourceId: "south", title: "South", url: "https://example.invalid/south",
+  articles: [{id: "same", title: "Shared title", pages: ["South 1", "South 2"]}],
+};
+function sources(rows: readonly OnlineSubscriptionSource[], available = true) {
+  project({available, sources: rows});
+  tick!();
+  assert.equal(JSON.parse(receive!({type: "drain"})), null, "a Host projection must not start a request");
+}
+function updated(row: OnlineSubscriptionSource, revision: number, secondPage: string): OnlineSubscriptionSource {
+  return {...row, refresh: "succeeded", revision,
+    articles: [{id: "same", title: "Shared title", pages: ["North 1", secondPage]}]};
+}
+
+sources([]);
+sources([north, south], false);
+click(prefix + "read-saved");
+const northNext = node("reader-online-next-page")[0];
+click("reader-online-next-page");
+assert.equal(text(offlineBody), "North 2");
+click(southPrefix + "read-saved");
+click("reader-online-next-page", null, northNext);
+assert.equal(text(offlineBody), "South 1", "a retired North page control must not move South");
+click(prefix + "read-saved");
+assert.equal(text(offlineBody), "North 2");
+assert.ok(!find(prefix + "refresh"));
+assert.equal(text("article-body"), "Local page");
+
+sources([north, south]);
+click(prefix + "refresh", action("refresh_subscription"));
+const fetching: OnlineSubscriptionSource = {...north, refresh: "refreshing", requestId: "north-success"};
+sources([fetching, south]);
+const committed = updated(fetching, 11, "North updated");
+sources([committed, south]);
+assert.equal(text(prefix + "refresh-state"), "Refresh complete");
+assert.equal(text(offlineBody), "North updated");
+click(southPrefix + "read-saved");
+assert.equal(text(offlineBody), "South 1");
+click(prefix + "read-saved");
+assert.equal(text(offlineBody), "North updated");
+
+const failing: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-failure"};
+click(prefix + "refresh", action("refresh_subscription"));
+sources([failing, south]);
+sources([{...updated(failing, 12, "Failed write"), refresh: "failed"}, south]);
+assert.equal(text(prefix + "refresh-state"), "Refresh failed");
+assert.equal(text(offlineBody), "North updated");
+
+const cancelling: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-cancel"};
+click(prefix + "refresh", action("refresh_subscription"));
+sources([cancelling, south]);
+click(prefix + "cancel", action("cancel_subscription_refresh", {requestId: "north-cancel"}));
+sources([updated(cancelling, 90, "Cancelled late result"), south]);
+assert.equal(text(offlineBody), "North updated");
+sources([{...cancelling, refresh: "cancelled"}, south]);
+assert.equal(text(prefix + "refresh-state"), "Refresh cancelled");
+
+const revoking: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-revoke"};
+click(prefix + "refresh", action("refresh_subscription"));
+sources([revoking, south]);
+click(prefix + "revoke", action("revoke_subscription"));
+sources([updated(revoking, 99, "Revoked late result"), south]);
+assert.equal(text(offlineBody), "North updated");
+const revoked: OnlineSubscriptionSource = {...north, authorization: "unauthorized"};
+sources([revoked, south]);
+assert.ok(!find(prefix + "refresh"));
+click(prefix + "review", action("review_subscription"));
+sources([{...revoked, authorization: "reviewing", reviewId: "regrant"}, south]);
+click(prefix + "confirm", action("confirm_subscription", {reviewId: "regrant"}));
+sources([north, south]);
+sources([updated(revoking, 99, "Old grant result"), south]);
+assert.equal(text(offlineBody), "North updated");
+
+click(prefix + "refresh", action("refresh_subscription"));
+const resumed: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-resume"};
+sources([resumed, south]);
+const reopened = updated(resumed, 12, "North resumed");
+sources([reopened, south], true);
+assert.equal(text(offlineBody), "North resumed");
+sources([reopened, south], false);
+assert.equal(text(offlineBody), "North resumed");
+assert.ok(!find(prefix + "refresh"));
+click(southPrefix + "read-saved");
+assert.equal(text(offlineBody), "South 1");
+assert.equal(text("article-body"), "Local page");
+
+console.log("Reader subscription wire, source-scoped snapshots and offline reading passed (compiled component)");

@@ -56,6 +56,7 @@ function isSource(value: unknown): value is OnlineSubscriptionSource {
   const revision = value.revision;
   if (value.refresh === "succeeded" && revision === null) return false;
   return Array.isArray(value.articles) && value.articles.every(isArticle)
+    && new Set(value.articles.map(article => article.id)).size === value.articles.length
     && (revision === null ? value.articles.length === 0
       : typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0);
 }
@@ -70,4 +71,43 @@ export function readOnlineSubscriptions(value: unknown): OnlineSubscriptions {
   const counts = new Map<string, number>();
   for (const source of sources) counts.set(source.sourceId, (counts.get(source.sourceId) ?? 0) + 1);
   return { available: value.available, sources: sources.filter(source => counts.get(source.sourceId) === 1) };
+}
+
+function retainContent(current: OnlineSubscriptionSource, previous: OnlineSubscriptionSource): OnlineSubscriptionSource {
+  return { ...current, revision: previous.revision, articles: previous.articles };
+}
+
+// The first frame can restore committed data after reopening. Later frames
+// can advance it only for an observed refresh of the same registration.
+export function mergeOnlineSubscriptions(
+  previous: OnlineSubscriptions | undefined,
+  input: unknown,
+  retired: ReadonlyMap<string, string>,
+): OnlineSubscriptions {
+  const current = readOnlineSubscriptions(input);
+  if (!previous) return current;
+  if (!isRecord(input) || !Array.isArray(input.sources) || input.sources.length !== current.sources.length) {
+    return { available: false, sources: previous.sources };
+  }
+  const sources = new Map(previous.sources.map(source => [source.sourceId, source]));
+  return {
+    available: current.available,
+    sources: current.sources.map(source => {
+      const before = sources.get(source.sourceId);
+      if (!before || before.url !== source.url) return source;
+      if (source.refresh === "idle") return retainContent(source, before);
+      const sameRequest = source.requestId === before.requestId;
+      const retiredRequest = retired.get(source.sourceId) === source.requestId;
+      if (source.refresh === "refreshing") {
+        return source.authorization !== "authorized" || retiredRequest
+          || (sameRequest && before.refresh !== "refreshing") ? before : retainContent(source, before);
+      }
+      if (!sameRequest || (before.refresh !== "refreshing" && before.refresh !== source.refresh)) return before;
+      if (source.refresh !== "succeeded") return retainContent(source, before);
+      if (!current.available || retiredRequest || source.authorization !== "authorized"
+        || before.authorization !== "authorized" || source.revision === null
+        || (before.revision !== null && source.revision < before.revision)) return before;
+      return before.refresh === "refreshing" && source.revision !== before.revision ? source : retainContent(source, before);
+    }),
+  };
 }
