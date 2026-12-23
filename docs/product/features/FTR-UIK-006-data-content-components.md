@@ -68,3 +68,22 @@ remains a left:right weight; controlled values without a callback are read-only.
 The panels consume the remaining width in that ratio with zero minimum width.
 Actual drag cancellation, keyboard input and measured panel bounds still need
 verification on each selected Host; compiled [Scene](../../specs/scene-and-host.md) tests alone do not prove them.
+
+## 7. Calendar and DatePicker ranges
+
+Calendar and DatePicker default to selecting a single civil date. Set
+`mode="range"` to select an inclusive pair of Gregorian dates. The first
+activation sets the start of a draft. The second may be before, on or after
+the first date. The callback receives the dates in ascending order. An
+unavailable day cannot be an endpoint or be included in a new range.
+
+Supply `range` and `onRangeChange` to let the application own the committed
+selection, with `null` for an empty range. Omit `range` to use local state and
+optionally supply `defaultRange`. A change to the committed range retires a
+pending start. Paging preserves the draft. In DatePicker, picking a valid end
+date commits the range and closes the dialog. Cancel and dialog dismissal
+discard the draft, and the trigger continues to display the committed range.
+
+The calendar Scene suite covers inclusive ranges, disabled dates, cancellation
+and live controlled updates. Window focus, keyboard and touch on the target
+require separate Host evidence.
