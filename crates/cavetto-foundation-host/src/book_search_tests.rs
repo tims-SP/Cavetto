@@ -33,8 +33,111 @@ fn compiled_sources() -> Result<Sources, String> {
 }
 
 #[test]
+fn old_books_export_marker_cannot_authorize_a_private_snapshot() -> Result<(), String> {
+    let legacy_source = r#"
+        cavettoEmit(JSON.stringify([
+            ["create",1,"fragment","",""], ["create",2,"element","button",""],
+            ["attr",2,"id","books"], ["attr",2,"data-books-excerpt-export","v1"],
+            ["insert",1,2,null]
+        ]));
+        let received = [];
+        globalThis.__cavettoReceive = ({type,value}) => {
+            if (type === "state") return "null";
+            if (type === "test_messages") return JSON.stringify(received);
+            if (type === "book_export_excerpt") {
+                received.push(value.text);
+                throw Error("Invalid message");
+            }
+            return "null";
+        };
+    "#;
+    let manifest = json!({
+        "artifact_id":"books:release",
+        "artifact_digest":sha256_hex(legacy_source.as_bytes()),
+    });
+    let mut sources = permissions::dashboard_sources();
+    sources.bundles[BOOKS] = Bundle::from_trusted_manifest(
+        &manifest.to_string(), legacy_source.into(),
+    )?;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let mut runtime = Runtime::new(temp.path().into(), std::time::Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, sources, home.clone())?;
+    fs::write(home.join("source.txt"), "Private quotation").unwrap();
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    app.apply(&mut runtime, BOOKS, Action::BooksImport { path: "source.txt".into() })?;
+    let state = app.provider_payload(BOOKS)?.ok_or("missing Books state")?;
+    let revision = state["current"]["revision"].as_str().ok_or("missing source revision")?;
+    app.apply(&mut runtime, BOOKS, Action::BooksExcerpt {
+        revision: revision.into(), position: 0, index: 0,
+    })?;
+    let index = app.core.data_dir(&app.apps[&BOOKS].subject)?.join("books.json");
+    let checkpoint = fs::read(&index).unwrap();
+    assert_eq!(
+        app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 }).unwrap_err(),
+        BOOKS_EXPORT_UNAVAILABLE,
+    );
+    let messages = runtime.message(app.apps[&BOOKS].target, &json!({"type":"test_messages"}))?;
+    assert_eq!(messages, json!([providers::BOOK_EXPORT_PROBE_PREFIX.trim_end()]));
+    assert_eq!(fs::read(index).unwrap(), checkpoint);
+    assert!(!home.join("Documents/books").exists());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires current Foundation debug bundles and the original79 fixture via CAVETTO_ISLANDS_EPUB"]
+fn compiled_books_islands_denial_then_real_first_chapter() -> Result<(), String> {
+    let path = std::env::var_os("CAVETTO_ISLANDS_EPUB").ok_or("missing Islands EPUB fixture")?;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let spaces = Workspace::native_spaces(home.clone(), temp.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), std::time::Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, compiled_sources()?, spaces)?;
+    let candidate = "Islands.EPUB";
+    fs::copy(path, home.join(candidate)).map_err(|error| error.to_string())?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    app.publish(&mut runtime)?;
+    let owner = app.apps[&BOOKS].subject.clone();
+    let index = app.core.data_dir(&owner)?.join("books.json");
+    app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+    eprintln!("D10_ISLANDS_DENIED_BEGIN");
+    let denied = app.apply(&mut runtime, BOOKS, Action::BooksImport { path: candidate.into() });
+    eprintln!("D10_ISLANDS_DENIED_END");
+    assert_eq!(denied.unwrap_err(), provider_storage::DENIED);
+    assert!(!index.exists());
+
+    app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+    app.publish(&mut runtime)?;
+    input(&mut app, &mut runtime, "book-import", "click", Value::Null)?;
+    let state = app.provider_payload(BOOKS)?.ok_or("missing Books state")?;
+    assert_eq!(state["current"]["title"], "Islands");
+    assert_eq!(state["current"]["chapter"], "Section 1");
+    assert_eq!(state["current"]["position"], 0);
+    assert_eq!(state["current"]["text"], "First");
+    for (id, expected) in [("book-chapter", "Section 1 · 1 / 2"), ("book-passage", "First")] {
+        let scene = app.scene();
+        let node = scene.find_by_public_id(id).ok_or(id)?;
+        assert_eq!(scene.text_content(node), expected);
+    }
+    assert!(index.is_file());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires current npm debug Foundation artifacts; build --foundation --profile=debug first"]
 fn compiled_books_exports_saved_legacy_snapshot_as_exact_bytes() -> Result<(), String> {
+    const LEGACY_TEXT: &str = "第一行\r\n第二行 e\u{301} 🙂";
+    check_legacy_export(LEGACY_TEXT)?;
+    // Previous Books direct export accepted this saved quotation, even though
+    // it is too large for the separate Board-document transport.
+    let old_large_excerpt = LEGACY_TEXT.repeat((512 * 1024) / LEGACY_TEXT.len() + 1);
+    check_legacy_export(&old_large_excerpt)
+}
+
+fn check_legacy_export(text: &str) -> Result<(), String> {
     let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
     let home = temp.path().join("home");
     let spaces = Workspace::native_spaces(home.clone(), temp.path().join("system"))?;
@@ -47,7 +150,7 @@ fn compiled_books_exports_saved_legacy_snapshot_as_exact_bytes() -> Result<(), S
         "chapter": "旧章",
         "passage": 1,
         "revision": revision,
-        "text": "第一行\r\n第二行 e\u{301} 🙂",
+        "text": text,
     });
     let index = business.join("books.json");
     let legacy = json!({
@@ -64,7 +167,7 @@ fn compiled_books_exports_saved_legacy_snapshot_as_exact_bytes() -> Result<(), S
     assert_eq!(state["excerpts"][0]["text"], excerpt["text"]);
     input(&mut app, &mut runtime, "book-export", "click", Value::Null)?;
     let expected = format!(
-        "第一行\r\n第二行 e\u{301} 🙂\n\n— 旧书 \"原题\" 🙂 · 旧章 · passage 1 · SHA-256 {revision}\n"
+        "{text}\n\n— 旧书 \"原题\" 🙂 · 旧章 · passage 1 · SHA-256 {revision}\n"
     );
     let digest = sha256_hex(expected.as_bytes());
     let relative = format!("Documents/books/excerpt-{}.md", &digest[..12]);

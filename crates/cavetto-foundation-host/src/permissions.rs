@@ -70,7 +70,6 @@ fn provider_script(
             ["create", 2, "element", "button", ""],
             ["attr", 2, "id", role], ["event", 2, "click", true], ["insert", 1, 2, null]
         ];
-        if (role === "books") batch.push(["attr", 2, "data-books-excerpt-export", "v1"]);
         if (role === "shell") batch.push(
             ["create", 3, "element", "column", ""],
             ["attr", 3, "id", "app-surface"], ["insert", 1, 3, null]);

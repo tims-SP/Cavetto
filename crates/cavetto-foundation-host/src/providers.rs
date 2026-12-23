@@ -722,7 +722,19 @@ pub(super) struct StoredExcerpt {
     revision: String,
 }
 
+pub(super) const BOOK_EXPORT_PROBE_PREFIX: &str = "Cavetto Books export probe\n";
+
 impl StoredExcerpt {
+    pub(super) fn export_probe() -> Value {
+        Self {
+            title: String::new(),
+            chapter: String::new(),
+            passage: 1,
+            text: BOOK_EXPORT_PROBE_PREFIX.trim_end_matches('\n').into(),
+            revision: "0".repeat(64),
+        }.export_message()
+    }
+
     pub(super) fn export_message(&self) -> Value {
         json!({"type": "book_export_excerpt", "value": {
             "title": self.title,
