@@ -5,6 +5,8 @@
 mod access;
 mod artifact;
 #[cfg(not(target_os = "wasi"))]
+mod mounted;
+#[cfg(not(target_os = "wasi"))]
 pub use access::AppAccessReview;
 #[cfg(not(target_os = "wasi"))]
 pub use cavetto_capability_gateway::{AccessChange, AccessOrigin};

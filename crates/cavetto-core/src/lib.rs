@@ -160,10 +160,16 @@ impl Hash for Subject {
 #[cfg(not(target_os = "wasi"))]
 struct Running {
     subject: Subject,
-    lifetime: Arc<()>,
+    origin: RunningOrigin,
     gateway: Arc<AppGateway>,
     manifest: Option<Manifest>,
     owner: execution::Owner,
+}
+
+#[cfg(not(target_os = "wasi"))]
+enum RunningOrigin {
+    Core(Arc<()>),
+    Runtime(Arc<app::InstalledApp>),
 }
 
 /// Host control plane. This slice runs one live instance per installation.
@@ -290,7 +296,7 @@ impl Core {
         app: &str,
         bind: impl FnOnce(&install::Release) -> Result<(), String>,
     ) -> Result<Subject, String> {
-        if self.running.contains_key(app) {
+        if self.running.contains_key(app) || self.store.has_live_launch(app) {
             return Err("app is already active".into());
         }
         let trial = self.store.begin_activation(app)?;
@@ -336,6 +342,9 @@ impl Core {
         bind: impl FnOnce(&install::Release) -> Result<(), String>,
     ) -> Result<Subject, String> {
         self.gateway(who)?;
+        if matches!(self.running[who.app()].origin, RunningOrigin::Runtime(_)) {
+            return Err("registered runtime must reload through its host".into());
+        }
         let (release, manifest) = self.prepare(who.app(), bind)?;
         self.close(who.app());
         self.launch(release, manifest, who.instance.clone())
@@ -358,6 +367,16 @@ impl Core {
                 .map(|m| m.capabilities.as_slice())
                 .unwrap_or_default(),
         )?);
+        self.register_running(subject, gateway, manifest, RunningOrigin::Core(lifetime))
+    }
+
+    fn register_running(
+        &mut self,
+        subject: Subject,
+        gateway: Arc<AppGateway>,
+        manifest: Option<Manifest>,
+        origin: RunningOrigin,
+    ) -> Result<Subject, String> {
         let owner = execution::Owner::start(
             subject.clone(),
             gateway.clone(),
@@ -373,7 +392,7 @@ impl Core {
             subject.app.clone(),
             Running {
                 subject: subject.clone(),
-                lifetime,
+                origin,
                 gateway,
                 owner,
                 manifest,
@@ -385,6 +404,7 @@ impl Core {
     pub fn subject(&self, app: &str) -> Result<Subject, String> {
         self.running
             .get(app)
+            .filter(|a| a.subject.is_live())
             .map(|a| a.subject.clone())
             .ok_or_else(|| format!("{app} is not active"))
     }
@@ -393,7 +413,7 @@ impl Core {
     pub fn gateway(&self, subject: &Subject) -> Result<&AppGateway, String> {
         self.running
             .get(subject.app())
-            .filter(|a| &a.subject == subject)
+            .filter(|a| &a.subject == subject && a.subject.is_live())
             .map(|a| a.gateway.as_ref())
             .ok_or_else(|| "foreign or retired generation".into())
     }
@@ -673,7 +693,7 @@ impl Core {
     pub fn close(&mut self, app: &str) -> bool {
         let Some(Running {
             subject,
-            lifetime,
+            origin,
             gateway,
             owner,
             ..
@@ -681,12 +701,19 @@ impl Core {
         else {
             return false;
         };
-        drop(lifetime);
+        let runtime_launch = match origin {
+            RunningOrigin::Core(lifetime) => {
+                drop(lifetime);
+                None
+            }
+            RunningOrigin::Runtime(launch) => Some(launch),
+        };
         drop(owner);
         self.presentation.retire(&subject);
         self.exchange.retire(&subject);
         self.tasks.retire(&subject);
         gateway.shutdown();
+        drop(runtime_launch);
         true
     }
 }
