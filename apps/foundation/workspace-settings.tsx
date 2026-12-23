@@ -298,7 +298,7 @@ function MoreSettings(props: SettingsProps) {
 }
 
 export function Settings(props: SettingsProps) {
-  const attachment = createSettingsAttachment();
+  const attachment = createSettingsAttachment(() => props.state.workspace);
   const active = () => props.state.workspace?.theme || "dark";
   function chooseTheme(next: Theme) {
     // A failed read can leave the fallback theme active. Allow an explicit retry.

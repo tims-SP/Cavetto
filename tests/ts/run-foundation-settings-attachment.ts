@@ -26,6 +26,7 @@ Object.assign(globalThis, {
 });
 const { bindRuntimeFileDrop } = await import(pathToFileURL("platforms/web/cavetto-web-runtime.js").href);
 hooks.deregister();
+const { createShellFileDrop } = await import(pathToFileURL("platforms/web/cavetto-foundation.js").href);
 
 class DropElement extends EventTarget {
   children: DropElement[] = [];
@@ -72,50 +73,72 @@ async function host() {
       }
     },
   });
-  let scope = new AbortController();
-  let generation = 0;
-  const queued: Take[] = [];
+  const lifetime = new AbortController();
+  let actor = new AbortController();
+  let wakes = 0;
   let reject = false;
-  async function bind() {
-    scope.abort();
-    scope = new AbortController();
-    const target = { appId: "settings", instance: "A", generation: ++generation };
-    await bindRuntimeFileDrop({
-      zone, scope: { ...target, signal: scope.signal },
-      dispatch(actual: Target, take: Take) {
-        assert.deepEqual(actual, target);
-        queued.push(take);
-        if (reject) return Promise.reject(Error("rejected turn"));
-      },
-    });
+  const binding = createShellFileDrop({ zone, signal: lifetime.signal }, () => {
+    wakes++;
+    if (reject) return Promise.reject(Error("rejected turn"));
+  });
+  function prepare() {
+    return binding.prepare(actor) as Target;
   }
-  await bind();
-  async function select(action: "allow" | "cancel" | "reject", name = "report.json") {
+  function replace() {
+    actor.abort();
+    actor = new AbortController();
+  }
+  function prompt(name = "report.json") {
     const file = new File([Uint8Array.of(9, 7)], name);
     const transfer = { dataTransfer: { types: ["Files"], files: [file] } };
     const before = reads;
     reading = undefined;
-    reject = action === "reject";
+
     zone.fire("dragenter", transfer);
     zone.fire("drop", transfer);
     const dialog = body.children.at(-1);
     assert.ok(dialog?.open);
     assert.equal(reads, before);
-    const button = dialog.children[action === "cancel" ? 2 : 1];
-    assert.ok(button);
-    button.fire("click", { button: 0 });
-    await reading;
+    const [, allow, cancel] = dialog.children;
+    assert.ok(allow && cancel);
+    return {
+      async allow() { allow.fire("click", { button: 0 }); await reading; },
+      cancel() { cancel.fire("click"); },
+    };
+  }
+  const take = () => binding.take(actor) as ReturnType<Take>;
+  async function select(action: "allow" | "cancel" | "reject", name = "report.json") {
+    const before = reads;
+    reject = action === "reject";
+    const pending = prompt(name);
+    if (action === "cancel") pending.cancel();
+    else await pending.allow();
     assert.equal(reads, before + Number(action !== "cancel"));
-    const take = queued.shift();
-    assert.equal(Boolean(take), action !== "cancel");
-    const message = take?.();
-    assert.equal(take?.(), undefined);
+    const message = take();
+    assert.equal(take(), undefined);
     return message;
   }
-  return { bind, select, dispose: () => scope.abort() };
+  async function legacy() {
+    const controller = new AbortController();
+    let pending: Take | undefined;
+    await bindRuntimeFileDrop({
+      zone, scope: { appId: "settings", instance: "A", generation: 1, signal: controller.signal },
+      dispatch(_target: Target, take: Take) { pending = take; },
+    });
+    await prompt().allow();
+    assert.ok(pending);
+    const message = pending();
+    controller.abort();
+    assert.ok(message);
+    return message;
+  }
+  return {
+    prepare, replace, activate: binding.activate, retire: binding.retire, select, prompt, take, legacy,
+    counts: () => [reads, wakes], dispose: () => lifetime.abort(),
+  };
 }
 
-function shell(bundle: string) {
+async function shell(bundle: string, adapter: Awaited<ReturnType<typeof host>>) {
   const { file, source } = debugBundle(bundle);
   const operations: unknown[][] = [];
   const scene = vm.createContext({
@@ -124,22 +147,25 @@ function shell(bundle: string) {
   });
   vm.runInContext(source, scene, { filename: file });
   const receive = scene.__cavettoReceive;
-  function navigate(section: string) {
+  async function navigate(section: string) {
+    if (section !== "settings") adapter.retire();
+    const fileDrop = section === "settings" ? adapter.prepare() : undefined;
     receive({ type: "state", value: {
       selected: "home", skin: bundle === "shell" ? "columns" : "deck", rail: false,
-      workspace: { section, platform: "web", theme: "dark", apps: [], installed: [], tasks: [] },
+      workspace: { section, fileDrop, platform: "web", theme: "dark", apps: [], installed: [], tasks: [] },
     } });
     scene.__cavettoTick();
+    if (fileDrop) await adapter.activate();
     operations.length = 0;
   }
   function drop(message: object, expected: boolean) {
     operations.length = 0;
-    const result = receive(message);
+    const result = receive(structuredClone(message));
     scene.__cavettoTick();
     if (!expected) assert.equal(operations.length, 0, "rejection must not repaint Settings");
     assert.equal(result, String(expected), bundle);
   }
-  navigate("settings");
+  await navigate("settings");
   return { scene, receive, navigate, drop, operations };
 }
 
@@ -147,7 +173,9 @@ for (const bundle of ["shell", "shell-deck"]) {
   test(bundle + " accepts the current approved drop once and preserves pending actions", async t => {
     const adapter = await host();
     t.after(adapter.dispose);
-    const { scene, receive, navigate, drop, operations } = shell(bundle);
+    const raw = await adapter.legacy();
+    const { scene, receive, navigate, drop, operations } = await shell(bundle, adapter);
+    drop(raw, false);
     assert.equal(await adapter.select("cancel"), undefined);
     assert.equal(await adapter.select("reject"), undefined);
     assert.equal(operations.length, 0);
@@ -167,11 +195,11 @@ for (const bundle of ["shell", "shell-deck"]) {
     }
     drop({ type: "file.drop", value: approved }, false);
     assert.throws(() => receive({ type: "unknown" }), /Invalid message/);
-    navigate("activity");
     const misplaced = await adapter.select("allow");
+    await navigate("activity");
     assert.ok(misplaced);
     drop(misplaced, false);
-    navigate("settings");
+    await navigate("settings");
     drop(approved, false);
     drop(misplaced, false);
     const fresh = await adapter.select("allow");
@@ -185,18 +213,62 @@ for (const bundle of ["shell", "shell-deck"]) {
     assert.equal(scene.__cavettoReceive, replacement);
   });
 
+  test(bundle + " closing A leaves reopened B pending until its own approval", async t => {
+    const adapter = await host();
+    t.after(adapter.dispose);
+    const { navigate, drop, operations } = await shell(bundle, adapter);
+    const a = adapter.prompt();
+    await navigate("activity");
+    await navigate("settings");
+    const b = adapter.prompt();
+    await a.allow();
+    assert.deepEqual(adapter.counts(), [0, 0]);
+    assert.equal(adapter.take(), undefined);
+    assert.equal(operations.length, 0);
+    await b.allow();
+    await b.allow();
+    assert.deepEqual(adapter.counts(), [1, 1]);
+    const result = adapter.take();
+    assert.ok(result);
+    drop(result, true);
+    drop(result, false);
+    assert.equal(adapter.take(), undefined);
+    const c = adapter.prompt();
+    adapter.dispose();
+    await c.allow();
+    assert.deepEqual(adapter.counts(), [1, 1]);
+  });
+
+  test(bundle + " a shell replacement retires an approved, queued take", async t => {
+    const adapter = await host();
+    t.after(adapter.dispose);
+    await shell(bundle, adapter);
+    await adapter.prompt().allow();
+    assert.deepEqual(adapter.counts(), [1, 1]);
+    adapter.replace();
+    const next = await shell(bundle === "shell" ? "shell-deck" : "shell", adapter);
+    assert.equal(adapter.take(), undefined);
+    assert.equal(next.operations.length, 0);
+    const fresh = await adapter.select("allow");
+    assert.ok(fresh);
+    next.drop(fresh, true);
+  });
+
   for (const change of ["remount", "generation", "newer request"]) {
     test(bundle + " rejects a taken receipt after " + change, async t => {
       const adapter = await host();
       t.after(adapter.dispose);
-      const { navigate, drop } = shell(bundle);
+      const { navigate, drop } = await shell(bundle, adapter);
       const late = await adapter.select("allow");
       assert.ok(late);
       if (change === "remount") {
-        navigate("activity");
-        navigate("settings");
+        await navigate("activity");
+        await navigate("settings");
       }
-      if (change === "generation") await adapter.bind();
+      if (change === "generation") {
+        adapter.replace();
+        await navigate("settings");
+      }
       if (change === "newer request") {
         const newer = await adapter.select("allow", "new.json");
         assert.ok(newer);

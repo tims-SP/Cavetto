@@ -20,56 +20,10 @@ import initWasm, {
   cavetto_web_render_stats,
 } from "/pkg/cavetto_rune_web_host.js";
 
-/**
- * Bind a host-owned drop zone for one authorized, focused application instance.
- * Abort the scope before moving focus, revoking access or replacing the instance.
- * Dispatch takes the message inside the captured instance's queued turn.
- * It may return the promise for that turn so rejected turns release the file.
- */
-export async function bindRuntimeFileDrop({zone, scope, dispatch, maxBytes = 64 * 1024}) {
-  const {appId, instance, generation, signal} = scope;
-  if (typeof appId !== "string" || !appId || typeof instance !== "string" || !instance ||
-      !Number.isSafeInteger(generation) || generation < 1 || !(signal instanceof AbortSignal) ||
-      typeof dispatch !== "function" || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 64 * 1024) {
-    throw Error("Invalid file drop scope");
-  }
-  if (signal.aborted) return;
-  const {bindFileDrop} = await import("./cavetto-file-drop.js");
-  if (signal.aborted) return;
-
-  const target = Object.freeze({appId, instance, generation});
-  const document = zone.ownerDocument;
-  let queued;
-  const binding = bindFileDrop({
-    zone, maxBytes,
-    recipient: () => signal.aborted ? undefined : target,
-    deliver(_target, file) {
-      const id = {};
-      queued = {id, file};
-      const take = () => {
-        if (signal.aborted || queued?.id !== id) return;
-        const {name, bytes} = queued.file;
-        queued = undefined;
-        if (document.visibilityState !== "visible") return;
-        return {type:"file.drop", name, bytes:Array.from(new Uint8Array(bytes))};
-      };
-      const release = () => { if (queued?.id === id) queued = undefined; };
-      try {
-        const turn = dispatch(target, take);
-        if (typeof turn?.then === "function") void Promise.resolve(turn).then(release, release);
-      } catch {
-        release();
-      }
-    },
-  });
-  signal.addEventListener("abort", () => {
-    queued = undefined;
-    binding.dispose();
-  }, {once:true});
-  document.defaultView.addEventListener("pagehide", () => { queued = undefined; }, {signal});
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") queued = undefined;
-  }, {signal});
+// Keep the public Preview adapter without shipping the Preview controller in the site.
+export async function bindRuntimeFileDrop(options) {
+  const host = await import("./cavetto-foundation.js");
+  return host.bindRuntimeFileDrop(options);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -2,16 +2,37 @@
 import { createSignal, onCleanup } from "solid-js";
 
 type Receiver = NonNullable<typeof globalThis.__cavettoReceive>;
-const mounted = new WeakMap<Receiver, (name: string, size: number) => void>();
+interface Target {
+  appId: "settings";
+  instance: string;
+  generation: number;
+}
+
+function isTarget(value: unknown): value is Target {
+  return !!value && typeof value === "object" && "appId" in value && value.appId === "settings" &&
+    "instance" in value && typeof value.instance === "string" && value.instance.length > 0 &&
+    "generation" in value && typeof value.generation === "number" &&
+    Number.isSafeInteger(value.generation) && value.generation > 0;
+}
+
+const mounted = new WeakMap<Receiver, (target: Target, request: number, name: string, size: number) => boolean>();
 const attempted = new WeakSet<object>();
 
 /** Keep only the receipt for the lifetime of this Settings page. */
-export function createSettingsAttachment() {
+export function createSettingsAttachment(workspace: () => unknown) {
   const [receipt, setReceipt] = createSignal("");
   const receiver = globalThis.__cavettoReceive;
   if (receiver) {
-    const attach = (name: string, size: number) => {
+    let lastRequest = 0;
+    const attach = (target: Target, request: number, name: string, size: number) => {
+      const page = workspace();
+      if (!page || typeof page !== "object" || !("section" in page) || page.section !== "settings" ||
+          !("fileDrop" in page) || !isTarget(page.fileDrop) ||
+          page.fileDrop.instance !== target.instance || page.fileDrop.generation !== target.generation ||
+          request <= lastRequest) return false;
+      lastRequest = request;
       setReceipt(`Attached: ${name} (${size} ${size === 1 ? "byte" : "bytes"})`);
+      return true;
     };
     mounted.set(receiver, attach);
     onCleanup(() => {
@@ -28,7 +49,10 @@ export function receiveSettingsAttachment(receiver: Receiver, message: object): 
   attempted.add(message);
   if (receiver !== globalThis.__cavettoReceive) return false;
   const attach = mounted.get(receiver);
-  if (!attach || !("name" in message) || !("bytes" in message)) return false;
+  if (!attach || !("target" in message) || !isTarget(message.target) ||
+      !("request" in message) || typeof message.request !== "number" ||
+      !Number.isSafeInteger(message.request) || message.request < 1 ||
+      !("name" in message) || !("bytes" in message)) return false;
   const { name, bytes } = message;
   if (typeof name !== "string" || !name || name.length > 255 || name === "." || name === ".." ||
       /[\/\\:\p{Cc}\p{Cf}]/u.test(name) || !Array.isArray(bytes) ||
@@ -36,6 +60,5 @@ export function receiveSettingsAttachment(receiver: Receiver, message: object): 
   for (const byte of bytes) {
     if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false;
   }
-  attach(name, bytes.length);
-  return true;
+  return attach(message.target, message.request, name, bytes.length);
 }
