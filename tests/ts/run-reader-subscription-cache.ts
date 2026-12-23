@@ -100,4 +100,92 @@ assert.equal(reads, beforeRevokeReads);
 assert.equal(withSubscriptionCache(revoked, reopened, idle, restored), reopened);
 assert.deepEqual(readSubscriptionCache(consent, reopened, idle, port), restored);
 assert.equal(writes, 2);
+failWrite = false;
+const appIntent = {sourceId: a.sourceId, sourceVersion: a.url, requestId: "app-result-a"};
+const appActive = active(a, appIntent.requestId);
+const appPending = mergeOnlineSubscriptions(reopened,
+  {...frame(appActive, b), reviewResultOwner: "reader"}, retired, reviewRows(appActive, b),
+  {intent: appIntent, savedRevisions: restored});
+const appResult = {...appIntent, status: "succeeded",
+  articles: [{id: "same-article", title: "App review", pages: ["Reader committed body"]}],
+};
+const settle = (state: OnlineSubscriptionState, reviewResult: unknown, intent = appIntent) =>
+  mergeOnlineSubscriptions(state, {...frame(a, b), reviewResult}, retired, idle, {intent, savedRevisions: restored});
+for (const rejected of [
+  {...appResult, sourceId: b.sourceId},
+  {...appResult, sourceVersion: "local-feed:a/replaced"},
+  {...appResult, requestId: "older-request"},
+  {...appResult, revision: 500},
+]) {
+  const next = settle(appPending, rejected);
+  readSubscriptionCache(consent, next, idle, port);
+  assert.equal(next.reviewRequests?.get(a.sourceId)?.requestId, appIntent.requestId);
+  assert.equal(writes, 2, "an unrelated or malformed result must not write");
+}
+const legacy = mergeOnlineSubscriptions(undefined, {...frame(a, b), reviewResult: appResult}, retired);
+assert.equal(legacy.sources[0]?.revision, null, "a legacy frame may not enable local result handling");
+const legacyEcho = mergeOnlineSubscriptions(appPending, frame(success(appActive, 500, "Host echo"), b),
+  retired, idle, {intent: appIntent});
+assert.equal(legacyEcho.sources[0]?.revision, null, "a legacy echo may not advance the opted-in Reader");
+assert.equal(legacyEcho.committedSources?.size, 0);
+
+const appCommitted = settle(legacyEcho, appResult);
+assert.equal(appCommitted.sources[0]?.revision, 2, "Reader advances from the stored revision");
+assert.equal(appCommitted.sources[0]?.articles[0]?.pages[0], "Reader committed body");
+assert.equal(appCommitted.committedSources?.size, 1);
+readSubscriptionCache(consent, appCommitted, idle, port);
+assert.equal(writes, 3);
+const replay = settle(appCommitted, appResult);
+assert.equal(replay.committedSources?.size, 0);
+assert.equal(replay.sources[0]?.revision, 2);
+readSubscriptionCache(consent, replay, idle, port);
+assert.equal(writes, 3, "the same terminal result must not commit twice");
+
+const cancelledIntent = {...appIntent, requestId: "app-cancelled"};
+const nextActive = active(a, cancelledIntent.requestId);
+const nextPending = mergeOnlineSubscriptions(appCommitted, frame(nextActive, b), retired, reviewRows(nextActive, b),
+  {intent: cancelledIntent});
+retired.set(a.sourceId, new Set([cancelledIntent.requestId]));
+const late = {...appResult, requestId: cancelledIntent.requestId, articles: [{id: "late", title: "Late", pages: ["Late"]}]};
+const afterCancel = settle(nextPending, late, cancelledIntent);
+readSubscriptionCache(consent, afterCancel, idle, port);
+assert.equal(afterCancel.sources[0]?.articles[0]?.pages[0], "Reader committed body");
+assert.equal(afterCancel.sources[0]?.revision, 2);
+assert.equal(afterCancel.committedSources?.size, 0);
+assert.equal(writes, 3, "a retired request may not overwrite the saved body");
+
+const revokedIntent = {...appIntent, requestId: "app-revoked"};
+const revokedActive = active(a, revokedIntent.requestId);
+const beforeSourceRevoke = mergeOnlineSubscriptions(afterCancel, frame(revokedActive, b), retired, reviewRows(revokedActive, b),
+  {intent: revokedIntent});
+const afterSourceRevoke = mergeOnlineSubscriptions(beforeSourceRevoke, {...frame(a, b), reviewResult: {...late, ...revokedIntent}},
+  retired, idle);
+assert.equal(afterSourceRevoke.sources[0]?.revision, 2);
+assert.equal(afterSourceRevoke.committedSources?.size, 0);
+readSubscriptionCache(consent, afterSourceRevoke, idle, port);
+assert.equal(writes, 3, "revocation without a current intent may not write");
+
+const declined = new Map(idle).set(a.sourceId, {sourceId: a.sourceId, url: a.url, phase: "declined"});
+const cold = mergeOnlineSubscriptions(undefined, {...frame(a, b), reviewResultOwner: "reader"}, retired, declined);
+const privateCopy = readSubscriptionCache(consent, cold, declined, port);
+assert.equal(privateCopy.get(a.sourceId)?.articles[0]?.pages[0], "Reader committed body");
+assert.equal(privateCopy.get(b.sourceId)?.articles[0]?.pages[0], "Source B body");
+assert.equal(writes, 3, "reopening after declining source access is read-only");
+
+const bIntent = {sourceId: b.sourceId, sourceVersion: b.url, requestId: "new-b"};
+const bLive = active(b, bIntent.requestId);
+const concurrent = mergeOnlineSubscriptions(afterCancel, {...frame(a, bLive), reviewResult: late},
+  retired, reviewRows(a, bLive), {intent: bIntent, savedRevisions: privateCopy});
+assert.equal(concurrent.reviewRequests?.get(b.sourceId)?.requestId, bIntent.requestId,
+  "A's late result may not drop B's first active frame");
+assert.equal(concurrent.sources[0]?.articles[0]?.pages[0], "Reader committed body");
+readSubscriptionCache(consent, concurrent, reviewRows(a, bLive), port);
+assert.equal(writes, 3);
+const bResult = {...appResult, ...bIntent, articles: [{id: "new-b-body", title: "B", pages: ["B committed body"]}]};
+const bCommitted = mergeOnlineSubscriptions(concurrent, {...frame(a, b), reviewResult: bResult},
+  retired, idle, {intent: bIntent, savedRevisions: privateCopy});
+assert.equal(bCommitted.sources[1]?.articles[0]?.pages[0], "B committed body");
+assert.equal(bCommitted.sources[0]?.articles[0]?.pages[0], "Reader committed body");
+readSubscriptionCache(consent, bCommitted, idle, port);
+assert.equal(writes, 4, "only B's current result may write");
 console.log("Reader source cache permission projection, request matching and reopen isolation passed (TS data port)");

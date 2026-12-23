@@ -32,10 +32,21 @@ export interface OnlineSubscriptions {
 }
 
 type ActiveReview = Extract<ResourceReviewSource, { phase: "refreshing" }>;
+type SavedRevision = Pick<OnlineSubscriptionSource, "url" | "revision">;
+export type SubscriptionReviewIntent = { sourceId: string; sourceVersion: string; requestId: string };
+interface SubscriptionReviewCommit {
+  intent?: SubscriptionReviewIntent;
+  savedRevisions?: ReadonlyMap<string, SavedRevision>;
+}
+type ReviewResult = SubscriptionReviewIntent & (
+  | { status: "failed" }
+  | { status: "succeeded"; articles: readonly SubscriptionArticle[] }
+);
 
 export interface OnlineSubscriptionState extends OnlineSubscriptions {
   readonly reviewRequests?: ReadonlyMap<string, ActiveReview>;
   readonly committedSources?: ReadonlySet<OnlineSubscriptionSource>;
+  readonly readerOwnsReviewResults?: boolean;
 }
 
 export type OnlineSubscriptionAction =
@@ -85,8 +96,8 @@ function uniqueArticles(articles: readonly SubscriptionArticle[]): readonly Subs
   return byId.size === articles.length ? articles : [...byId.values()];
 }
 
-// The Host owns the registry, consent, and committed content. Only rows with
-// an unambiguous source identity can become Reader controls.
+// Only rows with an unambiguous registration can become Reader controls.
+// Older Hosts also send their committed content through this projection.
 export function readOnlineSubscriptions(
   value: unknown,
   recoverConflict?: (source: OnlineSubscriptionSource) => OnlineSubscriptionSource | undefined,
@@ -111,6 +122,22 @@ export function readOnlineSubscriptions(
   return { available: value.available, sources: uniqueSources };
 }
 
+// Results arrive on the existing private state channel. sourceVersion is the
+// exact versioned registration identifier from the trusted Host, not a path.
+function readReviewResult(value: unknown): ReviewResult | undefined {
+  if (!isRecord(value) || !isId(value.sourceId) || !isId(value.sourceVersion) || !isId(value.requestId)) return;
+  const { sourceId, sourceVersion, requestId } = value;
+  const fields = Object.keys(value).length;
+  if (value.status === "failed" && fields === 4) return { sourceId, sourceVersion, requestId, status: "failed" };
+  if (value.status === "succeeded" && fields === 5 && Array.isArray(value.articles) && value.articles.every(isArticle)) {
+    return { sourceId, sourceVersion, requestId, status: "succeeded", articles: value.articles };
+  }
+}
+
+function matchesReview(intent: SubscriptionReviewIntent | undefined, source: OnlineSubscriptionSource, requestId: string) {
+  return intent?.sourceId === source.sourceId && intent.sourceVersion === source.url && intent.requestId === requestId;
+}
+
 function retainContent(current: OnlineSubscriptionSource, previous: OnlineSubscriptionSource): OnlineSubscriptionSource {
   return { ...current, revision: previous.revision, articles: previous.articles };
 }
@@ -124,7 +151,13 @@ function mergeReviewedSubscriptions(
   input: unknown,
   retired: ReadonlyMap<string, ReadonlySet<string>>,
   reviews: ReadonlyMap<string, ResourceReviewSource> | undefined,
+  commit: SubscriptionReviewCommit | undefined,
 ): OnlineSubscriptionState {
+  // This private mode is selected once per Reader instance. An older or
+  // incomplete frame cannot switch the instance back to Host revisions.
+  const readerOwnsReviewResults = previous?.readerOwnsReviewResults === true
+    || (!!reviews && isRecord(input) && input.available === false && input.reviewResultOwner === "reader");
+  const result = readerOwnsReviewResults && isRecord(input) ? readReviewResult(input.reviewResult) : undefined;
   const previousSources = new Map(previous?.sources.map(source => [source.sourceId, source]));
   const reviewRequests = new Map<string, ActiveReview>();
   const committedSources = new Set<OnlineSubscriptionSource>();
@@ -139,6 +172,7 @@ function mergeReviewedSubscriptions(
     return request;
   }
   const current = readOnlineSubscriptions(input, source => {
+    if (readerOwnsReviewResults) return;
     const before = previousSources.get(source.sourceId);
     const pending = pendingReview(source, currentReview(source));
     if (before && pending && source.refresh === "succeeded" && source.requestId === pending.requestId
@@ -147,7 +181,7 @@ function mergeReviewedSubscriptions(
     }
   });
   if (previous && (!isRecord(input) || !Array.isArray(input.sources) || input.sources.length !== current.sources.length)) {
-    return { available: false, sources: previous.sources, reviewRequests };
+    return { available: false, sources: previous.sources, reviewRequests, readerOwnsReviewResults };
   }
   const sources = current.sources.map(source => {
     const prior = previousSources.get(source.sourceId);
@@ -157,15 +191,36 @@ function mergeReviewedSubscriptions(
       if (pending) reviewRequests.set(source.sourceId, pending);
       return prior;
     }
-    const before = prior?.url === source.url ? prior : { ...source, refresh: "idle" as const, requestId: null };
+    const initial = { ...source, refresh: "idle" as const, requestId: null };
+    const before = prior?.url === source.url ? prior
+      : readerOwnsReviewResults ? { ...initial, revision: null, articles: [] } : initial;
     const retiredIds = retired.get(source.sourceId);
     if (source.refresh === "refreshing" && review?.phase === "refreshing" && source.requestId === review.requestId
-      && !retiredIds?.has(review.requestId) && (before.refresh === "refreshing" || before.requestId !== review.requestId)) {
+      && !retiredIds?.has(review.requestId) && (before.refresh === "refreshing" || before.requestId !== review.requestId)
+      && (!readerOwnsReviewResults || matchesReview(commit?.intent, source, review.requestId))) {
       reviewRequests.set(source.sourceId, review);
       return retainContent(source, before);
     }
-    if (source.refresh === "idle") return retainContent(source, before);
     const pending = pendingReview(source, review);
+    if (readerOwnsReviewResults) {
+      if (!pending || retiredIds?.has(pending.requestId) || !matchesReview(commit?.intent, source, pending.requestId)) {
+        return before.refresh === "refreshing" ? { ...before, refresh: "idle" as const, requestId: null } : before;
+      }
+      if (!result || !matchesReview(result, source, pending.requestId) || review?.phase !== "idle") {
+        reviewRequests.set(source.sourceId, pending);
+        return before;
+      }
+
+      const articles = result.status === "succeeded" ? uniqueArticles(result.articles) : undefined;
+      const saved = commit?.savedRevisions?.get(source.sourceId);
+      const revision = Math.max(before.revision ?? 0, saved?.url === source.url ? saved.revision ?? 0 : 0) + 1;
+      const settled = { ...before, authorization: source.authorization, reviewId: source.reviewId, requestId: pending.requestId };
+      if (!articles?.length || !Number.isSafeInteger(revision)) return { ...settled, refresh: "failed" as const };
+      const committed = { ...settled, articles, revision, refresh: "succeeded" as const };
+      committedSources.add(committed);
+      return committed;
+    }
+    if (source.refresh === "idle") return retainContent(source, before);
     if (pending) {
       if (source.requestId === pending.requestId) {
         if (source.refresh === "failed" || source.refresh === "cancelled") return retainContent(source, before);
@@ -182,7 +237,7 @@ function mergeReviewedSubscriptions(
     }
     return before.refresh === "refreshing" ? { ...before, refresh: "idle" as const, requestId: null } : before;
   }).filter(source => source !== undefined);
-  return { available: current.available, sources, reviewRequests, committedSources };
+  return { available: current.available, sources, reviewRequests, committedSources, readerOwnsReviewResults };
 }
 
 // The first frame can restore committed data after reopening. Later frames
@@ -192,11 +247,12 @@ export function mergeOnlineSubscriptions(
   input: unknown,
   retired: ReadonlyMap<string, ReadonlySet<string>>,
   reviews?: ReadonlyMap<string, ResourceReviewSource>,
+  commit?: SubscriptionReviewCommit,
 ): OnlineSubscriptionState {
   // The versioned projection leaves legacy availability off. Once a V1
   // request is observed, dropping that projection must not re-enable V2.
   if (previous?.reviewRequests || (reviews && isRecord(input) && input.available === false)) {
-    return mergeReviewedSubscriptions(previous, input, retired, reviews);
+    return mergeReviewedSubscriptions(previous, input, retired, reviews, commit);
   }
   const sources = new Map(previous?.sources.map(source => [source.sourceId, source]));
   const current = readOnlineSubscriptions(input, source => {

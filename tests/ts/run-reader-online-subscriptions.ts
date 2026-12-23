@@ -91,7 +91,7 @@ const cached: OnlineSubscriptionSource = {...registered, revision: 1, articles: 
 const authorized: OnlineSubscriptionSource = {...cached, authorization: "authorized"};
 const prefix = "reader-online-north-";
 
-function project(onlineSubscriptions?: OnlineSubscriptions, resourceReview?: unknown) {
+function project(onlineSubscriptions?: OnlineSubscriptions & {reviewResult?: unknown; reviewResultOwner?: "reader"}, resourceReview?: unknown) {
   receive({type: "state", value: {articles, feed: {...feed, onlineSubscriptions, resourceReview}}});
 }
 function update(row?: OnlineSubscriptionSource, available = true) {
@@ -172,7 +172,78 @@ function checkResourceReviewResults() {
   assert.equal(text(prefix + "refresh-state"), "Refresh cancelled");
 }
 
+function checkReaderOwnedResult() {
+  ({receive, dispatch, tick} = mountReader());
+  const a = {...cached, url: "local-feed:north/1"};
+  const b = {
+    ...cached, sourceId: "south", url: "local-feed:south/1",
+    articles: [{id: "south-saved", title: "South", pages: ["South saved"]}],
+  };
+  const projectReview = (requestId?: string, reviewResult?: unknown, readerOwned = true) => {
+    const row = requestId ? {...a, refresh: "refreshing" as const, requestId} : a;
+    project({available: false, sources: [row, b], ...(readerOwned && {reviewResultOwner: "reader" as const}),
+      ...(reviewResult === undefined ? {} : {reviewResult})}, {
+      version: 1,
+      sources: [
+        requestId
+          ? {sourceId: a.sourceId, url: a.url, phase: "refreshing", requestId}
+          : {sourceId: a.sourceId, url: a.url, phase: "idle"},
+        {sourceId: b.sourceId, url: b.url, phase: "idle"},
+      ],
+    });
+    tick();
+  };
+  const result = (requestId: string, body: string) => ({
+    sourceId: a.sourceId, sourceVersion: a.url, requestId, status: "succeeded",
+    articles: [{id: "saved", title: "Reviewed", pages: [body]}],
+  });
+  const begin = (sequence: number) => {
+    const requestId = "reader-review-" + sequence;
+    click(prefix + "review", action("review_subscription", {requestId}));
+    return requestId;
+  };
+  projectReview(undefined, undefined, false); // an already saved source from the old transport
+  projectReview();
+  click("reader-source-menu");
+  click(prefix + "read-saved");
+
+  const early = begin(1);
+  click("reader-open-feed", {action: "open_feed"});
+  projectReview(early);
+  projectReview(undefined, result(early, "Unexpected old request after reselecting"));
+  assert.equal(text("reader-online-article-body"), "Cached page");
+
+  const cancelled = begin(2);
+  projectReview(cancelled);
+  click(prefix + "cancel", action("cancel_subscription_refresh", {requestId: cancelled}));
+  projectReview(undefined, result(cancelled, "Unexpected cancelled result"));
+  assert.equal(text("reader-online-article-body"), "Cached page");
+
+  const revoked = begin(3);
+  projectReview(revoked);
+  click(prefix + "revoke", action("revoke_subscription"));
+  projectReview(undefined, result(revoked, "Unexpected revoked result"));
+  assert.equal(text("reader-online-article-body"), "Cached page");
+
+  const switched = begin(4);
+  projectReview(switched);
+  click("reader-online-south-read-saved");
+  projectReview(undefined, result(switched, "Unexpected old source"));
+  assert.equal(text("reader-online-article-body"), "South saved");
+  click(prefix + "read-saved");
+  assert.equal(text("reader-online-article-body"), "Cached page");
+
+  const accepted = begin(5);
+  projectReview(accepted);
+  projectReview(undefined, result(accepted, "Reader-owned result"));
+  assert.equal(text("reader-online-article-body"), "Reader-owned result");
+  assert.equal(text(prefix + "refresh-state"), "Refresh complete");
+  projectReview(undefined, result(accepted, "Unexpected replay"));
+  assert.equal(text("reader-online-article-body"), "Reader-owned result");
+}
+
 checkResourceReviewResults();
+checkReaderOwnedResult();
 if (process.argv.includes("--resource-review-results")) {
   console.log("Reader v1 result matching and source isolation passed (compiled component)");
   process.exit(0);

@@ -3,12 +3,12 @@ import { start, Heading, Action, searchKey, theme } from "./app.tsx";
 import { FilterSummary, ReadingSize, WorkList } from "./work-list.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
-import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, flush, untrack } from "solid-js";
 
 import { planSubscriptions, type SubscriptionDirectory, type SubscriptionPreview } from "./reader-subscriptions.ts";
 import {
   mergeOnlineSubscriptions, type OnlineSubscriptionAction, type OnlineSubscriptionSource,
-  type OnlineSubscriptionState, type OnlineSubscriptions, type SubscriptionRefresh,
+  type OnlineSubscriptionState, type OnlineSubscriptions, type SubscriptionRefresh, type SubscriptionReviewIntent,
 } from "./reader-online-subscriptions.ts";
 import { readResourceReview, readerResourceReviewDeclaration, type ResourceReviewSource } from "./reader-resource-review.ts";
 import { readSubscriptionCache, withSubscriptionCache } from "./reader-subscription-cache.ts";
@@ -79,6 +79,9 @@ function OnlineSubscriptionPanel(props: {
   reading: OnlineReading;
   setReading: (update: (previous: OnlineReading) => OnlineReading) => void;
   retireRequest: (sourceId: string, requestId: string) => void;
+  retireOtherReviews: (sourceId?: string) => void;
+  beginReview: (source: OnlineSubscriptionSource) => string | undefined;
+  cancelReview: (sourceId: string) => void;
   isRequestRetired: (sourceId: string, requestId: string) => boolean;
   request: (action: string, data?: Record<string, unknown>) => void;
 }) {
@@ -99,7 +102,14 @@ function OnlineSubscriptionPanel(props: {
     flush();
     if (props.pending || !props.value.sources.includes(source)
       || props.resourceReview?.get(source.sourceId) !== review || review.url !== source.url) return;
-    if (action.action === "review_subscription" && !canReview(source, review)) return;
+    if (action.action === "review_subscription") {
+      if (!canReview(source, review)) return;
+      props.retireOtherReviews(source.sourceId);
+      const requestId = props.beginReview(source);
+      props.request(action.action, requestId ? {sourceId: source.sourceId, requestId} : {sourceId: source.sourceId});
+      return;
+    }
+    props.cancelReview(source.sourceId);
     if (review.phase === "refreshing") props.retireRequest(source.sourceId, review.requestId);
     const { action: name, ...data } = action;
     props.request(name, data);
@@ -121,6 +131,7 @@ function OnlineSubscriptionPanel(props: {
   function read(source: OnlineSubscriptionSource) {
     flush();
     if (!props.value.sources.includes(source) || !source.articles.length) return;
+    props.retireOtherReviews(source.sourceId);
     props.setReading(previous => ({ ...previous, sourceKey: subscriptionKey(source) }));
   }
   function move(binding: string, articleOffset: number, pageOffset: number) {
@@ -372,11 +383,36 @@ start<FeedState>({ articles: [] }, (state, request) => {
     }
     requests.add(requestId);
   }
-  const resourceReview = createMemo(() => readResourceReview(feed()?.resourceReview, readerResourceReviewDeclaration));
-  const onlineSubscriptions = createMemo<OnlineSubscriptionState>(previous =>
-    mergeOnlineSubscriptions(previous, feed()?.onlineSubscriptions, retiredSubscriptionRequests, resourceReview()));
   const storageConsent = () => feed()?.subscriptionStorage;
   const [cachedSubscriptions, setCachedSubscriptions] = createSignal<ReturnType<typeof readSubscriptionCache>>(new Map());
+  let reviewSequence = 0;
+  let reviewIntent: SubscriptionReviewIntent | undefined;
+  const resourceReview = createMemo(() => readResourceReview(feed()?.resourceReview, readerResourceReviewDeclaration));
+  const onlineSubscriptions = createMemo<OnlineSubscriptionState>(previous =>
+    mergeOnlineSubscriptions(previous, feed()?.onlineSubscriptions, retiredSubscriptionRequests, resourceReview(), {
+      ...(reviewIntent && {intent: reviewIntent}), savedRevisions: untrack(cachedSubscriptions),
+    }));
+  function retireOtherReviews(sourceId?: string) {
+    if (reviewIntent?.sourceId !== sourceId) reviewIntent = undefined;
+    for (const [activeSource, active] of onlineSubscriptions().reviewRequests ?? []) {
+      if (activeSource !== sourceId) retireSubscriptionRequest(activeSource, active.requestId);
+    }
+  }
+  function beginReview(source: OnlineSubscriptionSource) {
+    if (!onlineSubscriptions().readerOwnsReviewResults) return;
+    const requestId = "reader-review-" + ++reviewSequence;
+    reviewIntent = {sourceId: source.sourceId, sourceVersion: source.url, requestId};
+    return requestId;
+  }
+  function cancelReview(sourceId: string) {
+    if (reviewIntent?.sourceId === sourceId) reviewIntent = undefined;
+  }
+  function openLocalFeed() {
+    flush();
+    if (sourceBusy()) return;
+    retireOtherReviews();
+    request("open_feed");
+  }
   createEffect(() => ({consent: storageConsent(), state: onlineSubscriptions(), reviews: resourceReview()}),
     ({consent, state, reviews}) => {
       setCachedSubscriptions(readSubscriptionCache(consent, state, reviews));
@@ -553,7 +589,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
           </Show>
           <Show when={feed()?.canOpen && !feed()?.upgrade && feed()?.source !== "override"}>
             <Action id="reader-open-feed" compact primary disabled={sourceBusy()}
-              onClick={() => request("open_feed")}>
+              onClick={openLocalFeed}>
               {feed()?.pending ? "Choosing file…" : feed()?.saveBusy ? "Saving…" : "Open feed"}
             </Action>
           </Show>
@@ -561,7 +597,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
           <OnlineSubscriptionPanel value={visibleSubscriptions()} resourceReview={resourceReview()}
             pending={sourceBusy()} request={request}
             reading={onlineReading()} setReading={setOnlineReading}
-            retireRequest={retireSubscriptionRequest}
+            retireRequest={retireSubscriptionRequest} retireOtherReviews={retireOtherReviews}
+            beginReview={beginReview} cancelReview={cancelReview}
             isRequestRetired={(sourceId, requestId) => retiredSubscriptionRequests.get(sourceId)?.has(requestId) === true} />
           <Show when={feedback()}>
             <label id="reader-feed-status" width="full" color={theme().ink}>{feedback()}</label>
