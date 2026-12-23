@@ -114,6 +114,71 @@ def exercise(browser, bundle, backend, app_formatter):
     print(backend, interface, "PASS legacy index, private notes, exact bytes, stable keys and repeat export")
 
 
+def exercise_selection(browser, bundle, backend):
+    # Independently composed substitute, not the original 51-byte report.
+    source = "# A heading\n\nShared body with **bold** words here.\n"
+    assert len(source.encode()) == 51
+    with browser.new_context() as context:
+        context.route("**/*", RECEIPT["serve"])
+        if backend == "IndexedDB":
+            context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
+        page = context.new_page()
+        page.goto(RECEIPT["ORIGIN"])
+        args = dict(bundle=bundle, backend=backend, deny="")
+        page.evaluate(RECEIPT["OPEN"], args)
+        page.evaluate("""async files => {
+          for (const [name, text] of Object.entries(files))
+            await lib.writeHome(name, new TextEncoder().encode(text));
+        }""", {"same.txt": source, "same.md": source, "other.txt": "Other book"})
+
+        def save(name):
+            state = page.evaluate("name => requestImport(name)", name)
+            assert state["status"] == "Book imported", state
+            page.evaluate("click('book-excerpt')")
+            return state["current"]
+
+        def export(book):
+            snapshot = {key: book[key] for key in ("title", "chapter", "text", "revision")}
+            expected = (f'{book["text"]}\n\n— {book["title"]} · {book["chapter"]} · passage 1'
+                        f' · SHA-256 {book["revision"]}\n').encode()
+            page.evaluate("click('book-export')")
+            assert page.evaluate("audit.bookExports.at(-1)") == {
+                "snapshot": dict(snapshot, passage="1"), "text": expected.decode()}
+            receipt = page.evaluate("booksState.receipt")
+            assert receipt["status"] == "saved" and receipt["bytes"] == len(expected)
+            assert receipt["sha256"] == hashlib.sha256(expected).hexdigest()
+            assert bytes(page.evaluate("async path => [...new Uint8Array(await lib.readHome(path))]", receipt["file"])) == expected
+
+        txt = save("same.txt")
+        page.evaluate("click('book-remove')")
+        page.evaluate("click('book-remove-confirm')")
+        md = save("same.md")
+        assert txt["id"] == md["id"] and txt["revision"] != md["revision"]
+        assert (txt["text"], md["text"]) == ("# A heading", "A heading")
+        other = save("other.txt")
+        export(other)
+        page.evaluate("click('book-prev')")
+        page.evaluate("click('book-select')")
+        assert page.evaluate("booksState.current") == md
+        saved = page.evaluate("lib.read('books.json')")
+        assert [row["revision"] for row in saved["excerpts"]] == [txt["revision"], md["revision"], other["revision"]]
+        saved["annotations"][md["revision"]] = {"0": {"highlight": False, "note": "private note"}}
+        page.evaluate("index => lib.store('books.json', index)", saved)
+        page.reload()
+        reopened = page.evaluate(RECEIPT["OPEN"], args)
+        assert reopened["current"]["annotation"]["note"] == "private note"
+        assert page.evaluate("audit.bookExports") == []
+        export(md)
+        assert len(page.evaluate("audit.bookExports")) == 1
+        after = page.evaluate("lib.read('books.json')")
+        assert after["excerpts"] == saved["excerpts"] and after["annotations"] == saved["annotations"]
+        page.reload()
+        denied = page.evaluate(RECEIPT["OPEN"], dict(args, deny="books.json"))
+        assert not denied["current"] and not denied.get("excerpts")
+        assert page.evaluate("audit.denied.includes('books.json') && !audit.bookExports.length && !audit.writes.length")
+    print(backend, "PASS synthetic 51-byte TXT/MD, second book, reopen and exact current export")
+
+
 def bundle_from(dist):
     bundle = dict(source=(dist / "books.debug.js").read_text(encoding="utf-8"),
                   manifest=(dist / "books.debug.js.manifest.json").read_text(encoding="utf-8"))
@@ -132,6 +197,7 @@ def main():
     with sync_playwright() as pw, pw.chromium.launch(executable_path=args.executable) as browser:
         for backend in ("OPFS", "IndexedDB"):
             exercise(browser, bundle, backend, app_formatter=True)
+            exercise_selection(browser, bundle, backend)
             if legacy:
                 exercise(browser, legacy, backend, app_formatter=False)
 
