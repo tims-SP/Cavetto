@@ -214,6 +214,8 @@ fn reload(tx: &JsQueue, bundle: Bundle) -> Result<u64, String> {
 fn assert_rejects_old_input(tx: &JsQueue) {
     let (reply, result) = mpsc::channel();
     tx.send(JsCmd::DispatchEvents {
+        #[cfg(feature = "devtools")]
+        recording: None,
         native: false,
         generation: 1,
         events: vec![],
@@ -277,6 +279,8 @@ fn rejected_reload_keeps_committed_runtime_live_and_rejects_duplicate_generation
     assert!(!events.is_empty());
     let (reply, result) = mpsc::channel();
     tx.send(JsCmd::DispatchEvents {
+        #[cfg(feature = "devtools")]
+        recording: None,
         native: false,
         generation: 1,
         events,
@@ -494,4 +498,195 @@ fn a_paused_owner_does_not_block_a_sibling_and_services_detach_out_of_band() {
     let _id = suspend();
     drop(paused);
     assert!(!runtime.debugger.has_active_pause());
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn explicit_sdk_recording_uses_native_owner_turn_and_coherent_cpu_capture() {
+    use cavetto_rune_host_renderer::RuneUiBackend;
+    use cavetto_scene_mutation::{
+        contract::BoundsRect,
+        ui_backend::{build_dispatch_chain, UiDispatchResult, UiEventSink},
+    };
+    use serde_json::{json, Value};
+
+    const TEST: &str = "explicit_sdk_recording_uses_native_owner_turn_and_coherent_cpu_capture";
+    if isolated(TEST) {
+        return;
+    }
+
+    let root = std::path::PathBuf::from(std::env::var_os("CAVETTO_IR_CHILD_ROOT").unwrap());
+    // The project loader verifies these synthetic SDK bytes. No window, input
+    // device, control listener or existing app profile participates in the test.
+    std::fs::write(root.join("app.js"), "").unwrap(); // child-run marker
+    let source = r#"
+        let count = 0;
+        globalThis.__cavettoDispatchEvent = (events) => {
+            if (!events.some((event) => event.event_type === "click" && event.public_id === "save")) return false;
+            cavettoEmit(JSON.stringify([["attr",2,"label",String(++count)]]));
+            return true;
+        };
+        cavettoEmit(JSON.stringify([
+            ["create",1,"fragment","",""],
+            ["create",2,"element","button",""],["attr",2,"id","save"],
+            ["attr",2,"label","0"],["attr",2,"width",96],["attr",2,"height",32],
+            ["event",2,"click",true],["event",2,"pointermove",true],["insert",1,2,null],
+            ["create",3,"element","button",""],["attr",3,"id","ignored"],
+            ["attr",3,"label","Ignored"],["attr",3,"width",96],["attr",3,"height",32],
+            ["event",3,"click",true],["insert",1,3,null]
+        ]));
+    "#;
+    let mut artifact: Value = serde_json::from_str(&manifest(source)).unwrap();
+    let revision = format!("rev-{}", &artifact["artifact_digest"].as_str().unwrap()[..12]);
+    let config = json!({"id":"org.example.owner-recording", "name":"Recording test", "version":1, "permissions":[]});
+    artifact.as_object_mut().unwrap().extend(
+        json!({
+            "artifact_id":config["id"], "name":config["name"], "version":1, "capabilities":[],
+            "code_revision":revision,"framework":"solid","build_profile":"release",
+            "artifact_format":"source_js","modules":[],"sourcemap_file":null,"sourcemap_digest":null
+        }).as_object().unwrap().clone(),
+    );
+    let path = root.join("dist/app.js");
+    std::fs::create_dir(root.join("dist")).unwrap();
+    std::fs::write(root.join("cavetto.json"), config.to_string()).unwrap();
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(root.join("dist/app.js.manifest.json"), artifact.to_string()).unwrap();
+    let host = start_host(
+        BundleSource::FilePath { path, profile: "release".into() },
+        "solid".into(),
+        "release".into(),
+        &root,
+        Arc::new(RuneUiBackend::new()),
+    ).unwrap();
+
+    let runtime = &host.lifetime.runtime;
+    let request = |method: &str, params, lease_epoch| {
+        let result = runtime.handle_request(cavetto_runtime::RuntimeRequest {
+            method: method.into(),
+            request_id: uuid::Uuid::new_v4().to_string(),
+            principal_id: "recording-test".into(),
+            lease_epoch,
+            params,
+        });
+        assert_eq!(result["ok"], true, "{result}");
+        result["data"].clone()
+    };
+    let epoch = request("session.lease.acquire", json!({}), None)["lease_epoch"].as_u64();
+    let call = |method, params| request(method, params, epoch);
+    let start = || call("record.start", json!({"captureSource":true}));
+    let capture = || call("capture.render", json!({"width":160, "height":112}))["recordingStep"].clone();
+    let wait = Duration::from_secs(5);
+    let barrier = || {
+        let (reply, result) = mpsc::channel();
+        host.js_tx.send(JsCmd::EvalSource {
+            source: "JSON.stringify(true)".into(),
+            source_url: "owner-barrier.js".into(),
+            reply,
+        }).unwrap();
+        result.recv_timeout(wait).unwrap().unwrap();
+    };
+
+    let mut surface = OffscreenSurface::new(host.shared.clone(), Arc::new(host.js_tx.clone()), (160., 112.));
+    let draw = |surface: &mut OffscreenSurface| {
+        surface.refresh();
+        assert!(!surface.rgba().unwrap().is_empty());
+        // Explicit fixture draw publication. OffscreenSurface never impersonates
+        // a production window or updates its painted input barrier.
+        let mut state = host.shared.0.lock();
+        state.frame_seq += 1;
+        state.painted_generation = state.generation;
+        state.painted_scene_rev = state.scene.revision();
+        state.painted_scene = Some(state.scene.clone());
+        state.painted_bounds = [2, 3].into_iter().map(|id| {
+            let [x, y, width, height] = surface.rect(id).unwrap();
+            (id, BoundsRect { x, y, width, height, coordinate_space: "window-logical".into(), scale_factor: None })
+        }).collect();
+        host.shared.1.notify_all();
+    };
+    let batch = |node, action, sequence| {
+        let state = host.shared.0.lock();
+        let rect = &state.painted_bounds[&node];
+        let point = [rect.x + rect.width / 2., rect.y + rect.height / 2.];
+        let mut sequence = sequence;
+        (
+            state.generation,
+            state.scene.clone(),
+            build_dispatch_chain(&state.scene, node, action, "main", Some(point), None,
+                None, None, None, state.frame_seq, &mut sequence, None, false, 0),
+        )
+    };
+    let native = |node, action, sequence| {
+        let (generation, scene, events) = batch(node, action, sequence);
+        assert_eq!(events.len(), 1);
+        host.js_tx.dispatch_native_events(generation, &scene, events).unwrap();
+        barrier();
+    };
+    let label = || host.shared.0.lock().scene.node(2).unwrap().attrs["label"].clone();
+
+    draw(&mut surface);
+    native(2, "click", 30);
+    assert_eq!(label(), "1");
+    draw(&mut surface);
+    assert!(capture().is_null());
+    let recording = start();
+    let id = recording["recording"]["recording_id"].as_str().unwrap();
+
+    native(3, "click", 40); // delivered to JS, JS declines
+    assert!(capture().is_null());
+    native(2, "pointermove", 50);
+    assert_eq!(label(), "1");
+    native(2, "click", 60);
+    assert_eq!(label(), "2");
+    assert!(capture().is_null(), "capture before a matching draw must remain unlinked");
+    draw(&mut surface);
+    let end_revision = host.shared.0.lock().scene.revision();
+    let linked = capture();
+    if linked.is_null() {
+        call("record.stop", json!({}));
+        panic!("no link at Scene {end_revision}: {}", call("record.inspect", json!({"recordingId":id}))["entries"]);
+    }
+    assert_eq!(linked["recording_id"], id);
+    assert_eq!(linked["rec_seq"], 1);
+    assert_eq!(linked["scene_revision"], end_revision);
+
+    // Use the old host.input RPC and the real per-job JS sink. This fixture
+    // supplies only the already-confirmed window boundary and exact batch.
+    let (generation, _, events) = batch(2, "click", 70);
+    let input = host.shared.0.lock().host_input_rx.clone().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let job = input.recv_blocking().unwrap();
+            assert_eq!(job.generation, generation);
+            assert!(job.permit.try_begin());
+            let (reply, result) = mpsc::channel();
+            job.sink.unwrap().dispatch_events(generation, events.clone(), Some(reply)).unwrap();
+            job.reply.send(Ok(UiDispatchResult {
+                delivered_events: events,
+                resolved_point: None,
+                routed_node_id: Some(2),
+                routed_public_id: Some("save".into()),
+                listener_invoked: true,
+                focus_node_id: None,
+                js_replies: vec![result],
+            })).unwrap();
+        });
+        call("host.input", json!({"targetId":"save","action":"click"}));
+    });
+    assert_eq!(label(), "3");
+    draw(&mut surface);
+    assert_eq!(capture()["rec_seq"], 2);
+    call("record.stop", json!({}));
+    native(2, "click", 80);
+    assert_eq!(label(), "4");
+    draw(&mut surface);
+    assert!(capture().is_null());
+    let inspected = call("record.inspect", json!({"recordingId":id}));
+    let entries = inspected["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["origin_actor"], "user");
+    assert_eq!(entries[0]["payload"]["events"][0]["event_id"], 61);
+    assert_eq!(entries[0]["expected_scene_rev"], end_revision);
+    assert_eq!(entries[1]["origin_actor"], "agent");
+    assert_eq!(entries[1]["payload"]["events"][0]["event_id"], 71);
+    assert_eq!(inspected["recording"]["manifest"]["capture_links_v1"].as_array().unwrap().len(), 2);
 }

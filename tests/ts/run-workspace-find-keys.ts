@@ -1,0 +1,108 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md
+// Test the compiled Shell at Rune's existing command event boundary.
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { debugBundle } from "./foundation-bundle.js";
+
+for (const bundle of ["shell", "shell-deck"] as const) {
+  const nodes = new Map<number, Record<string, unknown>>();
+  const parents = new Map<number, number>();
+  let root: number | undefined;
+  const { file, source } = debugBundle(bundle);
+  const app = vm.createContext({
+    console, performance, queueMicrotask, setTimeout, clearTimeout,
+    cavettoEmit(batch: string) {
+      for (const [op, id, key, value] of JSON.parse(batch)) {
+        if (op === "create") {
+          root ??= id;
+          nodes.set(id, {});
+        } else if (op === "attr") {
+          const attrs = nodes.get(id);
+          assert.ok(attrs);
+          attrs[key] = value;
+        } else if (op === "insert") parents.set(key, id);
+        else if (op === "remove") parents.delete(key);
+      }
+    },
+  });
+  vm.runInContext(source, app, { filename: file });
+  const live = () => [...nodes].filter(([id]) => {
+    for (let parent = parents.get(id); parent !== undefined; parent = parents.get(id)) id = parent;
+    return id === root;
+  }).map(([, attrs]) => attrs);
+  const byId = (name: string) => live().find(attrs => attrs.id === name);
+  const active = () => live().filter(attrs => attrs.selected === true && String(attrs.id).startsWith("find-"))
+    .map(attrs => attrs.id);
+  const drain = () => JSON.parse(app.__cavettoReceive({ type: "drain" }));
+  const step = (publicId: string, eventType: string, detail: Record<string, unknown> = {}, expected: unknown = null) => {
+    assert.equal(app.__cavettoDispatchEvent({ publicId, eventType, ...detail }), true, `${bundle}: ${publicId} ${eventType}`);
+    app.__cavettoTick();
+    assert.deepEqual(drain(), expected);
+    assert.equal(drain(), null);
+  };
+  const key = (key: string, expected?: unknown) => step("find-input", "command", { key }, expected);
+  let inputEpoch = 0;
+  const type = (value: string) => step("find-input", "input", { value, inputEpoch: ++inputEpoch });
+  const requestFind = (revision: number, findRequest = true) => {
+    app.__cavettoReceive({ type: "state", value: {
+      selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+      workspace: { section: "home", platform: "linux", theme: "dark", managerAvailable: true, revision,
+        findRequest, apps: [{ name: "reader", running: true }, { name: "board", running: true }] },
+    } });
+    app.__cavettoTick();
+    assert.equal(drain(), null);
+  };
+
+  requestFind(1, false);
+  requestFind(2);
+  assert.equal(byId("find-input")?.["data-command-input"], true, "Rune command opt-in");
+  assert.equal(byId("find-input")?.autoFocus, true);
+  type("reader");
+  assert.deepEqual(active(), ["find-reader"]);
+  assert.equal(byId("find-results")?.role, "listbox");
+  assert.equal(byId("find-reader")?.role, "option");
+  key("down");
+  key("enter", { action: "reader" });
+  assert.equal(byId("workspace-search"), undefined);
+  requestFind(2);
+  assert.equal(byId("find-input"), undefined, "replayed shortcut must not reopen Find");
+
+  requestFind(3);
+  type("r");
+  assert.deepEqual(active(), ["find-control"]);
+  key("up");
+  assert.deepEqual(active(), ["find-board"]);
+  key("down");
+  assert.deepEqual(active(), ["find-control"]);
+  key("down");
+  assert.deepEqual(active(), ["find-reader"]);
+  key("enter", { action: "reader" });
+  assert.equal(byId("workspace-search"), undefined);
+
+  requestFind(4);
+  type("a");
+  key("down");
+  assert.deepEqual(active(), ["find-activity"]);
+  type("reader");
+  assert.deepEqual(active(), ["find-reader"], "typing resets selection to a current result");
+  type("nonexistent");
+  assert.ok(byId("find-empty") && byId("find-installed"));
+  key("down");
+  key("up");
+  key("enter");
+  assert.deepEqual(active(), []);
+  assert.ok(byId("find-input"), "no built-in hit cannot confirm installed-app search");
+  key("escape");
+  assert.equal(byId("workspace-search"), undefined);
+
+  requestFind(5);
+  assert.equal(byId("find-input")?.value, "");
+  type("reader");
+  step("find-reader", "click", {}, { action: "reader" });
+  assert.equal(byId("workspace-search"), undefined, "ordinary activation still exits Find");
+  requestFind(6);
+  step("workspace-search", "dismiss");
+  assert.equal(byId("workspace-search"), undefined);
+}
+
+console.log("WORKSPACE_FIND_KEYS_OK: shell and shell-deck");

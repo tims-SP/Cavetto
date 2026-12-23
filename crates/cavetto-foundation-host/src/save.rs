@@ -5,6 +5,7 @@ mod activity;
 use super::{
     sha256_hex,
     storage::{self, Folder, Receipt, ARTICLE_LIMIT},
+    Operation, Workspace, BOARD, FILES,
 };
 use cavetto_core::{
     storage::AppStorageLease,
@@ -16,6 +17,7 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -33,12 +35,135 @@ struct LastSave {
     #[serde(default)]
     bytes: Option<usize>,
     result: Option<Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binding: Option<Binding>,
+}
+
+// Private correlation only. Neither a fingerprint nor a task id grants access.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    task: TaskId,
+    scope: String,
+    access: Option<String>,
+}
+
+impl Binding {
+    fn new(task: TaskId, scope: &str, access: Option<String>) -> Self {
+        let scope = sha256_hex(
+            format!(
+                "{}:{scope}:{}",
+                task.as_str(),
+                access.as_deref().unwrap_or_default()
+            )
+            .as_bytes(),
+        );
+        Self {
+            task,
+            scope,
+            access,
+        }
+    }
+}
+
+// Inspect existing decisions only. Evaluating a new request can consume a
+// one-shot grant. The picker is a veto, never authority to read another path.
+fn access_stamp(core: &Core, caller: &Subject, provider: &Subject) -> Option<String> {
+    let decision = |who: &Subject, cap: &str| {
+        let permissions = core.gateway(who).ok()?.permissions();
+        let (_, _, state) = permissions
+            .list_capabilities()
+            .into_iter()
+            .find(|(d, _, _)| d.id == cap)?;
+        let state = serde_json::to_value(state).ok()?;
+        if state != "granted" && !(cap == "file.picker" && state == "not_requested") {
+            return None;
+        }
+        Some((state, permissions.decision_time(cap)))
+    };
+    let proof = (
+        decision(caller, "storage.app")?,
+        decision(provider, "file.picker")?,
+    );
+    Some(sha256_hex(&serde_json::to_vec(&proof).ok()?))
+}
+
+impl Workspace {
+    pub(super) fn save_recovery_access(&mut self) -> Option<String> {
+        let approval = self.save_recovery_approval()?;
+        let decisions = access_stamp(
+            &self.core,
+            &self.apps.get(&BOARD)?.subject,
+            &self.apps.get(&FILES)?.subject,
+        )?;
+        let proof = ("published-save-approval-v1", approval, decisions);
+        Some(sha256_hex(&serde_json::to_vec(&proof).ok()?))
+    }
+}
+
+fn scope(home: &Path, record: &LastSave, caller: &Subject, provider: &Subject) -> String {
+    let fields = (
+        "local-save-v1",
+        (caller.app(), caller.installation(), caller.version()),
+        (provider.app(), provider.installation(), provider.version()),
+        sha256_hex(home.as_os_str().as_encoded_bytes()),
+        &record.file,
+        &record.sha256,
+        record.bytes,
+    );
+    sha256_hex(&serde_json::to_vec(&fields).expect("serializable save identity"))
+}
+
+impl LastSave {
+    // Only Files' durable post-publication receipt establishes that the
+    // target was committed. Matching bytes alone could predate this task.
+    fn bound_status(&self, core: &mut Core, home: &Path, provider: &Subject) -> Option<Status> {
+        let binding = self.binding.as_ref()?;
+        let Some(Receipt::Saved {
+            file,
+            sha256,
+            bytes,
+        }) = &self.result
+        else {
+            return None;
+        };
+        let caller = core.subject(crate::APPS[crate::BOARD]).ok()?;
+        if self.file != *file || self.sha256 != *sha256 || self.bytes != Some(*bytes) {
+            return None;
+        }
+        // History can be read after revocation, but only for the exact
+        // declared recipient and the task bound to its installation.
+        core.resolve_selected_dependency(&caller, Operation::Save, 1, provider).ok()?;
+        let root = home.canonicalize().ok()?;
+        let expected = scope(&root, self, &caller, provider);
+        if binding.scope
+            != Binding::new(binding.task.clone(), &expected, binding.access.clone()).scope
+        {
+            return None;
+        }
+        let tasks = core.tasks();
+        let row = tasks.snapshot(provider, &binding.task).ok()?;
+        tasks.snapshot(&caller, &binding.task).ok()?;
+        if row.total != *bytes as u64 {
+            return None;
+        }
+        if let Status::Succeeded(receipt) = &row.status {
+            if self.file.split_once('/')?.1 != receipt.name
+                || self.sha256 != receipt.sha256
+                || row.total != receipt.bytes
+            {
+                return None;
+            }
+        }
+        Some(row.status)
+    }
 }
 
 struct LibraryWriter {
     home: PathBuf,
     state_dir: PathBuf,
     record: LastSave,
+    admission: Option<mpsc::Receiver<Binding>>,
     lease: Option<File>,
     authorized: Box<dyn Fn() -> bool + Send>,
 }
@@ -85,6 +210,11 @@ impl SaveJournal for LibraryWriter {
     }
 
     fn begin(&mut self, cancelled: &dyn Fn() -> bool) -> Result<bool, SaveError> {
+        // Core returns the id after spawning this worker. Never write an
+        // unbound intent if the admitting thread disappears.
+        if let Some(admission) = self.admission.take() {
+            self.record.binding = Some(admission.recv().map_err(|_| SaveError::Io)?);
+        }
         // Waiting for the library lock must not outlive the producer's
         // authority or overwrite a previous completion with a stale intent.
         self.lease = self
@@ -103,6 +233,7 @@ impl SaveJournal for LibraryWriter {
     }
 }
 
+#[cfg(test)]
 pub(super) fn queue_save(
     core: &mut Core,
     caller: &Subject,
@@ -112,8 +243,25 @@ pub(super) fn queue_save(
     folder: Folder,
     data: Vec<u8>,
 ) -> Result<(TaskId, String), &'static str> {
-    if !storage.permits(caller) {
-        return Err("Board storage access expired");
+    queue_save_with_storage(core, caller, provider, storage, home, folder, data, None, None)
+}
+
+// Generic additional authority for a producer's private snapshot. The existing
+// Board lease, size limit, writer, task and receipt mechanics remain shared.
+pub(super) fn queue_save_with_storage(
+    core: &mut Core,
+    caller: &Subject,
+    provider: &Subject,
+    storage: AppStorageLease,
+    home: &Path,
+    folder: Folder,
+    data: Vec<u8>,
+    source: Option<(Subject, AppStorageLease)>,
+    recovery_access: Option<String>,
+) -> Result<(TaskId, String), &'static str> {
+    if !storage.permits(caller) {return Err("Board storage access expired");}
+    if source.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner)) {
+        return Err("Source storage access expired");
     }
     if data.is_empty() || data.len() > ARTICLE_LIMIT {
         return Err("Invalid article size");
@@ -126,7 +274,7 @@ pub(super) fn queue_save(
         .directory(&home)
         .map_err(|_| "Destination unavailable")?;
     let approved = core
-        .authorize_save(caller, provider, &dir, &name)
+        .authorize_selected_save(caller, provider, &dir, &name)
         .map_err(|_| "Save access expired or denied")?;
     if approved != dir {
         return Err("Destination changed");
@@ -135,18 +283,22 @@ pub(super) fn queue_save(
         .data_dir(provider)
         .map_err(|_| "Files storage unavailable")?;
     let owner = caller.clone();
+    let (admit, admission) = mpsc::channel();
     let writer = LibraryWriter {
-        authorized: Box::new(move || storage.permits(&owner)),
+        admission: Some(admission),
+        authorized: Box::new(move || storage.permits(&owner) && source.as_ref().is_none_or(|(owner,lease)| lease.permits(owner))),
         home,
         state_dir,
         record: LastSave {
             file: file.clone(),
             sha256,
             bytes: Some(data.len()),
+            binding: None,
             result: None,
         },
         lease: None,
     };
+    let scope = scope(&writer.home, &writer.record, caller, provider);
     let id = core
         .tasks()
         .save_with_journal(
@@ -158,6 +310,9 @@ pub(super) fn queue_save(
             Some(Box::new(writer)),
         )
         .map_err(|_| "Could not start save")?;
+    // A cancelled worker may already have dropped the receiver. Its task
+    // remains authoritative even then.
+    let _ = admit.send(Binding::new(id.clone(), &scope, recovery_access));
     Ok((id, file))
 }
 
@@ -191,6 +346,7 @@ fn reconcile(home: &Path, record: LastSave) -> Receipt {
         sha256,
         bytes,
         result,
+        binding,
     } = record;
     if sha256.len() != 64
         || !sha256
@@ -237,10 +393,21 @@ fn reconcile(home: &Path, record: LastSave) -> Receipt {
     {
         return Receipt::Unknown;
     }
-    let Ok(actual) = verify_saved_file(&target, &sha256) else {
-        return Receipt::Unknown;
+    let actual = if binding.is_some() {
+        // Check the opened handle against the directory entry before reading.
+        let Ok(content) = storage::read_bounded(&target, ARTICLE_LIMIT as u64, true) else {
+            return Receipt::Unknown;
+        };
+        if sha256_hex(&content) != sha256 {
+            return Receipt::Unknown;
+        }
+        content.len()
+    } else {
+        let Ok(actual) = verify_saved_file(&target, &sha256) else {
+            return Receipt::Unknown;
+        };
+        actual as usize
     };
-    let actual = actual as usize;
     if actual == 0 || bytes.is_some_and(|n| n != actual) || saved_bytes.is_some_and(|n| n != actual)
     {
         return Receipt::Unknown;
@@ -267,6 +434,24 @@ pub(super) fn reconcile_startup_receipt(
     provider: &Subject,
 ) -> Result<(Option<Receipt>, String), String> {
     let receipt = match read_record(files_state_dir) {
+        // ProviderState loads before the live exchange grants. Defer an
+        // interrupted bound task to Activity after authorization is restored.
+        Ok(Some(record))
+            if record.binding.is_some()
+                && matches!(
+                    record.result,
+                    None | Some(Receipt::Unknown | Receipt::Saved { .. })
+                ) =>
+        {
+            if matches!(
+                record.bound_status(core, home, provider),
+                Some(Status::Succeeded(_))
+            ) {
+                Some(reconcile(home, record))
+            } else {
+                Some(Receipt::Unknown)
+            }
+        }
         Ok(Some(record)) => Some(reconcile(home, record)),
         Err(_) => Some(Receipt::Unknown),
         Ok(None) => {
@@ -300,23 +485,242 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     mod restart;
+    mod selected;
 
     const ARTICLE: &[u8] = b"Article\n\nContents\n";
 
     fn writer(home: &Path, state_dir: &Path) -> LibraryWriter {
         let sha256 = sha256_hex(ARTICLE);
         LibraryWriter {
+            admission: None,
             home: home.to_owned(),
             state_dir: state_dir.to_owned(),
             record: LastSave {
                 file: format!("Archive/article-{}.txt", &sha256[..16]),
                 sha256,
                 bytes: Some(ARTICLE.len()),
+                binding: None,
                 result: None,
             },
             lease: None,
             authorized: Box::new(|| true),
         }
+    }
+
+    #[test]
+    fn reserved_save_without_acceptance_leaves_home_and_receipt_untouched() {
+        use cavetto_core::{
+            exchange::Exchange,
+            execution::SourceGeneration,
+            tasks::{AdmittedSave, Tasks},
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let state = temp.path().join("files");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&state).unwrap();
+        let (caller, _) = SourceGeneration::prepare(
+            "test.board", "board-install", 1, None, temp.path().join("board-sandbox"), &[],
+        ).unwrap();
+        let (provider, _) = SourceGeneration::prepare(
+            "test.files", "files-install", 1, None, temp.path().join("files-sandbox"), &[],
+        ).unwrap();
+        let (caller, provider) = (caller.subject(), provider.subject());
+        let mut exchange = Exchange::default();
+        exchange.register(provider, Operation::Save, 1).unwrap();
+        exchange.grant(caller, provider, Operation::Save, 1).unwrap();
+        let verify = |caller: &Subject, provider: &Subject| {
+            if exchange.has_grant(caller, provider, Operation::Save, 1) {
+                exchange.save_epoch(caller, provider)
+            } else {
+                None
+            }
+        };
+
+        let journal_root = temp.path().join("tasks");
+        let mut tasks = Tasks::open(&journal_root).unwrap();
+        let id = tasks.reserve_admission(caller, provider, &verify).unwrap();
+        let cursor = tasks.admission_cursor(caller, &id, caller, provider, &verify).unwrap();
+        let destination = home.join(Folder::Archive.name());
+        let name = format!("article-{}.txt", &sha256_hex(ARTICLE)[..16]);
+        let attempt = |tasks: &mut Tasks| {
+            let mut journal = writer(&home, &state);
+            let scope = scope(&journal.home, &journal.record, caller, provider);
+            journal.record.binding = Some(Binding::new(id.clone(), &scope, None));
+            tasks.save_admitted_with_journal(&id, caller, provider, &verify, AdmittedSave {
+                directory: &destination,
+                name: &name,
+                content: ARTICLE.to_vec(),
+                journal: Some(Box::new(journal)),
+            })
+        };
+
+        assert_eq!(attempt(&mut tasks).unwrap_err(), "invalid save destination");
+        assert!(!destination.try_exists().unwrap());
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+
+        // An existing directory removes the destination error. A reservation
+        // is still not an accepted task, even with valid live authority.
+        fs::create_dir(&destination).unwrap();
+        assert_eq!(attempt(&mut tasks).unwrap_err(), "task unavailable: RESYNC_REQUIRED");
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
+        assert!(!home.join(".save.lock").try_exists().unwrap());
+        assert!(!state.join(LAST_SAVE).try_exists().unwrap());
+        assert_eq!(fs::read_dir(&state).unwrap().count(), 0);
+        assert!(!journal_root.join(format!("{}.json", id.as_str())).try_exists().unwrap());
+        assert_eq!(
+            tasks.admission_cursor(caller, &id, caller, provider, &verify).unwrap(),
+            cursor,
+        );
+    }
+
+    #[test]
+    fn late_picker_cancel_leaves_admitted_save_running() -> Result<(), String> {
+        use crate::{
+            permissions::dashboard_sources, task_to_json, Action, Runtime, BOARD, FILES, READER,
+        };
+        use cavetto_core::tasks::AdmittedSave;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("library");
+        let wait = Duration::from_secs(5);
+        let mut runtime = Runtime::new(temp.path().join("vm"), wait)?;
+        let mut app = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+        let home = home.canonicalize().unwrap();
+        let caller = app.apps[&BOARD].subject.clone();
+        let provider = app.save_provider()?;
+        let article = app.articles[0].id.clone();
+        app.apply(
+            &mut runtime,
+            READER,
+            Action::Collect { id: article.clone() },
+        )?;
+        app.apply(&mut runtime, BOARD, Action::SaveAs { id: article })?;
+        let picker = app.picker.take().expect("picker opened for this save");
+        let data = app.core.exchange().accept_save(&provider, picker.request)?;
+        app.core.exchange().release(&picker.lease);
+
+        // The fixture keeps the original live grant throughout this case.
+        let epoch = app.core.exchange().save_epoch(&caller, &provider).unwrap();
+        let verify = |board: &Subject, files: &Subject| {
+            (board == &caller && files == &provider).then_some(epoch)
+        };
+        let tasks = app.core.tasks();
+        let id = tasks.reserve_admission(&caller, &provider, &verify)?;
+        let cursor = tasks.admission_cursor(&provider, &id, &caller, &provider, &verify)?;
+        tasks.accept_admission(&id, &caller, &provider, data.len(), &verify)?;
+
+        let destination = Folder::Archive.directory(&home).unwrap();
+        let sha256 = sha256_hex(&data);
+        let name = format!("article-{}.txt", &sha256[..16]);
+        let file = format!("Archive/{name}");
+        let approved = app
+            .core
+            .authorize_selected_save(&caller, &provider, &destination, &name)?;
+        assert_eq!(approved, destination);
+        let state = app.core.data_dir(&provider)?;
+        let mut journal = writer(&home, &state);
+        journal.record.file = file.clone();
+        journal.record.sha256 = sha256;
+        journal.record.bytes = Some(data.len());
+        let scope = scope(&home, &journal.record, &caller, &provider);
+        journal.record.binding = Some(Binding::new(id.clone(), &scope, None));
+        let storage = picker.storage;
+        let owner = caller.clone();
+        journal.authorized = Box::new(move || storage.permits(&owner));
+
+        let guard = File::create(home.join(".save.lock")).unwrap();
+        guard.lock().unwrap();
+        app.core.tasks().save_admitted_with_journal(
+            &id,
+            &caller,
+            &provider,
+            &verify,
+            AdmittedSave {
+                directory: &destination,
+                name: &name,
+                content: data.clone(),
+                journal: Some(Box::new(journal)),
+            },
+        )?;
+        let pending = app
+            .core
+            .tasks()
+            .snapshot_admitted(&provider, &id, &caller, &provider, &verify)?
+            .expect("the file lock keeps the task live");
+        assert_eq!(pending.status, Status::Running);
+        assert_eq!(pending.completed, 0);
+        let snapshot = task_to_json(&pending);
+        app.snapshot = Some(snapshot.clone());
+        app.active_task = Some((id.clone(), file));
+        app.active_source = Some(picker.link);
+        app.status = "Saving…".into();
+
+        assert_eq!(
+            app.apply(&mut runtime, FILES, Action::Cancel).unwrap_err(),
+            "operation denied for this provider or task state"
+        );
+        assert!(app.receipt.is_none());
+        assert_eq!(app.status, "Saving…");
+        assert_eq!(app.snapshot.as_ref(), Some(&snapshot));
+        assert_eq!(app.active_task.as_ref().map(|(task, _)| task), Some(&id));
+        assert_eq!(
+            app.core
+                .tasks()
+                .snapshot_admitted(&provider, &id, &caller, &provider, &verify)?,
+            Some(pending)
+        );
+        assert!(read_record(&state).unwrap().is_none());
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
+
+        drop(guard);
+        let finish_by = Instant::now() + wait;
+        let (result, delivered) = loop {
+            if let Some(terminal) = app.core.tasks().read_admission_result(
+                &provider, &id, &cursor, &caller, &provider, &verify,
+            )?
+            {
+                break terminal;
+            }
+            assert!(Instant::now() < finish_by, "admitted save did not finish");
+            thread::sleep(LOCK_RETRY);
+        };
+        assert_eq!(result.id, id);
+        assert!(matches!(result.status, Status::Succeeded(_)));
+        assert!(app
+            .core
+            .tasks()
+            .read_admission_result(&provider, &id, &delivered, &caller, &provider, &verify)?
+            .is_none());
+        assert!(app
+            .core
+            .tasks()
+            .save_admitted_with_journal(
+                &id,
+                &caller,
+                &provider,
+                &verify,
+                AdmittedSave {
+                    directory: &destination,
+                    name: &name,
+                    content: data.clone(),
+                    journal: None,
+                },
+            )
+            .is_err());
+        assert_eq!(fs::read(destination.join(name)).unwrap(), data);
+        assert_eq!(fs::read_dir(destination).unwrap().count(), 1);
+        let receipt = read_record(&state).unwrap().unwrap();
+        assert_eq!(receipt.binding.unwrap().task, id);
+        assert!(matches!(receipt.result, Some(Receipt::Saved { .. })));
+        assert_eq!(
+            app.core.exchange().save_epoch(&caller, &provider),
+            Some(epoch)
+        );
+        app.active_task = None;
+        app.close(&mut runtime);
+        Ok(())
     }
 
     #[test]

@@ -690,6 +690,59 @@ impl DynamicPermissionEngine {
         decision
     }
 
+    // The installer holds the profile and authority leases. This is a new
+    // declaration interval, not a user revocation of a running capability.
+    pub(crate) fn reset_installation_decisions(
+        &self,
+        ctx: &ExecutionContext,
+        capabilities: &[String],
+    ) -> Result<(), PermissionError> {
+        let mut g = self.inner.lock();
+        if g.active_handles
+            .values()
+            .any(|handle| handle.active && capabilities.contains(&handle.capability_id))
+            || g.session_grants.keys().any(|id| capabilities.contains(id))
+        {
+            return Err(PermissionError::RequestRejected);
+        }
+        let previous = g.grants.clone();
+        for id in capabilities {
+            if g.grants.contains_key(id) {
+                g.grants.insert(
+                    id.clone(),
+                    StoredGrant {
+                        capability_id: id.clone(),
+                        state: PermissionState::Denied,
+                        scope: GrantScope::Session,
+                        updated_utc: Utc::now().to_rfc3339(),
+                    },
+                );
+            }
+        }
+        if let Err(error) = Self::persist_grants(&g, false) {
+            g.grants = previous;
+            return Err(error);
+        }
+        let mut events = Vec::new();
+        for id in capabilities {
+            g.audit_seq += 1;
+            events.push((id, g.audit_seq));
+        }
+        drop(g);
+        for (id, seq) in events {
+            self.emit_audit(
+                ctx,
+                id,
+                "deny",
+                PermissionState::Denied,
+                Some("new declaration interval"),
+                "upgrade requires fresh consent",
+                seq,
+            );
+        }
+        Ok(())
+    }
+
     pub fn pending_prompts(&self) -> Vec<PendingPrompt> {
         self.inner.lock().pending_prompts.iter().cloned().collect()
     }
@@ -899,7 +952,17 @@ impl DynamicPermissionEngine {
         Ok((id, rx))
     }
 
-    /// Serialize completion against withdrawal. A late result cannot win.
+    /// Cancel just one request owned by the given capability and generation.
+    pub(crate) fn cancel_request(&self, capability: &str, generation: &str, id: Uuid) -> bool {
+        let mut inner = self.inner.lock();
+        let owns_request = inner
+            .requests
+            .get(&id)
+            .is_some_and(|(owner, epoch, _)| owner == capability && epoch == generation);
+        owns_request && inner.requests.remove(&id).is_some()
+    }
+
+    /// Serialize completion against cancellation and withdrawal. A late result cannot win.
     pub(crate) fn finish_request(&self, id: Uuid) -> bool {
         self.inner.lock().requests.remove(&id).is_some()
     }

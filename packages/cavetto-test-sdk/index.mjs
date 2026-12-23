@@ -425,14 +425,15 @@ class CavettoTestSdkClient {
     return this.call("inspect.catalog", {});
   }
   /**
-   * Expands an inspection handle.
+   * Expands a generation-scoped inspection handle with bounded, redacted pagination.
    *
-   * @param handleId - Inspection handle id.
+   * @param handleId - Handle from inspect.read or a prior expanded value; invalid after its generation retires.
+   * @param page - Zero-based offset and page size. Runtime defaults to 0/50 and clamps limit to 1..100.
    * @returns The host RPC result envelope.
    * @throws Throws when the HTTP request fails or returns a non-2xx status.
    */
-  inspectExpand(handleId) {
-    return this.call("inspect.expand", { handleId });
+  inspectExpand(handleId, page = {}) {
+    return this.call("inspect.expand", { handleId, ...page });
   }
   /**
    * Grants a capability with the supplied scope.
@@ -506,6 +507,13 @@ class CavettoTestSdkClient {
   motionSnapshot(filter = {}) {
     return this.call("motion.snapshot", filter);
   }
+  /** Compare a raw snapshot or successful snapshot response; omit trackId for all tracks. */
+  motionCompare(baseline, options = {}) {
+    return this.call("motion.compare", {
+      baseline,
+      ...options.trackId === void 0 ? {} : { trackId: options.trackId }
+    });
+  }
   /**
    * Queries the motion dependency graph.
    *
@@ -514,6 +522,10 @@ class CavettoTestSdkClient {
    */
   motionGraph() {
     return this.call("motion.graph", {});
+  }
+  /** Read one cursor page; subsequent polls return only new trace events or changed track state. */
+  motionWatch(options = {}) {
+    return this.call("motion.watch", { ...options });
   }
   /**
    * Queries recent motion trace records.

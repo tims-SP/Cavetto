@@ -30,14 +30,73 @@ function fail(message) {
 
 async function cacheApplication() {
   if (!navigator.serviceWorker) throw new Error("Offline storage unavailable");
-  const registration = await navigator.serviceWorker.register("/offline.js", {updateViaCache:"none"});
-  // Do not activate a different version while a tab is running.
-  const installing = registration.installing;
-  if (installing) {
-    installing.addEventListener("statechange", () => {
-      if (installing.state === "redundant") warn("Offline setup failed. Reopen Cavetto online to retry.");
+  // Registration can stall independently of activation. Neither phase may
+  // permanently hold the online workspace behind offline setup.
+  /** @type {ServiceWorkerRegistration} */
+  const registration = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Offline registration timed out")), 8000);
+    navigator.serviceWorker.register("/offline.js", {updateViaCache:"none"}).then(value => {
+      clearTimeout(timeout);
+      resolve(value);
+    }, error => {
+      clearTimeout(timeout);
+      reject(error);
     });
+  });
+  // An update can start after register() resolves, or already be waiting
+  // after a refresh. Keep the current generation until the last tab closes.
+  /** @type {ServiceWorker | undefined} */
+  let watched;
+  function watch() {
+    const worker = registration.installing ?? registration.waiting;
+    if (!worker || worker === watched) return;
+    watched = worker;
+    const changed = () => {
+      if (worker.state === "installed") {
+        if (registration.active) warn("Update ready. Close all Cavetto tabs and reopen to use it.");
+      } else if (worker.state === "redundant") {
+        warn(registration.active ? "Update failed. This version is still available. Reopen online to retry."
+          : "Offline setup failed. Reopen Cavetto online to retry.");
+      } else return;
+      worker.removeEventListener("statechange", changed);
+    };
+    worker.addEventListener("statechange", changed);
+    changed();
   }
+  registration.addEventListener("updatefound", watch);
+  watch();
+  // A first-load Firefox worker must finish activation before the workspace
+  // starts dedicated workers that can block in Atomics.wait. An activated
+  // registration is sufficient: clients.claim/controllerchange is not a gate.
+  await new Promise((resolve, reject) => {
+    /** @type {ServiceWorker | undefined} */
+    let current;
+    let finished = false;
+    const timeout = setTimeout(() => finish(new Error("Offline activation timed out")), 8000);
+    /** @param {Error=} error */
+    function finish(error) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      current?.removeEventListener("statechange", changed);
+      registration.removeEventListener("updatefound", changed);
+      if (error) reject(error);
+      else resolve(undefined);
+    }
+    function changed() {
+      const worker = registration.active ?? registration.installing ?? registration.waiting;
+      if (worker !== current) {
+        current?.removeEventListener("statechange", changed);
+        current = worker ?? undefined;
+        current?.addEventListener("statechange", changed);
+      }
+      if (!current) finish(new Error("Offline worker unavailable"));
+      else if (current.state === "activated") finish();
+      else if (current.state === "redundant") finish(new Error("Offline activation failed"));
+    }
+    registration.addEventListener("updatefound", changed);
+    changed();
+  });
 }
 
 async function start() {
@@ -57,10 +116,10 @@ async function start() {
       fail("Cavetto is open in another tab. Close that tab before opening this workspace here.");
       return;
     }
+    await cacheApplication().catch(() => warn("Offline use is unavailable. Stay online to reopen Cavetto."));
     const {launch} = await import("./application.js");
     await launch(warn, fail);
     startup.setAttribute("hidden", "");
-    cacheApplication().catch(() => warn("Offline use is unavailable. Stay online to reopen Cavetto."));
     // The browser drops this lock when it destroys the document. A restored
     // back/forward-cache page must never resume from stale private indexes.
     await new Promise(resolve => window.addEventListener("pagehide", resolve, {once:true}));

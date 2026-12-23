@@ -30,11 +30,12 @@ for key, module, count in [
     ("physical", "foundation_access", 3), ("motionEvidence", "foundation_motion", 5),
     ("replay", "foundation_replay", 9), ("pickerEvidence", "linux_picker", 4),
     ("webPackage", "package_web", 5), ("remount", "uikit_remount", 13),
-    ("trace", "export_trace", 7), ("release", "desktop_release", 9),
+    ("pair", "web_article_pair_removal", 9), ("expiry", "reader_control_expiry", 9),
+    ("trace", "export_trace", 8), ("release", "desktop_release", 13),
     ("ledger", "node_api_ledger", 7), ("nodeCases", "node_stage_a", 25),
     ("agents", "agents_md", 5), ("history", "catalog_history", 4),
 ]:
-    register(key, "full" if key in ("nodeCases", "release", "history", "webPackage", "remount") else "quick",
+    register(key, "full" if key in ("nodeCases", "release", "history", "webPackage", "remount", "pair") else "quick",
              "python", f"tools/tests/test_{module}.py", count, PY, "-m", "unittest", f"tools.tests.test_{module}")
 register("scope", "quick", "python", "tools/tests/test_docs_catalog.py", 4, PY, "-m", "unittest",
          *[DOC_TEST + ".test_" + test for test in (
@@ -45,26 +46,32 @@ register("scope", "quick", "python", "tools/tests/test_docs_catalog.py", 4, PY, 
 register("arch", "full", "python", "tools/tests/test_docs_catalog.py", 33,
          PY, "-m", "unittest", DOC_TEST, "-k", "test_arch_policy")
 for key, module, count in [
-    ("storage", "web_app_storage", 6), ("dev", "dev_core", 4),
-    ("sdk", "sdk_build", 8), ("isolation", "", 1),
+    ("access", "builtin_access", 21), ("storage", "web_app_storage", 6), ("offer", "web_board_offer", 1),
+    ("capture", "preview_recording_capture", 1), ("dev", "dev_core", 4), ("startup", "web_startup", 9),
+    ("drag", "carousel_drag", 4), ("sdk", "sdk_build", 12), ("isolation", "", 1),
 ]:
     path = f"tools/tests/test_{module}.mjs" if module else "tools/architecture_isolation.mjs"
+    extra = ["--experimental-vm-modules"] if key == "startup" else []
     register(key, "full" if key == "sdk" else "quick", "node", path, count,
-             "node", "--test", "--test-reporter=tap", path)
+             "node", *extra, "--test", "--test-reporter=tap", path)
 for key, name in [("foundation", "foundation-shell"), ("viewport", "reader-viewport"),
+                  ("mounted", "mounted-files"), ("reader", "reader-online-subscriptions"),
+                  ("readerSource", "reader-read-save-source"), ("remoteSave", "files-remote-save"),
                   ("picker", "files-picker-identity"), ("properties", "redux-property-tests")]:
     path = f"tests/ts/run-{name}.ts"
     register(key, "full", "ts", path, 1, "node", "tools/run-ts.mjs", path)
 register("types", "full", "types", "tsconfig.json", 1, "node", "node_modules/typescript/bin/tsc",
          "-p", "tsconfig.json", "--noEmit", "--listFiles")
 for key, package, target, test in [
-    ("lifecycle", "core", "lifecycle", ""), ("taskLifecycle", "core", "", "tasks::tests::"),
+    ("lifecycle", "core", "lifecycle", ""), ("resume", "core", "task_resume", ""),
+    ("taskLifecycle", "core", "", "tasks::tests::"),
     ("drafts", "core", "signed_apps", "signed_drafts_follow_the_provider_when_surface_slots_swap"),
     ("shell", "core", "", "shell_switch_and_provider_retirement_release_only_affected_roots"),
     ("motion", "scene-mutation", "motion_ownership", ""),
     ("nativeAccess", "capability-gateway", "app_gateway", ""),
     ("platforms", "capability-gateway", "platform_providers", ""),
     ("recording", "runtime", "", "recording_segments_fresh_vm_replay_divergence_branch_and_coverage_ledger"),
+    ("confirmed", "capability-gateway", "", "confirmed_read_"),
     ("controller", "runtime", "", "controller_cannot_issue_or_record_picker_consent"),
     ("stencil", "spidermonkey", "runtime", "sm4_stencil_compile_persist_reload_and_invalidation"),
     ("network", "spidermonkey", "node_application", "managed_http_scope_revokes_network_capability"),
@@ -78,6 +85,7 @@ for key, package, target, test in [
         args.append(test)
     source = "tests/" + target + ".rs" if target else {
         "shell": "src/presentation.rs", "taskLifecycle": "src/tasks.rs", "recording": "src/lib.rs",
+        "confirmed": "src/app_gateway/confirmed_read/tests.rs",
         "controller": "src/lib.rs"}[key]
     register(key, "rust", "rust", directory + "/" + source, 1, *args)
 

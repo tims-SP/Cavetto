@@ -28,12 +28,23 @@ function identity(record, release) {
 }
 
 async function readValues(store, record) {
-  const previous = record.active;
+  // A retained snapshot is data only. Reinstallation always stages it under
+  // a new installation ID and uses only the new candidate's permission.
+  const {active, retained} = record;
+  const previous = active ?? retained;
+  const installation = retained?.installation ?? record.installation;
   // The original read-only trial format had no business store or grants.
-  if (!previous || previous.storage === undefined) return Object.create(null);
-  if (!validStorage(previous)) throw Error("Invalid prior storage policy");
-  const saved = await store.readBusiness(record.id, record.installation, previous.slot, maxBusiness);
-  const expected = identity(record, previous);
+  if (retained) {
+    if (active || !record.candidate || !validInstallation(installation) ||
+        installation === record.installation || !["a", "b"].includes(previous.slot)) {
+      throw Error("Invalid retained data source");
+    }
+  } else {
+    if (!active || active.storage === undefined) return Object.create(null);
+    if (!validStorage(active)) throw Error("Invalid prior storage policy");
+  }
+  const saved = await store.readBusiness(record.id, installation, previous.slot, maxBusiness);
+  const expected = identity({...record, installation}, previous);
   if (!object(saved) || !object(saved.values) || bytes(saved) > maxBusiness ||
       Object.keys(expected).some(k => saved[k] !== expected[k]) ||
       Object.keys(saved.values).some(key => !validKey(key) ||
@@ -57,7 +68,9 @@ export async function appStorage(store, record, info, signal) {
     if (retired || signal.aborted) return false;
     const row = await store.read(id);
     return !signal.aborted && !retired && row?.schema === 1 && row.id === id &&
-      row.publisher === publisher && row.installation === installation && row.enabled !== false &&
+      row.publisher === publisher && row.installation === installation &&
+      (row.enabled === undefined || row.enabled === true) &&
+      JSON.stringify(row.retained) === JSON.stringify(record.retained) &&
       JSON.stringify(row.publicKey) === JSON.stringify(record.publicKey) &&
       row.highest === record.highest && row.digest === record.digest &&
       row.state === (candidate ? "activating" : "stable") &&

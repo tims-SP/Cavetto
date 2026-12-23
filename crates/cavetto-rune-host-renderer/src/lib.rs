@@ -24,6 +24,9 @@ mod virtual_list;
 pub use backend::RuneUiBackend;
 pub use trajectory::replay_trajectory;
 
+#[cfg(target_os = "ios")]
+mod ios_anchor;
+
 use cavetto_motion::{ClockMode, LayoutSnapshot, MotionDomain, RectValue};
 use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
 use cavetto_scene_mutation::ui_backend::{build_dispatch_chain, UiEventSink, UiHostState};
@@ -39,6 +42,8 @@ type SharedHost = Arc<(Mutex<UiHostState>, Condvar)>;
 /// UI-thread state. Never retain a lock over user code, layout, or a call back
 /// into the owner of the JS VM.
 pub struct RuneView {
+    #[cfg(target_os = "ios")]
+    ios_anchor: ios_anchor::Anchor,
     scene: Scene,
     generation: u64,
     shared: SharedHost,
@@ -70,12 +75,16 @@ pub struct RuneView {
     // Keep its wake channel alive until the registered state is torn down.
     #[cfg(target_os = "android")]
     _wake_lease: Option<backend::WakeLease>,
+    #[cfg(target_os = "android")]
+    window_start: Cell<Option<Arc<backend::WindowStart>>>,
 }
 
 impl RuneView {
     /// Bind this surface to the host's immutable publication stream.
     pub fn new(shared: SharedHost, sink: Arc<dyn UiEventSink>) -> Self {
         let mut state = Self {
+            #[cfg(target_os = "ios")]
+            ios_anchor: ios_anchor::Anchor::new(),
             generation: 0,
             scene: Scene::default(),
             shared,
@@ -105,6 +114,8 @@ impl RuneView {
             pending: std::cell::RefCell::new(None),
             #[cfg(target_os = "android")]
             _wake_lease: None,
+            #[cfg(target_os = "android")]
+            window_start: Cell::new(None),
         };
         state.refresh(true);
         state
@@ -180,6 +191,7 @@ impl RuneView {
         if generation == self.generation && previous.same_snapshot(&self.scene) {
             return changed;
         }
+        let returning = input::return_focus::returning_button(self);
         let retired = |id| {
             generation != self.generation
                 || !input::owner(&self.scene, id).same_producer(input::owner(&previous, id))
@@ -193,9 +205,16 @@ impl RuneView {
         if focused.is_some_and(retired) {
             self.inputs.retired_focus = focused;
             self.inputs.focused = None;
+            if returning.is_none() {
+                tx.blur();
+            }
+        } else if busy && self.inputs.focused.is_none() && returning.is_none() {
             tx.blur();
-        } else if busy && self.inputs.focused.is_none() {
-            tx.blur();
+        }
+        if let Some(id) = returning {
+            // Preserve a newer explicit focus request. Only the verified
+            // returning path may avoid the old producer's pending blur.
+            tx.return_focus(input::focus_key(self, id), true);
         }
         changed
     }
@@ -213,6 +232,8 @@ impl RuneView {
         };
         let media_changed = self.media.sync(media);
         let changed = self.generation != generation || !self.scene.same_snapshot(&scene);
+        #[cfg(target_os = "ios")]
+        { if generation != self.generation { self.ios_anchor.retire(); } else { self.ios_anchor.revalidate(); } }
         let mut domain = self.motion.lock();
         if generation != self.generation {
             domain.reset_all();
@@ -352,6 +373,8 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
             .begin_generation_view(state.generation, &state.scene, now);
     }
     let surface = renderer::render(state);
+    #[cfg(target_os = "ios")]
+    let surface = surface.child(rune::el().size(1.0, 1.0).absolute(0.0, 0.0).native_view(&state.ios_anchor.slot));
     #[cfg(not(target_family = "wasm"))]
     {
         // Rune supplies the remaining insets of this viewport in logical points.
@@ -584,6 +607,12 @@ pub fn frame_drawn_with_viewports(
             host.last_t0_to_t3_us = now.saturating_duration_since(start).as_micros() as u64;
         }
     }
+    #[cfg(target_os = "android")]
+    let first_frame = (!host.painted_bounds.is_empty() && state.scene.same_snapshot(&host.scene))
+        .then_some(cavetto_scene_mutation::ui_backend::WindowFirstFrame {
+            generation: state.generation,
+            scene_revision: rev,
+        });
     drop(host);
     state.shared.1.notify_all();
     drop(retired);
@@ -591,4 +620,10 @@ pub fn frame_drawn_with_viewports(
     // may enqueue JS work, so no host or Motion lock may be held here.
     #[cfg(not(target_family = "wasm"))]
     backend::confirm_drawn_scroll(rt);
+    #[cfg(target_os = "android")]
+    if let Some((frame, startup)) =
+        first_frame.and_then(|frame| state.window_start.take().map(|startup| (frame, startup)))
+    {
+        startup.finish(|sink| sink.window_start_finished(Ok(frame)));
+    }
 }

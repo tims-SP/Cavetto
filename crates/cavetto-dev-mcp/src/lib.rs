@@ -75,7 +75,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("evidence.artifact.read", "Read base64-encoded bytes of a recorded Evidence Artifact by relativeKey"),
         ("inspect.catalog", "List registered application and framework inspection modules"),
         ("inspect.read", "Read bounded DebugValue summary of a registered module"),
-        ("inspect.expand", "Lazily expand generation-scoped object handle with pagination & redaction"),
+        ("inspect.expand", "Expand current-generation handleId; optional zero-based offset (default 0) and limit (default 50, Runtime clamps to 1..100), preserving redaction"),
         ("inspect.history", "Read bounded change tracking history"),
         ("debug.targets.list", "List reachable debug targets and engine capabilities"),
         ("debug.pause", "Request asynchronous pause at safe VM boundary"),
@@ -108,6 +108,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("motion.snapshot", "Capture MotionSnapshot and PresentationSnapshot"),
         ("motion.graph", "Inspect declarative MotionGraph identities, groups, and state machines"),
         ("motion.trace", "Read bounded MotionTraceEvent ring buffer"),
+        ("motion.watch", "Observe selected motion changes after a generation-bound cursor with trace loss accounting"),
         ("motion.evaluate", "Evaluate MotionSpec assertions (9 assertion families)"),
         ("motion.report", "Evaluate MotionSpec and persist Evidence artifact"),
         ("motion.compare", "Compare baseline vs current MotionSnapshot"),
@@ -219,6 +220,31 @@ pub fn mcp_tools_manifest() -> Value {
 fn inspection_schema(name: &str) -> Value {
     let mut schema = json!({"type":"object","additionalProperties":true});
     match name {
+        "ui.observe" => {
+            schema["properties"] = json!({
+                "snapshotMode": {
+                    "type": ["string", "null"],
+                    "description": "Use \"logical\" to observe the current logical scene. Omit this field, pass null, or use any other string to observe the latest rendered scene when available, otherwise the logical scene.",
+                    "examples": ["logical"],
+                },
+            });
+        }
+        "motion.compare" => {
+            schema["required"] = json!(["baseline"]);
+            schema["properties"] = json!({
+                "baseline":{"type":"object","description":"Raw snapshot, host snapshot result, or successful motion.snapshot RPC response"},
+                "trackId":{"type":"string","minLength":1,"description":"Compare only this track on both sides; omit for all tracks"},
+                "leaseEpoch":{"type":"integer","description":"Active controller lease epoch"},
+            });
+        }
+        "inspect.expand" => {
+            schema["required"] = json!(["handleId"]);
+            schema["properties"] = json!({
+                "handleId":{"type":"string","description":"Current-generation handle from inspect.read or a nested DebugValue"},
+                "offset":{"type":"integer","minimum":0,"default":0,"description":"Zero-based first property or array item"},
+                "limit":{"type":"integer","minimum":0,"default":50,"description":"Runtime clamps the requested page size to 1..100"}
+            });
+        }
         "capability.grant" | "capability.revoke" => {
             schema["additionalProperties"] = json!(false);
             schema["required"] = json!(["capabilityId"]);
@@ -594,6 +620,44 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observe_tools_manifest_describes_optional_snapshot_mode() {
+        let manifest = mcp_tools_manifest();
+        let observe = manifest["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "ui.observe")
+            .unwrap();
+        let schema = &observe["inputSchema"];
+        let mode = &schema["properties"]["snapshotMode"];
+        assert_eq!(mode["type"], json!(["string", "null"]));
+        assert_eq!(mode["examples"], json!(["logical"]));
+        assert!(mode.get("enum").is_none());
+        assert!(schema.get("required").is_none());
+        assert_eq!(schema["additionalProperties"], true);
+    }
+
+    #[test]
+    fn motion_compare_schema_exposes_baseline_selection_and_lease() {
+        let schema = inspection_schema("motion.compare");
+        assert_eq!(schema["required"], json!(["baseline"]));
+        assert_eq!(schema["properties"]["trackId"]["minLength"], 1);
+        assert_eq!(schema["properties"]["leaseEpoch"]["type"], "integer");
+        assert!(schema["properties"].get("current").is_none());
+    }
+
+    #[test]
+    fn inspect_expand_schema_describes_compatible_pagination() {
+        let schema = inspection_schema("inspect.expand");
+        assert_eq!(schema["required"], json!(["handleId"]));
+        assert_eq!(schema["properties"]["offset"]["minimum"], json!(0));
+        assert_eq!(schema["properties"]["offset"]["default"], json!(0));
+        assert_eq!(schema["properties"]["limit"]["default"], json!(50));
+        assert_eq!(schema["additionalProperties"], json!(true));
+    }
+
     use cavetto_runtime::{DebugTargetDescriptor, CavettoRuntime, HostDriver, SessionState};
     use cavetto_capability_gateway::{DynamicPermissionEngine, LinuxHostBackend, NetworkGateway};
     use cavetto_evidence_store::SqliteEvidenceStore;

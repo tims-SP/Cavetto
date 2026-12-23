@@ -51,7 +51,8 @@ impl Workspace {
     fn picker_expired(&self) -> bool {
         self.picker
             .as_ref()
-            .is_some_and(|picker| !self.current_storage(BOARD, &picker.storage))
+            .is_some_and(|picker| !self.current_storage(BOARD, &picker.storage) ||
+                picker.source_storage.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner)))
     }
 
     /// Wake the owner when a storage decision changes, even without input.
@@ -104,13 +105,15 @@ impl Workspace {
     ) -> Result<(), String> {
         if self.picker_expired() {
             self.cancel();
-            self.status = "Save cancelled. Board storage access expired.".into();
+            self.status = "Save cancelled. Storage access expired.".into();
         }
         let reader = visible.contains(&READER);
         let sharing = reader && self.provider_allowed(Link::Collect);
+        let books_to_board = visible.contains(&BOOKS) && self.provider_allowed(Link::BooksCollect);
+        let board_from_books = visible.contains(&BOARD) && self.provider_allowed(Link::BooksCollect);
         self.projections
             .visible
-            .retain(|&role, _| visible.contains(&role) || (role == BOARD && sharing));
+            .retain(|&role, _| visible.contains(&role) || (role == BOARD && (sharing || books_to_board)) || (role == BOOKS && board_from_books));
         if reader {
             // Do not inspect Board's storage on behalf of a disconnected Reader.
             let denied = sharing && !self.permits_projection(BOARD);
@@ -128,10 +131,23 @@ impl Workspace {
             self.media
                 .resume_images(&self.core, &self.apps[&role].subject, &lease)?;
         }
+        if role == BOOKS {
+            // A new projection lease may follow a revoke/regrant between polls.
+            self.media.defer_books();
+            self.media
+                .resume_books(&self.core, &self.apps[&role].subject, &lease)?;
+        }
+        if role == VIDEO {
+            if !self.media.videos_authorized(&self.apps[&role].subject) {
+                self.release_video_access();
+            }
+            self.media
+                .resume_videos(&self.core, &self.apps[&role].subject, &lease)?;
+        }
         Ok(lease)
     }
 
-    fn permits_projection(&mut self, role: usize) -> bool {
+    pub(super) fn permits_projection(&mut self, role: usize) -> bool {
         if matches!(self.projections.visible.get(&role),
             Some(Projection::Visible(lease)) if self.current_storage(role, lease))
         {
@@ -151,6 +167,15 @@ impl Workspace {
         if role == IMAGES {
             self.media.defer_images();
         }
+        if role == BOOKS {
+            self.media.defer_books();
+        }
+        if role == VIDEO && !self.apps.get(&VIDEO)
+            .is_some_and(|app| self.media.videos_authorized(&app.subject))
+        {
+            self.media.defer_videos();
+            self.release_video_access();
+        }
         if let Some(revision) = revision {
             self.projections
                 .visible
@@ -164,6 +189,9 @@ impl Workspace {
         owner: usize,
         action: &Action,
     ) -> Result<Option<AppStorageLease>, String> {
+        if owner == VIDEO && !self.permits_projection(VIDEO) {
+            return Err(DENIED.into());
+        }
         let role = match (owner, action) {
             // The launcher remains useful even without the private canvas.
             (HOME, Action::OpenWorkspaceApp { .. }) => return Ok(None),
@@ -181,6 +209,7 @@ impl Workspace {
                 return Err(DENIED.into());
             }
             (IMAGES, _) if self.media.images_deferred => return Err(DENIED.into()),
+            (BOOKS, _) if !self.permits_projection(BOOKS) => return Err(DENIED.into()),
             // Opening a decoder takes a separate cancellable stream lease.
             (VIDEO, Action::VideoPlay) => return Ok(None),
             _ if owns_private_data(owner) => owner,

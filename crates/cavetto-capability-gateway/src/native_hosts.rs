@@ -1349,6 +1349,13 @@ impl TargetProfileHostBackend {
 }
 
 impl CapabilityBackend for TargetProfileHostBackend {
+    fn file_dialog_report(&self) -> crate::FileDialogReport {
+        #[cfg(target_os = "android")]
+        if self.platform_name() == "android" {
+            return crate::FileDialogReport::desktop("android", "android-saf-open-document");
+        }
+        crate::FileDialogReport::unavailable(self.platform_name())
+    }
     fn platform_name(&self) -> &'static str {
         self.composed.platform_name()
     }

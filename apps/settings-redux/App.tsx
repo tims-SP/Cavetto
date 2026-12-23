@@ -130,7 +130,7 @@ export default function App() {
               id="telemetry-switch"
               checked={snap().telemetryEnabled}
               label="Capture Boundary Telemetry"
-              onChange={(v: boolean) => reduxApp.store.dispatch(setTelemetryEnabled(v))}
+              onCheckedChange={(v: boolean) => reduxApp.store.dispatch(setTelemetryEnabled(v))}
             />
             <label id="retries-label">{`Retries: ${snap().retries} | Attempts: ${snap().saveAttemptCount}`}</label>
             <row gap={8}>

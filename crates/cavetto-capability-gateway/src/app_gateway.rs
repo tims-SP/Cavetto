@@ -322,8 +322,29 @@ impl AppGateway {
         generation: &str,
         spec: crate::HttpRequestSpec,
     ) -> Result<crate::HttpResponseData, String> {
+        self.request_http_with_registration(generation, spec, |_| Ok(()))
+    }
+
+    /// Give the host a cancellable request ID before any transport starts.
+    /// A failed registration callback releases the ID and prevents dispatch.
+    pub fn request_http_with_registration(
+        &self,
+        generation: &str,
+        spec: crate::HttpRequestSpec,
+        on_registered: impl FnOnce(Uuid) -> Result<(), String>,
+    ) -> Result<crate::HttpResponseData, String> {
         let admission = self.admitted(generation, crate::CAP_NET_HTTP)?;
-        self.network.execute_guarded(&self.ctx, spec, admission)
+        self.network
+            .execute_guarded(&self.ctx, spec, admission, on_registered)
+    }
+
+    /// Stop a pending HTTP request from this application generation. Returns
+    /// false once the request has completed, been cancelled, or is unknown.
+    pub fn cancel_http_request(&self, generation: &str, request_id: Uuid) -> Result<bool, String> {
+        let _admission = self.active(generation)?;
+        Ok(self
+            .permissions
+            .cancel_request(crate::CAP_NET_HTTP, generation, request_id))
     }
 
     /// Install the host's immutable URL constraints for this generation. They
@@ -366,6 +387,32 @@ impl AppGateway {
     pub fn authorize_http_origin(&self, generation: &str, origin: &str) -> Result<String, String> {
         let _state = self.admitted(generation, crate::CAP_NET_HTTP)?;
         self.network.authorize_http_origin(&self.ctx, origin)
+    }
+
+    /// Register one-shot consent only on the bound installation. Neither the
+    /// generic host registry nor an app invocation can provide a picked path.
+    #[cfg(target_os = "ios")]
+    pub fn bind_coordinated_picker(&self, generation: &str) -> Result<(), String> {
+        let _state = self.active(generation)?;
+        self.permissions.register_capability(
+            crate::CapabilityDescriptor {
+                id: "file.picker".into(),
+                category: "storage".into(),
+                requires_permission: true,
+                description: crate::file_dialog::CONFIRMATION_DESCRIPTION.into(),
+            },
+            crate::CapabilitySupport::Supported {
+                backend: "ios-coordinated-selection".into(),
+            },
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(crate) fn confirm_coordinated_path(&self, path: &Path) -> Result<(), String> {
+        let path = path.to_str().filter(|s| !s.is_empty()).ok_or("invalid picker path")?;
+        self.permissions.evaluate(&self.ctx, "file.picker", None, Some(path), false)
+            .allowed.then_some(()).ok_or_else(|| "file selection denied".into())
     }
 
     // The system chooser may itself obtain one-shot consent. A recorded
@@ -440,6 +487,29 @@ impl AppGateway {
         }
         self.permissions
             .grant(&self.ctx, capability, scope)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Reset decisions for newly reintroduced desktop requests of an idle app.
+    /// The installer must hold its profile lease through selection and reset.
+    ///
+    /// # Errors
+    /// Rejects a retired generation, other capability IDs, active resources or
+    /// a failed atomic grant-store replacement. No provider is invoked.
+    pub fn reset_installation_decisions(
+        &self,
+        generation: &str,
+        capabilities: &[String],
+    ) -> Result<(), String> {
+        let _state = self.active(generation)?;
+        if capabilities
+            .iter()
+            .any(|id| !matches!(id.as_str(), "notifications" | "clipboard"))
+        {
+            return Err("invalid upgrade consent capability".into());
+        }
+        self.permissions
+            .reset_installation_decisions(&self.ctx, capabilities)
             .map_err(|error| error.to_string())
     }
 
@@ -579,6 +649,8 @@ impl AppGateway {
         drop(installation);
     }
 }
+
+pub(crate) mod confirmed_read;
 
 #[cfg(test)]
 mod tests {

@@ -30,16 +30,18 @@ pub(crate) fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 // A fresh installation starts empty. A malformed or unreadable store must
 // never be overwritten by treating it as a new one.
+const STORAGE_FAILURE: &str = "STORAGE_ERROR: app store unavailable";
+
 fn read_app_map(path: &Path) -> Result<BTreeMap<String, Value>, String> {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("parse app store: {e}")),
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| STORAGE_FAILURE.to_owned()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(e) => Err(format!("read app store: {e}")),
+        Err(_) => Err(STORAGE_FAILURE.to_owned()),
     }
 }
 
 pub(crate) fn kv_app_storage(root: &Path, action: &str, args: &Value) -> Result<Value, String> {
-    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(root).map_err(|_| STORAGE_FAILURE.to_owned())?;
     // Multiple source instances can share one installation. A gateway's
     // per-generation mutex alone cannot serialize their read-modify-write.
     let _writer = if action == "set" {
@@ -49,8 +51,8 @@ pub(crate) fn kv_app_storage(root: &Path, action: &str, args: &Value) -> Result<
             .create(true)
             .truncate(false)
             .open(root.join("kv.lock"))
-            .map_err(|e| e.to_string())?;
-        Some(crate::FileLock::acquire(lock).map_err(|error| error.to_string())?)
+            .map_err(|_| STORAGE_FAILURE.to_owned())?;
+        Some(crate::FileLock::acquire(lock).map_err(|_| STORAGE_FAILURE.to_owned())?)
     } else {
         None
     };
@@ -71,10 +73,51 @@ pub(crate) fn kv_app_storage(root: &Path, action: &str, args: &Value) -> Result<
                 .ok_or("missing key")?;
             let val = args.get("value").cloned().unwrap_or(Value::Null);
             map.insert(key.to_string(), val);
-            let bytes = serde_json::to_vec_pretty(&map).map_err(|e| e.to_string())?;
-            publish(&store_path, &bytes).map_err(|e| e.to_string())?;
+            let bytes = serde_json::to_vec_pretty(&map).map_err(|_| STORAGE_FAILURE.to_owned())?;
+            publish(&store_path, &bytes).map_err(|_| STORAGE_FAILURE.to_owned())?;
             Ok(json!({ "ok": true, "key": key }))
         }
         _ => Err(format!("unknown storage.app action '{action}'")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corrupt_store_get_and_set_are_storage_errors_and_preserve_original() {
+        for original in [b"{".as_slice(), b"[1,2]".as_slice(), b"\xffprivate".as_slice()] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("kv.json");
+            std::fs::write(&path, original).unwrap();
+            for action in ["get", "set"] {
+                let error = kv_app_storage(dir.path(), action, &json!({"key":"note","value":"replacement"})).unwrap_err();
+                assert_eq!(error, STORAGE_FAILURE);
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+            }
+        }
+    }
+
+    #[test]
+    fn missing_store_is_empty_and_valid_store_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(kv_app_storage(dir.path(), "get", &json!({"key":"note"})).unwrap()["value"], Value::Null);
+        assert!(!dir.path().join("kv.json").exists());
+        kv_app_storage(dir.path(), "set", &json!({"key":"note","value":"saved"})).unwrap();
+        assert_eq!(kv_app_storage(dir.path(), "get", &json!({"key":"note"})).unwrap()["value"], "saved");
+    }
+
+    #[test]
+    fn unreadable_store_and_busy_writer_are_storage_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("kv.json")).unwrap();
+        assert_eq!(kv_app_storage(dir.path(), "get", &json!({"key":"note"})).unwrap_err(), STORAGE_FAILURE);
+        let other = tempfile::tempdir().unwrap();
+        let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false)
+            .open(other.path().join("kv.lock")).unwrap();
+        let _held = crate::FileLock::acquire(lock).unwrap();
+        assert_eq!(kv_app_storage(other.path(), "set", &json!({"key":"note","value":"x"})).unwrap_err(), STORAGE_FAILURE);
+        assert!(!other.path().join("kv.json").exists());
     }
 }

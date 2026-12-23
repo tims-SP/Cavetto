@@ -294,6 +294,39 @@ fn drawer_from_showcase() {
     assert!(focused(&rt, &handle));
     assert!(sink.0.lock().is_empty());
     assert!(!rt.back_gesture(BackGestureEvent::Cancelled));
+    // Reusing the drawer key across publications cannot transfer a gesture.
+    let owner = shared
+        .0
+        .lock()
+        .scene
+        .find_by_public_id("showcase-drawer")
+        .unwrap();
+    for (name, end) in [
+        ("Renamed", BackGestureEvent::Committed),
+        ("Restored", BackGestureEvent::Cancelled),
+    ] {
+        assert!(rt.back_gesture(started));
+        assert!(rt.back_gesture(progress(0.5)));
+        rt.frame(0.);
+        assert_eq!(rect(&rt)[0], -at_rest[2] * 0.5);
+        shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[serde_json::json!(["attr", owner, "name", name])])
+            .unwrap();
+        rt.update(|view, tx| assert!(view.poll(tx)));
+        rt.frame(0.);
+        assert_eq!(rect(&rt), at_rest);
+        assert!(rt.back_gesture(progress(0.8)));
+        rt.frame(0.);
+        assert_eq!(rect(&rt), at_rest);
+        assert!(rt.back_gesture(end));
+        rt.frame(0.);
+        assert!(focused(&rt, &handle));
+        assert!(sink.0.lock().is_empty());
+        assert!(!rt.back_gesture(BackGestureEvent::Committed));
+    }
     // The owner may decline a request. The handle must remain usable.
     key(&mut rt, Key::End);
     assert!(sink.0.lock().is_empty());
@@ -390,12 +423,6 @@ fn drawer_from_showcase() {
         !rt.back_gesture(started),
         "panel drag already owns the offset"
     );
-    let owner = shared
-        .0
-        .lock()
-        .scene
-        .find_by_public_id("showcase-drawer")
-        .unwrap();
     shared
         .0
         .lock()

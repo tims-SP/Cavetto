@@ -26,6 +26,25 @@ pub enum Interrupted {
     Publish,
 }
 
+/// A non-success HTTP status for publication, without remote text or headers.
+#[cfg(feature = "publisher")]
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+pub enum PublishRejection {
+    #[error(
+        "Version conflict (HTTP 409). This version already has different content. \
+         Sign the changed package with a higher version."
+    )]
+    Conflict,
+    #[error("Publication denied (HTTP 401). Check the publish token file.")]
+    Unauthorized,
+    #[error(
+        "Publication denied (HTTP 403). Ask the operator to check the allowed application ID."
+    )]
+    Forbidden,
+    #[error("Registry rejected publication (HTTP {0}).")]
+    Other(u16),
+}
+
 /// An immutable endpoint and its own private credential. Never include it
 /// in Debug, serialized state, command arguments or application data.
 pub struct Client {
@@ -120,11 +139,22 @@ impl Client {
                 }
             })?;
         let status = response.status();
-        ensure!(
-            status == StatusCode::OK || (publishing && status == StatusCode::CREATED),
-            "Registry request rejected (HTTP {}). Check access and try again.",
-            status.as_u16()
-        );
+        if status != StatusCode::OK && !(publishing && status == StatusCode::CREATED) {
+            #[cfg(feature = "publisher")]
+            if publishing {
+                let rejection = match status {
+                    StatusCode::CONFLICT => PublishRejection::Conflict,
+                    StatusCode::UNAUTHORIZED => PublishRejection::Unauthorized,
+                    StatusCode::FORBIDDEN => PublishRejection::Forbidden,
+                    _ => PublishRejection::Other(status.as_u16()),
+                };
+                return Err(rejection.into());
+            }
+            anyhow::bail!(
+                "Registry request rejected (HTTP {}). Check access and try again.",
+                status.as_u16()
+            );
+        }
         ensure!(
             response
                 .headers()

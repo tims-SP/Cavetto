@@ -79,6 +79,8 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 
 以下表格直接从各 crate 的 `[package.metadata.cavetto]`、各 npm 包的 `"cavetto"` 字段、[Cargo 工作区](../Cargo.toml) 及 [architecture-policy.json](architecture-policy.json) 生成。若要调整层级或依赖，请修改对应清单后运行 `python3 tools/docs_catalog.py --generate`。
 
+下表的合规状态只表示现有图规则的结论。职责迁移、历史偏差与运行证据见 §6。
+
 <!-- BEGIN GENERATED: ARCH_MODEL -->
 
 ### 3.1 逻辑领域、Component 与物理单元映射（自动生成）
@@ -161,9 +163,9 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 | `L6` | Rust | [`crates/cavetto-dev-host`](../crates/cavetto-dev-host) | `cavetto-dev-host` | `DOM-SCN` | `CMP-HOST-RENDERER` | [`dev-runtime-control-plane.md`](../docs/specs/dev-runtime-control-plane.md)、[`scene-and-host.md`](../docs/specs/scene-and-host.md) | `cavetto-capability-gateway`, `cavetto-core`, `cavetto-dev-mcp`, `cavetto-evidence-store`, `cavetto-foundation-host`, `cavetto-host-feeds`, `cavetto-install`, `cavetto-motion`, `cavetto-registry-client`, `cavetto-rune-host-renderer`, `cavetto-runtime`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
 | `L6` | Rust | [`crates/cavetto-dev-host-android`](../crates/cavetto-dev-host-android) | `cavetto-dev-host-android` | `DOM-PLT` | `CMP-PLATFORM-MOBILE` | [`devtools-and-ci-runbook.md`](../docs/specs/devtools-and-ci-runbook.md)、[`rune-backend.md`](../docs/specs/rune-backend.md) | `cavetto-dev-host`, `cavetto-rune-host-renderer`, `cavetto-scene-mutation` | 合规 |
 | `L6` | Rust | [`crates/cavetto-foundation-host`](../crates/cavetto-foundation-host) | `cavetto-foundation-host` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | [`runtime-and-core.md`](../docs/specs/runtime-and-core.md)、[`FTR-ECO-003-article-save.md`](../docs/product/features/FTR-ECO-003-article-save.md) | `cavetto-capability-gateway`, `cavetto-core`, `cavetto-host-books`, `cavetto-host-feeds`, `cavetto-host-home`, `cavetto-host-images`, `cavetto-host-video`, `cavetto-scene-mutation`, `cavetto-spidermonkey` | 合规 |
-| `L6` | Rust | [`crates/cavetto-rune-web-host`](../crates/cavetto-rune-web-host) | `cavetto-rune-web-host` | `DOM-PLT` | `CMP-PLATFORM-WEB` | [`runtime-and-core.md`](../docs/specs/runtime-and-core.md) | `cavetto-host-feeds`, `cavetto-host-video`, `cavetto-motion`, `cavetto-rune-host-renderer`, `cavetto-scene-mutation` | 合规 |
+| `L6` | Rust | [`crates/cavetto-rune-web-host`](../crates/cavetto-rune-web-host) | `cavetto-rune-web-host` | `DOM-PLT` | `CMP-PLATFORM-WEB` | [`runtime-and-core.md`](../docs/specs/runtime-and-core.md) | `cavetto-host-books`, `cavetto-host-feeds`, `cavetto-host-video`, `cavetto-motion`, `cavetto-rune-host-renderer`, `cavetto-scene-mutation` | 合规 |
 | `app` | Rust | [`apps/foundation`](../apps/foundation) | `cavetto-foundation` | `DOM-ECO` | `CMP-FOUNDATION` | [`FTR-ECO-003-article-save.md`](../docs/product/features/FTR-ECO-003-article-save.md)、[`runtime-and-core.md`](../docs/specs/runtime-and-core.md) | `cavetto-core`, `cavetto-host-feeds` | 合规 |
-| `app` | JS/TS | [`apps/foundation`](../apps/foundation) | `@cavetto/app-foundation` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | [`FTR-ECO-003-article-save.md`](../docs/product/features/FTR-ECO-003-article-save.md)、[`runtime-and-core.md`](../docs/specs/runtime-and-core.md) | `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
+| `app` | JS/TS | [`apps/foundation`](../apps/foundation) | `@cavetto/app-foundation` | `DOM-ECO` | `CMP-FOUNDATION-APPS` | [`FTR-ECO-003-article-save.md`](../docs/product/features/FTR-ECO-003-article-save.md)、[`runtime-and-core.md`](../docs/specs/runtime-and-core.md) | `@cavetto/renderer-solid`, `@cavetto/sdk`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
 | `app` | JS/TS | [`apps/settings-solid`](../apps/settings-solid) | `@cavetto/app-settings-solid` | `DOM-UIK` | `CMP-UIK-COMPONENTS` | [`README.md`](../docs/ui-kit/README.md) | `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
 | `app` | JS/TS | [`apps/solid`](../apps/solid) | `@cavetto/app-solid` | `DOM-FRM` | `CMP-SOLID-ADAPTER` | [`scene-and-host.md`](../docs/specs/scene-and-host.md) | `@cavetto/renderer-solid`, `@cavetto/shared-scene` | 合规 |
 | `app` | JS/TS | [`apps/uikit-showcase`](../apps/uikit-showcase) | `@cavetto/app-uikit-showcase` | `DOM-UIK` | `CMP-UIK-COMPONENTS` | [`README.md`](../docs/ui-kit/README.md) | `@cavetto/renderer-solid`, `@cavetto/shared-scene`, `@cavetto/ui-kit` | 合规 |
@@ -374,9 +376,9 @@ python3 tools/architecture_check.py check --base "$BASE" --candidate "$CANDIDATE
 
 [规则索引](../tools/architecture_rules.json)记录适用依据、检查集合和仍需核实的行为。derived 表示由多处修复归纳的待裁决方向。它们不单凭文字约束开发。检查器从[已登记入口](../tools/architecture_rules.py)选择实际用例。同一用例关联多条规则时只运行一次。
 
-主分支以安装前的 `967a9032` 冻结现状。32 条边界与交付版 `1bfaa6c8` 一致，测试按当前检出的实现登记。主分支使用现有的受控输入、重挂载、选择器、任务恢复、回放、Web 打包和已编译应用用例。交付版独有的订阅、Board、文件保存、受控读取与新启动流程等专项测试暂未进入主分支。后续引入这些功能时需一并迁入对应测试并更新索引和最低用例数。现有用例不能证明这些后续功能已经验收。
+主分支以安装前的 `967a9032` 冻结现状。32 条规则同时保留主线的受控输入、重挂载、选择器、任务生命周期、回放、Web 打包和已编译应用测试，以及交付版的订阅、Board、文件保存、受控读取与启动流程测试。共用入口采用两侧较高的最低用例数。测试登记范围与实际验收结果分开记录。
 
-在可信开发副本使用 Python 3.12、Node 22.18 以上、完整 Git 历史和锁定的 npm 依赖。Rust 组需要已准备好依赖和目标工具链的 Cargo 环境。
+在可信开发副本使用 Python 3.12、Node 22.18 以上、完整 Git 历史和锁定的 npm 依赖。完整模式中的浏览器存储探针还需要 PATH 中的 chromium。Rust 组需要已准备好依赖和目标工具链的 Cargo 环境。
 
 ```sh
 python3 -m venv ../cavetto-audit-env

@@ -34,6 +34,8 @@
 
 - **数值滑块**使用没有子节点的 `row` 作为轨道，设置 `role="slider"`、`min`、`max`、`step` 和 `value`。四个数值均须为有限 JSON 数字，范围宽度须为正且有限，当前值须在闭区间内，步进须为正且在两个端点可表示。无效配置产生诊断并拒绝操作。轨道的 `change` 监听器接收数值型 `event.value`。按压和拖动只改变本地预览，取消不提交。释放、键盘步进或辅助功能调整完成后，宿主向当前应用提交变化，应用回写新的受控值。名为 `slider` 的角色不赋予应用任何系统权限。参见[属性校验](../../crates/cavetto-scene-mutation/src/contract.rs::parse_slider_props)和[Rune 轨道](../../crates/cavetto-rune-host-renderer/src/input/slider.rs)。
 
+- **捕获拖动**。有效节点以 `data-drag-axis="horizontal"` 或 `"vertical"` 配合直接 `drag` 监听器声明触摸轴竞争，Rune 负责实际捕获和焦点行为。现有 HostEvent 的 `pointer_capture` 为 true，`value` 包含同一次捕获共用的 `gesture` 和 `phase`（`start`、`move`、`end`、`cancel`）。有效采样附带从按下位置累计的 `delta`、释放速度采样 `velocity` 和捕获范围 `size`，均为两个逻辑坐标分量，速度以逻辑像素每秒计。无效几何只结束捕获。相同捕获的连续 `move` 可合并，终止阶段不得替换。原生输入仅在生产者、挂载、目标和监听路径仍有效时可跟进新 Scene 修订，CLI 与回放沿原有精确修订校验。组件自行决定距离、速度阈值、预览与选中状态。
+
 - **开发态 JSX 定位**沿用[调试器的组件归属](dev-runtime-control-plane.md)。[应用编译器](../../tools/app-build.mjs::componentLocations)保留原生 JSX 开始标签的行与列。[Solid 适配器](../../renderers/solid.ts::createComponent)优先保留创建控件的组件。只有缺少组件归属、编译器记录了确切位置且调用栈可用的元素才使用标签自身的位置。ID 动态生成或被其他应用复用时，仍按当前挂载的节点对象查找。卸载时不返回该节点，重新挂载后使用原有来源。手动创建的元素和匿名文字不据邻近行推测位置。发布构建省略这条路径。见[源码回归](../../tools/tests/test_sdk_build.mjs)。
 
 - **内插文本**。同一宿主表面内，标签或按钮中的直接匿名文字由[场景](../../crates/cavetto-scene-mutation/src/text.rs)拼接成一段。注释不显示，单独的空格和换行保留。部分文字更新仍由整个标签测量和换行。源码定位、可访问名称和真实边界归属于标签，检查器可以读取匿名片段的数据，但不为未单独排版的片段编造边界。带属性、监听器或显式元素的子树保留各自节点。
