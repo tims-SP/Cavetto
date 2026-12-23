@@ -576,6 +576,154 @@ mod tests {
     }
 
     #[test]
+    fn late_picker_cancel_leaves_admitted_save_running() -> Result<(), String> {
+        use crate::{
+            permissions::dashboard_sources, task_to_json, Action, Runtime, BOARD, FILES, READER,
+        };
+        use cavetto_core::tasks::AdmittedSave;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("library");
+        let wait = Duration::from_secs(5);
+        let mut runtime = Runtime::new(temp.path().join("vm"), wait)?;
+        let mut app = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+        let home = home.canonicalize().unwrap();
+        let caller = app.apps[&BOARD].subject.clone();
+        let provider = app.save_provider()?;
+        let article = app.articles[0].id.clone();
+        app.apply(
+            &mut runtime,
+            READER,
+            Action::Collect { id: article.clone() },
+        )?;
+        app.apply(&mut runtime, BOARD, Action::SaveAs { id: article })?;
+        let picker = app.picker.take().expect("picker opened for this save");
+        let data = app.core.exchange().accept_save(&provider, picker.request)?;
+        app.core.exchange().release(&picker.lease);
+
+        // The fixture keeps the original live grant throughout this case.
+        let epoch = app.core.exchange().save_epoch(&caller, &provider).unwrap();
+        let verify = |board: &Subject, files: &Subject| {
+            (board == &caller && files == &provider).then_some(epoch)
+        };
+        let tasks = app.core.tasks();
+        let id = tasks.reserve_admission(&caller, &provider, &verify)?;
+        let cursor = tasks.admission_cursor(&provider, &id, &caller, &provider, &verify)?;
+        tasks.accept_admission(&id, &caller, &provider, data.len(), &verify)?;
+
+        let destination = Folder::Archive.directory(&home).unwrap();
+        let sha256 = sha256_hex(&data);
+        let name = format!("article-{}.txt", &sha256[..16]);
+        let file = format!("Archive/{name}");
+        let approved = app
+            .core
+            .authorize_selected_save(&caller, &provider, &destination, &name)?;
+        assert_eq!(approved, destination);
+        let state = app.core.data_dir(&provider)?;
+        let mut journal = writer(&home, &state);
+        journal.record.file = file.clone();
+        journal.record.sha256 = sha256;
+        journal.record.bytes = Some(data.len());
+        let scope = scope(&home, &journal.record, &caller, &provider);
+        journal.record.binding = Some(Binding::new(id.clone(), &scope, None));
+        let storage = picker.storage;
+        let owner = caller.clone();
+        journal.authorized = Box::new(move || storage.permits(&owner));
+
+        let guard = File::create(home.join(".save.lock")).unwrap();
+        guard.lock().unwrap();
+        app.core.tasks().save_admitted_with_journal(
+            &id,
+            &caller,
+            &provider,
+            &verify,
+            AdmittedSave {
+                directory: &destination,
+                name: &name,
+                content: data.clone(),
+                journal: Some(Box::new(journal)),
+            },
+        )?;
+        let pending = app
+            .core
+            .tasks()
+            .snapshot_admitted(&provider, &id, &caller, &provider, &verify)?
+            .expect("the file lock keeps the task live");
+        assert_eq!(pending.status, Status::Running);
+        assert_eq!(pending.completed, 0);
+        let snapshot = task_to_json(&pending);
+        app.snapshot = Some(snapshot.clone());
+        app.active_task = Some((id.clone(), file));
+        app.active_source = Some(picker.link);
+        app.status = "Saving…".into();
+
+        assert_eq!(
+            app.apply(&mut runtime, FILES, Action::Cancel).unwrap_err(),
+            "operation denied for this provider or task state"
+        );
+        assert!(app.receipt.is_none());
+        assert_eq!(app.status, "Saving…");
+        assert_eq!(app.snapshot.as_ref(), Some(&snapshot));
+        assert_eq!(app.active_task.as_ref().map(|(task, _)| task), Some(&id));
+        assert_eq!(
+            app.core
+                .tasks()
+                .snapshot_admitted(&provider, &id, &caller, &provider, &verify)?,
+            Some(pending)
+        );
+        assert!(read_record(&state).unwrap().is_none());
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
+
+        drop(guard);
+        let finish_by = Instant::now() + wait;
+        let (result, delivered) = loop {
+            if let Some(terminal) = app.core.tasks().read_admission_result(
+                &provider, &id, &cursor, &caller, &provider, &verify,
+            )?
+            {
+                break terminal;
+            }
+            assert!(Instant::now() < finish_by, "admitted save did not finish");
+            thread::sleep(LOCK_RETRY);
+        };
+        assert_eq!(result.id, id);
+        assert!(matches!(result.status, Status::Succeeded(_)));
+        assert!(app
+            .core
+            .tasks()
+            .read_admission_result(&provider, &id, &delivered, &caller, &provider, &verify)?
+            .is_none());
+        assert!(app
+            .core
+            .tasks()
+            .save_admitted_with_journal(
+                &id,
+                &caller,
+                &provider,
+                &verify,
+                AdmittedSave {
+                    directory: &destination,
+                    name: &name,
+                    content: data.clone(),
+                    journal: None,
+                },
+            )
+            .is_err());
+        assert_eq!(fs::read(destination.join(name)).unwrap(), data);
+        assert_eq!(fs::read_dir(destination).unwrap().count(), 1);
+        let receipt = read_record(&state).unwrap().unwrap();
+        assert_eq!(receipt.binding.unwrap().task, id);
+        assert!(matches!(receipt.result, Some(Receipt::Saved { .. })));
+        assert_eq!(
+            app.core.exchange().save_epoch(&caller, &provider),
+            Some(epoch)
+        );
+        app.active_task = None;
+        app.close(&mut runtime);
+        Ok(())
+    }
+
+    #[test]
     fn writer_holds_the_library_lease_through_both_journal_writes() {
         let home = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
