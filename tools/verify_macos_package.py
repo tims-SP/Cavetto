@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import stat
 import struct
 import sys
@@ -91,6 +92,19 @@ def bundle(root: Path, name: str, debug=False) -> None:
         raise ValueError(f"Invalid bundle digest: {name}")
 
 
+def check_icon(root: Path, info: dict) -> None:
+    """Check an explicit icon file in the public app layout."""
+    if "CFBundleIconFile" not in info:
+        return
+    name = info["CFBundleIconFile"]
+    if (not isinstance(name, str) or not name.strip() or name in (".", "..")
+            or any(char in name for char in ("/", "\\", "\0"))):
+        raise ValueError("Invalid macOS CFBundleIconFile")
+    if not Path(name).suffix:
+        name += ".icns"
+    required_file(root, "Contents/Resources/" + name)
+
+
 def verify(root: Path, layout: str, arches: list[str]) -> dict:
     if not arches or len(set(arches)) != len(arches) or set(arches) - {'arm64', 'x86_64'}:
         raise ValueError('Expected distinct arm64 and/or x86_64 architectures')
@@ -118,10 +132,11 @@ def verify(root: Path, layout: str, arches: list[str]) -> dict:
         for name in package_interactive.APPS:
             bundle(root, name + '.debug', debug=True)
     else:
-        required_file(root, 'Contents/Info.plist')
+        plist = required_file(root, 'Contents/Info.plist')
         binary(root, 'Contents/MacOS/Cavetto', arches)
         try:
             verify_package.verify_desktop_dir(root, 'macos', arches)
+            check_icon(root, plistlib.loads(plist.read_bytes()))
         except ExpatError as exc:
             raise ValueError('Invalid Cavetto desktop Info.plist') from exc
         for name in NOTICES:
