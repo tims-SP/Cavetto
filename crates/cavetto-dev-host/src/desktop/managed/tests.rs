@@ -42,6 +42,7 @@ fn verified_child_fixture() {
     };
     let root = PathBuf::from(path);
     let (_installed, _generation, launch) = verified_app(&root);
+    assert!(LaunchIdentity::from_signed_launch(&launch).matches_live_subject(launch.subject()));
     if std::env::var_os(OMIT_RECEIPT).is_none() {
         report_signed_launch(&launch);
     }
@@ -87,12 +88,34 @@ fn only_the_owned_child_exit_retires_its_verified_generation() {
         .unwrap();
 
     let mut running = spawn_fixture(&work, &release.digest, false);
-    let generation = until(|| {
-        assert!(running.poll_exit().unwrap().is_none());
-        running.binding.as_ref().map(|launch| launch.generation.clone())
+    let (generation, installation) = until(|| {
+        running.live_binding().unwrap().map(|bound| {
+            (bound.generation.clone(), bound.installation.clone())
+        })
     });
+    let (other_generation, _) = SourceGeneration::prepare(
+        APP,
+        &installation,
+        release.version,
+        None,
+        work.join("separate-generation"),
+        &[],
+    )
+    .unwrap();
+    assert_ne!(other_generation.subject().generation(), generation);
+    assert_eq!(
+        running.require_live_subject(other_generation.subject()).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied,
+    );
+    assert!(running.poll_exit().unwrap().is_none());
+
     fs::write(work.join("release-child"), []).unwrap();
-    let exit = until(|| running.poll_exit().unwrap());
+    until(|| running.live_binding().unwrap().is_none().then_some(()));
+    assert_eq!(
+        running.require_live_subject(other_generation.subject()).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied,
+    );
+    let exit = running.poll_exit().unwrap().unwrap();
     assert!(exit.status.success());
     let retired = exit.retired.expect("owned signed child exited");
     assert!(running.poll_exit().unwrap().unwrap().retired.is_none());
@@ -105,6 +128,10 @@ fn only_the_owned_child_exit_retires_its_verified_generation() {
     }
 
     let mut unbound = spawn_fixture(&work, &release.digest, true);
+    assert_eq!(
+        unbound.require_live_subject(other_generation.subject()).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied,
+    );
     let exit = until(|| unbound.poll_exit().unwrap());
     assert!(exit.status.success() && exit.retired.is_none());
 

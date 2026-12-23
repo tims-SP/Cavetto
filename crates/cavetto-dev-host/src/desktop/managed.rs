@@ -1,6 +1,7 @@
 //! Process-owned retirement for installed, signed desktop apps.
 use super::app_command;
 use crate::SignedLaunch;
+use cavetto_core::Subject;
 #[cfg(unix)]
 use std::{
     os::{fd::{AsFd, OwnedFd}, unix::net::UnixDatagram},
@@ -28,6 +29,32 @@ struct LaunchIdentity {
     generation: String,
 }
 
+impl LaunchIdentity {
+    #[cfg(unix)]
+    fn from_signed_launch(launch: &SignedLaunch) -> Self {
+        let subject = launch.subject();
+        Self {
+            app: subject.app().to_owned(),
+            installation: subject.installation().to_owned(),
+            version: subject.version(),
+            publisher: launch.publisher().to_owned(),
+            digest: launch.archive_digest().to_owned(),
+            generation: subject.generation().to_owned(),
+        }
+    }
+
+    fn matches_live_installation(&self, subject: &Subject) -> bool {
+        subject.is_live()
+            && subject.app() == self.app
+            && subject.installation() == self.installation
+            && subject.version() == self.version
+    }
+
+    fn matches_live_subject(&self, subject: &Subject) -> bool {
+        self.generation == subject.generation() && self.matches_live_installation(subject)
+    }
+}
+
 /// Evidence retained by the manager that its particular signed child exited.
 pub struct RetiredLaunch(LaunchIdentity);
 
@@ -38,11 +65,8 @@ impl RetiredLaunch {
         let launch = &self.0;
         let current = successor.subject();
         launch.generation == original_generation
-            && current.is_live()
             && current.generation() != original_generation
-            && current.app() == launch.app
-            && current.installation() == launch.installation
-            && current.version() == launch.version
+            && launch.matches_live_installation(current)
             && successor.publisher() == launch.publisher
             && successor.archive_digest() == launch.digest
     }
@@ -133,6 +157,36 @@ impl ManagedApp {
             .filter(|launch| launch.app == self.app && launch.digest == self.digest);
     }
 
+    /// Check the exact subject against this launch's signed receipt and live child.
+    ///
+    /// Use an authenticated Core subject at the confirmation boundary. This
+    /// checks the current launch only. The approval owner still decides consent.
+    ///
+    /// # Errors
+    /// Denies an absent receipt, a mismatched subject or a child that has exited.
+    /// Propagates errors from observing the child.
+    pub fn require_live_subject(&mut self, subject: &Subject) -> io::Result<()> {
+        if self
+            .live_binding()?
+            .is_some_and(|binding| binding.matches_live_subject(subject))
+        {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "no live signed launch for this subject",
+        ))
+    }
+
+    fn live_binding(&mut self) -> io::Result<Option<&LaunchIdentity>> {
+        #[cfg(unix)]
+        self.receive_binding();
+        if self.child.try_wait()?.is_some() {
+            return Ok(None);
+        }
+        Ok(self.binding.as_ref())
+    }
+
     /// Check the owned process without waiting. A live or unobservable process
     /// cannot yield retirement evidence.
     ///
@@ -168,14 +222,7 @@ pub fn report_signed_launch(launch: &SignedLaunch) {
         let Ok(writer) = io::stdin().as_fd().try_clone_to_owned() else {
             return;
         };
-        let identity = LaunchIdentity {
-            app: subject.app().to_owned(),
-            version: subject.version(),
-            installation: subject.installation().to_owned(),
-            publisher: launch.publisher().to_owned(),
-            digest: launch.archive_digest().to_owned(),
-            generation: subject.generation().to_owned(),
-        };
+        let identity = LaunchIdentity::from_signed_launch(launch);
         if let Ok(bytes) = serde_json::to_vec(&identity) {
             if bytes.len() <= MAX_RECEIPT_BYTES {
                 let _ = UnixDatagram::from(writer).send(&bytes);
