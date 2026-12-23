@@ -1019,3 +1019,162 @@ fn native_workspace_resolves_a_registration_only_for_its_enabled_mount() -> Resu
 
 #[path = "subscription_lifecycle.rs"]
 mod subscription_lifecycle;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_reader_routes_only_registered_review_gestures() -> Result<(), String> {
+    use cavetto_core::package::ResourceReview;
+
+    const EXACT: &str = "https://review.example.invalid/a?cursor=1";
+    const OTHER: &str = "https://elsewhere.example.invalid/b";
+    let profile = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(profile.path());
+    {
+        let mut core = Core::open_spaces(spaces.clone())?;
+        let mut manifest = crate::bundled_manifest(APPS[READER])?;
+        manifest.version += 1;
+        manifest.resource_review = Some(ResourceReview::V1);
+        let bytes = manifest.pack(b"isolated Reader review dispatch")?;
+        core.import_package(&bytes, &sha256_hex(&bytes))?;
+    }
+
+    let script = r#"
+        cavettoEmit(JSON.stringify([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "element", "button", ""],
+            ["attr", 2, "id", "test-review"],
+            ["event", 2, "click", true],
+            ["insert", 1, 2, null],
+            ["create", 3, "element", "button", ""],
+            ["attr", 3, "id", "unrelated"],
+            ["event", 3, "click", true],
+            ["insert", 1, 3, null]
+        ]));
+        let request = null;
+        globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
+        globalThis.__cavettoReceive = message => {
+            if (message.type === "test-review-id") {
+                cavettoEmit(JSON.stringify([["attr", 2, "id", message.id]]));
+            }
+            if (message.type !== "drain") return "null";
+            const result = request;
+            request = null;
+            return JSON.stringify(result);
+        };
+    "#;
+    let mut sources = default_sources();
+    let manifest = json!({
+        "artifact_id": format!("{}:release", APPS[READER]),
+        "artifact_digest": sha256_hex(script.as_bytes())
+    });
+    sources.bundles[READER] =
+        crate::Bundle::from_trusted_manifest(&manifest.to_string(), script.into())?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces)?;
+    app.open_app(READER)?;
+    let target = app.apps[&READER].target;
+    let owner = app.apps[&READER].subject.clone();
+    let registrations = app.replace_mounted_http_resource_registrations(
+        &runtime,
+        target,
+        &[("a", EXACT), ("b", OTHER)],
+    )?;
+    let source_id = registrations[0].id().to_string();
+    let button = format!("reader-online-{source_id}-review");
+    runtime.message(target, &json!({"type": "test-review-id", "id": button}))?;
+    app.publish(&mut runtime)?;
+    let action = json!({"action": "review_subscription", "sourceId": source_id});
+    let event = gesture(&app, &button, action.clone());
+    assert_eq!(
+        app.dispatch(&mut runtime, &[event]).unwrap_err(),
+        ONLINE_UNAVAILABLE
+    );
+    assert!(app.take_desktop_request().is_none());
+
+    app.core.gateway(&owner)?.grant(
+        owner.generation(),
+        "network.http",
+        serde_json::from_value(
+            json!({"kind": "host_locked", "hosts": ["review.example.invalid"]}),
+        )
+        .unwrap(),
+    )?;
+    let event = gesture(&app, "unrelated", action.clone());
+    assert_eq!(app.dispatch(&mut runtime, &[event]).unwrap_err(), DENIED);
+    assert!(app.take_desktop_request().is_none());
+    let event = gesture(
+        &app,
+        &button,
+        json!({"action": "review_subscription", "sourceId": registrations[1].id().to_string()}),
+    );
+    assert_eq!(
+        app.dispatch(&mut runtime, &[event]).unwrap_err(),
+        ONLINE_UNAVAILABLE
+    );
+    assert!(app.take_desktop_request().is_none());
+    let event = gesture(
+        &app,
+        &button,
+        json!({"action": "confirm_subscription", "sourceId": source_id, "reviewId": source_id}),
+    );
+    assert_eq!(
+        app.dispatch(&mut runtime, &[event]).unwrap_err(),
+        ONLINE_UNAVAILABLE
+    );
+    assert!(app.take_desktop_request().is_none());
+
+    let event = gesture(&app, &button, action);
+    app.dispatch(&mut runtime, &[event])?;
+    let Some(DesktopRequest::Reader(request)) = app.take_desktop_request() else {
+        panic!("registered review must reach the native dispatcher");
+    };
+    assert_eq!(
+        app.apply_feed_request(&mut runtime, request.clone()).unwrap_err(),
+        DENIED
+    );
+    let expected_recipient = runtime.subject(target)?;
+    let handed_off = app.with_feed_resource_review(
+        &runtime,
+        &request,
+        |mount, core, registered_owner, recipient, resource| {
+            assert_eq!(mount, target);
+            assert_eq!(registered_owner, &owner);
+            assert_eq!(recipient, expected_recipient);
+            assert_ne!(registered_owner, recipient);
+            assert_eq!(resource.exact_url(), EXACT);
+            assert_eq!(resource.id(), registrations[0].id());
+            let review = core
+                .review_http_read(registered_owner, resource.exact_url())
+                .map_err(|err| err.to_string())?;
+            assert_eq!(review.resource(), EXACT);
+            Ok(resource.id())
+        },
+    )?;
+    assert_eq!(handed_off, Some(registrations[0].id()));
+    assert_eq!(
+        app.core
+            .gateway(&owner)?
+            .permissions()
+            .generation_handle_count(owner.generation()),
+        0
+    );
+
+    app.replace_mounted_http_resource_registrations(
+        &runtime,
+        target,
+        &[("a", "https://review.example.invalid/a?cursor=2"), ("b", OTHER)],
+    )?;
+    assert!(app
+        .with_feed_resource_review::<()>(&runtime, &request, |_, _, _, _, _| {
+            panic!("replaced registration must not reach the receiver")
+        })
+        .is_err());
+    runtime.close(target)?;
+    assert!(app
+        .with_mounted_http_resource_context::<()>(&runtime, target, |_, _, _| {
+            panic!("closed target must not receive a native follow-up")
+        })
+        .is_err());
+    app.close(&mut runtime);
+    Ok(())
+}
