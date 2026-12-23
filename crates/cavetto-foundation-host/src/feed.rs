@@ -181,7 +181,7 @@ impl Feed {
             #[cfg(not(target_os = "linux"))]
             {
                 storage::read_index(&dir.join(FILE), storage::LIMIT)
-                    .map(|bytes| (bytes, None))
+                    .map(|bytes| (bytes, None::<&'static str>))
                     .map_err(|_| READ)
             }
         });
