@@ -8,7 +8,7 @@ use super::{BundleSource, Runtime, Target, Workspace};
 use access::Selection;
 use crate::desktop::managed::{ManagedApp, ManagedAppExit, ManagedLaunch, RetiredLaunch};
 #[cfg(unix)]
-use cavetto_core::tasks::{TaskCursor, TaskId};
+use cavetto_core::tasks::{TaskCursor, TaskDelivery, TaskId};
 use cavetto_core::{
     execution::{ConfirmedReadError, HttpResponseData},
     install::AppCatalog,
@@ -22,6 +22,8 @@ use cavetto_foundation::{
 #[cfg(unix)]
 use cavetto_foundation::{RegisteredSave, RegisteredSaveActivity};
 use cavetto_scene_mutation::contract::HostEvent;
+#[cfg(unix)]
+use cavetto_spidermonkey::MessagePort;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -445,6 +447,23 @@ impl Desktop {
         Ok(task)
     }
 
+    /// Use the mounted consumer port on the original binding for either turn.
+    /// The caller must validate the app's explicit reply in the exchange callback.
+    pub(super) fn with_registered_save_consumer_choice(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        launch: &ManagedLaunch,
+        task: &TaskId,
+        verify_live: impl FnOnce(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
+        exchange: impl FnOnce(&TaskId, &TaskDelivery, Option<&'static str>, &mut MessagePort<'_>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let pending = self.pending_registered_save.as_mut()
+            .filter(|pending| pending.matches(launch, task))
+            .ok_or("stale registered Save consumer turn")?;
+        workspace.with_registered_save_consumer_choice(rt, &mut pending.binding, verify_live, exchange)
+    }
+
     /// Abandon the exact pending proof, before the task owner's consumer is invoked.
     pub(super) fn abandon_pending_registered_save(
         &mut self,
@@ -475,9 +494,9 @@ impl Desktop {
         launch: &ManagedLaunch,
         task: &TaskId,
         verify_live: impl Fn(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
-        consume: impl FnOnce(&mut Workspace, &RegisteredSave<ManagedLaunch>, &TaskId) -> io::Result<T>,
+        consume: impl FnOnce(&mut Workspace, &mut RegisteredSave<ManagedLaunch>, &TaskId) -> io::Result<T>,
     ) -> io::Result<Option<T>> {
-        let pending = self.take_pending_registered_save(launch, task)?;
+        let mut pending = self.take_pending_registered_save(launch, task)?;
         match self.poll_managed_task_binding(&pending.app, launch, task, |live, original| {
             pending.read_approval(workspace, live, original, &verify_live)
         }) {
@@ -495,7 +514,8 @@ impl Desktop {
                 }
                 // The callback can fail after admission. It owns reconciliation
                 // of that original ID; the pending-proof cleanup stops here.
-                consume(workspace, &pending.binding, pending.binding.task_id()).map(Some)
+                let original_task = pending.binding.task_id().clone();
+                consume(workspace, &mut pending.binding, &original_task).map(Some)
             }
             Err(error) => Err(pending.abandon_after_error(workspace, error)),
         }
@@ -651,6 +671,28 @@ impl Desktop {
         user_click: bool,
     ) -> Result<(), String> {
         let result = workspace.dispatch(rt, events);
+        self.finish_dispatch(workspace, rt, result, user_click)
+    }
+
+    /// Run the host's registered-save turn after the native action applies and
+    /// leave publication to Workspace after that turn succeeds. A confirmation
+    /// must return any checkpoint or admission error from this callback.
+    #[cfg(unix)]
+    #[allow(dead_code, reason = "The Files consumer handler is wired separately.")]
+    pub(super) fn dispatch_with_before_publish(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        events: &[HostEvent],
+        user_click: bool,
+        before_publish: impl FnOnce(&mut Self, &mut Workspace, &mut Runtime) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if !user_click {
+            return Err("desktop request requires a native user action".into());
+        }
+        let result = workspace.dispatch_with_before_publish(rt, events, |workspace, rt| {
+            before_publish(self, workspace, rt)
+        });
         self.finish_dispatch(workspace, rt, result, user_click)
     }
 
