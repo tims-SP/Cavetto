@@ -1385,6 +1385,9 @@ const MEDIA_LIMITS = {
 };
 const mediaString = value => typeof value === "string" && value.length <= 4096;
 const mediaMap = value => value && typeof value === "object" && !Array.isArray(value);
+const imageCollectionName = name => typeof name === "string" && name.length > 0 &&
+  name.length <= 32 && name.trim() === name && !/[\p{Cc}\p{Cs}]/u.test(name) &&
+  new TextEncoder().encode(name).length <= 32;
 function validMediaIndex(key, value) {
   if (!mediaMap(value) || !mediaString(value.status)) return false;
   // Images and Books check their export independently of the browsable index.
@@ -1411,6 +1414,9 @@ function validMediaIndex(key, value) {
           ![edit.mirror,edit.monochrome,edit.square,item.favorite,item.hidden].every(x => typeof x === "boolean") ||
           !Array.isArray(item.tags) || item.tags.length > 16 ||
           !item.tags.every(tag => mediaString(tag) && tag.length <= 32)) return false;
+      if (item.collections !== undefined &&
+          (!Array.isArray(item.collections) || item.collections.length > 16 ||
+           !item.collections.every(imageCollectionName) || new Set(item.collections).size !== item.collections.length)) return false;
     } else if (!mediaString(item.title)) return false;
     else if (books) {
       if (item.author !== undefined && !mediaString(item.author)) return false;
@@ -1886,7 +1892,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       } else if (key === indexes.images) {
         // Identical edits made later must not resurrect an earlier recovery.
         const committed = {...next, indexRevision:crypto.randomUUID()};
-        await library.store(key, committed, MEDIA_LIMITS[key]);
+        await library.compareAndStore(key, mediaSnapshots.get(key), committed, MEDIA_LIMITS[key]);
         mediaSnapshots.set(key, committed);
       } else await library.store(key, next, MEDIA_LIMITS[key]);
       return next;
@@ -2370,10 +2376,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       items:images.items.map(item => ({
         id:item.id, name:item.name, meta:item.meta, edits:item.edits,
         preview:item === chosen ? preview : null,
-        favorite:item.favorite, hidden:item.hidden, tags:item.tags,
-        labels:[item.favorite && "Favorite", item.hidden && "Hidden", ...item.tags.map(t => "Tag · " + t)].filter(Boolean).join("    "),
+        favorite:item.favorite, hidden:item.hidden, tags:item.tags, collections:item.collections ?? [],
+        labels:[item.favorite && "Favorite", item.hidden && "Hidden",
+          ...(item.collections ?? []).map(name => "Collection · " + name),
+          ...item.tags.map(t => "Tag · " + t)].filter(Boolean).join("    "),
       })),
-      available,
+      available, canOrganizeCollections:true,
       selected:images.selected, status, receipt:images.receipt,
     };
   }
@@ -2953,7 +2961,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
   }
 
-  async function applyImages(previous, {action, path, id, edit, tag, copy}) {
+  async function applyImages(previous, {action, path, id, edit, tag, copy, collection, member}) {
     const images = {...previous, items:previous.items.map(item => ({...item, edits:{...item.edits}})), receipt:null};
     if (action === "images_import") {
       if (images.items.length >= IMAGE_COUNT) throw new Error("Image library supports up to 200 images");
@@ -3004,6 +3012,27 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       images.status = "Image tags updated";
       return persistMedia(indexes.images, previous, images,
         "Could not save tags. Your draft is kept. Retry when storage is available.");
+    } else if (action === "images_collection") {
+      const item = images.items.find(entry => entry.id === id);
+      if (!item) return {...previous, status:"Image unavailable"};
+      if (!imageCollectionName(collection) || typeof member !== "boolean") {
+        return {...previous, status:"Use a collection name of 1–32 UTF-8 bytes without control characters."};
+      }
+      const names = item.collections ?? [];
+      if (names.includes(collection) === member) return previous;
+      if (member && names.length >= 16) return {...previous, status:"Image supports up to 16 collections"};
+      item.collections = member ? [...names, collection] : names.filter(name => name !== collection);
+      images.status = member ? "Image added to collection" : "Image removed from collection";
+      const saved = mediaSnapshots.get(indexes.images);
+      // Membership changes only the Images index. Keep the last export receipt.
+      const committed = {...images, receipt:saved?.receipt ?? null, indexRevision:crypto.randomUUID()};
+      try {
+        await library.compareAndStore(indexes.images, saved, committed, MEDIA_LIMITS[indexes.images]);
+        mediaSnapshots.set(indexes.images, committed);
+        return {...images, receipt:previous.receipt};
+      } catch {
+        return {...previous, status:"Could not save collections. Reload the workspace if the library changed, then retry."};
+      }
     } else if (action === "images_export") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
