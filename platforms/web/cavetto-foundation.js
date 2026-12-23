@@ -1920,6 +1920,103 @@ export function builtinAccessStore(library) {
       };
 }
 
+/**
+ * Bind a host-owned drop zone for one authorized, focused application instance.
+ * Abort the scope before moving focus, revoking access or replacing the instance.
+ * Dispatch takes the message inside the captured instance's queued turn.
+ * It may return the promise for that turn so rejected turns release the file.
+ */
+export async function bindRuntimeFileDrop({zone, scope, dispatch, maxBytes = 64 * 1024}) {
+  const {appId, instance, generation, signal} = scope;
+  if (typeof appId !== "string" || !appId || typeof instance !== "string" || !instance ||
+      !Number.isSafeInteger(generation) || generation < 1 || !(signal instanceof AbortSignal) ||
+      typeof dispatch !== "function" || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 64 * 1024) {
+    throw Error("Invalid file drop scope");
+  }
+  if (signal.aborted) return;
+  const {bindFileDrop} = await import("./cavetto-file-drop.js");
+  if (signal.aborted) return;
+
+  const target = Object.freeze({appId, instance, generation});
+  const document = zone.ownerDocument;
+  let queued;
+  const binding = bindFileDrop({
+    zone, maxBytes,
+    recipient: () => signal.aborted ? undefined : target,
+    deliver(_target, file) {
+      const id = {};
+      queued = {id, file};
+      const take = () => {
+        if (signal.aborted || queued?.id !== id) return;
+        const {name, bytes} = queued.file;
+        queued = undefined;
+        if (document.visibilityState !== "visible") return;
+        return {type:"file.drop", name, bytes:Array.from(new Uint8Array(bytes))};
+      };
+      const release = () => { if (queued?.id === id) queued = undefined; };
+      try {
+        const turn = dispatch(target, take);
+        if (typeof turn?.then === "function") void Promise.resolve(turn).then(release, release);
+      } catch {
+        release();
+      }
+    },
+  });
+  signal.addEventListener("abort", () => {
+    queued = undefined;
+    binding.dispose();
+  }, {once:true});
+  document.defaultView.addEventListener("pagehide", () => { queued = undefined; }, {signal});
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") queued = undefined;
+  }, {signal});
+}
+
+// The mounted VM owns the binding. Queue only the one-shot reader, never
+// bytes. The existing Worker poll takes it in the destination VM's turn.
+export function createShellFileDrop({zone, signal}, wake) {
+  let current, generation = 0;
+  const instance = crypto.randomUUID();
+  function retire() {
+    const old = current;
+    current = undefined;
+    old?.lifetime.abort();
+  }
+  function prepare(vm) {
+    if (current?.vm === vm) return current.target;
+    retire();
+    const lifetime = new AbortController();
+    const target = Object.freeze({appId:"settings", instance, generation:++generation});
+    const active = AbortSignal.any([signal, vm.signal, lifetime.signal]);
+    const mount = {vm, lifetime, target, active, request:0};
+    current = mount;
+    active.addEventListener("abort", () => { mount.pending = undefined; }, {once:true});
+    return target;
+  }
+  async function activate() {
+    const mount = current;
+    if (!mount || mount.bound || mount.active.aborted) return;
+    mount.bound = true;
+    await bindRuntimeFileDrop({
+      zone, scope:{...mount.target, signal:mount.active},
+      dispatch(target, take) {
+        if (current !== mount || mount.active.aborted) return;
+        mount.pending = {target, take, request:++mount.request};
+        return wake();
+      },
+    });
+  }
+  function take(vm) {
+    const mount = current;
+    if (!mount?.pending || mount.active.aborted || mount.vm !== vm) return;
+    const pending = mount.pending;
+    mount.pending = undefined;
+    const message = pending.take();
+    if (message) return {...message, target:pending.target, request:pending.request};
+  }
+  return {prepare, activate, take, retire};
+}
+
 export async function foundation(boot, open, wake, validate, resources, localFiles, media) {
   const [name, profile] = JSON.parse(boot.manifest).artifact_id.split(":");
   if (name !== "shell" || !["dev", "debug", "release"].includes(profile)) {
@@ -2190,6 +2287,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let epubRead, epubImport, epubStatus, epubRequest = 0;
   let epubOffers = new Map();
   let closed = false, player;
+  const shellDrop = resources.fileDrop && !boot.installation
+    ? createShellFileDrop(resources.fileDrop, wake) : null;
   const packageReview = profile === "release" && !boot.installation
     ? resources.packageReview?.(library[packages], digest, open) : null;
   const canOpenOpml = Boolean(canOpenFeed && boot.opmlAvailable === true && resources.canSelectOpml && resources.previewOpml && resources.exportOpml && typeof library.compareAndStore === "function");
@@ -2217,6 +2316,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const close = () => {
     if (closed) return;
     closed = true;
+    shellDrop?.retire();
     booksLifetime.abort();
     cancelEpubImport();
     clearFilesPreview();
@@ -2890,6 +2990,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return updateReader();
   }
   async function poll() {
+    const drop = !closed && section === "settings" && shellDrop?.take(vms[0]);
+    const attached = drop && await message(0, drop);
     // Any early publish below also carries this update. A later completion
     // gets its own wake and is left for the next poll.
     const sharingChanged = boardSharingChanged;
@@ -2914,7 +3016,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const videoChanged = playbackChanged || player.pending;
     playbackChanged = false;
     if (videoChanged) videos = await consumePlayback(videos);
-    if (!feedTask?.outcome) return observe() || refreshApps || bookChanged || sharingChanged || (videoChanged && section === "home" && active === 7)
+    if (!feedTask?.outcome) return observe() || attached || refreshApps || bookChanged || sharingChanged || (videoChanged && section === "home" && active === 7)
       ? publish() : null;
     const {records, code} = feedTask.outcome;
     if (records) {
@@ -3292,6 +3394,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function publish(layout = skin, {resetLayout = false, filesPreviewOnly = false} = {}) {
     observe();
     if (!VALID_SKINS.has(layout)) throw Error("Unknown shell layout");
+    if (section !== "settings" || layout !== skin) shellDrop?.retire();
     const shellOnly = section !== "home";
     if (!shellOnly && stopped(active)) throw vms[active].signal.reason;
     const companion = companionFor(active, layout);
@@ -3347,6 +3450,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       }
       if (workspace) {
         shellState.workspace = projection(mounted, nextShell, manifest);
+        if (shellDrop && section === "settings") {
+          shellState.workspace.fileDrop = shellDrop.prepare(candidate ?? vms[0]);
+        }
       }
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})
@@ -3389,6 +3495,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         skin = layout;
         status = nextStatus;
       }
+      if (shellDrop && section === "settings") await shellDrop.activate();
       lastOfferFrame = nextOfferFrame;
       for (const batches of changes) batches.length = 0;
       const nodeTotal = mounted.reduce((sum, idx) => sum + vms[idx].nodes, vms[0].nodes) - mounts.length;
@@ -3419,6 +3526,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function apply(owner, request, gesture) {
     const {action, id, edit, provider} = request;
     if (owner === 0 && workspace && action === "workspace" && sections.includes(request.section)) {
+      if (request.section !== "settings") shellDrop?.retire();
       if (picker) cancel();
       if (request.section === "activity" || request.section === "home") await checkLocalCopy();
       if(section === "apps" && request.section !== "apps") builtinAccess?.cancel();
@@ -3453,6 +3561,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         status = "Library recovered.";
       }
     } else if (owner === 0 && NAMES.includes(action) && action) {
+      shellDrop?.retire();
       if (picker) cancel();
       section = "home";
       if (action === "files" || action === "home") await checkLocalCopy();
