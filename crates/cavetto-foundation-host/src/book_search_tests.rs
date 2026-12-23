@@ -34,6 +34,73 @@ fn compiled_sources() -> Result<Sources, String> {
 
 #[test]
 #[ignore = "requires current npm debug Foundation artifacts; build --foundation --profile=debug first"]
+fn compiled_books_exports_saved_legacy_snapshot_as_exact_bytes() -> Result<(), String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let home = temp.path().join("home");
+    let spaces = Workspace::native_spaces(home.clone(), temp.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), std::time::Duration::from_secs(30))?;
+    let initial = Workspace::start_with_spaces(&mut runtime, compiled_sources()?, spaces.clone())?;
+    let business = initial.core.data_dir(&initial.apps[&BOOKS].subject)?;
+    let revision = "a".repeat(64);
+    let excerpt = json!({
+        "title": "旧书 \"原题\" 🙂",
+        "chapter": "旧章",
+        "passage": 1,
+        "revision": revision,
+        "text": "第一行\r\n第二行 e\u{301} 🙂",
+    });
+    let index = business.join("books.json");
+    let legacy = json!({
+        "shelf": [], "current": null, "positions": {}, "bookmarks": {},
+        "annotations": {}, "excerpts": [excerpt.clone()], "status": "", "receipt": null,
+    });
+    fs::write(&index, serde_json::to_vec(&legacy).unwrap()).map_err(|error| error.to_string())?;
+    initial.close(&mut runtime);
+
+    let mut app = Workspace::start_with_spaces(&mut runtime, compiled_sources()?, spaces)?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    app.publish(&mut runtime)?;
+    let state = app.provider_payload(BOOKS)?.ok_or("missing Books projection")?;
+    assert_eq!(state["excerpts"][0]["text"], excerpt["text"]);
+    input(&mut app, &mut runtime, "book-export", "click", Value::Null)?;
+    let expected = format!(
+        "第一行\r\n第二行 e\u{301} 🙂\n\n— 旧书 \"原题\" 🙂 · 旧章 · passage 1 · SHA-256 {revision}\n"
+    );
+    let digest = sha256_hex(expected.as_bytes());
+    let relative = format!("Documents/books/excerpt-{}.md", &digest[..12]);
+    let disk = home.join(&relative);
+    assert_eq!(fs::read(&disk).unwrap(), expected.as_bytes());
+    let state = app.provider_payload(BOOKS)?.unwrap();
+    assert_eq!(state["receipt"], json!({
+        "status":"saved", "file":relative, "sha256":digest, "bytes":expected.len(),
+    }));
+    let checkpoint: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    assert_eq!(checkpoint["excerpts"], json!([excerpt]));
+
+    let owner = app.apps[&BOOKS].subject.clone();
+    app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+    let mut replacement = checkpoint;
+    replacement["excerpts"][0]["text"] = json!("New authorized excerpt");
+    let replacement = serde_json::to_vec(&replacement).unwrap();
+    fs::write(&index, &replacement).unwrap();
+    app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+    assert_eq!(
+        app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 }).unwrap_err(),
+        "excerpt changed",
+    );
+
+    app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+    assert!(app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 }).is_err());
+    assert_eq!(fs::read(&index).unwrap(), replacement);
+    assert_eq!(fs::read(&disk).unwrap(), expected.as_bytes());
+    assert_eq!(fs::read_dir(home.join("Documents/books")).unwrap().count(), 1);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires current npm debug Foundation artifacts; build --foundation --profile=debug first"]
 fn compiled_books_search_locates_unexcerpted_body_via_native_poll() -> Result<(), String> {
     let sources = compiled_sources;
     let temp = tempfile::tempdir().map_err(|error| error.to_string())?;

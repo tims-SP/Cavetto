@@ -1068,8 +1068,6 @@ dependencies = [
  "pulldown-cmark",
  "roxmltree",
  "scraper",
- "serde",
- "serde_json",
  "unicode-segmentation",
  "zip",
 ]

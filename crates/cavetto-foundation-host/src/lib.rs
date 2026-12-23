@@ -2260,6 +2260,13 @@ impl Workspace {
         use Action::*;
         self.access.dismiss();
         self.books_update_review = None;
+        if let (BOOKS, BooksExport { index }) = (owner, &action) {
+            // A fresh storage lease can reload this index after a revoke/regrant.
+            // Never reinterpret the visible selection as the new row at that index.
+            let snapshot = self.media.books.export_snapshot(*index)?;
+            let lease = self.storage_for_action(owner, &action)?.ok_or(provider_storage::DENIED)?;
+            return self.export_book_excerpt(runtime, &lease, *index, &snapshot);
+        }
         let operation = self.storage_for_action(owner, &action)?;
         match (owner, action) {
             (SHELL, DismissProviderAccess {}) if self.apps_visible() => {
@@ -2717,11 +2724,6 @@ impl Workspace {
                 self.status = "Excerpt added to board".into();
                 self.active = BOARD;
             }
-            (BOOKS, BooksExport { index }) => {
-                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.media.books.export(&self.core, &business, index)?;
-                self.status = format!("Books · {}", self.media.books.status);
-            }
             (BOOKS, BooksRemove { id }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.media.books.remove(&business, &id)?;
@@ -2827,6 +2829,49 @@ impl Workspace {
         }
         self.receipt = Some(Receipt::Cancelled);
         self.status = "Save cancelled".into();
+    }
+
+    fn export_book_excerpt(
+        &mut self,
+        runtime: &mut Runtime,
+        lease: &AppStorageLease,
+        index: usize,
+        snapshot: &providers::StoredExcerpt,
+    ) -> Result<(), String> {
+        let books = self.apps.get(&BOOKS).ok_or(provider_storage::DENIED)?;
+        let owner = &books.subject;
+        if !lease.permits(owner) {
+            return Err(provider_storage::DENIED.into());
+        }
+        let target = books.target;
+        let scene = self.core.presentation_state().scene(books.mount).map_err(|error| error.to_string())?;
+        let formatter = scene.find_by_public_id("books")
+            .and_then(|id| scene.node(id))
+            .and_then(|node| node.attrs.get("data-books-excerpt-export"))
+            .and_then(Value::as_str);
+        if formatter != Some("v1") {
+            return Err("Open the current Books interface to export this excerpt.".into());
+        }
+
+        let generation = runtime.subject(target)?.clone();
+        let business = self.core.data_dir(owner)?;
+        if self.media.books.export_snapshot(index)? != *snapshot {
+            return Err("excerpt changed".into());
+        }
+        let message = snapshot.export_message();
+        if serde_json::to_vec(&message).map_err(|error| error.to_string())?.len() > board_documents::LIMIT {
+            return Err("Saved excerpt exceeds the export message limit.".into());
+        }
+        let reply = runtime.message(target, &message)?;
+        let bytes = reply.as_str()
+            .filter(|text| !text.is_empty() && text.len() <= board_documents::LIMIT)
+            .ok_or("Could not format the saved excerpt.")?
+            .as_bytes();
+        self.media.books.export(&self.core, &business, index, snapshot, bytes, || {
+            lease.permits(owner) && runtime.subject(target).is_ok_and(|live| live == &generation)
+        })?;
+        self.status = format!("Books · {}", self.media.books.status);
+        Ok(())
     }
 
     fn poll_book_scan(&mut self, runtime: &mut Runtime) -> Result<bool, String> {

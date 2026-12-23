@@ -1,7 +1,7 @@
 //! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/specs/capability-and-platform.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH, CON-FOUNDATION-SLICE)
-//! Text projection only. Never fetch linked resources, run scripts or extract ZIP paths.
+//! In-memory document text and chapter projection for TXT, Markdown, HTML and EPUB.
+//! Never fetch linked resources, run scripts or extract ZIP paths.
 use percent_encoding::percent_decode_str;
-use serde::{Deserialize, Serialize};
 use scraper::{ElementRef, Html, Selector};
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -13,27 +13,6 @@ pub const LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_MEMBER: u64 = 8 * 1024 * 1024;
 const MAX_CHAPTERS: usize = 4096;
 const MAX_PASSAGES: usize = 120_000;
-
-/// A portable quotation. The one-based passage and digest locate the source
-/// without granting access to the reader's files or annotations.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Excerpt {
-    pub title: String,
-    pub chapter: String,
-    pub passage: usize,
-    pub text: String,
-    pub revision: String,
-}
-
-impl std::fmt::Display for Excerpt {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}\n\n— {} · {} · passage {} · SHA-256 {}",
-            self.text, self.title, self.chapter, self.passage, self.revision
-        )
-    }
-}
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -301,15 +280,6 @@ impl Book {
             .saturating_sub(1)
     }
 
-    pub fn excerpt(&self, position: usize, revision: &str) -> Excerpt {
-        Excerpt {
-            title: self.title.clone(),
-            chapter: self.chapters[self.chapter(position)].1.clone(),
-            passage: position + 1,
-            text: self.passages[position].clone(),
-            revision: revision.to_owned(),
-        }
-    }
 }
 
 fn resolve(package: &str, href: &str) -> Result<String, String> {
@@ -349,12 +319,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(b.chapters[1], (2, "End".into()));
-        let quote = b.excerpt(1, "source");
-        assert_eq!(quote.revision, "source");
-        assert_eq!(quote.text, "New story");
-        let encoded = serde_json::to_string(&quote).unwrap();
-        assert_eq!(serde_json::from_str::<Excerpt>(&encoded).unwrap(), quote);
-        assert!(quote.to_string().contains("guide.md · Intro · passage 2"));
+        assert_eq!(b.title, "guide.md");
+        assert_eq!(b.chapters[b.chapter(1)].1, "Intro");
+        assert_eq!(b.passages[1], "New story");
         assert!(Book::parse("empty.txt", b"").is_err());
     }
     #[test]
