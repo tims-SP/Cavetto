@@ -3653,7 +3653,19 @@ impl CavettoRuntime {
                     );
                     Ok((format!("source lookup publicId '{pub_id}'"), res, vec![]))
                 } else if let Some(src_file) = p.get("sourceFile").or_else(|| p.get("file")).and_then(Value::as_str) {
-                    let line = p.get("line").and_then(Value::as_u64).map(|l| l as u32);
+                    let line = match p.get("line") {
+                        None | Some(Value::Null) => None,
+                        Some(line) => Some(
+                            line.as_u64()
+                                .and_then(|line| u32::try_from(line).ok())
+                                .filter(|&line| line > 0)
+                                .ok_or_else(|| (
+                                    "INVALID_ARGUMENT",
+                                    "source.lookup line must be a positive 32-bit integer".into(),
+                                    false,
+                                ))?,
+                        ),
+                    };
                     let res = self.sources.lookup_by_source(
                         &active_rev,
                         &snap.rendered_scene,
@@ -6181,6 +6193,43 @@ mod tests {
         ) -> Result<Box<dyn crate::recording::ReplayTargetSession>, String> {
             Ok(Box::new(crate::recording::InMemoryReplayTarget::new(manifest)))
         }
+    }
+
+    #[test]
+    fn source_lookup_rejects_invalid_explicit_lines_without_widening_the_lookup() {
+        let (_dir, runtime) = make_runtime(false);
+        let call = |params| {
+            runtime.handle_request(RuntimeRequest {
+                request_id: "source-line-check".into(),
+                principal_id: "source-reader".into(),
+                lease_epoch: None,
+                method: "source.lookup".into(),
+                params,
+            })
+        };
+        for invalid in [
+            json!("2"),
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(u64::from(u32::MAX) + 2),
+        ] {
+            let result = call(json!({"sourceFile": "src/main.tsx", "line": invalid}));
+            assert_eq!(result["error"]["code"], "INVALID_ARGUMENT", "{invalid}");
+        }
+        let whole = call(json!({"sourceFile": "src/main.tsx"}));
+        assert_eq!(whole["ok"], true);
+        assert!(whole["data"]["line"].is_null());
+        let legacy = call(json!({"file": "src/main.tsx", "line": null}));
+        assert_eq!(legacy["data"], whole["data"]);
+        let filtered = call(json!({"file": "src/main.tsx", "line": 1}));
+        assert_eq!(filtered["ok"], true);
+        assert_eq!(filtered["data"]["line"], 1);
+        assert_eq!(
+            call(json!({"sourceFile": "src/main.tsx", "line": u32::MAX}))["data"]["line"],
+            u32::MAX
+        );
+        assert_eq!(call(json!({"id": "save-btn"}))["ok"], true);
     }
 
     #[test]
