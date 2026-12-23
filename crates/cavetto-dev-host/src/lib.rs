@@ -59,7 +59,19 @@ impl UiEventSink for JsQueue {
         }) {
             self.send(JsCmd::NativeEdit { generation, origin: origin.clone(), events })
         } else {
-            self.send(JsCmd::DispatchEvents { native: true, generation, events, reply: None })
+            self.send(JsCmd::DispatchEvents {
+                native: true,
+                generation,
+                #[cfg(feature = "devtools")]
+                recording: {
+                    let stamp = self.owner_recording.lock().clone();
+                    stamp.filter(|capture| {
+                        native_public_click(&events).is_some() && capture.lease.is_current()
+                    })
+                },
+                events,
+                reply: None,
+            })
         }
     }
 
@@ -70,12 +82,48 @@ impl UiEventSink for JsQueue {
         reply: Option<Sender<Result<(), String>>>,
     ) -> Result<(), String> {
         self.send(JsCmd::DispatchEvents {
+            #[cfg(feature = "devtools")]
+            recording: None,
             native: false,
             generation,
             events,
             reply,
         })
     }
+}
+
+#[cfg(feature = "devtools")]
+fn native_public_click(events: &[HostEvent]) -> Option<&str> {
+    use cavetto_scene_mutation::contract::EventPhase;
+
+    if events.iter().any(|event| {
+        event.event_type != "click" || event.point.is_none() || event.pointer_capture
+            || event.key.is_some() || event.text.is_some() || event.value.is_some()
+            || event.checked.is_some() || event.scroll_delta.is_some() || event.scroll_offset.is_some()
+    }) {
+        return None;
+    }
+    events.iter().find(|event| event.phase == EventPhase::Target)?
+        .public_id.as_deref().filter(|id| !id.is_empty())
+}
+
+#[cfg(feature = "devtools")]
+/// Native owner capture stamp assigned before a batch is queued.
+#[doc(hidden)]
+pub struct OwnerRecording {
+    id: String,
+    artifact_digest: String,
+    lease: cavetto_runtime::protocol::RecordingLease,
+}
+
+#[cfg(feature = "devtools")]
+/// Native owner capture stamp with the original CLI operation identity.
+#[doc(hidden)]
+pub struct ControlRecording {
+    recording: Arc<OwnerRecording>,
+    context: ExecutionContext,
+    action: String,
+    target: Option<String>,
 }
 
 #[cfg(feature = "node-compat")]
@@ -211,6 +259,7 @@ struct TracedInputSink {
     retired: Arc<AtomicBool>,
     context: Option<ExecutionContext>,
     receipt: Arc<Mutex<Option<InputDispatchReceipt>>>,
+    recording: Option<Arc<ControlRecording>>,
 }
 
 #[cfg(feature = "devtools")]
@@ -230,6 +279,7 @@ impl UiEventSink for TracedInputSink {
             retired: self.retired.clone(),
             context: self.context.clone(),
             receipt: Arc::clone(&self.receipt),
+            recording: self.recording.clone(),
         })
     }
 }
@@ -244,6 +294,7 @@ pub enum JsCmd {
         retired: Arc<AtomicBool>,
         context: Option<ExecutionContext>,
         receipt: Arc<Mutex<Option<InputDispatchReceipt>>>,
+        recording: Option<Arc<ControlRecording>>,
     },
     /// Reflect a real control transport attachment in the desktop dashboard.
     ControlAttached(bool),
@@ -260,6 +311,8 @@ pub enum JsCmd {
     StorageChanged,
     FrameworkInvoke(invoke::Request),
     DispatchEvents {
+        #[cfg(feature = "devtools")]
+        recording: Option<Arc<OwnerRecording>>,
         // RPC and replay can omit replies too, so origin is explicit.
         native: bool,
         generation: u64,
@@ -392,6 +445,7 @@ impl LiveBridge {
         req: &HostInputRequest,
         context: Option<&ExecutionContext>,
         explicit_recording: bool,
+        recording_id: Option<&str>,
     ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
         // Wait for named hitboxes to catch up without blocking the UI. Pointer
         // input uses the visible snapshot. Neither may cross a generation.
@@ -419,6 +473,17 @@ impl LiveBridge {
         #[cfg(feature = "devtools")]
         let receipt = Arc::new(Mutex::new(None));
         #[cfg(feature = "devtools")]
+        let owner_recording = recording_id.and_then(|id| {
+            self.js_tx.owner_recording.lock().clone().filter(|recording| recording.id == id)
+        });
+        #[cfg(feature = "devtools")]
+        let owner_records = owner_recording.is_some();
+        #[cfg(not(feature = "devtools"))]
+        let owner_records = {
+            let _ = recording_id;
+            false
+        };
+        #[cfg(feature = "devtools")]
         let sink = context.map(|context| {
             Arc::new(TracedInputSink {
                 queue: self.js_tx.clone(),
@@ -427,6 +492,12 @@ impl LiveBridge {
                 context: (self.framework == "redux" && self.profile == "debug")
                     .then(|| context.clone()),
                 receipt: Arc::clone(&receipt),
+                recording: owner_recording.clone().map(|recording| Arc::new(ControlRecording {
+                    recording,
+                    context: context.clone(),
+                    action: req.action.clone(),
+                    target: req.target_id.clone(),
+                })),
             }) as Arc<dyn UiEventSink>
         });
         #[cfg(not(feature = "devtools"))]
@@ -492,7 +563,10 @@ impl LiveBridge {
         }
         g.host_input_seq += 1;
         let seq = g.host_input_seq;
-        let recorded = if explicit_recording {
+        let recorded = if owner_records {
+            // The serial owner already handled this turn in dispatch order.
+            None
+        } else if explicit_recording {
             // Pass the batch and its turn receipt together to this requester.
             // A subsequent dispatcher cannot replace either in the legacy slot.
             receipt.map(|turn| RecordedHostInput {
@@ -592,18 +666,33 @@ impl HostDriver for LiveBridge {
 
     fn start_recording_input_capture_with_lease(
         &self,
-        _recording_id: &str,
+        recording_id: &str,
         artifact_digest: &str,
         lease: &cavetto_runtime::protocol::RecordingLease,
     ) -> Result<cavetto_runtime::protocol::RecordingInputMode, String> {
         if self.metadata.lock().artifact.as_ref().is_none_or(|artifact| artifact.artifact_digest != artifact_digest) {
             return Err("recording source changed before capture".into());
         }
+        #[cfg(feature = "devtools")]
+        if self.ui_identity.supports_window_loop
+            && matches!(self.ui_identity.platform_os.as_str(), "linux" | "macos" | "windows")
+            && !self.js_tx.workspace_find
+        {
+            *self.js_tx.owner_recording.lock() = Some(Arc::new(OwnerRecording {
+                id: recording_id.to_owned(),
+                artifact_digest: artifact_digest.to_owned(),
+                lease: lease.clone(),
+            }));
+        }
+        #[cfg(not(feature = "devtools"))]
+        let _ = recording_id;
         *self.recording_lease.lock() = Some(lease.clone());
         Ok(cavetto_runtime::protocol::RecordingInputMode::Legacy)
     }
 
     fn clear_recording_input_capture(&self) {
+        #[cfg(feature = "devtools")]
+        { *self.js_tx.owner_recording.lock() = None; }
         *self.recording_lease.lock() = None;
         *self.recording_input.lock() = None;
     }
@@ -717,7 +806,7 @@ impl HostDriver for LiveBridge {
         req: &HostInputRequest,
         context: Option<&ExecutionContext>,
     ) -> Result<HostInputOutcome, String> {
-        self.dispatch_live_input(req, context, false).map(|(outcome, _)| outcome)
+        self.dispatch_live_input(req, context, false, None).map(|(outcome, _)| outcome)
     }
 
     fn dispatch_host_input_for_recording(
@@ -725,7 +814,16 @@ impl HostDriver for LiveBridge {
         req: &HostInputRequest,
         context: &ExecutionContext,
     ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
-        self.dispatch_live_input(req, Some(context), true)
+        self.dispatch_live_input(req, Some(context), true, None)
+    }
+
+    fn dispatch_host_input_for_recording_id(
+        &self,
+        req: &HostInputRequest,
+        context: &ExecutionContext,
+        recording_id: &str,
+    ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
+        self.dispatch_live_input(req, Some(context), true, Some(recording_id))
     }
 
     fn invoke_framework_action(

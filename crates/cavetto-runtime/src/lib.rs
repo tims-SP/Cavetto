@@ -1337,8 +1337,8 @@ impl CavettoRuntime {
                 .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
 
                 tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, None, None, None);
-                let dispatched = if explicit {
-                    self.host.dispatch_host_input_for_recording(&input_req, tracker.context())
+                let dispatched = if let Some((id, true)) = recording.as_ref() {
+                    self.host.dispatch_host_input_for_recording_id(&input_req, tracker.context(), id)
                 } else {
                     self.host.dispatch_traced_host_input(&input_req, Some(tracker.context()))
                         .map(|outcome| (outcome, None))
@@ -5842,6 +5842,9 @@ mod tests {
             let (actual,payload)=self.recording_input.lock().take()?;
             (actual==sequence).then_some(payload)
         }
+        fn active_artifact(&self) -> Option<ArtifactManifest> {
+            self.recording_source.as_ref().map(|(artifact, _)| artifact.clone())
+        }
         fn active_recording_bundle(&self) -> Option<(ArtifactManifest,Vec<u8>)> {
             self.recording_source.clone()
         }
@@ -7386,6 +7389,75 @@ mod tests {
         assert_eq!(entry.replay_policy, ReplayPolicy::Deterministic);
         assert_eq!(entry.payload["events"][0]["event_id"], 57);
         assert_eq!(entry.payload["targetId"], "save-btn");
+    }
+
+    #[test]
+    fn native_owner_drops_late_turns_without_creating_capture_cursors() {
+        for change in ["current", "unarmed", "source", "principal", "expiry", "generation", "stop", "restart"] {
+            let mut host = managed_recording_host();
+            host.managed_capture = false;
+            let host = Arc::new(host);
+            let (_dir, rt) = make_runtime_with_host(host.clone());
+            let call = |method: &str, params: Value, epoch| {
+                rt.handle_request(RuntimeRequest {
+                    request_id: Uuid::new_v4().to_string(),
+                    principal_id: "owner-turn-test".into(),
+                    lease_epoch: epoch,
+                    method: method.into(),
+                    params,
+                })
+            };
+            let epoch = call("session.lease.acquire", json!({}), None)["data"]["lease_epoch"].as_u64();
+            let start = || call("record.start", json!({"captureSource":true}), epoch);
+            let started = start();
+            assert_eq!(started["ok"], true, "{started}");
+            let old = started["data"]["recording"]["recording_id"].as_str().unwrap();
+            let mut id = old;
+            let digest = host.active_recording_bundle().unwrap().0.artifact_digest;
+            let mut source = digest.as_str();
+            let mut lease = rt.recording.active_lease().unwrap();
+            let next;
+            match change {
+                "current" => {}
+                "unarmed" => lease = protocol::RecordingLease::new(&rt, &rt.session_snapshot()),
+                "source" => source = "different-active-source",
+                "principal" => rt.session.lock().controller_principal = Some("different-controller".into()),
+                "expiry" => rt.session.lock().lease_expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+                "generation" => { rt.session.lock().advance_generation(); }
+                "stop" | "restart" => {
+                    assert_eq!(call("record.stop", json!({}), epoch)["ok"], true);
+                    if change == "restart" {
+                        next = start();
+                        assert_eq!(next["ok"], true, "{next}");
+                        // Even an attempt to use the next ID with the old
+                        // capture stamp must contribute nothing to either run.
+                        id = next["data"]["recording"]["recording_id"].as_str().unwrap();
+                    }
+                }
+                _ => unreachable!(),
+            }
+            let recorded = lease.append_host_turn(
+                id, 1, source, None, recorded_click(true, 77), "click", Some("save-btn"),
+            ).unwrap();
+            let session = rt.session_snapshot();
+            let cursor = rt.recording.capture_cursor(
+                &session.session_id, &session.generation_id, session.lease_epoch,
+                &rt.update_manager.active_code_revision(),
+            );
+            if change == "current" {
+                assert_eq!(recorded, Some(1));
+                assert_eq!(cursor.unwrap().scene_revision, 77);
+                continue;
+            }
+            assert_eq!(recorded, None, "{change}");
+            assert!(cursor.is_none(), "{change}");
+            for id in [old, id] {
+                let (manifest, entries, _) = rt.recording.load_recording_entries(id).unwrap();
+                assert_eq!(manifest.last_rec_seq, 0, "{change}");
+                assert_eq!(manifest.manifest["capture_links_v1"], json!([]), "{change}");
+                assert!(entries.is_empty(), "{change}");
+            }
+        }
     }
 
     #[test]

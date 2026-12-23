@@ -46,6 +46,8 @@ pub struct JsQueue {
     ready: Arc<mpsc::Sender<Signal>>,
     // Set by the owner before publishing clones. The role cannot change on reload.
     pub(super) workspace_find: bool,
+    #[cfg(feature = "devtools")]
+    pub(super) owner_recording: Arc<Mutex<Option<Arc<crate::OwnerRecording>>>>,
 }
 
 pub(super) struct Commands {
@@ -61,6 +63,8 @@ pub(super) fn channel() -> (JsQueue, Commands) {
             state: state.clone(),
             ready: Arc::new(wake),
             workspace_find: false,
+            #[cfg(feature = "devtools")]
+            owner_recording: Default::default(),
         },
         Commands { state, ready },
     )
@@ -87,7 +91,7 @@ fn observation(event: &HostEvent) -> bool {
 fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
     fn queued(command: &JsCmd) -> Option<(u64, &[HostEvent], Option<&cavetto_scene_mutation::Scene>)> {
         match command {
-            JsCmd::DispatchEvents { generation, native: true, events, reply: None } =>
+            JsCmd::DispatchEvents { generation, native: true, events, reply: None, .. } =>
                 Some((*generation, events, None)),
             JsCmd::NativeEdit { generation, origin, events } =>
                 Some((*generation, events, Some(origin))),
@@ -427,6 +431,8 @@ mod tests {
         for ack in [Some(reply), None] {
             let rejected = queue
                 .send(JsCmd::DispatchEvents {
+                    #[cfg(feature = "devtools")]
+                    recording: None,
                     native: false,
                     events: vec![],
                     generation: 1,
@@ -636,6 +642,8 @@ mod tests {
 
     fn drag(phase: &str, epoch: u64, generation: u64, target: u64) -> JsCmd {
         JsCmd::DispatchEvents {
+            #[cfg(feature = "devtools")]
+            recording: None,
             native: true,
             generation,
             events: vec![HostEvent {

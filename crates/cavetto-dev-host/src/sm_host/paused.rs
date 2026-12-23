@@ -77,6 +77,7 @@ impl Pump<'_> {
                         events,
                         native: true,
                         reply: None,
+                        ..
                     } if *generation == current && events.len() == 1 => {
                         let click = &events[0];
                         let scene = workspace.scene();
