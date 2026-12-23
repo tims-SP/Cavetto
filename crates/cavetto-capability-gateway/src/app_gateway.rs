@@ -322,8 +322,29 @@ impl AppGateway {
         generation: &str,
         spec: crate::HttpRequestSpec,
     ) -> Result<crate::HttpResponseData, String> {
+        self.request_http_with_registration(generation, spec, |_| Ok(()))
+    }
+
+    /// Give the host a cancellable request ID before any transport starts.
+    /// A failed registration callback releases the ID and prevents dispatch.
+    pub fn request_http_with_registration(
+        &self,
+        generation: &str,
+        spec: crate::HttpRequestSpec,
+        on_registered: impl FnOnce(Uuid) -> Result<(), String>,
+    ) -> Result<crate::HttpResponseData, String> {
         let admission = self.admitted(generation, crate::CAP_NET_HTTP)?;
-        self.network.execute_guarded(&self.ctx, spec, admission)
+        self.network
+            .execute_guarded(&self.ctx, spec, admission, on_registered)
+    }
+
+    /// Stop a pending HTTP request from this application generation. Returns
+    /// false once the request has completed, been cancelled, or is unknown.
+    pub fn cancel_http_request(&self, generation: &str, request_id: Uuid) -> Result<bool, String> {
+        let _admission = self.active(generation)?;
+        Ok(self
+            .permissions
+            .cancel_request(crate::CAP_NET_HTTP, generation, request_id))
     }
 
     /// Install the host's immutable URL constraints for this generation. They
