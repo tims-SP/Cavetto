@@ -2081,6 +2081,24 @@ mod tests {
         assert!(books.import(&dir, &home, "walk.txt").is_err());
         assert!(!path.exists());
         fs::write(&source, text).unwrap();
+
+        // The raw digest still matches, but an index from a different rendering
+        // must not authorize the replacement or change the saved checkpoint.
+        let mut different_rendering = BooksState::load(&dir).unwrap();
+        assert_ne!(record.context, record.revision);
+        different_rendering.shelf[0].context = record.revision.clone();
+        different_rendering.save(&dir).unwrap();
+        let different_checkpoint = fs::read(&index).unwrap();
+        let mut reopened = BooksState::load(&dir).unwrap();
+        assert_eq!(
+            reopened.import(&dir, &home, "walk.txt").unwrap_err(),
+            "book rendering context changed",
+        );
+        assert!(!path.exists());
+        assert_eq!(fs::read(&index).unwrap(), different_checkpoint);
+
+        fs::write(&index, &checkpoint).unwrap();
+        let mut books = BooksState::load(&dir).unwrap();
         books.import(&dir, &home, "walk.txt").unwrap();
         assert_eq!(fs::read(&index).unwrap(), checkpoint);
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
