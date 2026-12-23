@@ -78,7 +78,10 @@ function uniqueArticles(articles: readonly SubscriptionArticle[]): readonly Subs
 
 // The Host owns the registry, consent, and committed content. Only rows with
 // an unambiguous source identity can become Reader controls.
-export function readOnlineSubscriptions(value: unknown): OnlineSubscriptions {
+export function readOnlineSubscriptions(
+  value: unknown,
+  recoverConflict?: (source: OnlineSubscriptionSource) => OnlineSubscriptionSource | undefined,
+): OnlineSubscriptions {
   if (!isRecord(value) || typeof value.available !== "boolean" || !Array.isArray(value.sources)) {
     return { available: false, sources: [] };
   }
@@ -89,13 +92,22 @@ export function readOnlineSubscriptions(value: unknown): OnlineSubscriptions {
   for (const source of sources) {
     if (counts.get(source.sourceId) !== 1) continue;
     const articles = uniqueArticles(source.articles);
-    if (articles) uniqueSources.push(articles === source.articles ? source : { ...source, articles });
+    if (articles) {
+      uniqueSources.push(articles === source.articles ? source : { ...source, articles });
+    } else if (value.available) {
+      const recovered = recoverConflict?.(source);
+      if (recovered) uniqueSources.push(recovered);
+    }
   }
   return { available: value.available, sources: uniqueSources };
 }
 
 function retainContent(current: OnlineSubscriptionSource, previous: OnlineSubscriptionSource): OnlineSubscriptionSource {
   return { ...current, revision: previous.revision, articles: previous.articles };
+}
+
+function advancesRevision(source: OnlineSubscriptionSource, previous: OnlineSubscriptionSource): boolean {
+  return source.revision !== null && (previous.revision === null || source.revision > previous.revision);
 }
 
 // The first frame can restore committed data after reopening. Later frames
@@ -105,12 +117,21 @@ export function mergeOnlineSubscriptions(
   input: unknown,
   retired: ReadonlyMap<string, ReadonlySet<string>>,
 ): OnlineSubscriptions {
-  const current = readOnlineSubscriptions(input);
+  const sources = new Map(previous?.sources.map(source => [source.sourceId, source]));
+  const current = readOnlineSubscriptions(input, source => {
+    const before = sources.get(source.sourceId);
+    if (!before || before.url !== source.url || before.refresh !== "refreshing" || source.refresh !== "succeeded"
+      || before.authorization !== "authorized" || source.authorization !== "authorized"
+      || source.requestId === null || before.requestId !== source.requestId
+      || retired.get(source.sourceId)?.has(source.requestId) || !advancesRevision(source, before)) return;
+    // The conflicting content cannot replace the last good snapshot. Only
+    // the current request for this registration can settle as a failure.
+    return { ...before, refresh: "failed" };
+  });
   if (!previous) return current;
   if (!isRecord(input) || !Array.isArray(input.sources) || input.sources.length !== current.sources.length) {
     return { available: false, sources: previous.sources };
   }
-  const sources = new Map(previous.sources.map(source => [source.sourceId, source]));
   return {
     available: current.available,
     sources: current.sources.map(source => {
@@ -133,7 +154,8 @@ export function mergeOnlineSubscriptions(
       if (!current.available || retiredRequest || source.authorization !== "authorized"
         || before.authorization !== "authorized" || source.revision === null
         || (before.revision !== null && source.revision < before.revision)) return before;
-      return before.refresh === "refreshing" && source.revision !== before.revision ? source : retainContent(source, before);
+      if (before.refresh === "refreshing") return advancesRevision(source, before) ? source : before;
+      return retainContent(source, before);
     }),
   };
 }
