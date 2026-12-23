@@ -154,7 +154,7 @@ fn picker_requires_a_direct_and_live_activation(
                 throw Error("handler failed after requesting a picker");
             }
             Promise.resolve().then(() => log.push(request().status));
-            return JSON.stringify({picker:{requestId:999}});
+            return ev.text === "consumed" ? true : JSON.stringify({picker:{requestId:999}});
         };
         globalThis.__cavettoReceive = () => JSON.stringify(log);
     "#;
@@ -163,9 +163,12 @@ fn picker_requires_a_direct_and_live_activation(
     // A missing profile guarantees that this VM test cannot launch an OS chooser.
     let missing = protected.join("missing-private-directory");
     assert!(!missing.exists());
-    assert!(core
-        .dispatch_with_picker(denied, &[click("")], &missing, |_| Ok(()))?
-        .is_none());
+    let (request, ordinary) =
+        core.dispatch_with_picker_receipt(denied, &[click("consumed")], &missing, |_| Ok(()))?;
+    assert!(request.is_none());
+    let ordinary = ordinary.ok_or("missing ordinary dispatch receipt")?;
+    assert!(ordinary.consumed);
+    assert_eq!(ordinary.scene_revision, core.scene(denied)?.revision());
     core.dispatch(active, &[click("")])?;
     for target in [denied, active] {
         assert_eq!(
@@ -173,9 +176,12 @@ fn picker_requires_a_direct_and_live_activation(
             json!(["denied", "denied", "denied", "denied"])
         );
     }
-    let mut pending = core
-        .dispatch_with_picker(active, &[click("")], &missing, |_| Ok(()))?
-        .ok_or("missing request")?;
+    let (request, protected_turn) =
+        core.dispatch_with_picker_receipt(active, &[click("consumed")], &missing, |_| Ok(()))?;
+    // JS says it consumed the click, but the protected turn can only produce
+    // its scoped request. It must not enter ordinary input recording.
+    assert!(protected_turn.is_none());
+    let mut pending = request.ok_or("missing request")?;
     assert_eq!(pending.id(), 1);
     assert_eq!(
         core.message(active, &json!(null))?,

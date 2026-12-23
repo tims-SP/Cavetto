@@ -54,6 +54,8 @@ impl Request {
             return;
         }
         run(JsCmd::DispatchEvents {
+            #[cfg(feature = "devtools")]
+            recording: None,
             generation: self.generation,
             events: self.events,
             reply: Some(self.reply),

@@ -116,6 +116,7 @@ pub struct RecordingLease {
     runtime: std::sync::Weak<crate::CavettoRuntime>,
     generation: String,
     pub(crate) epoch: u64,
+    principal: Option<String>,
     armed: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -125,6 +126,7 @@ impl RecordingLease {
             runtime: runtime.self_weak.clone(),
             generation: session.generation_id.clone(),
             epoch: session.lease_epoch,
+            principal: session.controller_principal.clone(),
             armed: Default::default(),
         }
     }
@@ -136,7 +138,8 @@ impl RecordingLease {
     pub(super) fn matches(&self, session: &crate::SessionState) -> bool {
         self.generation == session.generation_id
             && self.epoch == session.lease_epoch
-            && session.controller_principal.is_some()
+            && self.principal.is_some()
+            && self.principal == session.controller_principal
             && session.lease_expires_at.is_some()
             && !session.is_lease_expired()
     }
@@ -153,6 +156,71 @@ impl RecordingLease {
 
     pub(super) fn is_armed(&self) -> bool {
         self.armed.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Append a completed turn from a serial Native JS owner.
+    /// A stale or stopped lease returns no sequence and admits no event.
+    ///
+    /// # Errors
+    /// Returns a private journal persistence or capacity error.
+    #[expect(clippy::too_many_arguments, reason = "turn, source and recording identities are checked separately")]
+    pub fn append_host_turn(
+        &self,
+        recording_id: &str,
+        generation: u64,
+        artifact_digest: &str,
+        operation: Option<&cavetto_evidence_store::ExecutionContext>,
+        turn: RecordedHostInput,
+        action: &str,
+        target: Option<&str>,
+    ) -> Result<Option<u64>, String> {
+        use crate::recording::{InputFamily, ReplayPolicy};
+
+        if !turn.consumed || turn.events.is_empty() || !self.is_armed() {
+            return Ok(None);
+        }
+        let Some(runtime) = self.runtime() else {
+            return Ok(None);
+        };
+        // Native start and stop do not wait on this owner. The journal checks
+        // the lease again when it enqueues, under the session lock.
+        let _command = runtime.recording_commands.lock();
+        if runtime.recording.active_lease().is_none_or(|lease| {
+            !std::sync::Arc::ptr_eq(&self.armed, &lease.armed)
+        }) {
+            return Ok(None);
+        }
+        let ctx = {
+            let session = runtime.session.lock();
+            if !self.matches(&session) || session.generation_num != generation
+                || !self.is_armed()
+            {
+                return Ok(None);
+            }
+            let ctx = session.execution_context(None);
+            if operation.is_some_and(|op| {
+                op.session_id != ctx.session_id || op.generation_id != ctx.generation_id
+                    || op.runtime_process_instance_id != ctx.runtime_process_instance_id
+            }) {
+                return Ok(None);
+            }
+            operation.cloned().unwrap_or(ctx)
+        };
+        if runtime.host.active_artifact().is_none_or(|artifact| artifact.artifact_digest != artifact_digest) {
+            return Ok(None);
+        }
+
+        runtime.recording.append_entry_to(
+            Some(recording_id),
+            &ctx,
+            InputFamily::HostInput,
+            ReplayPolicy::Deterministic,
+            if operation.is_some() { "agent" } else { "user" },
+            None,
+            serde_json::json!({"events": turn.events, "action": action, "targetId": target}),
+            None,
+            Some(turn.scene_revision),
+        )
     }
 
     pub fn is_current(&self) -> bool {
@@ -315,6 +383,20 @@ pub trait HostDriver: Send + Sync {
         context: &cavetto_evidence_store::ExecutionContext,
     ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
         self.dispatch_traced_host_input(request, Some(context)).map(|outcome| (outcome, None))
+    }
+
+    /// Give a serial Host owner the originating recording identity. Drivers
+    /// returning a turn to Runtime keep the previous receipt contract.
+    ///
+    /// # Errors
+    /// Returns the same dispatch errors as `dispatch_host_input_for_recording`.
+    fn dispatch_host_input_for_recording_id(
+        &self,
+        request: &HostInputRequest,
+        context: &cavetto_evidence_store::ExecutionContext,
+        _recording_id: &str,
+    ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
+        self.dispatch_host_input_for_recording(request, context)
     }
 
     fn invoke_framework_action(

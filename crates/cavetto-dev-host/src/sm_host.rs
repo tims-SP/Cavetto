@@ -417,6 +417,28 @@ impl App {
         }
     }
 
+    #[cfg(feature = "devtools")]
+    fn record_owner_turn(
+        &self,
+        recording: &crate::OwnerRecording,
+        operation: Option<&cavetto_evidence_store::ExecutionContext>,
+        action: &str,
+        target: Option<&str>,
+        events: Vec<HostEvent>,
+        turn: cavetto_spidermonkey::InputDispatchReceipt,
+    ) {
+        let turn = cavetto_runtime::protocol::RecordedHostInput {
+            events,
+            consumed: turn.consumed,
+            scene_revision: turn.scene_revision,
+        };
+        if recording.lease.append_host_turn(
+            &recording.id, self.generation, &recording.artifact_digest, operation, turn, action, target,
+        ).is_err() {
+            self.record_publish_error("recording: could not persist owner input turn".into());
+        }
+    }
+
     fn publish(&mut self, start: Option<Instant>) -> Result<(), String> {
         #[cfg(feature = "devtools")]
         self.drain_dependencies()?;
@@ -585,7 +607,14 @@ impl App {
                     self.shared.0.lock().stale_dispatches += 1;
                     return;
                 }
-                self.handle(JsCmd::DispatchEvents { generation, events, reply: None, native: true });
+                self.handle(JsCmd::DispatchEvents {
+                    #[cfg(feature = "devtools")]
+                    recording: None,
+                    generation,
+                    events,
+                    reply: None,
+                    native: true,
+                });
             }
             // The next owner turn calls poll_workspace before waiting again.
             JsCmd::StorageChanged => {}
@@ -622,6 +651,7 @@ impl App {
                 retired,
                 context,
                 receipt,
+                recording,
             } => {
                 if self.workspace.is_none() {
                     let consume = context.as_ref().and_then(|context| {
@@ -647,6 +677,18 @@ impl App {
                                 self.core.dispatch_with_receipt(self.target, &events)?
                             };
                             self.publish(Some(started))?;
+                            if let Some(recording) = recording.filter(|_| {
+                                !permit.expired() && !retired.load(std::sync::atomic::Ordering::Acquire)
+                            }) {
+                                self.record_owner_turn(
+                                    &recording.recording,
+                                    Some(&recording.context),
+                                    &recording.action,
+                                    recording.target.as_deref(),
+                                    events,
+                                    completed,
+                                );
+                            }
                             *receipt.lock() = Some(completed);
                             Ok(())
                         })();
@@ -658,6 +700,7 @@ impl App {
                     let _ = reply.send(out);
                 } else {
                     self.handle(JsCmd::DispatchEvents {
+                        recording: None,
                         generation,
                         events,
                         reply: Some(reply),
@@ -670,6 +713,8 @@ impl App {
                 mut events,
                 reply,
                 native,
+                #[cfg(feature = "devtools")]
+                recording,
             } => {
                 let started = Instant::now();
                 let out = if generation != self.generation {
@@ -715,7 +760,7 @@ impl App {
                             let result = self.desktop.dispatch(workspace, &mut self.core, &events, trusted);
                             changed_on_error = result.is_err() && workspace.scene().revision() != before;
                             let target = workspace.shell();
-                            self.bind_target(target).and(result)
+                            self.bind_target(target).and(result).map(|()| None)
                         }
                         None => {
                             let trusted = native && reply.is_none()
@@ -739,7 +784,7 @@ impl App {
                     // A provider may show a user-facing failure without accepting
                     // the operation. Keep both that scene and the original error.
                     let result = match result {
-                        Ok(()) => self.publish(Some(started)),
+                        Ok(turn) => self.publish(Some(started)).map(|()| turn),
                         Err(error) => {
                             if changed_on_error {
                                 if let Err(publish_error) = self.publish(Some(started)) {
@@ -749,10 +794,18 @@ impl App {
                             Err(error)
                         }
                     };
-                    if result.is_err() {
-                        self.shared.0.lock().failed_dispatches += 1;
-                    }
                     result
+                        .map(|_turn| {
+                            #[cfg(feature = "devtools")]
+                            if let (Some(recording), Some(turn), true) =
+                                (recording, _turn, native && reply.is_none())
+                            {
+                                if let Some(target) = crate::native_public_click(&events).map(str::to_owned) {
+                                    self.record_owner_turn(&recording, None, "click", Some(&target), events, turn);
+                                }
+                            }
+                        })
+                        .inspect_err(|_| self.shared.0.lock().failed_dispatches += 1)
                 };
                 if let Some(reply) = reply {
                     let _ = reply.send(out);
@@ -1216,6 +1269,8 @@ mod poll_tests {
         for generation in 1..=2 {
             sender
                 .send(JsCmd::DispatchEvents {
+                    #[cfg(feature = "devtools")]
+                    recording: None,
                     native: false,
                     generation,
                     events: vec![],
