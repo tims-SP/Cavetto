@@ -1,4 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
+import type { ResourceReviewSource } from "./reader-resource-review.ts";
+
 const authorizations = ["unauthorized", "reviewing", "authorized"] as const;
 const refreshes = ["idle", "refreshing", "succeeded", "failed", "cancelled"] as const;
 
@@ -27,6 +29,12 @@ export interface OnlineSubscriptionSource {
 export interface OnlineSubscriptions {
   available: boolean;
   sources: readonly OnlineSubscriptionSource[];
+}
+
+type ActiveReview = Extract<ResourceReviewSource, { phase: "refreshing" }>;
+
+export interface OnlineSubscriptionState extends OnlineSubscriptions {
+  readonly reviewRequests?: ReadonlyMap<string, ActiveReview>;
 }
 
 export type OnlineSubscriptionAction =
@@ -94,7 +102,7 @@ export function readOnlineSubscriptions(
     const articles = uniqueArticles(source.articles);
     if (articles) {
       uniqueSources.push(articles === source.articles ? source : { ...source, articles });
-    } else if (value.available) {
+    } else {
       const recovered = recoverConflict?.(source);
       if (recovered) uniqueSources.push(recovered);
     }
@@ -110,15 +118,84 @@ function advancesRevision(source: OnlineSubscriptionSource, previous: OnlineSubs
   return source.revision !== null && (previous.revision === null || source.revision > previous.revision);
 }
 
+function mergeReviewedSubscriptions(
+  previous: OnlineSubscriptionState | undefined,
+  input: unknown,
+  retired: ReadonlyMap<string, ReadonlySet<string>>,
+  reviews: ReadonlyMap<string, ResourceReviewSource> | undefined,
+): OnlineSubscriptionState {
+  const previousSources = new Map(previous?.sources.map(source => [source.sourceId, source]));
+  const reviewRequests = new Map<string, ActiveReview>();
+  function currentReview(source: OnlineSubscriptionSource) {
+    const review = reviews?.get(source.sourceId);
+    return review?.url === source.url ? review : undefined;
+  }
+  function pendingReview(source: OnlineSubscriptionSource, review: ResourceReviewSource | undefined) {
+    const request = previous?.reviewRequests?.get(source.sourceId);
+    if (request?.url !== source.url || !review || review.phase === "declined" || review.phase === "reviewing"
+      || (review.phase === "refreshing" && review.requestId !== request.requestId)) return;
+    return request;
+  }
+  const current = readOnlineSubscriptions(input, source => {
+    const before = previousSources.get(source.sourceId);
+    const pending = pendingReview(source, currentReview(source));
+    if (before && pending && source.refresh === "succeeded" && source.requestId === pending.requestId
+      && !retired.get(source.sourceId)?.has(pending.requestId) && advancesRevision(source, before)) {
+      return { ...before, refresh: "failed" };
+    }
+  });
+  if (previous && (!isRecord(input) || !Array.isArray(input.sources) || input.sources.length !== current.sources.length)) {
+    return { available: false, sources: previous.sources, reviewRequests };
+  }
+  const sources = current.sources.map(source => {
+    const prior = previousSources.get(source.sourceId);
+    const review = currentReview(source);
+    if (!review && reviews?.has(source.sourceId)) {
+      const pending = prior && pendingReview(prior, currentReview(prior));
+      if (pending) reviewRequests.set(source.sourceId, pending);
+      return prior;
+    }
+    const before = prior?.url === source.url ? prior : { ...source, refresh: "idle" as const, requestId: null };
+    const retiredIds = retired.get(source.sourceId);
+    if (source.refresh === "refreshing" && review?.phase === "refreshing" && source.requestId === review.requestId
+      && !retiredIds?.has(review.requestId) && (before.refresh === "refreshing" || before.requestId !== review.requestId)) {
+      reviewRequests.set(source.sourceId, review);
+      return retainContent(source, before);
+    }
+    if (source.refresh === "idle") return retainContent(source, before);
+    const pending = pendingReview(source, review);
+    if (pending) {
+      if (source.requestId === pending.requestId) {
+        if (source.refresh === "failed" || source.refresh === "cancelled") return retainContent(source, before);
+        if (source.refresh === "succeeded" && !retiredIds?.has(pending.requestId)
+          && advancesRevision(source, before)) return source;
+      }
+      // The review row drops its ID on idle; a stale result must not
+      // consume the binding before the matching terminal row arrives.
+      reviewRequests.set(source.sourceId, pending);
+      return before;
+    }
+    return before.refresh === "refreshing" ? { ...before, refresh: "idle" as const, requestId: null } : before;
+  }).filter(source => source !== undefined);
+  return { available: current.available, sources, reviewRequests };
+}
+
 // The first frame can restore committed data after reopening. Later frames
 // can advance it only for an observed refresh of the same registration.
 export function mergeOnlineSubscriptions(
-  previous: OnlineSubscriptions | undefined,
+  previous: OnlineSubscriptionState | undefined,
   input: unknown,
   retired: ReadonlyMap<string, ReadonlySet<string>>,
-): OnlineSubscriptions {
+  reviews?: ReadonlyMap<string, ResourceReviewSource>,
+): OnlineSubscriptionState {
+  // The versioned projection leaves legacy availability off. Once a V1
+  // request is observed, dropping that projection must not re-enable V2.
+  if (previous?.reviewRequests || (reviews && isRecord(input) && input.available === false)) {
+    return mergeReviewedSubscriptions(previous, input, retired, reviews);
+  }
   const sources = new Map(previous?.sources.map(source => [source.sourceId, source]));
   const current = readOnlineSubscriptions(input, source => {
+    if (!isRecord(input) || input.available !== true) return;
     const before = sources.get(source.sourceId);
     if (!before || before.url !== source.url || before.refresh !== "refreshing" || source.refresh !== "succeeded"
       || before.authorization !== "authorized" || source.authorization !== "authorized"

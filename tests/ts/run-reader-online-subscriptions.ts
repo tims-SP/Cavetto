@@ -106,6 +106,76 @@ function click(publicId: string, expected: unknown = null, targetNodeId?: number
 const action = (name: string, extra?: Record<string, unknown>) =>
   ({action: name, sourceId: "north", ...extra});
 
+function checkResourceReviewResults() {
+  const a = {...cached, revision: 4, articles: [{id: "same", title: "A", pages: ["A first", "A saved"]}]};
+  const b = {
+    ...cached, sourceId: "south", title: "B", url: "https://example.invalid/south", revision: 7,
+    articles: [{id: "same", title: "B", pages: ["B saved"]}],
+  };
+  type ReviewSource = {sourceId: string; url: string} & (
+    {phase: "idle" | "reviewing"} | {phase: "refreshing"; requestId: string}
+  );
+  const reviewA = {sourceId: a.sourceId, url: a.url};
+  const reviewB = {sourceId: b.sourceId, url: b.url};
+  const show = (left: OnlineSubscriptionSource, right: OnlineSubscriptionSource, ...sources: ReviewSource[]) => {
+    project({available: false, sources: [left, right]}, {version: 1, sources});
+    tick();
+    assert.equal(JSON.parse(receive({type: "drain"})), null, "a response frame must not emit an action");
+  };
+  const idleA = {...reviewA, phase: "idle" as const};
+  const idleB = {...reviewB, phase: "idle" as const};
+  show(a, b, idleA, idleB);
+  click("reader-source-menu");
+  click(prefix + "read-saved");
+  click("reader-online-next-page");
+  assert.equal(text("reader-online-article-body"), "A saved");
+
+  click(prefix + "review", action("review_subscription"));
+  show(a, b, {...reviewA, phase: "reviewing"}, idleB);
+  click(prefix + "confirm");
+  const pendingA = {...a, refresh: "refreshing" as const, requestId: "request-a"};
+  const pendingB = {...b, refresh: "refreshing" as const, requestId: "request-b"};
+  const refreshingA = {...reviewA, phase: "refreshing" as const, requestId: "request-a"};
+  const refreshingB = {...reviewB, phase: "refreshing" as const, requestId: "request-b"};
+  show(pendingA, pendingB, refreshingA, refreshingB);
+
+  const committedA = {
+    ...pendingA, refresh: "succeeded" as const, revision: 5,
+    articles: [{id: "same", title: "A", pages: ["A first", "A committed"]}],
+  };
+  show({...committedA, requestId: "request-b"}, pendingB, idleA, refreshingB);
+  assert.equal(text("reader-online-article-body"), "A saved", "B's request must not replace A's article");
+  show({...committedA, url: b.url}, pendingB, idleA, refreshingB);
+  assert.equal(text("reader-online-article-body"), "A saved", "B's resource must not replace A's article");
+  show(committedA, pendingB, idleA, refreshingB);
+  assert.equal(text("reader-online-article-body"), "A committed", "A must settle using its original request when review returns to idle");
+  assert.equal(text(prefix + "refresh-state"), "Refresh complete");
+
+  click("reader-online-south-read-saved");
+  assert.equal(text("reader-online-article-body"), "B saved");
+  show(committedA, {...pendingB, refresh: "failed"}, idleA, idleB);
+  assert.equal(text("reader-online-south-refresh-state"), "Refresh failed");
+  assert.equal(text("reader-online-article-body"), "B saved");
+
+  click(prefix + "read-saved");
+  click(prefix + "review", action("review_subscription"));
+  const retry = {...pendingA, requestId: "request-a-retry"};
+  show(retry, b, {...refreshingA, requestId: retry.requestId}, idleB);
+  click(prefix + "cancel", action("cancel_subscription_refresh", {requestId: retry.requestId}));
+  show({...committedA, requestId: retry.requestId, revision: 6,
+    articles: [{id: "same", title: "A", pages: ["A first", "Cancelled A"]}]}, b, idleA, idleB);
+  assert.equal(text("reader-online-article-body"), "A committed");
+  show({...retry, refresh: "cancelled"}, b, idleA, idleB);
+  assert.equal(text(prefix + "refresh-state"), "Refresh cancelled");
+}
+
+checkResourceReviewResults();
+if (process.argv.includes("--resource-review-results")) {
+  console.log("Reader v1 result matching and source isolation passed (compiled component)");
+  process.exit(0);
+}
+({receive, dispatch, tick} = mountReader());
+
 update();
 click("reader-source-menu");
 assert.match(text("reader-online-unavailable"), /unavailable/);
