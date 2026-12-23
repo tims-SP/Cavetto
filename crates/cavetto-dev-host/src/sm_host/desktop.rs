@@ -7,6 +7,10 @@ mod resource_confirmation;
 use super::{BundleSource, Runtime, Workspace};
 use access::Selection;
 use crate::desktop::managed::{ManagedApp, ManagedAppExit, RetiredLaunch};
+#[cfg(unix)]
+use crate::desktop::managed::ManagedLaunch;
+#[cfg(unix)]
+use cavetto_core::tasks::TaskId;
 use cavetto_core::{
     execution::{ConfirmedReadError, HttpResponseData},
     install::AppCatalog,
@@ -294,6 +298,77 @@ pub(super) struct Desktop {
     children: BTreeMap<Option<String>, DesktopChild>,
     retired_children: BTreeMap<String, RetiredLaunch>,
     next_poll: Instant,
+}
+
+#[cfg(unix)]
+#[allow(dead_code, reason = "The managed task request owner is wired separately.")]
+impl Desktop {
+    /// Obtain the current child identity for registration by the trusted owner.
+    pub(super) fn managed_task_launch(&mut self, app: &str) -> io::Result<Option<ManagedLaunch>> {
+        match self.children.get_mut(&Some(app.to_owned())) {
+            Some(DesktopChild::Installed(child)) => child.live_launch(),
+            _ => Ok(None),
+        }
+    }
+
+    /// Start a private round on the already registered child for the original task.
+    pub(super) fn begin_managed_task_binding(
+        &mut self,
+        app: &str,
+        registered: &ManagedLaunch,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> io::Result<()> {
+        self.registered_task_child(app, registered)?
+            .begin_task_binding(task, current_approval)
+    }
+
+    /// Recheck the same child and current approval before accepting its reply.
+    /// The caller still needs Core's original-task and successor checks.
+    pub(super) fn poll_managed_task_binding(
+        &mut self,
+        app: &str,
+        registered: &ManagedLaunch,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> io::Result<Option<()>> {
+        self.registered_task_child(app, registered)?
+            .poll_task_binding(task, current_approval)
+    }
+
+    /// Look up only the exact retired launch registered for this task. The
+    /// retained proof alone confers no permission to read a checkpoint.
+    pub(super) fn retired_task_launch(
+        &self,
+        app: &str,
+        original: &ManagedLaunch,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> Option<&RetiredLaunch> {
+        let proof = self.retired_children.get(app)?;
+        if !proof.retired_launch(original) {
+            return None;
+        }
+        current_approval(original, task)?;
+        Some(proof)
+    }
+
+    fn registered_task_child(
+        &mut self,
+        app: &str,
+        registered: &ManagedLaunch,
+    ) -> io::Result<&mut ManagedApp> {
+        let denied = || {
+            io::Error::new(io::ErrorKind::PermissionDenied, "managed launch changed")
+        };
+        let Some(DesktopChild::Installed(child)) = self.children.get_mut(&Some(app.to_owned())) else {
+            return Err(denied());
+        };
+        if !child.live_launch()?.is_some_and(|live| live.same_launch(registered)) {
+            return Err(denied());
+        }
+        Ok(child)
+    }
 }
 
 impl Desktop {
