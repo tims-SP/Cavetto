@@ -1959,6 +1959,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let filesBoard, filesShare, filesShareStatus, filesPolicy, boardSnapshotRows;
   let filesRequest = 0;
   let boardRecipient, openBoardSnapshot, boardItemError, imageSharing;
+  let boardSharingChanged = false;
+
+  function wakeBoardSharing() {
+    if (closed) return;
+    boardSharingChanged = true;
+    wake();
+  }
 
   function liveBoardRecipient() {
     return !closed && boardRecipient && boardRecipient.image.instance === vms[2] &&
@@ -2021,7 +2028,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         return approved;
       },
       deliver:(offer, item, claim, signal) => bridge.deliver(offer, item, claim, signal),
-      wake,
+      wake:wakeBoardSharing,
     });
   }
 
@@ -2883,6 +2890,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return updateReader();
   }
   async function poll() {
+    // Any early publish below also carries this update. A later completion
+    // gets its own wake and is left for the next poll.
+    const sharingChanged = boardSharingChanged;
+    boardSharingChanged = false;
     if (filesPreviewChanged) {
       filesPreviewChanged = false;
       return publish(skin, {filesPreviewOnly:true});
@@ -2903,7 +2914,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const videoChanged = playbackChanged || player.pending;
     playbackChanged = false;
     if (videoChanged) videos = await consumePlayback(videos);
-    if (!feedTask?.outcome) return observe() || refreshApps || bookChanged || (videoChanged && section === "home" && active === 7)
+    if (!feedTask?.outcome) return observe() || refreshApps || bookChanged || sharingChanged || (videoChanged && section === "home" && active === 7)
       ? publish() : null;
     const {records, code} = feedTask.outcome;
     if (records) {
@@ -3033,6 +3044,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       available = [];
       status = images.receipt?.status === "unknown" ? unconfirmed : "Check access to images in Home.";
     }
+    const sharing = imageSharing?.projection();
+    if (sharing?.outcome === "sent") status = "Image shared with Board.";
+    else if (sharing?.outcome === "cancelled") status = "Image was not shared.";
+    else if (sharing?.outcome === "unconfirmed") status = "Image share could not be confirmed. Check Board.";
     return {
       items:images.items.map(item => ({
         id:item.id, name:item.name, meta:item.meta, edits:item.edits,
@@ -3044,7 +3059,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       })),
       available, canOrganizeCollections:true,
       selected:images.selected, status, receipt:images.receipt,
-      imageSharing:imageSharing?.projection(),
+      imageSharing:sharing,
     };
   }
   function bookPayload(books) {
@@ -4482,7 +4497,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         const intake = createBoardItemIntake({
           store:{async append(...args) {
             const stored = await library.boardItems.append(...args);
-            if (stored && !closed) wake();
+            if (stored) wakeBoardSharing();
             return stored;
           }},
           recipient:liveBoardRecipient,
