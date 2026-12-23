@@ -26,6 +26,14 @@ Define the adapted implementations for components whose behavior extends beyond 
 - Attachment: host file selection/drag-drop capabilities and preview lifecycle.
 - Message/Message Scroller: content blocks, streaming updates, follow-tail and scroll anchoring.
 
+### Streaming message viewport
+
+[MessageScroller](../../../packages/ui-kit/solid/data_content.tsx#MessageScroller) opens at the latest message. Appending messages or growing the latest message follows the bottom while the reader is there. Scrolling up pauses following. While the reader is above the bottom, appends below the viewport keep its position and reflow above a surviving visible message keeps its window position. At the very top, changes above the first visible message remain visible. Scrolling back to the bottom resumes following on the next update.
+
+The app owns the transcript and keeps message nodes stable between updates. The message viewport opts into Rune's native bottom following and layout anchoring through the existing scroll element. Rune resolves both against current layout and gives precedence to user scrolling.
+
+In [UI Kit Showcase → Data](../../../apps/uikit-showcase/App.tsx#MessageStreamExample), use **Append message** and **Add to latest** at the bottom. Scroll up within the transcript, repeat both actions, then use **Add to first** while the first message is above the viewport. Check that the same visible message stays in place. Scroll back down and append once more. The focused renderer regression runs with `cargo test --locked -p cavetto-rune-host-renderer --lib message_scroll_tests`. Window and browser runs must independently verify scroll input and painted geometry.
+
 ## 4. Acceptance Criteria
 
 - Data and business state remain framework/application-owned.

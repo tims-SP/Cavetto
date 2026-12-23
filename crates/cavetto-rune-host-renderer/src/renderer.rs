@@ -10,6 +10,8 @@ use rune::{col, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use serde_json::Value;
 
 mod custom_paint;
+#[cfg(test)]
+mod message_scroll_tests;
 mod rounded_clip;
 pub(super) use rounded_clip::{if_inside_rounded_clips, rounded_clips};
 
@@ -281,7 +283,15 @@ fn element(
             NodeCategory::Scroll | NodeCategory::VirtualList | NodeCategory::Textarea
         )
     {
-        el = el.scroll(ScrollSpec::default());
+        el = if !projecting
+            && category == NodeCategory::Scroll
+            && node.attrs.get("data-message-scroller").and_then(Value::as_bool) == Some(true)
+        {
+            // Let Rune use the same live layout for tail following and the reading anchor.
+            el.scroll(ScrollSpec::stick_bottom()).scroll_anchor()
+        } else {
+            el.scroll(ScrollSpec::default())
+        };
         if view.scene.has_listener(id, "scroll") {
             el = el.on_scroll_offset_state(move |s: &mut RuneView, pos, tx| {
                 tx.live_only();
