@@ -1194,6 +1194,7 @@ dependencies = [
 name = "cavetto-rune-web-host"
 version = "0.1.0"
 dependencies = [
+ "cavetto-host-books",
  "cavetto-host-feeds",
  "cavetto-host-video",
  "cavetto-motion",
