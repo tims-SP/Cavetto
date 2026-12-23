@@ -1,17 +1,24 @@
 //! Process-owned retirement for installed, signed desktop apps.
 use super::app_command;
 use crate::SignedLaunch;
-use cavetto_core::Subject;
-#[cfg(unix)]
-use std::{
-    os::{fd::{AsFd, OwnedFd}, unix::net::UnixDatagram},
-    process::{Command, Stdio},
-};
+use cavetto_core::{app::InstalledApp, tasks::TaskId, Subject};
 use std::{
     io,
     path::Path,
     process::{Child, ExitStatus},
+    sync::Arc,
 };
+#[cfg(unix)]
+use std::{
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::net::UnixDatagram,
+    },
+    process::{Command, Stdio},
+};
+
+#[cfg(unix)]
+mod task_binding;
 
 #[cfg(unix)]
 const RECEIPT_CHANNEL: &str = "CAVETTO_MANAGED_LAUNCH_RECEIPT";
@@ -55,14 +62,29 @@ impl LaunchIdentity {
     }
 }
 
+/// Process-local identity of a managed launch from its inherited endpoint.
+/// The trusted registration owner may retain it without granting authority.
+#[derive(Clone)]
+pub struct ManagedLaunch(Arc<LaunchIdentity>);
+
+impl ManagedLaunch {
+    pub fn same_launch(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// Evidence retained by the manager that its particular signed child exited.
-pub struct RetiredLaunch(LaunchIdentity);
+pub struct RetiredLaunch(ManagedLaunch);
 
 impl RetiredLaunch {
+    pub fn retired_launch(&self, launch: &ManagedLaunch) -> bool {
+        self.0.same_launch(launch)
+    }
+
     /// Match the original fenced generation to the same release in a live launch.
     /// Core separately checks the original approval and task checkpoint.
     pub fn fences(&self, original_generation: &str, successor: &SignedLaunch) -> bool {
-        let launch = &self.0;
+        let launch = &self.0 .0;
         let current = successor.subject();
         launch.generation == original_generation
             && current.generation() != original_generation
@@ -86,7 +108,9 @@ pub struct ManagedApp {
     app: String,
     #[cfg(unix)]
     digest: String,
-    binding: Option<LaunchIdentity>,
+    binding: Option<ManagedLaunch>,
+    #[cfg(unix)]
+    task_binding: task_binding::TaskBinding,
 }
 
 impl ManagedApp {
@@ -135,11 +159,15 @@ impl ManagedApp {
             app: app.to_owned(),
             digest: digest.to_owned(),
             binding: None,
+            task_binding: task_binding::TaskBinding::default(),
         })
     }
 
     #[cfg(unix)]
     fn receive_binding(&mut self) {
+        if self.binding.is_some() {
+            return;
+        }
         let Some(receipt) = &self.receipt else {
             return;
         };
@@ -148,13 +176,62 @@ impl ManagedApp {
         if matches!(&result, Err(error) if error.kind() == io::ErrorKind::WouldBlock) {
             return;
         }
-        // Read one datagram from the endpoint created for this child only.
-        self.receipt = None;
+        // Only the endpoint of this spawn can supply its launch receipt.
         self.binding = result
             .ok()
             .filter(|size| *size <= MAX_RECEIPT_BYTES)
             .and_then(|size| serde_json::from_slice::<LaunchIdentity>(&bytes[..size]).ok())
-            .filter(|launch| launch.app == self.app && launch.digest == self.digest);
+            .filter(|launch| launch.app == self.app && launch.digest == self.digest)
+            .map(|launch| ManagedLaunch(Arc::new(launch)));
+        if self.binding.is_none() {
+            self.receipt = None;
+        }
+    }
+
+    /// The host's registration handle for this still-running child.
+    pub fn live_launch(&mut self) -> io::Result<Option<ManagedLaunch>> {
+        #[cfg(unix)]
+        self.receive_binding();
+        if self.child.try_wait()?.is_some() {
+            return Ok(None);
+        }
+        Ok(self.binding.clone())
+    }
+
+    /// Start one private proof round for an original task. The trusted owner
+    /// must resolve the exact launch and task's explicit current approval.
+    #[cfg(unix)]
+    pub fn begin_task_binding(
+        &mut self,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> io::Result<()> {
+        let launch = self.live_launch()?.ok_or_else(task_binding::denied)?;
+        let approval = current_approval(&launch, task).ok_or_else(task_binding::denied)?;
+        let socket = self.receipt.as_ref().ok_or_else(task_binding::denied)?;
+        self.task_binding.begin(socket, task, approval)
+    }
+
+    /// Take a matching proof once, after rechecking the live child and the
+    /// same explicit approval. The caller must serialize use with revocation.
+    /// The proof never accepts or executes the task.
+    #[cfg(unix)]
+    pub fn poll_task_binding(
+        &mut self,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> io::Result<Option<()>> {
+        let launch = self.live_launch()?.ok_or_else(task_binding::denied)?;
+        let socket = self.receipt.as_ref().ok_or_else(task_binding::denied)?;
+        let Some(reply) = self.task_binding.poll(socket, task)? else {
+            return Ok(None);
+        };
+        if !reply.matches_approval(current_approval(&launch, task))
+            || self.child.try_wait()?.is_some()
+        {
+            return Err(task_binding::denied());
+        }
+        Ok(Some(()))
     }
 
     /// Check the exact subject against this launch's signed receipt and live child.
@@ -184,7 +261,7 @@ impl ManagedApp {
         if self.child.try_wait()?.is_some() {
             return Ok(None);
         }
-        Ok(self.binding.as_ref())
+        Ok(self.binding.as_ref().map(|launch| launch.0.as_ref()))
     }
 
     /// Check the owned process without waiting. A live or unobservable process
@@ -201,6 +278,11 @@ impl ManagedApp {
         // The child may have published between the first poll and its exit.
         #[cfg(unix)]
         self.receive_binding();
+        #[cfg(unix)]
+        {
+            self.receipt = None;
+            self.task_binding = task_binding::TaskBinding::default();
+        }
         Ok(Some(ManagedAppExit {
             status,
             retired: self.binding.take().map(RetiredLaunch),
@@ -212,25 +294,66 @@ impl ManagedApp {
 /// Standalone opens have no endpoint and send nothing.
 pub fn report_signed_launch(launch: &SignedLaunch) {
     #[cfg(unix)]
-    {
-        let subject = launch.subject();
-        if !subject.is_live()
-            || !std::env::var_os(RECEIPT_CHANNEL).is_some_and(|value| value == "1")
-        {
-            return;
-        }
-        let Ok(writer) = io::stdin().as_fd().try_clone_to_owned() else {
-            return;
-        };
-        let identity = LaunchIdentity::from_signed_launch(launch);
-        if let Ok(bytes) = serde_json::to_vec(&identity) {
-            if bytes.len() <= MAX_RECEIPT_BYTES {
-                let _ = UnixDatagram::from(writer).send(&bytes);
-            }
-        }
+    if let Some(socket) = inherited_endpoint(launch) {
+        let _ = send_launch(&socket, launch);
     }
     #[cfg(not(unix))]
     let _ = launch;
+}
+
+/// Publish the launch and answer private task proofs for the exact live lease.
+/// A first-frame trial retains the ordinary launch receipt only.
+pub fn serve_signed_launch(launch: &SignedLaunch, app: &Arc<InstalledApp>) {
+    #[cfg(unix)]
+    {
+        let subject = launch.subject();
+        if !app.owns_launch_subject(subject) {
+            return;
+        }
+        let Some(socket) = inherited_endpoint(launch) else {
+            return;
+        };
+        if send_launch(&socket, launch).is_err() || app.needs_confirmation {
+            return;
+        }
+        let app = Arc::downgrade(app);
+        let subject = subject.clone();
+        let _ = std::thread::Builder::new()
+            .name("managed-task-binding".into())
+            .spawn(move || {
+                let _ = task_binding::serve(socket, || {
+                    app.upgrade()
+                        .is_some_and(|app| app.owns_launch_subject(&subject))
+                });
+            });
+    }
+    #[cfg(not(unix))]
+    let _ = (launch, app);
+}
+
+#[cfg(unix)]
+fn inherited_endpoint(launch: &SignedLaunch) -> Option<UnixDatagram> {
+    if !launch.subject().is_live()
+        || !std::env::var_os(RECEIPT_CHANNEL).is_some_and(|value| value == "1")
+    {
+        return None;
+    }
+    io::stdin()
+        .as_fd()
+        .try_clone_to_owned()
+        .ok()
+        .map(UnixDatagram::from)
+}
+
+#[cfg(unix)]
+fn send_launch(socket: &UnixDatagram, launch: &SignedLaunch) -> io::Result<()> {
+    let bytes = serde_json::to_vec(&LaunchIdentity::from_signed_launch(launch))
+        .map_err(io::Error::other)?;
+    if bytes.len() > MAX_RECEIPT_BYTES {
+        return Err(task_binding::denied());
+    }
+    socket.send(&bytes)?;
+    Ok(())
 }
 
 #[cfg(all(test, unix, feature = "spidermonkey"))]
