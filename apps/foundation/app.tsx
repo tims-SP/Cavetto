@@ -1,4 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md, docs/specs/runtime-and-core.md (CON-FOUNDATION-SLICE, CTR-APP-ECOSYSTEM-ARCH)
+import { receiveSettingsAttachment } from "./settings-attachment.ts";
 import { createSignal } from "solid-js";
 import { render, flush as solidFlush } from "../../renderers/solid.js";
 import { resetScene, flush } from "../../shared/scene.js";
@@ -68,7 +69,7 @@ export function start<T>(
   const request = (action: string, data?: Record<string, unknown>) => {
     pending = { action, ...data };
   };
-  globalThis.__cavettoReceive = (message: ReceiveMessage) => {
+  globalThis.__cavettoReceive = function receive(message: ReceiveMessage): string {
     if (message.type === "appearance") {
       applyTheme(message.theme);
       return "null";
@@ -81,6 +82,7 @@ export function start<T>(
     }
     if (message.type !== "drain") {
       const handler = Object.hasOwn(handlers, message.type) ? handlers[message.type] : undefined;
+      if (!handler && message.type === "file.drop") return String(receiveSettingsAttachment(receive, message));
       if (!handler) throw Error("Invalid message");
       return JSON.stringify(handler(message.value)) ?? "null";
     }

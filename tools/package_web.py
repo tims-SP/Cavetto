@@ -27,7 +27,7 @@ APPS = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
         "home", "images", "books", "video")
 WEB = ROOT / "platforms/web"
 SITE = ("index.html", "site.css", "start.js", "application.js", "save-location.js", "article-webdav.js", "files-webdav.js", "package-review.js", "verify-app.js", "trial-view.js", "app-storage.js", "reader.js", "_headers", "app.webmanifest")
-MODULES = ("board-item-intake", "builtin-access", "foundation", "local-file", "spidermonkey", "spidermonkey-worker", "wasi",
+MODULES = ("board-item-intake", "builtin-access", "file-drop", "foundation", "local-file", "spidermonkey", "spidermonkey-worker", "wasi",
            "video", "video-static", "video-worker")
 
 
