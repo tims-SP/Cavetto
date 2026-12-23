@@ -19,6 +19,8 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 pub mod admission;
+mod checkpoint;
+pub use checkpoint::{ConsumerAuthority, TaskConsumer, TaskDelivery};
 
 use admission::{
     current_authority, AdmissionStore, ReconnectChecks, RecoveryBinding, VerifyApproval,
@@ -139,7 +141,7 @@ impl Snapshot {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct Owner {
     app: String,
     installation: String,
@@ -854,6 +856,18 @@ impl Tasks {
         provider: &Subject,
         checks: ReconnectChecks<'_>,
     ) -> Result<Option<(Snapshot, TaskCursor)>, String> {
+        let job = self.rebound_admission_job(requester, id, caller, provider, checks)?;
+        Self::read_terminal_after(requester, id, committed, job)
+    }
+
+    fn rebound_admission_job(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        checks: ReconnectChecks<'_>,
+    ) -> Result<&Arc<Job>, String> {
         let job = self
             .jobs
             .get(id)
@@ -887,7 +901,7 @@ impl Tasks {
         {
             return Err("task continuation denied".into());
         }
-        Self::read_terminal_after(requester, id, committed, job)
+        Ok(job)
     }
 
     fn read_terminal_after(
@@ -955,7 +969,9 @@ impl Tasks {
     /// # Errors
     /// Denies other subjects, unknown IDs, or a failed removal.
     pub fn discard_admission(&mut self, id: &TaskId, caller: &Subject) -> Result<(), String> {
-        AdmissionStore(&self.root).discard(id, caller)
+        AdmissionStore(&self.root).discard(id, caller)?;
+        checkpoint::forget(&self.root, id);
+        Ok(())
     }
 
     fn admit(
@@ -1013,6 +1029,7 @@ impl Tasks {
             fs::remove_file(self.root.join(format!("{}.json", oldest.0)))
                 .map_err(|e| e.to_string())?;
             self.jobs.remove(&oldest);
+            checkpoint::forget(&self.root, &oldest);
             // An orphaned proof cannot recreate an evicted task.
             let _ = fs::remove_file(result_commit_path(&self.root, &oldest));
         }
