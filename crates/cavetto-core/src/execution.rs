@@ -3,7 +3,9 @@
 //! runs here. A stalled callback cannot hold another application's queue.
 use crate::{Core, Subject};
 use cavetto_capability_gateway::AppGateway;
-pub use cavetto_capability_gateway::{HttpRequestSpec, HttpResponseData};
+pub use cavetto_capability_gateway::{
+    ConfirmedHttpRead, ConfirmedReadError, HttpReadReview, HttpRequestSpec, HttpResponseData,
+};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -47,6 +49,41 @@ impl Execution {
         self.check_declaration(cavetto_capability_gateway::CAP_NET_HTTP)?;
         self.gateway
             .request_http(self.subject.generation(), request)
+    }
+
+    /// Read one exact resource confirmed for this installed generation.
+    /// Dispatch from an I/O worker using the current request.
+    ///
+    /// # Errors
+    /// Rejects undeclared capabilities, stale generations and invalid requests.
+    pub fn read_confirmed_http(
+        &self,
+        request: &ConfirmedHttpRead,
+        resource: &str,
+    ) -> Result<HttpResponseData, ConfirmedReadError> {
+        self.check_declaration(cavetto_capability_gateway::CAP_NET_HTTP)
+            .map_err(|_| ConfirmedReadError::Denied)?;
+        let response = self
+            .gateway
+            .read_confirmed_http(self.subject.generation(), request, resource)?;
+        if !self.is_live() {
+            return Err(ConfirmedReadError::Retired);
+        }
+        Ok(response)
+    }
+
+    /// Cancel this installed generation's matching confirmed read.
+    ///
+    /// # Errors
+    /// Rejects undeclared capabilities and requests from other generations.
+    pub fn cancel_confirmed_http_read(
+        &self,
+        request: &ConfirmedHttpRead,
+    ) -> Result<bool, ConfirmedReadError> {
+        self.check_declaration(cavetto_capability_gateway::CAP_NET_HTTP)
+            .map_err(|_| ConfirmedReadError::Denied)?;
+        self.gateway
+            .cancel_confirmed_http_read(self.subject.generation(), request)
     }
 
     pub fn invoke(&self, capability: &str, action: &str, args: &Value) -> Result<Value, String> {
@@ -153,6 +190,17 @@ impl SourceGeneration {
     #[must_use]
     pub fn declares(&self, capability: &str) -> bool {
         self.declarations.iter().any(|id| id == capability)
+    }
+
+    /// Prepare a resource review for the trusted host's user confirmation.
+    ///
+    /// # Errors
+    /// Rejects missing declarations, retired generations and unapproved resources.
+    pub fn review_http_read(&self, resource: &str) -> Result<HttpReadReview, ConfirmedReadError> {
+        if !self.subject.is_live() || !self.declares(cavetto_capability_gateway::CAP_NET_HTTP) {
+            return Err(ConfirmedReadError::Denied);
+        }
+        self.gateway.review_http_read(self.subject.generation(), resource)
     }
 
     pub fn gateway(&self) -> Arc<AppGateway> {
