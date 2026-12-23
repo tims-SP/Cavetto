@@ -54,7 +54,14 @@ for key, module, count in [
     extra = ["--experimental-vm-modules"] if key == "startup" else []
     register(key, "full" if key == "sdk" else "quick", "node", path, count,
              "node", *extra, "--test", "--test-reporter=tap", path)
+LATE_RECEIPT = "tools/tests/test_image_item_late_receipt.ts"
+register("lateReceipt", "full", "node", LATE_RECEIPT, 1,
+         "node", "--experimental-strip-types", "--test", "--test-reporter=tap", LATE_RECEIPT)
 for key, name in [("foundation", "foundation-shell"), ("viewport", "reader-viewport"),
+                  ("readerBody", "reader-body-selection"), ("readerFindFocus", "reader-find-focus"),
+                  ("readerFindState", "reader-find-state"), ("readerCache", "reader-subscription-cache"),
+                  ("readerSubscriptions", "reader-subscriptions"),
+                  ("booksExport", "books-export"), ("webBooksImport", "web-books-import-formats"),
                   ("mounted", "mounted-files"), ("reader", "reader-online-subscriptions"),
                   ("readerSource", "reader-read-save-source"), ("remoteSave", "files-remote-save"),
                   ("picker", "files-picker-identity"), ("properties", "redux-property-tests")]:
@@ -161,6 +168,8 @@ def run(key, cwd):
             missing = [str(f.relative_to(ROOT)) for d in ("apps", "packages", "shared", "renderers")
                        for f in (ROOT/d).rglob("*") if f.suffix in (".ts", ".tsx") and
                        not {"node_modules", "dist", "target"}.intersection(f.parts) and f.resolve() not in included]
+            if (ROOT/LATE_RECEIPT).resolve() not in included:
+                missing.append(LATE_RECEIPT)
             if missing:
                 status, output = "incomplete", "outside root tsconfig; check owner and alternate config: " + str(missing)
         result.update(status=status, passed=count, exit=p.returncode)
