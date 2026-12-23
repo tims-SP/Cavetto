@@ -21,7 +21,7 @@ pub(super) fn open_selected(path: &Path) -> Result<std::fs::File, String> {
 pub(super) fn start(owner: DialogOwner, dir: Option<PathBuf>) -> Result<FileDialog, String> {
     if dir.is_some() || !support().select_file { return Err("Android document picker unavailable".into()); }
     let host = *HOST.get().ok_or("Android document picker unavailable")?;
-    let id = NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1)).map_err(|_| "document request exhausted")?;
+    let id = NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1)).map_err(|_| "document request exhausted")?;
     let (reply, received) = mpsc::sync_channel(1);
     requests().lock().map_err(|_| "document picker unavailable")?.insert(id, reply);
     let (send, response) = mpsc::sync_channel(1);
@@ -56,6 +56,21 @@ pub(super) fn start(owner: DialogOwner, dir: Option<PathBuf>) -> Result<FileDial
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_host_rejects_a_picker_without_presenting_or_opening_a_directory() {
+        register(Host {
+            available: || false,
+            present: |_| panic!("unavailable picker presented"),
+            cancel: |_| panic!("unavailable picker cancelled"),
+        });
+        assert!(!support().select_file);
+        let owner = DialogOwner::Application(std::sync::Arc::new(()));
+        assert!(matches!(start(owner, None), Err(message) if message == "Android document picker unavailable"));
+        let directory = tempfile::tempdir().unwrap();
+        assert!(open_selected(directory.path()).is_err());
+    }
+
     #[test]
     fn unknown_cancelled_and_duplicate_os_results_do_not_retarget() {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
