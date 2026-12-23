@@ -118,7 +118,7 @@ async function start() {
     }
     await cacheApplication().catch(() => warn("Offline use is unavailable. Stay online to reopen Cavetto."));
     const {launch} = await import("./application.js");
-    await launch(warn, fail);
+    await launch(warn, fail, {version:1, selection:"local-file"});
     startup.setAttribute("hidden", "");
     // The browser drops this lock when it destroys the document. A restored
     // back/forward-cache page must never resume from stale private indexes.
