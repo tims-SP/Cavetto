@@ -38,6 +38,7 @@ class DocumentPickerLifecycleTest {
         save(files, "app/cavetto/devhost/DocumentPickerSession.java", picker, sources);
         save(files, "app/cavetto/devhost/PickerChecks.java", CHECKS, sources);
         sources.add(ROOT + "DocumentCopy.java");
+        sources.add(ROOT + "DocumentPickerResult.java");
         var compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new AssertionError("JDK compiler unavailable");
         var options = new java.util.ArrayList<>(java.util.List.of("-source", "17", "-target", "17", "-Xlint:-options", "-d", classes.toString()));
@@ -73,6 +74,12 @@ class DocumentPickerLifecycleTest {
                 public static final int RESULT_OK = -1, RESULT_CANCELED = 0;
                 public Fragment picker;
                 private final File cache;
+                public java.util.function.Predicate<android.net.Uri> canRead = uri -> false;
+                public int checkUriPermission(android.net.Uri uri, int pid, int uid, int mode) {
+                    if (pid != 1 || uid != 2 || mode != android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        throw new AssertionError("unexpected permission request");
+                    return canRead.test(uri) ? 0 : -1;
+                }
                 public Activity(File cache) { this.cache = cache; }
                 public boolean isFinishing() { return false; }
                 public boolean isDestroyed() { return false; }
@@ -89,13 +96,17 @@ class DocumentPickerLifecycleTest {
             public class Fragment {
                 Activity activity;
                 public int launches;
+                public Intent launchedIntent;
                 public Activity getActivity() { return activity; }
                 public FragmentManager getFragmentManager() { return activity.getFragmentManager(); }
                 public boolean isAdded() { return activity != null; }
                 public void onCreate(Bundle state) {}
                 public void onActivityResult(int request, int result, Intent data) {}
                 public void onDestroy() {}
-                public void startActivityForResult(Intent intent, int request) { launches++; }
+                public void startActivityForResult(Intent intent, int request) {
+                    launches++;
+                    launchedIntent = intent;
+                }
             }
             """),
         Map.entry("android/app/FragmentManager.java", """
@@ -121,14 +132,53 @@ class DocumentPickerLifecycleTest {
             import android.net.Uri;
             public class Intent {
                 public static final String ACTION_OPEN_DOCUMENT = "open", CATEGORY_OPENABLE = "openable";
+                public static final String EXTRA_ALLOW_MULTIPLE = "multiple";
                 public static final int FLAG_GRANT_READ_URI_PERMISSION = 1;
+                private final String action;
+                private int flags;
+                private boolean multiple;
                 private Uri uri;
-                public Intent(String action) {}
+                private ClipData clip;
+                public Intent(String action) { this.action = action; }
+                public String getAction() { return action; }
                 public Intent setType(String type) { return this; }
                 public Intent addCategory(String category) { return this; }
-                public Intent addFlags(int flags) { return this; }
+                public Intent addFlags(int flags) { this.flags |= flags; return this; }
+                public int getFlags() { return flags; }
+                public Intent putExtra(String key, boolean value) {
+                    if (!EXTRA_ALLOW_MULTIPLE.equals(key)) throw new AssertionError("unexpected extra");
+                    multiple = value;
+                    return this;
+                }
+                public boolean getBooleanExtra(String key, boolean fallback) {
+                    return EXTRA_ALLOW_MULTIPLE.equals(key) ? multiple : fallback;
+                }
                 public Intent setData(Uri data) { uri = data; return this; }
                 public Uri getData() { return uri; }
+                public void setClipData(ClipData data) { clip = data; }
+                public ClipData getClipData() { return clip; }
+            }
+            """),
+        Map.entry("android/content/ClipData.java", """
+            package android.content;
+            import android.net.Uri;
+            public class ClipData {
+                public record Item(Uri uri) { public Uri getUri() { return uri; } }
+                private final Item[] items;
+                public ClipData(Item... items) { this.items = items; }
+                public int getItemCount() { return items.length; }
+                public Item getItemAt(int index) { return items[index]; }
+            }
+            """),
+        Map.entry("android/content/pm/PackageManager.java", """
+            package android.content.pm;
+            public class PackageManager { public static final int PERMISSION_GRANTED = 0; }
+            """),
+        Map.entry("android/os/Process.java", """
+            package android.os;
+            public class Process {
+                public static int myPid() { return 1; }
+                public static int myUid() { return 2; }
             }
             """),
         Map.entry("android/content/ContentResolver.java", """
@@ -174,7 +224,10 @@ class DocumentPickerLifecycleTest {
         Map.entry("android/os/Bundle.java", "package android.os; public class Bundle {}"),
         Map.entry("android/net/Uri.java", """
             package android.net;
-            public class Uri { public String getScheme() { return "content"; } }
+            public class Uri {
+                public String getScheme() { return "content"; }
+                public String getAuthority() { return "documents"; }
+            }
             """),
         Map.entry("android/provider/OpenableColumns.java", """
             package android.provider;
@@ -186,11 +239,14 @@ class DocumentPickerLifecycleTest {
         package app.cavetto.devhost;
         import android.app.Activity;
         import android.app.Fragment;
+        import android.content.ClipData;
         import android.content.ContentResolver;
         import android.content.Intent;
         import android.net.Uri;
         import java.nio.file.Files;
         import java.nio.file.Path;
+        import java.util.ArrayList;
+        import java.util.List;
         import java.util.concurrent.LinkedBlockingQueue;
         import java.util.concurrent.TimeUnit;
         public class PickerChecks {
@@ -222,7 +278,63 @@ class DocumentPickerLifecycleTest {
             static void check(boolean ok, String message) {
                 if (!ok) throw new AssertionError(message);
             }
+            static void batchReceipts(Path cache) {
+                Activity activity = new Activity(cache.toFile());
+                Uri first = new Uri(), next = new Uri(), extra = new Uri();
+                Intent picked = new Intent("returned").setData(extra);
+                picked.setClipData(new ClipData(new ClipData.Item(next), new ClipData.Item(first),
+                                                new ClipData.Item(next)));
+                DocumentPickerResult cancelled = new DocumentPickerResult(true);
+                Intent launch = cancelled.intent();
+                check(Intent.ACTION_OPEN_DOCUMENT.equals(launch.getAction())
+                      && launch.getFlags() == Intent.FLAG_GRANT_READ_URI_PERMISSION
+                      && launch.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false),
+                      "batch launch did not opt into read-only SAF multi-select");
+                activity.canRead = uri -> { throw new AssertionError("cancellation checked a URI"); };
+                var back = cancelled.take(activity, Activity.RESULT_CANCELED, picked);
+                check(back.status == DocumentPickerResult.Status.CANCELLED && back.documents.isEmpty(),
+                      "cancelled batch returned provisional URI data");
+                check(cancelled.take(activity, Activity.RESULT_OK, picked) == null, "late success after Back");
+
+                DocumentPickerResult old = new DocumentPickerResult(true);
+                old.retire();
+                check(old.take(activity, Activity.RESULT_OK, picked) == null, "retired request returned URI data");
+
+                List<Uri> checked = new ArrayList<>();
+                activity.canRead = uri -> { checked.add(uri); return true; };
+                DocumentPickerResult current = new DocumentPickerResult(true);
+                var selected = current.take(activity, Activity.RESULT_OK, picked);
+                check(selected.status == DocumentPickerResult.Status.SELECTED
+                      && selected.documents.equals(List.of(next, first, next))
+                      && checked.equals(selected.documents), "batch reordered, appended or collapsed ClipData");
+                check(current.take(activity, Activity.RESULT_OK, picked) == null
+                      && current.take(activity, Activity.RESULT_CANCELED, null) == null,
+                      "success returned a second receipt");
+
+                // Simulate revocation before the repeated URI is checked again.
+                checked.clear();
+                activity.canRead = uri -> { checked.add(uri); return checked.size() < 3; };
+                DocumentPickerResult revoked = new DocumentPickerResult(true);
+                var denied = revoked.take(activity, Activity.RESULT_OK, picked);
+                check(checked.equals(List.of(next, first, next))
+                      && denied.status == DocumentPickerResult.Status.FAILED && denied.documents.isEmpty(),
+                      "revoked grant returned a partial batch");
+                activity.canRead = uri -> true;
+                check(revoked.take(activity, Activity.RESULT_OK, picked) == null,
+                      "restored grant revived a terminated request");
+
+                var one = new DocumentPickerResult(true).take(activity, Activity.RESULT_OK,
+                                                              new Intent("returned").setData(first));
+                check(one.status == DocumentPickerResult.Status.SELECTED
+                      && one.documents.equals(List.of(first)), "single-item batch fallback");
+                picked.setClipData(new ClipData(new ClipData.Item(first), new ClipData.Item(null)));
+                var bad = new DocumentPickerResult(true).take(activity, Activity.RESULT_OK, picked);
+                check(bad.status == DocumentPickerResult.Status.FAILED && bad.documents.isEmpty(),
+                      "malformed ClipData fell back to getData");
+                System.out.println("PASS controlled SAF batch receipts, grants, order and late returns");
+            }
             public static void run(Path cache) throws Exception {
+                batchReceipts(cache);
                 Activity first = new Activity(cache.toFile());
                 DocumentPickerSession.attach(first);
                 Fragment old = begin(first, 1);
@@ -236,7 +348,11 @@ class DocumentPickerLifecycleTest {
                 old.onActivityResult(1, Activity.RESULT_CANCELED, null);
                 dispatch(1, false);
                 check(pending.contains(2L), "old result consumed the new ticket");
-                after.onActivityResult(1, Activity.RESULT_OK, new Intent("new").setData(new Uri()));
+                check(!after.launchedIntent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false),
+                      "legacy single-select launched as multi-select");
+                Intent single = new Intent("new").setData(new Uri());
+                single.setClipData(new ClipData(new ClipData.Item(null)));
+                after.onActivityResult(1, Activity.RESULT_OK, single);
                 try {
                     check(ContentResolver.reading.await(2, TimeUnit.SECONDS), "selected document did not start copying");
                     after.onActivityResult(1, Activity.RESULT_CANCELED, null);
