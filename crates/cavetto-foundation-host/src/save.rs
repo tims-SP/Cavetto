@@ -100,19 +100,19 @@ impl Workspace {
         Some(sha256_hex(&serde_json::to_vec(&proof).ok()?))
     }
 
-    /// Execute the pending Files destination after the trusted native host
-    /// receives the managed reply and commits both initial task cursors.
-    /// The approval value is the one rechecked when the native reply arrived.
+    /// Execute the selected Files destination in the native host's verified
+    /// reply callback, after both initial task cursors have been committed.
+    /// Recheck the borrowed binding on this Workspace turn before consuming
+    /// the pending request.
     ///
     /// # Errors
     /// Rejects a changed request, task, launch, approval, or destination.
     /// After consuming the request, failures must reconcile the original ID.
     pub fn execute_registered_save<Launch>(
         &mut self,
-        binding: RegisteredSave<Launch>,
+        binding: &RegisteredSave<Launch>,
         task: &TaskId,
         destination: &str,
-        reply_approval: [u8; 32],
         verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> io::Result<()>,
     ) -> Result<(), String> {
         let folder = [Folder::Documents, Folder::Archive]
@@ -120,8 +120,7 @@ impl Workspace {
             .find(|folder| folder.name() == destination)
             .ok_or("Invalid save destination")?;
         let approval = self
-            .read_registered_save_approval(&binding, task, verify_registered)
-            .filter(|current| *current == reply_approval)
+            .read_registered_save_approval(binding, task, verify_registered)
             .ok_or("Registered save request or approval changed")?;
         let caller = self.collect_provider()?;
         let provider = self.mounted_save_recipient(&caller)?;
@@ -721,7 +720,7 @@ mod tests {
         );
         assert_eq!(
             app.execute_registered_save(
-                binding, &task, Folder::Archive.name(), reply_approval, |_, _, _| {
+                &binding, &task, Folder::Archive.name(), |_, _, _| {
                     panic!("a replaced offer must be rejected before verifying the launch")
                 },
             ).unwrap_err(),
