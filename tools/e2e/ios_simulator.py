@@ -80,7 +80,8 @@ def receipt_progress(path):
 
 
 @contextmanager
-def launched(udid: str, bundle: str, out: Path, env: dict, *, previous=None, timeout=180):
+def launched(udid: str, bundle: str, out: Path, env: dict, *, previous=None, timeout=180,
+             verify_resume=False):
     """Separate simctl acknowledgement, process lifetime and real Rune draw evidence."""
     if __package__:
         from .foundation_mobile import simulator_pid
@@ -137,6 +138,20 @@ def launched(udid: str, bundle: str, out: Path, env: dict, *, previous=None, tim
             progress["launch_to_home_ms"] = round((time.monotonic() - started) * 1000)
             report.write_text(json.dumps(progress, indent=2) + "\n")
             yield pid
+            if verify_resume:
+                # A cached screenshot can outlive the process. Recheck this
+                # attempt before teardown removes its receipt or stops the app.
+                final = receipt_progress(receipt)
+                if final.get("app_error"):
+                    progress["app_error"] = True
+                    raise RuntimeError("Application failed during foreground switch")
+                if final["pid"] != pid or final["frame"] != progress["frame"]:
+                    raise RuntimeError("Changed iOS launch receipt during foreground switch")
+                running = alive(pid)
+                if running is False:
+                    raise RuntimeError("Simulator app exited during foreground switch")
+                if running is None:
+                    raise RuntimeError("Could not verify simulator process after foreground switch")
         except Exception as error:
             progress["failure"] = type(error).__name__
             if process is not None and progress["simctl_exit"] is None:
@@ -191,7 +206,7 @@ def smoke(archive: Path, bundle: str, out: Path) -> None:
         tool = ["xcrun", "simctl"]
         subprocess.run([*tool, "install", udid, app], check=True, timeout=180)
         before = out / "home.png"
-        with launched(udid, bundle, out, control_env()) as pid:
+        with launched(udid, bundle, out, control_env(), verify_resume=True) as pid:
             capture(udid, before)
             with Image.open(before) as image:
                 w, h = image.size
@@ -205,8 +220,8 @@ def smoke(archive: Path, bundle: str, out: Path) -> None:
             if pid != returned:
                 raise RuntimeError("iOS product restarted during foreground switch")
             resumed = switched(out / "resumed.png", lambda d: d < min(2.0, away / 3))
-            (out / "resume.json").write_text(json.dumps({
-                "platform": "ios-simulator", "pid": pid, "bundle": bundle,
-                "away_mean_delta": away, "resumed_mean_delta": resumed,
-                "physical_present_ms": None,
-            }, indent=2) + "\n")
+        (out / "resume.json").write_text(json.dumps({
+            "platform": "ios-simulator", "pid": pid, "bundle": bundle,
+            "away_mean_delta": away, "resumed_mean_delta": resumed,
+            "physical_present_ms": None,
+        }, indent=2) + "\n")

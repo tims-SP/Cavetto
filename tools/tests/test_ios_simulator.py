@@ -1,5 +1,5 @@
 """Check iOS launch evidence processing and failure handling on a build host."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 from pathlib import Path
 import subprocess
@@ -142,3 +142,91 @@ class SimulatorLaunch(unittest.TestCase):
         report = json.loads((self.out / "launch.json").read_text())
         self.assertTrue(report["screenshot_unavailable"])
         self.assertEqual(report["failure"], "TimeoutError")
+
+    def run_smoke(self, *, launch_status=0, fail_command=None, after_resume=None):
+        from PIL import Image
+        from tools.e2e import foundation_mobile
+
+        def run(command, **kwargs):
+            if command[2] == "install" and fail_command == "install":
+                self.assertTrue(kwargs["check"])
+                raise subprocess.CalledProcessError(163, command)
+
+        def output(command, **kwargs):
+            if command[2] == "get_app_container":
+                return str(self.root)
+            self.assertEqual(command[2], "launch")
+            if command[-1] == fail_command:
+                raise subprocess.CalledProcessError(163, command)
+            pid = 381 if command[-1] == PACKAGE else 382
+            return f"{command[-1]}: {pid}\n".encode()
+
+        def capture(udid, path):
+            # A cached Home frame can still look correct after process exit.
+            image = Image.new("RGB", (40, 40), "black")
+            if path.name != "away.png":
+                image.paste("white", (0, 0, 20, 40))
+            image.save(path)
+            if path.name == "resumed.png" and after_resume:
+                after_resume(next((self.root / "tmp").glob("*.launch")), live)
+
+        with self.process(READY, status=launch_status), \
+             patch.object(foundation_mobile, "fresh_iphone", return_value=nullcontext("sim")), \
+             patch("subprocess.run", side_effect=run), patch("subprocess.check_output", side_effect=output), \
+             patch.object(simulator, "capture", side_effect=capture), \
+             patch.object(simulator, "alive", return_value=True) as live:
+            simulator.smoke(self.root / "fixture.zip", PACKAGE, self.out)
+
+    def test_smoke_rejects_exit_after_foreground_acknowledgement(self):
+        def exited(receipt, live):
+            live.return_value = False
+
+        with self.assertRaisesRegex(RuntimeError, "exited"):
+            self.run_smoke(after_resume=exited)
+        self.assertFalse((self.out / "resume.json").exists())
+        self.assertFalse(json.loads((self.out / "launch.json").read_text())["app_pid_alive"])
+
+    def test_smoke_rejects_late_error_even_with_matching_frame_and_pid(self):
+        def failed(receipt, live):
+            with receipt.open("ab") as stream:
+                stream.write(b"CAVETTO_IOS_ERROR:381\n")
+
+        with self.assertRaisesRegex(RuntimeError, "failed"):
+            self.run_smoke(after_resume=failed)
+        self.assertFalse((self.out / "resume.json").exists())
+        self.assertTrue(json.loads((self.out / "launch.json").read_text())["app_error"])
+
+    def test_smoke_rechecks_the_same_launch_receipt(self):
+        def replaced(receipt, live):
+            receipt.write_bytes(READY.replace(b"381", b"382"))
+
+        with self.assertRaisesRegex(RuntimeError, "Changed iOS launch receipt"):
+            self.run_smoke(after_resume=replaced)
+        self.assertFalse((self.out / "resume.json").exists())
+
+    def test_smoke_requires_observable_process_at_resume(self):
+        def unknown(receipt, live):
+            live.return_value = None
+
+        with self.assertRaisesRegex(RuntimeError, "verify"):
+            self.run_smoke(after_resume=unknown)
+        self.assertFalse((self.out / "resume.json").exists())
+
+    def test_smoke_propagates_failed_launch_even_with_home_receipt(self):
+        with self.assertRaisesRegex(RuntimeError, "simctl launch failed"):
+            self.run_smoke(launch_status=163)
+        self.assertEqual(json.loads((self.out / "launch.json").read_text())["simctl_exit"], 163)
+        self.assertFalse((self.out / "resume.json").exists())
+
+    def test_smoke_propagates_install_and_switch_failures(self):
+        for stage in ("install", "com.apple.Preferences", PACKAGE):
+            with self.subTest(stage=stage):
+                self.out = self.root / stage
+                with self.assertRaises(subprocess.CalledProcessError) as failure:
+                    self.run_smoke(fail_command=stage)
+                self.assertEqual(failure.exception.returncode, 163)
+                self.assertFalse((self.out / "resume.json").exists())
+
+    def test_smoke_records_verified_return(self):
+        self.run_smoke()
+        self.assertEqual(json.loads((self.out / "resume.json").read_text())["pid"], 381)
