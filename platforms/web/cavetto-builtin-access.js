@@ -17,7 +17,9 @@ export function readBuiltinDenials(value) {
       value.denied.length > capabilities.length || new Set(value.denied).size !== value.denied.length || value.denied.some(cap => !capabilities.includes(cap))) throw Error("Unreadable revocation intent");
   return value.denied;
 }
-const roles = new Set(["shell",...Object.values(BUILTIN_LINKS).flat()]);
+// Images supplies a release identity for the single-share flow. It does not
+// add a persistent policy rule to BUILTIN_LINKS.
+const roles = new Set(["shell","images",...Object.values(BUILTIN_LINKS).flat()]);
 const hex = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const sri = value => typeof value === "string" && /^sha256-[A-Za-z0-9+/]{43}=$/.test(value);
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
