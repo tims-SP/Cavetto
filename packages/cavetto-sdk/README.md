@@ -534,34 +534,52 @@ mount(FeedCheck);
 
 ## 粘贴与复制纯文本
 
-在独立工程的 cavetto.json 中设置 `"permissions": ["clipboard"]`，把下面的示例放到 src/main.tsx。按[签名与安装独立应用](#签名与安装独立应用)安装发布版。在 Linux 桌面首次打开后关闭应用，选择 **Apps → Manage packages → Manage → Clipboard → Allow clipboard**。在其他应用中复制一段普通文本，再打开此应用并点击 **Paste note**。点击 **Copy note** 可以把当前便笺写回系统剪贴板。
+在独立工程的 cavetto.json 中设置 `"permissions": ["clipboard"]`，把下面的示例放到 src/main.tsx。按[签名与安装独立应用](#签名与安装独立应用)安装发布版。在 Linux 桌面首次打开后关闭应用，选择 **Apps → Manage packages → Manage → Clipboard → Allow clipboard**。在其他应用中复制一段普通文本，再打开此应用并点击 **Paste note**。点击代码块的 **Copy** 可以把当前便笺写回系统剪贴板。展开该次操作的 **Details** 可查看 SDK 返回的 UTF-8 字节数或错误码。
 
 ~~~tsx
-import { createSignal } from "solid-js";
-import { clipboard, mount } from "@cavetto/sdk";
-import { Button, Card, Label } from "@cavetto/sdk/ui";
+import { createMemo, createSignal, Show } from "solid-js";
+import { clipboard, mount, type ClipboardResult } from "@cavetto/sdk";
+import { Button, Card, CodeBlock, Label, Trace } from "@cavetto/sdk/ui";
 import { themes } from "@cavetto/sdk/tokens";
 
 function Note() {
   const [note, setNote] = createSignal("Draft note");
-  const [status, setStatus] = createSignal("Ready");
+  const [pasteStatus, setPasteStatus] = createSignal<string>();
+  const [copyReceipt, setCopyReceipt] = createSignal<ClipboardResult<{ readonly bytes: number }>>();
+  const copySteps = createMemo(() => {
+    const result = copyReceipt();
+    if (!result) return [];
+    return [{
+      id: "copy",
+      name: "Copy note",
+      status: result.ok ? "Succeeded" : "Failed",
+      details: result.ok ? `${result.bytes} UTF-8 bytes written` : result.code,
+    }];
+  });
+
   function paste() {
     const result = clipboard.readText();
     if (result.ok) setNote(result.text);
-    setStatus(result.ok ? "Paste complete" : result.code === "DENIED" ? "Paste denied" : result.code);
+    setPasteStatus(result.ok ? "Paste complete" : result.code === "DENIED" ? "Paste denied" : result.code);
   }
-  function copy() {
-    const result = clipboard.writeText(note());
-    setStatus(result.ok ? "Copy complete" : result.code === "DENIED" ? "Copy denied" : result.code);
+  function copy(text: string) {
+    const result = clipboard.writeText(text);
+    setCopyReceipt(result);
+    return result;
   }
+
   return (
     <column width="full" height="full" padding={20} gap={12}
       background={themes.dark.background} color={themes.dark.foreground}>
       <Card theme="dark" title="Quick note" description="The note lasts until you close this window.">
         <Button id="paste-note" theme="dark" label="Paste note" onClick={paste} />
-        <Button id="copy-note" theme="dark" label="Copy note" onClick={copy} />
-        <Label id="transfer-status">{status()}</Label>
-        <Label id="note">{note()}</Label>
+        <Show when={pasteStatus()}>
+          <Label id="transfer-status">{pasteStatus()}</Label>
+        </Show>
+        <CodeBlock id="note" code={note()} onCopy={copy} />
+        <Show when={copyReceipt()}>
+          <Trace id="clipboard-receipt" spans={copySteps()} />
+        </Show>
       </Card>
     </column>
   );

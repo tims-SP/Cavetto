@@ -655,6 +655,30 @@ try {
   fs.writeFileSync(config, JSON.stringify({ ...valid, permissions: ["clipboard"] }));
   npm(project, buildDebug);
   assert.deepEqual(JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8")).capabilities, ["clipboard"]);
+  const noteWrites: string[] = [];
+  let allowNoteCopy = true;
+  const clipboardNote = await run(debug, (capability, action, text) => {
+    assert.deepEqual([capability, action], ["clipboard", "write"]);
+    noteWrites.push(text);
+    return allowNoteCopy ? { ok: true, bytes: Buffer.byteLength(text) } : { status: "denied" };
+  }, "note");
+  assert.deepEqual(noteWrites, []);
+  assert.equal(clipboardNote.instanceCount("clipboard-receipt"), 0);
+  assert.equal(clipboardNote.instanceCount("note-copy"), 1);
+  await clipboardNote.click("note-copy");
+  assert.deepEqual(noteWrites, ["Draft note"]);
+  assert(clipboardNote.hasText("Copied") && clipboardNote.hasText("Succeeded"));
+  const receiptToggle = "clipboard-receipt-span-copy-toggle";
+  await clipboardNote.click(receiptToggle);
+  assert.equal(clipboardNote.attribute(receiptToggle, "expanded"), true);
+  assert(clipboardNote.hasText("10 UTF-8 bytes written"));
+
+  allowNoteCopy = false;
+  await clipboardNote.click("note-copy");
+  assert(clipboardNote.hasText("Copy failed") && clipboardNote.hasText("Failed"));
+  await clipboardNote.click(receiptToggle);
+  assert(clipboardNote.hasText("DENIED"));
+  assert.deepEqual(noteWrites, ["Draft note", "Draft note"]);
 
   const reminder = readme.match(/## 发送 Linux 桌面通知[\s\S]+?~~~tsx\n([\s\S]+?)\n~~~/)?.[1];
   assert(reminder, "Published SDK must include the desktop reminder example");
