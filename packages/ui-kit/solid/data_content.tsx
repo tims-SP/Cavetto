@@ -38,9 +38,26 @@ interface ChartProps extends BaseProps {
   onClick?: ((event: unknown) => void) | undefined;
 }
 interface BubbleProps extends BaseProps { text?: unknown; }
-interface CodeBlockProps extends BaseProps { code?: unknown; }
-interface TraceSpan { name: string; status: string; }
-interface TraceProps extends BaseProps { spans?: TraceSpan[] | undefined; }
+interface CodeToken {
+  readonly text: string;
+  readonly color?: string | undefined;
+}
+interface CodeBlockProps extends BaseProps {
+  code?: unknown;
+  /** Caller-highlighted tokens. Each line must reproduce the corresponding source line. */
+  highlightedLines?: readonly (readonly CodeToken[])[] | undefined;
+  /** Explicit user copy action. The caller provides its authorized write operation. */
+  onCopy?: ((text: string) => { readonly ok: boolean }) | undefined;
+}
+interface TraceSpan {
+  id?: string | undefined;
+  name: string;
+  status: string;
+  description?: string | undefined;
+  /** Presentation content supplied by the caller, shown only while expanded. */
+  details?: Element;
+}
+interface TraceProps extends BaseProps { spans?: readonly TraceSpan[] | undefined; }
 interface MessageProps extends BaseProps { author?: unknown; text?: unknown; }
 interface AttachmentProps extends BaseProps { label?: unknown; fileName?: unknown; onPick?: (() => unknown) | undefined; }
 
@@ -257,27 +274,94 @@ export function Bubble(props: BubbleProps) {
   );
 }
 
-/** UI Kit primitive for the `CodeBlock` component. */
-export function CodeBlock(props: CodeBlockProps) {
+/** Shows source text with optional syntax coloring and an explicit copy action. */
+export function CodeBlock(props: CodeBlockProps): Element {
+  const source = () => props.code ?? props.children;
+  const highlighted = createMemo(() => {
+    const text = source();
+    const lines = props.highlightedLines;
+    if (typeof text !== "string" || !Array.isArray(lines)) return undefined;
+    const originalLines = text.split(/\r\n|\n|\r/);
+    if (lines.length !== originalLines.length) return undefined;
+    return lines.every((line, index) => Array.isArray(line)
+      && line.every(token => typeof token?.text === "string")
+      && line.map(token => token.text).join("") === originalLines[index]) ? lines : undefined;
+  });
+  const [result, setResult] = createSignal<{ text: string; ok: boolean }>();
+  const copyStatus = () => {
+    const last = result();
+    if (!last || last.text !== source()) return undefined;
+    return last.ok ? "Copied" : "Copy failed";
+  };
+  const contentId = () => props.id ? `${props.id}-content` : undefined;
+
+  function copy() {
+    const text = source();
+    const write = props.onCopy;
+    if (typeof text !== "string" || !write) return;
+    try {
+      setResult({ text, ok: write(text).ok === true });
+    } catch {
+      setResult({ text, ok: false });
+    }
+  }
+
   return (
     <column id={props.id} padding={10} radius={6} background={themes.dark.background} color={themes.dark.foreground} borderColor={themes.dark.border} borderWidth={1}>
-      <label fontSize={12}>{props.code ?? props.children}</label>
+      <Show when={typeof source() === "string" && props.onCopy}>
+        <row align="center" gap={6}>
+          <Button id={props.id ? `${props.id}-copy` : undefined} name="Copy code" label="Copy" size="sm" onClick={copy} />
+          <Show when={copyStatus()}>
+            <label id={props.id ? `${props.id}-copy-status` : undefined} role="status" name={copyStatus()}>{copyStatus()}</label>
+          </Show>
+        </row>
+      </Show>
+      <Show when={highlighted()} fallback={<label id={contentId()} fontSize={12}>{source()}</label>}>
+        {lines => (
+          <column id={contentId()} fontSize={12}>
+            <For each={lines()}>
+              {(line: readonly CodeToken[], index) => (
+                <row id={props.id ? `${props.id}-line-${index() + 1}` : undefined} minHeight={16}>
+                  <For each={line}>
+                    {(token: CodeToken) => <label color={token.color}>{token.text}</label>}
+                  </For>
+                </row>
+              )}
+            </For>
+          </column>
+        )}
+      </Show>
     </column>
   );
 }
 
-/** UI Kit primitive for the `Trace` component. */
-export function Trace(props: TraceProps) {
-  const spans = () => props.spans || [];
+/** Presents trace steps and lets each step disclose its supplied details independently. */
+export function Trace(props: TraceProps): Element {
   return (
     <column id={props.id} gap={4}>
-      <For each={spans()}>
-        {(sp: TraceSpan) => (
-          <row gap={6} padding={4}>
-            <label fontWeight="semibold">{sp.name}</label>
-            <label fontSize={11}>{sp.status}</label>
-          </row>
-        )}
+      <For each={props.spans ?? []}>
+        {(span: TraceSpan, index) => {
+          const id = () => props.id ? `${props.id}-span-${span.id ?? index() + 1}` : span.id;
+          const [expanded, expand] = createSignal(false);
+          return (
+            <column id={id()} gap={4}>
+              <row gap={6} padding={4}>
+                <label fontWeight="semibold">{span.name}</label>
+                <label fontSize={11}>{span.status}</label>
+                <Show when={span.details != null}>
+                  <Button id={id() ? `${id()}-toggle` : undefined} name={`Details for ${span.name}`}
+                    label="Details" size="sm" expanded={expanded()} onClick={() => expand(value => !value)} />
+                </Show>
+              </row>
+              <Show when={span.description}>
+                <label id={id() ? `${id()}-description` : undefined}>{span.description}</label>
+              </Show>
+              <Show when={expanded() && span.details != null}>
+                <column id={id() ? `${id()}-details` : undefined} gap={4}>{span.details}</column>
+              </Show>
+            </column>
+          );
+        }}
       </For>
     </column>
   );
