@@ -2,7 +2,10 @@
 //! Pure state transitions and bounded local-file projections live here so the
 //! Host remains a thin runtime adapter over Core and the L2 host providers.
 use crate::storage;
-use cavetto_core::Core;
+use cavetto_core::{
+    storage::{self as core_storage, HomeEntry},
+    Core,
+};
 use cavetto_host_books::{Book, Excerpt, EXTENSIONS as BOOK_EXTENSIONS, LIMIT as BOOK_LIMIT};
 use cavetto_host_home::{
     restore_with, validate_save, Edit, Layout, Placement, Provider as HomeProvider, Size,
@@ -221,7 +224,15 @@ fn write_state<T: Serialize>(dir: &Path, file: &str, state: &T) -> Result<(), St
 }
 
 fn write_export(core: &Core, file: &str, bytes: &[u8], saved: String) -> (String, Option<Value>) {
-    let (status, receipt) = match core.write_home_file(file, bytes) {
+    export_result(file, saved, core.write_home_file(file, bytes))
+}
+
+fn export_result(
+    file: &str,
+    saved: String,
+    result: Result<HomeEntry, String>,
+) -> (String, Option<Value>) {
+    let (status, receipt) = match result {
         Ok(entry) => (
             saved,
             json!({"status":"saved","file":entry.relative_path,"bytes":entry.bytes,"sha256":entry.sha256}),
@@ -1082,6 +1093,54 @@ impl BooksState {
     pub(super) fn has_excerpt_snapshot(&self, key: &str, expected: &Value) -> bool {
         self.excerpts.iter().any(|excerpt| serde_json::to_value(excerpt).ok().is_some_and(|value|
             value == *expected && serde_json::to_vec(&value).ok().is_some_and(|bytes| digest(&bytes) == key)))
+    }
+
+    pub(super) fn export_snapshot(&self, index: usize) -> Option<Excerpt> {
+        self.excerpts.get(index).cloned()
+    }
+
+    pub(super) fn check_export_snapshot(
+        &self,
+        business: &Path,
+        index: usize,
+        expected: &Excerpt,
+    ) -> Result<(), String> {
+        if self.excerpts.get(index) != Some(expected)
+            || Self::load(business)?.excerpts.get(index) != Some(expected)
+        {
+            return Err("excerpt changed".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn export_formatted(
+        &mut self,
+        core: &Core,
+        business: &Path,
+        bytes: &[u8],
+        check: impl Fn(&Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let name = format!("Documents/books/excerpt-{}.md", &digest(bytes)[..12]);
+        let mut rejection = None;
+        let published = core_storage::write_home_file_if(core.home_root(), &name, bytes, || {
+            match check(self) {
+                Ok(()) => true,
+                Err(error) => {
+                    rejection = Some(error);
+                    false
+                }
+            }
+        });
+        if let Some(error) = rejection {
+            return Err(error);
+        }
+        let published = published.and_then(|(entry, sync)| sync.map(|()| entry).map_err(err_msg));
+        (self.status, self.receipt) = export_result(&name, "Excerpt exported".into(), published);
+        finish_export(
+            check(self).and_then(|()| self.save(business)),
+            &mut self.status,
+            self.receipt.as_mut(),
+        )
     }
 
     pub fn export(&mut self, core: &Core, business: &Path, index: usize) -> Result<(), String> {
