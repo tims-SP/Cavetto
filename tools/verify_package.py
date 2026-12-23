@@ -341,6 +341,10 @@ def main():
         default = "x86_64" if args.kind == "windows" else "arm64"
         arches = [a.strip() for a in (args.arches or args.arch or default).split(",") if a.strip()]
         res = verify_desktop_dir(args.path, args.kind, arches)
+        if args.kind == "windows":
+            for name in ("README.txt", "FFmpeg.LICENSE.txt", "FFmpeg.RELINK.txt", "miniaudio.LICENSE.txt"):
+                if not _desktop_file(args.path, name).stat().st_size:
+                    raise ValueError(f"Empty Windows desktop notice {name}")
     elif args.kind == "linux":
         res = verify_linux_dir(args.path, args.arch or "x86_64")
     elif args.kind == "windows":
