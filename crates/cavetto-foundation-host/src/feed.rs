@@ -8,7 +8,7 @@ mod persistence;
 
 use super::{
     sha256_hex, storage, workspace::Section, Action, Article, Core, HostEvent, Runtime, Subject,
-    Workspace, READER,
+    Target, Workspace, READER,
 };
 use cavetto_core::{
     file_import::{feed_limit, opml_limit, LibraryAction, LibraryError, LibraryRequest, LibraryResult},
@@ -43,6 +43,7 @@ enum Intent {
     ConfirmOpml,
     CancelOpml,
     ExportOpml,
+    ReviewHttp(Target),
 }
 
 /// A one-use intent bound to one live Reader and one painted revision. Only
@@ -53,6 +54,15 @@ pub struct FeedRequest {
     caller: Subject,
     revision: u64,
     payload: Value,
+}
+
+impl FeedRequest {
+    pub(super) fn http_review(&self) -> Option<(Target, &Subject, u64, &str)> {
+        let Intent::ReviewHttp(target) = self.intent else {
+            return None;
+        };
+        Some((target, &self.caller, self.revision, self.payload.as_str()?))
+    }
 }
 
 impl std::fmt::Debug for FeedRequest {
@@ -361,6 +371,7 @@ impl Workspace {
             && self.apps[&READER].subject.is_live()
             && match intent {
                 Intent::Open => self.can_open_feed(),
+                Intent::ReviewHttp(_) => !self.feed.session_only() && self.feed.review.is_none(),
                 Intent::OpenOpml | Intent::ConfirmOpml | Intent::CancelOpml | Intent::ExportOpml => self.can_select_feed(),
                 Intent::Review => self.feed.review.is_none() && self.can_upgrade_reader(),
                 Intent::Confirm | Intent::Cancel => {
@@ -388,7 +399,8 @@ impl Workspace {
             }
             _ => None,
         };
-        if let Some((source_id, operation_id)) = online {
+        let resource_button;
+        let (intent, button) = if let Some((source_id, operation_id)) = online {
             if owner != READER
                 || !self.reader_active()
                 || self.feed.session_only()
@@ -401,21 +413,44 @@ impl Workspace {
             {
                 return Err(DENIED.into());
             }
-            // Installed Readers have no source-scoped HTTP authority.
-            // Recognize the contract from a mismatched UI without creating
-            // a desktop request or representing an authorized subscription.
-            return Err(ONLINE_UNAVAILABLE.into());
-        }
-        let (intent, button) = match action {
-            Action::OpenFeed {} => (Intent::Open, "reader-open-feed"),
-            Action::OpenOpml {} => (Intent::OpenOpml, "reader-open-opml"),
-            Action::ConfirmOpml { .. } => (Intent::ConfirmOpml, "reader-confirm-opml"),
-            Action::CancelOpml {} => (Intent::CancelOpml, "reader-cancel-opml"),
-            Action::ExportOpml { .. } => (Intent::ExportOpml, "reader-export-opml"),
-            Action::ReviewFeedUpdate {} => (Intent::Review, "reader-feed-upgrade"),
-            Action::ConfirmFeedUpdate {} => (Intent::Confirm, "reader-feed-confirm"),
-            Action::CancelFeedUpdate {} => (Intent::Cancel, "reader-feed-cancel"),
-            _ => return Ok(None),
+            // The VM can ask for a prompt. Follow-up IDs and their actions
+            // belong to the trusted receiver, even if JS knows a review ID.
+            if !matches!(action, Action::ReviewSubscription { .. }) {
+                return Err(ONLINE_UNAVAILABLE.into());
+            }
+            let reader = &self.apps[&READER];
+            let registered = self
+                .core
+                .registered_http_resource(
+                    &reader.subject,
+                    source_id.parse().map_err(|_| ONLINE_UNAVAILABLE)?,
+                )
+                .map_err(|_| ONLINE_UNAVAILABLE)?;
+            if registered.id().to_string() != *source_id {
+                return Err(DENIED.into());
+            }
+            // A registration and a click are both insufficient to request an
+            // OS prompt without an upstream grant. This preflight never
+            // confirms or submits a read. The receiver revalidates on entry.
+            drop(
+                self.core
+                    .review_http_read(&reader.subject, registered.exact_url())
+                    .map_err(|_| ONLINE_UNAVAILABLE)?,
+            );
+            resource_button = format!("reader-online-{source_id}-review");
+            (Intent::ReviewHttp(reader.target), resource_button.as_str())
+        } else {
+            match action {
+                Action::OpenFeed {} => (Intent::Open, "reader-open-feed"),
+                Action::OpenOpml {} => (Intent::OpenOpml, "reader-open-opml"),
+                Action::ConfirmOpml { .. } => (Intent::ConfirmOpml, "reader-confirm-opml"),
+                Action::CancelOpml {} => (Intent::CancelOpml, "reader-cancel-opml"),
+                Action::ExportOpml { .. } => (Intent::ExportOpml, "reader-export-opml"),
+                Action::ReviewFeedUpdate {} => (Intent::Review, "reader-feed-upgrade"),
+                Action::ConfirmFeedUpdate {} => (Intent::Confirm, "reader-feed-confirm"),
+                Action::CancelFeedUpdate {} => (Intent::Cancel, "reader-feed-cancel"),
+                _ => return Ok(None),
+            }
         };
         let node = self.scene.node(event.target_node_id).ok_or(DENIED)?;
         if owner != READER
@@ -438,6 +473,7 @@ impl Workspace {
             payload:match action {
                 Action::ConfirmOpml {token,catalog} => json!({"token":token,"catalog":catalog}),
                 Action::ExportOpml {name} => json!({"name":name}),
+                Action::ReviewSubscription { source_id } => json!(source_id),
                 _ => Value::Null,
             },
             intent,
@@ -517,6 +553,7 @@ impl Workspace {
                 self.upgrade_reader(runtime)?;
             }
             Intent::Cancel => self.feed.dismiss(),
+            Intent::ReviewHttp(_) => return Err(DENIED.into()),
         }
         self.refresh_reader_appearance(runtime)?;
         self.publish(runtime)
