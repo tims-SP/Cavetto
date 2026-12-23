@@ -27,6 +27,8 @@
 
 缓存校验或实例化失败时，可以从已验证源码重建一次。进入脚本执行后，应用抛出的错误不得触发二次执行。[原生启动测量方法](../../crates/cavetto-spidermonkey/README.md) 区分编译、缓存读写、解码与求值，首帧和首次交互另在真实窗口测量。
 
+原生单应用 Host 可通过 owner FIFO 的 `JsCmd::ReadLifecycle` 取得当前 Target 与预算快照，再以 `JsCmd::UpdateLifecycle` 提交阶段、Host generation、递增序号、请求时间和显式截止时刻。Target 只在所属 Runtime 内有效，不能跨 owner 队列搬运。owner 与 Runtime 均复核当前实例和代次；过期、乱序、已退役或执行中的更新不改变现态。此入口不自动发现平台前后台事件，Workspace 暂不支持该命令。
+
 `Runtime::update_target_lifecycle` 只在轮次之间修改当前代的执行时限，不重建 VM。显式额度必须为正且不超过该代原启动额度；未指定额度时沿用原启动额度，不推断产品后台分档。原 `set_app_turn_budget` 继续只影响未来代次。快照区分前后台分派轮数、完成轮数、阶段变化数、请求到生效延迟和恢复请求到首个完成轮次的延迟，不包含初始化。完成轮数包含检查器等维护回合，不等于成功业务数。单轮执行时限不是 CPU 配额、后台频率节流或 RSS 上限，恢复延迟不是窗口首帧。引擎耗时和平台真实前后台压力需独立验收。
 
 ### 1.1 WASI Worker 调试边界（`CTR-SPIDERMONKEY-RUNTIME`）

@@ -2,6 +2,7 @@
 mod desktop;
 mod picker;
 mod media_tick;
+mod lifecycle;
 #[cfg(feature = "devtools")]
 mod paused;
 use desktop::Desktop;
@@ -572,6 +573,15 @@ impl App {
             }
         }
         match command {
+            JsCmd::UpdateLifecycle { generation, target, update, reply } => {
+                let result = self.update_lifecycle(generation, target, update);
+                // The owner has finished; a departed observer cannot undo the update.
+                drop(reply.send(result));
+            }
+            JsCmd::ReadLifecycle { generation, reply } => {
+                let result = self.read_lifecycle(generation);
+                drop(reply.send(result));
+            }
             JsCmd::ControlAttached(attached) => {
                 if let Some(workspace) = &mut self.workspace {
                     let result = self.desktop.control(attached, workspace, &mut self.core);

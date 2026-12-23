@@ -285,6 +285,27 @@ impl UiEventSink for TracedInputSink {
 }
 
 pub enum JsCmd {
+    /// Trusted host lifecycle notification. Serialized with all other owner commands.
+    UpdateLifecycle {
+        generation: u64,
+        target: cavetto_spidermonkey::Target,
+        update: cavetto_spidermonkey::LifecycleUpdate,
+        reply: Sender<Result<cavetto_spidermonkey::LifecycleSnapshot, String>>,
+    },
+    /// Read the current single-application handle and lifecycle checkpoint.
+    ReadLifecycle {
+        generation: u64,
+        reply: Sender<
+            Result<
+                (
+                    cavetto_spidermonkey::Target,
+                    cavetto_spidermonkey::LifecycleSnapshot,
+                ),
+                String,
+            >,
+        >,
+    },
+
     #[cfg(feature = "devtools")]
     TracedInput {
         generation: u64,
