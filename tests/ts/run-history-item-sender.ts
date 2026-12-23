@@ -126,6 +126,31 @@ test("missing provenance or current history access does not request confirmation
   }
 });
 
+test("an access decision cannot stand in for the selected history source", async () => {
+  const decision = Object.freeze({id: "permission-event", payload: Object.freeze({
+    capability_id: "clipboard", decision: "allow", permission_state: "granted",
+    scope_summary: "system_clipboard_text", reason: "restored",
+  })});
+  const original = JSON.stringify(selected);
+  const instance = fixture();
+
+  assert.equal(await shareSelectedHistoryItem({...request, selectionId: decision.id}, instance.handoff,
+    instance.cancellation.signal), "stale");
+  assert.deepEqual(instance.traces, [], "a decision identifier must not open content confirmation");
+
+  instance.handoff.confirm = async () => undefined;
+  assert.equal(await instance.send(), "declined");
+
+  instance.handoff.confirm = async offer => {
+    assert.ok(instance.state.current);
+    instance.state.current = {...instance.state.current, recipient: {...recipient, generation: "board-2"}};
+    return {offer, signal: instance.approvalLifetime.signal};
+  };
+  assert.equal(await instance.send(), "stale");
+  assert.deepEqual(instance.rows, []);
+  assert.equal(JSON.stringify(selected), original);
+});
+
 test("commit edge rechecks exact text, version, selection, both endpoints, grant and revocation", async () => {
   assert.equal(Buffer.byteLength(selected.text), Buffer.byteLength(other.text));
   const replacements: ((current: Context) => Context | undefined)[] = [
