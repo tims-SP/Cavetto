@@ -61,7 +61,16 @@ start<BoardState>({ items: [] }, (incoming, request) => {
   const boundRequest=(action:string,data:Record<string,unknown>,cursor?:BoardCursor)=>{
     request(action,{...data,...(cursor ? {boardCursor:cursor,boardSequence:sequence()} : {})});
   };
-  const rowTitle=(entry:BoardItem)=>{const characters=Array.from(entry.title);return characters.length>38 ? characters.slice(0,37).join("")+"…" : entry.title;};
+  const mixedRows = createMemo(() => {
+    const { items } = state();
+    return items.some(entry => entry.kind === "article") && items.some(entry => entry.kind === "excerpt");
+  });
+  const rowTitle = (entry: BoardItem) => {
+    const characters = Array.from(entry.title);
+    const title = characters.length > 38 ? characters.slice(0, 37).join("") + "…" : entry.title;
+    if (!mixedRows() || !entry.kind) return title;
+    return (entry.kind === "article" ? "Article" : "Excerpt") + " · " + title;
+  };
   const total=()=>state().view?.total ?? state().items.length;
   const [titles, setTitles] = createSignal(false);
   const [excerptHistory, setExcerptHistory] = createSignal<{id:string; offsets:number[]}>();
