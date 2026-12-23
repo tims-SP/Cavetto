@@ -8,7 +8,7 @@ const nodes = new Map<string, number>();
 const warnings: string[] = [];
 interface Controls {
   __cavettoReceive?: (message: { type: string; value?: unknown }) => string;
-  __cavettoDispatchEvent?: (event: { publicId: string; eventType: string; targetNodeId: number }) => boolean;
+  __cavettoDispatchEvent?: (event: { publicId: string; eventType: string; targetNodeId: number; value?: string; inputEpoch?: number }) => boolean;
   __cavettoTick?: () => void;
 }
 
@@ -130,3 +130,34 @@ receive({ type: "state", value: { items: [a], selected: a.id } });
 tick();
 click("image-camera", null, oldCamera);
 console.log("ANDROID_IMAGES_UPGRADE_UI_CONTRACT_PASS (UI only; no Android input claim)");
+
+
+const collected = { ...a, collections: ["Travel"] };
+const loadCollections = (items: Array<ReturnType<typeof image> & { collections?: string[] }>, selected: string) => {
+  receive({ type: "state", value: { items, selected, available: [], canOrganizeCollections: true } });
+  tick();
+  assert.equal(JSON.parse(receive({ type: "drain" })), null);
+};
+loadCollections([a, b], a.id);
+click("image-collection-edit");
+const input = node("image-collection-name");
+assert.equal(dispatch({ publicId: "image-collection-name", eventType: "input", targetNodeId: input,
+  value: "Travel", inputEpoch: 1 }), true);
+tick();
+click("image-collection-add", { action: "images_collection", id: a.id, collection: "Travel", member: true });
+loadCollections([collected, b], a.id);
+assert.equal(dispatch({ publicId: "image-collection-add", eventType: "click",
+  targetNodeId: node("image-collection-add") }), false, "an existing membership disables Add");
+tick();
+assert.equal(JSON.parse(receive({ type: "drain" })), null);
+click("image-collection-remove-0", { action: "images_collection", id: a.id, collection: "Travel", member: false });
+
+loadCollections([collected, b], b.id);
+click("image-collections");
+click("image-collection-list-pick-0", { action: "images_select", id: a.id });
+loadCollections([collected, b], a.id);
+click("image-export", { action: "images_export", id: a.id });
+click("image-collection-clear");
+click("image-next", { action: "images_select", id: b.id });
+click("image-export", { action: "images_export", id: b.id });
+console.log("Images named collection membership, filtering and export target passed");

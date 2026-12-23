@@ -21,6 +21,7 @@ interface ImageItem {
   favorite: boolean;
   hidden: boolean;
   tags: string[];
+  collections?: string[];
   labels: string;
 }
 
@@ -31,6 +32,7 @@ interface ImageState {
   selected?: string | null;
   status?: string;
   cameraAvailable?: boolean;
+  canOrganizeCollections?: boolean;
   // Emitted only by the Android host for its exact legacy Images installation.
   cameraUpdate?: "available" | "confirm" | null;
   receipt?: Record<string, unknown> | null;
@@ -104,6 +106,39 @@ function ImageTags(props: { tags: readonly string[]; toggle: (tag: string) => vo
   );
 }
 
+function ImageCollections(props: {
+  names: readonly string[];
+  change: (name: string, member: boolean) => void;
+}) {
+  const [open, setOpen] = createSignal(false);
+  const [draft, setDraft] = createSignal("");
+  const name = () => draft().trim();
+  const canAdd = () => !!name() && !props.names.includes(name()) && props.names.length < 16;
+  return (
+    <column gap={6} minWidth={0}>
+      <Action id="image-collection-edit" compact onClick={() => setOpen(value => !value)}>
+        {open() ? "Close collections" : "Edit collections"}
+      </Action>
+      <Show when={open()}>
+        <Input id="image-collection-name" name="Collection name" theme={theme().name} placeholder="Collection name"
+          value={draft()} onInput={value => setDraft(value)} />
+        <Action id="image-collection-add" compact disabled={!canAdd()}
+          onClick={() => { if (canAdd()) props.change(name(), true); }}>
+          Add to collection
+        </Action>
+        <For each={props.names}>
+          {(name, index) => (
+            <Action id={"image-collection-remove-" + index()} compact quiet fullWidth
+              onClick={() => { if (props.names.includes(name)) props.change(name, false); }}>
+              {"Remove from " + name}
+            </Action>
+          )}
+        </For>
+      </Show>
+    </column>
+  );
+}
+
 start<ImageState>({ items: [], available: [], selected: null }, (state, request) => {
   type View = "Images" | "Hidden" | "Favorites";
   const recovery = createMemo(() => {
@@ -120,7 +155,16 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     if (image.hidden) return group === "Hidden";
     return group === "Images" || (group === "Favorites" && image.favorite);
   }
-  const visible = createMemo(() => state().items.filter(entry => matches(entry, view())));
+  const groupItems = createMemo(() => state().items.filter(entry => matches(entry, view())));
+  const collectionNames = createMemo(() => [...new Set(groupItems().flatMap(entry => entry.collections ?? []))].sort());
+  const [collection, setCollection] = createSignal<string | undefined>(previous =>
+    previous && collectionNames().includes(previous) ? previous : undefined);
+  const [browseCollections, setBrowseCollections] = createSignal(false);
+  function collectionItems(name?: string) {
+    const group = groupItems();
+    return name ? group.filter(entry => entry.collections?.includes(name)) : group;
+  }
+  const visible = createMemo(() => collectionItems(collection()));
   const images = createCursor(visible, image => image.id, () => state().selected);
   const item = images.item;
   // Keep the same controls across thumbnail refreshes, but retire both the
@@ -139,6 +183,8 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     if (!path) return;
     removal().cancel();
     setView("Images");
+    setCollection(undefined);
+    setBrowseCollections(false);
     images.follow();
     request("images_import", { path });
   }
@@ -152,6 +198,18 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     removal().cancel();
     images.follow();
     setView(group);
+    setCollection(undefined);
+    setBrowseCollections(false);
+    if (target && target.id !== state().selected) request("images_select", { id: target.id });
+  }
+  function selectCollection(name?: string) {
+    if (name !== undefined && !collectionNames().includes(name)) return;
+    const items = collectionItems(name);
+    const target = items.find(entry => entry.id === state().selected) ?? items[0];
+    removal().cancel();
+    setCollection(name);
+    setBrowseCollections(false);
+    if (target) images.pin(target);
     if (target && target.id !== state().selected) request("images_select", { id: target.id });
   }
   function move(step: -1 | 1) {
@@ -201,6 +259,21 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
           </Show>
         </row>
       </row>
+      <Show when={state().canOrganizeCollections && collectionNames().length}>
+        <row gap={6} flexWrap={true} align="center">
+          <Action id="image-collections" compact onClick={() => setBrowseCollections(value => !value)}>
+            {browseCollections() ? "Close collection list" : "Collections"}
+          </Action>
+          <Show when={collection()}>
+            <label id="image-current-collection" color={theme().muted}>{collection()}</label>
+            <Action id="image-collection-clear" compact quiet onClick={() => selectCollection()}>Clear collection</Action>
+          </Show>
+        </row>
+        <Show when={browseCollections()}>
+          <WorkList id="image-collection-list" items={collectionNames()} selected={collection()}
+            title={name => name} placeholder="Find a collection" onPick={selectCollection} />
+        </Show>
+      </Show>
       <MediaImport id="image" candidates={files} available={!!state().available?.length} onImport={importImage} />
       <panel height={1} width="full" background={theme().line} />
       <Show when={item()} fallback={
@@ -269,6 +342,14 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
               {id => (
                 <ImageTags tags={item()?.tags ?? []}
                   toggle={tag => item()?.id === id && request("images_tag", { id, tag })} />
+              )}
+            </Show>
+            <Show when={state().canOrganizeCollections && item()?.id} keyed>
+              {id => (
+                <ImageCollections names={item()?.collections ?? []}
+                  change={(collection, member) => {
+                    if (item()?.id === id) request("images_collection", { id, collection, member });
+                  }} />
               )}
             </Show>
             <Show when={removal()} keyed>
