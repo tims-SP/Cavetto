@@ -20,7 +20,10 @@ use uuid::Uuid;
 
 pub mod admission;
 
-use admission::{current_authority, AdmissionStore, VerifyAuthority};
+use admission::{
+    current_authority, AdmissionStore, ReconnectChecks, RecoveryBinding, VerifyApproval,
+    VerifyAuthority,
+};
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ACTIVE: usize = 4;
@@ -167,6 +170,8 @@ struct Record {
     snapshot: Snapshot,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     admission_authority: Option<[u8; 16]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery_binding: Option<RecoveryBinding>,
 }
 
 #[cfg(unix)]
@@ -619,7 +624,29 @@ impl Tasks {
         verify: &VerifyAuthority<'_>,
     ) -> Result<(), String> {
         let authority = AdmissionStore(&self.root).consume(id, caller, provider, verify)?;
-        self.record_acceptance(id, caller, provider, total, Some(authority))?;
+        self.record_acceptance(id, caller, provider, total, Some(authority), None)?;
+        Ok(())
+    }
+
+    /// Accept an original task and persist the authenticated identity and
+    /// existing durable approval before it can execute. The Host serializes
+    /// this read of the approval with revocation and participant retirement.
+    ///
+    /// # Errors
+    /// Denies unsigned subjects, missing or revoked approval, stale live
+    /// authority, or an absent reservation. No authority is granted here.
+    pub fn accept_recoverable_admission(
+        &mut self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        total: usize,
+        verify_live: &VerifyAuthority<'_>,
+        verify_approval: &VerifyApproval<'_>,
+    ) -> Result<(), String> {
+        let binding = RecoveryBinding::capture(caller, provider, verify_approval)?;
+        let authority = AdmissionStore(&self.root).consume(id, caller, provider, verify_live)?;
+        self.record_acceptance(id, caller, provider, total, Some(authority), Some(binding))?;
         Ok(())
     }
 
@@ -642,6 +669,68 @@ impl Tasks {
             return Err("task admission denied".into());
         }
         let job = self.admitted_job(id, caller, provider, verify)?;
+        Self::read_terminal_after(requester, id, committed, job)
+    }
+
+    /// Read an unconsumed terminal result as a verified successor. The task
+    /// owner serializes this read with Host generation changes and revocation.
+    /// The original record and consumer checkpoint are never changed here.
+    ///
+    /// # Errors
+    /// Denies legacy records without a binding, nonterminal tasks, invalid
+    /// cursors, changed approval or releases, and unfenced generations.
+    pub fn read_rebound_admission_result(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        committed: &TaskCursor,
+        caller: &Subject,
+        provider: &Subject,
+        checks: ReconnectChecks<'_>,
+    ) -> Result<Option<(Snapshot, TaskCursor)>, String> {
+        let job = self.jobs.get(id).ok_or("task unavailable: RESYNC_REQUIRED")?;
+        let (original_caller, original_provider, original_binding) = {
+            let record = job.record.lock().unwrap();
+            if !record.snapshot.is_terminal() || record.admission_authority.is_none() {
+                return Err("task continuation denied".into());
+            }
+            (
+                record.caller.clone(),
+                record.provider.clone(),
+                record.recovery_binding.clone(),
+            )
+        };
+        let original = if requester == caller {
+            &original_caller
+        } else if requester == provider {
+            &original_provider
+        } else {
+            return Err("task continuation denied".into());
+        };
+        if original.generation == requester.generation()
+            || !original_caller.matches(caller, true)
+            || !original_provider.matches(provider, true)
+        {
+            return Err("task continuation denied".into());
+        }
+        let current = RecoveryBinding::capture(caller, provider, checks.approval)?;
+        if original_binding.as_ref() != Some(&current)
+            || (original_caller.generation != caller.generation()
+                && !(checks.successor)(&original_caller.generation, caller))
+            || (original_provider.generation != provider.generation()
+                && !(checks.successor)(&original_provider.generation, provider))
+        {
+            return Err("task continuation denied".into());
+        }
+        Self::read_terminal_after(requester, id, committed, job)
+    }
+
+    fn read_terminal_after(
+        requester: &Subject,
+        id: &TaskId,
+        committed: &TaskCursor,
+        job: &Arc<Job>,
+    ) -> Result<Option<(Snapshot, TaskCursor)>, String> {
         let mut watch = Self::resume_watch(Self::watch_job(requester, job), id, committed)?;
         watch
             .take_initial()?
@@ -683,7 +772,7 @@ impl Tasks {
         len: usize,
     ) -> Result<(TaskId, Arc<Job>), String> {
         let id = TaskId(Uuid::new_v4().to_string());
-        let job = self.record_acceptance(&id, caller, provider, len, None)?;
+        let job = self.record_acceptance(&id, caller, provider, len, None, None)?;
         // A worker slot has been reserved. Mark the operation running before
         // making it possible to request cancellation.
         job.advance(0);
@@ -697,6 +786,7 @@ impl Tasks {
         provider: &Subject,
         len: usize,
         admission_authority: Option<[u8; 16]>,
+        recovery_binding: Option<RecoveryBinding>,
     ) -> Result<Arc<Job>, String> {
         if !caller.is_live() || !provider.is_live() || len > MAX_BYTES {
             return Err("retired participant or payload too large".into());
@@ -743,6 +833,7 @@ impl Tasks {
                 status: Status::Accepted,
             },
             admission_authority,
+            recovery_binding,
         };
         record.persist(&self.root).map_err(|e| e.to_string())?;
         let job = Job::new(record);

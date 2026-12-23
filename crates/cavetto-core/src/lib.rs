@@ -51,6 +51,14 @@ use crate::{
 };
 
 #[cfg(not(target_os = "wasi"))]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+struct SignedReleaseIdentity {
+    publisher: String,
+    digest: String,
+    version: u64,
+}
+
+#[cfg(not(target_os = "wasi"))]
 #[derive(Clone, Debug)]
 pub struct Subject {
     app: String,
@@ -59,6 +67,7 @@ pub struct Subject {
     generation: String,
     version: u64,
     live: Weak<()>,
+    signed_release: Option<SignedReleaseIdentity>,
 }
 
 #[cfg(not(target_os = "wasi"))]
@@ -77,6 +86,7 @@ impl Subject {
             generation: fresh_id(),
             version,
             live: Arc::downgrade(&lifetime),
+            signed_release: None,
         };
         (subject, lifetime)
     }
@@ -110,6 +120,7 @@ impl Subject {
             generation: fresh_id(),
             version: 1,
             live: Arc::downgrade(&LIVE),
+            signed_release: None,
         }
     }
 }
