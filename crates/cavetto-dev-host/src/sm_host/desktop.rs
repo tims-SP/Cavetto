@@ -8,7 +8,7 @@ use super::{BundleSource, Runtime, Target, Workspace};
 use access::Selection;
 use crate::desktop::managed::{ManagedApp, ManagedAppExit, ManagedLaunch, RetiredLaunch};
 #[cfg(unix)]
-use cavetto_core::tasks::TaskId;
+use cavetto_core::tasks::{TaskCursor, TaskId};
 use cavetto_core::{
     execution::{ConfirmedReadError, HttpResponseData},
     install::AppCatalog,
@@ -20,7 +20,7 @@ use cavetto_foundation::{
     DesktopContext, DesktopRequest, FeedRequest, InstalledSummary, ProviderAccessRequest,
 };
 #[cfg(unix)]
-use cavetto_foundation::RegisteredSave;
+use cavetto_foundation::{RegisteredSave, RegisteredSaveActivity};
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -311,6 +311,9 @@ pub(super) struct Desktop {
     #[cfg(unix)]
     #[allow(dead_code, reason = "The original Save request owner is wired separately.")]
     pending_registered_save: Option<PendingRegisteredSave>,
+    #[cfg(unix)]
+    #[allow(dead_code, reason = "The registered Save activity dispatcher is wired separately.")]
+    registered_save_activity: Option<RegisteredSaveActivity>,
     next_poll: Instant,
 }
 
@@ -463,6 +466,63 @@ impl Desktop {
     }
 }
 
+#[cfg(unix)]
+#[allow(dead_code, reason = "The registered Save activity dispatcher is wired separately.")]
+impl Desktop {
+    /// Retain an activity only after the registered executor returns it.
+    /// Check the slot before invoking the one-use executor.
+    pub(super) fn hold_registered_save_activity(
+        &mut self,
+        execute: impl FnOnce(&mut Self) -> Result<RegisteredSaveActivity, String>,
+    ) -> Result<(), String> {
+        if self.registered_save_activity.is_some() {
+            return Err("A registered Save is already active".into());
+        }
+        self.registered_save_activity = Some(execute(self)?);
+        Ok(())
+    }
+
+    pub(super) fn registered_save_activity_task(&self) -> Option<&TaskId> {
+        self.registered_save_activity.as_ref().map(RegisteredSaveActivity::task_id)
+    }
+
+    /// The host dispatcher routes a held activity here instead of polling the
+    /// ordinary Save. A failed consumer commit leaves the activity in place.
+    pub(super) fn poll_registered_save_activity(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        task: &TaskId,
+        commit_cursor: impl FnOnce(&TaskId, &TaskCursor) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        let activity = self.registered_save_activity.as_mut()
+            .filter(|activity| activity.task_id() == task)
+            .ok_or("stale registered Save task")?;
+        let changed = workspace.poll_registered_save_activity(rt, activity, commit_cursor)?;
+        if !workspace.saving() {
+            self.registered_save_activity = None;
+        }
+        Ok(changed)
+    }
+
+    /// Only a trusted native Stop for the held ID reaches the registered
+    /// executor. Keep the activity until its outcome is polled and committed.
+    pub(super) fn stop_registered_save_activity(
+        &mut self,
+        workspace: &mut Workspace,
+        task: &str,
+        user_click: bool,
+    ) -> Result<bool, String> {
+        if !user_click {
+            return Err("Registered Save Stop requires a native user action".into());
+        }
+        let activity = self.registered_save_activity.as_ref()
+            .filter(|activity| activity.task_id().as_str() == task)
+            .ok_or("stale registered Save task")?;
+        workspace.stop_registered_save_activity(activity, task)
+    }
+}
+
 impl Desktop {
     pub(super) fn new(source: Option<&BundleSource>, root: &Path) -> Self {
         let profile = match source {
@@ -503,6 +563,8 @@ impl Desktop {
             managed_save_review: None,
             #[cfg(unix)]
             pending_registered_save: None,
+            #[cfg(unix)]
+            registered_save_activity: None,
             next_poll: Instant::now(),
         }
     }
