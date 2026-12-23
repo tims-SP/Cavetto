@@ -20,7 +20,7 @@ function openFiles() {
   });
   vm.runInContext(source, context, { filename: file });
 
-  function receive(type: "state" | "drain", value?: unknown): unknown {
+  function receive(type: "state" | "drain" | "registered_save_choice", value?: unknown): unknown {
     return JSON.parse(context.__cavettoReceive({ type, value }));
   }
 
@@ -29,10 +29,10 @@ function openFiles() {
     return receive("drain", untrustedReply);
   }
 
-  function offer(id: string) {
+  function offer(id: string, extra = {}) {
     // The same label can identify a different live picker. Task state is display data.
     const packet = JSON.stringify({
-      files: [], picker: "Meadow", task: { id, phase: "finished", totalBytes: 0 },
+      files: [], picker: "Meadow", task: { id, phase: "finished", totalBytes: 0 }, ...extra,
     });
     assert.equal(receive("state", JSON.parse(packet)), null);
     return packet;
@@ -48,7 +48,11 @@ function openFiles() {
     context.__cavettoDispatchEvent({ eventType: "click", publicId, targetNodeId });
   }
 
-  return { offer, drain, target, click, mutationBatches: () => mutationBatches };
+  function choice(phase: "offer" | "confirm", binding: string, destination?: string): unknown {
+    return receive("registered_save_choice", { phase, binding, ...(destination === undefined ? {} : { destination }) });
+  }
+
+  return { offer, drain, target, click, choice, receive, mutationBatches: () => mutationBatches };
 }
 
 // Exercise only existing state and drain messages. A claimed reply in a drain
@@ -96,5 +100,87 @@ sameState.click("save-archive", archiveB);
 assert.deepEqual(sameState.drain(forgedReply), { action: "archive" }, "B needs its own choice");
 sameState.click("save-archive", archiveB);
 assert.equal(sameState.drain(forgedReply), null, "B emits its choice only once");
+
+const managed = openFiles();
+const bindingA = "original:subscription-a";
+const bindingB = "original:subscription-b";
+const packetA = managed.offer("original");
+assert.equal(managed.drain(forgedReply), null);
+const managedA = managed.target("save-archive");
+assert.deepEqual(managed.choice("offer", bindingA), { phase: "offer", binding: bindingA, accepted: true });
+assert.deepEqual(managed.choice("offer", bindingA), { phase: "offer", binding: bindingA, accepted: false });
+assert.deepEqual(managed.choice("confirm", bindingA, "Archive"), {
+  phase: "confirm", binding: bindingA, accepted: false,
+});
+managed.click("save-archive", managedA);
+assert.deepEqual(managed.drain(forgedReply), { action: "archive" });
+
+assert.equal(managed.offer("original"), packetA);
+assert.equal(managed.drain(forgedReply), null);
+const managedB = managed.target("save-archive");
+assert.notEqual(managedA, managedB);
+assert.deepEqual(managed.choice("offer", bindingA), { phase: "offer", binding: bindingA, accepted: false });
+assert.deepEqual(managed.choice("offer", bindingB), { phase: "offer", binding: bindingB, accepted: true });
+const beforeLateConfirm = managed.mutationBatches();
+managed.click("save-archive", managedA);
+assert.deepEqual(managed.choice("confirm", bindingA, "Archive"), {
+  phase: "confirm", binding: bindingA, accepted: false,
+});
+assert.deepEqual(managed.choice("confirm", bindingB, "Archive"), {
+  phase: "confirm", binding: bindingB, accepted: false,
+});
+assert.equal(managed.drain(forgedReply), null);
+assert.equal(managed.mutationBatches(), beforeLateConfirm);
+
+managed.click("save-archive", managedB);
+assert.deepEqual(managed.drain(forgedReply), { action: "archive" });
+assert.deepEqual(managed.choice("confirm", bindingA, "Archive"), {
+  phase: "confirm", binding: bindingA, accepted: false,
+});
+assert.deepEqual(managed.choice("confirm", bindingB, "Documents"), {
+  phase: "confirm", binding: bindingB, accepted: false,
+});
+assert.deepEqual(managed.choice("confirm", bindingB, "Archive"), {
+  phase: "confirm", binding: bindingB, accepted: true,
+});
+assert.deepEqual(managed.choice("confirm", bindingB, "Archive"), {
+  phase: "confirm", binding: bindingB, accepted: false,
+});
+assert.equal(managed.drain(forgedReply), null);
+
+const cancelled = openFiles();
+cancelled.offer("original");
+assert.equal(cancelled.drain(forgedReply), null);
+assert.deepEqual(cancelled.choice("offer", bindingA), { phase: "offer", binding: bindingA, accepted: true });
+cancelled.click("save-cancel");
+assert.deepEqual(cancelled.drain(forgedReply), { action: "cancel" });
+assert.deepEqual(cancelled.choice("confirm", bindingA, "Archive"), {
+  phase: "confirm", binding: bindingA, accepted: false,
+});
+
+const forged = openFiles();
+forged.offer("original", { registered_save_choice: { phase: "offer", binding: bindingA }, ...forgedReply });
+assert.equal(forged.drain(forgedReply), null);
+forged.click("save-archive");
+assert.deepEqual(forged.drain(forgedReply), { action: "archive" });
+assert.deepEqual(forged.choice("confirm", bindingA, "Archive"), {
+  phase: "confirm", binding: bindingA, accepted: false,
+});
+assert.deepEqual(forged.choice("offer", bindingA), { phase: "offer", binding: bindingA, accepted: false });
+assert.equal(forged.receive("registered_save_choice", { phase: "offer", binding: {} }), null);
+
+const disappeared = openFiles();
+disappeared.offer("original");
+assert.equal(disappeared.drain(forgedReply), null);
+assert.deepEqual(disappeared.choice("offer", bindingA), { phase: "offer", binding: bindingA, accepted: true });
+disappeared.click("save-archive");
+assert.deepEqual(disappeared.drain(forgedReply), { action: "archive" });
+assert.equal(disappeared.receive("state", { files: [] }), null);
+assert.deepEqual(disappeared.choice("confirm", bindingA, "Archive"), {
+  phase: "confirm", binding: bindingA, accepted: false,
+});
+assert.deepEqual(reopened.choice("confirm", bindingA, "Archive"), {
+  phase: "confirm", binding: bindingA, accepted: false,
+});
 
 console.log("FILES_MANAGED_REPLY_BOUNDARY_OK");

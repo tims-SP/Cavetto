@@ -200,7 +200,48 @@ function size(bytes: number) {
   return bytes + " B";
 }
 
+type LocalSaveFolder = "Documents" | "Archive";
+
+interface RegisteredSaveChoice {
+  frame: FileState;
+  binding: string;
+  destination?: LocalSaveFolder;
+}
+
+let readSaveFrame: () => FileState | undefined = () => undefined;
+let closedSaveFrame: FileState | undefined;
+let registeredSaveChoice: RegisteredSaveChoice | undefined;
+const seenSaveBindings = new Set<string>();
+
+function receiveRegisteredSaveChoice(value: unknown) {
+  if (typeof value !== "object" || value === null || !("phase" in value) || !("binding" in value)) return null;
+  const { phase, binding } = value;
+  if ((phase !== "offer" && phase !== "confirm") || typeof binding !== "string" || !binding.trim()) return null;
+
+  // The host's signed Files port supplies the binding. State identifies the
+  // local picker instance only, including when its replacement is byte-identical.
+  flush();
+  const frame = readSaveFrame();
+  const choice = registeredSaveChoice;
+  if (phase === "offer") {
+    const accepted = !!frame?.picker && frame !== closedSaveFrame && choice?.frame !== frame
+      && !seenSaveBindings.has(binding) && !("destination" in value);
+    if (accepted) {
+      seenSaveBindings.add(binding);
+      registeredSaveChoice = { frame, binding };
+    }
+    return { phase, binding, accepted };
+  }
+
+  const destination = "destination" in value ? value.destination : undefined;
+  const accepted = !!choice && !!frame && choice.frame === frame && choice.binding === binding
+    && choice.destination !== undefined && choice.destination === destination;
+  if (accepted) registeredSaveChoice = undefined;
+  return { phase, binding, accepted };
+}
+
 start<FileState>({ files: [] }, (state, request) => {
+  readSaveFrame = state;
   // Only a receipt identifies one exact path. Editing the field returns to
   // ordinary, normalized substring search, even if the text is unchanged.
   const [filter, setFilter] = createSignal<string | { exact: string }>("");
@@ -324,7 +365,16 @@ start<FileState>({ files: [] }, (state, request) => {
             // Close the current frame synchronously, including local saves.
             // A queued old confirmation cannot become a choice in a new request.
             settled = true;
+            closedSaveFrame = current.frame;
             setStep("pending");
+            const choice = registeredSaveChoice;
+            if (choice?.frame === current.frame) {
+              if (action === "documents" || action === "archive") {
+                choice.destination = action === "documents" ? "Documents" : "Archive";
+              } else {
+                registeredSaveChoice = undefined;
+              }
+            }
             if (action === "save_remote") {
               setRemoteResult(true);
               request("save_remote", { id: offer!.id });
@@ -570,4 +620,4 @@ start<FileState>({ files: [] }, (state, request) => {
       </row>
     </column>
   );
-});
+}, { registered_save_choice: receiveRegisteredSaveChoice });
