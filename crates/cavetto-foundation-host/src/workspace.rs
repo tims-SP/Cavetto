@@ -326,6 +326,13 @@ pub struct RegisteredSave<Launch> {
     offer: Lease,
     approval: [u8; 32],
     consumer: RegisteredSaveConsumer,
+    choice_delivery: Option<RegisteredSaveChoiceDelivery>,
+}
+
+enum RegisteredSaveChoiceDelivery {
+    Opening(Target),
+    Offered(Target),
+    Confirmed(Target),
 }
 
 enum RegisteredSaveConsumer {
@@ -409,6 +416,7 @@ impl Workspace {
             offer,
             approval,
             consumer: RegisteredSaveConsumer::AwaitingInitial,
+            choice_delivery: None,
         })
     }
 
@@ -480,6 +488,7 @@ impl Workspace {
             offer,
             approval,
             consumer: RegisteredSaveConsumer::Legacy,
+            choice_delivery: None,
         })
     }
 
@@ -623,6 +632,66 @@ impl Workspace {
         let task = binding.task_id().clone();
         self.registered_save_destination(&task)
             .ok_or("Registered save requires a verified Files destination")?;
+        let target = self.signed_save_consumer_target(runtime)?;
+        let delivery = self.prepare_registered_save_consumer_initial(binding, verify_registered)?;
+        let [mut port] = runtime.message_ports([target])?;
+        deliver(&task, delivery, &mut port)
+    }
+
+    /// Give the signed Files mount the original binding before choosing a
+    /// destination, then verify its explicit reply after the native choice.
+    /// The callback receives no destination on the offer turn and the
+    /// workspace-selected folder on confirmation. Return success only for a
+    /// matching explicit Files reply to that turn.
+    ///
+    /// # Errors
+    /// Rejects an unexpected turn, a missing or changed signed mount, a stale
+    /// offer or approval, or a failed reply. No checkpoint is written here.
+    pub fn with_registered_save_consumer_choice<Launch>(
+        &mut self,
+        runtime: &mut Runtime,
+        binding: &mut RegisteredSave<Launch>,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+        exchange: impl FnOnce(
+            &TaskId,
+            &TaskDelivery,
+            Option<&'static str>,
+            &mut MessagePort<'_>,
+        ) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let task = binding.task_id().clone();
+        let destination = self.registered_save_destination(&task);
+        let expected_target = match (&binding.choice_delivery, destination) {
+            (None, None) => None,
+            (Some(RegisteredSaveChoiceDelivery::Opening(target)), None)
+            | (Some(RegisteredSaveChoiceDelivery::Offered(target)), Some(_)) => Some(*target),
+            _ => return Err("Unexpected registered save consumer choice turn".into()),
+        };
+        let target = self.signed_save_consumer_target(runtime)?;
+        if expected_target.is_some_and(|expected| expected != target) {
+            return Err("Registered save Files mount changed".into());
+        }
+
+        let delivery = self.prepare_registered_save_consumer_initial(binding, verify_registered)?;
+        let reply = runtime.message_ports([target]).and_then(|[mut port]| {
+            exchange(
+                &task,
+                delivery,
+                destination.map(storage::Folder::name),
+                &mut port,
+            )
+        });
+        // A transport error may follow delivery. Keep the same subscription and
+        // target for retry, and require an explicit offer reply before choosing.
+        binding.choice_delivery = Some(match (destination.is_some(), reply.is_ok()) {
+            (false, false) => RegisteredSaveChoiceDelivery::Opening(target),
+            (false, true) | (true, false) => RegisteredSaveChoiceDelivery::Offered(target),
+            (true, true) => RegisteredSaveChoiceDelivery::Confirmed(target),
+        });
+        reply
+    }
+
+    fn signed_save_consumer_target(&self, runtime: &Runtime) -> Result<Target, String> {
         let caller = self.collect_provider()?;
         let provider = self.mounted_save_recipient(&caller)?;
         let files = self.apps.get(&FILES).ok_or(DENIED)?;
@@ -637,10 +706,7 @@ impl Workspace {
         {
             return Err(DENIED.into());
         }
-        let target = surface.target;
-        let delivery = self.prepare_registered_save_consumer_initial(binding, verify_registered)?;
-        let [mut port] = runtime.message_ports([target])?;
-        deliver(&task, delivery, &mut port)
+        Ok(surface.target)
     }
 
     /// Complete the selected offer after the live Files consumer confirms
@@ -666,6 +732,14 @@ impl Workspace {
         let folder = self
             .registered_save_destination(task)
             .ok_or("Registered save requires a verified Files destination")?;
+        match binding.choice_delivery {
+            None => {}
+            Some(RegisteredSaveChoiceDelivery::Confirmed(target))
+                if self.apps.get(&FILES).is_some_and(|files| files.target == target) => {}
+            _ => {
+                return Err("Registered save requires confirmation from the selected Files mount".into());
+            }
+        }
         let cursor = self.with_registered_save_consumer(|tasks, consumer| {
             let ConsumerAuthority::Live(verify) = consumer.authority else {
                 return Err("Registered save requires a live consumer".into());
@@ -1515,6 +1589,17 @@ mod registered_save_tests {
                     subscription,
                 );
                 assert!(!checkpoint_root.exists());
+                assert_eq!(
+                    app.with_registered_save_consumer_choice(
+                        &mut runtime,
+                        &mut binding,
+                        verify_live,
+                        |_, _, _, _| panic!("unsigned Files received the choice binding"),
+                    )
+                    .err()
+                    .as_deref(),
+                    Some("Registered save requires a signed Files mount"),
+                );
 
                 let click = gesture(&app, "save-archive", Value::Null);
                 app.dispatch(&mut runtime, &[click])?;
@@ -1532,6 +1617,36 @@ mod registered_save_tests {
                     Some("Registered save requires a signed Files mount"),
                 );
                 assert!(!checkpoint_root.exists());
+                assert_eq!(
+                    app.with_registered_save_consumer_choice(
+                        &mut runtime,
+                        &mut binding,
+                        verify_live,
+                        |_, _, _, _| panic!("choice confirmation reached an unstaged offer"),
+                    )
+                    .err()
+                    .as_deref(),
+                    Some("Unexpected registered save consumer choice turn"),
+                );
+                let target = app.apps[&FILES].target;
+                for incomplete in [
+                    RegisteredSaveChoiceDelivery::Opening(target),
+                    RegisteredSaveChoiceDelivery::Offered(target),
+                ] {
+                    binding.choice_delivery = Some(incomplete);
+                    assert_eq!(
+                        app.finish_registered_save_with_consumer_ack(
+                            &binding,
+                            verify_live,
+                            |_, _, _| panic!("unconfirmed choice reached consumption"),
+                        )
+                        .err()
+                        .as_deref(),
+                        Some("Registered save requires confirmation from the selected Files mount"),
+                    );
+                    assert!(!checkpoint_root.exists());
+                }
+                binding.choice_delivery = None;
                 let epoch = app.core.exchange().save_epoch(&caller, &provider).unwrap();
                 let cursor = app.core.tasks().admission_cursor(
                     &provider, &task, &caller, &provider, &|owner, receiver| {
