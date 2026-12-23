@@ -992,11 +992,19 @@ fn failed_launch_suggests_closing_an_existing_window_before_retry() -> Result<()
     let root = profile();
     let file = save(&root, "keep");
     let mut manager = Manager::new(root.clone(), None, None)?;
-    let mut child = std::process::Command::new(std::env::current_exe()?)
-        .arg("--invalid-test-option")
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
-    assert!(!child.wait()?.success());
+    let app = manager.library[0].info.as_ref().context("Expected a verified app")?;
+    // The unit-test executable rejects the native app arguments. Observe that
+    // failed exit through the same managed handle the Manager polls.
+    let mut child = ManagedApp::open(&root, &app.id, &app.digest)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let exit = loop {
+        if let Some(exit) = child.poll_exit()? {
+            break exit;
+        }
+        ensure!(Instant::now() < deadline, "The test child did not exit");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(!exit.status.success());
     manager.children.insert(APP.into(), child);
 
     let error = manager.poll().unwrap_err();
