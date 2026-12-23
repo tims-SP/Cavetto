@@ -199,7 +199,7 @@ fn open_installed(
     .context("Could not open the installed application")?;
     if checked_archive_pin {
         if let Some(launch) = init.lifetime.signed_launch() {
-            cavetto_dev_host::desktop::managed::report_signed_launch(launch);
+            cavetto_dev_host::desktop::managed::serve_signed_launch(launch, &app);
         }
     }
     let title = format!("{} — Cavetto", app.info.name);
