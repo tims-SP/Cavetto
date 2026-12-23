@@ -3,9 +3,13 @@ import { start, Heading, Action, searchKey, theme } from "./app.tsx";
 import { FilterSummary, ReadingSize, WorkList } from "./work-list.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-js";
 
 import { planSubscriptions, type SubscriptionDirectory, type SubscriptionPreview } from "./reader-subscriptions.ts";
+import {
+  readOnlineSubscriptions, type OnlineSubscriptionAction, type OnlineSubscriptionSource,
+  type OnlineSubscriptions, type SubscriptionAuthorization, type SubscriptionRefresh,
+} from "./reader-online-subscriptions.ts";
 
 interface OpmlState {
   available: boolean;
@@ -52,6 +56,73 @@ function SubscriptionPanel(props: {
   );
 }
 
+const subscriptionAuthorizationLabels: Record<SubscriptionAuthorization, string> = {
+  unauthorized: "Not authorized", reviewing: "Review authorization", authorized: "Authorized",
+};
+const subscriptionRefreshLabels: Record<SubscriptionRefresh, string> = {
+  idle: "No refresh in progress", refreshing: "Refreshing…", succeeded: "Refresh complete",
+  failed: "Refresh failed", cancelled: "Refresh cancelled",
+};
+
+function OnlineSubscriptionPanel(props: {
+  value: OnlineSubscriptions;
+  pending: boolean;
+  request: (action: string, data?: Record<string, unknown>) => void;
+}) {
+  function send(source: OnlineSubscriptionSource, action: OnlineSubscriptionAction) {
+    flush();
+    if (!props.value.available || props.pending || !props.value.sources.includes(source)) return;
+    const { action: name, ...data } = action;
+    props.request(name, data);
+  }
+  return (
+    <column id="reader-online-subscriptions" gap={8} width="full">
+      <Heading level={3}>Online subscriptions</Heading>
+      <Show when={!props.value.available}>
+        <label id="reader-online-unavailable" role="status" color={theme().muted}>
+          Online subscriptions are unavailable in this Host build.
+        </label>
+      </Show>
+      <For each={props.value.sources}>{source => {
+        const sourceId = source.sourceId;
+        const prefix = "reader-online-" + encodeURIComponent(sourceId);
+        return (
+          <column id={prefix} gap={4} width="full">
+            <label color={theme().ink}>{source.title + " · " + source.url}</label>
+            <label id={prefix + "-authorization"}>{subscriptionAuthorizationLabels[source.authorization]}</label>
+            <label id={prefix + "-refresh-state"} role="status">{subscriptionRefreshLabels[source.refresh]}</label>
+            <Show when={source.revision !== null}>
+              <label id={prefix + "-saved"}>{source.articles.length + " saved articles"}</label>
+            </Show>
+            <Show when={props.value.available}>
+              <row gap={8} flexWrap={true}>
+                <Show when={source.authorization === "unauthorized"}>
+                  <Action id={prefix + "-review"} compact disabled={props.pending}
+                    onClick={() => send(source, { action: "review_subscription", sourceId })}>Review access</Action>
+                </Show>
+                <Show when={source.reviewId} keyed>{reviewId => (
+                  <Action id={prefix + "-confirm"} compact disabled={props.pending}
+                    onClick={() => send(source, { action: "confirm_subscription", sourceId, reviewId })}>Allow refresh</Action>
+                )}</Show>
+                <Show when={source.authorization === "authorized"}>
+                  <Action id={prefix + "-refresh"} compact disabled={props.pending || source.refresh === "refreshing"}
+                    onClick={() => send(source, { action: "refresh_subscription", sourceId })}>Refresh now</Action>
+                  <Action id={prefix + "-revoke"} compact disabled={props.pending}
+                    onClick={() => send(source, { action: "revoke_subscription", sourceId })}>Revoke access</Action>
+                </Show>
+                <Show when={source.authorization === "authorized" && source.refresh === "refreshing" && source.requestId} keyed>{requestId => (
+                  <Action id={prefix + "-cancel"} compact disabled={props.pending}
+                    onClick={() => send(source, { action: "cancel_subscription_refresh", sourceId, requestId })}>Cancel refresh</Action>
+                )}</Show>
+              </row>
+            </Show>
+          </column>
+        );
+      }}</For>
+    </column>
+  );
+}
+
 interface Article {
   id: string;
   title: string;
@@ -70,6 +141,7 @@ interface LocalFeed {
   selectionError?: string | null;
   upgrade?: "available" | "confirm";
   opml?: OpmlState;
+  onlineSubscriptions?: OnlineSubscriptions;
 }
 
 function feedFeedback(feed: LocalFeed | undefined) {
@@ -193,6 +265,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const feedback = createMemo(() => feedFeedback(feed()));
   const choosing = () => !!feed()?.pending || feed()?.upgrade === "confirm";
   const sourceBusy = () => !!feed()?.pending || !!feed()?.saveBusy;
+  const onlineSubscriptions = createMemo(() => readOnlineSubscriptions(feed()?.onlineSubscriptions));
   // Keep the visible article (including the first implicit selection) on
   // reorder or refresh. Only a committed source change starts a new list.
   type Cursor = { article: Article; page: number; explicit: boolean };
@@ -360,6 +433,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
             </Action>
           </Show>
           <SubscriptionPanel value={feed()?.opml} pending={sourceBusy()} request={request} />
+          <OnlineSubscriptionPanel value={onlineSubscriptions()} pending={sourceBusy()} request={request} />
           <Show when={feedback()}>
             <label id="reader-feed-status" width="full" color={theme().ink}>{feedback()}</label>
           </Show>
