@@ -98,6 +98,28 @@ class ArticlePairTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "writer was not observed"):
             runner.check_exports({**baseline, "writes": baseline["writes"][:-1]})
 
+    def test_intact_exports_do_not_hide_wrong_durable_board_references(self):
+        first, second = runner.ARTICLES
+        a = {"kind": "article", "id": first.digest}
+        b = {"kind": "article", "id": second.digest}
+        baseline = {
+            "files": [first.file, second.file],
+            "contents": {article.file: list(article.export) for article in runner.ARTICLES},
+            "journal": {"result": second.receipt},
+            "writes": [],
+        }
+        for articles, correct, wrong in (
+            ((second, first), [b, a], [a, b]),
+            ((first,), [a], [b]),
+        ):
+            with self.subTest(expected=correct):
+                def snapshot(entries):
+                    return {**baseline, "board": {"version": 2, "entries": entries}}
+
+                runner.check_snapshot(snapshot(correct), articles, baseline)
+                with self.assertRaisesRegex(AssertionError, "unexpected durable Board references"):
+                    runner.check_snapshot(snapshot(wrong), articles, baseline)
+
     @unittest.skipUnless(CHROMIUM, "storage instrumentation smoke requires Chromium")
     def test_observer_tracks_real_browser_storage_writes_per_backend(self):
         paths = [article.file for article in runner.ARTICLES] + ["last-save.json", "board.json"]

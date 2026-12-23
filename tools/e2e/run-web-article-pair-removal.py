@@ -100,7 +100,8 @@ OBSERVE = """async files => {
       contents[path] = Array.from(new Uint8Array(await library.readHome(path, 262144)));
     }
     return {files:await library.list(), contents, writes:window.offerWrites,
-      journal:await library.read("last-save.json", null)};
+      journal:await library.read("last-save.json", null),
+      board:await library.read("board.json", null, 512 * 1024)};
   } finally {
     library.close?.();
   }
@@ -121,6 +122,12 @@ def check_exports(observed, baseline=None):
     else:
         assert observed["writes"] == [], "unexpected export or save-journal write"
         assert journal == baseline["journal"], "save journal changed after reopening"
+
+
+def check_snapshot(observed, articles, baseline=None):
+    check_exports(observed, baseline)
+    expected = {"version": 2, "entries": [{"kind": "article", "id": article.digest} for article in articles]}
+    assert observed["board"] == expected, "unexpected durable Board references"
 
 
 def save_both(view):
@@ -148,7 +155,7 @@ def remove_second(view):
     if current["name"] != label:
         view.click("board-titles", "board-pick-" + second.digest, label)
         view.click("board-pick-" + second.digest, "board-title", label)
-    view.node("board-title", label)
+    assert view.node("board-title", label)[0]["name"] == label, "wrong article selected for removal"
     count = view.click("board-remove", "board-count", "1")
     assert count["name"].split("·")[-1].strip() == "1"
 
@@ -167,7 +174,7 @@ def run_backend(engine, args, backend, profile, out, origin_report):
     requests = []
     origin_report[backend] = report
 
-    def visit(phase, action, baseline=None):
+    def visit(phase, action, after_board, *, baseline=None, before_board=None):
         offline = baseline is not None
         context = engine.launch_persistent_context(
             profile, executable_path=args.executable, offline=offline, viewport={"width": 1152, "height": 1040})
@@ -193,21 +200,23 @@ def run_backend(engine, args, backend, profile, out, origin_report):
             assert page.locator("#startup").is_hidden(), page.locator("#status").inner_text()
             assert page.evaluate("() => crossOriginIsolated && !document.querySelector('#cavetto-preview-hud')")
             view = pair.StaticCanvas(context, report)
-            if offline:
-                check_exports(page.evaluate(OBSERVE, [item.file for item in ARTICLES]), baseline)
+            if before_board is not None:
+                observed = page.evaluate(OBSERVE, [item.file for item in ARTICLES])
+                check_snapshot(observed, before_board, baseline)
             action(view)
             if offline:
                 view.click("nav-files", "file-storage", backend)
             else:
                 view.node("file-storage", backend)
             observed = page.evaluate(OBSERVE, [item.file for item in ARTICLES])
-            check_exports(observed, baseline)
+            check_snapshot(observed, after_board, baseline)
             if not offline:
                 page.wait_for_function("() => navigator.serviceWorker.controller?.state === 'activated'", timeout=45000)
             assert not errors and not unexpected, (errors, unexpected)
             report["browser"] = context.browser.version
             report["sessions"].append({"phase": phase, "offline": offline, "files": observed["files"],
-                                       "journal": observed["journal"], "writes": observed["writes"]})
+                                       "journal": observed["journal"], "writes": observed["writes"],
+                                       "board": observed["board"]})
             page.screenshot(path=out / (phase + ".png"))
             return observed
         except Exception:
@@ -217,10 +226,12 @@ def run_backend(engine, args, backend, profile, out, origin_report):
         finally:
             context.close()
 
+    first, second = ARTICLES
+    collected, remaining = (second, first), (first,)
     with product.serve(args.site, requests) as origin:
-        baseline = visit("saved", save_both)
-    visit("removed-b", remove_second, baseline)
-    visit("reopened-a", read_survivor, baseline)
+        baseline = visit("saved", save_both, collected)
+    visit("removed-b", remove_second, remaining, baseline=baseline, before_board=collected)
+    visit("reopened-a", read_survivor, remaining, baseline=baseline, before_board=remaining)
     assert not any(path.startswith("/bridge") for path in requests)
 
 
