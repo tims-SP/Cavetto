@@ -20,6 +20,58 @@ import initWasm, {
   cavetto_web_render_stats,
 } from "/pkg/cavetto_rune_web_host.js";
 
+/**
+ * Bind a host-owned drop zone for one authorized, focused application instance.
+ * Abort the scope before moving focus, revoking access or replacing the instance.
+ * Dispatch takes the message inside the captured instance's queued turn.
+ * It may return the promise for that turn so rejected turns release the file.
+ */
+export async function bindRuntimeFileDrop({zone, scope, dispatch, maxBytes = 64 * 1024}) {
+  const {appId, instance, generation, signal} = scope;
+  if (typeof appId !== "string" || !appId || typeof instance !== "string" || !instance ||
+      !Number.isSafeInteger(generation) || generation < 1 || !(signal instanceof AbortSignal) ||
+      typeof dispatch !== "function" || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 64 * 1024) {
+    throw Error("Invalid file drop scope");
+  }
+  if (signal.aborted) return;
+  const {bindFileDrop} = await import("./cavetto-file-drop.js");
+  if (signal.aborted) return;
+
+  const target = Object.freeze({appId, instance, generation});
+  const document = zone.ownerDocument;
+  let queued;
+  const binding = bindFileDrop({
+    zone, maxBytes,
+    recipient: () => signal.aborted ? undefined : target,
+    deliver(_target, file) {
+      const id = {};
+      queued = {id, file};
+      const take = () => {
+        if (signal.aborted || queued?.id !== id) return;
+        const {name, bytes} = queued.file;
+        queued = undefined;
+        if (document.visibilityState !== "visible") return;
+        return {type:"file.drop", name, bytes:Array.from(new Uint8Array(bytes))};
+      };
+      const release = () => { if (queued?.id === id) queued = undefined; };
+      try {
+        const turn = dispatch(target, take);
+        if (typeof turn?.then === "function") void Promise.resolve(turn).then(release, release);
+      } catch {
+        release();
+      }
+    },
+  });
+  signal.addEventListener("abort", () => {
+    queued = undefined;
+    binding.dispose();
+  }, {once:true});
+  document.defaultView.addEventListener("pagehide", () => { queued = undefined; }, {signal});
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") queued = undefined;
+  }, {signal});
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Scene batches already synchronize the tree with the bridge. Geometry polls
@@ -171,7 +223,7 @@ function isAlwaysBlockedPrivate(hostname) {
   );
 }
 
-window.cavettoWebFetch = async function cavettoWebFetch(urlStr, opts = {}) {
+async function cavettoWebFetch(urlStr, opts = {}) {
   let u;
   try {
     u = new URL(urlStr, window.location.href);
@@ -193,14 +245,14 @@ window.cavettoWebFetch = async function cavettoWebFetch(urlStr, opts = {}) {
     throw new Error(`SSRF_REDIRECT_BLOCKED: redirect blocked target='${loc}'`);
   }
   return resp;
-};
+}
 
 // ---------------------------------------------------------------------------
 // 3. Browser Host Capability Adapter (`__cavettoCapabilityCall`)
 // ---------------------------------------------------------------------------
 const volatileKv = new Map();
 
-window.__cavettoCapabilityCall = function (capId, action, args = {}) {
+function previewCapabilityCall(capId, action, args = {}) {
   if (capId === "media.camera") {
     return { status: "unsupported", reason: "no active browser MediaStream camera attached" };
   }
@@ -235,7 +287,7 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
     };
   }
   return { status: "unsupported", reason: `unsupported web capability '${capId}'` };
-};
+}
 
 // ---------------------------------------------------------------------------
 // 4. Bridge Sync, WASM Worker & Read-Only Cavetto Preview Inspector
@@ -597,9 +649,8 @@ async function recordingFence(payload) {
 }
 
 let activeWebInputCapture = null;
-trackFileGestures();
 
-window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
+function previewHostOnEvents(eventsJson, localInput) {
   const cap = activeWebInputCapture;
   const inputFrame = latestFrameSeq;
   let evsList = [];
@@ -653,7 +704,7 @@ window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
   if (cap) {
     cap.promises.push(p);
   }
-};
+}
 
 // Reading complete render statistics may also sample GPU memory. Only do it
 // when the developer opens the panel, outside Rune's frame callback.
@@ -1323,7 +1374,7 @@ let capturePending = null;
 
 // Rune returns the real CPU or WebGPU frame. The borrowed WASM slice only
 // survives this callback. Copy it once and encode after Rune regains control.
-window.__cavettoWebHostOnCapture = function (id, width, height, scale, rgba, error) {
+function previewHostOnCapture(id, width, height, scale, rgba, error) {
   const current = capturePending;
   if (!current || current.id !== id) return;
   try {
@@ -1340,7 +1391,7 @@ window.__cavettoWebHostOnCapture = function (id, width, height, scale, rgba, err
   } catch (cause) {
     current.reject(cause);
   }
-};
+}
 
 async function captureCanvasPngBase64(options = {}) {
   if (capturePending) throw Error("A frame capture is already in progress");
@@ -1378,7 +1429,7 @@ const startupStatus = document.getElementById("cavetto-startup-status");
 const previewHud = document.getElementById("cavetto-preview-hud");
 let startupFailed = false;
 
-window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
+function previewHostOnFrame(frameSeq, rev, visible) {
   if (startupFailed) return;
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
@@ -1408,7 +1459,7 @@ window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
   latestBrowserReports.framesPainted = (latestBrowserReports.framesPainted || 0) + 1;
   updatePreviewHud({sceneRevision:latestPaintedRev, frameSeq:latestFrameSeq});
   flushTelemetrySoon();
-};
+}
 
 function callWorker(type, payload = {}, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
@@ -1839,10 +1890,6 @@ function confirmWheel(request, after, capture) {
 // with an in-memory payload, without reading or altering the system clipboard.
 // Synthetic keydown alone does not insert printable text into a DOM field.
 const composingFields = new WeakSet();
-document.addEventListener("compositionstart", event => composingFields.add(event.target), true);
-for (const type of ["compositionend", "blur"]) {
-  document.addEventListener(type, event => composingFields.delete(event.target), true);
-}
 
 async function insertEditorText(payload, capture) {
   const id = payload.editorNode;
@@ -2598,6 +2645,17 @@ async function ownPreview(onFailure) {
 // Web Locks also catch contention before connecting. The bridge arbitrates
 // across browser profiles and on browsers without Web Locks.
 export async function startPreview(onFailure) {
+  // Other hosts can import the drop adapter without replacing their input sink.
+  window.cavettoWebFetch = cavettoWebFetch;
+  window.__cavettoCapabilityCall = previewCapabilityCall;
+  window.__cavettoWebHostOnEvents = previewHostOnEvents;
+  window.__cavettoWebHostOnCapture = previewHostOnCapture;
+  window.__cavettoWebHostOnFrame = previewHostOnFrame;
+  trackFileGestures();
+  document.addEventListener("compositionstart", event => composingFields.add(event.target), true);
+  for (const type of ["compositionend", "blur"]) {
+    document.addEventListener(type, event => composingFields.delete(event.target), true);
+  }
   window.addEventListener("pageshow", event => {
     if (event.persisted) location.reload();
   });
