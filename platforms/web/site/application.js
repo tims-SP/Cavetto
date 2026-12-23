@@ -127,9 +127,12 @@ export function homeFileReadGate(siteLifetime) {
         return selection;
       };
       checkActive();
-      const {name, version, gesture} = snapshot();
+      const {name, location, version, gesture} = snapshot();
       if (typeof name !== "string" || !name || name.length > 255 ||
           /[\\/\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name)) throw stale();
+      if (location !== undefined && (typeof location !== "string" || location.length > 512 ||
+          !location.endsWith("/" + name) || location.split("/").some(part => !part || part.startsWith(".")) ||
+          /[\\\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(location))) throw stale();
       if (typeof gesture !== "function" || !gesture()) throw denied();
       lastRequestId = requestId;
       pending = true;
@@ -141,9 +144,9 @@ export function homeFileReadGate(siteLifetime) {
         const checkSelection = () => {
           checkActive();
           const next = snapshot();
-          if (next.version !== version || next.name !== name || next.gesture !== gesture) throw stale();
+          if (next.version !== version || next.name !== name || next.location !== location || next.gesture !== gesture) throw stale();
         };
-        const allowed = await confirmHomeRead(appName, name, active).catch(error => {
+        const allowed = await confirmHomeRead(appName, location ?? name, active).catch(error => {
           checkActive();
           throw error;
         });
