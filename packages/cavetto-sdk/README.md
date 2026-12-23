@@ -25,7 +25,9 @@ npm run build
 
 ## 连接本地开发工具
 
-解压配套开发工具，设置 CAVETTO_DEV_HOME 为包含 bin 目录的绝对路径。只在信任的源码目录运行开发命令。启动器会执行该项目的 npm 构建脚本并仅在回环地址绑定开发服务。
+从与 SDK 同一次源码构建的开发套件中解压 `cavetto-dev`，将 `CAVETTO_DEV_HOME` 设为该目录的绝对路径。分别取得 SDK 和套件时，先用构建记录核对两者的源码提交及产物摘要，并确认套件架构与本机一致。只在信任的源码目录运行开发命令。启动器会执行该项目的 npm 构建脚本并仅在回环地址绑定开发服务。
+
+如果启动时报 `Set CAVETTO_DEV_HOME to the absolute path of the Cavetto development tools`，请检查变量是否已导出并指向解压后的套件根目录。应用已安装或构建成功后，原生启动仍需该目录中的可执行文件 `bin/cavetto-dev-host` 和 `bin/cavetto-dev`。Web Preview 使用 `bin/cavetto-web-bridge` 和 `bin/cavetto-dev`。如果报 `ENOENT` 或 `EACCES` 且错误路径位于 `bin/`，请检查该文件是否存在且可执行。
 
 ~~~sh
 export CAVETTO_DEV_HOME="$HOME/cavetto-dev"
@@ -39,6 +41,16 @@ Web 启动器会在执行应用构建前核对浏览器导入的宿主函数、�
 ~~~sh
 npm run dev -- --web
 ~~~
+
+如果无法取得同版 Linux 开发套件，可检出 SDK 对应的源码提交，按仓库 `docs/specs/devtools-and-ci-runbook.md` 的「Linux 开发套件和 Web Preview」准备工具链和媒体依赖。在该检出目录运行 `npm run dev:core:web` 并正常退出，保留生成的 `pkg`、媒体缓存和 Cargo 目标目录，再执行：
+
+~~~sh
+cargo build --locked -p cavetto-dev-host -p cavetto-dev-cli \
+  --bin cavetto-dev-host --bin cavetto-dev --bin cavetto-web-bridge
+python3 tools/package_core.py linux --dev-kit --out target/linux-kit
+~~~
+
+输出目录须为空。在产物目录运行 `sha256sum -c SHA256SUMS` 校验 `Cavetto-DevKit-linux-$(uname -m).tar.gz`，解压后在 `cavetto-dev/` 内运行同一命令校验套件内容。套件内的 `cavetto-sdk-*.tgz` 来自同一次构建。
 
 每个目标有独立的就绪文件。终端给出就绪信息后，可以从同一项目目录另开终端执行以下命令。Web 使用 .cavetto/web-runtime-ready.json。如开发服务设置了 CAVETTO_DEV_RUNTIME_TOKEN，CLI 也需要从受信环境继承它。不要把令牌写入项目文件。
 
@@ -107,6 +119,7 @@ cavetto.json 只接受以下四个字段。
 - name 为 1 到 80 个 Unicode 标量值。允许自然书写的从右向左文字和组合表情。名称不能仅由空白和常见零宽字符组成，也不能包含控制字符、双向控制符或换行分隔符。
 - version 是正的 JavaScript 安全整数。发行新版本时递增。
 - permissions 接受空数组，或由 "storage.app"、"file.picker"、"notifications" 和 "clipboard" 组成的任意无重复子集。构建保留声明顺序。声明权限后仍由宿主对每次操作授权。
+- 可选的 `"resourceReview": {"version": 1}` 独立于 permissions。签名清单保留该声明，供支持它的受信宿主识别单项资源申请。实际资源由宿主核对，读取仍须经过用户确认及当前授权。省略时沿用原清单格式。
 
 SDK 的公开入口包括以下接口。
 
@@ -142,12 +155,18 @@ mount(Counter);
 
 storage.get(key) 和 storage.set(key, value) 同步返回 StorageResult。只有 ok 为 true 时才读取 value。get 对缺失键返回 null，应用应校验读到的数据类型。set 接受 JSON 值，仅在应用激活后可写。键长度为 1 至 256 个 UTF-8 字节，包含键名和结构的请求上限为 64 KiB。不要用应用存储保存生产凭据。
 
+这些接口只操作当前安装的私有键值存储；SDK 尚无 Files 提供方发现、选择、授权或保存 API。
+
+在要求显式选择的保存流程中，由受信宿主确认选定实例的 `Subject`，再核对调用授权和保存目的地；单个候选的发现结果也不替代这些步骤。选定实例或代次失效时拒绝原请求，不隐式改路。重开或重选后，宿主重新核对存活主体与仍可用的批准，并确认本次保存。宿主接线见 [Core 指南](../../crates/cavetto-core/README.md)。
+
 | 失败码 | 处理建议 |
 | --- | --- |
 | UNSUPPORTED_CAPABILITY | 当前宿主没有该能力，向用户提示缺少存储支持 |
 | INVALID_ARGUMENT | 检查键、JSON 值和请求大小 |
 | DENIED | 检查应用权限与宿主授权，保留未保存内容 |
 | STORAGE_ERROR | 宿主调用或响应异常，向用户反馈失败并保留输入 |
+
+原生 Notes 的存档损坏、不可读或写入失败返回 STORAGE_ERROR，不表示应用缺少权限。读取失败不会把旧档当作空白数据，写入失败不会覆盖损坏原档；保留输入并先处理存储故障。真实撤权、未声明能力及过期代次仍返回 DENIED。正式 Web 的错误投影独立验收，原生结果不能代替。
 
 ## 用同一个应用检查键盘、菜单和确认操作
 
@@ -516,34 +535,52 @@ mount(FeedCheck);
 
 ## 粘贴与复制纯文本
 
-在独立工程的 cavetto.json 中设置 `"permissions": ["clipboard"]`，把下面的示例放到 src/main.tsx。按[签名与安装独立应用](#签名与安装独立应用)安装发布版。在 Linux 桌面首次打开后关闭应用，选择 **Apps → Manage packages → Manage → Clipboard → Allow clipboard**。在其他应用中复制一段普通文本，再打开此应用并点击 **Paste note**。点击 **Copy note** 可以把当前便笺写回系统剪贴板。
+在独立工程的 cavetto.json 中设置 `"permissions": ["clipboard"]`，把下面的示例放到 src/main.tsx。按[签名与安装独立应用](#签名与安装独立应用)安装发布版。在 Linux 桌面首次打开后关闭应用，选择 **Apps → Manage packages → Manage → Clipboard → Allow clipboard**。在其他应用中复制一段普通文本，再打开此应用并点击 **Paste note**。点击代码块的 **Copy** 可以把当前便笺写回系统剪贴板。展开该次操作的 **Details** 可查看 SDK 返回的 UTF-8 字节数或错误码。
 
 ~~~tsx
-import { createSignal } from "solid-js";
-import { clipboard, mount } from "@cavetto/sdk";
-import { Button, Card, Label } from "@cavetto/sdk/ui";
+import { createMemo, createSignal, Show } from "solid-js";
+import { clipboard, mount, type ClipboardResult } from "@cavetto/sdk";
+import { Button, Card, CodeBlock, Label, Trace } from "@cavetto/sdk/ui";
 import { themes } from "@cavetto/sdk/tokens";
 
 function Note() {
   const [note, setNote] = createSignal("Draft note");
-  const [status, setStatus] = createSignal("Ready");
+  const [pasteStatus, setPasteStatus] = createSignal<string>();
+  const [copyReceipt, setCopyReceipt] = createSignal<ClipboardResult<{ readonly bytes: number }>>();
+  const copySteps = createMemo(() => {
+    const result = copyReceipt();
+    if (!result) return [];
+    return [{
+      id: "copy",
+      name: "Copy note",
+      status: result.ok ? "Succeeded" : "Failed",
+      details: result.ok ? `${result.bytes} UTF-8 bytes written` : result.code,
+    }];
+  });
+
   function paste() {
     const result = clipboard.readText();
     if (result.ok) setNote(result.text);
-    setStatus(result.ok ? "Paste complete" : result.code === "DENIED" ? "Paste denied" : result.code);
+    setPasteStatus(result.ok ? "Paste complete" : result.code === "DENIED" ? "Paste denied" : result.code);
   }
-  function copy() {
-    const result = clipboard.writeText(note());
-    setStatus(result.ok ? "Copy complete" : result.code === "DENIED" ? "Copy denied" : result.code);
+  function copy(text: string) {
+    const result = clipboard.writeText(text);
+    setCopyReceipt(result);
+    return result;
   }
+
   return (
     <column width="full" height="full" padding={20} gap={12}
       background={themes.dark.background} color={themes.dark.foreground}>
       <Card theme="dark" title="Quick note" description="The note lasts until you close this window.">
         <Button id="paste-note" theme="dark" label="Paste note" onClick={paste} />
-        <Button id="copy-note" theme="dark" label="Copy note" onClick={copy} />
-        <Label id="transfer-status">{status()}</Label>
-        <Label id="note">{note()}</Label>
+        <Show when={pasteStatus()}>
+          <Label id="transfer-status">{pasteStatus()}</Label>
+        </Show>
+        <CodeBlock id="note" code={note()} onCopy={copy} />
+        <Show when={copyReceipt()}>
+          <Trace id="clipboard-receipt" spans={copySteps()} />
+        </Show>
       </Card>
     </column>
   );

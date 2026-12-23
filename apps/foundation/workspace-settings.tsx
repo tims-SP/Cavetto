@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createSignal, For, Show } from "solid-js";
-import { Action, applications, Heading, theme } from "./app.tsx";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { Action, applications, Heading, theme, type Theme } from "./app.tsx";
+import { DataTable, Resizable } from "../../packages/ui-kit/solid/index.js";
 import {
   Box, canOpenApplication, providerVersion, runningSummary, runtimeLabel, type InstalledAccessState, type PaneProps, type ShellState,
 } from "./workspace-ui.tsx";
@@ -25,30 +26,86 @@ function appStatus(state: ShellState, id: string) {
 }
 
 function RuntimeApps(props: PaneProps) {
+  const [ascending, setAscending] = createSignal(true);
+  const [page, setPage] = createSignal(0);
+  const [pageSize, setPageSize] = createSignal(6);
+  const rows = createMemo(() => applications.map(item => ({
+    id:item.id, name:item.label + " · " + appStatus(props.state,item.id),
+  })).sort((left,right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0) * (ascending() ? 1 : -1)));
+  const lastPage = () => Math.max(0, Math.ceil(rows().length / pageSize()) - 1);
+  const currentPage = () => Math.min(page(),lastPage());
+  const visible = createMemo(() => rows().slice(currentPage()*pageSize(),(currentPage()+1)*pageSize()));
   return (
     <column gap={8} minWidth={0}>
       <Heading level={3}>Built-in apps</Heading>
-      <For each={applications}>
-        {item => (
-          <row justify="between" align="center" flexWrap={true} gap={6}>
-            <label id={"settings-status-" + item.id} fontSize={14}
-              color={props.state.failed?.includes(item.id) ? theme().warn : theme().ink}>
-              {item.label + " · " + appStatus(props.state, item.id)}
-            </label>
-            <Show when={canOpenApplication(props.state, item.id)}>
-              <Action id={"settings-run-" + item.id} compact onClick={() => props.request(item.id)}>
-                {"Open " + item.label}
-              </Action>
-            </Show>
-          </row>
-        )}
-      </For>
-      <row>
-        <Action id="settings-runtime-apps" compact onClick={() =>
-          props.request("workspace", { section: "apps" })}>Review apps</Action>
+      <DataTable id="settings-runtime-table" theme={theme().name} rows={visible()}
+        rowHeight={40} height={visible().length*40}
+        onSort={() => {setAscending(value => !value);setPage(0);}}
+        columns={[
+          {key:"name",header:"Application · state",render:row =>
+            <label id={"settings-status-"+String(row().id)} fontSize={14}>{String(row().name)}</label>},
+          {key:"open",header:"Open",sortable:false,render:row =>
+            <Action id={"settings-run-"+String(row().id)} compact
+              disabled={!canOpenApplication(props.state,String(row().id))}
+              onClick={() => props.request(String(row().id))}>
+              {"Open "+(applications.find(app=>app.id===row().id)?.label ?? "app")}
+            </Action>},
+        ]}/>
+      <row gap={8} flexWrap={true}>
+        <Action id="settings-runtime-page-size" compact onClick={() => {setPageSize(value=>value===6?3:6);setPage(0);}}>
+          {pageSize()===6 ? "Show 3 per page" : "Show all 6"}
+        </Action>
+        <Action id="settings-runtime-previous" compact disabled={currentPage()===0} onClick={()=>setPage(currentPage()-1)}>Previous apps</Action>
+        <label id="settings-runtime-page">{"Page "+(currentPage()+1)+" of "+(lastPage()+1)}</label>
+        <Action id="settings-runtime-next" compact disabled={currentPage()>=lastPage()} onClick={()=>setPage(currentPage()+1)}>Next apps</Action>
       </row>
+      <row><Action id="settings-runtime-apps" compact onClick={() =>
+        props.request("workspace", { section: "apps" })}>Review apps</Action></row>
     </column>
   );
+}
+
+function RuntimeDetails(props: PaneProps) {
+  return <column minWidth={0} gap={8}>
+    <label color={theme().ink} width="full">{runtimeLabel(props.state.workspace)}</label>
+    <row align="center" flexWrap={true} gap={8}>
+      <label id="settings-runtime-revision" color={theme().muted}>
+        {"Scene revision " + props.state.workspace?.revision}
+      </label>
+      <Action id="settings-runtime-refresh" compact onClick={() =>
+        props.request("workspace", { section: "settings" })}>Refresh</Action>
+    </row>
+    <Show when={props.state.workspace?.apps.length}>
+      <row align="center" flexWrap={true} gap={8}>
+        <label color={theme().muted}>Session total</label>
+        <label color={theme().ink}>{runningSummary(props.state.workspace?.apps ?? [])}</label>
+      </row>
+    </Show>
+    <row gap={8} flexWrap={true}>
+      <Action id="settings-runtime-control" onClick={() => props.request("workspace", {section:"control"})}>Inspect runtime</Action>
+      <Show when={canOpenApplication(props.state, "files")}>
+        <Action id="settings-runtime-files" onClick={() => props.request("files")}>Check storage</Action>
+      </Show>
+    </row>
+  </column>;
+}
+
+function RuntimePane(props: PaneProps) {
+  const [split, setSplit] = createSignal(false);
+  const [percent, setPercent] = createSignal(35);
+  // These mounted component owners belong to this pane, not either layout.
+  // Switching layout keeps app sorting/paging state and retires drag controls.
+  const details = <RuntimeDetails state={props.state} request={props.request}/>;
+  const apps = <RuntimeApps state={props.state} request={props.request}/>;
+  return <column width="full" minWidth={0} gap={8}>
+    <row><Action id="settings-runtime-split-toggle" compact onClick={()=>setSplit(value=>!value)}>
+      {split() ? "Stack runtime panels" : "Resize runtime panels"}
+    </Action></row>
+    <Show when={split()} fallback={<column width="full" minWidth={0} gap={8}>{details}{apps}</column>}>
+      <Resizable id="settings-runtime-panels" theme={theme().name} percent={percent()} onPercentChange={setPercent}
+        minPercent={20} maxPercent={80} name="Runtime panel width" left={details} right={apps}/>
+    </Show>
+  </column>;
 }
 
 export type ReviewCapability = "storage.app" | "file.picker";
@@ -202,27 +259,7 @@ function MoreSettings(props: SettingsProps) {
               </row>
             </Show>
             <Show when={entry().id === "runtime"}>
-              <label color={theme().ink} width="full">{runtimeLabel(session())}</label>
-              <row align="center" flexWrap={true} gap={8}>
-                <label id="settings-runtime-revision" color={theme().muted}>
-                  {"Scene revision " + session()?.revision}
-                </label>
-                <Action id="settings-runtime-refresh" compact onClick={() =>
-                  props.request("workspace", { section: "settings" })}>Refresh</Action>
-              </row>
-              <Show when={session()?.apps.length}>
-                <row align="center" flexWrap={true} gap={8}>
-                  <label color={theme().muted}>Session total</label>
-                  <label color={theme().ink}>{runningSummary(session()?.apps ?? [])}</label>
-                </row>
-              </Show>
-              <row gap={8} flexWrap={true}>
-                <Action id="settings-runtime-control" onClick={() => go("control")}>Inspect runtime</Action>
-                <Show when={canOpenApplication(props.state, "files")}>
-                  <Action id="settings-runtime-files" onClick={() => props.request("files")}>Check storage</Action>
-                </Show>
-              </row>
-              <RuntimeApps state={props.state} request={props.request} />
+              <RuntimePane state={props.state} request={props.request}/>
             </Show>
             <Show when={entry().id === "services"}>
               <label id="settings-control-status" width="full" color={theme().ink}>
@@ -261,6 +298,11 @@ function MoreSettings(props: SettingsProps) {
 
 export function Settings(props: SettingsProps) {
   const active = () => props.state.workspace?.theme || "dark";
+  function chooseTheme(next: Theme) {
+    // A failed read can leave the fallback theme active. Allow an explicit retry.
+    if (next === active() && !props.state.workspace?.prefsError) return;
+    props.request("appearance", { theme: next });
+  }
   return (
     <row width="full" minWidth={0} flexWrap={true} gap={14} align="start" flexShrink={0}>
       <column width={340} minWidth={224} flexGrow={1} flexShrink={1} gap={14}>
@@ -270,12 +312,14 @@ export function Settings(props: SettingsProps) {
           </label>
           <row gap={6} flexWrap={true}>
             <Action id="theme-dark" primary={active() === "dark"}
-              onClick={() => props.request("appearance", { theme: "dark" })}>Dark</Action>
+              onClick={() => chooseTheme("dark")}>Dark</Action>
             <Action id="theme-light" primary={active() === "light"}
-              onClick={() => props.request("appearance", { theme: "light" })}>Light</Action>
+              onClick={() => chooseTheme("light")}>Light</Action>
           </row>
           <Show when={props.state.workspace?.prefsError}>
-            <label id="appearance-error" color={theme().bad}>Cannot save appearance. Check profile access.</label>
+            <label id="appearance-error" role="alert" width="full" color={theme().bad}>
+              Could not load or save theme preferences. Check your profile and try again.
+            </label>
           </Show>
         </Box>
         <Box title="General">
@@ -287,6 +331,10 @@ export function Settings(props: SettingsProps) {
                   onClick={() => props.request("switch_skin", { skin: choice[0] })}>{choice[1]}</Action>
               )}
             </For>
+            <Show when={props.state.workspace?.platform === "web"}>
+              <Action id="settings-layout-reset" quiet
+                onClick={() => props.request("reset_shell_layout")}>Reset layout</Action>
+            </Show>
           </row>
         </Box>
       </column>

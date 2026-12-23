@@ -124,6 +124,9 @@ pub struct SaveRequest {
 pub struct Exchange {
     providers: BTreeSet<(Subject, Operation, u32)>,
     grants: BTreeSet<(Subject, Subject, Operation, u32)>,
+    // Retain only the last Save v1 approval boundary for each live pair.
+    // A revoke and regrant between Host frames still retires the old offer.
+    save_epochs: HashMap<(Subject, Subject), Uuid>,
     resources: HashMap<ResourceKey, Resource>,
     leases: HashMap<Lease, Access>,
 }
@@ -185,8 +188,10 @@ impl Exchange {
         {
             return Err("feature unavailable for this generation or version".into());
         }
-        self.grants
-            .insert((caller.clone(), provider.clone(), op, version));
+        let inserted = self.grants.insert((caller.clone(), provider.clone(), op, version));
+        if inserted && op == Operation::Save && version == 1 {
+            self.save_epochs.insert((caller.clone(), provider.clone()), Uuid::new_v4());
+        }
         Ok(())
     }
 
@@ -207,6 +212,15 @@ impl Exchange {
                 .contains(&(caller.clone(), provider.clone(), op, version))
     }
 
+    /// Host correlation for the last Save v1 grant or revocation of this
+    /// live pair. Reading it does not imply a current grant.
+    pub fn save_epoch(&self, caller: &Subject, provider: &Subject) -> Option<[u8; 16]> {
+        if !caller.is_live() || !provider.is_live() {
+            return None;
+        }
+        self.save_epochs.get(&(caller.clone(), provider.clone())).map(|epoch| *epoch.as_bytes())
+    }
+
     pub(crate) fn authorize(
         &self,
         caller: &Subject,
@@ -220,8 +234,10 @@ impl Exchange {
     }
 
     pub fn revoke(&mut self, caller: &Subject, provider: &Subject, op: Operation, version: u32) {
-        self.grants
-            .remove(&(caller.clone(), provider.clone(), op, version));
+        let removed = self.grants.remove(&(caller.clone(), provider.clone(), op, version));
+        if removed && op == Operation::Save && version == 1 {
+            self.save_epochs.insert((caller.clone(), provider.clone()), Uuid::new_v4());
+        }
         if version != 1 {
             return;
         }
@@ -484,6 +500,7 @@ impl Exchange {
         self.providers.retain(|(p, _, _)| p != subject);
         self.grants
             .retain(|(c, p, _, _)| c != subject && p != subject);
+        self.save_epochs.retain(|(caller, provider), _| caller != subject && provider != subject);
         self.resources.retain(|k, _| &k.owner != subject);
         self.leases.retain(|_, access| {
             if access.save.as_ref().is_some_and(|(p, _)| p == subject) {

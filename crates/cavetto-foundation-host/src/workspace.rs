@@ -2,11 +2,18 @@
 //! Shell projection and one-shot requests. Package handles, storage paths, task
 //! receipts and installation authority remain in their owning host or provider.
 use super::{
-    storage, Action, Core, HostEvent, Receipt, Runtime, Status, Target, Workspace, APPS, FILES, HOME,
-    READER, SELECTED, SHELL, VIDEO,
+    storage, Action, Core, HostEvent, Receipt, Runtime, Status, Subject, Target, Workspace, APPS,
+    FILES, HOME, READER, SELECTED, SHELL, VIDEO,
 };
 use cavetto_core::app::{validate_declarations, validate_release};
-use cavetto_core::tasks::{SaveError, Snapshot};
+use cavetto_core::execution::{
+    HttpReadReview, HttpResponseData, PendingConfirmedHttpRead, PendingRegisteredHttpRead,
+    RegisteredHttpResource,
+};
+use cavetto_core::{
+    exchange::{Lease, Operation},
+    tasks::{SaveError, Snapshot, TaskId},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::PathBuf};
@@ -69,6 +76,10 @@ pub struct DesktopContext {
     pub catalog_incomplete: bool,
     /// Set by a trusted host capable of distinguishing OS input from RPCs.
     pub provider_access_available: bool,
+    /// Embedded Android Foundation can review its article links with verified native input.
+    pub android_connections_available: bool,
+    /// The bundled iOS workspace can review its built-in article links.
+    pub ios_connections_available: bool,
     /// Preflight for offering an optional role update. Grants no authority.
     pub file_picker_available: bool,
     pub installed: Vec<InstalledSummary>,
@@ -127,6 +138,9 @@ pub enum DesktopRequest {
     },
     ProviderAccess(super::ProviderAccessRequest),
     Reader(super::FeedRequest),
+    Books(super::BooksUpdateRequest),
+    #[cfg(target_os = "android")]
+    AndroidImagesCamera(super::AndroidImagesCameraUpdateRequest),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -193,6 +207,14 @@ fn read_preferences(core: &Core) -> Result<Preferences, String> {
 impl Dashboard {
     pub(super) fn has_native_picker(&self) -> bool {
         self.context.file_picker_available
+    }
+
+    pub(super) fn android_connections(&self) -> bool {
+        self.context.platform == "android" && self.context.android_connections_available
+    }
+
+    pub(super) fn ios_connections(&self) -> bool {
+        self.context.platform == "ios" && self.context.ios_connections_available
     }
 
     pub(super) fn provider_management(&self) -> bool {
@@ -275,7 +297,248 @@ fn result_summary(receipt: &Receipt) -> Value {
     }
 }
 
+/// One pending save bound to the host's registered launch and original task.
+/// Keep this in the trusted host while the private process check is in flight.
+pub struct RegisteredSave<Launch> {
+    launch: Launch,
+    task: TaskId,
+    offer: Lease,
+    approval: [u8; 32],
+}
+
+impl<Launch> std::fmt::Debug for RegisteredSave<Launch> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("RegisteredSave").finish_non_exhaustive()
+    }
+}
+
 impl Workspace {
+    /// Bind the current Save offer to an already registered native launch and
+    /// the original, still-unaccepted task. The trusted host verifies both
+    /// exact subjects against its live launch registry.
+    ///
+    /// This operation only reads authority. It neither accepts the task nor
+    /// consumes the pending offer.
+    pub fn bind_registered_save<Launch>(
+        &mut self,
+        launch: Launch,
+        task: &TaskId,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+    ) -> Option<RegisteredSave<Launch>> {
+        let offer = self.picker.as_ref()?.lease.clone();
+        let approval = self.pending_save_task_approval(task, |caller, provider| {
+            verify_registered(&launch, caller, provider)
+        })?;
+        Some(RegisteredSave {
+            launch,
+            task: task.clone(),
+            offer,
+            approval,
+        })
+    }
+
+    /// Recheck the same offer, original task, and explicit approval through
+    /// the current live registry. Use this in both native challenge callbacks.
+    /// After the verified reply, recheck and consume the offer on the same
+    /// workspace turn as admission, serialized with revocation.
+    pub fn read_registered_save_approval<Launch>(
+        &mut self,
+        binding: &RegisteredSave<Launch>,
+        task: &TaskId,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+    ) -> Option<[u8; 32]> {
+        if task != &binding.task || self.picker.as_ref()?.lease != binding.offer {
+            return None;
+        }
+        self.pending_save_task_approval(task, |caller, provider| {
+            verify_registered(&binding.launch, caller, provider)
+        })
+        .filter(|approval| approval == &binding.approval)
+    }
+
+    fn pending_save_task_approval(
+        &mut self,
+        task: &TaskId,
+        verify_live: impl FnOnce(&Subject, &Subject) -> std::io::Result<()>,
+    ) -> Option<[u8; 32]> {
+        let caller = self.collect_provider().ok()?;
+        let provider = self.mounted_save_recipient(&caller).ok()?;
+        let exchange = self.core.exchange();
+        if !exchange.has_grant(&caller, &provider, Operation::Save, 1) {
+            return None;
+        }
+        let epoch = exchange.save_epoch(&caller, &provider)?;
+        let verify_epoch = |owner: &Subject, receiver: &Subject| {
+            (owner == &caller && receiver == &provider).then_some(epoch)
+        };
+        self.core
+            .tasks()
+            .admission_cursor(&caller, task, &caller, &provider, &verify_epoch)
+            .ok()?;
+        self.read_pending_verified_save_approval(&caller, &provider, verify_live)
+    }
+
+    fn mounted_resource_owner(&self, target: Target) -> Result<&Subject, String> {
+        self.apps
+            .values()
+            .find(|app| app.target == target && app.subject.is_live())
+            .map(|app| &app.subject)
+            .ok_or_else(|| DENIED.into())
+    }
+
+    /// Resolve the current Core owner and Runtime recipient for native
+    /// resource actions on a saved mount target.
+    ///
+    /// The native receiver owns confirmation and read IDs and decides when a
+    /// trusted follow-up may run. This lookup creates no grant or read.
+    ///
+    /// # Errors
+    /// Rejects a stale or retired mount or recipient.
+    pub fn with_mounted_http_resource_context<T>(
+        &self,
+        runtime: &Runtime,
+        target: Target,
+        receive: impl FnOnce(&Core, &Subject, &Subject) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let owner = self.mounted_resource_owner(target)?;
+        let recipient = runtime.subject(target)?;
+        receive(&self.core, owner, recipient)
+    }
+
+    /// Hand the original registration to the native review receiver after the
+    /// caller checks OS input provenance. Returns `None` for local Reader
+    /// requests, which still use [Self::apply_feed_request].
+    ///
+    /// # Errors
+    /// Rejects a changed scene, inactive Reader, retired mount, replaced
+    /// registration, or an error from the native receiver.
+    pub fn with_feed_resource_review<T>(
+        &self,
+        runtime: &Runtime,
+        request: &super::FeedRequest,
+        receive: impl FnOnce(Target, &Core, &Subject, &Subject, &RegisteredHttpResource) -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        let Some((target, caller, revision, source_id)) = request.http_review() else {
+            return Ok(None);
+        };
+        if revision != self.scene.revision() || !self.reader_active() || self.feed.session_only() {
+            return Err(DENIED.into());
+        }
+        self.with_mounted_http_resource_context(runtime, target, |core, owner, recipient| {
+            if caller != owner {
+                return Err(DENIED.into());
+            }
+            let registered = core
+                .registered_http_resource(owner, source_id.parse().map_err(|_| DENIED)?)
+                .map_err(|_| DENIED)?;
+            receive(target, core, owner, recipient, registered)
+        })
+        .map(Some)
+    }
+
+    /// Replace resource candidates for a live, mounted installation. The native
+    /// caller supplies verified keys and exact URLs from its current directory.
+    ///
+    /// # Errors
+    /// Rejects a stale target, an installation without v1, or invalid input.
+    pub fn replace_mounted_http_resource_registrations(
+        &mut self,
+        runtime: &Runtime,
+        target: Target,
+        resources: &[(&str, &str)],
+    ) -> Result<Vec<RegisteredHttpResource>, String> {
+        runtime.subject(target)?;
+        let owner = self.mounted_resource_owner(target)?.clone();
+        self.core
+            .replace_http_resource_registrations(&owner, resources)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Resolve the opaque ID as the current mounted installation, before
+    /// sending a candidate to trusted native approval.
+    ///
+    /// # Errors
+    /// Rejects a stale target, unknown ID or undeclared installation.
+    pub fn mounted_http_resource(
+        &self,
+        runtime: &Runtime,
+        target: Target,
+        source_id: &str,
+    ) -> Result<&RegisteredHttpResource, String> {
+        runtime.subject(target)?;
+        let owner = self.mounted_resource_owner(target)?;
+        self.core
+            .registered_http_resource(owner, source_id.parse().map_err(|_| DENIED)?)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Prepare the current installation and exact resource for a native
+    /// confirmation of one read. Only the trusted native review receiver
+    /// should call this after accepting the mounted review request.
+    ///
+    /// Core uses the mounted installation's Gateway and its existing
+    /// HostLocked decision. The application VM, registration and input event
+    /// cannot supply that decision. Keep the registration ID with the review
+    /// and resolve it again before accepting approval.
+    ///
+    /// # Errors
+    /// Rejects stale or unregistered mounts and missing or mismatched upstream grants.
+    pub fn review_mounted_http_resource(
+        &self,
+        runtime: &Runtime,
+        target: Target,
+        source_id: &str,
+    ) -> Result<(Subject, RegisteredHttpResource, HttpReadReview), String> {
+        runtime.subject(target)?;
+        let owner = self.mounted_resource_owner(target)?;
+        let resource = self
+            .core
+            .registered_http_resource(owner, source_id.parse().map_err(|_| DENIED)?)
+            .map_err(|error| error.to_string())?;
+        let review = self
+            .core
+            .review_http_read(owner, resource.exact_url())
+            .map_err(|error| error.to_string())?;
+        Ok((owner.clone(), resource.clone(), review))
+    }
+
+    /// Accept an already dispatched read from native approval and retain its
+    /// original registration and recipient VM for a later host turn.
+    ///
+    /// # Errors
+    /// Rejects a stale VM, a changed registration or a pending read for another owner.
+    pub fn bind_mounted_http_read(
+        &self,
+        runtime: &Runtime,
+        target: Target,
+        source_id: &str,
+        pending: PendingConfirmedHttpRead,
+    ) -> Result<PendingRegisteredHttpRead, String> {
+        let receiver = runtime.subject(target)?;
+        let owner = self.mounted_resource_owner(target)?;
+        let registration_id = source_id.parse().map_err(|_| DENIED)?;
+        self.core
+            .bind_registered_http_read(owner, receiver, registration_id, pending)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Return raw response data to the trusted caller on its original host turn.
+    ///
+    /// # Errors
+    /// Rejects a stale VM, a changed registration, and retired approval.
+    pub fn try_take_mounted_http_read(
+        &self,
+        runtime: &Runtime,
+        target: Target,
+        pending: &mut PendingRegisteredHttpRead,
+    ) -> Result<Option<HttpResponseData>, String> {
+        let receiver = runtime.subject(target)?;
+        let owner = self.mounted_resource_owner(target)?;
+        self.core
+            .try_take_registered_http_read(owner, receiver, pending)
+            .map_err(|error| error.to_string())
+    }
+
     /// The installed catalog is only projected while this section is visible.
     pub fn apps_visible(&self) -> bool {
         self.dashboard.section == Section::Apps
@@ -334,11 +597,14 @@ impl Workspace {
             && previous.manager_available == current.manager_available
             && previous.control_available == current.control_available
             && previous.provider_access_available == current.provider_access_available
+            && previous.android_connections_available == current.android_connections_available
+            && previous.ios_connections_available == current.ios_connections_available
             && previous.file_picker_available == current.file_picker_available
             && previous.platform == current.platform
         {
             return Ok(());
         }
+        if !current.provider_access_available { self.books_update_review = None; }
         if previous.provider_access_available != current.provider_access_available
             || previous.file_picker_available != current.file_picker_available
         {
@@ -370,6 +636,13 @@ impl Workspace {
         event: &HostEvent,
         action: &Action,
     ) -> Result<Option<DesktopRequest>, String> {
+        #[cfg(target_os = "android")]
+        if let Some(request) = self.images_camera_update_request(owner, event, action)? {
+            return Ok(Some(DesktopRequest::AndroidImagesCamera(request)));
+        }
+        if let Some(request) = self.books_update_request(owner, event, action)? {
+            return Ok(Some(DesktopRequest::Books(request)));
+        }
         if let Some(request) = self.reader_request(owner, event, action)? {
             return Ok(Some(DesktopRequest::Reader(request)));
         }
@@ -680,3 +953,223 @@ impl Workspace {
         value
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod resource_review_tests {
+    use super::*;
+    use cavetto_core::{execution::ConfirmedReadError, package::ResourceReview, storage::StorageSpaces};
+    use std::time::Duration;
+
+    #[test]
+    fn mounted_review_uses_the_installed_owners_existing_host_lock() -> Result<(), String> {
+        const EXACT: &str = "https://review.example.invalid/registered?one-shot=1";
+        let profile = tempfile::tempdir().unwrap();
+        let spaces = StorageSpaces::unified(profile.path());
+        {
+            let mut core = Core::open_spaces(spaces.clone())?;
+            let mut manifest = crate::bundled_manifest(APPS[READER])?;
+            manifest.version += 1;
+            manifest.resource_review = Some(ResourceReview::V1);
+            let bytes = manifest.pack(b"isolated mounted review fixture")?;
+            core.import_package(&bytes, &crate::sha256_hex(&bytes))?;
+        }
+
+        let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+        let mut workspace = Workspace::start_with_spaces(
+            &mut runtime,
+            crate::permissions::dashboard_sources(),
+            spaces,
+        )?;
+        let mounted = &workspace.apps[&READER];
+        let target = mounted.target;
+        let owner = mounted.subject.clone();
+        let other = workspace.apps[&crate::BOARD].subject.clone();
+        let registrations = workspace.replace_mounted_http_resource_registrations(
+            &runtime,
+            target,
+            &[("local-candidate", EXACT)],
+        )?;
+        let source_id = registrations[0].id().to_string();
+        let denied = ConfirmedReadError::Denied.to_string();
+
+        assert_eq!(
+            workspace.review_mounted_http_resource(&runtime, target, &source_id).unwrap_err(),
+            denied
+        );
+        // Isolated trusted Gateway fixture. Workspace has no grant-writing path.
+        let scope = |host: &str| {
+            serde_json::from_value(json!({"kind":"host_locked","hosts":[host]})).unwrap()
+        };
+        workspace
+            .core
+            .gateway(&other)?
+            .grant(other.generation(), "network.http", scope("review.example.invalid"))?;
+        assert_eq!(
+            workspace.review_mounted_http_resource(&runtime, target, &source_id).unwrap_err(),
+            denied
+        );
+        let gateway = workspace.core.gateway(&owner)?;
+        gateway.grant(owner.generation(), "network.http", scope("another.example.invalid"))?;
+        assert_eq!(
+            workspace.review_mounted_http_resource(&runtime, target, &source_id).unwrap_err(),
+            denied
+        );
+
+        gateway.grant(owner.generation(), "network.http", scope("review.example.invalid"))?;
+        let (reviewed_owner, registered, review) =
+            workspace.review_mounted_http_resource(&runtime, target, &source_id)?;
+        assert_eq!(reviewed_owner, owner);
+        assert_ne!(&reviewed_owner, runtime.subject(target)?);
+        assert_eq!(registered.id(), registrations[0].id());
+        assert_eq!(registered.exact_url(), EXACT);
+        assert_eq!(review.resource(), EXACT);
+        drop(review);
+        assert_eq!(gateway.permissions().generation_handle_count(owner.generation()), 0);
+        workspace.close(&mut runtime);
+        Ok(())
+    }
+}
+
+
+#[cfg(test)]
+mod registered_save_tests {
+    use super::*;
+    use crate::{
+        permissions::{dashboard_sources, gesture},
+        BOARD,
+    };
+    use std::{io, sync::Arc, time::Duration};
+
+    #[test]
+    fn managed_binding_requires_the_original_task_offer_and_live_approval() -> Result<(), String> {
+        let profile = tempfile::tempdir().unwrap();
+        let home = profile.path().join("home");
+        let mut runtime = Runtime::new(profile.path().into(), Duration::from_secs(30))?;
+        let mut workspace = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+        workspace.set_desktop_context(
+            &mut runtime,
+            DesktopContext {
+                platform: "linux".into(),
+                provider_access_available: true,
+                ..DesktopContext::default()
+            },
+        )?;
+        workspace.open_section(Section::Apps)?;
+        workspace.publish(&mut runtime)?;
+        let original_caller = workspace.apps[&BOARD].subject.clone();
+        let original_provider = workspace.apps[&FILES].subject.clone();
+        let verify_pair = |caller: &Subject, provider: &Subject| -> io::Result<()> {
+            if caller == &original_caller && provider == &original_provider {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        };
+        for change in ["revoke", "allow", "confirm"] {
+            let event = gesture(
+                &workspace,
+                &format!("provider-save-{change}"),
+                json!({"action":"provider_access", "capability":"save", "change":change}),
+            );
+            workspace.dispatch(&mut runtime, &[event])?;
+            let Some(DesktopRequest::ProviderAccess(review)) = workspace.take_desktop_request()
+            else {
+                return Err("missing Save approval gesture".into());
+            };
+            if review.confirms_save() {
+                workspace.confirm_save_with_live_subjects(&mut runtime, review, verify_pair)?;
+            } else {
+                workspace.apply_provider_access(&mut runtime, review)?;
+            }
+        }
+
+        workspace.open_section(Section::Home)?;
+        let article = workspace.articles[0].id.clone();
+        workspace.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
+        workspace.apply(&mut runtime, BOARD, Action::SaveAs { id: article.clone() })?;
+
+        let epoch = workspace
+            .core
+            .exchange()
+            .save_epoch(&original_caller, &original_provider)
+            .ok_or("missing Save authorization")?;
+        let verify_epoch = |caller: &Subject, provider: &Subject| {
+            verify_pair(caller, provider).ok().map(|()| epoch)
+        };
+        let original = workspace.core.tasks().reserve_admission(
+            &original_caller, &original_provider, &verify_epoch,
+        )?;
+        let other = workspace.core.tasks().reserve_admission(
+            &original_caller, &original_provider, &verify_epoch,
+        )?;
+        let registered = Arc::new(());
+        let verify_launch = |observed: &Arc<()>, caller: &Subject, provider: &Subject| {
+            if !Arc::ptr_eq(observed, &registered) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            verify_pair(caller, provider)
+        };
+        let binding = workspace
+            .bind_registered_save(Arc::clone(&registered), &original, verify_launch)
+            .ok_or("missing registered Save binding")?;
+        let approval = workspace
+            .read_confirmed_save_approval(&original_caller, &original_provider)
+            .ok_or("missing explicit approval")?;
+        assert_eq!(
+            workspace.read_registered_save_approval(&binding, &original, verify_launch),
+            Some(approval),
+        );
+        assert_eq!(
+            workspace.read_registered_save_approval(&binding, &other, verify_launch),
+            None,
+        );
+        let replacement = Arc::new(());
+        assert!(workspace
+            .read_registered_save_approval(&binding, &original, |observed, caller, provider| {
+                if !Arc::ptr_eq(observed, &replacement) {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                verify_pair(caller, provider)
+            })
+            .is_none());
+
+        workspace.apply(&mut runtime, FILES, Action::Cancel)?;
+        workspace.apply(&mut runtime, BOARD, Action::SaveAs { id: article })?;
+        assert_eq!(
+            workspace.read_pending_verified_save_approval(
+                &original_caller, &original_provider, verify_pair,
+            ),
+            Some(approval),
+        );
+        assert!(workspace
+            .read_registered_save_approval(&binding, &original, |_, _, _| {
+                panic!("a replaced offer must not reach native launch verification")
+            })
+            .is_none());
+
+        let current = workspace
+            .bind_registered_save(replacement, &other, |_, caller, provider| {
+                verify_pair(caller, provider)
+            })
+            .ok_or("missing binding for the new offer")?;
+        let exchange = workspace.core.exchange();
+        exchange.revoke(&original_caller, &original_provider, Operation::Save, 1);
+        exchange.grant(&original_caller, &original_provider, Operation::Save, 1)?;
+        assert!(workspace
+            .read_registered_save_approval(&current, &other, |_, caller, provider| {
+                verify_pair(caller, provider)
+            })
+            .is_none());
+        assert!(workspace.picker.is_some() && !workspace.saving());
+        assert!(!home.join("Documents").exists());
+        assert!(!home.join("Archive").exists());
+        assert!(workspace.core.tasks().history(&original_provider)?.is_empty());
+        workspace.close(&mut runtime);
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[cfg(test)]
+#[path = "workspace_save_revocation_tests.rs"]
+mod workspace_save_revocation_tests;

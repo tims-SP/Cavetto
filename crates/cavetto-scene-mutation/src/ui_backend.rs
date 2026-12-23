@@ -119,6 +119,8 @@ pub struct UiInputRequest {
 }
 
 pub struct UiDispatchResult {
+    /// Private recording data: exact events sent to the JS sink, never an RPC receipt.
+    pub delivered_events: Vec<crate::contract::HostEvent>,
     pub resolved_point: Option<[f32; 2]>,
     pub routed_node_id: Option<u64>,
     pub routed_public_id: Option<String>,
@@ -136,6 +138,8 @@ pub struct UiInputJob {
     pub permit: UiInputPermit,
     pub req: UiInputRequest,
     pub generation: u64,
+    /// Optional per-job sink for trusted context carried by an injected input.
+    pub sink: Option<Arc<dyn UiEventSink>>,
     pub reply: Sender<Result<UiDispatchResult, String>>,
 }
 
@@ -518,8 +522,22 @@ fn usable_controls(
         })
 }
 
-/// Sink used by any UI backend to deliver captured event chains back into the active app runtime.
+/// The first drawn frame containing current, visible Scene content for one window start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowFirstFrame {
+    pub generation: u64,
+    pub scene_revision: u64,
+}
+
+/// Sink used by any UI backend to report window and input events to its host.
 pub trait UiEventSink: Send + Sync {
+    /// Optional one-shot startup receipt from the window opened with this sink.
+    /// Bind a distinct sink per attempt. The callback runs inline and must
+    /// not block or re-enter the backend. Revalidate the generation before
+    /// acting on a frame. This is draw completion, not display scanout.
+    /// Synchronous setup errors are still returned by `run_window`.
+    fn window_start_finished(&self, _result: Result<WindowFirstFrame, String>) {}
+
     /// Request a window's own Find UI. The backend retains the raw key and
     /// modifiers. This is never a click or a user grant. Only an explicitly
     /// interested window consumes the shortcut, all other sinks decline.
@@ -552,6 +570,20 @@ pub trait UiEventSink: Send + Sync {
 /// Backend-neutral UI Surface/Window/Capture host contract implemented by `RuneUiBackend`
 /// (and replaceable by alternative backends without changing `cavetto-core` or `cavetto-dev-host`).
 pub trait UiBackendHost: Send + Sync {
+    /// The backend implements a window-bound picker. Actual presentation
+    /// still requires a fresh, visible native gesture on that window.
+    #[cfg(target_os = "ios")]
+    fn has_ios_presenter(&self) -> bool { false }
+
+    /// Main-thread iOS presenter borrowed from this backend's mounted anchor.
+    /// `live` is the Host's owner/session/generation/mount guard; cancellation
+    /// is invoked on explicit retirement, never merely on in_window=false.
+    #[cfg(target_os = "ios")]
+    fn request_ios_presenter(&self, _generation:u64, _revision:u64,
+        _live:Arc<dyn Fn()->bool+Send+Sync>, _cancel:Arc<dyn Fn()+Send+Sync>,
+        _action:Box<dyn FnOnce(Result<*mut std::ffi::c_void,String>)+Send>) -> Result<(),String> {
+        Err("iOS presenter not connected".into())
+    }
     fn identity(&self) -> UiBackendIdentity;
 
     fn capture_frame_png(&self) -> Result<Vec<u8>, String>;

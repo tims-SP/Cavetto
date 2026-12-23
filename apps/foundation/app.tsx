@@ -61,6 +61,7 @@ export function start<T>(
     state: () => T,
     request: (action: string, data?: Record<string, unknown>) => void,
   ) => RenderResult,
+  handlers: Readonly<Record<string, (value: unknown) => unknown>> = {},
 ) {
   const [state, setState] = createSignal<T>(initial as Exclude<T, Function>);
   let pending: PendingAction = null;
@@ -78,7 +79,11 @@ export function start<T>(
       setState(message.value as Exclude<T, Function>);
       return "null";
     }
-    if (message.type !== "drain") throw Error("Invalid message");
+    if (message.type !== "drain") {
+      const handler = Object.hasOwn(handlers, message.type) ? handlers[message.type] : undefined;
+      if (!handler) throw Error("Invalid message");
+      return JSON.stringify(handler(message.value)) ?? "null";
+    }
     const action = pending;
     pending = null;
     return JSON.stringify(action) ?? "null";

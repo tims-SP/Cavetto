@@ -911,6 +911,7 @@ dependencies = [
  "cavetto-install",
  "cavetto-scene-mutation",
  "ring",
+ "rustix",
  "same-file",
  "serde",
  "serde_json",
@@ -950,6 +951,7 @@ dependencies = [
 name = "cavetto-dev-host"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "anyhow",
  "async-channel",
  "base64 0.22.1",
@@ -1051,6 +1053,7 @@ dependencies = [
  "image",
  "jni",
  "log",
+ "ring",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1065,8 +1068,6 @@ dependencies = [
  "pulldown-cmark",
  "roxmltree",
  "scraper",
- "serde",
- "serde_json",
  "unicode-segmentation",
  "zip",
 ]
@@ -1193,6 +1194,7 @@ dependencies = [
 name = "cavetto-rune-web-host"
 version = "0.1.0"
 dependencies = [
+ "cavetto-host-books",
  "cavetto-host-feeds",
  "cavetto-host-video",
  "cavetto-motion",

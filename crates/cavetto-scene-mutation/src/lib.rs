@@ -329,6 +329,7 @@ struct SceneData {
     // but never crosses serialization or a fresh producer/listener registration.
     producer: Arc<()>,
     input_bindings: BTreeMap<u64, Arc<()>>,
+    drag_bindings: BTreeMap<u64, Arc<()>>,
     nodes: BTreeMap<u64, Arc<SceneNode>>,
     root: Option<u64>,
     operations: usize,
@@ -455,6 +456,7 @@ impl SceneData {
         while let Some(id) = stack.pop() {
             if let Some(node) = self.nodes.remove(&id) {
                 self.input_bindings.remove(&id);
+                self.drag_bindings.remove(&id);
                 if let Some(group_id) = self.motion_groups.unbind(id) {
                     self.push_motion_log(Some(id), MotionOp::RetireGroup { group_id });
                 }
@@ -481,6 +483,14 @@ impl SceneData {
     fn apply(&mut self, mutation: &Mutation) -> Result<(), String> {
         match mutation {
             Mutation::Event { id, event, enabled }
+            | Mutation::EventV2 { id, event, enabled, .. } if event == "drag" => {
+                if *enabled {
+                    self.drag_bindings.insert(*id, Arc::new(()));
+                } else {
+                    self.drag_bindings.remove(id);
+                }
+            }
+            Mutation::Event { id, event, enabled }
             | Mutation::EventV2 { id, event, enabled, .. }
                 if event == "input"
                     || (event == "click" && self.nodes.get(id).is_some_and(|node| {
@@ -495,8 +505,10 @@ impl SceneData {
                 }
             }
             Mutation::Remove { id, .. } | Mutation::Insert { id, .. } => {
-                if let Some(binding) = self.input_bindings.get_mut(id) {
-                    *binding = Arc::new(());
+                for bindings in [&mut self.input_bindings, &mut self.drag_bindings] {
+                    if let Some(binding) = bindings.get_mut(id) {
+                        *binding = Arc::new(());
+                    }
                 }
             }
             _ => {}

@@ -76,6 +76,10 @@ interface CommandProps {
   id?: string | undefined;
   items?: CommandItem[] | undefined;
   placeholder?: string | undefined;
+  /** Prefer the search field when a containing dialog opens. */
+  autoFocus?: boolean | undefined;
+  /** The owner may close its dialog; inline commands clear the search. */
+  onCancel?: (() => void) | undefined;
 }
 
 interface MenuItem {
@@ -110,7 +114,7 @@ export function Collapsible(props: CollapsibleProps) {
   };
   return (
     <column id={props.id} gap={4}>
-      <button variant="ghost" onClick={toggle}>{props.title || "Toggle"}</button>
+      <button variant="ghost" expanded={isOpen()} onClick={toggle}>{props.title || "Toggle"}</button>
       <Show when={isOpen() === true}>{props.children}</Show>
     </column>
   );
@@ -202,14 +206,14 @@ export function Select(props: SelectProps) {
               {currentLabel() + " ⌄"}
           </Button>
         }>
-        <For each={options()}>
-          {(opt: SelectOption) => (
-            <Button id={props.id ? `${props.id}-option-${optionValue(opt)}` : undefined}
-              role="option" theme={props.theme} name={optionLabel(opt)}
-              selected={value() === optionValue(opt)} disabled={optionDisabled(opt)}
-              variant={value() === optionValue(opt) ? "default" : "ghost"}
-              onClick={() => choose(opt)}>
-              {(value() === optionValue(opt) ? "✓ " : "") + optionLabel(opt)}
+        <For each={options()} keyed={optionValue}>
+          {option => (
+            <Button id={props.id ? `${props.id}-option-${optionValue(option())}` : undefined}
+              role="option" theme={props.theme} name={optionLabel(option())}
+              selected={value() === optionValue(option())} disabled={optionDisabled(option())}
+              variant={value() === optionValue(option()) ? "default" : "ghost"}
+              onClick={() => choose(option())}>
+              {(value() === optionValue(option()) ? "✓ " : "") + optionLabel(option())}
             </Button>
           )}
         </For>
@@ -237,19 +241,48 @@ export function Combobox(props: SelectProps) {
 /** UI Kit primitive for the `Command` component. */
 export function Command(props: CommandProps) {
   const [search, setSearch] = createSignal("");
+  const [current, setCurrent] = createSignal<CommandItem>();
+  const fallback = createUniqueId();
+  const id = () => props.id ?? `command-${fallback}`;
   const items = createMemo(() => {
     const q = search().toLowerCase();
-    return (props.items || []).filter((it: CommandItem) => it.label.toLowerCase().includes(q));
+    return (props.items ?? []).filter(it => it.label.toLowerCase().includes(q));
   });
+  const active = createMemo(() => items().find(it => it === current()) ?? items()[0]);
+  function choose(item: CommandItem | undefined) {
+    if (item && items().includes(item)) item.onSelect?.();
+  }
+  function command(event: { key?: string }) {
+    const list = items();
+    if (event.key === "escape") {
+      setSearch("");
+      setCurrent(undefined);
+      props.onCancel?.();
+    } else if (event.key === "enter") {
+      choose(active());
+    } else if (list.length && (event.key === "up" || event.key === "down")) {
+      const index = list.findIndex(item => item === active());
+      setCurrent(list[(index + (event.key === "up" ? -1 : 1) + list.length) % list.length]);
+    }
+  }
   return (
-    <column id={props.id} role="listbox" gap={6} borderColor={themes.dark.border} borderWidth={1} radius={8} padding={8}>
-      <input value={search()} placeholder={props.placeholder || "Type a command..."} onInput={(ev: { value?: string; text?: string }) => setSearch(ev.value ?? ev.text ?? "")} />
-      <scroll maxHeight={180}>
+    <column id={id()} gap={6} borderColor={themes.dark.border} borderWidth={1} radius={8} padding={8}>
+      <input id={`${id()}-input`} role="textbox" name={props.placeholder || "Search commands"}
+        data-command-input={true} autoFocus={props.autoFocus}
+        value={search()} placeholder={props.placeholder || "Type a command..."}
+        onCommand={command}
+        onInput={(ev: { value?: string; text?: string }) => {
+          setSearch(ev.value ?? ev.text ?? "");
+          setCurrent(undefined);
+        }} />
+      <scroll id={`${id()}-list`} role="listbox" name="Commands" maxHeight={180}>
         <For each={items()}>
           {(it: CommandItem) => (
-            <button variant="ghost" onClick={() => it.onSelect?.()}>{it.label}</button>
+            <Button role="option" name={it.label} selected={active() === it}
+              variant={active() === it ? "secondary" : "ghost"} onClick={() => choose(it)}>{it.label}</Button>
           )}
         </For>
+        <Show when={items().length === 0}><label>No commands found</label></Show>
       </scroll>
     </column>
   );

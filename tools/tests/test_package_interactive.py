@@ -73,6 +73,20 @@ class InteractivePackageTests(unittest.TestCase):
         (self.snippet.parent / "nested").mkdir()
         (self.snippet.parent / "nested/util.js").write_text("export const ready = true;")
 
+    def test_windows_unicode_package_and_missing_host(self):
+        out = self.root / "安装 空格 !"
+        stage("windows", out, self.root)
+        script = (out / "run-interactive.bat").read_bytes()
+        self.assertIn(b"setlocal DisableDelayedExpansion\r\n", script)
+        self.assertIn(b'"%~dp0cavetto-dev-host.exe"', script)
+        self.assertIn(b'"%~dp0dist\\%bundle%.debug.js"', script)
+        self.assertTrue(script.endswith(b"exit /b %errorlevel%\r\n"))
+        (self.root / "target/release/cavetto-dev-host.exe").unlink()
+        failed = self.root / "缺失 host"
+        with self.assertRaisesRegex(FileNotFoundError, "cavetto-dev-host.exe"):
+            stage("windows", failed, self.root)
+        self.assertFalse(failed.exists())
+
     def test_all_launchers_have_their_runtime_and_verified_sources(self):
         for target, launcher, host in (
                 ("linux", "run-interactive.sh", "cavetto-dev-host"),

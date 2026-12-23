@@ -1,5 +1,5 @@
 // Spec: docs/ui-kit/README.md (CON-UI-KIT, CTR-UIK-ARCH-0.1, CTR-UIK-ADAPT-0.1)
-import { createMemo, createSignal, flush as solidFlush, Show } from "solid-js";
+import { createMemo, createSignal, flush as solidFlush, onCleanup, Show } from "solid-js";
 import { themes } from "../../packages/ui-kit/tokens.js";
 declare global {
   var __cavettoInspectorPublish: ((name: string, state: unknown) => void) | undefined;
@@ -34,12 +34,21 @@ import {
 
 type ThemeName = "dark" | "light";
 
+const AUDIT_PAGE_SIZE = 10;
+
 const AUDIT_ROWS = Array.from({ length: 60 }, (_, i: number) => ({
   id: `row-${i + 1}`,
   seq: String(i + 1),
   event: i % 3 === 0 ? "settings.saved" : i % 3 === 1 ? "capability.eval" : "network.egress",
   status: i % 5 === 0 ? "retried" : "ok",
 }));
+
+export function auditPage<T>(rows: readonly T[], requestedPage: number): { page: number; totalPages: number; rows: T[] } {
+  const totalPages = Math.ceil(rows.length / AUDIT_PAGE_SIZE);
+  const page = Math.max(1, Math.min(requestedPage, totalPages));
+  const start = (page - 1) * AUDIT_PAGE_SIZE;
+  return { page, totalPages, rows: rows.slice(start, start + AUDIT_PAGE_SIZE) };
+}
 
 export default function App() {
   const [theme, setTheme] = createSignal<ThemeName>("dark");
@@ -74,6 +83,14 @@ export default function App() {
     });
   }
 
+  function clearSavedOnEdit(changed: boolean): { saveState?: string } {
+    if (changed && saveState() === "saved") {
+      setSaveState("idle");
+      return { saveState: "idle" };
+    }
+    return {};
+  }
+
   function handleSave(isRetry = false) {
     // Fault-injection & retry demo: first save hits simulated transient fault unless override/retry clears it.
     const injectFirstFault = globalThis.__cavettoFaultMode !== "disabled" && retryCount() === 0 && !isRetry;
@@ -100,6 +117,32 @@ export default function App() {
     syncInspector({ attachmentName: "config-backup.json" });
   }
 
+  function receiveAttachment(message: unknown): string {
+    if (activeTab() !== "settings" || !message || typeof message !== "object" ||
+        !("type" in message) || message.type !== "file.drop" ||
+        !("name" in message) || typeof message.name !== "string" || !message.name ||
+        message.name.length > 255 || message.name === "." || message.name === ".." ||
+        /[\/\\:\p{Cc}\p{Cf}]/u.test(message.name) ||
+        !("bytes" in message) || !Array.isArray(message.bytes) ||
+        !message.bytes.length || message.bytes.length > 64 * 1024 ||
+        message.bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) return "false";
+
+    setAttachmentName(message.name);
+    solidFlush();
+    return "true";
+  }
+
+  if (Reflect.get(globalThis, "__cavettoReceive") === undefined &&
+      Reflect.defineProperty(globalThis, "__cavettoReceive", {
+        value:receiveAttachment, configurable:true, writable:true,
+      })) {
+    onCleanup(() => {
+      if (Reflect.get(globalThis, "__cavettoReceive") === receiveAttachment) {
+        Reflect.deleteProperty(globalThis, "__cavettoReceive");
+      }
+    });
+  }
+
   function handleProbeCamera() {
     if (typeof globalThis.__cavettoCapabilityCall === "function") {
       const res = globalThis.__cavettoCapabilityCall("media.camera", "probe", {});
@@ -114,7 +157,14 @@ export default function App() {
   globalThis.__cavettoAppDrive = (cmd: string, arg?: unknown) => {
     if (cmd === "tab") setActiveTab(String(arg));
     else if (cmd === "theme") setTheme(arg === "light" ? "light" : "dark");
-    else if (cmd === "endpoint") setEndpoint(String(arg));
+    else if (cmd === "endpoint") {
+      const value = String(arg);
+      const edited = clearSavedOnEdit(value !== endpoint());
+      setEndpoint(value);
+      solidFlush();
+      syncInspector({ ...edited, endpoint: value });
+      return;
+    }
     else if (cmd === "reset_fault") { setSaveState("idle"); setRetryCount(0); }
     solidFlush();
     syncInspector();
@@ -123,6 +173,7 @@ export default function App() {
   syncInspector();
   const t = createMemo(() => themes[theme()] ?? themes.dark);
   const sortedRows = createMemo(() => (sortAsc() ? AUDIT_ROWS : [...AUDIT_ROWS].reverse()));
+  const visibleAudit = createMemo(() => auditPage(sortedRows(), page()));
 
   return (
     <column
@@ -190,7 +241,7 @@ export default function App() {
                   id="endpoint-input"
                   value={endpoint()}
                   placeholder="https://..."
-                  onInput={(v: string) => { setEndpoint(v); syncInspector({ endpoint: v }); }}
+                  onInput={(v: string) => { const edited = clearSavedOnEdit(v !== endpoint()); setEndpoint(v); syncInspector({ ...edited, endpoint: v }); }}
                 />
               </Field>
               <row gap={12} align="center">
@@ -198,13 +249,13 @@ export default function App() {
                   id="telemetry-check"
                   label="Emit Structured Evidence"
                   checked={telemetry()}
-                  onCheckedChange={(v: boolean) => { setTelemetry(v); syncInspector({ telemetry: v }); }}
+                  onCheckedChange={(v: boolean) => { const edited = clearSavedOnEdit(v !== telemetry()); setTelemetry(v); syncInspector({ ...edited, telemetry: v }); }}
                 />
                 <Switch
                   id="auto-retry-switch"
                   label="Auto Retry"
                   checked={autoRetry()}
-                  onCheckedChange={(v: boolean) => { setAutoRetry(v); syncInspector({ autoRetry: v }); }}
+                  onCheckedChange={(v: boolean) => { const edited = clearSavedOnEdit(v !== autoRetry()); setAutoRetry(v); syncInspector({ ...edited, autoRetry: v }); }}
                 />
               </row>
               <row gap={8} align="center">
@@ -215,7 +266,7 @@ export default function App() {
                     { value: "staging", label: "Staging" },
                     { value: "production", label: "Production" },
                   ]}
-                  onValueChange={(v: string) => { setSelectedEnv(v); syncInspector({ selectedEnv: v }); }}
+                  onValueChange={(v: string) => { const edited = clearSavedOnEdit(v !== selectedEnv()); setSelectedEnv(v); syncInspector({ ...edited, selectedEnv: v }); }}
                 />
                 <Attachment
                   id="attach-file-btn"
@@ -263,10 +314,14 @@ export default function App() {
                 { key: "event", header: "Event" },
                 { key: "status", header: "Outcome" },
               ]}
-              rows={sortedRows()}
+              rows={visibleAudit().rows}
               onSort={() => setSortAsc((a) => !a)}
             />
-            <Pagination id="audit-pagination" page={page()} totalPages={6} onPageChange={setPage} />
+            <Show when={visibleAudit().totalPages === 0}>
+              <label id="audit-empty">No audit records</label>
+            </Show>
+            <Pagination id="audit-pagination" page={visibleAudit().page}
+              totalPages={visibleAudit().totalPages} onPageChange={setPage} />
           </column>
           <column width={260} gap={8}>
             <Card id="chart-card" theme={theme()} title="Frame & JSI Latency">
@@ -315,8 +370,9 @@ export default function App() {
             onClick={() => {
               setSaveState("idle");
               setRetryCount(0);
+              setSelectedEnv("staging");
               setDialogOpen(false);
-              syncInspector({ saveState: "idle", retryCount: 0 });
+              syncInspector({ saveState: "idle", retryCount: 0, selectedEnv: "staging" });
             }}
           >
             Confirm Reset

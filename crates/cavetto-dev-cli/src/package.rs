@@ -116,6 +116,11 @@ pub(super) fn profile(path: Option<&Path>) -> Result<Core> {
     Ok(Core::open_apps(&root)?)
 }
 
+// Local packages and registry downloads share Core's installation transaction.
+pub(super) fn install(core: &mut Core, bytes: &[u8], key: &[u8]) -> Result<app::AppInfo> {
+    Ok(core.import_app(bytes, key)?)
+}
+
 fn status(core: &Core, state: InstallStatus) -> Result<Value> {
     let mut value = serde_json::to_value(&state)?;
     if state.installed {
@@ -147,7 +152,7 @@ pub(super) fn run(command: &Command) -> Result<Value> {
                 let review = core.review_app_repair(&bytes, &key)?;
                 core.repair_app(review, &bytes, &key)?
             } else {
-                core.import_app(&bytes, &key)?
+                install(&mut core, &bytes, &key)?
             };
             serde_json::to_value(info)?
         }

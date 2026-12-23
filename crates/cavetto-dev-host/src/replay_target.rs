@@ -107,6 +107,26 @@ impl ReplayWorkerState {
         Ok((hash, rev, providers, scene_summary))
     }
 
+    fn inspect_scene(&self) -> Result<Value, String> {
+        let scene = self.runtime.scene(self.target)?;
+        // Match the object inspector's 100-entry / 2,048-character page bounds.
+        // This is a private read-only projection, never part of exported traces.
+        let mut truncated = scene.nodes().len() > 100;
+        let mut bounded = |value: &str| {
+            if value.chars().count() > 2048 { truncated = true; }
+            value.chars().take(2048).collect::<String>()
+        };
+        let nodes = scene.nodes().iter().take(100).map(|(id,node)| {
+            json!({"id":id,"kind":format!("{:?}",node.kind),
+                "name":bounded(&node.name),"data":bounded(&node.data),
+                "publicId":node.attrs.get("id").and_then(Value::as_str).map(&mut bounded),
+                "children":node.children.iter().take(100).collect::<Vec<_>>()})
+        }).collect::<Vec<_>>();
+        truncated |= scene.nodes().values().take(100).any(|node|node.children.len()>100);
+        Ok(json!({"rootId":scene.root_id(),"revision":scene.revision(),
+            "totalNodes":scene.nodes().len(),"nodes":nodes,"truncated":truncated}))
+    }
+
     fn build_summary(&mut self) -> Value {
         match self.compute_hash() {
             Ok((state_hash, rev, providers, scene_summary)) => json!({
@@ -160,19 +180,20 @@ impl ReplayWorkerState {
                 } else {
                     vec![entry.payload.clone()]
                 };
-                if !raw_events.is_empty() {
-                    let current_rev = self.runtime.scene(self.target)?.revision();
-                    let mut events = Vec::with_capacity(raw_events.len());
-                    for item in raw_events {
-                        if let Ok(mut ev) = serde_json::from_value::<HostEvent>(item) {
-                            ev.scene_revision = current_rev;
-                            events.push(ev);
-                        }
-                    }
-                    if !events.is_empty() {
-                        self.runtime.dispatch(self.target, &events)?;
-                    }
+                if raw_events.is_empty() {
+                    return Err("INVALID_REPLAY_INPUT: HostInput requires a nonempty captured event batch".into());
                 }
+                // Validate the whole captured batch before dispatch. An audit summary
+                // is not executable input, and a malformed tail must not execute a prefix.
+                let mut events = raw_events.into_iter().map(|item| {
+                    serde_json::from_value::<HostEvent>(item)
+                        .map_err(|_| "INVALID_REPLAY_INPUT: captured HostEvent payload is missing or invalid".to_string())
+                }).collect::<Result<Vec<_>, _>>()?;
+                let current_rev = self.runtime.scene(self.target)?.revision();
+                for event in &mut events {
+                    event.scene_revision = current_rev;
+                }
+                self.runtime.dispatch(self.target, &events)?;
             }
             InputFamily::LogicalClock => {
                 let delta = entry
@@ -182,12 +203,13 @@ impl ReplayWorkerState {
                     .or_else(|| entry.payload.get("ms"))
                     .and_then(Value::as_i64)
                     .unwrap_or(16);
-                self.clock_ms = self.clock_ms.saturating_add(delta);
-                let _ = self.runtime.dev_call(
+                let now_ms = self.clock_ms.saturating_add(delta);
+                self.runtime.dev_call(
                     self.target,
                     c"__cavettoAdvanceClock",
-                    json!({ "deltaMs": delta, "nowMs": self.clock_ms }),
-                );
+                    json!({ "deltaMs": delta, "nowMs": now_ms }),
+                )?;
+                self.clock_ms = now_ms;
             }
             InputFamily::TestControl => {
                 let op = entry
@@ -231,12 +253,11 @@ impl ReplayWorkerState {
                                 code.to_string(),
                                 "replay://test-control",
                             )?;
+                        } else {
+                            return Err("INVALID_REPLAY_INPUT: eval requires captured source".into());
                         }
                     }
-                    _ => {
-                        self.applied_boundaries
-                            .insert(entry.rec_seq, entry.payload.clone());
-                    }
+                    _ => return Err(format!("UNSUPPORTED_REPLAY_BOUNDARY: test control operation {op:?}")),
                 }
             }
             InputFamily::NetworkGateway
@@ -244,8 +265,11 @@ impl ReplayWorkerState {
             | InputFamily::NativeCapability
             | InputFamily::AsyncCompletion
             | InputFamily::Randomness
-            | InputFamily::TimerFired
-            | InputFamily::StateCheckpoint => {
+            | InputFamily::TimerFired => {
+                return Err(format!("UNSUPPORTED_REPLAY_BOUNDARY: {:?} has no executable VM adapter", entry.family));
+            }
+            InputFamily::StateCheckpoint => {
+                // A checkpoint records a validation boundary, never an application effect.
                 self.applied_boundaries
                     .insert(entry.rec_seq, entry.payload.clone());
             }
@@ -372,6 +396,12 @@ impl SpiderMonkeyReplayTarget {
                         WorkerCmd::InspectCursor { query, reply } => {
                             let mut summary = state.build_summary();
                             if let Some(obj) = summary.as_object_mut() {
+                                if query.as_deref() == Some("scene") {
+                                    obj.insert("sceneProjection".into(), match state.inspect_scene() {
+                                        Ok(scene) => scene,
+                                        Err(error) => json!({"error":error}),
+                                    });
+                                }
                                 obj.insert("query".to_string(), json!(query));
                                 obj.insert(
                                     "recent_entries".to_string(),
@@ -442,5 +472,155 @@ impl ReplayTargetSession for SpiderMonkeyReplayTarget {
         let q = query.map(str::to_string);
         self.call(|reply| WorkerCmd::InspectCursor { query: q, reply })
             .unwrap_or_else(|e| json!({ "vm": "spidermonkey-fresh-vm", "error": e }))
+    }
+}
+
+#[cfg(test)]
+mod recording_input_tests {
+    use super::*;
+    const SOURCE: &[u8] = br#"
+      let count=0;
+      cavettoEmit(JSON.stringify([["create",1,"fragment","",""],["create",2,"element","button",""],["attr",2,"id","increment"],["create",3,"text","","0"],["insert",2,3,null],["insert",1,2,null],["event",2,"click",true]]));
+      globalThis.__cavettoDispatchEvent=events=>{for(const event of events){if(event.event_type==="click"){count++;cavettoEmit(JSON.stringify([["text",3,String(count)]]));}}};
+      globalThis.__cavettoReadProviders=()=>JSON.stringify([{provider_id:"counter",values:{count}}]);
+    "#;
+    fn entry(sequence: u64, payload:Value) -> RecordingEntry {
+        RecordingEntry {rec_seq:sequence,family:InputFamily::HostInput,replay_policy:ReplayPolicy::Deterministic,
+            origin_actor:"agent".into(),intervention_ref:None,payload,expected_state_hash:None,
+            expected_scene_rev:None,timestamp_utc:"2026-12-22T00:00:00Z".into()}
+    }
+    fn events() -> Value {
+        json!({"events":[{"event_id":1,"event_type":"click","target_node_id":2,"public_id":"increment",
+            "window_id":"main","scene_revision":1,"phase":"target","pointer_capture":false,
+            "sequence":1,"timestamp_monotonic_ns":1}]})
+    }
+    #[test]
+    fn replay_scene_query_reads_actual_isolated_nodes_without_advancing() {
+        let mut target=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        let before=target.inspect_cursor(Some("scene"));
+        let nodes=before["sceneProjection"]["nodes"].as_array().unwrap();
+        assert!(nodes.iter().any(|node|node["data"]=="0"));
+        assert_eq!(before["last_seq"],0);
+        assert!(target.inspect_cursor(None).get("sceneProjection").is_none());
+        target.apply_entry(&entry(1,events())).unwrap();
+        let after=target.inspect_cursor(Some("scene"));
+        assert!(after["sceneProjection"]["nodes"].as_array().unwrap().iter().any(|node|node["data"]=="1"));
+        assert_eq!(after["last_seq"],1);
+        assert_eq!(target.inspect_cursor(Some("scene"))["state_hash"],after["state_hash"]);
+    }
+
+    #[test]
+    fn replay_scene_projection_bounds_large_trees_and_unicode_text() {
+        let source=br#"const ops=[["create",1,"fragment","",""]];
+            for(let i=2;i<152;i++)ops.push(["create",i,"text","","\u754c".repeat(2049)],["insert",1,i,null]);
+            cavettoEmit(JSON.stringify(ops));"#;
+        let target=SpiderMonkeyReplayTarget::new(&json!({}),Some(source)).unwrap();
+        let inspected=target.inspect_cursor(Some("scene"));
+        let projection=&inspected["sceneProjection"];
+        assert_eq!(projection["nodes"].as_array().unwrap().len(),100);
+        assert_eq!(projection["truncated"],true);
+        assert!(projection["nodes"].as_array().unwrap().iter().all(|node|
+            node["data"].as_str().unwrap().chars().count()<=2048 && node["children"].as_array().unwrap().len()<=100));
+        assert_eq!(inspected["last_seq"],0);
+    }
+
+    #[test]
+    fn replay_rejects_summary_and_malformed_batch_without_advancing_or_clicking() {
+        let mut target=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        assert_eq!(target.state_summary()["providers"][0]["values"]["count"],0);
+        let valid=entry(1,events());
+        target.apply_entry(&valid).unwrap();
+        assert_eq!(target.state_summary()["providers"][0]["values"]["count"],1);
+        let bad=entry(2,json!({"route":"host_input","targetId":"increment","action":"click","listener_invoked":true}));
+        assert!(target.apply_entry(&bad).is_err(),"a summary must not become an executed step");
+        assert_eq!(target.state_summary()["last_seq"],1);
+        let mut mixed=events();mixed["events"].as_array_mut().unwrap().push(json!({}));
+        assert!(target.apply_entry(&entry(2,mixed)).is_err(),"the entire batch must be validated before execution");
+        assert_eq!(target.state_summary()["providers"][0]["values"]["count"],1);
+        assert!(target.apply_entry(&entry(2,json!({"events":[]}))).is_err());
+        assert_eq!(target.state_summary()["last_seq"],1);
+    }
+    #[test]
+    fn checkpoint_is_passive_but_unimplemented_effects_never_advance() {
+        let mut target=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        let mut checkpoint=entry(1,json!({"label":"before input"}));
+        checkpoint.family=InputFamily::StateCheckpoint;
+        target.apply_entry(&checkpoint).unwrap();
+        assert_eq!(target.state_summary()["last_seq"],1);
+        assert_eq!(target.state_summary()["providers"][0]["values"]["count"],0);
+        let mut network=entry(2,json!({"result":{"ok":true}}));
+        network.family=InputFamily::NetworkGateway;
+        assert!(target.apply_entry(&network).unwrap_err().contains("UNSUPPORTED_REPLAY_BOUNDARY"));
+        assert_eq!(target.state_summary()["last_seq"],1);
+        assert_eq!(target.state_summary()["providers"][0]["values"]["count"],0);
+    }
+
+    #[test]
+    fn stored_private_source_and_events_create_a_real_new_vm() {
+        use cavetto_evidence_store::{ExecutionContext,SqliteEvidenceStore};
+        use cavetto_runtime::recording::RecordingReplayEngine;
+        use std::sync::Arc;
+        let path=std::env::temp_dir().join(format!("cavetto-record-replay-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path).unwrap();
+        let _guard=TempDirGuard(path.clone());
+        let store=Arc::new(SqliteEvidenceStore::open(path.join("evidence.sqlite"),path.join("artifacts")).unwrap());
+        let engine=RecordingReplayEngine::new(store);
+        let ctx=ExecutionContext {runtime_process_instance_id:"recording-test".into(),session_id:"recording-test".into(),
+            generation_id:"gen-1".into(),operation_id:None,scenario_run_id:None,trace_id:"recording-test".into(),current_span_id:None};
+        let digest=cavetto_runtime::update::ArtifactManifest::compute_digest(SOURCE);
+        let recording=engine.start_recording(&ctx,"counter",&digest,json!({}),Some(SOURCE),64).unwrap();
+        engine.append_entry(&ctx,InputFamily::HostInput,ReplayPolicy::Deterministic,"agent",None,events(),None,None).unwrap();
+        engine.stop_recording(&ctx).unwrap();
+        let spawn=|manifest:&Value,source:Option<&[u8]>| -> Result<Box<dyn ReplayTargetSession>,String> {
+            Ok(Box::new(SpiderMonkeyReplayTarget::new(manifest,source)?))
+        };
+        let replay=engine.open_replay(&ctx,&recording.recording_id,None,None,spawn).unwrap();
+        assert_eq!(replay.state_summary.as_ref().unwrap()["providers"][0]["values"]["count"],0);
+        let stepped=engine.step_replay(&ctx,&replay.replay_id,spawn).unwrap();
+        assert_eq!(stepped.current_seq,1);
+        assert_eq!(stepped.state_summary.unwrap()["providers"][0]["values"]["count"],1);
+    }
+
+    #[test]
+    fn noninitial_live_counter_after_revision_must_diverge_in_a_fresh_vm() {
+        let mut live=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        for sequence in 1..=5 {live.apply_entry(&entry(sequence,events())).unwrap();}
+        assert_eq!(live.state_summary()["providers"][0]["values"]["count"],5);
+        let delivered=live.apply_entry(&entry(6,events())).unwrap();
+        assert_eq!(live.state_summary()["providers"][0]["values"]["count"],6);
+        let expected_after=delivered.scene_revision.expect("real VM completed after-revision");
+        use cavetto_evidence_store::{ExecutionContext,SqliteEvidenceStore};
+        use cavetto_runtime::recording::RecordingReplayEngine;
+        use std::sync::Arc;
+        let dir=std::env::temp_dir().join(format!("late-recording-{}",uuid::Uuid::new_v4()));
+        let _guard=TempDirGuard(dir.clone());
+        let store=Arc::new(SqliteEvidenceStore::open(dir.join("evidence.sqlite"),dir.join("artifacts")).unwrap());
+        let engine=RecordingReplayEngine::new(store);
+        let ctx=ExecutionContext {runtime_process_instance_id:"late-recording".into(),session_id:"late-recording".into(),
+            generation_id:"gen-1".into(),operation_id:None,scenario_run_id:None,trace_id:"late-recording".into(),current_span_id:None};
+        let digest=cavetto_runtime::update::ArtifactManifest::compute_digest(SOURCE);
+        let recorded=engine.start_recording(&ctx,"counter",&digest,json!({}),Some(SOURCE),64).unwrap();
+        engine.append_entry(&ctx,InputFamily::HostInput,ReplayPolicy::Deterministic,"user",None,events(),None,Some(expected_after)).unwrap();
+        engine.stop_recording(&ctx).unwrap();
+        let spawn=|manifest:&Value,source:Option<&[u8]>| -> Result<Box<dyn ReplayTargetSession>,String> {
+            Ok(Box::new(SpiderMonkeyReplayTarget::new(manifest,source)?))
+        };
+        let replay=engine.open_replay(&ctx,&recorded.recording_id,None,None,spawn).unwrap();
+        let stepped=engine.step_replay(&ctx,&replay.replay_id,spawn).unwrap();
+        assert_eq!(stepped.status,"diverged","fresh counter 1 cannot complete against live counter 6");
+        assert_eq!(stepped.first_divergence.as_ref().unwrap()["kind"],"scene_revision_mismatch");
+        assert_eq!(stepped.first_divergence.as_ref().unwrap()["expected"],expected_after);
+        assert_eq!(stepped.state_summary.as_ref().unwrap()["providers"][0]["values"]["count"],1);
+    }
+
+    #[test]
+    fn replay_counter_executes_once_in_each_new_isolated_vm() {
+        let mut first=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        let mut second=SpiderMonkeyReplayTarget::new(&json!({}),Some(SOURCE)).unwrap();
+        first.apply_entry(&entry(1,events())).unwrap();
+        assert_eq!(first.state_summary()["providers"][0]["values"]["count"],1);
+        assert_eq!(second.state_summary()["providers"][0]["values"]["count"],0);
+        second.apply_entry(&entry(1,events())).unwrap();
+        assert_eq!(second.state_summary()["providers"][0]["values"]["count"],1);
     }
 }

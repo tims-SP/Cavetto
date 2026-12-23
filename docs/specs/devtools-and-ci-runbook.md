@@ -60,6 +60,7 @@ python3 tools/collect_perf_baseline.py results/rune-perf --expected-platforms li
 ### 运行时会话与移动端证据
 
 - 桌面及 Web 的 [Foundation](../../apps/foundation/app.tsx)、[UI Kit](../../apps/uikit-showcase/App.tsx) 验收用 `--ready-file` 选择会话。CLI 从当前用户的私有目录读取匹配凭据。需要直连的 Node 测试为每次启动生成独立凭据，以子进程环境变量传给对应 Host、CLI 和 Test SDK。禁止把令牌写进命令行、截图、日志或报告。CLI 与 SDK 连续控制同一测试时使用同一主体，接管后重新申请租约。
+- 本地 Android 构建先用 `python3 -B tools/e2e/run-android-e2e.py --preflight-only --package-abis arm64-v8a,x86_64` 检查两个 ABI。预检只检查已配置的工具和依赖，失败时报告首个缺项，不生成报告、JS、JNI 库或 APK，也不安装 SDK 或接受许可。实际构建使用同一预检。Gradle 必须生成或更新预期 APK 才能报告 `BUILT`。已有 APK 可用 `--build-only --apk` 和适用的 `--release-apk` 验证所选 ABI，输出 `ABI_VERIFIED`，跳过本地构建工具检查。ABI 校验不覆盖生产签名或设备启动。
 - [Android 标准套件](../../tools/e2e/run-android-e2e.py) 在全新 AVD 上执行 `python3 tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release`。预构建时同时传 `--apk` 指向 Gradle debug 包、`--release-apk` 指向 Gradle release 包。脚本核对指定 ABI 的 Rust 动态库摘要相同。已有 Cavetto 安装时停止，测试完成后只移除本次安装。
 - `os_smoke.release_smoke` 记录不可调试 APK 的启动、前台窗口、Rune 绘制、截图和拒绝 `run-as` 的结果。触摸、场景变化和 TS 套件使用 Gradle debug 包，`adb run-as` 只读取其当前进程的应用私有会话。两类结果都来自模拟器。该 release 变体仍使用调试签名，生产签名、真机交互和商店交付需单独验收。
 

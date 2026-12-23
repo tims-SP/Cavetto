@@ -204,8 +204,8 @@ impl VideosState {
     }
 
     /// Sample the worker's state without waiting for a decoder response.
-    /// Publish playback position at most once per second. Each publish
-    /// changes the composed Surface revision, including for pending clicks.
+    /// Limit clock-only updates to once per second to protect pending clicks.
+    /// A cue change already redraws the surface. Show its clock in that revision.
     /// Pause and completion take effect on the next sample without waiting.
     pub fn poll(&mut self, business: &Path) -> Result<bool, String> {
         let Some(session) = &mut self.session else {
@@ -252,8 +252,8 @@ impl VideosState {
             return Ok(false);
         };
         let paused = state.paused;
-        let presentation_changed =
-            session.caption != state.caption || session.audio_missing != state.audio_missing;
+        let caption_changed = session.caption != state.caption;
+        let presentation_changed = caption_changed || session.audio_missing != state.audio_missing;
         session.caption = state.caption;
         session.audio_missing = state.audio_missing;
         if session
@@ -270,10 +270,14 @@ impl VideosState {
         if changed {
             self.status = if self.playing { "Playing" } else { "Paused" }.into();
         }
-        if changed || paused || now >= session.next_position {
+        if changed || paused || caption_changed || now >= session.next_position {
             session.next_position = now + Duration::from_secs(1);
             let current = self.positions.entry(id.clone()).or_default();
-            if first_frame || acknowledged || (*current - position).abs() >= 0.1 {
+            if first_frame
+                || acknowledged
+                || (caption_changed && *current != position)
+                || (*current - position).abs() >= 0.1
+            {
                 *current = position;
                 changed = true;
             }
