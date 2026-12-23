@@ -62,15 +62,21 @@ function content(id: number): string {
 const text = (id: string) => content(node(id)[0]);
 const disabled = (id: string) => node(id)[1].attrs.get("disabled") === true;
 const {file, source} = debugBundle("feed-reader");
-const context: Record<string, unknown> & {
-  __cavettoReceive?: (message: {type: string; value?: unknown}) => string;
-  __cavettoDispatchEvent?: (event: {publicId: string; eventType: string; targetNodeId?: number; value?: string; inputEpoch?: number}) => void;
-  __cavettoTick?: () => void;
-} = {console, setTimeout, clearTimeout, queueMicrotask,
-  cavettoEmit(batch: string) { observe(JSON.parse(batch)); }};
-vm.runInNewContext(source, context, {filename: file});
-const {__cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick} = context;
-assert.ok(receive && dispatch && tick);
+function mountReader() {
+  nodes.clear();
+  rootId = undefined;
+  const context: Record<string, unknown> & {
+    __cavettoReceive?: (message: {type: string; value?: unknown}) => string;
+    __cavettoDispatchEvent?: (event: {publicId: string; eventType: string; targetNodeId?: number; value?: string; inputEpoch?: number}) => void;
+    __cavettoTick?: () => void;
+  } = {console, setTimeout, clearTimeout, queueMicrotask,
+    cavettoEmit(batch: string) { observe(JSON.parse(batch)); }};
+  vm.runInNewContext(source, context, {filename: file});
+  const {__cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick} = context;
+  assert.ok(receive && dispatch && tick);
+  return {receive, dispatch, tick};
+}
+let {receive, dispatch, tick} = mountReader();
 
 const feed = {source: "local", revision: 4, canOpen: true, pending: false};
 const articles = [{id: "local", title: "Local article", pages: ["Local page"]}];
@@ -85,16 +91,16 @@ const authorized: OnlineSubscriptionSource = {...cached, authorization: "authori
 const prefix = "reader-online-north-";
 
 function project(onlineSubscriptions?: OnlineSubscriptions) {
-  receive!({type: "state", value: {articles, feed: {...feed, onlineSubscriptions}}});
+  receive({type: "state", value: {articles, feed: {...feed, onlineSubscriptions}}});
 }
 function update(row?: OnlineSubscriptionSource, available = true) {
   project(row && {available, sources: [row]});
-  tick!();
+  tick();
 }
 function click(publicId: string, expected: unknown = null, targetNodeId?: number) {
-  dispatch!({publicId, eventType: "click", ...(targetNodeId === undefined ? {} : {targetNodeId})});
-  tick!();
-  assert.deepEqual(JSON.parse(receive!({type: "drain"})), expected, publicId);
+  dispatch({publicId, eventType: "click", ...(targetNodeId === undefined ? {} : {targetNodeId})});
+  tick();
+  assert.deepEqual(JSON.parse(receive({type: "drain"})), expected, publicId);
 }
 const action = (name: string, extra?: Record<string, unknown>) =>
   ({action: name, sourceId: "north", ...extra});
@@ -163,8 +169,8 @@ const south: OnlineSubscriptionSource = {
 };
 function sources(rows: readonly OnlineSubscriptionSource[], available = true) {
   project({available, sources: rows});
-  tick!();
-  assert.equal(JSON.parse(receive!({type: "drain"})), null, "a Host projection must not start a request");
+  tick();
+  assert.equal(JSON.parse(receive({type: "drain"})), null, "a Host projection must not start a request");
 }
 function updated(row: OnlineSubscriptionSource, revision: number, secondPage: string): OnlineSubscriptionSource {
   return {...row, refresh: "succeeded", revision,
@@ -243,4 +249,49 @@ click(southPrefix + "read-saved");
 assert.equal(text(offlineBody), "South 1");
 assert.equal(text("article-body"), "Local page");
 
-console.log("Reader subscription wire, source-scoped snapshots and offline reading passed (compiled component)");
+sources([reopened, south]);
+click(prefix + "read-saved");
+assert.equal(text(offlineBody), "North resumed");
+click(prefix + "refresh", action("refresh_subscription"));
+const dedupRequest: OnlineSubscriptionSource = {...reopened, refresh: "refreshing", requestId: "north-dedup"};
+sources([dedupRequest, south]);
+const repeated = {id: "same", title: "Shared title", pages: ["North 1", "North deduplicated"]};
+const deduplicated: OnlineSubscriptionSource = {
+  ...dedupRequest, refresh: "succeeded", revision: 13,
+  articles: [repeated, {id: "next", title: "Another article", pages: ["North next"]},
+    {...repeated, pages: [...repeated.pages]}],
+};
+sources([deduplicated, south]);
+assert.equal(text(prefix + "refresh-state"), "Refresh complete", "exact duplicate rows must not reject a commit");
+assert.equal(text(prefix + "saved"), "2 saved articles");
+assert.equal(text(offlineBody), "North deduplicated");
+click("reader-online-next-article");
+assert.equal(text(offlineBody), "North next");
+assert.equal(disabled("reader-online-next-article"), true);
+click("reader-online-previous-article");
+click("reader-online-next-page");
+
+click(prefix + "refresh", action("refresh_subscription"));
+const collisionRequest: OnlineSubscriptionSource = {...deduplicated, refresh: "refreshing", requestId: "north-collision"};
+sources([collisionRequest, south]);
+sources([{...collisionRequest, refresh: "succeeded", revision: 14,
+  articles: [repeated, {...repeated, pages: ["North 1", "Conflicting article"]}]}, south]);
+assert.match(text("reader-online-unavailable"), /unavailable/);
+assert.equal(text(prefix + "saved"), "2 saved articles");
+assert.equal(text(offlineBody), "North deduplicated", "a conflicting duplicate must preserve the previous article and page");
+click(southPrefix + "read-saved");
+assert.equal(text(offlineBody), "South 1");
+
+({receive, dispatch, tick} = mountReader());
+sources([deduplicated, south], false);
+click("reader-source-menu");
+assert.ok(!find(prefix + "refresh"));
+assert.equal(text(prefix + "saved"), "2 saved articles");
+click(prefix + "read-saved");
+assert.equal(text(offlineBody), "North 1");
+click("reader-online-next-page");
+assert.equal(text(offlineBody), "North deduplicated");
+click(southPrefix + "read-saved");
+assert.equal(text(offlineBody), "South 1");
+
+console.log("Reader subscription wire, source-scoped snapshot deduplication and offline reading passed (compiled component)");

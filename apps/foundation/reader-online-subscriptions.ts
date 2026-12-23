@@ -56,9 +56,24 @@ function isSource(value: unknown): value is OnlineSubscriptionSource {
   const revision = value.revision;
   if (value.refresh === "succeeded" && revision === null) return false;
   return Array.isArray(value.articles) && value.articles.every(isArticle)
-    && new Set(value.articles.map(article => article.id)).size === value.articles.length
     && (revision === null ? value.articles.length === 0
       : typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0);
+}
+
+// Exact copies can share an ID within a source. Conflicting copies make the
+// snapshot ambiguous, so the caller retains the previous committed content.
+function uniqueArticles(articles: readonly SubscriptionArticle[]): readonly SubscriptionArticle[] | undefined {
+  const byId = new Map<string, SubscriptionArticle>();
+  for (const article of articles) {
+    const first = byId.get(article.id);
+    if (!first) {
+      byId.set(article.id, article);
+    } else if (article.title !== first.title || article.pages.length !== first.pages.length
+      || article.pages.some((page, index) => page !== first.pages[index])) {
+      return undefined;
+    }
+  }
+  return byId.size === articles.length ? articles : [...byId.values()];
 }
 
 // The Host owns the registry, consent, and committed content. Only rows with
@@ -70,7 +85,13 @@ export function readOnlineSubscriptions(value: unknown): OnlineSubscriptions {
   const sources = value.sources.filter(isSource);
   const counts = new Map<string, number>();
   for (const source of sources) counts.set(source.sourceId, (counts.get(source.sourceId) ?? 0) + 1);
-  return { available: value.available, sources: sources.filter(source => counts.get(source.sourceId) === 1) };
+  const uniqueSources: OnlineSubscriptionSource[] = [];
+  for (const source of sources) {
+    if (counts.get(source.sourceId) !== 1) continue;
+    const articles = uniqueArticles(source.articles);
+    if (articles) uniqueSources.push(articles === source.articles ? source : { ...source, articles });
+  }
+  return { available: value.available, sources: uniqueSources };
 }
 
 function retainContent(current: OnlineSubscriptionSource, previous: OnlineSubscriptionSource): OnlineSubscriptionSource {
