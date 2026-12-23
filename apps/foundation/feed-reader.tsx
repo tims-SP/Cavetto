@@ -161,7 +161,10 @@ function OnlineSubscriptionPanel(props: {
         const prefix = "reader-online-" + encodeURIComponent(sourceId);
         const resource = () => {
           const review = props.resourceReview?.get(sourceId);
-          return review?.url === source.url ? review : undefined;
+          if (review?.url !== source.url) return;
+          if (props.value.readerOwnsReviewResults && review.phase === "refreshing"
+            && props.value.reviewRequests?.get(sourceId)?.requestId !== review.requestId) return;
+          return review;
         };
         return (
           <column id={prefix} gap={4} width="full">
@@ -401,7 +404,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
   function beginReview(source: OnlineSubscriptionSource) {
     if (!onlineSubscriptions().readerOwnsReviewResults) return;
     const requestId = "reader-review-" + ++reviewSequence;
-    reviewIntent = {sourceId: source.sourceId, sourceVersion: source.url, requestId};
+    const afterDecline = resourceReview()?.get(source.sourceId)?.phase === "declined";
+    reviewIntent = {sourceId: source.sourceId, sourceVersion: source.url, requestId, ...(afterDecline && {afterDecline: true})};
     return requestId;
   }
   function cancelReview(sourceId: string) {

@@ -33,12 +33,14 @@ export interface OnlineSubscriptions {
 
 type ActiveReview = Extract<ResourceReviewSource, { phase: "refreshing" }>;
 type SavedRevision = Pick<OnlineSubscriptionSource, "url" | "revision">;
-export type SubscriptionReviewIntent = { sourceId: string; sourceVersion: string; requestId: string };
+type ReviewBinding = { sourceId: string; sourceVersion: string; requestId: string };
+export type SubscriptionReviewIntent = ReviewBinding & { afterDecline?: true };
+type ObservedReview = { requestId: string; phase: "awaiting" | "open" | "declined" };
 interface SubscriptionReviewCommit {
   intent?: SubscriptionReviewIntent;
   savedRevisions?: ReadonlyMap<string, SavedRevision>;
 }
-type ReviewResult = SubscriptionReviewIntent & (
+type ReviewResult = ReviewBinding & (
   | { status: "failed" }
   | { status: "succeeded"; articles: readonly SubscriptionArticle[] }
 );
@@ -47,6 +49,7 @@ export interface OnlineSubscriptionState extends OnlineSubscriptions {
   readonly reviewRequests?: ReadonlyMap<string, ActiveReview>;
   readonly committedSources?: ReadonlySet<OnlineSubscriptionSource>;
   readonly readerOwnsReviewResults?: boolean;
+  readonly observedReview?: ObservedReview;
 }
 
 export type OnlineSubscriptionAction =
@@ -134,7 +137,7 @@ function readReviewResult(value: unknown): ReviewResult | undefined {
   }
 }
 
-function matchesReview(intent: SubscriptionReviewIntent | undefined, source: OnlineSubscriptionSource, requestId: string) {
+function matchesReview(intent: ReviewBinding | undefined, source: OnlineSubscriptionSource, requestId: string) {
   return intent?.sourceId === source.sourceId && intent.sourceVersion === source.url && intent.requestId === requestId;
 }
 
@@ -144,6 +147,26 @@ function retainContent(current: OnlineSubscriptionSource, previous: OnlineSubscr
 
 function advancesRevision(source: OnlineSubscriptionSource, previous: OnlineSubscriptionSource): boolean {
   return source.revision !== null && (previous.revision === null || source.revision > previous.revision);
+}
+
+function observeReview(
+  previous: ObservedReview | undefined,
+  intent: SubscriptionReviewIntent | undefined,
+  reviews: ReadonlyMap<string, ResourceReviewSource> | undefined,
+): ObservedReview | undefined {
+  if (!intent) return;
+  const phase = previous?.requestId === intent.requestId ? previous.phase : intent.afterDecline ? "awaiting" : "open";
+  const review = reviews?.get(intent.sourceId);
+  const current = review?.url === intent.sourceVersion ? review : undefined;
+  // A retry can begin while the previous decline is still projected. Wait
+  // for the Host's reviewing frame; an active frame alone cannot reopen it.
+  if (phase === "awaiting" && current?.phase === "reviewing") {
+    return { requestId: intent.requestId, phase: "open" };
+  }
+  return {
+    requestId: intent.requestId,
+    phase: phase === "open" && current?.phase === "declined" ? "declined" : phase,
+  };
 }
 
 function mergeReviewedSubscriptions(
@@ -158,6 +181,9 @@ function mergeReviewedSubscriptions(
   const readerOwnsReviewResults = previous?.readerOwnsReviewResults === true
     || (!!reviews && isRecord(input) && input.available === false && input.reviewResultOwner === "reader");
   const result = readerOwnsReviewResults && isRecord(input) ? readReviewResult(input.reviewResult) : undefined;
+  const observedReview = readerOwnsReviewResults ? observeReview(previous?.observedReview, commit?.intent, reviews) : undefined;
+  const activeIntent = observedReview?.phase === "open" ? commit?.intent : undefined;
+  const reviewState = { readerOwnsReviewResults, ...(observedReview && {observedReview}) };
   const previousSources = new Map(previous?.sources.map(source => [source.sourceId, source]));
   const reviewRequests = new Map<string, ActiveReview>();
   const committedSources = new Set<OnlineSubscriptionSource>();
@@ -181,7 +207,7 @@ function mergeReviewedSubscriptions(
     }
   });
   if (previous && (!isRecord(input) || !Array.isArray(input.sources) || input.sources.length !== current.sources.length)) {
-    return { available: false, sources: previous.sources, reviewRequests, readerOwnsReviewResults };
+    return { available: false, sources: previous.sources, reviewRequests, ...reviewState };
   }
   const sources = current.sources.map(source => {
     const prior = previousSources.get(source.sourceId);
@@ -197,13 +223,13 @@ function mergeReviewedSubscriptions(
     const retiredIds = retired.get(source.sourceId);
     if (source.refresh === "refreshing" && review?.phase === "refreshing" && source.requestId === review.requestId
       && !retiredIds?.has(review.requestId) && (before.refresh === "refreshing" || before.requestId !== review.requestId)
-      && (!readerOwnsReviewResults || matchesReview(commit?.intent, source, review.requestId))) {
+      && (!readerOwnsReviewResults || matchesReview(activeIntent, source, review.requestId))) {
       reviewRequests.set(source.sourceId, review);
       return retainContent(source, before);
     }
     const pending = pendingReview(source, review);
     if (readerOwnsReviewResults) {
-      if (!pending || retiredIds?.has(pending.requestId) || !matchesReview(commit?.intent, source, pending.requestId)) {
+      if (!pending || retiredIds?.has(pending.requestId) || !matchesReview(activeIntent, source, pending.requestId)) {
         return before.refresh === "refreshing" ? { ...before, refresh: "idle" as const, requestId: null } : before;
       }
       if (!result || !matchesReview(result, source, pending.requestId) || review?.phase !== "idle") {
@@ -237,7 +263,7 @@ function mergeReviewedSubscriptions(
     }
     return before.refresh === "refreshing" ? { ...before, refresh: "idle" as const, requestId: null } : before;
   }).filter(source => source !== undefined);
-  return { available: current.available, sources, reviewRequests, committedSources, readerOwnsReviewResults };
+  return { available: current.available, sources, reviewRequests, committedSources, ...reviewState };
 }
 
 // The first frame can restore committed data after reopening. Later frames

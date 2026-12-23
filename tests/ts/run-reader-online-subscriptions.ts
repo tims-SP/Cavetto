@@ -63,14 +63,14 @@ function content(id: number): string {
 const text = (id: string) => content(node(id)[0]);
 const disabled = (id: string) => node(id)[1].attrs.get("disabled") === true;
 const {file, source} = debugBundle("feed-reader");
-function mountReader() {
+function mountReader(capabilityCall?: (domain: string, method: string, payload: string) => unknown) {
   nodes.clear();
   rootId = undefined;
   const context: Record<string, unknown> & {
     __cavettoReceive?: (message: {type: string; value?: unknown}) => string;
     __cavettoDispatchEvent?: (event: {publicId: string; eventType: string; targetNodeId?: number; value?: string; inputEpoch?: number}) => void;
     __cavettoTick?: () => void;
-  } = {console, setTimeout, clearTimeout, queueMicrotask,
+  } = {console, setTimeout, clearTimeout, queueMicrotask, __cavettoCapabilityCall: capabilityCall,
     cavettoEmit(batch: string) { observe(JSON.parse(batch)); }};
   vm.runInNewContext(source, context, {filename: file});
   const {__cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick} = context;
@@ -242,8 +242,147 @@ function checkReaderOwnedResult() {
   assert.equal(text("reader-online-article-body"), "Reader-owned result");
 }
 
+function checkReselectionAndDecline() {
+  type ReviewRow = { sourceId: string; url: string } & (
+    { phase: "idle" | "reviewing" | "declined" } | { phase: "refreshing"; requestId: string }
+  );
+  type PickerFrame = {
+    articles: typeof articles;
+    feed: typeof feed & { onlineSubscriptions: OnlineSubscriptions; resourceReview: {version: 1; sources: ReviewRow[]} };
+  };
+  type PickerReceipt = {
+    first: PickerFrame; choosing: PickerFrame; selected: PickerFrame; reviewing: PickerFrame; declined: PickerFrame;
+  };
+  const source = (id: string) => ({...registered, sourceId: id, url: "local-feed:" + id + "/1", title: "same.rss"});
+  const firstSource = source("prior");
+  const secondSource = source("reselected");
+  function pickerFrame(sources: OnlineSubscriptionSource[], pending = false,
+    decision?: { sourceId: string; phase: "reviewing" | "declined" }): PickerFrame {
+    return {articles, feed: {...feed, pending, onlineSubscriptions: {available: false, sources},
+      resourceReview: {version: 1, sources: sources.map(({sourceId, url}) => ({
+        sourceId, url, phase: sourceId === decision?.sourceId ? decision.phase : "idle",
+      }))}}};
+  }
+  // The default is reproducible in the Reader suite. An offline producer
+  // receipt can replay the unchanged Host picker completion in this same test.
+  const recorded = process.env.CAVETTO_READER_PICKER_RECEIPT;
+  const receipt: PickerReceipt = recorded ? JSON.parse(recorded) as PickerReceipt : {
+    first: pickerFrame([firstSource]),
+    choosing: pickerFrame([firstSource], true),
+    selected: pickerFrame([firstSource, secondSource]),
+    reviewing: pickerFrame([firstSource, secondSource], false, {sourceId: secondSource.sourceId, phase: "reviewing"}),
+    declined: pickerFrame([firstSource, secondSource], false, {sourceId: secondSource.sourceId, phase: "declined"}),
+  };
+  const [prior] = receipt.first.feed.onlineSubscriptions.sources;
+  assert.ok(prior);
+  const newSource = receipt.selected.feed.onlineSubscriptions.sources.find(row => row.sourceId !== prior.sourceId);
+  assert.ok(newSource);
+  assert.equal(prior.title, newSource.title);
+  assert.notEqual(prior.url, newSource.url);
+  assert.equal(receipt.choosing.feed.pending, true);
+  assert.equal(receipt.selected.feed.pending, false);
+  assert.equal(receipt.declined.feed.resourceReview.sources.find(row => row.sourceId === newSource.sourceId)?.phase, "declined");
+  const priorPrefix = "reader-online-" + encodeURIComponent(prior.sourceId) + "-";
+  const newPrefix = "reader-online-" + encodeURIComponent(newSource.sourceId) + "-";
+  const key = (row: OnlineSubscriptionSource) => "reader-subscription-v1:" + JSON.stringify([row.sourceId, row.url]);
+  const original = {version: 1, sourceId: prior.sourceId, url: prior.url, revision: 9, articles: offline};
+  const snapshots = new Map<string, unknown>([[key(prior), structuredClone(original)]]);
+  const originalBytes = JSON.stringify([...snapshots]);
+  const writes: string[] = [];
+  ({receive, dispatch, tick} = mountReader((domain, method, payload) => {
+    assert.equal(domain, "storage.app");
+    const {key: id, value} = JSON.parse(payload) as {key: string; value?: unknown};
+    if (method === "get") return {key: id, value: structuredClone(snapshots.get(id) ?? null)};
+    assert.equal(method, "set");
+    writes.push(id);
+    snapshots.set(id, value);
+    return {key: id, ok: true};
+  }));
+
+  function publish(frame: PickerFrame, active?: {sourceId: string; requestId: string}, reviewResult?: unknown) {
+    const view = frame.feed;
+    const sources = view.onlineSubscriptions.sources.map(row => row.sourceId === active?.sourceId
+      ? {...row, refresh: "refreshing" as const, requestId: active.requestId} : row);
+    const reviews = view.resourceReview.sources.map(row => row.sourceId === active?.sourceId
+      ? {sourceId: row.sourceId, url: row.url, phase: "refreshing" as const, requestId: active.requestId} : row);
+    receive({type: "state", value: {...frame, feed: {...view, subscriptionStorage: {version: 3, state: "granted"},
+      resourceReview: {...view.resourceReview, sources: reviews},
+      onlineSubscriptions: {...view.onlineSubscriptions, sources, reviewResultOwner: "reader",
+        ...(reviewResult === undefined ? {} : {reviewResult})}}}});
+    tick();
+    assert.equal(JSON.parse(receive({type: "drain"})), null, "a state frame must not emit an action");
+  }
+  const result = (row: OnlineSubscriptionSource, requestId: string, body: string) => ({
+    sourceId: row.sourceId, sourceVersion: row.url, requestId, status: "succeeded",
+    articles: [{id: "reviewed", title: "Reviewed", pages: [body]}],
+  });
+
+  publish(receipt.first);
+  click("reader-source-menu");
+  click(priorPrefix + "read-saved");
+  assert.equal(text("reader-online-article-body"), "Cached page");
+  const previous = {sourceId: prior.sourceId, requestId: "reader-review-1"};
+  click(priorPrefix + "review", {action: "review_subscription", ...previous});
+  publish(receipt.first, previous);
+
+  click("reader-open-feed", {action: "open_feed"});
+  publish(receipt.choosing);
+  assert.ok(disabled("reader-open-feed"));
+  publish(receipt.selected);
+  assert.ok(!disabled("reader-open-feed"));
+  assert.ok(find(newPrefix + "review"), "the second selection must complete before old delivery");
+
+  publish(receipt.selected, previous);
+  assert.ok(!find(priorPrefix + "cancel"), "the old active frame must not restore Cancel refresh");
+  publish(receipt.selected, undefined, result(prior, previous.requestId, "Old reselected result"));
+  assert.equal(text("reader-online-article-body"), "Cached page");
+  assert.equal(JSON.stringify([...snapshots]), originalBytes, "old body and revision 9 stay byte-equivalent");
+  assert.deepEqual(writes, []);
+
+  const refused = {sourceId: newSource.sourceId, requestId: "reader-review-2"};
+  click(newPrefix + "review", {action: "review_subscription", ...refused});
+  publish(receipt.declined);
+  assert.equal(text(newPrefix + "review-state"), "Access declined");
+  publish(receipt.selected, refused);
+  assert.ok(!find(newPrefix + "cancel"), "refusal must retire the request before any active frame");
+  publish(receipt.selected, undefined, result(newSource, refused.requestId, "Old refused result"));
+  assert.equal(text("reader-online-article-body"), "Cached page");
+  assert.deepEqual(writes, []);
+  assert.equal(JSON.stringify([...snapshots]), originalBytes);
+
+  publish(receipt.declined);
+  const next = {sourceId: newSource.sourceId, requestId: "reader-review-3"};
+  click(newPrefix + "review", {action: "review_subscription", ...next});
+  publish(receipt.declined); // the previous denial may echo before this retry is approved
+  publish(receipt.selected, next);
+  assert.ok(!find(newPrefix + "cancel"), "an active frame without the new review cannot reopen a declined source");
+  publish(receipt.reviewing);
+  assert.equal(text(newPrefix + "review-state"), "Waiting for approval…");
+  publish(receipt.selected, next);
+  assert.ok(find(newPrefix + "cancel"), "only the new approved request becomes active");
+  const accepted = result(newSource, next.requestId, "New source body");
+  publish(receipt.selected, undefined, accepted);
+  click(newPrefix + "read-saved");
+  assert.equal(text("reader-online-article-body"), "New source body");
+  const committed = {version: 1, sourceId: newSource.sourceId, url: newSource.url, revision: 1, articles: accepted.articles};
+  const committedBytes = JSON.stringify([[key(prior), original], [key(newSource), committed]]);
+  assert.equal(JSON.stringify([...snapshots]), committedBytes);
+  assert.deepEqual(writes, [key(newSource)]);
+  publish(receipt.selected, undefined, result(newSource, next.requestId, "Duplicate result"));
+  assert.equal(text("reader-online-article-body"), "New source body");
+  assert.equal(JSON.stringify([...snapshots]), committedBytes);
+  assert.deepEqual(writes, [key(newSource)]);
+  console.log("Reader same-file reselection and explicit decline: revisions 9 / 1, writes 0 / 1, picker=" +
+    (recorded ? "recorded Host fixture" : "compiled fixture"));
+}
+
+if (process.argv.includes("--reselection")) {
+  checkReselectionAndDecline();
+  process.exit(0);
+}
 checkResourceReviewResults();
 checkReaderOwnedResult();
+checkReselectionAndDecline();
 if (process.argv.includes("--resource-review-results")) {
   console.log("Reader v1 result matching and source isolation passed (compiled component)");
   process.exit(0);
