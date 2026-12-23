@@ -35,6 +35,7 @@ type ActiveReview = Extract<ResourceReviewSource, { phase: "refreshing" }>;
 
 export interface OnlineSubscriptionState extends OnlineSubscriptions {
   readonly reviewRequests?: ReadonlyMap<string, ActiveReview>;
+  readonly committedSources?: ReadonlySet<OnlineSubscriptionSource>;
 }
 
 export type OnlineSubscriptionAction =
@@ -126,6 +127,7 @@ function mergeReviewedSubscriptions(
 ): OnlineSubscriptionState {
   const previousSources = new Map(previous?.sources.map(source => [source.sourceId, source]));
   const reviewRequests = new Map<string, ActiveReview>();
+  const committedSources = new Set<OnlineSubscriptionSource>();
   function currentReview(source: OnlineSubscriptionSource) {
     const review = reviews?.get(source.sourceId);
     return review?.url === source.url ? review : undefined;
@@ -168,7 +170,10 @@ function mergeReviewedSubscriptions(
       if (source.requestId === pending.requestId) {
         if (source.refresh === "failed" || source.refresh === "cancelled") return retainContent(source, before);
         if (source.refresh === "succeeded" && !retiredIds?.has(pending.requestId)
-          && advancesRevision(source, before)) return source;
+          && advancesRevision(source, before)) {
+          committedSources.add(source);
+          return source;
+        }
       }
       // The review row drops its ID on idle; a stale result must not
       // consume the binding before the matching terminal row arrives.
@@ -177,7 +182,7 @@ function mergeReviewedSubscriptions(
     }
     return before.refresh === "refreshing" ? { ...before, refresh: "idle" as const, requestId: null } : before;
   }).filter(source => source !== undefined);
-  return { available: current.available, sources, reviewRequests };
+  return { available: current.available, sources, reviewRequests, committedSources };
 }
 
 // The first frame can restore committed data after reopening. Later frames

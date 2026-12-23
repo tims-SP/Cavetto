@@ -1,0 +1,103 @@
+// Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
+// Reader cache boundary only. The data port tracks calls from the application.
+import assert from "node:assert/strict";
+import { readSubscriptionCache, withSubscriptionCache } from "../../apps/foundation/reader-subscription-cache.ts";
+import { mergeOnlineSubscriptions, type OnlineSubscriptionSource, type OnlineSubscriptionState } from "../../apps/foundation/reader-online-subscriptions.ts";
+import type { ResourceReviewSource } from "../../apps/foundation/reader-resource-review.ts";
+import type { JsonValue, StorageResult } from "../../packages/cavetto-sdk/src/storage.ts";
+
+const records = new Map<string, JsonValue>();
+let reads = 0, writes = 0, failWrite = false;
+const port = {
+  get(key: string): StorageResult<unknown> {
+    reads++;
+    return {ok: true, value: records.get(key) ?? null};
+  },
+  set(key: string, value: JsonValue): StorageResult<void> {
+    if (failWrite) return {ok: false, code: "STORAGE_ERROR"};
+    writes++;
+    records.set(key, JSON.parse(JSON.stringify(value)));
+    return {ok: true, value: undefined};
+  },
+};
+
+function registered(sourceId: string): OnlineSubscriptionSource {
+  return {sourceId, title: sourceId, url: `https://example.invalid/${sourceId}`, authorization: "unauthorized",
+    reviewId: null, refresh: "idle", requestId: null, revision: null, articles: []};
+}
+function active(source: OnlineSubscriptionSource, requestId: string): OnlineSubscriptionSource {
+  return {...source, refresh: "refreshing", requestId};
+}
+function success(source: OnlineSubscriptionSource, revision: number, body: string): OnlineSubscriptionSource {
+  return {...source, refresh: "succeeded", revision, articles: [{id: "same-article", title: "Same title", pages: [body]}]};
+}
+function reviewRows(...rows: OnlineSubscriptionSource[]): ReadonlyMap<string, ResourceReviewSource> {
+  return new Map(rows.map(({sourceId, url, refresh, requestId}) => [sourceId,
+    refresh === "refreshing" && requestId ? {sourceId, url, phase: "refreshing", requestId} : {sourceId, url, phase: "idle"}]));
+}
+
+const a = registered("a"), b = registered("b");
+const aRequest = active(a, "request-a"), bRequest = active(b, "request-b");
+const aDone = success(aRequest, 1, "Source A body"), bDone = success(bRequest, 1, "Source B body");
+const idle = reviewRows(a, b), pending = reviewRows(aRequest, bRequest);
+const consent = {version: 3, state: "granted"};
+const retired = new Map<string, ReadonlySet<string>>();
+const frame = (...sources: OnlineSubscriptionSource[]) => ({available: false, sources});
+const merge = (before: OnlineSubscriptionState | undefined, rows: ReturnType<typeof frame>, reviews = idle) =>
+  mergeOnlineSubscriptions(before, rows, retired, reviews);
+
+const initial = merge(undefined, frame(a, b));
+const refreshing = merge(initial, frame(aRequest, bRequest), pending);
+const unmatched = merge(refreshing, frame({...aDone, requestId: bRequest.requestId}, {...bDone, url: a.url}));
+readSubscriptionCache(consent, unmatched, idle, port);
+assert.equal(writes, 0, "foreign request and registration must never reach storage");
+
+const completed = merge(unmatched, frame(aDone, bDone));
+for (const absent of [undefined, {version: 2, state: "granted"}, {version: 3}, {version: 3, state: "denied"}]) {
+  const before = reads;
+  assert.equal(readSubscriptionCache(absent, completed, idle, port).size, 0);
+  assert.equal(reads, before, "no private reads without v3 native storage consent");
+}
+assert.equal(writes, 0);
+readSubscriptionCache(consent, completed, idle, port);
+assert.equal(writes, 2);
+
+const reopened = merge(undefined, frame(a, b));
+const restored = readSubscriptionCache(consent, reopened, idle, port);
+const visible = withSubscriptionCache(consent, reopened, idle, restored);
+assert.deepEqual(visible.sources.map(source => [source.sourceId, source.articles[0]?.pages[0]]),
+  [["a", "Source A body"], ["b", "Source B body"]]);
+assert.equal(writes, 2, "reopening must not publish new writes");
+
+const replacement = {...a, url: "https://example.invalid/replacement"};
+const changed = merge(undefined, frame(replacement, b), reviewRows(replacement, b));
+const changedCache = readSubscriptionCache(consent, changed, reviewRows(replacement, b), port);
+assert.ok(!changedCache.has("a"), "reusing a source ID cannot expose the previous address");
+assert.equal(changedCache.get("b")?.articles[0]?.pages[0], "Source B body");
+
+const cancelled = active(a, "cancelled-a");
+const beforeCancel = merge(reopened, frame(cancelled, b), reviewRows(cancelled, b));
+retired.set("a", new Set(["cancelled-a"]));
+readSubscriptionCache(consent, merge(beforeCancel, frame(success(cancelled, 2, "Late body"), b)), idle, port);
+assert.equal(writes, 2);
+
+const retry = active(a, "retry-a");
+const beforeRetry = merge(reopened, frame(retry, b), reviewRows(retry, b));
+const invalid = {...success(retry, 2, "First"), articles: [...success(retry, 2, "First").articles,
+  {id: "same-article", title: "Same title", pages: ["Collision"]}]};
+readSubscriptionCache(consent, merge(beforeRetry, frame(invalid, b)), idle, port);
+assert.equal(writes, 2, "conflicting duplicate content cannot enter storage");
+
+failWrite = true;
+const failed = readSubscriptionCache(consent, merge(beforeRetry, frame(success(retry, 2, "New A"), b)), idle, port);
+assert.equal(failed.get("a")?.articles[0]?.pages[0], "Source A body");
+assert.equal(failed.get("b")?.articles[0]?.pages[0], "Source B body");
+
+const revoked = {version: 3, state: "revoked"};
+const beforeRevokeReads = reads;
+assert.equal(readSubscriptionCache(revoked, reopened, idle, port).size, 0);
+assert.equal(reads, beforeRevokeReads);
+assert.equal(withSubscriptionCache(revoked, reopened, idle, restored), reopened);
+assert.deepEqual(readSubscriptionCache(consent, reopened, idle, port), restored);
+assert.equal(writes, 2);
+console.log("Reader source cache permission projection, request matching and reopen isolation passed (TS data port)");

@@ -11,6 +11,7 @@ import {
   type OnlineSubscriptionState, type OnlineSubscriptions, type SubscriptionRefresh,
 } from "./reader-online-subscriptions.ts";
 import { readResourceReview, readerResourceReviewDeclaration, type ResourceReviewSource } from "./reader-resource-review.ts";
+import { readSubscriptionCache, withSubscriptionCache } from "./reader-subscription-cache.ts";
 
 interface OpmlState {
   available: boolean;
@@ -238,6 +239,7 @@ interface LocalFeed {
   opml?: OpmlState;
   onlineSubscriptions?: OnlineSubscriptions;
   resourceReview?: unknown;
+  subscriptionStorage?: unknown;
 }
 
 function feedFeedback(feed: LocalFeed | undefined) {
@@ -373,6 +375,14 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const resourceReview = createMemo(() => readResourceReview(feed()?.resourceReview, readerResourceReviewDeclaration));
   const onlineSubscriptions = createMemo<OnlineSubscriptionState>(previous =>
     mergeOnlineSubscriptions(previous, feed()?.onlineSubscriptions, retiredSubscriptionRequests, resourceReview()));
+  const storageConsent = () => feed()?.subscriptionStorage;
+  const [cachedSubscriptions, setCachedSubscriptions] = createSignal<ReturnType<typeof readSubscriptionCache>>(new Map());
+  createEffect(() => ({consent: storageConsent(), state: onlineSubscriptions(), reviews: resourceReview()}),
+    ({consent, state, reviews}) => {
+      setCachedSubscriptions(readSubscriptionCache(consent, state, reviews));
+    });
+  const visibleSubscriptions = createMemo(() =>
+    withSubscriptionCache(storageConsent(), onlineSubscriptions(), resourceReview(), cachedSubscriptions()));
   const [onlineReading, setOnlineReading] = createSignal<OnlineReading>({ positions: new Map() });
   createEffect(() => onlineSubscriptions().sources, sources => {
     setOnlineReading(previous => {
@@ -548,7 +558,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
             </Action>
           </Show>
           <SubscriptionPanel value={feed()?.opml} pending={sourceBusy()} request={request} />
-          <OnlineSubscriptionPanel value={onlineSubscriptions()} resourceReview={resourceReview()}
+          <OnlineSubscriptionPanel value={visibleSubscriptions()} resourceReview={resourceReview()}
             pending={sourceBusy()} request={request}
             reading={onlineReading()} setReading={setOnlineReading}
             retireRequest={retireSubscriptionRequest}
