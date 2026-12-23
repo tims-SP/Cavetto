@@ -166,9 +166,11 @@ async function main() {
               span.span_kind === "dependency_call" && span.name === "settings.storage"
             );
             assert.equal(hits.length, 1);
-            assert.equal(hits[0].trace_id, receipt.trace_id);
-            assert.equal(hits[0].parent_span_id, receipt.span_id);
-            assert.equal(hits[0].status, expectedStatus);
+            const [hit] = hits;
+            assert.ok(hit, "Missing settings.storage dependency span");
+            assert.equal(hit.trace_id, receipt.trace_id);
+            assert.equal(hit.parent_span_id, receipt.span_id);
+            assert.equal(hit.status, expectedStatus);
           }
           await removeStorage();
           const api = await client.mockRemove("ov-settings-api-stub");
