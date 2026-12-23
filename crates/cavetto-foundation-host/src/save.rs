@@ -9,7 +9,7 @@ use super::{
 };
 use cavetto_core::{
     storage::AppStorageLease,
-    tasks::{verify_saved_file, SaveError, SaveJournal, Status, TaskId},
+    tasks::{verify_saved_file, AdmittedSave, SaveError, SaveJournal, Status, TaskId},
     Core, Subject,
 };
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,66 @@ impl Workspace {
         let proof = ("published-save-approval-v1", approval, decisions);
         Some(sha256_hex(&serde_json::to_vec(&proof).ok()?))
     }
+
+    /// Consume the original reservation for bytes accepted from this picker.
+    /// The host owner must have committed both initial cursors and matched the
+    /// approval reply to this task and the same registered live launches.
+    #[allow(dead_code, reason = "the managed Save handoff is not wired yet")]
+    pub(super) fn queue_recoverable_save(
+        &mut self,
+        task: RecoverableSave<'_>,
+        folder: Folder,
+        data: Vec<u8>,
+        storage: AppStorageLease,
+        source: Option<(Subject, AppStorageLease)>,
+        verify_live: impl FnOnce(&Subject, &Subject) -> io::Result<()>,
+    ) -> Result<(TaskId, String), &'static str> {
+        if self.saving() || self.save_provider().ok().as_ref() != Some(task.provider) {
+            return Err("Save destination changed or busy");
+        }
+        let approval = self
+            .read_live_save_approval(task.caller, task.provider, verify_live)
+            .filter(|current| *current == task.approval)
+            .ok_or("Recoverable save approval expired or denied")?;
+        let exchange = self.core.exchange();
+        let authority = exchange
+            .save_epoch(task.caller, task.provider)
+            .filter(|_| exchange.has_grant(task.caller, task.provider, Operation::Save, 1))
+            .ok_or("Save access expired or denied")?;
+
+        queue_save_inner(
+            &mut self.core,
+            task.caller,
+            task.provider,
+            storage,
+            &self.root,
+            folder,
+            data,
+            source,
+            SaveAdmission::Recoverable {
+                id: task.id,
+                authority,
+                approval,
+            },
+        )
+    }
+}
+
+#[allow(dead_code, reason = "the managed Save handoff is not wired yet")]
+pub(super) struct RecoverableSave<'a> {
+    pub(super) id: &'a TaskId,
+    pub(super) caller: &'a Subject,
+    pub(super) provider: &'a Subject,
+    pub(super) approval: [u8; 32],
+}
+
+enum SaveAdmission<'a> {
+    Ordinary(Option<String>),
+    Recoverable {
+        id: &'a TaskId,
+        authority: [u8; 16],
+        approval: [u8; 32],
+    },
 }
 
 fn scope(home: &Path, record: &LastSave, caller: &Subject, provider: &Subject) -> String {
@@ -259,6 +319,30 @@ pub(super) fn queue_save_with_storage(
     source: Option<(Subject, AppStorageLease)>,
     recovery_access: Option<String>,
 ) -> Result<(TaskId, String), &'static str> {
+    queue_save_inner(
+        core,
+        caller,
+        provider,
+        storage,
+        home,
+        folder,
+        data,
+        source,
+        SaveAdmission::Ordinary(recovery_access),
+    )
+}
+
+fn queue_save_inner(
+    core: &mut Core,
+    caller: &Subject,
+    provider: &Subject,
+    storage: AppStorageLease,
+    home: &Path,
+    folder: Folder,
+    data: Vec<u8>,
+    source: Option<(Subject, AppStorageLease)>,
+    admission: SaveAdmission<'_>,
+) -> Result<(TaskId, String), &'static str> {
     if !storage.permits(caller) {return Err("Board storage access expired");}
     if source.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner)) {
         return Err("Source storage access expired");
@@ -270,23 +354,51 @@ pub(super) fn queue_save_with_storage(
     let name = format!("article-{}.txt", &sha256[..16]);
     let file = format!("{}/{name}", folder.name());
     let home = home.canonicalize().map_err(|_| "Library unavailable")?;
+    let epoch = match &admission {
+        SaveAdmission::Ordinary(_) => None,
+        SaveAdmission::Recoverable { authority, .. } => Some(*authority),
+    };
+    // The Workspace owns Core and serializes this check with grant changes.
+    let verify = |owner: &Subject, target: &Subject| {
+        if owner == caller && target == provider {
+            epoch
+        } else {
+            None
+        }
+    };
+    if let SaveAdmission::Recoverable { id, approval, .. } = &admission {
+        core.resolve_selected_dependency(caller, Operation::Save, 1, provider)
+            .map_err(|_| "Save participants are not registered for this operation")?;
+        let approved = |owner: &Subject, target: &Subject| verify(owner, target).map(|_| *approval);
+        core.tasks()
+            .accept_recoverable_admission(id, caller, provider, data.len(), &verify, &approved)
+            .map_err(|_| "Recoverable save was not accepted; reconcile the original task")?;
+    }
+    let start_failure = |ordinary| match epoch {
+        Some(_) => "Accepted save did not start; reconcile the original task",
+        None => ordinary,
+    };
     let dir = folder
         .directory(&home)
-        .map_err(|_| "Destination unavailable")?;
+        .map_err(|_| start_failure("Destination unavailable"))?;
     let approved = core
         .authorize_selected_save(caller, provider, &dir, &name)
-        .map_err(|_| "Save access expired or denied")?;
+        .map_err(|_| start_failure("Save access expired or denied"))?;
     if approved != dir {
-        return Err("Destination changed");
+        return Err(start_failure("Destination changed"));
     }
     let state_dir = core
         .data_dir(provider)
-        .map_err(|_| "Files storage unavailable")?;
+        .map_err(|_| start_failure("Files storage unavailable"))?;
     let owner = caller.clone();
-    let (admit, admission) = mpsc::channel();
-    let writer = LibraryWriter {
-        admission: Some(admission),
-        authorized: Box::new(move || storage.permits(&owner) && source.as_ref().is_none_or(|(owner,lease)| lease.permits(owner))),
+    let live_provider = epoch.map(|_| provider.clone());
+    let mut writer = LibraryWriter {
+        admission: None,
+        authorized: Box::new(move || {
+            storage.permits(&owner)
+                && source.as_ref().is_none_or(|(owner, lease)| lease.permits(owner))
+                && live_provider.as_ref().is_none_or(Subject::is_live)
+        }),
         home,
         state_dir,
         record: LastSave {
@@ -299,20 +411,38 @@ pub(super) fn queue_save_with_storage(
         lease: None,
     };
     let scope = scope(&writer.home, &writer.record, caller, provider);
-    let id = core
-        .tasks()
-        .save_with_journal(
-            caller,
-            provider,
-            &approved,
-            &name,
-            data,
-            Some(Box::new(writer)),
-        )
-        .map_err(|_| "Could not start save")?;
-    // A cancelled worker may already have dropped the receiver. Its task
-    // remains authoritative even then.
-    let _ = admit.send(Binding::new(id.clone(), &scope, recovery_access));
+    let id = match admission {
+        SaveAdmission::Ordinary(access) => {
+            let (admit, binding) = mpsc::channel();
+            writer.admission = Some(binding);
+            let id = core
+                .tasks()
+                .save_with_journal(caller, provider, &approved, &name, data, Some(Box::new(writer)))
+                .map_err(|_| "Could not start save")?;
+            // A cancelled worker may already have dropped the receiver.
+            let _ = admit.send(Binding::new(id.clone(), &scope, access));
+            id
+        }
+        SaveAdmission::Recoverable { id, .. } => {
+            // Keep the legacy receipt fingerprint out of the recovery proof.
+            writer.record.binding = Some(Binding::new(id.clone(), &scope, None));
+            core.tasks()
+                .save_admitted_with_journal(
+                    id,
+                    caller,
+                    provider,
+                    &verify,
+                    AdmittedSave {
+                        directory: &approved,
+                        name: &name,
+                        content: data,
+                        journal: Some(Box::new(writer)),
+                    },
+                )
+                .map_err(|_| start_failure("Could not start save"))?;
+            id.clone()
+        }
+    };
     Ok((id, file))
 }
 
@@ -505,6 +635,64 @@ mod tests {
             lease: None,
             authorized: Box::new(|| true),
         }
+    }
+
+    #[test]
+    fn recoverable_save_rejects_ordinary_mount_before_writing() {
+        use cavetto_core::package::{Dependency, Feature, Manifest, Phase, Requirement};
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("library");
+        fs::create_dir(&home).unwrap();
+        let mut core = Core::open(&temp.path().join("profile")).unwrap();
+        let feature = Feature::new(Operation::Save, 1);
+        let mut files = Manifest::new("test.files", "publisher", 1, 1);
+        files.provides.push(feature);
+        files.capabilities.push("file.picker".into());
+        let mut board = Manifest::new("test.board", "publisher", 1, 1);
+        board.capabilities.push("storage.app".into());
+        board.dependencies.push(Dependency::new(
+            &files.app,
+            feature,
+            Requirement::Required,
+            Phase::OnDemand,
+        ));
+        for manifest in [&files, &board] {
+            let bytes = manifest.pack(b"app").unwrap();
+            core.import_package(&bytes, &sha256_hex(&bytes)).unwrap();
+        }
+        let provider = core.activate(&files.app, |_| Ok(())).unwrap();
+        let caller = core.activate(&board.app, |_| Ok(())).unwrap();
+        core.exchange().grant(&caller, &provider, Operation::Save, 1).unwrap();
+        let authority = core.exchange().save_epoch(&caller, &provider).unwrap();
+        let verify = |owner: &Subject, target: &Subject| {
+            (owner == &caller && target == &provider).then_some(authority)
+        };
+        let id = core.tasks().reserve_admission(&caller, &provider, &verify).unwrap();
+        let cursor = core.tasks()
+            .admission_cursor(&caller, &id, &caller, &provider, &verify).unwrap();
+        let storage = core.hold_app_storage(&caller, ()).unwrap();
+        let state = core.data_dir(&provider).unwrap();
+
+        let error = queue_save_inner(
+            &mut core,
+            &caller,
+            &provider,
+            storage,
+            &home,
+            Folder::Archive,
+            ARTICLE.to_vec(),
+            None,
+            // Even a supplied approval value cannot turn mounts into signed launches.
+            SaveAdmission::Recoverable { id: &id, authority, approval: [1; 32] },
+        ).unwrap_err();
+        assert_eq!(error, "Recoverable save was not accepted; reconcile the original task");
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+        assert!(read_record(&state).unwrap().is_none());
+        assert_eq!(
+            core.tasks().admission_cursor(&caller, &id, &caller, &provider, &verify).unwrap(),
+            cursor,
+        );
     }
 
     #[test]
