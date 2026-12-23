@@ -44,6 +44,7 @@ interface BookState {
   recovery?: { available: boolean; error: string };
   shelf: BookSummary[];
   available?: string[];
+  importFormats?: string[];
   recentImport?: string;
   current?: BookCurrent | null;
   canCollect?: boolean;
@@ -255,9 +256,14 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     removal().cancel();
     setSize(value);
   }
+  const importUnavailable = () => {
+    const path = files.item();
+    const extension = path?.split(".").at(-1)?.toLowerCase();
+    return extension !== undefined && state().importFormats?.includes(extension) === false;
+  };
   function importBook() {
     const path = files.item();
-    if (!path) return;
+    if (!path || importUnavailable()) return;
     removal().cancel();
     shelf.follow();
     request("books_import", { path });
@@ -328,7 +334,13 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           </Show>
         </column>
       </Show>
-      <MediaImport id="book" candidates={files} available={!!state().available?.length} onImport={importBook} />
+      <MediaImport id="book" candidates={files} available={!!state().available?.length}
+        onImport={importUnavailable() ? undefined : importBook} />
+      <Show when={importUnavailable()}>
+        <label id="book-import-unavailable" role="status" color={theme().muted}>
+          This format cannot be imported in Web Books. To import EPUB, use native Books.
+        </label>
+      </Show>
       <panel height={1} width="full" background={theme().line} />
       <row id="book-desk" gap={18} align="start" minWidth={0} flexWrap={true}>
         <Show when={shelf.count() > 0}>

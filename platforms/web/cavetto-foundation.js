@@ -1710,7 +1710,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
 
   const NAMES = ["", "reader", "board", "files", "home", "images", "books", "video"];
   const BOOK_EXT = ["txt", "md", "markdown", "htm", "html", "epub"];
-  const importExtensions = [...IMAGE_EXT, ...BOOK_EXT.filter(ext => ext !== "epub"),
+  const BOOK_IMPORT_EXT = BOOK_EXT.filter(ext => ext !== "epub");
+  const importExtensions = [...IMAGE_EXT, ...BOOK_IMPORT_EXT,
     ...VIDEO_EXTENSIONS, ...CAPTION_EXTENSIONS];
   function defaultHome() {
     return {
@@ -2393,7 +2394,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     return {
       shelf:books.shelf.map(book => ({id:book.id, context:book.context, name:book.name, title:book.title, author:book.author || "", revision:book.revision, passages:book.passages.length})),
-      available:[], current, excerpts:books.excerpts.map((e, index) => ({
+      available:[], importFormats:BOOK_IMPORT_EXT, current, excerpts:books.excerpts.map((e, index) => ({
         ...e, index, matchesCurrent:record?.context === e.revision ? record.passages[e.passage - 1] === e.text : null,
       })),
       status:books.status, receipt:books.receipt,
