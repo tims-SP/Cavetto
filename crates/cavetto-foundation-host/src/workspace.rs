@@ -7,7 +7,8 @@ use super::{
 };
 use cavetto_core::app::{validate_declarations, validate_release};
 use cavetto_core::execution::{
-    HttpResponseData, PendingConfirmedHttpRead, PendingRegisteredHttpRead, RegisteredHttpResource,
+    HttpReadReview, HttpResponseData, PendingConfirmedHttpRead, PendingRegisteredHttpRead,
+    RegisteredHttpResource,
 };
 use cavetto_core::tasks::{SaveError, Snapshot};
 use serde::{Deserialize, Serialize};
@@ -336,6 +337,36 @@ impl Workspace {
         self.core
             .registered_http_resource(owner, source_id.parse().map_err(|_| DENIED)?)
             .map_err(|error| error.to_string())
+    }
+
+    /// Prepare the current installation and exact resource for a native
+    /// confirmation of one read. Only the trusted native review receiver
+    /// should call this after accepting the mounted review request.
+    ///
+    /// Core uses the mounted installation's Gateway and its existing
+    /// HostLocked decision. The application VM, registration and input event
+    /// cannot supply that decision. Keep the registration ID with the review
+    /// and resolve it again before accepting approval.
+    ///
+    /// # Errors
+    /// Rejects stale or unregistered mounts and missing or mismatched upstream grants.
+    pub fn review_mounted_http_resource(
+        &self,
+        runtime: &Runtime,
+        target: Target,
+        source_id: &str,
+    ) -> Result<(Subject, RegisteredHttpResource, HttpReadReview), String> {
+        runtime.subject(target)?;
+        let owner = self.mounted_resource_owner(target)?;
+        let resource = self
+            .core
+            .registered_http_resource(owner, source_id.parse().map_err(|_| DENIED)?)
+            .map_err(|error| error.to_string())?;
+        let review = self
+            .core
+            .review_http_read(owner, resource.exact_url())
+            .map_err(|error| error.to_string())?;
+        Ok((owner.clone(), resource.clone(), review))
     }
 
     /// Accept an already dispatched read from native approval and retain its
@@ -787,5 +818,81 @@ impl Workspace {
             value["skin"] = json!(self.skin().as_str());
         }
         value
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod resource_review_tests {
+    use super::*;
+    use cavetto_core::{execution::ConfirmedReadError, package::ResourceReview, storage::StorageSpaces};
+    use std::time::Duration;
+
+    #[test]
+    fn mounted_review_uses_the_installed_owners_existing_host_lock() -> Result<(), String> {
+        const EXACT: &str = "https://review.example.invalid/registered?one-shot=1";
+        let profile = tempfile::tempdir().unwrap();
+        let spaces = StorageSpaces::unified(profile.path());
+        {
+            let mut core = Core::open_spaces(spaces.clone())?;
+            let mut manifest = crate::bundled_manifest(APPS[READER])?;
+            manifest.version += 1;
+            manifest.resource_review = Some(ResourceReview::V1);
+            let bytes = manifest.pack(b"isolated mounted review fixture")?;
+            core.import_package(&bytes, &crate::sha256_hex(&bytes))?;
+        }
+
+        let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+        let mut workspace = Workspace::start_with_spaces(
+            &mut runtime,
+            crate::permissions::dashboard_sources(),
+            spaces,
+        )?;
+        let mounted = &workspace.apps[&READER];
+        let target = mounted.target;
+        let owner = mounted.subject.clone();
+        let other = workspace.apps[&crate::BOARD].subject.clone();
+        let registrations = workspace.replace_mounted_http_resource_registrations(
+            &runtime,
+            target,
+            &[("local-candidate", EXACT)],
+        )?;
+        let source_id = registrations[0].id().to_string();
+        let denied = ConfirmedReadError::Denied.to_string();
+
+        assert_eq!(
+            workspace.review_mounted_http_resource(&runtime, target, &source_id).unwrap_err(),
+            denied
+        );
+        // Isolated trusted Gateway fixture. Workspace has no grant-writing path.
+        let scope = |host: &str| {
+            serde_json::from_value(json!({"kind":"host_locked","hosts":[host]})).unwrap()
+        };
+        workspace
+            .core
+            .gateway(&other)?
+            .grant(other.generation(), "network.http", scope("review.example.invalid"))?;
+        assert_eq!(
+            workspace.review_mounted_http_resource(&runtime, target, &source_id).unwrap_err(),
+            denied
+        );
+        let gateway = workspace.core.gateway(&owner)?;
+        gateway.grant(owner.generation(), "network.http", scope("another.example.invalid"))?;
+        assert_eq!(
+            workspace.review_mounted_http_resource(&runtime, target, &source_id).unwrap_err(),
+            denied
+        );
+
+        gateway.grant(owner.generation(), "network.http", scope("review.example.invalid"))?;
+        let (reviewed_owner, registered, review) =
+            workspace.review_mounted_http_resource(&runtime, target, &source_id)?;
+        assert_eq!(reviewed_owner, owner);
+        assert_ne!(&reviewed_owner, runtime.subject(target)?);
+        assert_eq!(registered.id(), registrations[0].id());
+        assert_eq!(registered.exact_url(), EXACT);
+        assert_eq!(review.resource(), EXACT);
+        drop(review);
+        assert_eq!(gateway.permissions().generation_handle_count(owner.generation()), 0);
+        workspace.close(&mut runtime);
+        Ok(())
     }
 }
