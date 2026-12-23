@@ -3,10 +3,17 @@
 //! another copy of itself. The shell receives display metadata, never paths,
 //! external commands, verification handles or launch authority.
 mod access;
+mod resource_confirmation;
 use super::{BundleSource, Runtime, Workspace};
 use access::Selection;
 use crate::desktop::managed::ManagedApp;
-use cavetto_core::install::AppCatalog;
+use cavetto_core::{
+    execution::{ConfirmedReadError, HttpResponseData},
+    install::AppCatalog,
+    Core, Subject,
+};
+use resource_confirmation::{Registration, ResourceConfirmation, ResourceRead};
+use uuid::Uuid;
 use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
@@ -63,9 +70,221 @@ impl DesktopChild {
     }
 }
 
+/// An internal action whose IDs come from the Workspace's trusted request.
+#[allow(dead_code, reason = "The Workspace confirmation route is wired separately.")]
+pub(super) enum ResourceAction {
+    Review(Uuid),
+    Confirm(Uuid),
+    Dismiss(Uuid),
+    Poll(Uuid),
+    Cancel(Uuid),
+}
+
+#[allow(dead_code, reason = "The Workspace confirmation route is wired separately.")]
+pub(super) enum ResourceReply {
+    Review { id: Uuid, resource: String },
+    Pending(Uuid),
+    Complete { id: Uuid, response: HttpResponseData },
+    Closed(Uuid),
+}
+
+#[derive(Default)]
+struct ResourceReads {
+    review: Option<ResourceConfirmation>,
+    active: Option<(Subject, ResourceRead)>,
+    recipient: Option<Subject>,
+    registration_id: Option<Uuid>,
+}
+
+impl ResourceReads {
+    fn dispatch(
+        &mut self,
+        core: &Core,
+        owner: &Subject,
+        recipient: &Subject,
+        native_click: bool,
+        action: ResourceAction,
+    ) -> Result<ResourceReply, String> {
+        if !matches!(action, ResourceAction::Poll(_)) && !native_click {
+            return Err(ConfirmedReadError::Denied.to_string());
+        }
+        if !matches!(action, ResourceAction::Review(_)) && self.recipient.as_ref() != Some(recipient) {
+            return Err(ConfirmedReadError::Denied.to_string());
+        }
+        if !recipient.is_live() {
+            if self.recipient.as_ref() == Some(recipient) {
+                *self = Self::default();
+            }
+            return Err(ConfirmedReadError::Retired.to_string());
+        }
+        let registration_id = match action {
+            ResourceAction::Review(id) => Some(id),
+            _ => self.registration_id,
+        };
+        let registered = registration_id.and_then(|id| core.registered_http_resource(owner, id).ok());
+        let key = registered.map(|entry| entry.id().to_string());
+        let current = registered.zip(key.as_deref()).map(|(entry, id)| Registration {
+            id,
+            resource: entry.exact_url(),
+        });
+        match action {
+            ResourceAction::Review(registration_id) => {
+                if self.recipient.as_ref().is_some_and(|receiver| !receiver.is_live()) {
+                    *self = Self::default();
+                }
+                if self.review.as_ref().is_some_and(|review| !review.disclosure().1.is_live()) {
+                    self.review = None;
+                }
+                if self.active.as_ref().is_some_and(|(subject, _)| !subject.is_live()) {
+                    self.active = None;
+                }
+                if self.review.is_some() || self.active.is_some() {
+                    return Err(ConfirmedReadError::Denied.to_string());
+                }
+                let registration = current.ok_or_else(|| ConfirmedReadError::Denied.to_string())?;
+                let review = ResourceConfirmation::open(core, owner, registration)
+                    .map_err(|error| error.to_string())?;
+                let (id, _, shown) = review.disclosure();
+                let resource = shown.resource.to_owned();
+                self.review = Some(review);
+                self.recipient = Some(recipient.clone());
+                self.registration_id = Some(registration_id);
+                Ok(ResourceReply::Review { id, resource })
+            }
+            ResourceAction::Confirm(id) => {
+                let read = ResourceConfirmation::confirm(
+                    &mut self.review, core, native_click, id, owner, current,
+                )?;
+                let request = read.request_id();
+                self.active = Some((owner.clone(), read));
+                Ok(ResourceReply::Pending(request))
+            }
+            ResourceAction::Dismiss(id) => {
+                if !ResourceConfirmation::dismiss(&mut self.review, id, owner) {
+                    return Err(ConfirmedReadError::Denied.to_string());
+                }
+                *self = Self::default();
+                Ok(ResourceReply::Closed(id))
+            }
+            ResourceAction::Poll(id) => {
+                let result = self.active_read(owner, id)?.take(id, owner, current);
+                match result {
+                    Ok(None) => Ok(ResourceReply::Pending(id)),
+                    Ok(Some(response)) => {
+                        *self = Self::default();
+                        Ok(ResourceReply::Complete { id, response })
+                    }
+                    Err(error) => {
+                        *self = Self::default();
+                        Err(error.to_string())
+                    }
+                }
+            }
+            ResourceAction::Cancel(id) => {
+                let result = self.active_read(owner, id)?.cancel(id, owner);
+                *self = Self::default();
+                match result {
+                    Ok(true) => Ok(ResourceReply::Closed(id)),
+                    Ok(false) => Err(ConfirmedReadError::Retired.to_string()),
+                    Err(error) => Err(error.to_string()),
+                }
+            }
+        }
+    }
+
+    fn active_read(&mut self, owner: &Subject, id: Uuid) -> Result<&mut ResourceRead, String> {
+        self.active
+            .as_mut()
+            .filter(|(subject, read)| subject == owner && read.request_id() == id)
+            .map(|(_, read)| read)
+            .ok_or_else(|| ConfirmedReadError::Denied.to_string())
+    }
+}
+
+#[cfg(test)]
+mod resource_request_tests {
+    use super::*;
+    use cavetto_capability_gateway::{GrantScope, CAP_NET_HTTP};
+    use cavetto_core::execution::SourceGeneration;
+    use std::sync::mpsc;
+
+    const URL: &str = "https://example.invalid/resource";
+
+    #[test]
+    fn native_resource_receiver_checks_registration_and_consumes_confirmation_once() {
+        use ResourceAction::{Confirm, Poll, Review};
+
+        let (dir, mut core, owner) = resource_confirmation::tests::fixture();
+        let registered = core
+            .replace_http_resource_registrations(&owner, &[("fixture", URL)])
+            .unwrap()[0].id();
+
+        // Hold execution while testing a confirmed read, then withdraw the
+        // registration before releasing the queue. No HTTP traffic starts.
+        let (release, wait) = mpsc::channel::<()>();
+        let blocked = core.dispatch(&owner, move |_| {
+            let _ = wait.recv();
+            Ok(())
+        }).unwrap();
+        let mut receiver = ResourceReads::default();
+        let send = |receiver: &mut ResourceReads, core: &Core, click, action| {
+            receiver.dispatch(core, &owner, &owner, click, action)
+        };
+
+        assert!(send(&mut receiver, &core, true, Review(registered)).is_err());
+        core.gateway(&owner).unwrap().grant(
+            owner.generation(), CAP_NET_HTTP,
+            GrantScope::HostLocked { hosts: vec!["example.invalid".into()] },
+        ).unwrap();
+        assert!(send(&mut receiver, &core, true, Review(Uuid::new_v4())).is_err());
+        let ResourceReply::Review { id: withdrawn, .. } =
+            send(&mut receiver, &core, true, Review(registered)).unwrap()
+        else {
+            panic!("review disclosure missing");
+        };
+        core.replace_http_resource_registrations(&owner, &[]).unwrap();
+        assert!(send(&mut receiver, &core, true, Confirm(withdrawn)).is_err());
+
+        let replacement = core
+            .replace_http_resource_registrations(&owner, &[("fixture", URL)])
+            .unwrap()[0].id();
+        assert_ne!(registered, replacement);
+        let ResourceReply::Review { id: review, resource } =
+            send(&mut receiver, &core, true, Review(replacement)).unwrap()
+        else {
+            panic!("review disclosure missing");
+        };
+        assert_eq!(resource, URL);
+        assert!(send(&mut receiver, &core, false, Confirm(review)).is_err());
+        let ResourceReply::Pending(request) = send(&mut receiver, &core, true, Confirm(review)).unwrap()
+        else {
+            panic!("confirmed read missing");
+        };
+        assert_ne!(review, request);
+        assert!(send(&mut receiver, &core, true, Confirm(review)).is_err());
+        assert!(send(&mut receiver, &core, false, Poll(review)).is_err());
+
+        let (next, _) = SourceGeneration::prepare(
+            owner.app(), owner.installation(), owner.version(), None, dir.0.join("next"), &[],
+        ).unwrap();
+        assert!(receiver.dispatch(&core, &owner, next.subject(), false, Poll(request)).is_err());
+        assert!(matches!(
+            send(&mut receiver, &core, false, Poll(request)).unwrap(),
+            ResourceReply::Pending(id) if id == request
+        ));
+        core.replace_http_resource_registrations(&owner, &[]).unwrap();
+        assert!(send(&mut receiver, &core, false, Poll(request)).is_err());
+        assert!(send(&mut receiver, &core, false, Poll(request)).is_err());
+        drop(release);
+        blocked.wait(std::time::Duration::from_secs(5)).unwrap();
+    }
+}
+
 pub(super) struct Desktop {
     profile: Option<PathBuf>,
     context: DesktopContext,
+    #[allow(dead_code, reason = "The Workspace confirmation route is wired separately.")]
+    resource_reads: ResourceReads,
     catalog: Arc<AppCatalog>,
     selection: Option<Selection>,
     scanning: Option<JoinHandle<Scan>>,
@@ -103,6 +322,7 @@ impl Desktop {
         Self {
             profile,
             context,
+            resource_reads: ResourceReads::default(),
             catalog: Arc::default(),
             selection: None,
             scanning: None,
@@ -110,6 +330,22 @@ impl Desktop {
             children: BTreeMap::new(),
             next_poll: Instant::now(),
         }
+    }
+
+    /// Use the verified native gesture, resource owner, and destination VM
+    /// from the current Workspace. The action carries only opaque identities.
+    /// Resolve the resource again in Core before approval or delivery.
+    #[allow(dead_code, reason = "The Workspace confirmation route is wired separately.")]
+    pub(super) fn resource_action(
+        &mut self,
+        core: &Core,
+        owner: &Subject,
+        recipient: &Subject,
+        native_click: bool,
+        action: ResourceAction,
+    ) -> Result<ResourceReply, String> {
+        self.resource_reads
+            .dispatch(core, owner, recipient, native_click, action)
     }
 
     pub(super) fn project(
