@@ -1821,6 +1821,28 @@ impl Workspace {
         self.mounted_save_recipient(&board)
     }
 
+    /// Read the explicit approval for the currently pending save, before
+    /// delivering its bytes. The trusted caller must check the same two live
+    /// signed subjects again and use those subjects for Core admission.
+    /// This read does not consume the offer, grant access or start a task.
+    pub fn read_pending_verified_save_approval(
+        &mut self,
+        caller: &Subject,
+        provider: &Subject,
+        verify_live: impl FnOnce(&Subject, &Subject) -> std::io::Result<()>,
+    ) -> Option<[u8; 32]> {
+        let picker = self.picker.as_ref()?;
+        if self.saving()
+            || self.save_provider().ok()? != *provider
+            || !picker.storage.permits(caller)
+            || picker.source_storage.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner))
+        {
+            return None;
+        }
+        self.core.exchange().request_save(caller, provider, &picker.lease).ok()?;
+        self.read_live_save_approval(caller, provider, verify_live)
+    }
+
     // Bind input to the provider snapshot used by composition. Looking up the
     // worker's latest revision here could retarget an already painted click.
     fn route_input(&self, events: &[HostEvent]) -> Result<ProviderInput<'_>, String> {

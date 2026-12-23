@@ -23,11 +23,10 @@ fn generation(policy: &Policy) -> Option<[u8; 32]> {
     Some(Sha256::digest(serde_json::to_vec(&binding).ok()?).into())
 }
 
-pub(super) fn record(core: &Core, policy: &Policy) {
-    if let Some(generation) = generation(policy) {
-        // Without matching durable evidence the independent path denies read.
-        let _ = storage::write_private(&path(core), &generation);
-    }
+pub(super) fn record(core: &Core, policy: &Policy) -> Option<[u8; 32]> {
+    let generation = generation(policy)?;
+    storage::write_private(&path(core), &generation).ok()?;
+    Some(generation)
 }
 
 pub(super) fn read(core: &Core, policy: &Policy) -> Option<[u8; 32]> {

@@ -12,7 +12,7 @@ use crate::{generation::Mounted, save_mounts::{MountedSaveInputs, SaveReview, Sa
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 const VERSION: u32 = 1;
 const POLICY_VERSION: u32 = 3;
@@ -168,6 +168,11 @@ impl ProviderAccessRequest {
         self.connection.link.name()
     }
 
+    /// True only for the final Save approval, after the separate review.
+    pub fn confirms_save(&self) -> bool {
+        self.connection.link == Link::Save && self.change == Change::Confirm
+    }
+
     pub fn version(&self) -> u32 {
         VERSION
     }
@@ -306,12 +311,21 @@ impl Policy {
     }
 }
 
+struct LiveSaveApproval {
+    connection: Connection,
+    grant_epoch: [u8; 16],
+    origin: [u8; 32],
+}
+
+type VerifyLiveSave<'a> = dyn FnMut(&Subject, &Subject) -> io::Result<()> + 'a;
+
 #[derive(Default)]
 pub(super) struct ProviderAccess {
     policy: Option<Policy>,
     confirmation: Option<Connection>,
     mounted_review: Option<SaveReview>,
     save: Option<SaveBinding>,
+    live_save_approval: Option<LiveSaveApproval>,
     // Keep the last verified policy for comparison only. Neither endpoint
     // nor the scope of the failed revocation may be supplied by the Shell.
     retry_revoke: Option<Connection>,
@@ -408,6 +422,7 @@ impl ProviderAccess {
             confirmation: None,
             mounted_review: None,
             save,
+            live_save_approval: None,
             retry_revoke: None,
         })
     }
@@ -457,6 +472,7 @@ impl Workspace {
     /// Read the committed, explicit approval for the exact live Save endpoints.
     /// The trusted Host supplies authenticated subjects. Use the resulting
     /// generation as the durable approval check for D02 task continuation.
+    /// Starting a recoverable save also requires a current launch check.
     pub fn read_confirmed_save_approval(
         &mut self,
         caller: &Subject,
@@ -468,6 +484,29 @@ impl Workspace {
         }
         let policy = self.live_save_policy(&connection)?;
         approval_origin::read(&self.core, &policy)
+    }
+
+    pub(super) fn read_live_save_approval(
+        &mut self,
+        caller: &Subject,
+        provider: &Subject,
+        verify_live: impl FnOnce(&Subject, &Subject) -> io::Result<()>,
+    ) -> Option<[u8; 32]> {
+        let current = self.access.live_save_approval.as_ref()?;
+        if current.connection.caller != *caller
+            || current.connection.provider != *provider
+            || !caller.is_live()
+            || !provider.is_live()
+        {
+            return None;
+        }
+        let (epoch, origin) = (current.grant_epoch, current.origin);
+        verify_live(caller, provider).ok()?;
+        if self.core.exchange().save_epoch(caller, provider) != Some(epoch) {
+            return None;
+        }
+        self.read_confirmed_save_approval(caller, provider)
+            .filter(|approved| *approved == origin)
     }
 
     fn live_save_policy(&mut self, connection: &Connection) -> Option<Policy> {
@@ -680,6 +719,34 @@ impl Workspace {
         runtime: &mut Runtime,
         request: ProviderAccessRequest,
     ) -> Result<(), String> {
+        self.apply_provider_access_inner(runtime, request, None)
+    }
+
+    /// Confirm Save with the trusted launch owner checking the exact Core
+    /// subjects resolved for this click. The verifier must check ownership
+    /// and liveness of their signed launches. It may not infer a match from an
+    /// app ID, installation or release name.
+    ///
+    /// # Errors
+    /// Rejects other actions, stale reviews and missing or retired launches.
+    pub fn confirm_save_with_live_subjects(
+        &mut self,
+        runtime: &mut Runtime,
+        request: ProviderAccessRequest,
+        mut verify_live: impl FnMut(&Subject, &Subject) -> io::Result<()>,
+    ) -> Result<(), String> {
+        if !request.confirms_save() {
+            return Err(DENIED.into());
+        }
+        self.apply_provider_access_inner(runtime, request, Some(&mut verify_live))
+    }
+
+    fn apply_provider_access_inner(
+        &mut self,
+        runtime: &mut Runtime,
+        request: ProviderAccessRequest,
+        verify_live: Option<&mut VerifyLiveSave<'_>>,
+    ) -> Result<(), String> {
         let link = request.connection.link;
         if self.dashboard.section != Section::Apps
             || request.revision != self.scene.revision()
@@ -726,7 +793,23 @@ impl Workspace {
                 Some((candidate, rule, binding))
             } else { None }
         } else { None };
+        let live_save = if let Some(verify) = verify_live {
+            let Connection { caller, provider, .. } = &request.connection;
+            if !caller.is_live() || !provider.is_live() {
+                return Err(DENIED.into());
+            }
+            verify(caller, provider).map_err(|_| DENIED)?;
+            if !caller.is_live() || !provider.is_live() {
+                return Err(DENIED.into());
+            }
+            true
+        } else {
+            false
+        };
         self.access.dismiss();
+        if link == Link::Save {
+            self.access.live_save_approval = None;
+        }
         if grant && link == Link::Save {
             policy.issue_save_approval(&request.connection.caller)?;
         }
@@ -790,7 +873,17 @@ impl Workspace {
                 // separate evidence of that confirmation without changing
                 // the ordinary permission if this optional record fails.
                 if let Some(policy) = self.access.policy.as_ref() {
-                    approval_origin::record(&self.core, policy);
+                    let origin = approval_origin::record(&self.core, policy);
+                    if let Some(origin) = origin.filter(|_| live_save) {
+                        let Connection { caller, provider, .. } = &request.connection;
+                        if let Some(grant_epoch) = self.core.exchange().save_epoch(caller, provider) {
+                            self.access.live_save_approval = Some(LiveSaveApproval {
+                                connection: request.connection.clone(),
+                                grant_epoch,
+                                origin,
+                            });
+                        }
+                    }
                 }
             }
             self.status = "Access allowed for the current installation.".into();
@@ -844,6 +937,7 @@ impl Workspace {
     fn suspend_access(&mut self) {
         self.access.dismiss();
         self.access.policy = None;
+        self.access.live_save_approval = None;
         self.access.retry_revoke = None;
         for link in Link::ALL {
             if link == Link::Save && self.signed_save.is_some() {
@@ -858,3 +952,103 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod live_save_approval_tests {
+    use super::*;
+    use crate::{permissions::{dashboard_sources, gesture}, Action, DesktopContext, DesktopRequest};
+    use std::{fs, time::Duration};
+
+    fn press(
+        workspace: &mut Workspace,
+        runtime: &mut Runtime,
+        action: &str,
+    ) -> Result<ProviderAccessRequest, String> {
+        let event = gesture(workspace, &format!("provider-save-{action}"), json!({
+            "action": "provider_access", "capability": "save", "change": action,
+        }));
+        workspace.dispatch(runtime, &[event])?;
+        match workspace.take_desktop_request() {
+            Some(DesktopRequest::ProviderAccess(request)) => Ok(request),
+            _ => Err("missing trusted desktop request".into()),
+        }
+    }
+
+    #[test]
+    fn recoverable_save_requires_the_same_committed_approval_and_live_subjects() -> Result<(), String> {
+        let temp = tempfile::tempdir().unwrap();
+        let mut runtime = Runtime::new(temp.path().into(), Duration::from_secs(30))?;
+        let mut app = Workspace::start(&mut runtime, dashboard_sources(), temp.path().join("home"))?;
+        app.set_desktop_context(&mut runtime, DesktopContext {
+            platform: "linux".into(),
+            provider_access_available: true,
+            ..DesktopContext::default()
+        })?;
+        app.open_section(Section::Apps)?;
+        app.publish(&mut runtime)?;
+        for action in ["revoke", "allow"] {
+            let request = press(&mut app, &mut runtime, action)?;
+            assert!(!request.confirms_save());
+            app.apply_provider_access(&mut runtime, request)?;
+        }
+
+        let board = app.apps[&BOARD].subject.clone();
+        let files = app.apps[&FILES].subject.clone();
+        let wrong_mount = runtime.subject(app.apps[&FILES].target)?.clone();
+        assert_ne!(files, wrong_mount);
+        let deny = |_: &Subject, _: &Subject| Err(io::ErrorKind::PermissionDenied.into());
+        let verify = |caller: &Subject, provider: &Subject| {
+            assert_eq!(caller, &board);
+            assert_eq!(provider, &files);
+            Ok(())
+        };
+        assert!(app.read_live_save_approval(&board, &files, verify).is_none());
+
+        let confirm = press(&mut app, &mut runtime, "confirm")?;
+        assert!(confirm.confirms_save());
+        let policy = Policy::path(&app.core);
+        let before = fs::read(&policy).unwrap();
+        assert!(app.confirm_save_with_live_subjects(&mut runtime, confirm.clone(), deny).is_err());
+        assert_eq!(fs::read(&policy).unwrap(), before);
+        assert!(!app.provider_allowed(Link::Save));
+
+        app.confirm_save_with_live_subjects(&mut runtime, confirm, verify)?;
+        let approval = app.read_live_save_approval(&board, &files, verify)
+            .ok_or("missing verified approval after commit")?;
+        assert_eq!(app.read_confirmed_save_approval(&board, &files), Some(approval));
+        assert!(app.read_live_save_approval(&board, &wrong_mount, |_, _| {
+            panic!("a different mount reached launch verification")
+        }).is_none());
+        assert!(app.read_pending_verified_save_approval(&board, &files, verify).is_none());
+
+        app.open_section(Section::Home)?;
+        let id = app.articles[0].id.clone();
+        app.apply(&mut runtime, READER, Action::Collect { id: id.clone() })?;
+        app.apply(&mut runtime, BOARD, Action::SaveAs { id })?;
+        assert_eq!(app.read_pending_verified_save_approval(&board, &files, verify), Some(approval));
+        assert!(app.read_pending_verified_save_approval(&board, &files, deny).is_none());
+        assert!(app.picker.is_some() && !app.saving());
+
+        let exchange = app.core.exchange();
+        exchange.revoke(&board, &files, Operation::Save, VERSION);
+        exchange.grant(&board, &files, Operation::Save, VERSION)?;
+        assert!(app.read_live_save_approval(&board, &files, verify).is_none());
+        assert!(app.read_pending_verified_save_approval(&board, &files, verify).is_none());
+
+        let origin = policy.with_file_name("provider-approval-origin-v1.bin");
+        fs::remove_file(&origin).unwrap();
+        fs::create_dir(&origin).unwrap();
+        app.open_section(Section::Apps)?;
+        app.publish(&mut runtime)?;
+        for action in ["revoke", "allow"] {
+            let request = press(&mut app, &mut runtime, action)?;
+            app.apply_provider_access(&mut runtime, request)?;
+        }
+        let confirm = press(&mut app, &mut runtime, "confirm")?;
+        app.confirm_save_with_live_subjects(&mut runtime, confirm, verify)?;
+        assert!(app.provider_allowed(Link::Save));
+        assert!(app.read_live_save_approval(&board, &files, verify).is_none());
+        app.close(&mut runtime);
+        Ok(())
+    }
+}
