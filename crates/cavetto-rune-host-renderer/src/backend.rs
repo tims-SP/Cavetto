@@ -255,17 +255,27 @@ impl UiBackendHost for RuneUiBackend {
             Ok(waker) => {
                 let result = app.try_run();
                 #[cfg(target_os = "android")]
-                if result.is_ok() {
-                    // RuneActivity owns the view and WakeLease from now on.
+                {
+                    if result.is_ok() {
+                        // RuneActivity owns the view and WakeLease from now on.
+                        drop(waker);
+                        return Ok(());
+                    }
+                    // The failed registration only owns this App's wake
+                    // channel. Let its forwarder exit without joining on UI.
+                    wake.close();
                     drop(waker);
-                    return Ok(());
+                    result
                 }
-                wake.close();
-                result.and(
-                    waker
-                        .join()
-                        .map_err(|_| "UI wake thread stopped".to_string()),
-                )
+                #[cfg(not(target_os = "android"))]
+                {
+                    wake.close();
+                    result.and(
+                        waker
+                            .join()
+                            .map_err(|_| "UI wake thread stopped".to_string()),
+                    )
+                }
             }
             Err(err) => Err(format!("cannot start UI wake thread: {err}")),
         };
