@@ -1,6 +1,6 @@
 //! Spec: docs/product/features/FTR-ECO-001-reading-desk.md (CON-PRESENTATION-MOUNT).
-//! A trusted Core example. The window only receives committed Scene snapshots.
-//! Provider calls run on a serial execution owner outside Rune callbacks.
+//! Use `--scene-smoke` to exercise committed Scene snapshots and input.
+//! The original Reading Desk entry keeps its provider calls on a serial owner.
 use cavetto_core::{
     presentation::{MountId, Skin},
     tasks::{SaveError, Status, Watch},
@@ -585,6 +585,140 @@ impl Desktop {
     }
 }
 
+enum WindowUpdate {
+    Idle,
+    Reject(String),
+    Publish(Result<(), String>),
+}
+
+trait WindowContent {
+    fn snapshot(&self) -> (&Scene, u64);
+    fn needs_poll(&self) -> bool;
+    fn advance(&mut self, batch: Option<&mut Batch>) -> Result<WindowUpdate, String>;
+}
+
+impl WindowContent for Desktop {
+    fn snapshot(&self) -> (&Scene, u64) {
+        (&self.scene, self.generation)
+    }
+
+    fn needs_poll(&self) -> bool {
+        self.task.is_some()
+    }
+
+    fn advance(&mut self, batch: Option<&mut Batch>) -> Result<WindowUpdate, String> {
+        let status = if let Some(batch) = batch {
+            let status = self.dispatch(batch);
+            // Rapid input must not starve save completion or cancellation.
+            self.poll_task();
+            if let Err(error) = &status {
+                self.message = error.clone();
+            }
+            status
+        } else {
+            let before = self.message.clone();
+            let was_saving = self.task.is_some();
+            self.poll_task();
+            if was_saving == self.task.is_some() && self.message == before {
+                return Ok(WindowUpdate::Idle);
+            }
+            Ok(())
+        };
+        self.compose()?;
+        Ok(WindowUpdate::Publish(status))
+    }
+}
+
+mod scene_smoke {
+    use super::{Batch, WindowContent, WindowUpdate};
+    use cavetto_scene_mutation::{contract::EventPhase, Scene};
+    use serde_json::json;
+
+    const GENERATION: u64 = 1;
+    const BUTTON: u64 = 3;
+    const STATUS: u64 = 4;
+
+    pub(super) struct SceneExample {
+        scene: Scene,
+        presses: u64,
+    }
+
+    impl SceneExample {
+        pub(super) fn new() -> Result<Self, String> {
+            let mut scene = Scene::default();
+            scene.apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "column", ""]),
+                json!(["attr", 2, "background", "#222222"]),
+                json!(["attr", 2, "padding", 18]),
+                json!(["attr", 2, "gap", 12]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", BUTTON, "element", "button", ""]),
+                json!(["attr", BUTTON, "id", "sample-button"]),
+                json!(["attr", BUTTON, "label", "Send input"]),
+                json!(["attr", BUTTON, "height", 40]),
+                json!(["event", BUTTON, "click", true]),
+                json!(["insert", 2, BUTTON, null]),
+                json!(["create", STATUS, "element", "label", ""]),
+                json!(["attr", STATUS, "id", "sample-status"]),
+                json!(["attr", STATUS, "label", "Inputs received: 0"]),
+                json!(["attr", STATUS, "color", "#FFFFFF"]),
+                json!(["insert", 2, STATUS, null]),
+            ])?;
+            Ok(Self { scene, presses: 0 })
+        }
+
+        fn dispatch(&mut self, batch: &Batch) -> Result<(), String> {
+            let [event] = batch.events.as_slice() else {
+                return Err("expected one input event".into());
+            };
+            if batch.generation != GENERATION
+                || batch
+                    .origin
+                    .as_ref()
+                    .is_some_and(|origin| !self.scene.same_snapshot(origin))
+                || event.event_type != "click"
+                || event.phase != EventPhase::Target
+                || event.target_node_id != BUTTON
+                || !self.scene.accepts_host_event(event)
+            {
+                return Err("stale or unexpected input".into());
+            }
+            let presses = self.presses.checked_add(1).ok_or("input count exhausted")?;
+            self.scene.apply_batch(&[json!([
+                "attr",
+                STATUS,
+                "label",
+                format!("Inputs received: {presses}")
+            ])])?;
+            self.presses = presses;
+            Ok(())
+        }
+    }
+
+    impl WindowContent for SceneExample {
+        fn snapshot(&self) -> (&Scene, u64) {
+            (&self.scene, GENERATION)
+        }
+
+        fn needs_poll(&self) -> bool {
+            false
+        }
+
+        fn advance(&mut self, batch: Option<&mut Batch>) -> Result<WindowUpdate, String> {
+            let Some(batch) = batch else {
+                return Ok(WindowUpdate::Idle);
+            };
+            Ok(match self.dispatch(batch) {
+                Ok(()) => WindowUpdate::Publish(Ok(())),
+                Err(error) => WindowUpdate::Reject(error),
+            })
+        }
+    }
+}
+
+use scene_smoke::SceneExample;
+
 type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
 type Reply = mpsc::Sender<Result<(), String>>;
 
@@ -634,9 +768,21 @@ impl UiEventSink for Sink {
     }
 }
 
-// A read-only sample of the frame that was actually drawn. Never include
-// filenames, article text, task receipts or the provider's private paths.
-fn trace_drawn(shared: &Shared) -> bool {
+const READING_DESK_CONTROLS: &[&str] = &[
+    "layout",
+    "reset",
+    "filename",
+    "cavetto.feed-4",
+    "cavetto.feed-5",
+    "cavetto.board-4",
+    "cavetto.files-4",
+    "cavetto.files-5",
+];
+const SAMPLE_CONTROLS: &[&str] = &["sample-button", "sample-status"];
+
+// A read-only sample of the frame that was actually drawn. The caller
+// chooses the control IDs; the sample excludes control values and labels.
+fn drawn_sample(shared: &Shared, observed: &[&str]) -> Option<Value> {
     let host = shared.0.lock();
     if host.painted_generation != host.generation
         || !host
@@ -644,7 +790,7 @@ fn trace_drawn(shared: &Shared) -> bool {
             .as_ref()
             .is_some_and(|s| s.same_snapshot(&host.scene))
     {
-        return false;
+        return None;
     }
     let controls = host
         .painted_bounds
@@ -652,17 +798,7 @@ fn trace_drawn(shared: &Shared) -> bool {
         .filter_map(|(id, b)| {
             let node = host.scene.node(*id)?;
             let name = node.attrs.get("id")?.as_str()?;
-            if !matches!(
-                name,
-                "layout"
-                    | "reset"
-                    | "filename"
-                    | "cavetto.feed-4"
-                    | "cavetto.feed-5"
-                    | "cavetto.board-4"
-                    | "cavetto.files-4"
-                    | "cavetto.files-5"
-            ) {
+            if !observed.contains(&name) {
                 return None;
             }
             Some((
@@ -676,26 +812,26 @@ fn trace_drawn(shared: &Shared) -> bool {
             ))
         })
         .collect::<serde_json::Map<_, _>>();
-    let sample = json!({"frame":host.frame_seq,"revision":host.painted_scene_rev,
-        "generation":host.painted_generation,"controls":controls});
-    drop(host);
-    let _ = writeln!(std::io::stdout().lock(), "{}", sample);
-    true
+    Some(json!({"frame":host.frame_seq,"revision":host.painted_scene_rev,
+        "generation":host.painted_generation,"controls":controls}))
 }
 
 fn serve(
-    mut desk: Desktop,
+    mut content: impl WindowContent,
     shared: Shared,
     rx: mpsc::Receiver<Batch>,
     wake: async_channel::Sender<()>,
-    trace: bool,
+    trace: Option<&[&str]>,
 ) -> Result<(), String> {
     let mut awaiting_draw = trace;
     loop {
-        if awaiting_draw && trace_drawn(&shared) {
-            awaiting_draw = false;
+        if let Some(observed) = awaiting_draw {
+            if let Some(sample) = drawn_sample(&shared, observed) {
+                let _ = writeln!(std::io::stdout().lock(), "{sample}");
+                awaiting_draw = None;
+            }
         }
-        let event = if desk.task.is_some() || awaiting_draw {
+        let mut event = if content.needs_poll() || awaiting_draw.is_some() {
             match rx.recv_timeout(Duration::from_millis(40)) {
                 Ok(batch) => Some(batch),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -705,40 +841,76 @@ fn serve(
             let Ok(batch) = rx.recv() else { break };
             Some(batch)
         };
-        let reply = if let Some(mut batch) = event {
-            let status = desk.dispatch(&mut batch);
-            // Rapid input must not starve save completion or cancellation.
-            desk.poll_task();
-            if let Err(e) = &status {
-                desk.message = e.clone();
-            }
-            batch.reply.map(|tx| (tx, status))
-        } else {
-            let before = desk.message.clone();
-            let was_saving = desk.task.is_some();
-            desk.poll_task();
-            if was_saving == desk.task.is_some() && desk.message == before {
+        let status = match content.advance(event.as_mut())? {
+            WindowUpdate::Idle => continue,
+            WindowUpdate::Reject(error) => {
+                if let Some(reply) = event.and_then(|batch| batch.reply) {
+                    let _ = reply.send(Err(error));
+                }
                 continue;
             }
-            None
+            WindowUpdate::Publish(status) => status,
         };
-        desk.compose()?;
-        publish_ui_host_state(&shared, &desk.scene, desk.generation, |_| {});
+        let (scene, generation) = content.snapshot();
+        publish_ui_host_state(&shared, scene, generation, |_| {});
         if wake.is_closed() {
             break;
         }
         let _ = wake.try_send(());
         awaiting_draw = trace;
-        if let Some((tx, status)) = reply {
-            let _ = tx.send(status);
+        if let Some(reply) = event.and_then(|batch| batch.reply) {
+            let _ = reply.send(status);
         }
     }
     Ok(())
 }
 
+fn run_window(
+    content: impl WindowContent + Send + 'static,
+    spec: UiWindowSpec,
+    owner_name: &str,
+    trace: Option<&'static [&'static str]>,
+) -> Result<(), String> {
+    let shared = Arc::new((Mutex::new(UiHostState::default()), Condvar::new()));
+    let (scene, generation) = content.snapshot();
+    publish_ui_host_state(&shared, scene, generation, |state| {
+        state.started_at = Some(Instant::now());
+    });
+    let (wake, rx) = async_channel::bounded(1);
+    let (tx, input) = mpsc::sync_channel(64);
+    let owner = std::thread::Builder::new()
+        .name(owner_name.to_owned())
+        .spawn({
+            let shared = shared.clone();
+            move || serve(content, shared, input, wake, trace)
+        })
+        .map_err(|e| e.to_string())?;
+    let result = RuneUiBackend::new().run_window(spec, shared, Arc::new(Sink(tx)), rx);
+    owner
+        .join()
+        .map_err(|_| format!("{owner_name} execution owner stopped"))??;
+    result
+}
+
 fn main() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1).peekable();
     let trace_layout = args.next_if(|arg| arg == "--trace-layout").is_some();
+    if args.next_if(|arg| arg == "--scene-smoke").is_some() {
+        if args.next().is_some() {
+            return Err("usage: core_desktop [--trace-layout] --scene-smoke".into());
+        }
+        return run_window(
+            SceneExample::new()?,
+            UiWindowSpec {
+                title: "Cavetto · Scene input".into(),
+                width_px: 480.0,
+                height_px: 320.0,
+                ..Default::default()
+            },
+            "scene-input",
+            trace_layout.then_some(SAMPLE_CONTROLS),
+        );
+    }
     let mut args = args.map(PathBuf::from);
     let feed = args
         .next()
@@ -761,34 +933,17 @@ fn main() -> Result<(), String> {
     }
     let apps = Workspace::open(&state, &feed, &destination)?;
     let desktop = Desktop::start(apps, destination)?;
-    let shared = Arc::new((Mutex::new(UiHostState::default()), Condvar::new()));
-    publish_ui_host_state(&shared, &desktop.scene, desktop.generation, |state| {
-        state.started_at = Some(Instant::now());
-    });
-    let (wake, rx) = async_channel::bounded(1);
-    let (tx, input) = mpsc::sync_channel(64);
-    let owner = std::thread::Builder::new()
-        .name("reading-desk".into())
-        .spawn({
-            let shared = shared.clone();
-            move || serve(desktop, shared, input, wake, trace_layout)
-        })
-        .map_err(|e| e.to_string())?;
-    let result = RuneUiBackend::new().run_window(
+    run_window(
+        desktop,
         UiWindowSpec {
             title: "Cavetto · Reading desk".into(),
             width_px: 1100.0,
             height_px: 760.0,
             ..Default::default()
         },
-        shared,
-        Arc::new(Sink(tx)),
-        rx,
-    );
-    owner
-        .join()
-        .map_err(|_| "reading desk execution owner stopped".to_string())??;
-    result
+        "reading-desk",
+        trace_layout.then_some(READING_DESK_CONTROLS),
+    )
 }
 
 #[cfg(test)]

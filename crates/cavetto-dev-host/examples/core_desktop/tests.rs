@@ -129,3 +129,97 @@ fn successive_local_edits_require_the_same_live_picker() {
     assert_eq!(desk.filename, "ab");
     assert!(desk.task.is_none());
 }
+
+#[test]
+fn generic_example_publishes_a_new_scene_and_rejects_stale_input() {
+    let example = SceneExample::new().unwrap();
+    let (scene, generation) = example.snapshot();
+    assert!(scene.diagnostics().is_empty(), "{:?}", scene.diagnostics());
+    let mut sequence = 0;
+    let mut click = |scene: &Scene| {
+        build_dispatch_chain(
+            scene,
+            scene.find_by_public_id("sample-button").unwrap(),
+            "click",
+            "main",
+            None,
+            None,
+            None,
+            None,
+            None,
+            1,
+            &mut sequence,
+            None,
+            false,
+            0,
+        )
+    };
+    let original = scene.clone();
+    let foreign = SceneExample::new().unwrap().snapshot().0.clone();
+    assert_eq!(foreign.revision(), original.revision());
+    assert!(!foreign.same_snapshot(&original));
+    let shared = Arc::new((Mutex::new(UiHostState::default()), Condvar::new()));
+    publish_ui_host_state(&shared, scene, generation, |_| {});
+    let (wake, draw) = async_channel::bounded(1);
+    std::thread::scope(|scope| {
+        let (inputs, receive) = mpsc::sync_channel(1);
+        let owner = scope.spawn({
+            let shared = shared.clone();
+            move || serve(example, shared, receive, wake, None)
+        });
+        let send = |generation, origin, events| {
+            let (reply, result) = mpsc::channel();
+            inputs
+                .send(Batch {
+                    origin,
+                    generation,
+                    events,
+                    reply: Some(reply),
+                })
+                .unwrap();
+            result.recv_timeout(Duration::from_secs(2)).unwrap()
+        };
+
+        let old_events = click(&original);
+        assert!(send(generation - 1, Some(original.clone()), old_events.clone()).is_err());
+        assert!(send(generation, Some(foreign), old_events.clone()).is_err());
+        assert!(shared.0.lock().scene.same_snapshot(&original));
+        assert!(matches!(
+            draw.try_recv(),
+            Err(async_channel::TryRecvError::Empty)
+        ));
+
+        send(generation, Some(original.clone()), old_events.clone()).unwrap();
+        draw.try_recv().unwrap();
+        let current = shared.0.lock().scene.clone();
+        assert_eq!(current.revision(), original.revision() + 1);
+        assert!(!current.same_snapshot(&original));
+        let status = current.find_by_public_id("sample-status").unwrap();
+        assert_eq!(
+            current.node(status).unwrap().attrs["label"],
+            "Inputs received: 1"
+        );
+
+        assert!(send(generation, Some(original), old_events.clone()).is_err());
+        assert!(send(generation, None, old_events).is_err());
+        assert!(shared.0.lock().scene.same_snapshot(&current));
+        assert!(matches!(
+            draw.try_recv(),
+            Err(async_channel::TryRecvError::Empty)
+        ));
+
+        send(generation, Some(current.clone()), click(&current)).unwrap();
+        draw.try_recv().unwrap();
+        {
+            let host = shared.0.lock();
+            assert_eq!(host.generation, generation);
+            assert_eq!(host.scene.revision(), current.revision() + 1);
+            assert_eq!(
+                host.scene.node(status).unwrap().attrs["label"],
+                "Inputs received: 2"
+            );
+        }
+        drop(inputs);
+        owner.join().unwrap().unwrap();
+    });
+}
