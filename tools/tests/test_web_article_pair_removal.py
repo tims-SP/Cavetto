@@ -9,7 +9,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -24,6 +24,30 @@ if HAS_PLAYWRIGHT:
 
 @unittest.skipUnless(HAS_PLAYWRIGHT, "Web acceptance requires Playwright")
 class ArticlePairTests(unittest.TestCase):
+    def test_cold_observers_keep_the_existing_business_page_with_a_blank_last_tab(self):
+        origin = "http://127.0.0.1:49627/"
+        page, blank = Mock(url=origin), Mock(url="about:blank")
+        context = Mock(pages=[page, blank])
+        view = runner.ArticlePairCanvas(runner.business_page(context, origin), {})
+        self.assertIs(view.page, page)
+        page.evaluate_handle.assert_called_once_with(
+            "async url => (await import(url)).cavetto_web_snapshot",
+            origin + "pkg/cavetto_rune_web_host.js")
+        runner.observe_storage(view.page)
+        page.evaluate.assert_called_once_with(runner.OBSERVE, [
+            origin + "cavetto-foundation.js", [article.file for article in runner.ARTICLES],
+        ])
+        blank.evaluate_handle.assert_not_called()
+        blank.evaluate.assert_not_called()
+
+    def test_cold_selection_rejects_an_ambiguous_business_page(self):
+        origin = "http://127.0.0.1:49627/"
+        first, second = Mock(url=origin), Mock(url=origin)
+        with self.assertRaisesRegex(AssertionError, "isolated business page"):
+            runner.business_page(Mock(pages=[first, second]), origin)
+        first.close.assert_not_called()
+        second.close.assert_not_called()
+
     def test_feed_has_two_selectable_articles_with_the_same_title_and_link(self):
         items = ElementTree.fromstring(runner.paired_feed()).findall("channel/item")
         self.assertEqual(len(items), 2)

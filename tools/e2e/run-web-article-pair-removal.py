@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 
 from playwright.sync_api import sync_playwright
@@ -91,8 +91,8 @@ def site_identity(site):
 
 # Use the same artifact reads and export/journal write-attempt observer as
 # the other formal Web runners. The Board index itself is allowed to change.
-OBSERVE = """async files => {
-  const {openLibrary} = await import("/cavetto-foundation.js");
+OBSERVE = """async ([module, files]) => {
+  const {openLibrary} = await import(module);
   const library = await openLibrary();
   try {
     const contents = {};
@@ -106,6 +106,34 @@ OBSERVE = """async files => {
     library.close?.();
   }
 }"""
+
+
+def business_page(context, origin):
+    pages = context.pages
+    matching = [page for page in pages if page.url == origin]
+    assert pages and len(matching) <= 1 and all(
+        page.url in (origin, "about:blank") for page in pages
+    ), "expected one isolated business page or a blank startup page"
+    return matching[0] if matching else pages[0]
+
+
+class ArticlePairCanvas(pair.StaticCanvas):
+    """Keep all Rune snapshots and input on the page checked at startup."""
+
+    def __init__(self, page, report):
+        self._page, self.report = page, report
+        self.snapshot_fn = page.evaluate_handle(
+            "async url => (await import(url)).cavetto_web_snapshot",
+            urljoin(page.url, "/pkg/cavetto_rune_web_host.js"))
+
+    @property
+    def page(self):
+        return self._page
+
+
+def observe_storage(page):
+    return page.evaluate(OBSERVE, [urljoin(page.url, "/cavetto-foundation.js"),
+                                   [item.file for item in ARTICLES]])
 
 
 def check_exports(observed, baseline=None):
@@ -180,8 +208,7 @@ def run_backend(engine, args, backend, profile, out, origin_report):
             profile, executable_path=args.executable, offline=offline, viewport={"width": 1152, "height": 1040})
         errors = []
         unexpected = []
-        page = context.pages[0]
-        page.on("pageerror", lambda error: errors.append(str(error)))
+        page = None
 
         def record(request):
             url = urlsplit(request.url)
@@ -194,21 +221,24 @@ def run_backend(engine, args, backend, profile, out, origin_report):
             context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
         context.add_init_script(offer.WATCH)
         try:
+            page = business_page(context, origin)
+            page.on("pageerror", lambda error: errors.append(str(error)))
             response = page.goto(origin, wait_until="domcontentloaded")
             assert response and response.ok and response.from_service_worker == offline
+            assert page.url == origin, "business page left the isolated origin"
             page.wait_for_function("() => startup.hidden || !retry.hidden", timeout=70000)
             assert page.locator("#startup").is_hidden(), page.locator("#status").inner_text()
             assert page.evaluate("() => crossOriginIsolated && !document.querySelector('#cavetto-preview-hud')")
-            view = pair.StaticCanvas(context, report)
+            view = ArticlePairCanvas(page, report)
             if before_board is not None:
-                observed = page.evaluate(OBSERVE, [item.file for item in ARTICLES])
+                observed = observe_storage(page)
                 check_snapshot(observed, before_board, baseline)
             action(view)
             if offline:
                 view.click("nav-files", "file-storage", backend)
             else:
                 view.node("file-storage", backend)
-            observed = page.evaluate(OBSERVE, [item.file for item in ARTICLES])
+            observed = observe_storage(page)
             check_snapshot(observed, after_board, baseline)
             if not offline:
                 page.wait_for_function("() => navigator.serviceWorker.controller?.state === 'activated'", timeout=45000)
@@ -221,10 +251,16 @@ def run_backend(engine, args, backend, profile, out, origin_report):
             return observed
         except Exception:
             report["failed"] = {"phase": phase, "pageErrors": errors, "unexpectedRequests": unexpected}
-            page.screenshot(path=out / (phase + "-failure.png"))
+            if page is not None and not page.is_closed():
+                page.screenshot(path=out / (phase + "-failure.png"))
             raise
         finally:
-            context.close()
+            try:
+                # Follow the other offline runners: do not restore a live writer tab.
+                for opened in context.pages:
+                    opened.close()
+            finally:
+                context.close()
 
     first, second = ARTICLES
     collected, remaining = (second, first), (first,)
