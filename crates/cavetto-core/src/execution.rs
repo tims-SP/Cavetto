@@ -151,11 +151,7 @@ impl SourceGeneration {
             crate::fresh_id(),
             app.info.version,
         );
-        subject.signed_release = Some(crate::SignedReleaseIdentity {
-            publisher: app.info.publisher.clone(),
-            digest: app.info.digest.clone(),
-            version: app.info.version,
-        });
+        app.bind_launch_subject(&mut subject);
         let gateway = Arc::new(AppGateway::open_declared_with_storage(
             &app.authority_root,
             app.sandbox_dir.join("storage"),

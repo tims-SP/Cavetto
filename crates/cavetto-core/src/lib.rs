@@ -68,6 +68,7 @@ pub struct Subject {
     version: u64,
     live: Weak<()>,
     signed_release: Option<SignedReleaseIdentity>,
+    signed_launch_lease: Option<Weak<install::AppLease>>,
 }
 
 #[cfg(not(target_os = "wasi"))]
@@ -87,6 +88,7 @@ impl Subject {
             version,
             live: Arc::downgrade(&lifetime),
             signed_release: None,
+            signed_launch_lease: None,
         };
         (subject, lifetime)
     }
@@ -121,6 +123,7 @@ impl Subject {
             version: 1,
             live: Arc::downgrade(&LIVE),
             signed_release: None,
+            signed_launch_lease: None,
         }
     }
 }

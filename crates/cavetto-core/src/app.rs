@@ -345,6 +345,27 @@ impl fmt::Debug for InstalledApp {
 
 #[cfg(not(target_os = "wasi"))]
 impl InstalledApp {
+    pub(crate) fn bind_launch_subject(&self, subject: &mut crate::Subject) {
+        subject.signed_release = Some(crate::SignedReleaseIdentity {
+            publisher: self.info.publisher.clone(),
+            digest: self.info.digest.clone(),
+            version: self.info.version,
+        });
+        subject.signed_launch_lease = Some(Arc::downgrade(&self.lease));
+    }
+
+    /// Check the live subject against this verified launch's actual host lease.
+    /// This process-local proof does not grant access or attest a user decision.
+    #[must_use]
+    pub fn owns_launch_subject(&self, subject: &crate::Subject) -> bool {
+        subject.is_live()
+            && subject
+                .signed_launch_lease
+                .as_ref()
+                .and_then(|lease| lease.upgrade())
+                .is_some_and(|lease| Arc::ptr_eq(&lease, &self.lease))
+    }
+
     /// Private profile that a host must exclude from local selections.
     /// A launch without an authenticated profile cannot offer a picker.
     #[must_use]
