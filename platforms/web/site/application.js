@@ -309,7 +309,7 @@ const resources = {
 };
 
 /**
- * The only application input is Rune's live, revision-bound DOM event.
+ * Rune routes live input. The host owns the scoped file approval dialog.
  * @param {(message:string) => void} warn
  * @param {(message:string) => void} fail
  */
@@ -402,6 +402,7 @@ export async function launch(warn, fail) {
         },
       },
       {...resources, bindHomeFileRead:homeFileReadGate(lifetime.signal),
+        fileDrop:{zone:canvas(), signal:lifetime.signal},
         createImageShareAdapter, confirmBoardItemShare,
         confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},
     );

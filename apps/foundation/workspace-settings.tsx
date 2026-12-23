@@ -1,5 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createMemo, createSignal, For, Show } from "solid-js";
+import { createSettingsAttachment } from "./settings-attachment.ts";
 import { Action, applications, Heading, theme, type Theme } from "./app.tsx";
 import { DataTable, Resizable } from "../../packages/ui-kit/solid/index.js";
 import {
@@ -297,6 +298,7 @@ function MoreSettings(props: SettingsProps) {
 }
 
 export function Settings(props: SettingsProps) {
+  const attachment = createSettingsAttachment(() => props.state.workspace);
   const active = () => props.state.workspace?.theme || "dark";
   function chooseTheme(next: Theme) {
     // A failed read can leave the fallback theme active. Allow an explicit retry.
@@ -341,6 +343,9 @@ export function Settings(props: SettingsProps) {
       <column width={366} minWidth={224} flexGrow={1} flexShrink={1} gap={14}>
         <Box title="Storage & data">
           <label width="full" fontSize={13} color={theme().muted}>Browse Cavetto Home and check file and app storage.</label>
+          <Show when={attachment()}>
+            <label id="settings-attachment" role="status" width="full" color={theme().ink}>{attachment()}</label>
+          </Show>
           <row flexWrap={true} gap={8}>
             <Action id="settings-files" onClick={() => props.request("files")}>Open Files</Action>
             <Action id="settings-history" onClick={() => props.request("workspace", { section: "activity" })}>
