@@ -12,7 +12,9 @@ use cavetto_core::execution::{
 };
 use cavetto_core::{
     exchange::{Lease, Operation},
-    tasks::{SaveError, Snapshot, TaskCursor, TaskId},
+    tasks::{
+        ConsumerAuthority, SaveError, Snapshot, TaskConsumer, TaskCursor, TaskDelivery, TaskId, Tasks,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -322,6 +324,13 @@ pub struct RegisteredSave<Launch> {
     task: TaskId,
     offer: Lease,
     approval: [u8; 32],
+    consumer: RegisteredSaveConsumer,
+}
+
+enum RegisteredSaveConsumer {
+    Legacy,
+    AwaitingInitial,
+    Initial(TaskDelivery),
 }
 
 impl<Launch> std::fmt::Debug for RegisteredSave<Launch> {
@@ -398,6 +407,7 @@ impl Workspace {
             task,
             offer,
             approval,
+            consumer: RegisteredSaveConsumer::AwaitingInitial,
         })
     }
 
@@ -468,6 +478,7 @@ impl Workspace {
             task: task.clone(),
             offer,
             approval,
+            consumer: RegisteredSaveConsumer::Legacy,
         })
     }
 
@@ -560,7 +571,101 @@ impl Workspace {
         }
     }
 
-    /// Execute a verified native reply for the destination chosen in Files.
+    /// Obtain the initial delivery for this offer's exact Files consumer.
+    /// Keep the binding while obtaining the live consumer's acknowledgement.
+    /// Repeated preparation returns the same delivery and never writes it.
+    ///
+    /// # Errors
+    /// Rejects legacy bindings, changed approvals, retired launches or an
+    /// invalid reservation.
+    pub fn prepare_registered_save_consumer_initial<'a, Launch>(
+        &mut self,
+        binding: &'a mut RegisteredSave<Launch>,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+    ) -> Result<&'a TaskDelivery, String> {
+        self.read_registered_save_approval(binding, binding.task_id(), verify_registered)
+            .ok_or("Registered save request or approval changed")?;
+        let task = &binding.task;
+        match &mut binding.consumer {
+            RegisteredSaveConsumer::Legacy => {
+                return Err("Save does not use a consumer subscription".into());
+            }
+            RegisteredSaveConsumer::AwaitingInitial => {
+                let delivery = self.with_registered_save_consumer(|tasks, consumer| {
+                    tasks.prepare_consumer_initial(consumer, task)
+                })?;
+                binding.consumer = RegisteredSaveConsumer::Initial(delivery);
+            }
+            RegisteredSaveConsumer::Initial(_) => {}
+        }
+        match &binding.consumer {
+            RegisteredSaveConsumer::Initial(delivery) => Ok(delivery),
+            _ => Err("Registered save initial delivery unavailable".into()),
+        }
+    }
+
+    /// Complete the selected offer after the live Files consumer confirms
+    /// the exact initial delivery and Core commits that acknowledgement.
+    /// The host must verify a real consumer acknowledgement in this callback.
+    ///
+    /// # Errors
+    /// Rejects an absent delivery or Files choice, changed request or approval,
+    /// a failed consumer acknowledgement or checkpoint write. Once execution
+    /// consumes the offer, errors refer to reconciliation of this original ID.
+    pub fn finish_registered_save_with_consumer_ack<Launch>(
+        &mut self,
+        binding: &RegisteredSave<Launch>,
+        verify_registered: impl Fn(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+        acknowledge: impl FnOnce(&Launch, &Subject, &TaskDelivery) -> std::io::Result<()>,
+    ) -> Result<super::RegisteredSaveActivity, String> {
+        let RegisteredSaveConsumer::Initial(delivery) = &binding.consumer else {
+            return Err("Registered save initial delivery unavailable".into());
+        };
+        let task = binding.task_id();
+        self.read_registered_save_approval(binding, task, &verify_registered)
+            .ok_or("Registered save request or approval changed")?;
+        let folder = self
+            .registered_save_destination(task)
+            .ok_or("Registered save requires a verified Files destination")?;
+        let cursor = self.with_registered_save_consumer(|tasks, consumer| {
+            let ConsumerAuthority::Live(verify) = consumer.authority else {
+                return Err("Registered save requires a live consumer".into());
+            };
+            let cursor = tasks.admission_cursor(
+                consumer.requester, task, consumer.caller, consumer.provider, verify,
+            )?;
+            acknowledge(&binding.launch, consumer.requester, delivery)
+                .map_err(|error| error.to_string())?;
+            tasks.commit_consumer_checkpoint(consumer, task, delivery.subscription(), delivery)?;
+            Ok(cursor)
+        })?;
+        self.execute_registered_save(binding, task, folder.name(), &cursor, verify_registered)
+    }
+
+    fn with_registered_save_consumer<T>(
+        &mut self,
+        action: impl FnOnce(&mut Tasks, &TaskConsumer<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let caller = self.collect_provider()?;
+        let provider = self.mounted_save_recipient(&caller)?;
+        let exchange = self.core.exchange();
+        let epoch = exchange
+            .save_epoch(&caller, &provider)
+            .filter(|_| exchange.has_grant(&caller, &provider, Operation::Save, 1))
+            .ok_or("Save access expired or denied")?;
+        let verify = |owner: &Subject, receiver: &Subject| {
+            (owner == &caller && receiver == &provider).then_some(epoch)
+        };
+        let consumer = TaskConsumer {
+            requester: &provider,
+            caller: &caller,
+            provider: &provider,
+            authority: ConsumerAuthority::Live(&verify),
+        };
+        action(self.core.tasks(), &consumer)
+    }
+
+    /// Execute a verified native reply for the legacy pre-reserved path.
     /// Return the original activity to the host, which retains it and polls
     /// the result with the consumer's durable cursor.
     ///
@@ -573,6 +678,9 @@ impl Workspace {
         committed_cursor: &TaskCursor,
         verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
     ) -> Result<super::RegisteredSaveActivity, String> {
+        if !matches!(binding.consumer, RegisteredSaveConsumer::Legacy) {
+            return Err("Registered save requires a committed consumer acknowledgement".into());
+        }
         let picker = self.picker.as_ref().ok_or("Registered save request changed")?;
         if task != &binding.task || picker.lease != binding.offer {
             return Err("Registered save request changed".into());
@@ -1298,7 +1406,7 @@ mod registered_save_tests {
         let script = std::fs::read_to_string(dist.join("file-manager.debug.js"))
             .map_err(|error| error.to_string())?;
 
-        for mode in ["rejected-reservation", "unverified", "unsigned", "ordinary"] {
+        for mode in ["consumer-initial", "rejected-reservation", "unverified", "unsigned", "ordinary"] {
             let profile = tempfile::tempdir().unwrap();
             let home = profile.path().join("home");
             let mut sources = dashboard_sources();
@@ -1346,6 +1454,86 @@ mod registered_save_tests {
             app.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
             app.apply(&mut runtime, BOARD, Action::SaveAs { id: article.clone() })?;
             app.publish(&mut runtime)?;
+
+            if mode == "consumer-initial" {
+                let verify_live = |_: &(), owner: &Subject, receiver: &Subject| {
+                    verify_pair(owner, receiver)
+                };
+                let mut binding = app.reserve_registered_save((), verify_live)?;
+                let task = binding.task_id().clone();
+                let checkpoint_root = app.core.spaces().system_root.join("tasks/consumer-checkpoints");
+                assert!(app
+                    .finish_registered_save_with_consumer_ack(&binding, verify_live, |_, _, _| {
+                        panic!("no delivery was prepared")
+                    })
+                    .is_err());
+                let subscription = app
+                    .prepare_registered_save_consumer_initial(&mut binding, verify_live)?
+                    .subscription();
+                assert_eq!(
+                    app.prepare_registered_save_consumer_initial(&mut binding, verify_live)?
+                        .subscription(),
+                    subscription,
+                );
+                assert!(!checkpoint_root.exists());
+
+                let click = gesture(&app, "save-archive", Value::Null);
+                app.dispatch(&mut runtime, &[click])?;
+                let epoch = app.core.exchange().save_epoch(&caller, &provider).unwrap();
+                let cursor = app.core.tasks().admission_cursor(
+                    &provider, &task, &caller, &provider, &|owner, receiver| {
+                        verify_pair(owner, receiver).ok().map(|()| epoch)
+                    },
+                )?;
+                assert_eq!(
+                    app.finish_registered_save(&binding, &task, &cursor, verify_live)
+                        .err().as_deref(),
+                    Some("Registered save requires a committed consumer acknowledgement"),
+                );
+                assert!(app
+                    .finish_registered_save_with_consumer_ack(
+                        &binding,
+                        |_, _, _| Err(io::ErrorKind::PermissionDenied.into()),
+                        |_, _, _| panic!("retired launch reached consumption"),
+                    )
+                    .is_err());
+                assert!(app
+                    .finish_registered_save_with_consumer_ack(&binding, verify_live, |_, _, _| {
+                        Err(io::ErrorKind::PermissionDenied.into())
+                    })
+                    .is_err());
+                assert!(!checkpoint_root.exists());
+                assert!(app.registered_save_destination_selected(&task));
+
+                std::fs::write(&checkpoint_root, b"not a directory").unwrap();
+                let confirm = |_: &(), consumer: &Subject, delivery: &TaskDelivery| {
+                    assert_eq!(consumer, &provider);
+                    assert_eq!(delivery.subscription(), subscription);
+                    assert!(delivery.snapshot().is_none());
+                    Ok(())
+                };
+                assert!(app
+                    .finish_registered_save_with_consumer_ack(&binding, verify_live, confirm)
+                    .is_err());
+                assert!(app.registered_save_destination_selected(&task));
+                assert!(app.active_task.is_none());
+                assert!(!home.join("Archive").exists());
+
+                std::fs::remove_file(&checkpoint_root).unwrap();
+                // This fixture has no signed launch. The old executor rejects
+                // activation independently, after the real checkpoint commit.
+                assert_eq!(
+                    app.finish_registered_save_with_consumer_ack(&binding, verify_live, confirm)
+                        .err().as_deref(),
+                    Some("Recoverable save was not accepted; reconcile the original task"),
+                );
+                assert!(checkpoint_root.join(task.as_str())
+                    .join(format!("{subscription}.initial")).is_file());
+                assert!(app.active_task.is_none());
+                assert!(!home.join("Archive").exists());
+                app.close(&mut runtime);
+                continue;
+            }
 
             if mode == "rejected-reservation" {
                 assert!(app
