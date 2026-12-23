@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { debugBundle } from "./foundation-bundle.js";
 import type { OnlineSubscriptionSource, OnlineSubscriptions } from "../../apps/foundation/reader-online-subscriptions.js";
+import { readResourceReview, readerResourceReviewDeclaration } from "../../apps/foundation/reader-resource-review.js";
 
 interface ObservedNode { attrs: Map<string, unknown>; children: number[]; text: string }
 const nodes = new Map<number, ObservedNode>();
@@ -90,8 +91,8 @@ const cached: OnlineSubscriptionSource = {...registered, revision: 1, articles: 
 const authorized: OnlineSubscriptionSource = {...cached, authorization: "authorized"};
 const prefix = "reader-online-north-";
 
-function project(onlineSubscriptions?: OnlineSubscriptions) {
-  receive({type: "state", value: {articles, feed: {...feed, onlineSubscriptions}}});
+function project(onlineSubscriptions?: OnlineSubscriptions, resourceReview?: unknown) {
+  receive({type: "state", value: {articles, feed: {...feed, onlineSubscriptions, resourceReview}}});
 }
 function update(row?: OnlineSubscriptionSource, available = true) {
   project(row && {available, sources: [row]});
@@ -116,40 +117,81 @@ assert.match(text("reader-online-unavailable"), /unavailable/);
 assert.equal(text(prefix + "saved"), "1 saved articles");
 assert.ok(!find(prefix + "review"));
 
-update(registered);
-assert.equal(text(prefix + "authorization"), "Not authorized");
-assert.equal(text(prefix + "refresh-state"), "No refresh in progress");
-click(prefix + "review", action("review_subscription"));
-update({...registered, authorization: "reviewing", reviewId: "review-old"});
-assert.equal(text(prefix + "authorization"), "Review authorization");
-const oldReview = node(prefix + "confirm")[0];
-project({available: true, sources: [{...registered, authorization: "reviewing", reviewId: "review-live"}]});
-click(prefix + "confirm", null, oldReview);
-click(prefix + "confirm", action("confirm_subscription", {reviewId: "review-live"}));
+update(cached, true);
+assert.ok(!find(prefix + "review"), "a legacy available flag cannot enable resource review");
+click(prefix + "review");
+click(prefix + "read-saved");
+assert.equal(text("reader-online-article-body"), "Cached page");
 
-update(authorized);
-assert.equal(text(prefix + "authorization"), "Authorized");
-click(prefix + "refresh", action("refresh_subscription"));
-const active: OnlineSubscriptionSource = {...authorized, refresh: "refreshing", requestId: "request-1"};
-update(active);
-assert.equal(text(prefix + "refresh-state"), "Refreshing…");
-assert.equal(disabled(prefix + "refresh"), true);
+update({...cached, authorization: "authorized"}, true);
+assert.match(text("reader-online-unavailable"), /unavailable/);
+assert.ok(!find(prefix + "refresh"), "legacy authorization cannot enable ordinary refresh");
+click(prefix + "refresh");
+assert.equal(text("reader-online-article-body"), "Cached page");
+
+const secondCached: OnlineSubscriptionSource = {
+  ...cached, sourceId: "south", title: "South", url: "https://example.invalid/south",
+  articles: [
+    {...offline[0]!, pages: ["Second source cached page"]},
+    {id: "another", title: "Second saved article", pages: ["Second source other cached page"]},
+  ],
+};
+const caches = {available: false, sources: [cached, secondCached]};
+const firstReview = {sourceId: cached.sourceId, url: cached.url, phase: "idle"};
+const secondReview = {sourceId: secondCached.sourceId, url: secondCached.url, phase: "idle"};
+const projectReview = (...rows: unknown[]) => {
+  project(caches, {version: 1, sources: rows});
+  tick();
+  assert.equal(JSON.parse(receive({type: "drain"})), null, "a review projection cannot start an action");
+};
+
+assert.equal(readResourceReview({version: 1, sources: [firstReview]}, undefined), undefined);
+assert.equal(readResourceReview({version: 2, sources: [firstReview]}, readerResourceReviewDeclaration), undefined);
+project(caches, {version: 2, sources: [firstReview, secondReview]});
+tick();
+assert.match(text("reader-online-unavailable"), /unavailable/);
+click(prefix + "refresh");
+click(prefix + "review");
+assert.equal(text("reader-online-article-body"), "Cached page");
+projectReview(firstReview, {...firstReview, phase: "declined"});
+assert.match(text("reader-online-unavailable"), /unavailable/, "duplicate source review states are ambiguous");
+projectReview({...firstReview, phase: "refreshing"}, secondReview);
+assert.match(text("reader-online-unavailable"), /unavailable/, "an active read needs a request ID");
+projectReview({...firstReview, url: secondCached.url}, secondReview);
+assert.ok(!find(prefix + "review"), "review support from a different resource cannot enable North");
+click(prefix + "review");
+
+projectReview(firstReview, secondReview);
+const oldReview = node(prefix + "review")[0];
+click(prefix + "review", action("review_subscription"));
+projectReview({...firstReview, phase: "reviewing"}, secondReview);
+assert.equal(text(prefix + "review-state"), "Waiting for approval…");
+assert.ok(!find(prefix + "confirm"), "approval belongs to the Host dialog");
+click(prefix + "confirm");
+click(prefix + "review", null, oldReview);
+projectReview({...firstReview, phase: "declined"}, secondReview);
+assert.equal(text(prefix + "review-state"), "Access declined");
+assert.ok(!find("reader-online-unavailable"), "declining one resource is not a Host support error");
+click(prefix + "refresh");
+assert.equal(text("reader-online-article-body"), "Cached page");
+assert.ok(find("reader-online-south-review"), "the declined source must not borrow or block the other source");
+click("reader-online-south-read-saved");
+assert.equal(text("reader-online-article-body"), "Second source cached page");
+assert.equal(text("reader-online-south-saved"), "2 saved articles");
+click("reader-online-next-article");
+assert.equal(text("reader-online-article-body"), "Second source other cached page");
+click(prefix + "read-saved");
+assert.equal(text("reader-online-article-body"), "Cached page");
+
+click(prefix + "review", action("review_subscription"));
+projectReview({...firstReview, phase: "refreshing", requestId: "request-1"}, secondReview);
 const oldCancel = node(prefix + "cancel")[0];
 click(prefix + "cancel", action("cancel_subscription_refresh", {requestId: "request-1"}));
-
-update({...active, refresh: "cancelled"});
-assert.equal(text(prefix + "refresh-state"), "Refresh cancelled");
-assert.equal(text(prefix + "saved"), "1 saved articles");
-assert.ok(!find(prefix + "cancel"));
-assert.equal(text("article-body"), "Local page");
-
-click(prefix + "revoke", action("revoke_subscription"));
-update(cached);
-click(prefix + "cancel", null, oldCancel);
-const renewed: OnlineSubscriptionSource = {...active, requestId: "request-2"};
-project({available: true, sources: [renewed]});
+projectReview({...firstReview, phase: "refreshing", requestId: "request-2"}, secondReview);
 click(prefix + "cancel", null, oldCancel);
 click(prefix + "cancel", action("cancel_subscription_refresh", {requestId: "request-2"}));
+projectReview(firstReview, secondReview);
+assert.ok(!find(prefix + "cancel"));
 click("reader-open-feed", {action: "open_feed"});
 
 update({...registered, authorization: "authorized", refresh: "succeeded", requestId: "missing-commit"});
@@ -168,7 +210,14 @@ const south: OnlineSubscriptionSource = {
   articles: [{id: "same", title: "Shared title", pages: ["South 1", "South 2"]}],
 };
 function sources(rows: readonly OnlineSubscriptionSource[], available = true) {
-  project({available, sources: rows});
+  // Also exercise the existing cache reducer with independent Host review states.
+  const sources = rows.map(row => ({
+    sourceId: row.sourceId, url: row.url,
+    ...(row.authorization === "authorized" && row.refresh === "refreshing" && row.requestId
+        ? {phase: "refreshing", requestId: row.requestId}
+        : {phase: row.authorization === "reviewing" ? "reviewing" : "idle"}),
+  }));
+  project({available, sources: rows}, available ? {version: 1, sources} : undefined);
   tick();
   assert.equal(JSON.parse(receive({type: "drain"})), null, "a Host projection must not start a request");
 }
@@ -192,7 +241,7 @@ assert.ok(!find(prefix + "refresh"));
 assert.equal(text("article-body"), "Local page");
 
 sources([north, south]);
-click(prefix + "refresh", action("refresh_subscription"));
+click(prefix + "review", action("review_subscription"));
 const fetching: OnlineSubscriptionSource = {...north, refresh: "refreshing", requestId: "north-success"};
 sources([fetching, south]);
 sources([updated(fetching, 10, "Uncommitted replacement"), south]);
@@ -208,14 +257,14 @@ click(prefix + "read-saved");
 assert.equal(text(offlineBody), "North updated");
 
 const failing: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-failure"};
-click(prefix + "refresh", action("refresh_subscription"));
+click(prefix + "review", action("review_subscription"));
 sources([failing, south]);
 sources([{...updated(failing, 12, "Failed write"), refresh: "failed"}, south]);
 assert.equal(text(prefix + "refresh-state"), "Refresh failed");
 assert.equal(text(offlineBody), "North updated");
 
 const cancelling: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-cancel"};
-click(prefix + "refresh", action("refresh_subscription"));
+click(prefix + "review", action("review_subscription"));
 sources([cancelling, south]);
 click(prefix + "cancel", action("cancel_subscription_refresh", {requestId: "north-cancel"}));
 sources([updated(cancelling, 90, "Cancelled late result"), south]);
@@ -224,7 +273,7 @@ sources([{...cancelling, refresh: "cancelled"}, south]);
 assert.equal(text(prefix + "refresh-state"), "Refresh cancelled");
 
 const revoking: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-revoke"};
-click(prefix + "refresh", action("refresh_subscription"));
+click(prefix + "review", action("review_subscription"));
 sources([revoking, south]);
 click(prefix + "revoke", action("revoke_subscription"));
 sources([updated(revoking, 99, "Revoked late result"), south]);
@@ -234,7 +283,7 @@ sources([revoked, south]);
 assert.ok(!find(prefix + "refresh"));
 click(prefix + "review", action("review_subscription"));
 sources([{...revoked, authorization: "reviewing", reviewId: "regrant"}, south]);
-click(prefix + "confirm", action("confirm_subscription", {reviewId: "regrant"}));
+click(prefix + "confirm");
 sources([north, south]);
 sources([updated(revoking, 99, "Old grant result"), south]);
 assert.equal(text(offlineBody), "North updated");
@@ -245,7 +294,7 @@ sources([updated(cancelling, 90, "Replayed cancelled result"), south]);
 assert.equal(text(offlineBody), "North updated", "replaying progress must not revive a cancelled refresh");
 assert.equal(text(prefix + "refresh-state"), "No refresh in progress");
 
-click(prefix + "refresh", action("refresh_subscription"));
+click(prefix + "review", action("review_subscription"));
 const currentRequest: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-current"};
 sources([currentRequest, south]);
 const retiredRevoke = node(prefix + "revoke")[0];
@@ -253,17 +302,17 @@ click(prefix + "revoke", action("revoke_subscription"));
 // Authorization and refresh are independent fields. A revocation can be
 // reported with the last terminal refresh rather than the current request.
 sources([{...cancelling, authorization: "unauthorized", refresh: "cancelled"}, south]);
-assert.equal(text(prefix + "authorization"), "Not authorized", "old refresh status must not hide revocation");
+assert.ok(find(prefix + "review"), "revocation must require a new review");
 assert.equal(text(offlineBody), "North updated");
 assert.ok(!find(prefix + "refresh") && !find(prefix + "cancel") && !find(prefix + "revoke"));
 assert.ok(!find(prefix + "refresh-state"), "a revoked source must not display the stale active refresh");
 click(prefix + "revoke", null, retiredRevoke);
 click(prefix + "review", action("review_subscription"));
 sources([{...revoked, authorization: "reviewing", reviewId: "after-revoke"}, south]);
-click(prefix + "confirm", action("confirm_subscription", {reviewId: "after-revoke"}));
+click(prefix + "confirm");
 sources([north, south]);
 
-click(prefix + "refresh", action("refresh_subscription"));
+click(prefix + "review", action("review_subscription"));
 const resumed: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-resume"};
 sources([resumed, south]);
 const reopened = updated(resumed, 12, "North resumed");
@@ -279,7 +328,7 @@ assert.equal(text("article-body"), "Local page");
 sources([reopened, south]);
 click(prefix + "read-saved");
 assert.equal(text(offlineBody), "North resumed");
-click(prefix + "refresh", action("refresh_subscription"));
+click(prefix + "review", action("review_subscription"));
 const dedupRequest: OnlineSubscriptionSource = {...reopened, refresh: "refreshing", requestId: "north-dedup"};
 sources([dedupRequest, south]);
 const repeated = {id: "same", title: "Shared title", pages: ["North 1", "North deduplicated"]};
@@ -298,7 +347,7 @@ assert.equal(disabled("reader-online-next-article"), true);
 click("reader-online-previous-article");
 click("reader-online-next-page");
 
-click(prefix + "refresh", action("refresh_subscription"));
+click(prefix + "review", action("review_subscription"));
 const collisionRequest: OnlineSubscriptionSource = {...deduplicated, refresh: "refreshing", requestId: "north-collision"};
 sources([collisionRequest, south]);
 sources([{...collisionRequest, refresh: "succeeded", revision: 14,
@@ -307,12 +356,12 @@ assert.equal(text(prefix + "refresh-state"), "Refresh failed", "a rejected North
 assert.ok(!find("reader-online-unavailable"), "a rejected result must not disable other sources");
 assert.equal(text(prefix + "saved"), "2 saved articles");
 assert.equal(text(offlineBody), "North deduplicated", "a conflicting duplicate must preserve the previous article and page");
-assert.equal(disabled(southPrefix + "refresh"), false);
+assert.equal(disabled(southPrefix + "review"), false);
 click(southPrefix + "read-saved");
 assert.equal(text(offlineBody), "South 1");
 click(prefix + "read-saved");
 assert.equal(text(offlineBody), "North deduplicated");
-click(prefix + "refresh", action("refresh_subscription"));
+click(prefix + "review", action("review_subscription"));
 sources([updated(collisionRequest, 14, "Late replacement"), south]);
 assert.equal(text(offlineBody), "North deduplicated", "a later result for the rejected request must not publish");
 
