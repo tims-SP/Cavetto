@@ -72,18 +72,33 @@ function subscriptionKey(source: OnlineSubscriptionSource): string {
 }
 
 function OnlineSubscriptionPanel(props: {
-  value: OnlineSubscriptions;
+  value: OnlineSubscriptionState;
   resourceReview: ReadonlyMap<string, ResourceReviewSource> | undefined;
   pending: boolean;
   reading: OnlineReading;
   setReading: (update: (previous: OnlineReading) => OnlineReading) => void;
   retireRequest: (sourceId: string, requestId: string) => void;
+  isRequestRetired: (sourceId: string, requestId: string) => boolean;
   request: (action: string, data?: Record<string, unknown>) => void;
 }) {
+  function hasActiveRefresh(source: OnlineSubscriptionSource) {
+    const {sourceId, requestId} = source;
+    if (source.refresh !== "refreshing" || requestId === null || props.isRequestRetired(sourceId, requestId)) return false;
+    // Versioned review frames lose their request ID on idle. Only the
+    // retained binding can block another review while its result arrives.
+    const requests = props.value.reviewRequests;
+    if (!requests) return source.authorization === "authorized";
+    const active = requests.get(sourceId);
+    return active?.requestId === requestId && active.url === source.url;
+  }
+  function canReview(source: OnlineSubscriptionSource, review: ResourceReviewSource) {
+    return review.phase === "declined" || (review.phase === "idle" && !hasActiveRefresh(source));
+  }
   function send(source: OnlineSubscriptionSource, review: ResourceReviewSource, action: OnlineSubscriptionAction) {
     flush();
     if (props.pending || !props.value.sources.includes(source)
       || props.resourceReview?.get(source.sourceId) !== review || review.url !== source.url) return;
+    if (action.action === "review_subscription" && !canReview(source, review)) return;
     if (review.phase === "refreshing") props.retireRequest(source.sourceId, review.requestId);
     const { action: name, ...data } = action;
     props.request(name, data);
@@ -139,7 +154,7 @@ function OnlineSubscriptionPanel(props: {
         return (
           <column id={prefix} gap={4} width="full">
             <label color={theme().ink}>{source.title + " · " + source.url}</label>
-            <Show when={source.authorization === "authorized" || source.refresh !== "refreshing" || resource()?.phase === "refreshing"}>
+            <Show when={source.refresh !== "refreshing" || hasActiveRefresh(source)}>
               <label id={prefix + "-refresh-state"} role="status">{subscriptionRefreshLabels[source.refresh]}</label>
             </Show>
             <Show when={source.revision !== null}>
@@ -156,7 +171,7 @@ function OnlineSubscriptionPanel(props: {
                 <Show when={review.phase === "reviewing"}>
                   <label id={prefix + "-review-state"} role="status">Waiting for approval…</label>
                 </Show>
-                <Show when={review.phase === "declined" || (review.phase === "idle" && source.refresh !== "refreshing")}>
+                <Show when={canReview(source, review)}>
                   <Action id={prefix + "-review"} compact disabled={props.pending}
                     onClick={() => send(source, review, { action: "review_subscription", sourceId })}>Review access</Action>
                 </Show>
@@ -536,7 +551,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
           <OnlineSubscriptionPanel value={onlineSubscriptions()} resourceReview={resourceReview()}
             pending={sourceBusy()} request={request}
             reading={onlineReading()} setReading={setOnlineReading}
-            retireRequest={retireSubscriptionRequest} />
+            retireRequest={retireSubscriptionRequest}
+            isRequestRetired={(sourceId, requestId) => retiredSubscriptionRequests.get(sourceId)?.has(requestId) === true} />
           <Show when={feedback()}>
             <label id="reader-feed-status" width="full" color={theme().ink}>{feedback()}</label>
           </Show>

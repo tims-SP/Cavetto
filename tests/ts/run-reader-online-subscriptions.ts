@@ -130,6 +130,7 @@ function checkResourceReviewResults() {
   click("reader-online-next-page");
   assert.equal(text("reader-online-article-body"), "A saved");
 
+  const oldReview = node(prefix + "review")[0];
   click(prefix + "review", action("review_subscription"));
   show(a, b, {...reviewA, phase: "reviewing"}, idleB);
   click(prefix + "confirm");
@@ -145,6 +146,8 @@ function checkResourceReviewResults() {
   };
   show({...committedA, requestId: "request-b"}, pendingB, idleA, refreshingB);
   assert.equal(text("reader-online-article-body"), "A saved", "B's request must not replace A's article");
+  assert.ok(!find(prefix + "review"), "an unmatched result must not reopen review while A's request is active");
+  click(prefix + "review", null, oldReview);
   show({...committedA, url: b.url}, pendingB, idleA, refreshingB);
   assert.equal(text("reader-online-article-body"), "A saved", "B's resource must not replace A's article");
   show(committedA, pendingB, idleA, refreshingB);
