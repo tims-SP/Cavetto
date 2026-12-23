@@ -166,6 +166,23 @@ impl RecordingLease {
     }
 }
 
+/// Private input from the very same request and JS turn as a Host outcome.
+pub struct RecordedHostInput {
+    pub consumed: bool,
+    pub scene_revision: u64,
+    pub events: Vec<cavetto_scene_mutation::contract::HostEvent>,
+}
+
+impl std::fmt::Debug for RecordedHostInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("RecordedHostInput")
+            .field("consumed", &self.consumed)
+            .field("scene_revision", &self.scene_revision)
+            .field("event_count", &self.events.len())
+            .finish()
+    }
+}
+
 pub trait HostDriver: Send + Sync {
     /// The observed UI backend, independent of the VM and execution mode.
     /// An uninstrumented driver must not claim a production renderer.
@@ -287,6 +304,19 @@ pub trait HostDriver: Send + Sync {
     ) -> Result<HostInputOutcome, String> {
         self.dispatch_host_input(request)
     }
+    /// Dispatch trusted input for an explicit recording and return any exact
+    /// turn receipt with its private batch. A legacy outcome alone proves no consumption.
+    ///
+    /// # Errors
+    /// Returns the same dispatch errors as `dispatch_traced_host_input`.
+    fn dispatch_host_input_for_recording(
+        &self,
+        request: &HostInputRequest,
+        context: &cavetto_evidence_store::ExecutionContext,
+    ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
+        self.dispatch_traced_host_input(request, Some(context)).map(|outcome| (outcome, None))
+    }
+
     fn invoke_framework_action(
         &self,
         _target_id: &str,

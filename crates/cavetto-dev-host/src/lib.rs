@@ -3,7 +3,7 @@
 //! iOS Simulator (`cavetto-dev-host-ios`), and Android (`cavetto-dev-host-android`).
 //! The shared host dispatches via the public scene backend interfaces.
 
-use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
+use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor, RecordedHostInput};
 use cavetto_runtime::{
     CavettoRuntime, DebugTargetDescriptor, HostDriver, RuntimeServices, SessionState,
 };
@@ -386,6 +386,151 @@ pub struct LiveBridge {
 }
 
 impl LiveBridge {
+    fn dispatch_live_input(
+        &self,
+        req: &HostInputRequest,
+        context: Option<&ExecutionContext>,
+        explicit_recording: bool,
+    ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
+        // Wait for named hitboxes to catch up without blocking the UI. Pointer
+        // input uses the visible snapshot. Neither may cross a generation.
+        let (frame_before, rev_before, generation) = {
+            let (lock, painted) = &*self.shared;
+            let mut g = lock.lock();
+            let generation = g.generation;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while g.painted_input_scene(generation, req.target_id.is_some()).is_err() {
+                if g.generation != generation {
+                    return Err("stale input generation".into());
+                }
+                if painted.wait_until(&mut g, deadline).timed_out() {
+                    return Err(UiInputPermit::EXPIRED.into());
+                }
+            }
+            (g.frame_seq, g.scene.revision(), generation)
+        };
+
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let permit = UiInputPermit::until(deadline);
+        #[cfg(feature = "devtools")]
+        let lifetime = InputTraceLifetime::default();
+        #[cfg(feature = "devtools")]
+        let receipt = Arc::new(Mutex::new(None));
+        #[cfg(feature = "devtools")]
+        let sink = context.map(|context| {
+            Arc::new(TracedInputSink {
+                queue: self.js_tx.clone(),
+                permit: permit.clone(),
+                retired: Arc::clone(&lifetime.0),
+                context: (self.framework == "redux" && self.profile == "debug")
+                    .then(|| context.clone()),
+                receipt: Arc::clone(&receipt),
+            }) as Arc<dyn UiEventSink>
+        });
+        #[cfg(not(feature = "devtools"))]
+        let sink = {
+            let _ = context;
+            None
+        };
+        self.host_input_tx
+            .try_send(HostInputJob {
+                permit: permit.clone(),
+                req: req.clone(),
+                generation,
+                sink,
+                reply: reply_tx,
+            })
+            .map_err(|_| "host window unavailable for host.input".to_string())?;
+
+        let dispatch = reply_rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| {
+                if permit.cancel() {
+                    UiInputPermit::EXPIRED
+                } else {
+                    UiInputPermit::UNKNOWN
+                }
+            })??;
+
+        let mut framework_flushed = false;
+        for js_rx in dispatch.js_replies {
+            js_rx
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|_| UiInputPermit::UNKNOWN)?
+                .map_err(|error| format!("host.input listener failed: {error}"))?;
+            framework_flushed = true;
+        }
+
+        #[cfg(feature = "devtools")]
+        let receipt = receipt.lock().take();
+        #[cfg(not(feature = "devtools"))]
+        let receipt: Option<cavetto_spidermonkey::InputDispatchReceipt> = None;
+        let (target_rev, target_gen, scene_committed) = {
+            let g = self.shared.0.lock();
+            let rev = receipt.map_or_else(|| g.scene.revision(), |result| result.scene_revision);
+            (rev, g.generation, rev > rev_before)
+        };
+
+        let (lock, cv) = &*self.shared;
+        let mut g = lock.lock();
+        if scene_committed {
+            let deadline = Instant::now() + Duration::from_millis(800);
+            while (g.frame_seq == frame_before
+                || g.painted_generation < target_gen
+                || (g.painted_generation == target_gen && g.painted_scene_rev < target_rev))
+                && Instant::now() < deadline
+            {
+                if cv.wait_until(&mut g, deadline).timed_out() {
+                    break;
+                }
+            }
+        }
+        if g.generation != generation {
+            return Err("input generation retired during dispatch".into());
+        }
+        g.host_input_seq += 1;
+        let seq = g.host_input_seq;
+        let recorded = if explicit_recording {
+            // Pass the batch and its turn receipt together to this requester.
+            // A subsequent dispatcher cannot replace either in the legacy slot.
+            receipt.map(|turn| RecordedHostInput {
+                consumed: turn.consumed,
+                scene_revision: turn.scene_revision,
+                events: dispatch.delivered_events,
+            })
+        } else {
+            *self.recording_input.lock() = Some((seq, dispatch.delivered_events));
+            None
+        };
+        let rev_after = receipt.map_or_else(|| g.scene.revision(), |result| result.scene_revision);
+        let frame_after = g.frame_seq;
+        // None is an explicit loss of focus. Never restore an older frame's focus here.
+        let focus_after = dispatch.focus_node_id;
+        let monotonic_ns = g
+            .started_at
+            .map(|s| s.elapsed().as_nanos() as u64)
+            .unwrap_or_else(|| seq.saturating_mul(1_000_000));
+
+        Ok((HostInputOutcome {
+            route: "host_input".to_string(),
+            requested_target: req.target_id.clone(),
+            resolved_point: dispatch.resolved_point,
+            routed_node_id: dispatch.routed_node_id,
+            routed_public_id: dispatch.routed_public_id,
+            event_dispatched: true,
+            listener_invoked: receipt.map_or(dispatch.listener_invoked, |result| result.consumed),
+            focus_node_id: focus_after,
+            framework_flushed,
+            scene_committed,
+            scene_revision: rev_after,
+            frame_id: g.painted_scene.as_ref().map(|_| format!("frame-{frame_after}")),
+            frame_changed: g.has_frame(frame_before, generation, rev_after),
+            monotonic_ns,
+            sequence: seq,
+        }, recorded))
+    }
+
     fn reload_build(&self, supplied: Option<(&str, &str)>) -> Result<u64, String> {
         if matches!(self.bundle_source, BundleSource::SignedApp(_)) {
             return Err("An installed release can only change through a verified update".into());
@@ -571,132 +716,15 @@ impl HostDriver for LiveBridge {
         req: &HostInputRequest,
         context: Option<&ExecutionContext>,
     ) -> Result<HostInputOutcome, String> {
-        // Wait for named hitboxes to catch up without blocking the UI. Pointer
-        // input uses the visible snapshot. Neither may cross a generation.
-        let (frame_before, rev_before, generation) = {
-            let (lock, painted) = &*self.shared;
-            let mut g = lock.lock();
-            let generation = g.generation;
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while g.painted_input_scene(generation, req.target_id.is_some()).is_err() {
-                if g.generation != generation {
-                    return Err("stale input generation".into());
-                }
-                if painted.wait_until(&mut g, deadline).timed_out() {
-                    return Err(UiInputPermit::EXPIRED.into());
-                }
-            }
-            (g.frame_seq, g.scene.revision(), generation)
-        };
+        self.dispatch_live_input(req, context, false).map(|(outcome, _)| outcome)
+    }
 
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let permit = UiInputPermit::until(deadline);
-        #[cfg(feature = "devtools")]
-        let lifetime = InputTraceLifetime::default();
-        #[cfg(feature = "devtools")]
-        let receipt = Arc::new(Mutex::new(None));
-        #[cfg(feature = "devtools")]
-        let sink = context.map(|context| {
-            Arc::new(TracedInputSink {
-                queue: self.js_tx.clone(),
-                permit: permit.clone(),
-                retired: Arc::clone(&lifetime.0),
-                context: (self.framework == "redux" && self.profile == "debug")
-                    .then(|| context.clone()),
-                receipt: Arc::clone(&receipt),
-            }) as Arc<dyn UiEventSink>
-        });
-        #[cfg(not(feature = "devtools"))]
-        let sink = {
-            let _ = context;
-            None
-        };
-        self.host_input_tx
-            .try_send(HostInputJob {
-                permit: permit.clone(),
-                req: req.clone(),
-                generation,
-                sink,
-                reply: reply_tx,
-            })
-            .map_err(|_| "host window unavailable for host.input".to_string())?;
-
-        let dispatch = reply_rx
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| {
-                if permit.cancel() {
-                    UiInputPermit::EXPIRED
-                } else {
-                    UiInputPermit::UNKNOWN
-                }
-            })??;
-
-        let mut framework_flushed = false;
-        for js_rx in dispatch.js_replies {
-            js_rx
-                .recv_timeout(Duration::from_secs(3))
-                .map_err(|_| UiInputPermit::UNKNOWN)?
-                .map_err(|error| format!("host.input listener failed: {error}"))?;
-            framework_flushed = true;
-        }
-
-        #[cfg(feature = "devtools")]
-        let receipt = receipt.lock().take();
-        #[cfg(not(feature = "devtools"))]
-        let receipt: Option<cavetto_spidermonkey::InputDispatchReceipt> = None;
-        let (target_rev, target_gen, scene_committed) = {
-            let g = self.shared.0.lock();
-            let rev = receipt.map_or_else(|| g.scene.revision(), |result| result.scene_revision);
-            (rev, g.generation, rev > rev_before)
-        };
-
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock();
-        if scene_committed {
-            let deadline = Instant::now() + Duration::from_millis(800);
-            while (g.frame_seq == frame_before
-                || g.painted_generation < target_gen
-                || (g.painted_generation == target_gen && g.painted_scene_rev < target_rev))
-                && Instant::now() < deadline
-            {
-                if cv.wait_until(&mut g, deadline).timed_out() {
-                    break;
-                }
-            }
-        }
-        if g.generation != generation {
-            return Err("input generation retired during dispatch".into());
-        }
-        g.host_input_seq += 1;
-        let seq = g.host_input_seq;
-        *self.recording_input.lock() = Some((seq, dispatch.delivered_events));
-        let rev_after = receipt.map_or_else(|| g.scene.revision(), |result| result.scene_revision);
-        let frame_after = g.frame_seq;
-        // None is an explicit loss of focus. Never restore an older frame's focus here.
-        let focus_after = dispatch.focus_node_id;
-        let monotonic_ns = g
-            .started_at
-            .map(|s| s.elapsed().as_nanos() as u64)
-            .unwrap_or_else(|| seq.saturating_mul(1_000_000));
-
-        Ok(HostInputOutcome {
-            route: "host_input".to_string(),
-            requested_target: req.target_id.clone(),
-            resolved_point: dispatch.resolved_point,
-            routed_node_id: dispatch.routed_node_id,
-            routed_public_id: dispatch.routed_public_id,
-            event_dispatched: true,
-            listener_invoked: receipt.map_or(dispatch.listener_invoked, |result| result.consumed),
-            focus_node_id: focus_after,
-            framework_flushed,
-            scene_committed,
-            scene_revision: rev_after,
-            frame_id: g.painted_scene.as_ref().map(|_| format!("frame-{frame_after}")),
-            frame_changed: g.has_frame(frame_before, generation, rev_after),
-            monotonic_ns,
-            sequence: seq,
-        })
+    fn dispatch_host_input_for_recording(
+        &self,
+        req: &HostInputRequest,
+        context: &ExecutionContext,
+    ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
+        self.dispatch_live_input(req, Some(context), true)
     }
 
     fn invoke_framework_action(

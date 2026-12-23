@@ -388,13 +388,14 @@ impl RecordingReplayEngine {
         self.inner.lock().active_recording.as_ref()?.lease.clone()
     }
 
-    pub(super) fn input_recording_id(&self, session: &crate::SessionState) -> Option<String> {
+    /// The ID and whether this recording requires a verified input turn.
+    pub(super) fn input_recording(&self, session: &crate::SessionState) -> Option<(String, bool)> {
         let state = self.inner.lock();
         let active = state.active_recording.as_ref()?;
         if active.lease.as_ref().is_some_and(|lease| !lease.is_armed() || !lease.matches(session)) {
             return None;
         }
-        Some(active.manifest.recording_id.clone())
+        Some((active.manifest.recording_id.clone(), active.lease.is_some()))
     }
 
     pub fn fail_recording(

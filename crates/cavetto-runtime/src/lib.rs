@@ -1322,7 +1322,10 @@ impl CavettoRuntime {
                     }
                 }
 
-                let recording_id = self.recording.input_recording_id(&s_snapshot);
+                let recording = self.recording.input_recording(&s_snapshot).filter(|_| {
+                    self.host.recording_input_mode() != protocol::RecordingInputMode::Managed
+                });
+                let explicit = recording.as_ref().is_some_and(|(_, bound)| *bound);
                 let ctx = s_snapshot.execution_context(Some(op_id.to_string()));
                 let mut tracker = OperationTracker::begin(
                     Arc::clone(&self.evidence),
@@ -1334,8 +1337,14 @@ impl CavettoRuntime {
                 .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
 
                 tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, None, None, None);
-                let outcome = match self.host.dispatch_traced_host_input(&input_req, Some(tracker.context())) {
-                    Ok(outcome) if outcome.event_dispatched && outcome.route == "host_input" => outcome,
+                let dispatched = if explicit {
+                    self.host.dispatch_host_input_for_recording(&input_req, tracker.context())
+                } else {
+                    self.host.dispatch_traced_host_input(&input_req, Some(tracker.context()))
+                        .map(|outcome| (outcome, None))
+                };
+                let (outcome, recorded_turn) = match dispatched {
+                    Ok((outcome, turn)) if outcome.event_dispatched && outcome.route == "host_input" => (outcome, turn),
                     rejected => {
                         let message = rejected.err().unwrap_or_else(|| "host did not dispatch input".into());
                         use cavetto_scene_mutation::ui_backend::UiInputPermit;
@@ -1379,32 +1388,35 @@ impl CavettoRuntime {
                         "frame_id": outcome.frame_id,
                     }))
                     .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
-                let captured_input = self.host.take_recording_input(outcome.sequence).map(|mut payload| {
-                    if let Some(object)=payload.as_object_mut() {
-                        // The read-only exporter can retain an allowlisted action summary;
-                        // executable events remain private and are never an RPC receipt.
-                        object.insert("action".into(),json!(input_req.action));
-                        object.insert("targetId".into(),json!(input_req.target_id));
+                let captured = if explicit {
+                    recorded_turn.filter(|turn| turn.consumed && !turn.events.is_empty())
+                        .map(|turn| (Some(json!({"events": turn.events})), turn.scene_revision))
+                } else {
+                    Some((self.host.take_recording_input(outcome.sequence), outcome.scene_revision))
+                };
+                if let (Some((recording_id, _)), Some((mut payload, revision))) = (recording, captured) {
+                    // Serialize a confirmed write, including a segment flush, with
+                    // explicit stop. Waiting for the Host never holds this lock.
+                    let _recording = explicit.then(|| self.recording_commands.lock());
+                    if let Some(object) = payload.as_mut().and_then(Value::as_object_mut) {
+                        // The read-only exporter retains only an allowlisted action summary.
+                        object.insert("action".into(), json!(input_req.action));
+                        object.insert("targetId".into(), json!(input_req.target_id));
                     }
-                    payload
-                });
-                if let Some(recording_id) = recording_id.as_deref().filter(|_| {
-                    self.host.recording_input_mode() != protocol::RecordingInputMode::Managed
-                }) {
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
                     let _ = self.recording.append_entry_to(
-                        Some(recording_id),
+                        Some(&recording_id),
                         &rctx,
                         InputFamily::HostInput,
-                        if captured_input.is_some() {ReplayPolicy::Deterministic} else {ReplayPolicy::NonReplayable},
+                        if payload.is_some() {ReplayPolicy::Deterministic} else {ReplayPolicy::NonReplayable},
                         "agent",
                         None,
-                        captured_input.unwrap_or_else(||json!({
+                        payload.unwrap_or_else(||json!({
                             "route":"host_input", "sequence":outcome.sequence,
                             "unavailable":"host did not capture executable events"
                         })),
                         None,
-                        Some(outcome.scene_revision),
+                        Some(revision),
                     );
                 }
 
@@ -5700,6 +5712,8 @@ mod tests {
         capture_active: Mutex<bool>,
         capture_entries: Mutex<Vec<Value>>,
         on_capture_start: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        recorded_turn: Mutex<Option<protocol::RecordedHostInput>>,
+        on_recorded_input: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         capture_start_failure: bool,
         capture_stop_failure: bool,
     }
@@ -5748,6 +5762,8 @@ mod tests {
                 capture_active: Mutex::new(false),
                 capture_entries: Mutex::new(Vec::new()),
                 on_capture_start: Mutex::new(None),
+                recorded_turn: Mutex::new(None),
+                on_recorded_input: Mutex::new(None),
                 capture_start_failure: false,
                 capture_stop_failure: false,
             }
@@ -5784,6 +5800,19 @@ mod tests {
             Ok(std::mem::take(&mut *self.capture_entries.lock()))
         }
         fn clear_recording_input_capture(&self) { *self.capture_active.lock()=false; }
+
+        fn dispatch_host_input_for_recording(
+            &self,
+            request: &HostInputRequest,
+            _context: &cavetto_evidence_store::ExecutionContext,
+        ) -> Result<(HostInputOutcome, Option<protocol::RecordedHostInput>), String> {
+            let outcome = self.dispatch_host_input(request)?;
+            let proof = self.recorded_turn.lock().take();
+            if let Some(after_dispatch) = self.on_recorded_input.lock().take() {
+                after_dispatch();
+            }
+            Ok((outcome, proof))
+        }
 
         fn take_recording_input(&self, sequence:u64) -> Option<Value> {
             let (actual,payload)=self.recording_input.lock().take()?;
@@ -7187,6 +7216,128 @@ mod tests {
         let listed = rt.handle_request(request("next", None, "record.list", json!({})));
         assert_eq!(listed["data"]["recordings"][0]["completeness"], "incomplete");
         assert_eq!(listed["data"]["recordings"][0]["last_rec_seq"], 0);
+    }
+
+    fn recorded_click(consumed: bool, scene_revision: u64) -> protocol::RecordedHostInput {
+        protocol::RecordedHostInput {
+            consumed,
+            scene_revision,
+            events: serde_json::from_value(json!([{
+                "event_id":57, "event_type":"click", "target_node_id":3,
+                "public_id":"save-btn", "window_id":"synthetic", "scene_revision":1,
+                "phase":"target", "pointer_capture":false, "sequence":57, "timestamp_monotonic_ns":1
+            }])).unwrap(),
+        }
+    }
+
+    #[test]
+    fn explicit_native_steps_require_one_consumed_turn_and_keep_its_revision() {
+        let mut host = managed_recording_host();
+        host.managed_capture = false;
+        let host = Arc::new(host);
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let request = |method: &str, params, epoch| RuntimeRequest {
+            request_id: Uuid::new_v4().to_string(), principal_id: "controller".into(),
+            lease_epoch: epoch, method: method.into(), params,
+        };
+        let call = |method, params, epoch| rt.handle_request(request(method, params, epoch));
+        let epoch = call("session.lease.acquire", json!({}), None)["data"]["lease_epoch"].as_u64();
+        let click = json!({"targetId":"save-btn", "action":"click"});
+        assert_eq!(call("host.input", click.clone(), epoch)["ok"], true);
+        let started = call("record.start", json!({"captureSource":true}), epoch);
+        let id = started["data"]["recording"]["recording_id"].as_str().unwrap();
+
+        // A legacy outcome can report a queued listener and have an executable
+        // batch. With no exact turn proof it still contributes zero steps.
+        assert_eq!(call("host.input", click.clone(), epoch)["data"]["outcome"]["listenerInvoked"], true);
+        *host.recorded_turn.lock() = Some(recorded_click(false, 7));
+        assert_eq!(call("host.input", click.clone(), epoch)["ok"], true);
+        let mut empty = recorded_click(true, 8);
+        empty.events.clear();
+        *host.recorded_turn.lock() = Some(empty);
+        assert_eq!(call("host.input", click.clone(), epoch)["ok"], true);
+        for target in ["expired", "unconfirmed", "no-such-element"] {
+            assert_eq!(call("host.input", json!({"targetId":target,"action":"click"}), epoch)["ok"], false);
+        }
+        *host.recorded_turn.lock() = Some(recorded_click(true, 73));
+        let successful = request("host.input", click.clone(), epoch);
+        let receipt = rt.handle_request(successful.clone());
+        assert_eq!(receipt["ok"], true, "{receipt}");
+        assert_ne!(receipt["data"]["sceneRevision"], 73);
+        assert!(receipt["data"]["outcome"].get("events").is_none());
+        // Reprocessing the command without a new consumed turn adds no step.
+        let _ = rt.handle_request(successful);
+        let stopped = call("record.stop", json!({}), epoch);
+        assert_eq!(stopped["data"]["recording"]["entry_count"], 1, "{stopped}");
+        assert_eq!(call("host.input", click, epoch)["ok"], true);
+
+        let (_, entries, _) = rt.recording.load_recording_entries(id).unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.rec_seq, 1);
+        assert_eq!(entry.expected_scene_rev, Some(73));
+        assert_eq!(entry.replay_policy, ReplayPolicy::Deterministic);
+        assert_eq!(entry.payload["events"][0]["event_id"], 57);
+        assert_eq!(entry.payload["targetId"], "save-btn");
+    }
+
+    #[test]
+    fn explicit_native_discards_a_completed_turn_after_capture_retires() {
+        for change in ["lease", "expiry", "revoke", "generation", "stop", "replace_recording"] {
+            let mut host = managed_recording_host();
+            host.managed_capture = false;
+            let host = Arc::new(host);
+            let (_dir, rt) = make_runtime_with_host(host.clone());
+            let call = |principal: &str, lease_epoch, method: &str, params| {
+                rt.handle_request(RuntimeRequest {
+                    request_id: Uuid::new_v4().to_string(), principal_id: principal.into(),
+                    lease_epoch, method: method.into(), params,
+                })
+            };
+            let epoch = call("first", None, "session.lease.acquire", json!({}))["data"]["lease_epoch"].as_u64();
+            let started = call("first", epoch, "record.start", json!({"captureSource":true}));
+            let old_id = started["data"]["recording"]["recording_id"].as_str().unwrap();
+            let next_recording = Arc::new(Mutex::new(None));
+            let next = next_recording.clone();
+            let runtime = Arc::downgrade(&rt);
+            *host.recorded_turn.lock() = Some(recorded_click(true, 77));
+            *host.on_recorded_input.lock() = Some(Box::new(move || {
+                let runtime = runtime.upgrade().unwrap();
+                let request = |principal: &str, lease_epoch, method: &str, params| runtime.handle_request(RuntimeRequest {
+                    request_id: Uuid::new_v4().to_string(), principal_id: principal.into(),
+                    lease_epoch, method: method.into(), params,
+                });
+                match change {
+                    "lease" => assert_eq!(request("next", None, "session.lease.acquire", json!({"role":"owner"}))["ok"], true),
+                    "expiry" => runtime.session.lock().lease_expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+                    "revoke" => runtime.recording.active_lease().unwrap().revoke(),
+                    "generation" => runtime.session.lock().generation_id = "gen-2".into(),
+                    "stop" | "replace_recording" => {
+                        assert_eq!(request("first", epoch, "record.stop", json!({}))["ok"], true);
+                        if change == "replace_recording" {
+                            let started = request("first", epoch, "record.start", json!({"captureSource":true}));
+                            assert_eq!(started["ok"], true);
+                            *next.lock() = started["data"]["recording"]["recording_id"].as_str().map(str::to_owned);
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+            }));
+            let response = call("first", epoch, "host.input", json!({"targetId":"save-btn","action":"click"}));
+            assert_eq!(response["ok"], true, "{change}: {response}");
+            if let Some(id) = next_recording.lock().take() {
+                assert_eq!(call("first", epoch, "record.stop", json!({}))["ok"], true);
+                let (manifest, entries, _) = rt.recording.load_recording_entries(&id).unwrap();
+                assert_eq!(manifest.entry_count, 0);
+                assert!(entries.is_empty());
+            } else if !matches!(change, "stop") {
+                let epoch = call("next", None, "session.lease.acquire", json!({"role":"owner"}))["data"]["lease_epoch"].as_u64();
+                assert_eq!(call("next", epoch, "record.stop", json!({}))["error"]["code"], "RECORDING_CAPTURE_FAILED");
+            }
+            let (manifest, entries, _) = rt.recording.load_recording_entries(old_id).unwrap();
+            assert_eq!(manifest.last_rec_seq, 0, "{change}");
+            assert!(entries.is_empty(), "{change}");
+        }
     }
 
     #[test]
