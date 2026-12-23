@@ -46,6 +46,7 @@ pub use provider_access::ProviderAccessRequest;
 use providers::{BooksState, HomeState, ImagesState, VideosState};
 use reading::{reader_article, BoardState, Position};
 use save::{queue_save_with_storage, receipt_from_status, reconcile_startup_receipt};
+pub use save::RegisteredSaveActivity;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -595,6 +596,7 @@ struct Picker {
     lease: Lease,
     request: SaveRequest,
     storage: AppStorageLease,
+    registered: Option<workspace::RegisteredSaveSelection>,
 }
 
 // The trusted host fixes the application role and declarations. Neither a
@@ -1964,6 +1966,7 @@ impl Workspace {
             }
             let action: Action = serde_json::from_value(request).map_err(|e| e.to_string())?;
             self.check_library_gesture(owner, first, &action)?;
+            self.check_registered_save_gesture(owner, first, &action)?;
             if let Action::TitleAnchor { id } = action {
                 if owner != READER || !self.articles.iter().any(|article| article.id == id) {
                     return Err("unknown title or invalid owner".into());
@@ -2455,7 +2458,7 @@ impl Workspace {
                 let (mut caption, end) = board_documents::fragment(title, 0, 512)?;
                 if end < title.len() {caption.push('…');}
                 self.picker = Some(Picker {reference: id.clone(), title:caption, storage:board_storage, link:provider_access::Link::BooksCollect, source_storage:Some((owner.clone(), source_storage)),
-                    offer:Some((owner,resource)), lease, request});
+                    offer:Some((owner,resource)), lease, request, registered:None});
                 self.receipt = None;
                 self.snapshot = None;
                 self.active = FILES;
@@ -2504,6 +2507,7 @@ impl Workspace {
                             storage,
                             lease,
                             request,
+                            registered: None,
                         }) {
                             self.core.exchange().release(&previous.lease);
                         }
@@ -2539,6 +2543,14 @@ impl Workspace {
                 self.snapshot = Some(task_to_json(&snap));
             }
             (FILES, choice @ (Documents | Archive)) if !self.saving() => {
+                let folder = if matches!(choice, Documents) {
+                    Folder::Documents
+                } else {
+                    Folder::Archive
+                };
+                if self.select_registered_save_destination(folder)? {
+                    return Ok(());
+                }
                 let files_provider = self.save_provider()?;
                 let board_sub = self.apps[&BOARD].subject.clone();
                 let picker = self.picker.take().ok_or("no save request")?;
@@ -2560,11 +2572,6 @@ impl Workspace {
                         self.status = "Save access expired or revoked".into();
                         return Ok(());
                     }
-                };
-                let folder = if matches!(choice, Documents) {
-                    Folder::Documents
-                } else {
-                    Folder::Archive
                 };
                 let recovery_access = self.save_recovery_access();
                 let queued = queue_save_with_storage(
@@ -2588,12 +2595,7 @@ impl Workspace {
                         return Ok(());
                     }
                 };
-                let snap = self.core.tasks().snapshot(&files_provider, &task_id)?;
-                self.last_task_rev = snap.revision;
-                self.snapshot = Some(task_to_json(&snap));
-                self.active_source = Some(picker.link);
-                self.active_task = Some((task_id, rel_file));
-                self.status = "Saving…".into();
+                self.track_queued_save(&files_provider, picker.link, (task_id, rel_file))?;
                 self.refresh_reader_appearance(runtime)?;
             }
             (HOME, HomeAdd { provider }) => {

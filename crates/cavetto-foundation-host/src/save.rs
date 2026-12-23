@@ -5,11 +5,11 @@ mod activity;
 use super::{
     sha256_hex,
     storage::{self, Folder, Receipt, ARTICLE_LIMIT},
-    Operation, Workspace, BOARD, FILES,
+    task_to_json, workspace::Section, Operation, RegisteredSave, Runtime, Workspace, BOARD, FILES,
 };
 use cavetto_core::{
     storage::AppStorageLease,
-    tasks::{verify_saved_file, SaveError, SaveJournal, Status, TaskId},
+    tasks::{verify_saved_file, AdmittedSave, SaveError, SaveJournal, Status, TaskCursor, TaskId},
     Core, Subject,
 };
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,37 @@ const LAST_SAVE: &str = "last-save.json";
 const MAX_RECORD_BYTES: u64 = 16 * 1024;
 const LOCK_TIMEOUT: Duration = Duration::from_secs(90);
 const LOCK_RETRY: Duration = Duration::from_millis(25);
+
+/// Host-owned observation state for the one registered Files save in progress.
+pub struct RegisteredSaveActivity {
+    task: TaskId,
+    relative_path: String,
+    caller: Subject,
+    provider: Subject,
+    authority: [u8; 16],
+    committed: TaskCursor,
+}
+
+impl RegisteredSaveActivity {
+    pub fn task_id(&self) -> &TaskId {
+        &self.task
+    }
+
+    pub fn relative_path(&self) -> &str {
+        &self.relative_path
+    }
+
+    pub fn committed_cursor(&self) -> &TaskCursor {
+        &self.committed
+    }
+}
+
+fn save_authority(core: &mut Core, caller: &Subject, provider: &Subject) -> Option<[u8; 16]> {
+    let exchange = core.exchange();
+    exchange
+        .save_epoch(caller, provider)
+        .filter(|_| exchange.has_grant(caller, provider, Operation::Save, 1))
+}
 
 #[derive(Serialize, Deserialize)]
 struct LastSave {
@@ -99,6 +130,190 @@ impl Workspace {
         let proof = ("published-save-approval-v1", approval, decisions);
         Some(sha256_hex(&serde_json::to_vec(&proof).ok()?))
     }
+
+    /// Execute the selected Files destination in the native host's verified
+    /// reply callback, after both initial task cursors have been committed.
+    /// Recheck the borrowed binding on this Workspace turn before consuming
+    /// the pending request.
+    ///
+    /// # Errors
+    /// Rejects a changed request, task, launch, approval, or destination.
+    /// After consuming the request, failures must reconcile the original ID.
+    pub fn execute_registered_save<Launch>(
+        &mut self,
+        binding: &RegisteredSave<Launch>,
+        task: &TaskId,
+        destination: &str,
+        committed: &TaskCursor,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> io::Result<()>,
+    ) -> Result<RegisteredSaveActivity, String> {
+        let folder = [Folder::Documents, Folder::Archive]
+            .into_iter()
+            .find(|folder| folder.name() == destination)
+            .ok_or("Invalid save destination")?;
+        let approval = self
+            .read_registered_save_approval(binding, task, verify_registered)
+            .ok_or("Registered save request or approval changed")?;
+        let caller = self.collect_provider()?;
+        let provider = self.mounted_save_recipient(&caller)?;
+        let authority = save_authority(&mut self.core, &caller, &provider)
+            .ok_or("Save access expired or denied")?;
+        let verify = |owner: &Subject, receiver: &Subject| {
+            (owner == &caller && receiver == &provider).then_some(authority)
+        };
+        let initial = self.core.tasks().admission_cursor(
+            &provider, task, &caller, &provider, &verify,
+        )?;
+        if &initial != committed {
+            return Err("Save cursor does not match the original task".into());
+        }
+
+        // The registered offer was checked above on this Workspace turn.
+        // Passing its original request to Exchange also checks the delegation.
+        let picker = self.picker.take().ok_or("No save request")?;
+        let exchange = self.core.exchange();
+        let data = exchange.accept_save(&provider, picker.request);
+        exchange.release(&picker.lease);
+        if let Some((owner, resource)) = &picker.offer {
+            let _ = exchange.unpublish(owner, resource);
+        }
+        let (task, file) = queue_save_inner(
+            &mut self.core,
+            &caller,
+            &provider,
+            picker.storage,
+            &self.root,
+            folder,
+            data?,
+            picker.source_storage,
+            SaveAdmission::Recoverable {
+                id: task,
+                authority,
+                approval,
+            },
+        )?;
+        self.active_source = Some(picker.link);
+        self.active_task = Some((task.clone(), file.clone()));
+        self.last_task_rev = 0;
+        self.snapshot = None;
+        self.receipt = None;
+        self.status = "Saving…".into();
+        Ok(RegisteredSaveActivity {
+            task,
+            relative_path: file,
+            caller,
+            provider,
+            authority,
+            committed: committed.clone(),
+        })
+    }
+
+    /// Poll a registered save using its original participants and grant. The
+    /// consumer persists the delivered cursor before the terminal receipt is shown.
+    pub fn poll_registered_save_activity(
+        &mut self,
+        runtime: &mut Runtime,
+        activity: &mut RegisteredSaveActivity,
+        commit_cursor: impl FnOnce(&TaskId, &TaskCursor) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        let Some((id, file)) = self.active_task.as_ref() else {
+            return Ok(false);
+        };
+        if id != activity.task_id() || file != activity.relative_path() {
+            return Ok(false);
+        }
+        let caller = &activity.caller;
+        let provider = &activity.provider;
+        let epoch = save_authority(&mut self.core, caller, provider);
+        let verify = |owner: &Subject, receiver: &Subject| {
+            (owner == caller && receiver == provider).then_some(epoch).flatten()
+        };
+        if epoch != Some(activity.authority) {
+            self.core.tasks().cancel_revoked_admission(id, caller, provider, &verify)?;
+            self.active_task = None;
+            self.active_source = None;
+            self.snapshot = None;
+            self.receipt = Some(Receipt::Unknown);
+            self.status = "Save result unknown. Check Files.".into();
+            self.refresh_reader_appearance(runtime)?;
+            return Ok(true);
+        }
+        let tasks = self.core.tasks();
+        if let Some(progress) = tasks.snapshot_admitted(provider, id, caller, provider, &verify)? {
+            if self.snapshot.is_some() && progress.revision == self.last_task_rev {
+                return Ok(false);
+            }
+            self.last_task_rev = progress.revision;
+            self.snapshot = Some(task_to_json(&progress));
+            return Ok(match self.dashboard.section {
+                Section::Activity => true,
+                Section::Home => {
+                    self.primary_home() || self.active == FILES || self.companion() == Some(FILES)
+                }
+                _ => false,
+            });
+        }
+        let (terminal, cursor) = tasks
+            .read_admission_result(provider, id, activity.committed_cursor(), caller, provider, &verify)?
+            .ok_or("Registered save terminal result requires reconciliation")?;
+        commit_cursor(id, &cursor)?;
+        activity.committed = cursor;
+
+        let receipt = receipt_from_status(file, &terminal.status);
+        self.active_task = None;
+        self.active_source = None;
+        self.last_task_rev = terminal.revision;
+        self.snapshot = Some(task_to_json(&terminal));
+        self.status = match &receipt {
+            Receipt::Saved { .. } => "Saved. Open Files for the receipt.".into(),
+            Receipt::Conflict { .. } => "Already exists. Existing file unchanged.".into(),
+            Receipt::Failed { .. } => "Save failed".into(),
+            Receipt::Cancelled => "Save cancelled".into(),
+            _ => "Save result unknown. Check Files.".into(),
+        };
+        self.receipt = Some(receipt);
+        self.refresh_reader_appearance(runtime)?;
+        Ok(true)
+    }
+
+    /// Apply an explicit Stop to the exact active registered task. Completion
+    /// remains authoritative if the worker already crossed publication.
+    pub fn stop_registered_save_activity(
+        &mut self,
+        activity: &RegisteredSaveActivity,
+        requested: &str,
+    ) -> Result<bool, String> {
+        if requested != activity.task_id().as_str()
+            || !self.active_task.as_ref().is_some_and(|(id, file)| {
+                id == activity.task_id() && file == activity.relative_path()
+            })
+        {
+            return Err("stale save task".into());
+        }
+        let caller = &activity.caller;
+        let provider = &activity.provider;
+        let epoch = save_authority(&mut self.core, caller, provider)
+            .filter(|current| *current == activity.authority);
+        let verify = |owner: &Subject, receiver: &Subject| {
+            (owner == caller && receiver == provider).then_some(epoch).flatten()
+        };
+        let stopped = self.core.tasks().cancel_admitted(
+            provider, activity.task_id(), caller, provider, &verify,
+        )?;
+        if stopped {
+            self.status = "Cancelling…".into();
+        }
+        Ok(stopped)
+    }
+}
+
+enum SaveAdmission<'a> {
+    Ordinary(Option<String>),
+    Recoverable {
+        id: &'a TaskId,
+        authority: [u8; 16],
+        approval: [u8; 32],
+    },
 }
 
 fn scope(home: &Path, record: &LastSave, caller: &Subject, provider: &Subject) -> String {
@@ -259,6 +474,30 @@ pub(super) fn queue_save_with_storage(
     source: Option<(Subject, AppStorageLease)>,
     recovery_access: Option<String>,
 ) -> Result<(TaskId, String), &'static str> {
+    queue_save_inner(
+        core,
+        caller,
+        provider,
+        storage,
+        home,
+        folder,
+        data,
+        source,
+        SaveAdmission::Ordinary(recovery_access),
+    )
+}
+
+fn queue_save_inner(
+    core: &mut Core,
+    caller: &Subject,
+    provider: &Subject,
+    storage: AppStorageLease,
+    home: &Path,
+    folder: Folder,
+    data: Vec<u8>,
+    source: Option<(Subject, AppStorageLease)>,
+    admission: SaveAdmission<'_>,
+) -> Result<(TaskId, String), &'static str> {
     if !storage.permits(caller) {return Err("Board storage access expired");}
     if source.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner)) {
         return Err("Source storage access expired");
@@ -270,23 +509,51 @@ pub(super) fn queue_save_with_storage(
     let name = format!("article-{}.txt", &sha256[..16]);
     let file = format!("{}/{name}", folder.name());
     let home = home.canonicalize().map_err(|_| "Library unavailable")?;
+    let epoch = match &admission {
+        SaveAdmission::Ordinary(_) => None,
+        SaveAdmission::Recoverable { authority, .. } => Some(*authority),
+    };
+    // The Workspace owns Core and serializes this check with grant changes.
+    let verify = |owner: &Subject, target: &Subject| {
+        if owner == caller && target == provider {
+            epoch
+        } else {
+            None
+        }
+    };
+    if let SaveAdmission::Recoverable { id, approval, .. } = &admission {
+        core.resolve_selected_dependency(caller, Operation::Save, 1, provider)
+            .map_err(|_| "Save participants are not registered for this operation")?;
+        let approved = |owner: &Subject, target: &Subject| verify(owner, target).map(|_| *approval);
+        core.tasks()
+            .accept_recoverable_admission(id, caller, provider, data.len(), &verify, &approved)
+            .map_err(|_| "Recoverable save was not accepted; reconcile the original task")?;
+    }
+    let start_failure = |ordinary| match epoch {
+        Some(_) => "Accepted save did not start; reconcile the original task",
+        None => ordinary,
+    };
     let dir = folder
         .directory(&home)
-        .map_err(|_| "Destination unavailable")?;
+        .map_err(|_| start_failure("Destination unavailable"))?;
     let approved = core
         .authorize_selected_save(caller, provider, &dir, &name)
-        .map_err(|_| "Save access expired or denied")?;
+        .map_err(|_| start_failure("Save access expired or denied"))?;
     if approved != dir {
-        return Err("Destination changed");
+        return Err(start_failure("Destination changed"));
     }
     let state_dir = core
         .data_dir(provider)
-        .map_err(|_| "Files storage unavailable")?;
+        .map_err(|_| start_failure("Files storage unavailable"))?;
     let owner = caller.clone();
-    let (admit, admission) = mpsc::channel();
-    let writer = LibraryWriter {
-        admission: Some(admission),
-        authorized: Box::new(move || storage.permits(&owner) && source.as_ref().is_none_or(|(owner,lease)| lease.permits(owner))),
+    let live_provider = epoch.map(|_| provider.clone());
+    let mut writer = LibraryWriter {
+        admission: None,
+        authorized: Box::new(move || {
+            storage.permits(&owner)
+                && source.as_ref().is_none_or(|(owner, lease)| lease.permits(owner))
+                && live_provider.as_ref().is_none_or(Subject::is_live)
+        }),
         home,
         state_dir,
         record: LastSave {
@@ -299,20 +566,38 @@ pub(super) fn queue_save_with_storage(
         lease: None,
     };
     let scope = scope(&writer.home, &writer.record, caller, provider);
-    let id = core
-        .tasks()
-        .save_with_journal(
-            caller,
-            provider,
-            &approved,
-            &name,
-            data,
-            Some(Box::new(writer)),
-        )
-        .map_err(|_| "Could not start save")?;
-    // A cancelled worker may already have dropped the receiver. Its task
-    // remains authoritative even then.
-    let _ = admit.send(Binding::new(id.clone(), &scope, recovery_access));
+    let id = match admission {
+        SaveAdmission::Ordinary(access) => {
+            let (admit, binding) = mpsc::channel();
+            writer.admission = Some(binding);
+            let id = core
+                .tasks()
+                .save_with_journal(caller, provider, &approved, &name, data, Some(Box::new(writer)))
+                .map_err(|_| "Could not start save")?;
+            // A cancelled worker may already have dropped the receiver.
+            let _ = admit.send(Binding::new(id.clone(), &scope, access));
+            id
+        }
+        SaveAdmission::Recoverable { id, .. } => {
+            // Keep the legacy receipt fingerprint out of the recovery proof.
+            writer.record.binding = Some(Binding::new(id.clone(), &scope, None));
+            core.tasks()
+                .save_admitted_with_journal(
+                    id,
+                    caller,
+                    provider,
+                    &verify,
+                    AdmittedSave {
+                        directory: &approved,
+                        name: &name,
+                        content: data,
+                        journal: Some(Box::new(writer)),
+                    },
+                )
+                .map_err(|_| start_failure("Could not start save"))?;
+            id.clone()
+        }
+    };
     Ok((id, file))
 }
 
@@ -505,6 +790,161 @@ mod tests {
             lease: None,
             authorized: Box::new(|| true),
         }
+    }
+
+    #[test]
+    fn registered_save_execution_rejects_replaced_request_on_original_task() -> Result<(), String> {
+        use crate::{
+            permissions::{dashboard_sources, gesture},
+            workspace::Section,
+            Action, DesktopContext, DesktopRequest, Runtime, READER,
+        };
+        use serde_json::json;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("library");
+        let mut runtime = Runtime::new(temp.path().join("vm"), Duration::from_secs(30))?;
+        let mut app = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+        let caller = app.apps[&BOARD].subject.clone();
+        let provider = app.apps[&FILES].subject.clone();
+        let verify_pair = |board: &Subject, files: &Subject| {
+            if board == &caller && files == &provider {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        };
+        let verify_registered = |_: &(), board: &Subject, files: &Subject| verify_pair(board, files);
+        app.set_desktop_context(
+            &mut runtime,
+            DesktopContext {
+                platform: "linux".into(),
+                provider_access_available: true,
+                ..DesktopContext::default()
+            },
+        )?;
+        app.open_section(Section::Apps)?;
+        app.publish(&mut runtime)?;
+        for change in ["revoke", "allow", "confirm"] {
+            let review = gesture(
+                &app,
+                &format!("provider-save-{change}"),
+                json!({ "action": "provider_access", "capability": "save", "change": change }),
+            );
+            app.dispatch(&mut runtime, &[review])?;
+            let Some(DesktopRequest::ProviderAccess(request)) = app.take_desktop_request() else {
+                return Err("missing Save approval gesture".into());
+            };
+            if request.confirms_save() {
+                app.confirm_save_with_live_subjects(&mut runtime, request, verify_pair)?;
+            } else {
+                app.apply_provider_access(&mut runtime, request)?;
+            }
+        }
+
+        app.open_section(Section::Home)?;
+        let article = app.articles[0].id.clone();
+        app.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
+        app.apply(&mut runtime, BOARD, Action::SaveAs { id: article.clone() })?;
+        let initial_offer = app.picker.as_ref().unwrap().lease.clone();
+        let epoch = app.core.exchange().save_epoch(&caller, &provider)
+            .ok_or("missing active Save grant")?;
+        let verify_epoch = |board: &Subject, files: &Subject| {
+            verify_pair(board, files).ok().map(|()| epoch)
+        };
+        let task = app.core.tasks().reserve_admission(&caller, &provider, &verify_epoch)?;
+        let cursor = app.core.tasks()
+            .admission_cursor(&provider, &task, &caller, &provider, &verify_epoch)?;
+        let binding = app.bind_registered_save((), &task, verify_registered)
+            .ok_or("missing original Save binding")?;
+        let reply_approval = app.read_registered_save_approval(&binding, &task, verify_registered)
+            .ok_or("original Save approval did not verify")?;
+
+        app.apply(&mut runtime, FILES, Action::Cancel)?;
+        app.apply(&mut runtime, BOARD, Action::SaveAs { id: article })?;
+        let replacement = app.picker.as_ref().unwrap().lease.clone();
+        assert_ne!(replacement, initial_offer);
+        assert_eq!(
+            app.read_pending_verified_save_approval(&caller, &provider, verify_pair),
+            Some(reply_approval),
+        );
+        assert_eq!(
+            app.execute_registered_save(
+                &binding, &task, Folder::Archive.name(), &cursor, |_, _, _| {
+                    panic!("a replaced offer must be rejected before verifying the launch")
+                },
+            ).err().expect("a replaced offer must be rejected"),
+            "Registered save request or approval changed",
+        );
+        assert_eq!(app.picker.as_ref().unwrap().lease, replacement);
+        assert_eq!(
+            app.core.tasks().admission_cursor(&provider, &task, &caller, &provider, &verify_epoch)?,
+            cursor,
+        );
+        assert!(app.core.tasks().history(&provider)?.is_empty());
+        assert!(!home.join(Folder::Archive.name()).exists());
+        assert!(!home.join(".save.lock").exists());
+        assert!(read_record(&app.core.data_dir(&provider)?).unwrap().is_none());
+        app.close(&mut runtime);
+        Ok(())
+    }
+
+    #[test]
+    fn recoverable_save_rejects_ordinary_mount_before_writing() {
+        use cavetto_core::package::{Dependency, Feature, Manifest, Phase, Requirement};
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("library");
+        fs::create_dir(&home).unwrap();
+        let mut core = Core::open(&temp.path().join("profile")).unwrap();
+        let feature = Feature::new(Operation::Save, 1);
+        let mut files = Manifest::new("test.files", "publisher", 1, 1);
+        files.provides.push(feature);
+        files.capabilities.push("file.picker".into());
+        let mut board = Manifest::new("test.board", "publisher", 1, 1);
+        board.capabilities.push("storage.app".into());
+        board.dependencies.push(Dependency::new(
+            &files.app,
+            feature,
+            Requirement::Required,
+            Phase::OnDemand,
+        ));
+        for manifest in [&files, &board] {
+            let bytes = manifest.pack(b"app").unwrap();
+            core.import_package(&bytes, &sha256_hex(&bytes)).unwrap();
+        }
+        let provider = core.activate(&files.app, |_| Ok(())).unwrap();
+        let caller = core.activate(&board.app, |_| Ok(())).unwrap();
+        core.exchange().grant(&caller, &provider, Operation::Save, 1).unwrap();
+        let authority = core.exchange().save_epoch(&caller, &provider).unwrap();
+        let verify = |owner: &Subject, target: &Subject| {
+            (owner == &caller && target == &provider).then_some(authority)
+        };
+        let id = core.tasks().reserve_admission(&caller, &provider, &verify).unwrap();
+        let cursor = core.tasks()
+            .admission_cursor(&caller, &id, &caller, &provider, &verify).unwrap();
+        let storage = core.hold_app_storage(&caller, ()).unwrap();
+        let state = core.data_dir(&provider).unwrap();
+
+        let error = queue_save_inner(
+            &mut core,
+            &caller,
+            &provider,
+            storage,
+            &home,
+            Folder::Archive,
+            ARTICLE.to_vec(),
+            None,
+            // Even a supplied approval value cannot turn mounts into signed launches.
+            SaveAdmission::Recoverable { id: &id, authority, approval: [1; 32] },
+        ).unwrap_err();
+        assert_eq!(error, "Recoverable save was not accepted; reconcile the original task");
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+        assert!(read_record(&state).unwrap().is_none());
+        assert_eq!(
+            core.tasks().admission_cursor(&caller, &id, &caller, &provider, &verify).unwrap(),
+            cursor,
+        );
     }
 
     #[test]

@@ -6,7 +6,9 @@ mod access;
 mod resource_confirmation;
 use super::{BundleSource, Runtime, Target, Workspace};
 use access::Selection;
-use crate::desktop::managed::ManagedApp;
+use crate::desktop::managed::{ManagedApp, ManagedAppExit, ManagedLaunch, RetiredLaunch};
+#[cfg(unix)]
+use cavetto_core::tasks::{TaskCursor, TaskId};
 use cavetto_core::{
     execution::{ConfirmedReadError, HttpResponseData},
     install::AppCatalog,
@@ -14,13 +16,17 @@ use cavetto_core::{
 };
 use resource_confirmation::{Registration, ResourceConfirmation, ResourceRead};
 use uuid::Uuid;
-use cavetto_foundation::{DesktopContext, DesktopRequest, FeedRequest, InstalledSummary};
+use cavetto_foundation::{
+    DesktopContext, DesktopRequest, FeedRequest, InstalledSummary, ProviderAccessRequest,
+};
+#[cfg(unix)]
+use cavetto_foundation::{RegisteredSave, RegisteredSaveActivity};
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus},
+    process::{Child, Command},
     sync::Arc,
     thread::{Builder, JoinHandle},
     time::{Duration, Instant},
@@ -62,10 +68,12 @@ enum DesktopChild {
 }
 
 impl DesktopChild {
-    fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+    fn poll_exit(&mut self) -> io::Result<Option<ManagedAppExit>> {
         match self {
-            Self::Manager(child) => child.try_wait(),
-            Self::Installed(app) => app.poll_exit().map(|exit| exit.map(|exit| exit.status)),
+            Self::Manager(child) => child.try_wait().map(|status| {
+                status.map(|status| ManagedAppExit { status, retired: None })
+            }),
+            Self::Installed(app) => app.poll_exit(),
         }
     }
 }
@@ -280,6 +288,14 @@ mod resource_request_tests {
     }
 }
 
+#[derive(Clone)]
+struct ManagedSaveReview {
+    caller_app: String,
+    caller: ManagedLaunch,
+    provider_app: String,
+    provider: ManagedLaunch,
+}
+
 pub(super) struct Desktop {
     profile: Option<PathBuf>,
     context: DesktopContext,
@@ -290,7 +306,255 @@ pub(super) struct Desktop {
     scanning: Option<JoinHandle<Scan>>,
     next_scan: Instant,
     children: BTreeMap<Option<String>, DesktopChild>,
+    retired_children: BTreeMap<String, RetiredLaunch>,
+    managed_save_review: Option<ManagedSaveReview>,
+    #[cfg(unix)]
+    #[allow(dead_code, reason = "The original Save request owner is wired separately.")]
+    pending_registered_save: Option<PendingRegisteredSave>,
+    #[cfg(unix)]
+    #[allow(dead_code, reason = "The registered Save activity dispatcher is wired separately.")]
+    registered_save_activity: Option<RegisteredSaveActivity>,
     next_poll: Instant,
+}
+
+#[cfg(unix)]
+#[allow(dead_code, reason = "The managed task request owner is wired separately.")]
+impl Desktop {
+    /// Obtain the current child identity for registration by the trusted owner.
+    pub(super) fn managed_task_launch(&mut self, app: &str) -> io::Result<Option<ManagedLaunch>> {
+        match self.children.get_mut(&Some(app.to_owned())) {
+            Some(DesktopChild::Installed(child)) => child.live_launch(),
+            _ => Ok(None),
+        }
+    }
+
+    /// Start a private round on the already registered child for the original task.
+    pub(super) fn begin_managed_task_binding(
+        &mut self,
+        app: &str,
+        registered: &ManagedLaunch,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> io::Result<()> {
+        self.registered_child(app, registered)?
+            .begin_task_binding(task, current_approval)
+    }
+
+    /// Recheck the same child and current approval before accepting its reply.
+    /// The caller still needs Core's original-task and successor checks.
+    pub(super) fn poll_managed_task_binding(
+        &mut self,
+        app: &str,
+        registered: &ManagedLaunch,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> io::Result<Option<()>> {
+        self.registered_child(app, registered)?
+            .poll_task_binding(task, current_approval)
+    }
+
+    /// Look up only the exact retired launch registered for this task. The
+    /// retained proof alone confers no permission to read a checkpoint.
+    pub(super) fn retired_task_launch(
+        &self,
+        app: &str,
+        original: &ManagedLaunch,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> Option<&RetiredLaunch> {
+        let proof = self.retired_children.get(app)?;
+        if !proof.retired_launch(original) {
+            return None;
+        }
+        current_approval(original, task)?;
+        Some(proof)
+    }
+
+}
+
+#[cfg(unix)]
+struct PendingRegisteredSave {
+    app: String,
+    launch: ManagedLaunch,
+    binding: RegisteredSave<ManagedLaunch>,
+}
+
+#[cfg(unix)]
+impl PendingRegisteredSave {
+    fn matches(&self, launch: &ManagedLaunch, task: &TaskId) -> bool {
+        self.launch.same_launch(launch) && self.binding.task_id() == task
+    }
+
+    fn abandon_after_error(&self, workspace: &mut Workspace, cause: io::Error) -> io::Error {
+        match workspace.abandon_registered_save(&self.binding) {
+            Ok(()) => cause,
+            Err(cleanup) => io::Error::new(
+                cause.kind(),
+                format!("{cause}; could not abandon the registered Save reservation: {cleanup}"),
+            ),
+        }
+    }
+
+    fn read_approval(
+        &self,
+        workspace: &mut Workspace,
+        launch: &ManagedLaunch,
+        task: &TaskId,
+        verify_live: impl FnOnce(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
+    ) -> Option<[u8; 32]> {
+        if !self.matches(launch, task) {
+            return None;
+        }
+        workspace.read_registered_save_approval(&self.binding, task, |registered, caller, provider| {
+            if !registered.same_launch(launch) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            verify_live(registered, caller, provider)
+        })
+    }
+}
+
+#[cfg(unix)]
+#[allow(dead_code, reason = "The original Save request owner is wired separately.")]
+impl Desktop {
+    /// Reserve the current Workspace offer and start the proof on the same host turn.
+    /// The task ID comes exclusively from the Workspace's binding.
+    pub(super) fn begin_registered_save(
+        &mut self,
+        workspace: &mut Workspace,
+        app: &str,
+        launch: &ManagedLaunch,
+        verify_live: impl Fn(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
+    ) -> io::Result<TaskId> {
+        if self.pending_registered_save.is_some() || self.registered_save_activity.is_some() || workspace.saving() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.registered_child(app, launch)?;
+        let binding = workspace.reserve_registered_save(launch.clone(), &verify_live)
+            .map_err(io::Error::other)?;
+        let task = binding.task_id().clone();
+        let pending = PendingRegisteredSave { app: app.to_owned(), launch: launch.clone(), binding };
+        if let Err(error) = self.begin_managed_task_binding(app, launch, &task, |live, original| {
+            pending.read_approval(workspace, live, original, &verify_live)
+        }) {
+            return Err(pending.abandon_after_error(workspace, error));
+        }
+        self.pending_registered_save = Some(pending);
+        Ok(task)
+    }
+
+    /// Abandon the exact pending proof, before the task owner's consumer is invoked.
+    pub(super) fn abandon_pending_registered_save(
+        &mut self,
+        workspace: &mut Workspace,
+        launch: &ManagedLaunch,
+        task: &TaskId,
+    ) -> io::Result<()> {
+        let pending = self.take_pending_registered_save(launch, task)?;
+        workspace.abandon_registered_save(&pending.binding).map_err(io::Error::other)
+    }
+
+    fn take_pending_registered_save(
+        &mut self,
+        launch: &ManagedLaunch,
+        task: &TaskId,
+    ) -> io::Result<PendingRegisteredSave> {
+        if !self.pending_registered_save.as_ref().is_some_and(|pending| pending.matches(launch, task)) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        self.pending_registered_save.take().ok_or(io::ErrorKind::PermissionDenied.into())
+    }
+
+    /// Poll the exact in-flight Save. Invoke the task owner's consumer on the
+    /// verified reply's Workspace turn, after checking the original offer again.
+    pub(super) fn poll_registered_save<T>(
+        &mut self,
+        workspace: &mut Workspace,
+        launch: &ManagedLaunch,
+        task: &TaskId,
+        verify_live: impl Fn(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
+        consume: impl FnOnce(&mut Workspace, &RegisteredSave<ManagedLaunch>, &TaskId) -> io::Result<T>,
+    ) -> io::Result<Option<T>> {
+        let pending = self.take_pending_registered_save(launch, task)?;
+        match self.poll_managed_task_binding(&pending.app, launch, task, |live, original| {
+            pending.read_approval(workspace, live, original, &verify_live)
+        }) {
+            Ok(None) => {
+                self.pending_registered_save = Some(pending);
+                Ok(None)
+            }
+            Ok(Some(())) => {
+                let verified = self.registered_child(&pending.app, launch).and_then(|_| {
+                    pending.read_approval(workspace, launch, task, &verify_live)
+                        .ok_or(io::ErrorKind::PermissionDenied.into())
+                });
+                if let Err(error) = verified {
+                    return Err(pending.abandon_after_error(workspace, error));
+                }
+                // The callback can fail after admission. It owns reconciliation
+                // of that original ID; the pending-proof cleanup stops here.
+                consume(workspace, &pending.binding, pending.binding.task_id()).map(Some)
+            }
+            Err(error) => Err(pending.abandon_after_error(workspace, error)),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[allow(dead_code, reason = "The registered Save activity dispatcher is wired separately.")]
+impl Desktop {
+    /// Retain an activity only after the registered executor returns it.
+    /// Check the slot before invoking the one-use executor.
+    pub(super) fn hold_registered_save_activity(
+        &mut self,
+        execute: impl FnOnce(&mut Self) -> Result<RegisteredSaveActivity, String>,
+    ) -> Result<(), String> {
+        if self.registered_save_activity.is_some() {
+            return Err("A registered Save is already active".into());
+        }
+        self.registered_save_activity = Some(execute(self)?);
+        Ok(())
+    }
+
+    pub(super) fn registered_save_activity_task(&self) -> Option<&TaskId> {
+        self.registered_save_activity.as_ref().map(RegisteredSaveActivity::task_id)
+    }
+
+    /// The host dispatcher routes a held activity here instead of polling the
+    /// ordinary Save. A failed consumer commit leaves the activity in place.
+    pub(super) fn poll_registered_save_activity(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        task: &TaskId,
+        commit_cursor: impl FnOnce(&TaskId, &TaskCursor) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        let activity = self.registered_save_activity.as_mut()
+            .filter(|activity| activity.task_id() == task)
+            .ok_or("stale registered Save task")?;
+        let changed = workspace.poll_registered_save_activity(rt, activity, commit_cursor)?;
+        if !workspace.saving() {
+            self.registered_save_activity = None;
+        }
+        Ok(changed)
+    }
+
+    /// Only a trusted native Stop for the held ID reaches the registered
+    /// executor. Keep the activity until its outcome is polled and committed.
+    pub(super) fn stop_registered_save_activity(
+        &mut self,
+        workspace: &mut Workspace,
+        task: &str,
+        user_click: bool,
+    ) -> Result<bool, String> {
+        if !user_click {
+            return Err("Registered Save Stop requires a native user action".into());
+        }
+        let activity = self.registered_save_activity.as_ref()
+            .filter(|activity| activity.task_id().as_str() == task)
+            .ok_or("stale registered Save task")?;
+        workspace.stop_registered_save_activity(activity, task)
+    }
 }
 
 impl Desktop {
@@ -329,6 +593,12 @@ impl Desktop {
             scanning: None,
             next_scan: Instant::now(),
             children: BTreeMap::new(),
+            retired_children: BTreeMap::new(),
+            managed_save_review: None,
+            #[cfg(unix)]
+            pending_registered_save: None,
+            #[cfg(unix)]
+            registered_save_activity: None,
             next_poll: Instant::now(),
         }
     }
@@ -423,7 +693,9 @@ impl Desktop {
             DesktopRequest::Books(request) => workspace.apply_books_update_request(rt, request),
             #[cfg(target_os = "android")]
             DesktopRequest::AndroidImagesCamera(request) => workspace.apply_android_images_camera_update(rt, request),
-            DesktopRequest::ProviderAccess(request) => workspace.apply_provider_access(rt, request),
+            DesktopRequest::ProviderAccess(request) => {
+                self.dispatch_provider_access(workspace, rt, request)
+            }
         };
         if result.is_err() {
             self.next_scan = Instant::now();
@@ -493,6 +765,83 @@ impl Desktop {
             self.resource_target = None;
         }
         result
+    }
+
+    fn dispatch_provider_access(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        request: ProviderAccessRequest,
+    ) -> Result<(), String> {
+        if request.capability() != "save" {
+            return workspace.apply_provider_access(rt, request);
+        }
+        if !request.allow() {
+            workspace.apply_provider_access(rt, request)?;
+            self.managed_save_review = None;
+            return Ok(());
+        }
+
+        let managed = [request.caller(), request.provider()].iter().any(|app| {
+            matches!(self.children.get(&Some((*app).to_owned())), Some(DesktopChild::Installed(_)))
+        });
+        if !request.confirms_save() {
+            let review = if managed {
+                Some(ManagedSaveReview {
+                    caller_app: request.caller().to_owned(),
+                    caller: self.managed_review_launch(request.caller())?,
+                    provider_app: request.provider().to_owned(),
+                    provider: self.managed_review_launch(request.provider())?,
+                })
+            } else {
+                None
+            };
+            workspace.apply_provider_access(rt, request)?;
+            self.managed_save_review = review;
+            return Ok(());
+        }
+
+        let Some(review) = self.managed_save_review.clone() else {
+            if managed {
+                return Err("Review the Save connection with its current managed launches.".into());
+            }
+            return workspace.apply_provider_access(rt, request);
+        };
+        workspace.confirm_save_with_live_subjects(rt, request, |caller, provider| {
+            self.registered_child(&review.caller_app, &review.caller)?
+                .require_live_subject(caller)?;
+            self.registered_child(&review.provider_app, &review.provider)?
+                .require_live_subject(provider)
+        })?;
+        self.managed_save_review = None;
+        Ok(())
+    }
+
+    fn managed_review_launch(&mut self, app: &str) -> Result<ManagedLaunch, String> {
+        let Some(DesktopChild::Installed(child)) = self.children.get_mut(&Some(app.to_owned())) else {
+            return Err("No matching live managed launch for this Save review.".into());
+        };
+        child
+            .live_launch()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "No matching live managed launch for this Save review.".into())
+    }
+
+    fn registered_child(
+        &mut self,
+        app: &str,
+        registered: &ManagedLaunch,
+    ) -> io::Result<&mut ManagedApp> {
+        let denied = || {
+            io::Error::new(io::ErrorKind::PermissionDenied, "managed launch changed")
+        };
+        let Some(DesktopChild::Installed(child)) = self.children.get_mut(&Some(app.to_owned())) else {
+            return Err(denied());
+        };
+        if !child.live_launch()?.is_some_and(|live| live.same_launch(registered)) {
+            return Err(denied());
+        }
+        Ok(child)
     }
 
     /// Merge public verified rows with this host's own child handles. Nothing
@@ -571,6 +920,24 @@ impl Desktop {
         Ok(())
     }
 
+    fn poll_children(&mut self, now: Instant) -> bool {
+        let mut failed = false;
+        self.children.retain(|id, child| {
+            match child.poll_exit() {
+                Ok(None) => return true,
+                Ok(Some(exit)) if exit.status.success() => {
+                    if let (Some(id), Some(proof)) = (id, exit.retired) {
+                        self.retired_children.insert(id.clone(), proof);
+                    }
+                }
+                Ok(Some(_)) | Err(_) => failed = true,
+            }
+            self.next_scan = now;
+            false
+        });
+        failed
+    }
+
     // Return the time until the next pending job. A workspace with no open
     // child and a hidden Apps tab sleeps on its command queue indefinitely.
     pub(super) fn tick(
@@ -586,15 +953,7 @@ impl Desktop {
         if !self.children.is_empty() {
             if now >= self.next_poll {
                 let previous = self.children.len();
-                let mut failed = false;
-                self.children.retain(|_, child| match child.poll_exit() {
-                    Ok(None) => true,
-                    result => {
-                        self.next_scan = now;
-                        failed |= !matches!(result, Ok(Some(status)) if status.success());
-                        false
-                    }
-                });
+                let failed = self.poll_children(now);
                 self.next_poll = now + APP_POLL;
                 if previous != self.children.len() {
                     self.refresh(workspace, rt, None)?;
@@ -631,6 +990,10 @@ impl Desktop {
             // view. Retry a failed publication with the next read-only scan.
             self.catalog = Arc::default();
             self.refresh(workspace, rt, Some((installed, incomplete)))?;
+            if !incomplete {
+                let installed: BTreeSet<&str> = next.entries().map(|(app, _)| app.id.as_str()).collect();
+                self.retired_children.retain(|id, _| installed.contains(id.as_str()));
+            }
             self.catalog = Arc::new(next);
         }
         if workspace.apps_visible() {
