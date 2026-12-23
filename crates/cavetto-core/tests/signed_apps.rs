@@ -295,6 +295,62 @@ fn installed_resource_review_v1_requires_a_grant_and_the_exact_approved_resource
 }
 
 #[test]
+fn signed_resource_registrations_belong_to_the_verified_launch_generation() {
+    use cavetto_core::execution::ResourceRegistrationError::{Denied, Stale};
+
+    const RESOURCE: &str = "https://review.example.invalid/registered?item=1";
+    let publisher = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+
+    let legacy_package = publisher.package(OTHER, 2);
+    core.import_app(&legacy_package, &publisher.public).unwrap();
+    let legacy_app = core.begin_trusted_app(OTHER).unwrap();
+    core.confirm_app(&legacy_app).unwrap();
+    let (mut legacy, _) = endpoint(&legacy_app);
+    assert_eq!(
+        legacy
+            .replace_http_resource_registrations(&[("entry", RESOURCE)])
+            .unwrap_err(),
+        Denied
+    );
+
+    let mut metadata = publisher.sidecar(ID, 3);
+    metadata["resourceReview"] = json!({"version":1});
+    let package = publisher.package_with_sidecar(ID, 3, metadata);
+    core.import_app(&package, &publisher.public).unwrap();
+    let installed = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&installed).unwrap();
+    let (mut owner, _) = endpoint(&installed);
+    let registration = owner
+        .replace_http_resource_registrations(&[("entry", RESOURCE)])
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        owner
+            .registered_http_resource(registration.id())
+            .unwrap()
+            .exact_url(),
+        RESOURCE
+    );
+    assert_eq!(
+        owner.review_http_read(RESOURCE).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+
+    owner.retire();
+    assert_eq!(
+        owner.registered_http_resource(registration.id()).unwrap_err(),
+        Denied
+    );
+    let (next, _) = endpoint(&installed);
+    assert_eq!(
+        next.registered_http_resource(registration.id()).unwrap_err(),
+        Stale
+    );
+}
+
+#[test]
 fn every_signed_byte_and_the_independent_publisher_pin_are_required() {
     let p = Publisher::new();
     let other = Publisher::new();
