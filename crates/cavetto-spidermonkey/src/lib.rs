@@ -66,7 +66,7 @@ pub use native::InspectorUpdates;
 #[cfg(not(target_os = "wasi"))]
 mod native;
 #[cfg(not(target_os = "wasi"))]
-pub use native::{MessagePort, PickerRequest, Runtime, Target};
+pub use native::{InputDispatchReceipt, MessagePort, PickerRequest, Runtime, Target};
 
 pub const fn devtools_supported() -> bool {
     cfg!(feature = "devtools")
