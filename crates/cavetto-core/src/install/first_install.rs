@@ -1,5 +1,5 @@
 //! Private, unindexed staging for a verified first install.
-use super::{digest, publish};
+use super::digest;
 use std::{fs, io, path::Path};
 use tempfile::TempDir;
 
@@ -7,6 +7,18 @@ pub(super) struct Stage {
     temp: TempDir,
     #[cfg(target_os = "linux")]
     directory: same_file::Handle,
+}
+
+fn staging_dir(system: &Path, prefix: &str) -> io::Result<TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // TempDir otherwise inherits the process umask and may fail private().
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir_in(system)
 }
 
 impl Stage {
@@ -25,9 +37,7 @@ impl Stage {
             let _ = (key, artifact);
             ".install-".to_string()
         };
-        let mut temp = tempfile::Builder::new()
-            .prefix(&prefix)
-            .tempdir_in(system)?;
+        let mut temp = staging_dir(system, &prefix)?;
         // The Linux staging namespace may contain an unrecognized replacement.
         // Never let TempDir recursively clean this path after a failed check.
         #[cfg(target_os = "linux")]
@@ -50,11 +60,10 @@ impl Stage {
         #[cfg(target_os = "linux")]
         {
             self.check_directory()?;
-            if linux::write_owned_fragment(&mut self.temp, archive, artifact)? {
-                return Ok(());
-            }
+            linux::write_owned_fragment(&mut self.temp, archive, artifact)
         }
-        publish(self.path(), archive, artifact)
+        #[cfg(not(target_os = "linux"))]
+        super::publish(self.path(), archive, artifact)
     }
 
     pub(super) fn move_to(mut self, destination: &Path) -> io::Result<()> {
@@ -407,12 +416,27 @@ mod linux {
         temp: &mut TempDir,
         archive: &Path,
         artifact: &[u8],
-    ) -> io::Result<bool> {
-        let Some(writer) = Writer::begin(temp)? else {
-            return Ok(false);
-        };
-        writer.finish(archive, artifact)?;
-        Ok(true)
+    ) -> io::Result<()> {
+        // A new stage has no previous transaction whose entries we may replace.
+        if fs::read_dir(temp.path())?.next().transpose()?.is_some() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        if let Some(writer) = Writer::begin(temp)? {
+            return writer.finish(archive, artifact);
+        }
+        // Without stable identity, never reclaim or replace a name. The stage
+        // stays outside the index until move_to publishes the complete directory.
+        let dir = open_dir(temp.path())?;
+        let mut file = create(
+            &dir,
+            archive
+                .file_name()
+                .and_then(OsStr::to_str)
+                .ok_or(io::ErrorKind::InvalidInput)?,
+        )?;
+        file.write_all(artifact)?;
+        file.sync_all()?;
+        dir.sync_all()
     }
 
     #[cfg(test)]
@@ -423,14 +447,51 @@ mod linux {
 
         fn partial(system: &Path, key: &str) -> io::Result<PathBuf> {
             let prefix = prepare(system, key, ARCHIVE)?;
-            let mut dir = tempfile::Builder::new()
-                .prefix(&prefix)
-                .tempdir_in(system)?;
-            let mut writer = Writer::begin(&mut dir)?
-                .ok_or_else(|| io::Error::other("test filesystem must expose file birth time"))?;
+            let mut dir = staging_dir(system, &prefix)?;
+            let mut writer = Writer::begin(&mut dir)?.ok_or_else(|| {
+                io::Error::other("expected a private stage with stable file identities")
+            })?;
             writer.pending.write_all(&ARCHIVE[..15])?;
             writer.pending.sync_all()?;
             Ok(dir.path().to_path_buf())
+        }
+
+        #[test]
+        fn first_write_refuses_unproven_entries() -> io::Result<()> {
+            let system = tempfile::tempdir()?;
+            for name in [PENDING, OWNER, "release.bin", "neighbor"] {
+                let mut stage =
+                    Stage::prepare(system.path(), "app", "publisher", "digest", ARCHIVE)?;
+                let archive = stage.path().join("release.bin");
+                let existing = stage.path().join(name);
+                fs::write(&existing, ARCHIVE)?;
+                let original = same_file::Handle::from_path(&existing)?;
+                let error = stage.write_archive(&archive, ARCHIVE).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+                assert_eq!(fs::read(&existing)?, ARCHIVE);
+                assert_eq!(same_file::Handle::from_path(&existing)?, original);
+                assert_eq!(fs::read_dir(stage.path())?.count(), 1);
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn first_write_keeps_unmarked_partial_on_retry() -> io::Result<()> {
+            let system = tempfile::tempdir()?;
+            let start = || Stage::prepare(system.path(), "app", "publisher", "digest", ARCHIVE);
+            let abandoned = start()?;
+            let pending = abandoned.path().join(PENDING);
+            fs::write(&pending, &ARCHIVE[..15])?;
+            let original = same_file::Handle::from_path(&pending)?;
+            drop(abandoned);
+
+            let mut next = start()?;
+            let archive = next.path().join("release.bin");
+            next.write_archive(&archive, ARCHIVE)?;
+            assert_eq!(fs::read(archive)?, ARCHIVE);
+            assert_eq!(fs::read(&pending)?, &ARCHIVE[..15]);
+            assert_eq!(same_file::Handle::from_path(&pending)?, original);
+            Ok(())
         }
 
         #[test]
@@ -483,7 +544,7 @@ mod linux {
             let root = system.path();
             let key = digest(b"original app, publisher and package");
             let prefix = prepare(root, &key, ARCHIVE)?;
-            let mut dir = tempfile::Builder::new().prefix(&prefix).tempdir_in(root)?;
+            let mut dir = staging_dir(root, &prefix)?;
             let unknown = dir.path().join(PENDING);
             fs::write(&unknown, b"unknown file")?;
             let error = match Writer::begin(&mut dir) {
@@ -502,7 +563,7 @@ mod linux {
             let root = system.path();
             let key = digest(b"original app, publisher and package");
             let prefix = prepare(root, &key, ARCHIVE)?;
-            let mut dir = tempfile::Builder::new().prefix(&prefix).tempdir_in(root)?;
+            let mut dir = staging_dir(root, &prefix)?;
             let mut writer = Writer::begin(&mut dir)?.unwrap();
             writer.pending.write_all(ARCHIVE)?;
             writer.pending.sync_all()?;
