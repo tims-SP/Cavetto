@@ -1,10 +1,11 @@
 //! Spec: docs/specs/runtime-and-core.md (CON-SOURCE-GENERATION, CON-CORE-IDENTITY, CTR-APP-ECOSYSTEM-ARCH)
 //! One serial owner per live generation. Only trusted, cooperative Rust work
 //! runs here. A stalled callback cannot hold another application's queue.
-use crate::{Core, Subject};
+use crate::{package::ResourceReview, Core, Subject};
 use cavetto_capability_gateway::AppGateway;
 pub use cavetto_capability_gateway::{
-    ConfirmedHttpRead, ConfirmedReadError, HttpReadReview, HttpRequestSpec, HttpResponseData,
+    ConfirmedHttpRead, ConfirmedReadError, HeldHttpResponse, HttpReadReview, HttpRequestSpec,
+    HttpResponseData,
 };
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -100,6 +101,7 @@ impl Execution {
 /// restricted Execution endpoint. No second queue or Rust worker is started.
 pub struct SourceGeneration {
     declarations: Arc<[String]>,
+    resource_review: Option<ResourceReview>,
     subject: Subject,
     lifetime: Option<Arc<()>>,
     gateway: Arc<AppGateway>,
@@ -127,7 +129,7 @@ impl SourceGeneration {
         let (subject, lifetime) = Subject::bind(app.into(), installation.into(), instance, version);
         let gateway = Arc::new(AppGateway::session(storage, subject.generation())?);
         let declarations: Arc<[String]> = declarations.iter().map(|s| s.to_string()).collect();
-        Ok(Self::bind_source(subject, lifetime, gateway, declarations))
+        Ok(Self::bind_source(subject, lifetime, gateway, declarations, None))
     }
 
     /// Prepares a generation for an installed application.
@@ -158,7 +160,13 @@ impl SourceGeneration {
             &app.info.capabilities,
         )?);
         let declarations: Arc<[String]> = app.info.capabilities.clone().into();
-        Ok(Self::bind_source(subject, lifetime, gateway, declarations))
+        Ok(Self::bind_source(
+            subject,
+            lifetime,
+            gateway,
+            declarations,
+            app.resource_review,
+        ))
     }
 
     fn bind_source(
@@ -166,6 +174,7 @@ impl SourceGeneration {
         lifetime: Arc<()>,
         gateway: Arc<AppGateway>,
         declarations: Arc<[String]>,
+        resource_review: Option<ResourceReview>,
     ) -> (Self, Execution) {
         let endpoint = Execution {
             subject: subject.clone(),
@@ -176,6 +185,7 @@ impl SourceGeneration {
             Self {
                 subject,
                 declarations,
+                resource_review,
                 lifetime: Some(lifetime),
                 gateway,
             },
@@ -200,15 +210,65 @@ impl SourceGeneration {
         self.declarations.iter().any(|id| id == capability)
     }
 
-    /// Prepare a resource review for the trusted host's user confirmation.
+    /// Whether this live signed release opted in to version 1 resource reviews.
+    /// Confirmation and the current Gateway grant are still required for reads.
+    #[must_use]
+    pub fn declares_resource_review_v1(&self) -> bool {
+        self.subject.is_live() && self.resource_review == Some(ResourceReview::V1)
+    }
+
+    fn can_review_http_read(&self) -> bool {
+        self.subject.is_live()
+            && (self.resource_review == Some(ResourceReview::V1)
+                || self.declares(cavetto_capability_gateway::CAP_NET_HTTP))
+    }
+
+    /// Prepare a resource selected by the trusted host for explicit confirmation.
     ///
     /// # Errors
     /// Rejects missing declarations, retired generations and unapproved resources.
     pub fn review_http_read(&self, resource: &str) -> Result<HttpReadReview, ConfirmedReadError> {
-        if !self.subject.is_live() || !self.declares(cavetto_capability_gateway::CAP_NET_HTTP) {
+        if !self.can_review_http_read() {
             return Err(ConfirmedReadError::Denied);
         }
         self.gateway.review_http_read(self.subject.generation(), resource)
+    }
+
+    /// Read the confirmed exact resource off the UI thread. The Gateway holds
+    /// the response until the installed host rechecks its approval.
+    ///
+    /// # Errors
+    /// Rejects a stale approval, foreign receipt, substituted resource or transport failure.
+    pub fn read_confirmed_http_for_delivery(
+        &self,
+        request: &Arc<ConfirmedHttpRead>,
+        resource: &str,
+    ) -> Result<HeldHttpResponse, ConfirmedReadError> {
+        if !self.can_review_http_read() {
+            return Err(ConfirmedReadError::Denied);
+        }
+        self.gateway
+            .read_confirmed_http_for_delivery(self.subject.generation(), request, resource)
+    }
+
+    /// Deliver a held response once, with the original live lease.
+    ///
+    /// # Errors
+    /// Rejects stale or foreign responses, cancellation and withdrawn approval.
+    pub fn take_confirmed_http_response(
+        &self,
+        response: HeldHttpResponse,
+    ) -> Result<HttpResponseData, ConfirmedReadError> {
+        if !self.can_review_http_read() {
+            return Err(ConfirmedReadError::Denied);
+        }
+        let response = self
+            .gateway
+            .take_confirmed_http_response(self.subject.generation(), response)?;
+        if !self.subject.is_live() {
+            return Err(ConfirmedReadError::Retired);
+        }
+        Ok(response)
     }
 
     pub fn gateway(&self) -> Arc<AppGateway> {
