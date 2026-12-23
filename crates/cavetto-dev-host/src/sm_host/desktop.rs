@@ -4,7 +4,7 @@
 //! external commands, verification handles or launch authority.
 mod access;
 mod resource_confirmation;
-use super::{BundleSource, Runtime, Workspace};
+use super::{BundleSource, Runtime, Target, Workspace};
 use access::Selection;
 use crate::desktop::managed::ManagedApp;
 use cavetto_core::{
@@ -14,7 +14,7 @@ use cavetto_core::{
 };
 use resource_confirmation::{Registration, ResourceConfirmation, ResourceRead};
 use uuid::Uuid;
-use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
+use cavetto_foundation::{DesktopContext, DesktopRequest, FeedRequest, InstalledSummary};
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -283,8 +283,8 @@ mod resource_request_tests {
 pub(super) struct Desktop {
     profile: Option<PathBuf>,
     context: DesktopContext,
-    #[allow(dead_code, reason = "The Workspace confirmation route is wired separately.")]
     resource_reads: ResourceReads,
+    resource_target: Option<Target>,
     catalog: Arc<AppCatalog>,
     selection: Option<Selection>,
     scanning: Option<JoinHandle<Scan>>,
@@ -323,6 +323,7 @@ impl Desktop {
             profile,
             context,
             resource_reads: ResourceReads::default(),
+            resource_target: None,
             catalog: Arc::default(),
             selection: None,
             scanning: None,
@@ -335,8 +336,7 @@ impl Desktop {
     /// Use the verified native gesture, resource owner, and destination VM
     /// from the current Workspace. The action carries only opaque identities.
     /// Resolve the resource again in Core before approval or delivery.
-    #[allow(dead_code, reason = "The Workspace confirmation route is wired separately.")]
-    pub(super) fn resource_action(
+    fn resource_action(
         &mut self,
         core: &Core,
         owner: &Subject,
@@ -419,7 +419,7 @@ impl Desktop {
             DesktopRequest::Launch { id } => self
                 .launch(Some(id))
                 .and_then(|()| self.refresh(workspace, rt, None)),
-            DesktopRequest::Reader(request) => workspace.apply_feed_request(rt, request),
+            DesktopRequest::Reader(request) => self.dispatch_feed_request(workspace, rt, request, user_click),
             DesktopRequest::Books(request) => workspace.apply_books_update_request(rt, request),
             #[cfg(target_os = "android")]
             DesktopRequest::AndroidImagesCamera(request) => workspace.apply_android_images_camera_update(rt, request),
@@ -431,6 +431,66 @@ impl Desktop {
                 rt,
                 "Could not complete this action. Check the current app and try again.",
             )?;
+        }
+        result
+    }
+
+    fn dispatch_feed_request(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        request: FeedRequest,
+        user_click: bool,
+    ) -> Result<(), String> {
+        let reviewed = workspace.with_feed_resource_review(
+            rt,
+            &request,
+            |target, core, owner, recipient, registered| {
+                if !DESKTOP {
+                    return Err(ConfirmedReadError::Denied.to_string());
+                }
+                self.resource_action(
+                    core, owner, recipient, user_click, ResourceAction::Review(registered.id()),
+                )?;
+                self.resource_target = Some(target);
+                Ok(())
+            },
+        )?;
+        if reviewed.is_none() {
+            workspace.apply_feed_request(rt, request)?;
+        }
+        Ok(())
+    }
+
+    /// Disclosure for a trusted native confirmation control.
+    #[allow(dead_code, reason = "The native confirmation control is wired separately.")]
+    pub(super) fn pending_resource_review(&self) -> Option<(Target, Uuid, &str)> {
+        let target = self.resource_target?;
+        let review = self.resource_reads.review.as_ref()?;
+        let (id, owner, shown) = review.disclosure();
+        let recipient = self.resource_reads.recipient.as_ref()?;
+        (owner.is_live() && recipient.is_live()).then_some((target, id, shown.resource))
+    }
+
+    /// Only a fresh native action may approve, dismiss, or cancel. A poll
+    /// takes an existing read from the exact same mounted target.
+    #[allow(dead_code, reason = "The native confirmation control is wired separately.")]
+    pub(super) fn finish_resource_action(
+        &mut self,
+        workspace: &Workspace,
+        rt: &Runtime,
+        target: Target,
+        user_click: bool,
+        action: ResourceAction,
+    ) -> Result<ResourceReply, String> {
+        if self.resource_target != Some(target) || matches!(action, ResourceAction::Review(_)) {
+            return Err(ConfirmedReadError::Denied.to_string());
+        }
+        let result = workspace.with_mounted_http_resource_context(rt, target, |core, owner, recipient| {
+            self.resource_action(core, owner, recipient, user_click, action)
+        });
+        if self.resource_reads.review.is_none() && self.resource_reads.active.is_none() {
+            self.resource_target = None;
         }
         result
     }
