@@ -1,5 +1,6 @@
 """Verified Notes first frame, interrupted upgrade and offline selection recovery."""
 import argparse
+from functools import cache
 import hashlib
 import json
 from pathlib import Path
@@ -8,11 +9,13 @@ import shutil
 import tempfile
 from urllib.parse import urlsplit
 
-from playwright.sync_api import sync_playwright
-
 import signed_notes
 
-product = runpy.run_path(str(Path(__file__).with_name("run-web-product.py")))
+
+@cache
+def browser_product():
+    return runpy.run_path(str(Path(__file__).with_name("run-web-product.py")))
+
 
 RECORD = """async () => {
   let d;
@@ -254,7 +257,7 @@ def run(args, pw, profile, origin, mode, report):
         assert len(original) == 8
 
         def node(key, text=""):
-            handle = page.wait_for_function(product["LOOKUP"], arg=dict(snapshot=snapshot, id=key, text=text, after=0))
+            handle = page.wait_for_function(browser_product()["LOOKUP"], arg=dict(snapshot=snapshot, id=key, text=text, after=0))
             try:
                 return handle.json_value()
             finally:
@@ -355,6 +358,8 @@ def run(args, pw, profile, origin, mode, report):
 
 
 def main():
+    from playwright.sync_api import sync_playwright
+
     if not __debug__:
         raise RuntimeError("Enable Python assertions")
     parser = argparse.ArgumentParser(description=__doc__)
@@ -371,7 +376,7 @@ def main():
     report = dict(errors=[], workers=[], requests=[], backend=args.backend, reviewSHA256=sha(args.site / "package-review.js"))
     try:
         with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
-            with product["serve"](args.site, report["requests"]) as origin:
+            with browser_product()["serve"](args.site, report["requests"]) as origin:
                 run(args, pw, profile, origin, "install", report)
             if not args.access_only:
                 run(args, pw, profile, origin, "recover", report)
