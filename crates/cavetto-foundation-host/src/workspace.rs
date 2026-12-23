@@ -16,6 +16,7 @@ use cavetto_core::{
         ConsumerAuthority, SaveError, Snapshot, TaskConsumer, TaskCursor, TaskDelivery, TaskId, Tasks,
     },
 };
+use cavetto_spidermonkey::MessagePort;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::PathBuf};
@@ -602,6 +603,44 @@ impl Workspace {
             RegisteredSaveConsumer::Initial(delivery) => Ok(delivery),
             _ => Err("Registered save initial delivery unavailable".into()),
         }
+    }
+
+    /// Open a host message turn for the selected, signed Files consumer.
+    /// The callback receives the initial delivery held by the original binding.
+    /// Obtaining or sending the delivery does not acknowledge it or write it.
+    ///
+    /// # Errors
+    /// Rejects a missing choice, an unsigned or replaced Files mount, or a
+    /// changed offer, launch or approval. A provider or transport error leaves
+    /// the subscription available for the same authorized offer.
+    pub fn with_registered_save_consumer_initial<Launch, T>(
+        &mut self,
+        runtime: &mut Runtime,
+        binding: &mut RegisteredSave<Launch>,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+        deliver: impl FnOnce(&TaskId, &TaskDelivery, &mut MessagePort<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let task = binding.task_id().clone();
+        self.registered_save_destination(&task)
+            .ok_or("Registered save requires a verified Files destination")?;
+        let caller = self.collect_provider()?;
+        let provider = self.mounted_save_recipient(&caller)?;
+        let files = self.apps.get(&FILES).ok_or(DENIED)?;
+        let surface = self
+            .signed_save
+            .as_ref()
+            .ok_or("Registered save requires a signed Files mount")?
+            .resolve(&self.core, runtime, &provider)?;
+        if files.subject != *surface.subject
+            || files.target != surface.target
+            || files.mount != surface.mount
+        {
+            return Err(DENIED.into());
+        }
+        let target = surface.target;
+        let delivery = self.prepare_registered_save_consumer_initial(binding, verify_registered)?;
+        let [mut port] = runtime.message_ports([target])?;
+        deliver(&task, delivery, &mut port)
     }
 
     /// Complete the selected offer after the live Files consumer confirms
@@ -1479,6 +1518,20 @@ mod registered_save_tests {
 
                 let click = gesture(&app, "save-archive", Value::Null);
                 app.dispatch(&mut runtime, &[click])?;
+                assert_eq!(
+                    app.with_registered_save_consumer_initial(
+                        &mut runtime,
+                        &mut binding,
+                        verify_live,
+                        |_, _, _| -> Result<(), String> {
+                            panic!("unsigned Files received an initial delivery")
+                        },
+                    )
+                    .err()
+                    .as_deref(),
+                    Some("Registered save requires a signed Files mount"),
+                );
+                assert!(!checkpoint_root.exists());
                 let epoch = app.core.exchange().save_epoch(&caller, &provider).unwrap();
                 let cursor = app.core.tasks().admission_cursor(
                     &provider, &task, &caller, &provider, &|owner, receiver| {
