@@ -894,3 +894,6 @@ fn android_embedded_welcome_restores_local_feed_and_keeps_it_on_selection_failur
     reopened.close(&mut rt);
     Ok(())
 }
+
+#[path = "subscription_lifecycle.rs"]
+mod subscription_lifecycle;
