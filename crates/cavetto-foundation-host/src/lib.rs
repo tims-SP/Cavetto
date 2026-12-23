@@ -2718,8 +2718,52 @@ impl Workspace {
                 self.active = BOARD;
             }
             (BOOKS, BooksExport { index }) => {
-                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.media.books.export(&self.core, &business, index)?;
+                let app = &self.apps[&BOOKS];
+                let business = self.core.data_dir(&app.subject)?;
+                let target = app.target;
+                let scene = runtime.scene(target)?;
+                let has_formatter = scene
+                    .find_by_public_id("books")
+                    .and_then(|node| scene.node(node))
+                    .and_then(|node| node.attrs.get("data-books-excerpt-export"))
+                    .and_then(Value::as_str)
+                    == Some("v1");
+                if has_formatter {
+                    let storage = operation.ok_or(provider_storage::DENIED)?;
+                    self.media.books.export_with_formatter(
+                        &self.core,
+                        &business,
+                        index,
+                        |excerpt| {
+                            if !storage.permits(&app.subject) {
+                                return Err(provider_storage::DENIED.into());
+                            }
+                            let reply = runtime.message(
+                                target,
+                                &json!({
+                                    "type": "book_export_excerpt",
+                                    "value": {
+                                        "title": excerpt.title,
+                                        "chapter": excerpt.chapter,
+                                        "passage": excerpt.passage.to_string(),
+                                        "revision": excerpt.revision,
+                                        "text": excerpt.text,
+                                    },
+                                }),
+                            )?;
+                            if !storage.permits(&app.subject) {
+                                return Err(provider_storage::DENIED.into());
+                            }
+                            reply
+                                .as_str()
+                                .filter(|text| !text.is_empty())
+                                .map(str::to_owned)
+                                .ok_or_else(|| "Could not format the saved excerpt.".to_owned())
+                        },
+                    )?;
+                } else {
+                    self.media.books.export(&self.core, &business, index)?;
+                }
                 self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksRemove { id }) => {

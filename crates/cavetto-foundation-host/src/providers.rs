@@ -1085,12 +1085,20 @@ impl BooksState {
     }
 
     pub fn export(&mut self, core: &Core, business: &Path, index: usize) -> Result<(), String> {
-        let excerpt = self
-            .excerpts
-            .get(index)
-            .cloned()
-            .ok_or("excerpt unavailable")?;
-        let text = format!("{excerpt}\n");
+        self.export_with_formatter(core, business, index, |excerpt| {
+            Ok(format!("{excerpt}\n"))
+        })
+    }
+
+    pub(super) fn export_with_formatter(
+        &mut self,
+        core: &Core,
+        business: &Path,
+        index: usize,
+        format: impl FnOnce(&Excerpt) -> Result<String, String>,
+    ) -> Result<(), String> {
+        let excerpt = self.excerpts.get(index).ok_or("excerpt unavailable")?;
+        let text = format(excerpt)?;
         let name = format!(
             "Documents/books/excerpt-{}.md",
             &digest(text.as_bytes())[..12]
@@ -2010,6 +2018,60 @@ mod tests {
         assert_eq!(BooksState::load(&business).unwrap().excerpts[0], legacy);
         state.export(&core, &business, 0).unwrap();
         assert_eq!(fs::read(home.join(file)).unwrap(), expected.as_bytes());
+    }
+
+    #[test]
+    fn excerpt_export_uses_formatter_bytes_and_preserves_the_index_on_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let business = temp.path().join("business");
+        let home = temp.path().join("home");
+        fs::create_dir(&business).unwrap();
+        fs::create_dir(&home).unwrap();
+        let core = Core::open_spaces(
+            crate::Workspace::native_spaces(home.clone(), temp.path().join("system")).unwrap(),
+        )
+        .unwrap();
+        let book = Book::parse("story.md", "# 书\n\n第一段\n\n第二段".as_bytes()).unwrap();
+        let first = book.excerpt(1, "saved-revision");
+        let second = book.excerpt(2, "saved-revision");
+        let mut state = BooksState {
+            excerpts: vec![first, second.clone()],
+            ..Default::default()
+        };
+        state.save(&business).unwrap();
+        let index = business.join("books.json");
+        let before = fs::read(&index).unwrap();
+        let formatted = "应用格式 · 第二段 📚\n\n";
+        let sha256 = digest(formatted.as_bytes());
+        let name = format!("Documents/books/excerpt-{}.md", &sha256[..12]);
+
+        assert!(state
+            .export_with_formatter(&core, &business, 2, |_| {
+                panic!("no formatter call for a missing excerpt")
+            })
+            .is_err());
+        assert!(state
+            .export_with_formatter(&core, &business, 1, |selected| {
+                assert_eq!(selected, &second);
+                Err("formatter failed".into())
+            })
+            .is_err());
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert!(state.receipt.is_none());
+        assert!(!home.join(&name).exists());
+
+        state
+            .export_with_formatter(&core, &business, 1, |selected| {
+                assert_eq!(selected, &second);
+                Ok(formatted.to_owned())
+            })
+            .unwrap();
+        assert_eq!(fs::read(home.join(&name)).unwrap(), formatted.as_bytes());
+        assert_eq!(
+            state.receipt.as_ref().unwrap(),
+            &json!({"status":"saved", "file":name, "bytes":formatted.len(), "sha256":sha256}),
+        );
+        assert_eq!(BooksState::load(&business).unwrap().excerpts, state.excerpts);
     }
 
     #[test]
