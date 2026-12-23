@@ -232,3 +232,40 @@ fn confirmed_read_withdrawal_and_retirement_do_not_revive_an_old_approval() {
         ConfirmedReadError::Denied
     );
 }
+
+#[test]
+fn confirmed_read_failed_attempt_requires_new_confirmation_before_same_resource_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = installed(root.path(), "installed");
+    grant(&gateway);
+    let original = confirm(&gateway, RESOURCE);
+    let attempts = Cell::new(0);
+    let send = |ticket: &ConfirmedHttpRead, outcome| {
+        gateway.read_confirmed_http_with(GENERATION, ticket, RESOURCE, |spec, register| {
+            assert_eq!(spec.url, RESOURCE);
+            let (id, _) = gateway
+                .permissions
+                .begin_request(CAP_NET_HTTP, GENERATION)
+                .unwrap();
+            register(id)?;
+            attempts.set(attempts.get() + 1);
+            assert!(gateway.permissions.finish_request(id));
+            outcome
+        })
+    };
+    assert_eq!(
+        send(&original, Err("isolated I/O failure".into())).unwrap_err(),
+        ConfirmedReadError::Transport
+    );
+    assert_eq!(
+        gateway
+            .read_confirmed_http_with(GENERATION, &original, RESOURCE, never_read)
+            .unwrap_err(),
+        ConfirmedReadError::Retired
+    );
+    let retry = confirm(&gateway, RESOURCE);
+    assert_ne!(original.id(), retry.id());
+    assert_eq!(send(&retry, Ok(response())).unwrap().body, "isolated bytes");
+    assert_eq!(attempts.get(), 2);
+    assert_eq!(gateway.permissions.generation_handle_count(GENERATION), 0);
+}
