@@ -45,6 +45,8 @@ interface BookState {
   shelf: BookSummary[];
   available?: string[];
   importFormats?: string[];
+  epubVersions?: Record<string, string>;
+  epubImportBusy?: boolean;
   recentImport?: string;
   current?: BookCurrent | null;
   canCollect?: boolean;
@@ -259,14 +261,16 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   const importUnavailable = () => {
     const path = files.item();
     const extension = path?.split(".").at(-1)?.toLowerCase();
+    if (path && extension === "epub" && state().epubVersions?.[path]) return false;
     return extension !== undefined && state().importFormats?.includes(extension) === false;
   };
   function importBook() {
     const path = files.item();
-    if (!path || importUnavailable()) return;
+    if (!path || importUnavailable() || state().epubImportBusy) return;
     removal().cancel();
     shelf.follow();
-    request("books_import", { path });
+    const candidateVersion = state().epubVersions?.[path];
+    request("books_import", candidateVersion ? { path, candidateVersion } : { path });
   }
   function move(step: -1 | 1) {
     removal().cancel();
@@ -335,10 +339,15 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
         </column>
       </Show>
       <MediaImport id="book" candidates={files} available={!!state().available?.length}
-        onImport={importUnavailable() ? undefined : importBook} />
+        onImport={importUnavailable() || state().epubImportBusy ? undefined : importBook} />
+      <Show when={state().epubImportBusy}>
+        <Action id="book-cancel-import" onClick={() => request("books_cancel_import")}>Cancel EPUB import</Action>
+      </Show>
       <Show when={importUnavailable()}>
         <label id="book-import-unavailable" role="status" color={theme().muted}>
-          This format cannot be imported in Web Books. To import EPUB, use native Books.
+          {state().epubVersions
+            ? "This EPUB has no verified Home version. Copy a new file in Files, or open it in native Books."
+            : "This format cannot be imported in Web Books. To import EPUB, use native Books."}
         </label>
       </Show>
       <panel height={1} width="full" background={theme().line} />

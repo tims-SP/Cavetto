@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = "http://127.0.0.1/"
 OPEN = r"""
-async ({bundle, backend, deny, importFormats, withEpubParser, filesBundle, initialAnnotation}) => {
+async ({bundle, backend, deny, importFormats, withEpubParser, filesBundle, initialAnnotation, withConsent}) => {
   const {foundation, openLibrary, bookRenderedContext} = await import("/cavetto-foundation.js");
   const lib = window.lib = await openLibrary();
   if (lib.backend !== backend) throw Error("Wrong storage backend");
@@ -59,6 +59,8 @@ async ({bundle, backend, deny, importFormats, withEpubParser, filesBundle, initi
   }
 
   let destination = "books";
+  const booksLifetime = new AbortController();
+  window.retireBooks = () => booksLifetime.abort();
   function open(artifact, index) {
     let revision = 0;
     const batches = [];
@@ -84,7 +86,7 @@ async ({bundle, backend, deny, importFormats, withEpubParser, filesBundle, initi
     const script = vm.document.createElement("script");
     script.textContent = artifact.source;
     vm.document.body.append(script);
-    return {initial:result(), fitsMailbox:() => true, close:() => frame.remove(), dispatch(input) {
+    return {initial:result(), signal:booksLifetime.signal, fitsMailbox:() => true, close:() => frame.remove(), dispatch(input) {
       if (input.message) {
         if (input.message.type === "state") window[index === 6 ? "booksState" : "filesState"] = input.message.value;
         if (input.message.type === "drain" && window.pendingImport) {
@@ -101,17 +103,20 @@ async ({bundle, backend, deny, importFormats, withEpubParser, filesBundle, initi
       return result();
     }};
   }
-  const role = name => ({manifest:JSON.stringify({artifact_id:name + ":debug"}), source:""});
+  const suffix = withConsent ? ".js" : ".debug.js";
+  const profile = withConsent ? "release" : "debug";
+  const role = name => ({manifest:JSON.stringify({artifact_id:name + ":" + profile}), source:""});
   const localFiles = filesBundle && await import("/cavetto-local-file.js");
   localFiles?.trackFileGestures();
   let inputTurn = Promise.resolve();
   const wake = () => {
     if (!filesBundle) return;
-    void inputTurn.then(async () => { turn = await host.poll() ?? turn; });
+    inputTurn = inputTurn.then(async () => { turn = await host.poll() ?? turn; });
   };
-  const bundles = {"books.debug.js":bundle, "file-manager.debug.js":filesBundle};
+  const bundles = {["books" + suffix]:bundle, ["file-manager" + suffix]:filesBundle};
   const host = await foundation({...role("shell"), feed:[]}, open, wake, () => {},
     {bundle:name => bundles[name] ?? role(name.split(".")[0]),
+      ...(withConsent ? {open:() => {}, bindHomeFileRead:window.bindHomeFileRead} : {}),
       ...(withEpubParser ? {parseLocalEpub:window.fixtureEpubParser} : {})}, localFiles);
   let turn = host.initial;
   window.click = (id, owner = 6, claimGesture = false) => {

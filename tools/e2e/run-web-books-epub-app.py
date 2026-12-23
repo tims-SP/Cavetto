@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""FTR-ECO-002: Files can select one EPUB without granting Books access to its Home copy.
+"""FTR-ECO-002: Browser Books Home authorization with real browser storage.
 
-A callable test decoder represents a host with parsing but no Home read grant.
-The browser exercises its real storage backend and single-file chooser.
+The optional consent source supplies the official site's actual dialog and gate.
+The test decoder verifies the admitted bytes and supplies a fixed projection.
 """
 import argparse
+from base64 import b64encode
 import hashlib
 from io import BytesIO
 import json
@@ -40,27 +41,33 @@ def epub_bytes():
     return source.getvalue()
 
 
-SETUP = r"""async ({path, bytes, projection}) => {
+SETUP = r"""async ({paths, bytes, projection}) => {
   window.epubCalls = [];
-  window.fixtureEpubParser = (name, input, signal) => {
+  window.epubFinished = 0;
+  window.fixtureEpubParser = async (name, input, signal) => {
     epubCalls.push(name);
-    if (name !== path.split('/').at(-1) || !(input instanceof Uint8Array) ||
+    if (!paths.some(path => name === path.split('/').at(-1)) || !(input instanceof Uint8Array) ||
         input.length !== bytes.length || input.some((byte, index) => byte !== bytes[index])) {
       throw Error("Books did not deliver the original EPUB bytes");
     }
     signal.throwIfAborted();
+    if (window.deferEpub) await new Promise(resolve => { window.releaseEpub = resolve; });
+    window.epubFinished++;
     return structuredClone(projection);
   };
 }"""
 
 
-def choose_epub(page, archive):
+def choose_epub(page, archive, path=EPUB_PATH):
     page.evaluate("navigate('files')")
+    prior = page.evaluate("lib.list()")
+    calls = page.evaluate("epubCalls")
     page.evaluate("click('files-import', 3)")
     page.wait_for_function("filesState.importStatus.startsWith('Select Import a file directly')")
-    assert page.evaluate("lib.list()") == []
+    assert page.evaluate("lib.list()") == prior
     page.evaluate("""() => {
       const button = document.createElement('button');
+      document.getElementById('test-files-import')?.remove();
       button.id = 'test-files-import';
       button.dataset.runeA11y = '';
       button.textContent = 'Import a file';
@@ -71,9 +78,9 @@ def choose_epub(page, archive):
         page.locator("#test-files-import").click()
     chooser = pending.value
     assert ".epub" in chooser.element.evaluate("input => input.accept").split(",")
-    chooser.set_files({"name": Path(EPUB_PATH).name, "mimeType": "application/epub+zip", "buffer": archive})
-    page.wait_for_function("path => filesState.importStatus === 'Imported · ' + path", arg=EPUB_PATH)
-    assert page.evaluate("epubCalls") == []
+    chooser.set_files({"name": Path(path).name, "mimeType": "application/epub+zip", "buffer": archive})
+    page.wait_for_function("path => filesState.importStatus === 'Imported · ' + path", arg=path)
+    assert page.evaluate("epubCalls") == calls
     page.evaluate("navigate('books')")
 
 
@@ -85,7 +92,7 @@ def exercise_ungranted_home_read(browser, bundle, files_bundle, backend):
             context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
         page = context.new_page()
         page.goto(RECEIPT["ORIGIN"])
-        page.evaluate(SETUP, {"path": EPUB_PATH, "bytes": list(archive), "projection": PROJECTION})
+        page.evaluate(SETUP, {"paths": [EPUB_PATH], "bytes": list(archive), "projection": PROJECTION})
         private_note = {"highlight": True, "note": "Private EPUB test note 🙂"}
         args = dict(bundle=bundle, filesBundle=files_bundle, backend=backend)
         page.evaluate(RECEIPT["OPEN"], dict(args, importFormats={}, withEpubParser=True, initialAnnotation=private_note))
@@ -114,10 +121,97 @@ def exercise_ungranted_home_read(browser, bundle, files_bundle, backend):
     print(backend, "PASS Files selection does not grant Books a Home read; zero EPUB reads and writes")
 
 
-def bundle_from(dist, name):
-    bundle = dict(source=(dist / f"{name}.debug.js").read_text(encoding="utf-8"),
-                  manifest=(dist / f"{name}.debug.js.manifest.json").read_text(encoding="utf-8"))
+def exercise_consent(browser, bundle, files_bundle, backend, consent):
+    archive = epub_bytes()
+    duplicate = "Imports/Islands copy.EPUB"
+    with browser.new_context() as context:
+        context.route("**/*", RECEIPT["serve"])
+        if backend == "IndexedDB":
+            context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
+        page = context.new_page()
+        page.goto(RECEIPT["ORIGIN"])
+        page.evaluate(consent)
+        page.evaluate(SETUP, {"paths": [EPUB_PATH, duplicate], "bytes": list(archive), "projection": PROJECTION})
+        args = dict(bundle=bundle, filesBundle=files_bundle, backend=backend)
+        page.evaluate(RECEIPT["OPEN"], dict(args, importFormats={}, withEpubParser=True, withConsent=True))
+        choose_epub(page, archive)
+        page.wait_for_function("path => Boolean(booksState.epubVersions?.[path])", arg=EPUB_PATH)
+        page.evaluate("""() => {
+          const button = document.createElement('button');
+          button.dataset.runeA11y = '';
+          button.textContent = 'Import selected EPUB';
+          button.onclick = () => click('book-import', 6, true);
+          document.body.append(button);
+        }""")
+        click_import = page.get_by_role("button", name="Import selected EPUB")
+        dialog = page.get_by_role("dialog", name="Allow Books to read this file?")
+        allow = dialog.get_by_role("button", name="Allow once")
+        deny = dialog.get_by_role("button", name="Don’t allow")
+        check_indexes = """async () => Promise.all(['books.json','books.previous.json'].map(key => lib.read(key)))"""
+        saved = page.evaluate(check_indexes)
+        page.evaluate("audit.homeReads.length = audit.epubWrites.length = 0")
+        click_import.click()
+        assert dialog.get_by_text("Islands.EPUB", exact=True).is_visible()
+        allow.evaluate("button => button.click()")
+        assert dialog.is_visible() and page.evaluate("epubCalls") == []
+        deny.click()
+        page.wait_for_function("booksState.status === 'EPUB access was not allowed.'")
+        audit = page.evaluate("audit")
+        assert not [path for path in audit["homeReads"] if path.lower().endswith(".epub")], audit
+        assert audit["epubWrites"] == [] and audit["writes"] == [], audit
+        assert page.evaluate(check_indexes) == saved
+
+        page.evaluate("window.deferEpub = true")
+        click_import.click()
+        allow.click()
+        page.wait_for_function("typeof window.releaseEpub === 'function'")
+        await_state = "booksState.status === 'EPUB import cancelled.'"
+        page.evaluate("click('book-cancel-import')")
+        page.wait_for_function(await_state)
+        page.evaluate("releaseEpub()")
+        page.wait_for_function("epubFinished === 1")
+        assert page.evaluate(check_indexes) == saved
+        assert page.evaluate("audit.writes") == []
+        page.evaluate("window.deferEpub = false")
+
+        click_import.click()
+        allow.click()
+        page.wait_for_function("booksState.current?.title === 'Islands' && !booksState.epubImportBusy")
+        assert page.evaluate("booksState.current.text") == "First"
+        assert page.evaluate("booksState.current.chapter") == "Section 1"
+        assert page.evaluate("audit.writes") == ["books.json", "books.previous.json"]
+        committed = page.evaluate(check_indexes)
+
+        # Books hides already-imported paths. Choose a distinct Home object
+        # with the same EPUB bytes and authorize that visible candidate.
+        choose_epub(page, archive, duplicate)
+        page.wait_for_function("path => Boolean(booksState.epubVersions?.[path])", arg=duplicate)
+        page.evaluate("audit.writes.length = 0")
+        click_import.click()
+        allow.click()
+        page.wait_for_function("booksState.status === 'Book already imported'")
+        assert page.evaluate("audit.writes") == []
+        assert page.evaluate(check_indexes) == committed
+
+        page.evaluate("window.deferEpub = true; window.releaseEpub = undefined")
+        click_import.click()
+        allow.click()
+        page.wait_for_function("typeof window.releaseEpub === 'function'")
+        page.evaluate("retireBooks(); releaseEpub()")
+        page.wait_for_function("epubFinished === 4")
+        assert page.evaluate("audit.writes") == []
+        assert page.evaluate(check_indexes) == committed
+    print(backend, "PASS explicit consent, cancelled and retired results, one import, duplicate zero index writes")
+
+
+def bundle_from(dist, name, release=False):
+    suffix = ".js" if release else ".debug.js"
+    bundle = dict(source=(dist / f"{name}{suffix}").read_text(encoding="utf-8"),
+                  manifest=(dist / f"{name}{suffix}.manifest.json").read_text(encoding="utf-8"))
     assert hashlib.sha256(bundle["source"].encode()).hexdigest() == json.loads(bundle["manifest"])["artifact_digest"]
+    if release:
+        integrity = hashlib.sha256(json.dumps(bundle, separators=(",", ":")).encode()).digest()
+        bundle["builtinIntegrity"] = "sha256-" + b64encode(integrity).decode()
     return bundle
 
 
@@ -125,13 +219,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
     parser.add_argument("--executable")
+    parser.add_argument("--consent-host", type=Path, help="official static application.js with homeFileReadGate")
     args = parser.parse_args()
-    bundle = bundle_from(args.dist, "books")
-    files_bundle = bundle_from(args.dist, "file-manager")
+    bundle = bundle_from(args.dist, "books", release=bool(args.consent_host))
+    files_bundle = bundle_from(args.dist, "file-manager", release=bool(args.consent_host))
     with sync_playwright() as pw, pw.chromium.launch(executable_path=args.executable) as browser:
         for backend in ("OPFS", "IndexedDB"):
-            RECEIPT["exercise_import_formats"](browser, bundle, backend)
-            exercise_ungranted_home_read(browser, bundle, files_bundle, backend)
+            if args.consent_host:
+                source = args.consent_host.read_text(encoding="utf-8")
+                start = source.index("const LOCAL_DOCUMENT_LIMIT")
+                end = source.index("const epubUnavailable", start)
+                gate = source[start:end].replace("export function homeFileReadGate", "function homeFileReadGate")
+                consent = "() => {\n" + gate + "\nwindow.bindHomeFileRead = homeFileReadGate(new AbortController().signal);\n}"
+                exercise_consent(browser, bundle, files_bundle, backend, consent)
+            else:
+                RECEIPT["exercise_import_formats"](browser, bundle, backend)
+                exercise_ungranted_home_read(browser, bundle, files_bundle, backend)
 
 
 if __name__ == "__main__":

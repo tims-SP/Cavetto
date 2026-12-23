@@ -700,7 +700,7 @@ async function importFile(library, extensions, file, cancelled) {
   const hash = await digest(bytes);
   if (cancelled()) return "Selection cancelled.";
   try {
-    await library.writeHome(destination, bytes);
+    await library.writeHome(destination, bytes, supportedImport(name, ["epub"]) ? hash : undefined);
   } catch (error) {
     return error.message?.startsWith("conflict:") ? "Already exists. Existing file unchanged." :
       "Could not write to Home. Check your available storage.";
@@ -768,6 +768,17 @@ class BoardChanged extends Error {}
 function matchesBoard(saved, expected) {
   return Array.isArray(saved) && saved.length === expected.length &&
     saved.every((id, index) => id === expected[index]);
+}
+
+function validHomeVersion(value) {
+  return typeof value?.version === "string" && /^[0-9a-f-]{36}$/.test(value.version)
+    && typeof value.sha256 === "string" && /^[0-9a-f]{64}$/.test(value.sha256)
+    && Number.isSafeInteger(value.bytes) && value.bytes > 0;
+}
+
+function checkHomeVersion(saved, selected, limit) {
+  if (!validHomeVersion(saved) || saved.version !== selected.version || saved.sha256 !== selected.sha256 ||
+      saved.bytes !== selected.bytes || saved.bytes > limit) throw Error("Home file changed");
 }
 
 export async function openLibrary(installation, authority) {
@@ -861,13 +872,46 @@ export async function openLibrary(installation, authority) {
       if (file.size > limit) throw Error("Library file exceeds the size limit");
       return file;
     };
-    const writeHome = async (relative, bytes) => {
+    const versionPath = async relative => ["system", "home-versions",
+      await digest(new TextEncoder().encode(relative)) + ".json"];
+    const homeVersion = async relative => {
+      const record = await readPath(root, await versionPath(relative), undefined, 1024);
+      if (!validHomeVersion(record) || !Number.isSafeInteger(record.modified)) return;
+      const parts = relativeParts(relative);
+      const dir = await directoryPath(home, parts.slice(0, -1), false);
+      const entry = await existing(dir, parts.at(-1));
+      if (entry?.kind === "file") return {...record, entry};
+    };
+    const readVersionedHome = (relative, selected, limit, guard) => navigator.locks.request(lock, async () => {
+      requireScopeGuard(guard);
+      const current = await homeVersion(relative);
+      checkHomeVersion(current, selected, limit);
+      if (current.modified !== selected.modified || !await current.entry.isSameEntry(selected.entry)) {
+        throw Error("Home file changed");
+      }
+      requireScopeGuard(guard);
+      const file = await current.entry.getFile();
+      if (file.size !== selected.bytes || file.lastModified !== selected.modified) throw Error("Home file changed");
+      requireScopeGuard(guard);
+      return new Uint8Array(await file.arrayBuffer());
+    });
+    const writeHome = async (relative, bytes, sha256) => {
       const parts = relativeParts(relative);
       await navigator.locks.request(lock, async () => {
         const dir = await directoryPath(home, parts.slice(0, -1), true);
         const leaf = parts[parts.length - 1];
         if (await existing(dir, leaf)) throw Error("conflict: file already exists in Cavetto Home");
-        await writeNew(dir, leaf, bytes);
+        const entry = await writeNew(dir, leaf, bytes);
+        if (sha256 !== undefined) {
+          try {
+            const file = await entry.getFile();
+            await writePath(root, await versionPath(relative), {
+              version:crypto.randomUUID(), sha256, bytes:file.size, modified:file.lastModified,
+            }, 1024);
+          } catch {
+            // Files can still verify its committed copy. Books leaves it unversioned.
+          }
+        }
       });
     };
     const replaceState = (key, value, limit, validateCurrent, scopeGuard, authority) => navigator.locks.request(lock, async () => {
@@ -1017,6 +1061,8 @@ export async function openLibrary(installation, authority) {
       homeBlob,
       async readHome(relative, limit) { return (await homeBlob(relative, limit)).arrayBuffer(); },
       writeHome,
+      homeVersion,
+      readVersionedHome,
       scanHome,
       async contents(key, size) {
         const [folder, filename] = key.split("/");
@@ -1072,6 +1118,7 @@ export async function openLibrary(installation, authority) {
   });
   const read = (store, key) => transaction(store, "readonly", t => t.get(key));
   const idbStateKey = key => statePath(key).join("/");
+  const versionKey = relative => "system/home-versions/" + relative;
   const encodedSize = value => value instanceof ArrayBuffer || ArrayBuffer.isView(value)
     ? value.byteLength : new TextEncoder().encode(JSON.stringify(value ?? null)).length;
   const idbSpaceReport = async (includeEntries = true) => {
@@ -1293,10 +1340,52 @@ export async function openLibrary(installation, authority) {
       if (data.byteLength > limit) throw Error("Library file exceeds the size limit");
       return data;
     },
-    async writeHome(relative, bytes) {
+    async homeVersion(relative) {
+      const key = relativeParts(relative).join("/");
+      const record = await read("state", versionKey(key));
+      if (validHomeVersion(record)) return record;
+    },
+    readVersionedHome(relative, selected, limit, guard) {
+      const key = relativeParts(relative).join("/");
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(["files", "state"], "readonly");
+        const metadata = tx.objectStore("state").get(versionKey(key));
+        let result, failure;
+        function fail(error) {
+          failure = error;
+          tx.abort();
+        }
+        metadata.onsuccess = () => {
+          try {
+            requireScopeGuard(guard);
+            checkHomeVersion(metadata.result, selected, limit);
+            const file = tx.objectStore("files").get(key);
+            file.onsuccess = () => {
+              try {
+                requireScopeGuard(guard);
+                if (!(file.result instanceof ArrayBuffer) || file.result.byteLength !== selected.bytes) {
+                  throw Error("Home file changed");
+                }
+                result = new Uint8Array(file.result);
+              } catch (error) { fail(error); }
+            };
+          } catch (error) { fail(error); }
+        };
+        tx.oncomplete = () => resolve(result);
+        tx.onabort = () => reject(failure || tx.error || Error("Home read aborted"));
+      });
+    },
+    async writeHome(relative, bytes, sha256) {
       const key = relativeParts(relative).join("/");
       try {
-        await transaction("files", "readwrite", t => t.add(bytes, key));
+        if (sha256 === undefined) await transaction("files", "readwrite", t => t.add(bytes, key));
+        else await new Promise((resolve, reject) => {
+          const tx = db.transaction(["files", "state"], "readwrite");
+          tx.oncomplete = resolve;
+          tx.onabort = () => reject(tx.error || Error("Home copy aborted"));
+          tx.objectStore("files").add(bytes, key);
+          tx.objectStore("state").put({version:crypto.randomUUID(), sha256, bytes:bytes.byteLength}, versionKey(key));
+        });
       } catch (error) {
         if (error?.name === "ConstraintError") throw Error("conflict: file already exists in Cavetto Home");
         throw error;
@@ -1536,6 +1625,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const changes = APPS.map(() => []);
   let task = null, snapshot = null, sequence = 0;
   let importTask = null, importStatus = "", importChanged = false, recentImport = null;
+  const booksLifetime = new AbortController();
+  let epubRead, epubImport, epubStatus, epubRequest = 0;
+  let epubOffers = new Map();
   let closed = false, player;
   const packageReview = profile === "release" && !boot.installation
     ? resources.packageReview?.(library[packages], digest, open) : null;
@@ -1564,6 +1656,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const close = () => {
     if (closed) return;
     closed = true;
+    booksLifetime.abort();
+    cancelEpubImport();
     builtinAccess?.close();
     packageReview?.close();
     remote?.dispose();
@@ -2234,6 +2328,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return updateReader();
   }
   async function poll() {
+    if (epubImport?.outcome) {
+      await finishEpubImport(epubImport);
+      return publish();
+    }
     const bookChanged = await pollBookScan();
     if (opmlTask?.outcome) {
       const outcome=opmlTask.outcome; opmlTask=null;
@@ -2446,12 +2544,25 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   let offeredBooks, recoveryError = "";
   async function bookStatePayload() {
+    epubOffers = new Map();
     if (!unavailable.has(indexes.books)) {
       const payload = await checkedBooks(books);
       if (payload) {
         payload.excerpts = await Promise.all(payload.excerpts.map(async excerpt => ({...excerpt, key: await digest(new TextEncoder().encode(JSON.stringify({title:excerpt.title,chapter:excerpt.chapter,passage:excerpt.passage,revision:excerpt.revision,text:excerpt.text})))})));
-        return {...payload, canCollect:builtinAccess?.allowed("books_collect") === true,
+        const state = {...payload, status:epubStatus ?? payload.status, epubImportBusy:Boolean(epubImport),
+          canCollect:builtinAccess?.allowed("books_collect") === true,
           ...(builtinAccess ? {sharingSetup:{sharing:builtinAccess.allowed("books_collect") ? "allowed" : "review", status:"Review Books to Board in Apps. Only selected excerpts are shared."}} : {})};
+        if (epubRead && !stopped(6)) {
+          const candidates = await Promise.all(payload.available.filter(path => supportedImport(path, ["epub"]))
+            .map(async path => [path, await library.homeVersion(path).catch(() => undefined)]));
+          const offers = candidates.filter(([, value]) => value && value.bytes <= BOOK_LIMIT);
+          const projected = {...state, epubVersions:Object.fromEntries(offers.map(([path, value]) => [path, value.version]))};
+          if (vms[6].fitsMailbox({message:stateMessage(projected)})) {
+            epubOffers = new Map(offers);
+            return projected;
+          }
+        }
+        return state;
       }
       unavailable.add(indexes.books);
     }
@@ -2963,7 +3074,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       requestAnimationFrame(() => { if (!closed && bookScan) wake(); });
     } else if (owner === 6 && action === "books_cancel_search") {
       bookScan = null;
+    } else if (owner === 6 && action === "books_cancel_import") {
+      cancelEpubImport();
+    } else if (owner === 6 && action === "books_import" && typeof request.path === "string" &&
+        supportedImport(request.path, ["epub"])) {
+      startEpubImport(request, gesture);
     } else if (owner === 6) {
+      epubStatus = undefined;
       books = await updateMedia("books.json", books, applyBooks, request);
     } else if (owner === 7) {
       videos = await updateMedia("videos.json", videos, applyVideos, {...request, gesture});
@@ -3108,6 +3225,160 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       throw new Error("Operation denied for this provider");
     }
     return persistMedia("images.json", previous, images);
+  }
+
+  function booksVisible() {
+    return section === "home" && (active === 6 || companionFor(active) === 6);
+  }
+
+  function liveEpubImport(operation) {
+    return epubImport === operation && !closed && !operation.signal.aborted && !operation.readSignal?.aborted &&
+      booksVisible() && vms[6] === operation.actor && !stopped(6) && document.visibilityState === "visible";
+  }
+
+  function cancelEpubImport() {
+    if (!epubImport) return;
+    epubImport.controller.abort();
+    epubImport = undefined;
+    epubStatus = "EPUB import cancelled.";
+  }
+
+  function bindBooksRead(identity, actor) {
+    if (!identity || !(actor.signal instanceof AbortSignal) || typeof resources.bindHomeFileRead !== "function" ||
+        typeof resources.parseLocalEpub !== "function" || !globalThis.isSecureContext || self !== top ||
+        typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function") return;
+    const subject = identity.artifact + "@" + identity.digest;
+    const lifetime = AbortSignal.any([booksLifetime.signal, actor.signal]);
+    const generation = crypto.randomUUID();
+    const current = (candidateId, requestId) => {
+      const operation = epubImport;
+      if (!operation || !liveEpubImport(operation) || operation.previous !== books ||
+          operation.requestId !== requestId || operation.selected.version !== candidateId) return;
+      return {subject, generation, candidateId, requestId, version:operation.selected.version,
+        name:operation.name, gesture:operation.gesture};
+    };
+    epubRead = resources.bindHomeFileRead({subject, appName:"Books", generation, lifetime, current,
+      async read({subject:caller, generation:epoch, candidateId, requestId, version, maxBytes, signal}) {
+        const operation = epubImport;
+        if (!operation || operation.claimed || caller !== subject || epoch !== generation ||
+            version !== candidateId || maxBytes !== BOOK_LIMIT || !(signal instanceof AbortSignal) ||
+            signal.aborted || !current(candidateId, requestId)) throw Error("Home read expired");
+        operation.claimed = true;
+        operation.readSignal = signal;
+        signal.addEventListener("abort", operation.retire, {once:true, signal:operation.signal});
+        const guard = () => !signal.aborted && Boolean(current(candidateId, requestId));
+        const bytes = await library.readVersionedHome(operation.path, operation.selected, maxBytes, guard);
+        requireScopeGuard(guard);
+        if (await digest(bytes) !== operation.selected.sha256) throw Error("Home file changed");
+        requireScopeGuard(guard);
+        return bytes;
+      }});
+  }
+
+  function startEpubImport({path, candidateVersion}, gesture) {
+    if (epubImport) return;
+    const selected = epubOffers.get(path);
+    if (!epubRead || !selected || selected.version !== candidateVersion || typeof gesture !== "function" ||
+        !booksVisible() || unavailable.has(indexes.books)) {
+      epubStatus = "EPUB import is unavailable in this browser";
+      return;
+    }
+    const actor = vms[6];
+    const name = path.split("/").at(-1);
+    if (!plainImportName(name)) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, actor.signal, booksLifetime.signal]);
+    const operation = {actor, path, name, selected, gesture, controller, signal,
+      previous:books, expected:mediaSnapshots.get(indexes.books), requestId:++epubRequest};
+    epubImport = operation;
+    epubStatus = "Review access to this EPUB.";
+    const retire = () => {
+      if (epubImport !== operation) return;
+      cancelEpubImport();
+      if (!closed) wake();
+    };
+    operation.retire = retire;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") retire();
+    }, {signal});
+    window.addEventListener("pagehide", retire, {signal});
+    actor.signal.addEventListener("abort", retire, {once:true, signal:controller.signal});
+    // The site consumes the original handoff before opening its trusted dialog.
+    void (async () => {
+      try {
+        const bytes = await epubRead({candidateId:candidateVersion, requestId:operation.requestId,
+          maxBytes:BOOK_LIMIT, signal});
+        if (!operation.claimed || !(bytes instanceof Uint8Array)) throw Error("Home read not confirmed");
+        requireScopeGuard(() => liveEpubImport(operation) && operation.previous === books);
+        const book = await resources.parseLocalEpub(name, bytes,
+          AbortSignal.any([signal, operation.readSignal, AbortSignal.timeout(6500)]));
+        if (liveEpubImport(operation)) operation.outcome = {book};
+      } catch (error) {
+        if (liveEpubImport(operation)) operation.outcome = {code:error?.code ?? "READ_FAILED"};
+      }
+      if (operation.outcome) wake();
+    })();
+  }
+
+  async function finishEpubImport(operation) {
+    try {
+      const guard = () => liveEpubImport(operation);
+      const {book, code} = operation.outcome;
+      if (!guard() || books !== operation.previous) throw Error("Book import expired");
+      if (code) {
+        epubStatus = code === "DENIED" ? "EPUB access was not allowed."
+          : "Could not open this EPUB. Choose the file again.";
+        return;
+      }
+      await bookLock(async () => {
+        const previous = operation.previous;
+        const beforeCommit = () => guard() && books === previous;
+        requireScopeGuard(beforeCommit);
+        const current = await library.homeVersion(operation.path);
+        checkHomeVersion(current, operation.selected, BOOK_LIMIT);
+        if (operation.selected.entry && !await current.entry.isSameEntry(operation.selected.entry)) {
+          throw Error("Home file changed");
+        }
+        requireScopeGuard(beforeCommit);
+        const revision = operation.selected.sha256, id = revision.slice(0, 16);
+        if (previous.shelf.some(record => record.id === id)) {
+          epubStatus = "Book already imported";
+          return;
+        }
+        const {title, author, chapters, passages} = book ?? {};
+        const record = {id, name:operation.path, title, author, chapters, passages, revision};
+        const next = {...previous, current:id, shelf:[...previous.shelf, record],
+          positions:{...previous.positions,[id]:0}, status:"Book imported", receipt:null};
+        if (typeof author !== "string" || !validMediaIndex(indexes.books, next) || !chapters?.length ||
+            chapters[0][0] !== 0 || chapters.some((chapter, index) => index > 0 && chapters[index - 1][0] >= chapter[0]) ||
+            passages.some(text => !text.length)) throw Error("Invalid EPUB reading projection");
+        record.context = await bookRenderedContext(record);
+        const checkpointKey = "books.previous.json";
+        let checkpoint, checkpointReadable = true;
+        try { checkpoint = await library.read(checkpointKey, undefined, bookCopyLimit); }
+        catch { checkpointReadable = false; }
+        const copy = {version:1, sha256:await bookDigest(next), index:next};
+        requireScopeGuard(beforeCommit);
+        await library.compareAndStore(indexes.books, operation.expected, next, BOOK_INDEX_LIMIT, beforeCommit);
+        mediaSnapshots.set(indexes.books, structuredClone(next));
+        books = next;
+        epubStatus = checkpointReadable ? undefined : "Books saved. Could not update the recovery copy.";
+        if (!checkpointReadable) return;
+        try {
+          await library.compareAndStoreAuthorized(checkpointKey, checkpoint, copy, bookCopyLimit, guard, {
+            key:indexes.books, limit:BOOK_INDEX_LIMIT,
+            condition:current => JSON.stringify(current) === JSON.stringify(next),
+          });
+        } catch {
+          if (guard()) epubStatus = "Books saved. Could not update the recovery copy.";
+        }
+      });
+    } catch {
+      if (epubImport === operation) epubStatus = "Could not import this EPUB. Choose the file again.";
+    } finally {
+      if (epubImport === operation) epubImport = undefined;
+      operation.controller.abort();
+    }
   }
 
   async function applyBooks(previous, {action, path, id, delta, index, position, bookmarks, revision, expected, value}) {
@@ -3346,6 +3617,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
     if (closed) throw Error("Retired workspace");
+    if (owner === 6 && epubImport && events.some(event =>
+      event.event_type === "click" && event.public_id !== "book-import")) cancelEpubImport();
+    if (action?.action === "books_import" && (owner !== 6 || events.length !== 1 ||
+        events[0].phase !== "target" || events[0].origin_node_id != null ||
+        events[0].event_type !== "click" || events[0].public_id !== "book-import")) gesture = undefined;
     if (action?.action === "provider_access" || action?.action === "dismiss_provider_access" || action?.action === "retry_builtin_access") {
       const first=events[0], cap=action.capability, change=action.change;
       const expected=action.action === "dismiss_provider_access" ? ["provider-books_collect-cancel","provider-save-cancel","provider-board_edit-cancel","connections-back"]
@@ -3464,6 +3740,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       return publish();
     }
     const opened = action && await apply(owner, action, gesture);
+    if (epubImport && !booksVisible()) cancelEpubImport();
     const turn = await publish();
     if (workspace && opened && !failedProviders().includes(opened)) {
       recent = [opened, ...recent.filter(name => name !== opened)].slice(0, 3);
@@ -3503,6 +3780,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     await restoreBoard();
     builtinBundles=bundles;
     const identities=Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,bundles[index])]));
+    bindBooksRead(identities.books, vms[6]);
     // Only the standard static release fetch plus successful WASI open supplies
     // this identity. Preview and installed packages cannot borrow these grants.
     if (profile === "release" && !boot.installation && ["shell","feed-reader","staging-board","file-manager","books"].every(role=>identities[role])) {
