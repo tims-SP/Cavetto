@@ -48,6 +48,7 @@ function checkBundle(bundle: string): void {
   assert.equal(manifest.name, "我的笔记");
   assert.equal(manifest.version, 1);
   assert.deepEqual(manifest.capabilities, ["storage.app"]);
+  assert(!("resourceReview" in manifest));
   assert.equal(manifest.framework, "solid");
   assert.equal(manifest.artifact_format, "source_js");
   assert.equal(manifest.build_profile, isDebug ? "debug" : "release");
@@ -427,12 +428,21 @@ try {
     { permissions: ["storage.app", "storage.app"] }, { permissions: ["file.picker", "file.picker"] },
     { permissions: ["notifications", "notifications"] }, { permissions: ["clipboard", "clipboard"] },
     { permissions: ["file.read"] }, { permissions: ["file.picker", "storage.app", "file.picker"] },
-    { installation: {} },
+    { installation: {} }, { permissions: ["network.http"] },
+    { resourceReview: null }, { resourceReview: [1] }, { resourceReview: { version: 2 } },
+    { resourceReview: { version: 1, url: "https://example.invalid/a" } },
   ]) {
     fs.writeFileSync(config, JSON.stringify({ ...valid, ...invalid }));
     npm(project, ["run", "build"], /cavetto-app: (Expected|cavetto.json)/);
     assert(!fs.existsSync(release));
   }
+  const permissions = ["storage.app", "file.picker", "notifications", "clipboard"];
+  fs.writeFileSync(config, JSON.stringify({ ...valid, permissions, resourceReview: { version: 1 } }));
+  npm(project, buildDebug);
+  const review = JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8"));
+  assert.deepEqual(review.capabilities, permissions);
+  assert.deepEqual(review.resourceReview, { version: 1 });
+
   const multilingualName = "دفتر · 👩🏽‍💻";
   fs.writeFileSync(config, JSON.stringify({ ...valid, name: multilingualName, permissions: [] }));
   fs.writeFileSync(main, example);

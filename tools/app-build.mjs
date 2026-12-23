@@ -193,7 +193,7 @@ export function buildDefines(release) {
 /**
  * @param {{
  *   entry: string, output: string, artifactId: string, framework: string, profile: string,
- *   app?: { name: string, version: number, permissions: readonly string[] },
+ *   app?: { name: string, version: number, permissions: readonly string[], resourceReview?: { version: 1 } },
  *   acceptedModules?: readonly string[], configBytes?: Uint8Array,
  *   node?: {
  *     loader?: (record: (id: string, contents: string) => void) => import("esbuild").Plugin,
@@ -261,6 +261,7 @@ export async function buildApplication({ entry, output, artifactId, framework, p
   const manifest = {
     artifact_id: artifactId,
     ...(app && { name: app.name, version: app.version, capabilities: app.permissions }),
+    ...(app?.resourceReview && { resourceReview: app.resourceReview }),
     artifact_digest: artifactDigest,
     code_revision: "rev-" + artifactDigest.slice(0, 12),
     framework,

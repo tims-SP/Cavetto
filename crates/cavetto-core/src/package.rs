@@ -87,6 +87,56 @@ impl Dependency {
     }
 }
 
+/// Opt-in to asking a trusted host to review one exact resource.
+/// The declaration carries neither a resource nor a grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ResourceReview {
+    version: u32,
+}
+
+impl ResourceReview {
+    /// The first resource-review declaration version.
+    pub const V1: Self = Self { version: 1 };
+
+    pub(crate) fn deserialize_present<'de, D: serde::Deserializer<'de>>(
+        input: D,
+    ) -> Result<Option<Self>, D::Error> {
+        Self::deserialize(input).map(Some)
+    }
+}
+
+impl<'de> Deserialize<'de> for ResourceReview {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
+
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            version: u32,
+        }
+
+        struct ReviewVisitor;
+
+        impl<'de> Visitor<'de> for ReviewVisitor {
+            type Value = ResourceReview;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a resourceReview object with version 1")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                let fields = Fields::deserialize(MapAccessDeserializer::new(map))?;
+                if fields.version != ResourceReview::V1.version {
+                    return Err(serde::de::Error::custom("unsupported resourceReview version"));
+                }
+                Ok(ResourceReview::V1)
+            }
+        }
+
+        input.deserialize_map(ReviewVisitor)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -97,6 +147,14 @@ pub struct Manifest {
     pub provides: Vec<Feature>,
     pub dependencies: Vec<Dependency>,
     pub capabilities: Vec<String>,
+    /// A request declaration, separate from ambient capabilities.
+    #[serde(
+        default,
+        rename = "resourceReview",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "ResourceReview::deserialize_present"
+    )]
+    pub resource_review: Option<ResourceReview>,
 }
 
 impl Manifest {
@@ -109,6 +167,7 @@ impl Manifest {
             provides: Vec::new(),
             dependencies: Vec::new(),
             capabilities: Vec::new(),
+            resource_review: None,
         }
     }
 
