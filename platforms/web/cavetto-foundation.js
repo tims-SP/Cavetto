@@ -1716,12 +1716,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
 
   const NAMES = ["", "reader", "board", "files", "home", "images", "books", "video"];
   const BOOK_IMPORT_EXT = ["txt", "md", "markdown", "htm", "html"];
-  // The embedding host provides this only when local EPUB decoding is available.
-  const parseLocalEpub = resources.parseLocalEpub;
-  const canParseEpub = typeof parseLocalEpub === "function";
-  const bookImportFormats = canParseEpub ? [...BOOK_IMPORT_EXT, "epub"] : BOOK_IMPORT_EXT;
+  // Files may copy the File returned by its own picker. Books Home reads
+  // require separate authorization for the selected Home object.
   const epubCandidates = () => library.scanHome(["epub"], BOOK_LIMIT, {namesOnly:true});
-  const importExtensions = [...IMAGE_EXT, ...bookImportFormats,
+  const importExtensions = [...IMAGE_EXT, ...BOOK_IMPORT_EXT,
+    ...(typeof resources.parseLocalEpub === "function" ? ["epub"] : []),
     ...VIDEO_EXTENSIONS, ...CAPTION_EXTENSIONS];
   function defaultHome() {
     return {
@@ -2406,7 +2405,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     return {
       shelf:books.shelf.map(book => ({id:book.id, context:book.context, name:book.name, title:book.title, author:book.author || "", revision:book.revision, passages:book.passages.length})),
-      available:[], importFormats:bookImportFormats, current, excerpts:books.excerpts.map((e, index) => ({
+      available:[], importFormats:BOOK_IMPORT_EXT, current, excerpts:books.excerpts.map((e, index) => ({
         ...e, index, matchesCurrent:record?.context === e.revision ? record.passages[e.passage - 1] === e.text : null,
       })),
       status:books.status, receipt:books.receipt,
@@ -3115,14 +3114,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, annotations:{...previous.annotations}, excerpts:[...previous.excerpts], receipt:null};
     if (action === "books_import") {
       const extension = typeof path === "string" ? path.split(".").pop().toLowerCase() : "";
-      const epub = extension === "epub";
-      if (epub && !canParseEpub) throw new Error("EPUB import is unavailable in this browser");
-      if (!bookImportFormats.includes(extension)) throw new Error("Choose an available file in Home");
+      // A decoder and a candidate path do not authorize reading EPUB bytes.
+      if (extension === "epub") throw new Error("EPUB import is unavailable in this browser");
+      if (!BOOK_IMPORT_EXT.includes(extension)) throw new Error("Choose an available file in Home");
       if (books.shelf.length >= 64) throw new Error("Bookshelf supports up to 64 books");
-      const filename = path.split("/").at(-1);
-      if (epub) {
-        if (!plainImportName(filename) || !(await epubCandidates()).includes(path)) throw new Error("Choose an available file in Home");
-      } else await chooseFile(path, BOOK_IMPORT_EXT, BOOK_LIMIT);
+      await chooseFile(path, BOOK_IMPORT_EXT, BOOK_LIMIT);
       const bytes = await library.readHome(path, BOOK_LIMIT);
       const revision = await digest(bytes);
       const id = revision.slice(0, 16);
@@ -3130,21 +3126,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         books.receipt = {status:"conflict", reason:"book already imported"};
         books.status = "Book already imported";
       } else {
-        let book;
-        if (epub) {
-          try { book = await parseLocalEpub(filename, new Uint8Array(bytes), AbortSignal.timeout(6500)); }
-          catch { throw new Error("Could not parse this EPUB."); }
-          if (closed) throw Error("Retired workspace");
-        } else book = {...webBook(path, bytes), author:""};
-        const {title, chapters, passages, author} = book ?? {};
-        const record = {id, name:path, title, chapters, passages, author, revision};
+        const {title, chapters, passages} = webBook(path, bytes);
+        const record = {id, name:path, title, chapters, passages, author:"", revision};
         books.shelf.push(record);
         books.current = id;
         books.positions[id] = 0;
-        if (epub && (typeof author !== "string" || !validMediaIndex(indexes.books, books) ||
-            !chapters?.length || chapters[0]?.[0] !== 0 ||
-            Array.from(chapters).some((chapter, index) => !chapter || (index > 0 && chapters[index - 1][0] >= chapter[0])) ||
-            Array.from(passages).some(text => !text?.length))) throw Error("Invalid EPUB reading projection.");
         record.context = await bookRenderedContext(record);
         books.status = "Book imported";
         books.receipt = null;

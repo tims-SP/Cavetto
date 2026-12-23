@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""FTR-ECO-002: check the Books adapter against the pure EPUB result contract.
+"""FTR-ECO-002: Files can select one EPUB without granting Books access to its Home copy.
 
-The test EPUB is derived from the parser's spine-order fixture. The product
-uses the injected host API here. This does not exercise the WebAssembly parser.
+A callable test decoder represents a host with parsing but no Home read grant.
+The browser exercises its real storage backend and single-file chooser.
 """
 import argparse
 import hashlib
@@ -43,14 +43,12 @@ def epub_bytes():
 SETUP = r"""async ({path, bytes, projection}) => {
   window.epubCalls = [];
   window.fixtureEpubParser = (name, input, signal) => {
+    epubCalls.push(name);
     if (name !== path.split('/').at(-1) || !(input instanceof Uint8Array) ||
         input.length !== bytes.length || input.some((byte, index) => byte !== bytes[index])) {
       throw Error("Books did not deliver the original EPUB bytes");
     }
     signal.throwIfAborted();
-    epubCalls.push(name);
-    if (window.epubMode === "error") throw Error("fixture decoder failed");
-    if (window.epubMode === "invalid") return {...projection, chapters:[[0,"One"], [0,"Two"]]};
     return structuredClone(projection);
   };
 }"""
@@ -76,17 +74,11 @@ def choose_epub(page, archive):
     chooser.set_files({"name": Path(EPUB_PATH).name, "mimeType": "application/epub+zip", "buffer": archive})
     page.wait_for_function("path => filesState.importStatus === 'Imported · ' + path", arg=EPUB_PATH)
     assert page.evaluate("epubCalls") == []
-    page.evaluate("audit.homeReads.length = 0")
     page.evaluate("navigate('books')")
 
 
-def exercise_adapter(browser, bundle, files_bundle, backend):
+def exercise_ungranted_home_read(browser, bundle, files_bundle, backend):
     archive = epub_bytes()
-    revision = hashlib.sha256(archive).hexdigest()
-    book_id = revision[:16]
-    context_input = ["cavetto-book-rendered-v1", revision, "epub", *PROJECTION.values()]
-    rendered = hashlib.sha256(json.dumps(context_input, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
-
     with browser.new_context() as context:
         context.route("**/*", RECEIPT["serve"])
         if backend == "IndexedDB":
@@ -99,53 +91,27 @@ def exercise_adapter(browser, bundle, files_bundle, backend):
         page.evaluate(RECEIPT["OPEN"], dict(args, importFormats={}, withEpubParser=True, initialAnnotation=private_note))
         choose_epub(page, archive)
         opened = page.evaluate("booksState")
-        assert "epub" in opened["importFormats"] and EPUB_PATH in opened["available"], opened
+        assert EPUB_PATH in opened["available"], opened
         assert opened["current"]["annotation"] == private_note and not opened["canCollect"], opened
-        assert not [path for path in page.evaluate("audit.homeReads") if path.lower().endswith(".epub")]
+
+        # The verified Files copy proves this backend counts I/O for the same key.
+        # Reset only those counters before exercising Books' independent old action.
+        audit = page.evaluate("audit")
+        assert any(Path(path).name == Path(EPUB_PATH).name for path in audit["homeReads"]), audit
+        assert any(Path(path).name == Path(EPUB_PATH).name for path in audit["epubWrites"]), audit
+        page.evaluate("audit.homeReads.length = audit.epubWrites.length = 0")
+        saved = page.evaluate("lib.read('books.json')")
+        rejected = page.evaluate("requestImport", EPUB_PATH)
+        audit = page.evaluate("audit")
+        assert not [path for path in audit["homeReads"] if path.lower().endswith(".epub")], audit
+        assert audit["epubWrites"] == [] and audit["writes"] == [], audit
         assert page.evaluate("epubCalls") == []
+        assert rejected["status"] == "EPUB import is unavailable in this browser", rejected
+        assert "epub" not in opened["importFormats"]
+        assert rejected["shelf"] == opened["shelf"] and rejected["current"] == opened["current"]
+        assert page.evaluate("lib.read('books.json')") == saved
 
-        def index():
-            return page.evaluate("lib.read('books.json')")
-
-        saved = index()
-        missing = page.evaluate("requestImport", "Imports/Missing.epub")
-        assert missing["status"] == "Choose an available file in Home" and page.evaluate("epubCalls") == []
-        for mode, status in (("error", "Could not parse this EPUB."),
-                             ("invalid", "Invalid EPUB reading projection.")):
-            page.evaluate("mode => { window.epubMode = mode; }", mode)
-            page.evaluate("click('book-import')")
-            rejected = page.evaluate("booksState")
-            assert rejected["status"] == status and rejected["current"] == opened["current"], rejected
-            assert rejected["shelf"] == opened["shelf"] and index() == saved
-            assert page.evaluate("audit.writes") == []
-
-        page.evaluate("window.epubMode = 'valid'")
-        page.evaluate("click('book-import')")
-        imported = page.evaluate("booksState")
-        current = imported["current"]
-        assert imported["status"] == "Book imported", imported
-        assert (current["id"], current["author"], current["chapter"], current["text"], current["revision"]) == (
-            book_id, "Unknown", "Section 1", "First", rendered), current
-        assert page.evaluate("epubCalls") == [Path(EPUB_PATH).name] * 3
-        assert imported["shelf"][0] == opened["shelf"][0]
-        assert current["annotation"] is None and index()["annotations"] == saved["annotations"], imported
-        assert index()["shelf"][1] == dict(PROJECTION, id=book_id, name=EPUB_PATH, revision=revision, context=rendered)
-        assert "Unknown" in page.evaluate("labels")
-
-        page.evaluate("click('book-page-next')")
-        second = page.evaluate("booksState.current")
-        assert (second["chapter"], second["text"], second["position"]) == ("Section 2", "Last", 1), second
-        assert "Section 2 · 2 / 2" in page.evaluate("labels")
-        assert index()["positions"][book_id] == 1
-        page.evaluate("click('book-excerpt')")
-        assert index()["excerpts"] == [{"title": "Islands", "chapter": "Section 2", "passage": 2,
-                                         "revision": rendered, "text": "Last"}]
-        page.reload()
-        reopened = page.evaluate(RECEIPT["OPEN"], dict(args, deny=""))
-        assert reopened["current"] == second and "epub" not in reopened["importFormats"], reopened
-        assert page.evaluate("audit.writes") == []
-        assert not [path for path in page.evaluate("audit.homeReads") if path.lower().endswith(".epub")]
-    print(backend, "PASS authorized EPUB selection, host projection, private notes, chapter and reopen")
+    print(backend, "PASS Files selection does not grant Books a Home read; zero EPUB reads and writes")
 
 
 def bundle_from(dist, name):
@@ -165,7 +131,7 @@ def main():
     with sync_playwright() as pw, pw.chromium.launch(executable_path=args.executable) as browser:
         for backend in ("OPFS", "IndexedDB"):
             RECEIPT["exercise_import_formats"](browser, bundle, backend)
-            exercise_adapter(browser, bundle, files_bundle, backend)
+            exercise_ungranted_home_read(browser, bundle, files_bundle, backend)
 
 
 if __name__ == "__main__":

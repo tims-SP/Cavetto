@@ -30,13 +30,14 @@ async ({bundle, backend, deny, importFormats, withEpubParser, filesBundle, initi
       excerpts:[], status:"", receipt:null});
   } else if (deny === undefined) await lib.writeHome("Pages.txt", bytes.encode("North\nSouth\n"));
 
-  const audit = window.audit = {denied:[], writes:[], homeReads:[]};
+  const audit = window.audit = {denied:[], writes:[], homeReads:[], epubWrites:[]};
   function watch(proto, method, key, write, homeRead) {
     const original = proto[method];
     proto[method] = function(...args) {
       const path = String(key(this, args));
       const name = path.split("/").pop();
       if (homeRead?.(this)) audit.homeReads.push(path);
+      if (write && /\.epub$/i.test(name)) audit.epubWrites.push(path);
       if (write && /^(books.*\.json|excerpt-.*\.md)$/.test(name)) audit.writes.push(name);
       if ((write && window.failIndex && name === "books.json") || (!write && deny && name.endsWith(deny))) {
         audit.denied.push(name);
