@@ -368,8 +368,8 @@ impl CheckpointFiles {
     {
         let retry = match self.read::<T>(phase)? {
             Checkpoint::Committed(previous) if &previous == record => {
-                // A previous commit may have cleared its pending marker just before
-                // the final directory sync failed. Confirm durability before success.
+                // Keep successful acknowledgements idempotent without replacing
+                // the existing checkpoint.
                 return sync_directory(&self.task);
             }
             Checkpoint::Pending(previous) if &previous == record => true,
@@ -409,8 +409,20 @@ impl CheckpointFiles {
                 .map_err(|_| io::Error::other(RECOVERY_REQUIRED))?;
             return Err(error);
         }
-        self.clear_pending(&pending)
-            .map_err(|_| io::Error::other(RECOVERY_REQUIRED))
+        if self.clear_pending(&pending).is_ok() {
+            return Ok(());
+        }
+        // The unlink can be visible even when its directory sync failed. With
+        // no pending name the candidate would otherwise look like a valid ack.
+        if remove_published(&path)
+            .and_then(|()| sync_directory(&self.task))
+            .is_err()
+        {
+            self.store(&pending, record)
+                .and_then(|()| sync_directory(&self.task))
+                .map_err(|_| io::Error::other(RECOVERY_REQUIRED))?;
+        }
+        Err(io::Error::other(RECOVERY_REQUIRED))
     }
 
     fn clear_pending(&self, pending: &Path) -> io::Result<()> {

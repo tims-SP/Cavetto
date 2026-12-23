@@ -124,6 +124,11 @@ fn check(root: &Path) {
     tasks
         .commit_consumer_checkpoint(&consumer, &id, subscription, &initial)
         .unwrap();
+    let neighbor = tasks.prepare_consumer_initial(&consumer, &id).unwrap();
+    let neighbor_subscription = neighbor.subscription();
+    tasks
+        .commit_consumer_checkpoint(&consumer, &id, neighbor_subscription, &neighbor)
+        .unwrap();
     tasks
         .accept_admission(&id, caller, provider, CONTENT.len(), &verify)
         .unwrap();
@@ -164,7 +169,9 @@ fn check(root: &Path) {
     let paths = journal.join("consumer-checkpoints").join(id.as_str());
     let initial_marker = paths.join(format!("{subscription}.initial"));
     let terminal = paths.join(format!("{subscription}.terminal"));
-    let protected = [&initial_marker, &task_record, &output].map(|path| {
+    let neighbor_initial = paths.join(format!("{neighbor_subscription}.initial"));
+    let protected_paths = [&initial_marker, &neighbor_initial, &task_record, &output];
+    let protected = protected_paths.map(|path| {
         (
             fs::read(path).unwrap(),
             fs::metadata(path).unwrap().modified().unwrap(),
@@ -188,7 +195,7 @@ fn check(root: &Path) {
         .read_consumer_result(&consumer, &id, subscription)
         .map(|next| next.and_then(|delivery| delivery.snapshot().cloned()));
     drop(tasks);
-    let reopened = Tasks::open(&journal).unwrap();
+    let mut reopened = Tasks::open(&journal).unwrap();
     let after_reopen = reopened
         .read_consumer_result(&consumer, &id, subscription)
         .map(|next| next.and_then(|delivery| delivery.snapshot().cloned()));
@@ -199,12 +206,9 @@ fn check(root: &Path) {
     assert_eq!(&producer, original);
     assert_eq!(fs::read_dir(&destination).unwrap().count(), 1);
     assert_eq!(count.load(Ordering::Relaxed), 1);
-    for (path, (bytes, modified)) in [&initial_marker, &task_record, &output]
-        .into_iter()
-        .zip(protected)
-    {
-        assert_eq!(fs::read(path).unwrap(), bytes);
-        assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), modified);
+    for (path, (bytes, modified)) in protected_paths.iter().zip(&protected) {
+        assert_eq!(&fs::read(path).unwrap(), bytes);
+        assert_eq!(&fs::metadata(path).unwrap().modified().unwrap(), modified);
     }
 
     // Record both observations before checking the invariant, so a failing
@@ -223,5 +227,37 @@ fn check(root: &Path) {
         (current, after_reopen),
         (Ok(Some(original.clone())), Ok(Some(original.clone()))),
         "the final sync error must preserve the unread original result in both views"
+    );
+    let retry = reopened
+        .read_consumer_result(&consumer, &id, subscription)
+        .unwrap()
+        .unwrap();
+    assert_eq!(retry.snapshot(), Some(original));
+    reopened
+        .commit_consumer_checkpoint(&consumer, &id, subscription, &retry)
+        .unwrap();
+    assert!(reopened
+        .read_consumer_result(&consumer, &id, subscription)
+        .unwrap()
+        .is_none());
+    drop(reopened);
+    let reopened = Tasks::open(&journal).unwrap();
+    assert!(reopened
+        .read_consumer_result(&consumer, &id, subscription)
+        .unwrap()
+        .is_none());
+    let neighbor = reopened
+        .read_consumer_result(&consumer, &id, neighbor_subscription)
+        .unwrap()
+        .unwrap();
+    assert_eq!(neighbor.snapshot(), Some(original));
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 1);
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+    for (path, (bytes, modified)) in protected_paths.into_iter().zip(protected) {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+        assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), modified);
+    }
+    println!(
+        "explicit retry acknowledged after durable sync; neighbor still unread; publications = 1"
     );
 }
