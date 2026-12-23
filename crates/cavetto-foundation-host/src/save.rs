@@ -5,11 +5,11 @@ mod activity;
 use super::{
     sha256_hex,
     storage::{self, Folder, Receipt, ARTICLE_LIMIT},
-    Operation, RegisteredSave, Workspace, BOARD, FILES,
+    task_to_json, workspace::Section, Operation, RegisteredSave, Runtime, Workspace, BOARD, FILES,
 };
 use cavetto_core::{
     storage::AppStorageLease,
-    tasks::{verify_saved_file, AdmittedSave, SaveError, SaveJournal, Status, TaskId},
+    tasks::{verify_saved_file, AdmittedSave, SaveError, SaveJournal, Status, TaskCursor, TaskId},
     Core, Subject,
 };
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,37 @@ const LAST_SAVE: &str = "last-save.json";
 const MAX_RECORD_BYTES: u64 = 16 * 1024;
 const LOCK_TIMEOUT: Duration = Duration::from_secs(90);
 const LOCK_RETRY: Duration = Duration::from_millis(25);
+
+/// Host-owned observation state for the one registered Files save in progress.
+pub struct RegisteredSaveActivity {
+    task: TaskId,
+    relative_path: String,
+    caller: Subject,
+    provider: Subject,
+    authority: [u8; 16],
+    committed: TaskCursor,
+}
+
+impl RegisteredSaveActivity {
+    pub fn task_id(&self) -> &TaskId {
+        &self.task
+    }
+
+    pub fn relative_path(&self) -> &str {
+        &self.relative_path
+    }
+
+    pub fn committed_cursor(&self) -> &TaskCursor {
+        &self.committed
+    }
+}
+
+fn save_authority(core: &mut Core, caller: &Subject, provider: &Subject) -> Option<[u8; 16]> {
+    let exchange = core.exchange();
+    exchange
+        .save_epoch(caller, provider)
+        .filter(|_| exchange.has_grant(caller, provider, Operation::Save, 1))
+}
 
 #[derive(Serialize, Deserialize)]
 struct LastSave {
@@ -113,8 +144,9 @@ impl Workspace {
         binding: &RegisteredSave<Launch>,
         task: &TaskId,
         destination: &str,
+        committed: &TaskCursor,
         verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> io::Result<()>,
-    ) -> Result<(), String> {
+    ) -> Result<RegisteredSaveActivity, String> {
         let folder = [Folder::Documents, Folder::Archive]
             .into_iter()
             .find(|folder| folder.name() == destination)
@@ -124,21 +156,28 @@ impl Workspace {
             .ok_or("Registered save request or approval changed")?;
         let caller = self.collect_provider()?;
         let provider = self.mounted_save_recipient(&caller)?;
-        let exchange = self.core.exchange();
-        let authority = exchange
-            .save_epoch(&caller, &provider)
-            .filter(|_| exchange.has_grant(&caller, &provider, Operation::Save, 1))
+        let authority = save_authority(&mut self.core, &caller, &provider)
             .ok_or("Save access expired or denied")?;
+        let verify = |owner: &Subject, receiver: &Subject| {
+            (owner == &caller && receiver == &provider).then_some(authority)
+        };
+        let initial = self.core.tasks().admission_cursor(
+            &provider, task, &caller, &provider, &verify,
+        )?;
+        if &initial != committed {
+            return Err("Save cursor does not match the original task".into());
+        }
 
         // The registered offer was checked above on this Workspace turn.
         // Passing its original request to Exchange also checks the delegation.
         let picker = self.picker.take().ok_or("No save request")?;
+        let exchange = self.core.exchange();
         let data = exchange.accept_save(&provider, picker.request);
         exchange.release(&picker.lease);
         if let Some((owner, resource)) = &picker.offer {
             let _ = exchange.unpublish(owner, resource);
         }
-        queue_save_inner(
+        let (task, file) = queue_save_inner(
             &mut self.core,
             &caller,
             &provider,
@@ -153,7 +192,118 @@ impl Workspace {
                 approval,
             },
         )?;
-        Ok(())
+        self.active_source = Some(picker.link);
+        self.active_task = Some((task.clone(), file.clone()));
+        self.last_task_rev = 0;
+        self.snapshot = None;
+        self.receipt = None;
+        self.status = "Saving…".into();
+        Ok(RegisteredSaveActivity {
+            task,
+            relative_path: file,
+            caller,
+            provider,
+            authority,
+            committed: committed.clone(),
+        })
+    }
+
+    /// Poll a registered save using its original participants and grant. The
+    /// consumer persists the delivered cursor before the terminal receipt is shown.
+    pub fn poll_registered_save_activity(
+        &mut self,
+        runtime: &mut Runtime,
+        activity: &mut RegisteredSaveActivity,
+        commit_cursor: impl FnOnce(&TaskId, &TaskCursor) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        let Some((id, file)) = self.active_task.as_ref() else {
+            return Ok(false);
+        };
+        if id != activity.task_id() || file != activity.relative_path() {
+            return Ok(false);
+        }
+        let caller = &activity.caller;
+        let provider = &activity.provider;
+        let epoch = save_authority(&mut self.core, caller, provider);
+        let verify = |owner: &Subject, receiver: &Subject| {
+            (owner == caller && receiver == provider).then_some(epoch).flatten()
+        };
+        if epoch != Some(activity.authority) {
+            self.core.tasks().cancel_revoked_admission(id, caller, provider, &verify)?;
+            self.active_task = None;
+            self.active_source = None;
+            self.snapshot = None;
+            self.receipt = Some(Receipt::Unknown);
+            self.status = "Save result unknown. Check Files.".into();
+            self.refresh_reader_appearance(runtime)?;
+            return Ok(true);
+        }
+        let tasks = self.core.tasks();
+        if let Some(progress) = tasks.snapshot_admitted(provider, id, caller, provider, &verify)? {
+            if self.snapshot.is_some() && progress.revision == self.last_task_rev {
+                return Ok(false);
+            }
+            self.last_task_rev = progress.revision;
+            self.snapshot = Some(task_to_json(&progress));
+            return Ok(match self.dashboard.section {
+                Section::Activity => true,
+                Section::Home => {
+                    self.primary_home() || self.active == FILES || self.companion() == Some(FILES)
+                }
+                _ => false,
+            });
+        }
+        let (terminal, cursor) = tasks
+            .read_admission_result(provider, id, activity.committed_cursor(), caller, provider, &verify)?
+            .ok_or("Registered save terminal result requires reconciliation")?;
+        commit_cursor(id, &cursor)?;
+        activity.committed = cursor;
+
+        let receipt = receipt_from_status(file, &terminal.status);
+        self.active_task = None;
+        self.active_source = None;
+        self.last_task_rev = terminal.revision;
+        self.snapshot = Some(task_to_json(&terminal));
+        self.status = match &receipt {
+            Receipt::Saved { .. } => "Saved. Open Files for the receipt.".into(),
+            Receipt::Conflict { .. } => "Already exists. Existing file unchanged.".into(),
+            Receipt::Failed { .. } => "Save failed".into(),
+            Receipt::Cancelled => "Save cancelled".into(),
+            _ => "Save result unknown. Check Files.".into(),
+        };
+        self.receipt = Some(receipt);
+        self.refresh_reader_appearance(runtime)?;
+        Ok(true)
+    }
+
+    /// Apply an explicit Stop to the exact active registered task. Completion
+    /// remains authoritative if the worker already crossed publication.
+    pub fn stop_registered_save_activity(
+        &mut self,
+        activity: &RegisteredSaveActivity,
+        requested: &str,
+    ) -> Result<bool, String> {
+        if requested != activity.task_id().as_str()
+            || !self.active_task.as_ref().is_some_and(|(id, file)| {
+                id == activity.task_id() && file == activity.relative_path()
+            })
+        {
+            return Err("stale save task".into());
+        }
+        let caller = &activity.caller;
+        let provider = &activity.provider;
+        let epoch = save_authority(&mut self.core, caller, provider)
+            .filter(|current| *current == activity.authority);
+        let verify = |owner: &Subject, receiver: &Subject| {
+            (owner == caller && receiver == provider).then_some(epoch).flatten()
+        };
+        let stopped = self.core.tasks().cancel_admitted(
+            provider, activity.task_id(), caller, provider, &verify,
+        )?;
+        if stopped {
+            self.status = "Cancelling…".into();
+        }
+        Ok(stopped)
     }
 }
 
@@ -720,10 +870,10 @@ mod tests {
         );
         assert_eq!(
             app.execute_registered_save(
-                &binding, &task, Folder::Archive.name(), |_, _, _| {
+                &binding, &task, Folder::Archive.name(), &cursor, |_, _, _| {
                     panic!("a replaced offer must be rejected before verifying the launch")
                 },
-            ).unwrap_err(),
+            ).err().expect("a replaced offer must be rejected"),
             "Registered save request or approval changed",
         );
         assert_eq!(app.picker.as_ref().unwrap().lease, replacement);
