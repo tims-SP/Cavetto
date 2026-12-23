@@ -55,7 +55,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use storage::{Article, Folder, Receipt};
-pub use workspace::{DesktopContext, DesktopRequest, InstalledAccess, InstalledSummary};
+pub use workspace::{DesktopContext, DesktopRequest, InstalledAccess, InstalledSummary, RegisteredSave};
 
 const SHELL: usize = 0;
 const READER: usize = 1;
