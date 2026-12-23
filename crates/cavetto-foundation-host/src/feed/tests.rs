@@ -886,7 +886,7 @@ fn android_embedded_welcome_restores_local_feed_and_keeps_it_on_selection_failur
     assert!(explicit.replace_feed(TWO).is_err());
     explicit.close(&mut rt);
 
-    let mut reopened = Workspace::start_with_spaces(&mut rt, android_embedded_sources(false)?, spaces)?;
+    let reopened = Workspace::start_with_spaces(&mut rt, android_embedded_sources(false)?, spaces)?;
     assert_eq!(reopened.feed.source, Source::Local);
     assert_eq!(reopened.articles[0].id, article);
     assert_eq!(Position::load(&private, &reopened.articles, false).unwrap().id, article);
