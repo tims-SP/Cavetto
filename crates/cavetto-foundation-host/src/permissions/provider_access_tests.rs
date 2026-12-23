@@ -796,3 +796,97 @@ fn books_excerpt_save_keeps_the_reviewed_mounted_files_recipient() -> Result<(),
     app.close(&mut runtime);
     Ok(())
 }
+
+fn confirmed_save_origin(app: &mut Workspace) -> Option<[u8; 32]> {
+    let caller = app.apps[&BOARD].subject.clone();
+    let provider = app.apps[&FILES].subject.clone();
+    app.read_confirmed_save_approval(&caller, &provider)
+}
+
+#[test]
+fn d02_approval_origin_rejects_default_and_migrated_grants_and_changes_on_regrant(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    let index = app
+        .core
+        .spaces()
+        .system_root
+        .join("presentation/provider-access.json");
+    assert!(app.provider_allowed(Save));
+    assert!(app.save_recovery_approval().is_some());
+    assert!(confirmed_save_origin(&mut app).is_none());
+    let mut old: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    old["version"] = json!(2);
+    old.as_object_mut().unwrap().remove("save_approval");
+    app.close(&mut runtime);
+    fs::write(&index, serde_json::to_vec(&old).unwrap()).unwrap();
+
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    assert!(app.provider_allowed(Save));
+    assert!(app.save_recovery_approval().is_some());
+    assert!(confirmed_save_origin(&mut app).is_none());
+    desktop(&mut app, &mut runtime)?;
+    apps(&mut app, &mut runtime)?;
+    act(&mut app, &mut runtime, "save", "revoke")?;
+    assert!(confirmed_save_origin(&mut app).is_none());
+    act(&mut app, &mut runtime, "save", "allow")?;
+    assert!(confirmed_save_origin(&mut app).is_none());
+    act(&mut app, &mut runtime, "save", "confirm")?;
+    let first = confirmed_save_origin(&mut app).ok_or("explicit approval has no origin")?;
+    let caller = app.apps[&BOARD].subject.clone();
+    let provider = app.apps[&FILES].subject.clone();
+    assert!(app
+        .read_confirmed_save_approval(&provider, &caller)
+        .is_none());
+    app.close(&mut runtime);
+
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root)?;
+    assert_eq!(confirmed_save_origin(&mut app), Some(first));
+    assert!(app
+        .read_confirmed_save_approval(&caller, &provider)
+        .is_none());
+    desktop(&mut app, &mut runtime)?;
+    apps(&mut app, &mut runtime)?;
+    act(&mut app, &mut runtime, "save", "revoke")?;
+    assert!(confirmed_save_origin(&mut app).is_none());
+    act(&mut app, &mut runtime, "save", "allow")?;
+    act(&mut app, &mut runtime, "save", "confirm")?;
+    let regranted = confirmed_save_origin(&mut app).ok_or("regrant has no origin")?;
+    assert_ne!(regranted, first);
+    // An old origin record cannot restore the old consent against this policy.
+    let origin = index.with_file_name("provider-approval-origin-v1.bin");
+    fs::write(origin, first).unwrap();
+    assert!(confirmed_save_origin(&mut app).is_none());
+    assert!(app.provider_allowed(Save));
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn d02_approval_origin_is_absent_when_user_confirmation_cannot_commit() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root.clone())?;
+    let presentation = app.core.spaces().system_root.join("presentation");
+    let origin = presentation.join("provider-approval-origin-v1.bin");
+    desktop(&mut app, &mut runtime)?;
+    apps(&mut app, &mut runtime)?;
+    act(&mut app, &mut runtime, "save", "revoke")?;
+    act(&mut app, &mut runtime, "save", "allow")?;
+    let confirm = request(&mut app, &mut runtime, "save", "confirm")?;
+    fail_write(&mut app, &mut runtime, confirm);
+    assert!(!origin.exists());
+    assert!(confirmed_save_origin(&mut app).is_none());
+    app.close(&mut runtime);
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), root)?;
+    assert!(!origin.exists());
+    assert!(!app.provider_allowed(Save));
+    assert!(confirmed_save_origin(&mut app).is_none());
+    app.close(&mut runtime);
+    Ok(())
+}
