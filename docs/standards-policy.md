@@ -94,4 +94,8 @@
 | [Node.js v24.24.0 — API Stability](references/node/node-v24.24.0/doc/api/documentation.md) | 稳定性与兼容承诺的独立语义 |
 | [Node.js Best Practices — Writing Guidelines（固定版本）](https://github.com/goldbergyoni/nodebestpractices/blob/dc3d60c29d5483d9ea99cf261bbd6203516a2ba7/.operations/writing-guidelines.md) | 基于证据、知识职责互斥与覆盖、限制无关规则 |
 | [Solid 2 — Solid for AI Tools（固定版本）](https://github.com/solidjs/solid-docs/blob/c32486fb8e61a75d698648064822d54777d77138/src/routes/%285%29guides/%2817%29ai-tools.mdx) | 版本匹配的知识、运行时诊断与实际验证 |
+| [Martin Fowler — Mocks Aren't Stubs](https://martinfowler.com/articles/mocksArentStubs.html) | Outside-in 与 Middle-out 的外部行为、领域逻辑及按功能迭代；不强制某一种 TDD 或 Mock 策略 |
+| [Barry Boehm — A Spiral Model of Software Development and Enhancement](https://faculty.washington.edu/hazeline/misc/reserve/boehm_spiralmodel.pdf) | 风险驱动决定研究与实现先后，不照搬螺旋模型全部流程 |
+| [Tom Hume — Walking with skeletons（引述 Alistair Cockburn）](https://www.tomhume.org/walking-with-sk/) · [Jimmy Bogard — Vertical Slice Architecture](https://www.jimmybogard.com/vertical-slice-architecture/) | 最小真实集成链路、按功能增量交付，不以切片为由改变已有分层与权威边界 |
+| [OpenAI — Harness Engineering](https://openai.com/index/harness-engineering/) | Agent 开发的可验证边界与反馈回路，复用现有架构门禁而非新增编排系统 |
 | [Cavetto PR #63](https://github.com/tims-SP/Cavetto/pull/63) | 现有方向推导、单一权威来源、分层及机器门禁的历史设计依据 |

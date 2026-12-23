@@ -96,13 +96,15 @@ python3 tools/export_trace.py "$private/inspect.json" --capture "$private/first.
 
 > **核心规则：仓库中的每条测试都必须先按“可被调试”设计，再考虑可回放。**
 
-1. **测试资产不等于第二套 Runtime**：TS/JS/Rust 测试保持在各自语言生态，调用 `Cavetto Test SDK` 连接共享 [`CavettoRuntime`](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::new)；禁止在 TS 里自写第二套 GUI 驱动、Mock 引擎或证据库。
+**按目标与影响选择验收入口**：纯机制、业务状态与算法可通过各自语言生态的单元测试或公共接口在无 GUI 环境验证；接口变化校验契约及实际消费者；界面验证覆盖布局、命中、交互和真实绘制。对贯穿多个模块的目标，独立验证后须在实际组装环境执行组合测试；涉及用户使用流程的目标另做 UAT，包括适用的失败、取消、恢复场景。局部通过和原型演示不证明完整功能；不涉及 GUI 的机制无需人为增加界面。平台与发行验收依 [G1–G5](devtools-and-ci-runbook.md) 及[架构增量门禁](../ARCHITECTURE_MAP.zh-CN.md#6-架构增量门禁)执行，不因分层验证而降低要求。
+
+1. **测试资产不等于第二套 Runtime**：TS/JS/Rust 测试保持在各自语言生态；需运行时交互的测试复用 `Cavetto Test SDK` 与共享 [`CavettoRuntime`](../../crates/cavetto-runtime/src/lib.rs::CavettoRuntime::new)，利用现有 DevTools、Fixture 和故障注入，不另建第二套 GUI 驱动、Mock 引擎或证据库。
 2. **Test Run / Test Step 边界（[`TestRunEngine`](../../crates/cavetto-runtime/src/test_run.rs::TestRunEngine)）**：长流程测试必须拆分为具名可检查步骤，保留每步前后观测、操作回执与活跃干预。
 3. **首败保护与显式同步**：
    - 遇到首次失败先锁定现场（状态、栈/Frame、Trace、截图），**禁止未经取证自动重跑覆盖首次失败**。
    - 用操作回执、Scene revision、事件或状态谓词同步，**禁止把固定 sleep 当常规等待**。
    - 区分失败类别：`Application` / `Test-code` / `Synchronization` / `Infrastructure` / `Unsupported` / `Inconclusive`；超时或断连不代表动作未送达。
 4. **真实输入与覆盖账本（[`CoverageLedger`](../../crates/cavetto-runtime/src/coverage.rs::CoverageLedger)）**：
-   - 直接调用 JS 回调、Store Dispatch 或 Fixture 均属干预，不得用来宣称真实 GUI 交互通过。
+   - 运行时验收中的直接 JS 回调、Store Dispatch 或 Fixture 均属干预。原型、Mock 及预计算的测试结果按实际来源标明，不得替代真实生产能力或 GUI 交互证据。GUI 验收走真实 Host 输入与绘制，核对状态、操作回执和实际帧；预期值、逻辑 Scene 与实测帧不得混同。
    - 覆盖账本独立区分行/分支覆盖、状态转换覆盖、失败/取消/恢复覆盖与变异测试强度，禁止用无意义用例刷高行覆盖率；对使用 Redux 的第一方应用，通过 [`createCavettoReduxMiddleware`](../../packages/cavetto-devtools-redux/index.js#createCavettoReduxMiddleware) 关联 Action/State Diff。
 5. **极限与浏览器差分基准（T5）**：差分/压测（[`FTR-PLT-004`](../product/features/FTR-PLT-004-layered-benchmark-matrix-gate.md)）保持与产品验收分离，独立报告负载生成开销，不得把人工假负载或非真实硬件延迟当作 `t4_gpu_present_latency_ms`。
