@@ -220,6 +220,15 @@ pub fn mcp_tools_manifest() -> Value {
 fn inspection_schema(name: &str) -> Value {
     let mut schema = json!({"type":"object","additionalProperties":true});
     match name {
+        "ui.observe" => {
+            schema["properties"] = json!({
+                "snapshotMode": {
+                    "type": ["string", "null"],
+                    "description": "Use \"logical\" to observe the current logical scene. Omit this field, pass null, or use any other string to observe the latest rendered scene when available, otherwise the logical scene.",
+                    "examples": ["logical"],
+                },
+            });
+        }
         "motion.compare" => {
             schema["required"] = json!(["baseline"]);
             schema["properties"] = json!({
@@ -611,6 +620,24 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observe_tools_manifest_describes_optional_snapshot_mode() {
+        let manifest = mcp_tools_manifest();
+        let observe = manifest["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "ui.observe")
+            .unwrap();
+        let schema = &observe["inputSchema"];
+        let mode = &schema["properties"]["snapshotMode"];
+        assert_eq!(mode["type"], json!(["string", "null"]));
+        assert_eq!(mode["examples"], json!(["logical"]));
+        assert!(mode.get("enum").is_none());
+        assert!(schema.get("required").is_none());
+        assert_eq!(schema["additionalProperties"], true);
+    }
 
     #[test]
     fn motion_compare_schema_exposes_baseline_selection_and_lease() {
