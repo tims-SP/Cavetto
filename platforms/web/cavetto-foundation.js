@@ -7,6 +7,11 @@ import {
 
 import {BoardEditing,BOARD_EDIT_ACCESS,BOARD_EDITS,BOARD_EDIT_READS,BOARD_EDIT_SNAPSHOT,BuiltinAccess,BUILTIN_DENIAL_KEY,readBuiltinDenials, builtinIdentity, BUILTIN_ACCESS_KEY, BUILTIN_ACCESS_LIMIT} from "./cavetto-builtin-access.js";
 
+import {
+  BOARD_HISTORY_LIMIT, BOARD_IMAGE_LIMIT, BOARD_ITEM_COUNT, boardSnapshotId, createBoardItemIntake,
+  validHistorySnapshot,
+} from "./cavetto-board-item-intake.js";
+
 const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"];
 const NAMESPACE = 2 ** 32;
 const FOLDERS = {documents: "Documents", archive: "Archive"};
@@ -63,7 +68,7 @@ function requireScopeGuard(guard) {
   }
 }
 
-async function write(dir, name, data, scopeGuard, rollbackNewEmpty = false) {
+async function write(dir, name, data, scopeGuard, rollbackNewEmpty = false, atCommit) {
   requireScopeGuard(scopeGuard);
   const prior = scopeGuard === undefined && !rollbackNewEmpty ? true : await existing(dir, name);
   let handle, writer;
@@ -82,6 +87,7 @@ async function write(dir, name, data, scopeGuard, rollbackNewEmpty = false) {
     requireScopeGuard(scopeGuard);
     await writer.write(data);
     requireScopeGuard(scopeGuard);
+    requireScopeGuard(atCommit);
     await writer.close();
   } catch (error) {
     const cleanupFailures=[];
@@ -107,7 +113,7 @@ async function write(dir, name, data, scopeGuard, rollbackNewEmpty = false) {
 
 // Both callers hold the library save lock. Publish only after close. An
 // interrupted first write must not reserve the destination for the next try.
-async function writeNew(dir, name, bytes, scopeGuard) {
+async function writeNew(dir, name, bytes, scopeGuard, atCommit) {
   requireScopeGuard(scopeGuard);
   if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
   if (typeof globalThis.FileSystemFileHandle?.prototype.move === "function") {
@@ -118,6 +124,7 @@ async function writeNew(dir, name, bytes, scopeGuard) {
       const file = await write(staging, name, bytes, scopeGuard);
       if (await existing(dir, name)) throw Error("conflict: file already exists in Cavetto Home");
       requireScopeGuard(scopeGuard);
+      requireScopeGuard(atCommit);
       await file.move(dir, name);
       published = true;
       return file;
@@ -133,7 +140,7 @@ async function writeNew(dir, name, bytes, scopeGuard) {
   const empty = await handle.getFile();
   if (empty.size) throw Error("conflict: file already exists in Cavetto Home");
   try {
-    return await write(dir, name, bytes, scopeGuard);
+    return await write(dir, name, bytes, scopeGuard, false, atCommit);
   } catch (error) {
     try {
       const current = await existing(dir, name);
@@ -811,6 +818,18 @@ function checkHomeVersion(saved, selected, limit) {
       saved.bytes !== selected.bytes || saved.bytes > limit) throw Error("Home file changed");
 }
 
+const BOARD_ITEM_TYPES = {
+  "image-item": {dir:"shared-images", type:"image/png", limit:BOARD_IMAGE_LIMIT},
+  "history-text": {dir:"shared-history", type:"application/json", limit:6 * BOARD_HISTORY_LIMIT + 4096},
+};
+const boardItemPath = kind => ["sandboxes", "staging-board", "business", BOARD_ITEM_TYPES[kind].dir];
+
+function boardItemBlob(kind, data) {
+  const rule = BOARD_ITEM_TYPES[kind];
+  if (!(data instanceof Blob) || data.size <= 0 || data.size > rule.limit) throw Error("Invalid Board snapshot");
+  return data.slice(0, data.size, rule.type);
+}
+
 export async function openLibrary(installation, authority) {
   const name = installation ? "cavetto-foundation-" + installation : "cavetto-foundation";
   const lock = "cavetto-save/" + name;
@@ -1057,8 +1076,52 @@ export async function openLibrary(installation, authority) {
         throw error;
       }
     });
+    const boardItemDirectory = async (kind, create) => {
+      try { return await directoryPath(root, boardItemPath(kind), create); }
+      catch (error) {
+        if (!create && error.name === "NotFoundError") return null;
+        throw error;
+      }
+    };
+    const boardItemIds = async dir => {
+      const ids = [];
+      if (dir) for await (const [id, handle] of dir.entries()) {
+        if (handle.kind !== "file" || !boardSnapshotId(id)) continue;
+        ids.push(id);
+        if (ids.length > BOARD_ITEM_COUNT) throw Error("Board snapshot collection exceeds its size limit");
+      }
+      return ids.sort();
+    };
     return {
       backend:"OPFS",
+      boardItems:{
+        async list(kind) { return boardItemIds(await boardItemDirectory(kind, false)); },
+        async read(kind, id) {
+          if (!boardSnapshotId(id)) return;
+          const dir = await boardItemDirectory(kind, false);
+          const item = dir && await existing(dir, id);
+          if (item) return boardItemBlob(kind, await item.getFile());
+        },
+        append(kind, id, data, live, claim) {
+          const blob = boardItemBlob(kind, data);
+          return navigator.locks.request(lock, async () => {
+            if (!boardSnapshotId(id) || !live()) return false;
+            const dir = await boardItemDirectory(kind, true);
+            if ((await boardItemIds(dir)).length >= BOARD_ITEM_COUNT || await existing(dir, id)) return false;
+            let declined = false;
+            try {
+              await writeNew(dir, id, blob, live, () => {
+                declined = claim() !== true;
+                return !declined;
+              });
+              return true;
+            } catch (error) {
+              if (declined || (!live() && error.message === "Operation scope expired")) return false;
+              throw error;
+            }
+          });
+        },
+      },
       async [archiveBooks]() {
         // Copy the original file, including malformed JSON and non-UTF-8 bytes.
         const dir = await directoryPath(root, statePath("books.json").slice(0, -1), false);
@@ -1203,8 +1266,11 @@ export async function openLibrary(installation, authority) {
   const read = (store, key) => transaction(store, "readonly", t => t.get(key));
   const idbStateKey = key => statePath(key).join("/");
   const versionKey = relative => "system/home-versions/" + relative;
-  const encodedSize = value => value instanceof ArrayBuffer || ArrayBuffer.isView(value)
-    ? value.byteLength : new TextEncoder().encode(JSON.stringify(value ?? null)).length;
+  const encodedSize = value => {
+    if (value instanceof Blob) return value.size;
+    return value instanceof ArrayBuffer || ArrayBuffer.isView(value)
+      ? value.byteLength : new TextEncoder().encode(JSON.stringify(value ?? null)).length;
+  };
   const idbSpaceReport = async (includeEntries = true) => {
     const keys = await transaction("files", "readonly", t => t.getAllKeys());
     const homeEntries = [];
@@ -1372,8 +1438,44 @@ export async function openLibrary(installation, authority) {
       tx.onabort = () => reject(tx.error || Error("Library cleanup aborted"));
     });
   };
+  const boardItemPrefix = kind => boardItemPath(kind).join("/") + "/";
+  const boardItemRange = prefix => IDBKeyRange.bound(prefix, prefix.slice(0, -1) + "0", false, true);
   return {
     backend:"IndexedDB",
+    boardItems:{
+      async list(kind) {
+        const prefix = boardItemPrefix(kind);
+        const keys = await transaction("state", "readonly",
+          table => table.getAllKeys(boardItemRange(prefix), BOARD_ITEM_COUNT + 1));
+        if (keys.length > BOARD_ITEM_COUNT) throw Error("Board snapshot collection exceeds its size limit");
+        return keys.map(key => key.slice(prefix.length)).filter(boardSnapshotId);
+      },
+      async read(kind, id) {
+        if (!boardSnapshotId(id)) return;
+        const data = await read("state", boardItemPrefix(kind) + id);
+        if (data !== undefined) return boardItemBlob(kind, data);
+      },
+      append(kind, id, data, live, claim) {
+        if (!boardSnapshotId(id) || !live()) return Promise.resolve(false);
+        const blob = boardItemBlob(kind, data);
+        const prefix = boardItemPrefix(kind), key = prefix + id;
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction("state", "readwrite");
+          const table = tx.objectStore("state");
+          const keys = table.getAllKeys(boardItemRange(prefix), BOARD_ITEM_COUNT);
+          let stored = false, failure;
+          keys.onsuccess = () => {
+            try {
+              if (keys.result.length >= BOARD_ITEM_COUNT || keys.result.includes(key) || !live() || claim() !== true) return;
+              table.add(blob, key);
+              stored = true;
+            } catch (error) { failure = error; tx.abort(); }
+          };
+          tx.oncomplete = () => resolve(stored);
+          tx.onabort = () => reject(failure || tx.error || Error("Board snapshot transaction aborted"));
+        });
+      },
+    },
     ...(authority === packages && {[packages]:{
       async ids() {
         const keys = await transaction("state", "readonly",
@@ -1844,6 +1946,27 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let filesRead, filesFrame, filesPreview, filesPreviewStatus, filesOperation, filesPreviewPin;
   let filesBoard, filesShare, filesShareStatus, filesPolicy, boardSnapshotRows;
   let filesRequest = 0;
+  let boardRecipient, openBoardSnapshot, boardItemError;
+
+  function liveBoardRecipient() {
+    return !closed && boardRecipient && boardRecipient.image.instance === vms[2] &&
+      !vms[2].signal.aborted ? boardRecipient : undefined;
+  }
+
+  async function boardItemProjection(payload) {
+    if (!liveBoardRecipient()) return payload;
+    const next = {...payload};
+    for (const [kind, field] of [["image-item", "boardImages"], ["history-text", "boardHistory"]]) {
+      try { next[field] = await library.boardItems.list(kind); }
+      catch { next.boardItemError = "Could not list all shared items. Saved snapshots are unchanged."; }
+    }
+    next.boardItemError ||= boardItemError;
+    next.boardSnapshot = openBoardSnapshot;
+    if (vms[2].fitsMailbox({message:stateMessage(next)})) return next;
+    delete next.boardSnapshot;
+    next.boardItemError = "This shared item exceeds the display limit.";
+    return vms[2].fitsMailbox({message:stateMessage(next)}) ? next : payload;
+  }
 
   function liveFilesBoard() {
     return !closed && filesBoard && filesBoard.sender === vms[3] && filesBoard.recipient === vms[2] &&
@@ -3105,14 +3228,19 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       filesFrame = undefined;
     }
     const providerStates = await Promise.all(mounted.map(async index => {
-      const payload = await providerPayload(index, layout, filesPreviewOnly);
-      if (index !== 2 || !liveFilesBoard()) return payload;
-      try {
-        if (!filesOperation) boardSnapshotRows = boardFileSnapshots(await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT));
-        const withSnapshots = {...payload, fileSnapshots:boardSnapshotRows};
-        if (vms[2].fitsMailbox({message:stateMessage(withSnapshots)})) return withSnapshots;
-      } catch { /* Keep previously saved snapshots and the existing Board view. */ }
-      return {...payload, fileSnapshotError:"Shared text could not be displayed. Saved snapshots are unchanged."};
+      let payload = await providerPayload(index, layout, filesPreviewOnly);
+      if (index !== 2) return payload;
+      if (liveFilesBoard()) {
+        try {
+          if (!filesOperation) boardSnapshotRows = boardFileSnapshots(await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT));
+          const withSnapshots = {...payload, fileSnapshots:boardSnapshotRows};
+          payload = vms[2].fitsMailbox({message:stateMessage(withSnapshots)}) ? withSnapshots :
+            {...payload, fileSnapshotError:"Shared text could not be displayed. Saved snapshots are unchanged."};
+        } catch {
+          payload = {...payload, fileSnapshotError:"Shared text could not be displayed. Saved snapshots are unchanged."};
+        }
+      }
+      return boardItemProjection(payload);
     }));
     let nextStatus = layout === skin ? status : "Skin · " + layout;
     if (resetLayout) nextStatus = "Shell layout reset";
@@ -4061,6 +4189,33 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       else await setFilesSharePolicy(action.generation, gesture);
       return publish(skin, {filesPreviewOnly:true});
     }
+    if (action?.action === "board_open_snapshot" || action?.action === "board_close_snapshot") {
+      const first = events[0], recipient = liveBoardRecipient();
+      const opening = action.action === "board_open_snapshot";
+      const target = opening ? `board-snapshot-${action.kind}-${action.id}` : "board-close-snapshot";
+      if (!recipient || owner !== 2 || events.length !== 1 || first.phase !== "target" ||
+          first.origin_node_id != null || first.event_type !== "click" || first.public_id !== target ||
+          (opening && (!Object.hasOwn(BOARD_ITEM_TYPES, action.kind) || !boardSnapshotId(action.id)))) {
+        throw Error("Choose a shared item directly in Board.");
+      }
+      boardItemError = undefined;
+      openBoardSnapshot = undefined;
+      if (opening) {
+        try {
+          const snapshot = await library.boardItems.read(action.kind, action.id);
+          if (!snapshot) throw Error("Shared snapshot unavailable");
+          const value = action.kind === "image-item"
+            ? {kind:action.kind, snapshotId:action.id, bytes:snapshot.size,
+              preview:await previewUri(await renderImage(await snapshot.arrayBuffer(), {rotation:0, brightness:0}, "preview"))}
+            : JSON.parse(await snapshot.text());
+          if (action.kind === "history-text" && (!validHistorySnapshot(value) || value.snapshotId !== action.id)) {
+            throw Error("Invalid shared history item");
+          }
+          if (liveBoardRecipient() === recipient) openBoardSnapshot = value;
+        } catch { boardItemError = "Could not open this shared item. Saved snapshots are unchanged."; }
+      }
+      return publish();
+    }
     if (filesOperation) clearFilesPreview();
     if (filesShare) cancelFilesShare();
     if (action?.action === "provider_access" || action?.action === "dismiss_provider_access" || action?.action === "retry_builtin_access") {
@@ -4232,6 +4387,43 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const identities=Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,bundles[index])]));
     bindBooksRead(identities.books, vms[6]);
     bindFilesRead(identities["file-manager"], vms[3]);
+    if (profile === "release" && !boot.installation && identities["staging-board"]) {
+      try {
+        const protocol = await message(2, {type:"board_item_protocol"});
+        if (protocol?.version === 1) {
+          const instanceId = crypto.randomUUID(), generation = crypto.randomUUID();
+          boardRecipient = Object.freeze({
+            image:Object.freeze({instance:vms[2], generation}),
+            history:Object.freeze({instanceId, generation}),
+          });
+        }
+      } catch { /* Older Board releases continue with their existing protocols. */ }
+      if (boardRecipient && typeof resources.confirmBoardItemShare === "function" &&
+          typeof resources.bindBoardItemIntake === "function") {
+        const intake = createBoardItemIntake({
+          store:{async append(...args) {
+            const stored = await library.boardItems.append(...args);
+            if (stored && !closed) wake();
+            return stored;
+          }},
+          recipient:liveBoardRecipient,
+          confirm:(kind, signal, gesture) => resources.confirmBoardItemShare({kind, gesture, signal}),
+        });
+        // This closure is supplied by the trusted static site. No VM message
+        // can register itself as a source or claim another Board installation.
+        resources.bindBoardItemIntake(Object.freeze({
+          bindImage(source) {
+            if (!identities.images) return;
+            const actor = vms[5], lifetime = AbortSignal.any([source.lifetime, actor.signal]);
+            return intake.bindImage({...source, lifetime, current:() => {
+              if (!closed && vms[5] === actor && section === "home" &&
+                  (active === 5 || companionFor(active) === 5)) return source.current();
+            }});
+          },
+          bindHistory:intake.bindHistory,
+        }));
+      }
+    }
     if (!boot.installation && identities["file-manager"] && identities["staging-board"] &&
         vms[3].signal instanceof AbortSignal && vms[2].signal instanceof AbortSignal &&
         typeof resources.confirmFilesBoardShare === "function") {

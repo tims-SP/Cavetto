@@ -168,18 +168,26 @@ export function homeFileReadGate(siteLifetime) {
 
 // A separate local delivery decision. Keep the cancellation scope live
 // through publication, not merely while the prompt is open.
-function filesBoardShareConfirmation(lifetime) {
+const BOARD_SHARE_PROMPTS = {
+  "file-text":"Share this text with Board?",
+  "image-item":"Share this image with Board?",
+  "history-text":"Share this history item with Board?",
+};
+
+function boardShareConfirmation(lifetime) {
   let pending = false;
-  return async function confirmFilesBoardShare({name, gesture, signal}, publish) {
+  return async function confirmBoardShare({kind, name, gesture, signal}, publish) {
+    if (!Object.hasOwn(BOARD_SHARE_PROMPTS, kind)) throw homeReadError("INVALID_REQUEST", "Unknown Board share");
     if (!isSecureContext || self !== top || typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function") {
       throw homeReadError("UNSUPPORTED_CAPABILITY", "Board confirmation is unavailable");
     }
     if (pending || document.querySelector("dialog[open]")) throw homeReadError("BUSY", "Another confirmation is open");
-    const stale = () => homeReadError("STALE_REQUEST", "The file share selection changed");
+    const stale = () => homeReadError("STALE_REQUEST",
+      kind === "file-text" ? "The file share selection changed" : "The Board share selection changed");
     const retired = new AbortController();
     const active = AbortSignal.any([lifetime, signal, retired.signal, AbortSignal.timeout(60000)]);
     const visible = () => !active.aborted && document.visibilityState === "visible";
-    if (!visible() || !gesture()) throw stale();
+    if (!visible() || typeof gesture !== "function" || !gesture()) throw stale();
     const watch = new AbortController();
     pending = true;
     try {
@@ -187,8 +195,8 @@ function filesBoardShareConfirmation(lifetime) {
         if (!visible()) retired.abort(stale());
       }, {signal:watch.signal});
       window.addEventListener("pagehide", () => retired.abort(stale()), {signal:watch.signal});
-      const allowed = await confirmLocalFileAction("Share this text with Board?", name, "Share once", active);
-      if (!allowed) throw homeReadError("DENIED", "File share was not allowed");
+      const allowed = await confirmLocalFileAction(BOARD_SHARE_PROMPTS[kind], name ?? "", "Share once", active);
+      if (!allowed) throw homeReadError("DENIED", kind === "file-text" ? "File share was not allowed" : "Board share was not allowed");
       if (!visible()) throw stale();
       return await publish(active);
     } finally {
@@ -363,6 +371,22 @@ export async function launch(warn, fail) {
       });
     };
     cavetto_web_start(innerWidth, innerHeight, 1n);
+    const confirmBoardShare = boardShareConfirmation(lifetime.signal);
+    const confirmBoardItemShare = offer => new Promise((resolve, reject) => {
+      const hold = signal => new Promise(release => {
+        const finish = () => {
+          signal.removeEventListener("abort", finish);
+          release();
+        };
+        if (signal.aborted) { finish(); return; }
+        signal.addEventListener("abort", finish, {once:true});
+        resolve({signal, finish});
+      });
+      confirmBoardShare(offer, hold).then(() => resolve(undefined), error => {
+        if (error?.code === "DENIED" || offer.signal.aborted) resolve(undefined);
+        else reject(error);
+      });
+    });
     const runtime = new SpiderMonkeyWorker(
       (batches, reset) => cavetto_web_validate_batches(JSON.stringify(batches), reset),
       {
@@ -377,7 +401,8 @@ export async function launch(warn, fail) {
         },
       },
       {...resources, bindHomeFileRead:homeFileReadGate(lifetime.signal),
-        confirmFilesBoardShare:filesBoardShareConfirmation(lifetime.signal)},
+        confirmBoardItemShare,
+        confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},
     );
     runtime.onerror = stop;
     runtime.onmessage = ({data}) => {
