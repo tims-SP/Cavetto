@@ -1,12 +1,11 @@
 //! Opt-in Native ingress for signed Board and Save v1 receiver releases.
 //! The normal bundled workspace keeps its fixed roles. This assembly API
 //! is for a trusted Host supplying independently approved inputs.
-use crate::{bundled_manifest, sha256_hex, Bundle, Core, Feature, Manifest, MountId, Operation,
+use crate::{bundled_manifest, Bundle, Core, Feature, Manifest, MountId, Operation,
     Runtime, Subject, Target, APPS, BOARD, FILES};
 use cavetto_core::package::Source;
 use cavetto_scene_mutation::SceneProducer;
 use serde::Serialize;
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
@@ -21,20 +20,25 @@ pub struct SignedRelease<'a> {
     pub trust: Source<'a>,
 }
 
+impl<'a> SignedRelease<'a> {
+    fn publisher_source(&self) -> Result<Source<'a>, String> {
+        let Source::Ed25519 { publisher, public_key, signature } = &self.trust else {
+            return Err("mounted Save releases require a pinned publisher signature".into());
+        };
+        Ok(Source::Ed25519 { publisher, public_key, signature })
+    }
+}
+
 struct Release<'a> {
     manifest: Manifest,
-    payload: &'a [u8],
-    script: &'a str,
+    signed: SignedRelease<'a>,
 }
 
 impl<'a> Release<'a> {
     fn verify(input: SignedRelease<'a>) -> Result<Self, String> {
-        if !matches!(&input.trust, Source::Ed25519 { .. }) {
-            return Err("mounted Save releases require a pinned publisher signature".into());
-        }
-        let (manifest, payload) = Manifest::inspect(input.bytes, input.trust)?;
-        let script = std::str::from_utf8(payload).map_err(|_| "invalid Foundation JavaScript payload")?;
-        Ok(Self { manifest, payload, script })
+        let (manifest, payload) = Manifest::inspect(input.bytes, input.publisher_source()?)?;
+        std::str::from_utf8(payload).map_err(|_| "invalid Foundation JavaScript payload")?;
+        Ok(Self { manifest, signed: input })
     }
 
     fn check_installation(&self, core: &Core) -> Result<(), String> {
@@ -50,48 +54,32 @@ impl<'a> Release<'a> {
     }
 
     fn activate(&self, core: &mut Core, runtime: &mut Runtime) -> Result<Endpoint, String> {
-        self.check_installation(core)?;
-        let manifest = &self.manifest;
-        let subject = core.activate(&manifest.app, |release| {
-            if release.publisher != manifest.publisher
-                || release.version != manifest.version
-                || release.schema != manifest.schema
-                || release.artifact != self.payload
-            {
-                return Err("installed release does not match the verified mount input".into());
+        let launch = core.begin_verified_mount(self.signed.bytes, self.signed.publisher_source()?)?;
+        let bundle = Bundle::from_trusted_manifest(&launch.manifest_json(), launch.source.clone())?;
+        let target = runtime.activate_signed_app(bundle, launch.clone())?;
+        let subject = match runtime
+            .generation(target)
+            .and_then(|generation| core.register_verified_mount(&launch, generation))
+        {
+            Ok(subject) => subject,
+            Err(error) => {
+                let _ = runtime.close(target);
+                return Err(error);
             }
-            Ok(())
-        })?;
-        let mut target = None;
+        };
+
         let result = (|| {
-            if !core.matches_active_package(&subject, manifest, self.payload)? {
-                return Err("active release does not match the verified mount input".into());
-            }
-            let bundle = Bundle::from_trusted_manifest(
-                &json!({
-                    "artifact_id": format!("{}:release", manifest.app),
-                    "artifact_digest": sha256_hex(self.payload),
-                    "installation": subject.installation(),
-                    "version": manifest.version
-                }).to_string(),
-                self.script.to_owned(),
-            )?;
-            let worker = runtime.activate_in_sandbox(bundle, &[], core.app_sandbox_dir(&manifest.app)?)?;
-            target = Some(worker);
-            let vm = runtime.subject(worker)?.clone();
-            let scene = runtime.scene(worker)?.clone();
+            let scene = runtime.scene(target)?.clone();
             if scene.root_id().is_none() {
                 return Err("verified Save role has no mounted scene root".into());
             }
             let producer = scene.producer();
             let mount = core.presentation().mount(&subject, scene, true)?;
-            Ok(Endpoint { subject: subject.clone(), vm, target: worker, mount, producer })
+            Ok(Endpoint { subject: subject.clone(), vm: subject.clone(), target, mount, producer })
         })();
         if result.is_err() {
             core.close(subject.app());
-            if let Some(target) = target {
-                let _ = runtime.close(target);
-            }
+            let _ = runtime.close(target);
         }
         result
     }
@@ -199,7 +187,11 @@ impl Endpoint {
     fn close(self, core: &mut Core, runtime: &mut Runtime) {
         // A numeric Runtime target or an app ID alone is not an ownership
         // proof. A caller may present the wrong Runtime or Core at teardown.
-        if core.subject(self.subject.app()).as_ref().is_ok_and(|subject| *subject == self.subject) {
+        let owns_live_subject = core.subject(self.subject.app()).as_ref()
+            .is_ok_and(|subject| *subject == self.subject);
+        // A retired Runtime generation is hidden by Core::subject. Its exact
+        // presentation mount still identifies the Core that registered it.
+        if owns_live_subject || (!self.subject.is_live() && core.presentation().unmount(self.mount)) {
             core.close(self.subject.app());
         }
         if runtime.subject(self.target).is_ok_and(|vm| vm == &self.vm)
@@ -400,7 +392,8 @@ impl MountedSaveInputs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{activate_core_app, install_bundled, save::queue_save, Folder, READER};
+    use crate::{activate_core_app, install_bundled, save::queue_save, sha256_hex, Folder, READER};
+    use serde_json::json;
     use cavetto_core::tasks::Status;
     use ring::{rand::SystemRandom, signature::{Ed25519KeyPair, KeyPair}};
     use std::{fs, path::PathBuf, time::Duration};
@@ -453,6 +446,61 @@ mod tests {
         second.publisher = "archive publisher test pin".into();
         board.dependencies[0].alternatives.push(second.app.clone());
         Ok((board, first, second))
+    }
+
+    #[test]
+    fn mounted_execution_uses_its_runtime_generation_and_releases_on_empty_scene() -> Result<(), String> {
+        let (_, mut files, other) = declarations()?;
+        files.app = "org.example.save-mounted".into();
+        let script = br#"
+            cavettoEmit(JSON.stringify([["create", 1, "fragment", "", ""]]));
+        "#;
+        let live = SignedPackage::pack(&files, script)?;
+        let empty = SignedPackage::pack(&other, b"void 0;")?;
+        let profile = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let mut core = Core::open(profile.path())?;
+        let mut runtime = Runtime::new(profile.path().join("vm"), Duration::from_secs(10))?;
+        live.install(&mut core)?;
+        empty.install(&mut core)?;
+
+        let endpoint = Release::verify(live.release())?.activate(&mut core, &mut runtime)?;
+        assert_eq!(core.subject(&files.app)?, endpoint.subject);
+        assert_eq!(runtime.subject(endpoint.target)?, &endpoint.subject);
+        assert!(endpoint.live(&core, &runtime));
+
+        let error = Release::verify(empty.release())?.activate(&mut core, &mut runtime)
+            .err().ok_or("a mount without a Scene unexpectedly succeeded")?;
+        assert_eq!(error, "verified Save role has no mounted scene root");
+        assert!(core.subject(&other.app).is_err());
+        let retry = core.begin_verified_mount(&empty.bytes, empty.release().trust)?;
+        assert!(!retry.needs_confirmation);
+        assert!(endpoint.live(&core, &runtime));
+
+        let target = endpoint.target;
+        runtime.close(target)?;
+        endpoint.close(&mut core, &mut runtime);
+        assert!(core.subject(&files.app).is_err());
+        assert!(runtime.subject(target).is_err());
+        assert!(core.begin_verified_mount(&live.bytes, live.release().trust).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn staged_release_rejects_a_different_envelope_before_launch() -> Result<(), String> {
+        let (manifest, _, _) = declarations()?;
+        let original = SignedPackage::pack(&manifest, b"void 0;")?;
+        let replacement = SignedPackage::pack(&manifest, b"void 1;")?;
+        let mut release = Release::verify(original.release())?;
+        let profile = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let mut core = Core::open(profile.path())?;
+        original.install(&mut core)?;
+        release.signed.bytes = &replacement.bytes;
+        let mut runtime = Runtime::new(profile.path().join("vm"), Duration::from_secs(10))?;
+        assert!(release.activate(&mut core, &mut runtime).is_err());
+        assert!(core.subject(&manifest.app).is_err());
+        let launch = core.begin_verified_mount(&original.bytes, original.release().trust)?;
+        assert!(!launch.needs_confirmation);
+        Ok(())
     }
 
     #[test]
