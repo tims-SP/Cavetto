@@ -1,6 +1,7 @@
 //! Spec: docs/specs/runtime-and-core.md, docs/specs/rune-backend.md.
 //! Native installation authority. A separate window and process isolate the
 //! confirmation buttons from application JS, RPC and developer hot reload.
+mod confirmation;
 mod model;
 mod registry;
 #[cfg(test)]
@@ -18,6 +19,7 @@ use cavetto_scene_mutation::{
     ui_backend::{publish_ui_host_state, UiBackendHost, UiEventSink, UiHostState, UiWindowSpec},
     Scene,
 };
+use confirmation::{Confirmation, ReviewId, ReviewIds};
 use model::{Change, Draft, Entry, Pending, Permission};
 use parking_lot::{Condvar, Mutex};
 use std::{
@@ -42,7 +44,8 @@ enum Action {
     Open(usize),
     Access(Permission),
     Request(Change),
-    Confirm,
+    Confirm(ReviewId),
+    CancelReview(ReviewId),
     Cancel,
 }
 
@@ -53,7 +56,7 @@ enum Page {
     Review(Box<Draft>),
     Details {
         index: usize,
-        pending: Option<Pending>,
+        pending: Option<Confirmation<Pending>>,
     },
 }
 
@@ -64,6 +67,7 @@ struct Manager {
     library: Vec<Entry>,
     unavailable: usize,
     page: Page,
+    review_ids: ReviewIds,
     dialog: Option<FileDialog>,
     children: BTreeMap<String, Child>,
     notice: String,
@@ -83,6 +87,7 @@ impl Manager {
             library,
             unavailable,
             page,
+            review_ids: ReviewIds::default(),
             dialog: None,
             children: BTreeMap::new(),
             notice: String::new(),
@@ -212,24 +217,25 @@ impl Manager {
                     .get(*index)
                     .context("Refresh the application list.")?;
                 ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
-                *pending = Some(match action {
+                let reviewed = match action {
                     Action::Access(permission) => entry.review_access(&self.root, permission)?,
                     Action::Request(change) => entry.request(&self.root, change)?,
                     _ => bail!("Invalid permission request."),
-                });
+                };
+                *pending = Some(
+                    self.review_ids.issue(reviewed).context("Too many reviews.")?,
+                );
             }
-            (Action::Cancel, Page::Details { pending, .. }) => {
-                if matches!(
-                    pending.take().map(|request| request.change),
-                    Some(Change::Access(..))
-                ) {
+            (Action::CancelReview(id), Page::Details { pending, .. }) => {
+                let request = Confirmation::take_current(pending, id)
+                    .context("This review has expired.")?;
+                if matches!(request.change, Change::Access(..)) {
                     self.notice = "Cancelled. No permission changes were made.".into();
                 }
             }
-            (Action::Confirm, Page::Details { index, pending }) => {
-                let change = pending
-                    .take()
-                    .context("Review the action before confirming.")?;
+            (Action::Confirm(id), Page::Details { index, pending }) => {
+                let change = Confirmation::take_current(pending, id)
+                    .context("This review has expired. Review the action before confirming.")?;
                 let entry = self
                     .library
                     .get(*index)
@@ -462,7 +468,7 @@ fn serve(
             if matches!(
                 action,
                 Action::Approve
-                    | Action::Confirm
+                    | Action::Confirm(_)
                     | Action::Registry(registry::Action::Connect | registry::Action::Download)
             ) && repeated
             {

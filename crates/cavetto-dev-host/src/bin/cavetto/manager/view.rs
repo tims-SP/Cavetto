@@ -1,8 +1,8 @@
 //! Spec: docs/specs/rune-backend.md. Only host-defined controls enter
 //! this Scene. Package-supplied values are text, never actions or styles.
 use super::{
-    model::{Change, Draft, Entry, Permission, RequestChanges, Review},
-    registry, Action, FileDialog, InstallationFile, Manager, Page, RuneUiBackend,
+    model::{Change, Draft, Entry, Pending, Permission, RequestChanges, Review},
+    registry, Action, Confirmation, FileDialog, InstallationFile, Manager, Page, RuneUiBackend,
 };
 use cavetto_core::{
     app::{AccessChange, AppInfo},
@@ -538,7 +538,13 @@ impl Tree {
         }
     }
 
-    fn details(&mut self, parent: u64, entry: &Entry, pending: Option<Change>, running: bool) {
+    fn details(
+        &mut self,
+        parent: u64,
+        entry: &Entry,
+        pending: Option<&Confirmation<Pending>>,
+        running: bool,
+    ) {
         let status = &entry.status;
         let card = self.card(parent);
         if let Some(info) = &entry.info {
@@ -562,7 +568,8 @@ impl Tree {
             self.button(row, "Back", Action::Library, Tone::Primary);
             return;
         }
-        if let Some(change) = pending {
+        if let Some(review) = pending {
+            let change = review.reviewed().change;
             self.text(parent, change.label(status), 18, INK);
             let message = match change {
                 Change::Access(Permission::Storage, AccessChange::Block) => "Storage is allowed. Block this app from reading or \
@@ -588,11 +595,16 @@ impl Tree {
                 if change.destructive() { ALERT } else { DIM },
             );
             let row = self.row(parent);
-            self.button(row, "Cancel", Action::Cancel, Tone::Normal);
+            self.button(
+                row,
+                "Cancel",
+                Action::CancelReview(review.id()),
+                Tone::Normal,
+            );
             self.button(
                 row,
                 change.label(status),
-                Action::Confirm,
+                Action::Confirm(review.id()),
                 if change.destructive() {
                     Tone::Danger
                 } else {
@@ -713,7 +725,7 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
                 tree.details(
                     root,
                     entry,
-                    pending.as_ref().map(|request| request.change),
+                    pending.as_ref(),
                     manager.children.contains_key(&entry.status.id),
                 )
             }
