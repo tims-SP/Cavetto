@@ -408,6 +408,124 @@ fn ios_reader_cancel_error_retry_and_retirement() -> Result<(), String> {
     Ok(())
 }
 
+// Exercise the bundled Reader with the iOS owner/poll route. On Linux the
+// successful document enters at replace_feed, after Core's private staging.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires python3 tools/package_ios.py ios-arm64-sim --assets-only"]
+fn ios_reader_release_cancel_reopen_and_late_completion() -> Result<(), String> {
+    use std::sync::mpsc;
+
+    fn launch() -> Result<Sources, String> {
+        let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist");
+        let mut packages = Vec::new();
+        for role in APPS {
+            let read = |suffix: &str| {
+                fs::read_to_string(dist.join(format!("{role}.js{suffix}")))
+                    .map_err(|error| error.to_string())
+            };
+            packages.push((read("")?, read(".manifest.json")?));
+        }
+        let bundles = packages
+            .iter()
+            .map(|(js, info)| (js.as_str(), info.clone()))
+            .collect();
+        Sources::bundled_release(bundles, vec![], None)
+    }
+
+    fn press(app: &mut Workspace, rt: &mut Runtime, id: &str) -> Result<(), String> {
+        let mut event = gesture(app, id, Value::Null);
+        event.public_id = Some(id.into());
+        event.value = None;
+        app.dispatch(rt, &[event])
+    }
+
+    fn choose(app: &mut Workspace, rt: &mut Runtime) -> Result<(), String> {
+        if app.scene().find_by_public_id("reader-open-feed").is_none() {
+            press(app, rt, "reader-source-menu")?;
+        }
+        press(app, rt, "reader-open-feed")?;
+        let Some(DesktopRequest::Reader(request)) = app.take_desktop_request() else {
+            return Err("missing bundled Reader request".into());
+        };
+        app.apply_feed_request(rt, request)?;
+        assert!(app.feed.selecting());
+        Ok(())
+    }
+
+    fn check(app: &Workspace, expected: &[u8], body: &str) -> Result<(), String> {
+        let scene = app.scene();
+        let node = scene
+            .find_by_public_id("article-body")
+            .expect("Reader body");
+        assert_eq!(scene.text_content(node), body);
+        assert_eq!(app.feed.source, Source::Local);
+        let private = app.core.data_dir(&app.apps[&READER].subject)?;
+        assert_eq!(fs::read(private.join(FILE)).unwrap(), expected);
+        Ok(())
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, launch()?, spaces.clone())?;
+    let (started, completions) = mpsc::channel();
+    app.bind_ios_reader(&mut rt, move |_, _, _| {
+        let (send, receive) = mpsc::channel::<Result<LibraryResult, LibraryError>>();
+        started.send(send).unwrap();
+        Ok(Box::new(move |_| match receive.try_recv() {
+            Ok(result) => result.map(Some),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => Err(LibraryError::Unavailable),
+        }))
+    })?;
+    press(&mut app, &mut rt, "nav-reader")?;
+    app.replace_feed(ONE)?;
+    app.refresh_connections(&mut rt)?;
+    app.publish(&mut rt)?;
+    check(&app, ONE, "Original")?;
+    let saved = app.resources.clone();
+    choose(&mut app, &mut rt)?;
+    completions
+        .try_recv()
+        .unwrap()
+        .send(Ok(LibraryResult::Cancelled))
+        .unwrap();
+    assert!(app.poll(&mut rt)?);
+    assert_eq!(
+        app.feed_state()["status"],
+        "Selection cancelled. Reading list unchanged."
+    );
+    assert_eq!(app.resources, saved);
+    assert_eq!(app.feed_state()["revision"], 1);
+    check(&app, ONE, "Original")?;
+
+    choose(&mut app, &mut rt)?;
+    let old = completions.try_recv().unwrap();
+    press(&mut app, &mut rt, "nav-board")?;
+    press(&mut app, &mut rt, "nav-reader")?;
+    choose(&mut app, &mut rt)?;
+    let current = completions.try_recv().unwrap();
+    assert!(old.send(Err(LibraryError::InvalidContent)).is_err());
+    assert!(!app.poll_feed(&mut rt)?);
+    assert!(app.feed.selecting());
+    current.send(Ok(LibraryResult::Cancelled)).unwrap();
+    assert!(app.poll(&mut rt)?);
+    check(&app, ONE, "Original")?;
+    app.close(&mut rt);
+
+    let mut reopened = Workspace::start_with_spaces(&mut rt, launch()?, spaces.clone())?;
+    press(&mut reopened, &mut rt, "nav-reader")?;
+    check(&reopened, ONE, "Original")?;
+    reopened.replace_feed(TWO)?;
+    reopened.close(&mut rt);
+    let mut restored = Workspace::start_with_spaces(&mut rt, launch()?, spaces)?;
+    press(&mut restored, &mut rt, "nav-reader")?;
+    check(&restored, TWO, "Replacement")?;
+    restored.close(&mut rt);
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn ios_reader_never_replaces_an_explicit_source() -> Result<(), String> {

@@ -65,7 +65,7 @@ def build_ios_app(
         # JITless iOS SpiderMonkey needs the audited mozjs_sys source patch and
         # explicit clang target environment, same as the iOS e2e host build.
         cmd.extend(["--config", source_override])
-        env = ios_spidermonkey.target_environment(env)
+        env = ios_spidermonkey.target_environment(env, target)
         # CI rust-cache may restore an old mozjs_sys build dir without its
         # Python virtualenv, so drop it once per target and let configure
         # recreate a clean tree (subsequent frameworks reuse the build).

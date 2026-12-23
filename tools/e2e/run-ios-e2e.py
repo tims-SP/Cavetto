@@ -222,7 +222,6 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="cavetto-ios-build-") as scratch:
         import ios_spidermonkey
         source_override = ios_spidermonkey.prepare(Path(scratch))
-        build_env = ios_spidermonkey.target_environment(build_env)
         if args.build_device_ipa:
             dev_exe = ios_spidermonkey.build_executable(
                 "aarch64-apple-ios", source_override, build_env, out_dir, args.profile)

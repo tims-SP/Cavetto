@@ -68,7 +68,6 @@ def fixtures(work, out):
         if re.fullmatch(r"CAVETTO_DEV_[A-Z]+_(?:JS|MANIFEST|XML)", key):
             env[key] = path
     source = ios_spidermonkey.prepare(work)
-    env = ios_spidermonkey.target_environment(env)
     manifest, script = Path(env["CAVETTO_DEV_FILES_MANIFEST"]), Path(env["CAVETTO_DEV_FILES_JS"])
     apps = []
     for version in (1, 2):
