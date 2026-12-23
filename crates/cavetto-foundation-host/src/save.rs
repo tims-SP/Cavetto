@@ -508,6 +508,74 @@ mod tests {
     }
 
     #[test]
+    fn reserved_save_without_acceptance_leaves_home_and_receipt_untouched() {
+        use cavetto_core::{
+            exchange::Exchange,
+            execution::SourceGeneration,
+            tasks::{AdmittedSave, Tasks},
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let state = temp.path().join("files");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&state).unwrap();
+        let (caller, _) = SourceGeneration::prepare(
+            "test.board", "board-install", 1, None, temp.path().join("board-sandbox"), &[],
+        ).unwrap();
+        let (provider, _) = SourceGeneration::prepare(
+            "test.files", "files-install", 1, None, temp.path().join("files-sandbox"), &[],
+        ).unwrap();
+        let (caller, provider) = (caller.subject(), provider.subject());
+        let mut exchange = Exchange::default();
+        exchange.register(provider, Operation::Save, 1).unwrap();
+        exchange.grant(caller, provider, Operation::Save, 1).unwrap();
+        let verify = |caller: &Subject, provider: &Subject| {
+            if exchange.has_grant(caller, provider, Operation::Save, 1) {
+                exchange.save_epoch(caller, provider)
+            } else {
+                None
+            }
+        };
+
+        let journal_root = temp.path().join("tasks");
+        let mut tasks = Tasks::open(&journal_root).unwrap();
+        let id = tasks.reserve_admission(caller, provider, &verify).unwrap();
+        let cursor = tasks.admission_cursor(caller, &id, caller, provider, &verify).unwrap();
+        let destination = home.join(Folder::Archive.name());
+        let name = format!("article-{}.txt", &sha256_hex(ARTICLE)[..16]);
+        let attempt = |tasks: &mut Tasks| {
+            let mut journal = writer(&home, &state);
+            let scope = scope(&journal.home, &journal.record, caller, provider);
+            journal.record.binding = Some(Binding::new(id.clone(), &scope, None));
+            tasks.save_admitted_with_journal(&id, caller, provider, &verify, AdmittedSave {
+                directory: &destination,
+                name: &name,
+                content: ARTICLE.to_vec(),
+                journal: Some(Box::new(journal)),
+            })
+        };
+
+        assert_eq!(attempt(&mut tasks).unwrap_err(), "invalid save destination");
+        assert!(!destination.try_exists().unwrap());
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+
+        // An existing directory removes the destination error. A reservation
+        // is still not an accepted task, even with valid live authority.
+        fs::create_dir(&destination).unwrap();
+        assert_eq!(attempt(&mut tasks).unwrap_err(), "task unavailable: RESYNC_REQUIRED");
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
+        assert!(!home.join(".save.lock").try_exists().unwrap());
+        assert!(!state.join(LAST_SAVE).try_exists().unwrap());
+        assert_eq!(fs::read_dir(&state).unwrap().count(), 0);
+        assert!(!journal_root.join(format!("{}.json", id.as_str())).try_exists().unwrap());
+        assert_eq!(
+            tasks.admission_cursor(caller, &id, caller, provider, &verify).unwrap(),
+            cursor,
+        );
+    }
+
+    #[test]
     fn writer_holds_the_library_lease_through_both_journal_writes() {
         let home = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
