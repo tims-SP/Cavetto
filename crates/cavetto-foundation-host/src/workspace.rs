@@ -303,6 +303,56 @@ impl Workspace {
             .ok_or_else(|| DENIED.into())
     }
 
+    /// Resolve the current Core owner and Runtime recipient for native
+    /// resource actions on a saved mount target.
+    ///
+    /// The native receiver owns confirmation and read IDs and decides when a
+    /// trusted follow-up may run. This lookup creates no grant or read.
+    ///
+    /// # Errors
+    /// Rejects a stale or retired mount or recipient.
+    pub fn with_mounted_http_resource_context<T>(
+        &self,
+        runtime: &Runtime,
+        target: Target,
+        receive: impl FnOnce(&Core, &Subject, &Subject) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let owner = self.mounted_resource_owner(target)?;
+        let recipient = runtime.subject(target)?;
+        receive(&self.core, owner, recipient)
+    }
+
+    /// Hand the original registration to the native review receiver after the
+    /// caller checks OS input provenance. Returns `None` for local Reader
+    /// requests, which still use [Self::apply_feed_request].
+    ///
+    /// # Errors
+    /// Rejects a changed scene, inactive Reader, retired mount, replaced
+    /// registration, or an error from the native receiver.
+    pub fn with_feed_resource_review<T>(
+        &self,
+        runtime: &Runtime,
+        request: &super::FeedRequest,
+        receive: impl FnOnce(Target, &Core, &Subject, &Subject, &RegisteredHttpResource) -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        let Some((target, caller, revision, source_id)) = request.http_review() else {
+            return Ok(None);
+        };
+        if revision != self.scene.revision() || !self.reader_active() || self.feed.session_only() {
+            return Err(DENIED.into());
+        }
+        self.with_mounted_http_resource_context(runtime, target, |core, owner, recipient| {
+            if caller != owner {
+                return Err(DENIED.into());
+            }
+            let registered = core
+                .registered_http_resource(owner, source_id.parse().map_err(|_| DENIED)?)
+                .map_err(|_| DENIED)?;
+            receive(target, core, owner, recipient, registered)
+        })
+        .map(Some)
+    }
+
     /// Replace resource candidates for a live, mounted installation. The native
     /// caller supplies verified keys and exact URLs from its current directory.
     ///
