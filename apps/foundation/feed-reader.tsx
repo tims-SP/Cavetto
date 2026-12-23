@@ -65,8 +65,12 @@ const subscriptionRefreshLabels: Record<SubscriptionRefresh, string> = {
 };
 
 interface OnlineReading {
-  sourceId?: string;
+  sourceKey?: string;
   positions: ReadonlyMap<string, { articleId: string; page: number }>;
+}
+
+function subscriptionKey(source: OnlineSubscriptionSource): string {
+  return JSON.stringify([source.sourceId, source.url]);
 }
 
 function OnlineSubscriptionPanel(props: {
@@ -87,21 +91,23 @@ function OnlineSubscriptionPanel(props: {
     props.request(name, data);
   }
   const saved = createMemo(() => {
-    const source = props.value.sources.find(row => row.sourceId === props.reading.sourceId);
+    const {sourceKey, positions} = props.reading;
+    if (sourceKey === undefined) return;
+    const source = props.value.sources.find(row => subscriptionKey(row) === sourceKey);
     if (!source) return;
-    const position = props.reading.positions.get(source.sourceId);
+    const position = positions.get(sourceKey);
     const index = Math.max(0, source.articles.findIndex(article => article.id === position?.articleId));
     const article = source.articles[index];
     if (!article) return;
     const page = position?.articleId === article.id
       ? Math.min(position.page, Math.max(0, article.pages.length - 1)) : 0;
-    const binding = JSON.stringify([source.sourceId, source.url, source.revision]);
-    return { source, article, index, page, binding };
+    const binding = JSON.stringify([sourceKey, source.revision]);
+    return { source, sourceKey, article, index, page, binding };
   });
   function read(source: OnlineSubscriptionSource) {
     flush();
     if (!props.value.sources.includes(source) || !source.articles.length) return;
-    props.setReading(previous => ({ ...previous, sourceId: source.sourceId }));
+    props.setReading(previous => ({ ...previous, sourceKey: subscriptionKey(source) }));
   }
   function move(binding: string, articleOffset: number, pageOffset: number) {
     flush();
@@ -113,8 +119,8 @@ function OnlineSubscriptionPanel(props: {
     if (page < 0 || page >= (article.pages.length || 1)) return;
     props.setReading(previous => {
       const positions = new Map(previous.positions);
-      positions.set(current.source.sourceId, { articleId: article.id, page });
-      return { sourceId: current.source.sourceId, positions };
+      positions.set(current.sourceKey, { articleId: article.id, page });
+      return { sourceKey: current.sourceKey, positions };
     });
   }
   return (
@@ -340,6 +346,13 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const onlineSubscriptions = createMemo<OnlineSubscriptions>(previous =>
     mergeOnlineSubscriptions(previous, feed()?.onlineSubscriptions, retiredSubscriptionRequests));
   const [onlineReading, setOnlineReading] = createSignal<OnlineReading>({ positions: new Map() });
+  createEffect(() => onlineSubscriptions().sources, sources => {
+    setOnlineReading(previous => {
+      const {sourceKey, positions} = previous;
+      if (sourceKey === undefined || sources.some(source => subscriptionKey(source) === sourceKey)) return previous;
+      return { positions };
+    });
+  });
   // Keep the visible article (including the first implicit selection) on
   // reorder or refresh. Only a committed source change starts a new list.
   type Cursor = { article: Article; page: number; explicit: boolean };

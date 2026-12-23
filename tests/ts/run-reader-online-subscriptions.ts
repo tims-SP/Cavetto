@@ -291,7 +291,24 @@ click(prefix + "read-saved");
 assert.equal(text(offlineBody), "North 1");
 click("reader-online-next-page");
 assert.equal(text(offlineBody), "North deduplicated");
+const oldNorthBack = node("reader-online-previous-page")[0];
+const replacement: OnlineSubscriptionSource = {
+  ...registered, title: "Replacement", url: "https://example.invalid/replacement",
+  revision: 1, articles: [{id: "same", title: "Shared title", pages: ["Replacement 1", "Replacement 2"]}],
+};
+sources([replacement, south], false);
+assert.ok(!find("reader-online-reading"), "replacing a registered URL must close the old reading session");
+click("reader-online-previous-page", null, oldNorthBack);
+click(prefix + "read-saved");
+assert.equal(text(offlineBody), "Replacement 1", "the replacement must not inherit the old source's page");
 click(southPrefix + "read-saved");
 assert.equal(text(offlineBody), "South 1");
+click(prefix + "read-saved");
+sources([south], false);
+sources([replacement, south], false);
+assert.ok(!find("reader-online-reading"), "a removed source must not reopen automatically when it returns");
+sources([deduplicated, south], false);
+click(prefix + "read-saved");
+assert.equal(text(offlineBody), "North deduplicated", "only the original URL may reuse its in-session place");
 
 console.log("Reader subscription wire, source-scoped snapshot deduplication and offline reading passed (compiled component)");
