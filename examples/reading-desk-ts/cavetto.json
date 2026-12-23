@@ -1,0 +1,6 @@
+{
+  "id": "org.example.reading-desk-ts",
+  "name": "Reading Desk",
+  "version": 1,
+  "permissions": ["storage.app"]
+}
