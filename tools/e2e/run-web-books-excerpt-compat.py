@@ -23,7 +23,7 @@ def assert_snapshot(row, snapshot, matches):
     assert row["key"] == snapshot_key(snapshot) and row["matchesCurrent"] is matches, row
 
 
-def exercise(browser, bundle, backend):
+def exercise(browser, bundle, backend, app_formatter):
     fixture = json.loads((ROOT / "tests/fixtures/book-context.json").read_text(encoding="utf-8"))
     raw = fixture["expectedRawRevision"]
     rendered = fixture["expectedContext"]
@@ -73,9 +73,12 @@ def exercise(browser, bundle, backend):
         assert_snapshot(opened["excerpts"][0], old, None)
         assert "Source unavailable. You can still export this excerpt." in page.evaluate("labels")
         assert indexes() == [legacy, None] and page.evaluate("audit.writes") == []
+        assert page.evaluate("audit.bookExports") == []
 
         page.evaluate("click('book-export')")
         assert published()["receipt"] == {"status": "saved", "file": path, "sha256": digest, "bytes": len(expected)}
+        formatted = {"snapshot": dict(old, passage=str(old["passage"])), "text": expected.decode("utf-8")}
+        assert page.evaluate("audit.bookExports") == ([formatted] if app_formatter else [])
         assert contents() == expected
         page.evaluate("click('book-export')")
         expected_conflict = {"status": "conflict", "file": path, "reason": "The destination could not be written."}
@@ -107,20 +110,30 @@ def exercise(browser, bundle, backend):
         assert_snapshot(reopened["excerpts"][0], old, None)
         assert_snapshot(reopened["excerpts"][1], new, True)
         assert contents() == expected and page.evaluate("audit.writes") == []
-    print(backend, "PASS legacy index, private notes, exact excerpt bytes, stable keys and repeat export")
+    interface = "Books formatter" if app_formatter else "legacy Books bundle"
+    print(backend, interface, "PASS legacy index, private notes, exact bytes, stable keys and repeat export")
+
+
+def bundle_from(dist):
+    bundle = dict(source=(dist / "books.debug.js").read_text(encoding="utf-8"),
+                  manifest=(dist / "books.debug.js.manifest.json").read_text(encoding="utf-8"))
+    assert hashlib.sha256(bundle["source"].encode()).hexdigest() == json.loads(bundle["manifest"])["artifact_digest"]
+    return bundle
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--legacy-dist", type=Path, help="Optional verified Books build predating the app formatter")
     parser.add_argument("--executable")
     args = parser.parse_args()
-    bundle = dict(source=(args.dist / "books.debug.js").read_text(encoding="utf-8"),
-                  manifest=(args.dist / "books.debug.js.manifest.json").read_text(encoding="utf-8"))
-    assert hashlib.sha256(bundle["source"].encode()).hexdigest() == json.loads(bundle["manifest"])["artifact_digest"]
+    bundle = bundle_from(args.dist)
+    legacy = bundle_from(args.legacy_dist) if args.legacy_dist else None
     with sync_playwright() as pw, pw.chromium.launch(executable_path=args.executable) as browser:
         for backend in ("OPFS", "IndexedDB"):
-            exercise(browser, bundle, backend)
+            exercise(browser, bundle, backend, app_formatter=True)
+            if legacy:
+                exercise(browser, legacy, backend, app_formatter=False)
 
 
 if __name__ == "__main__":

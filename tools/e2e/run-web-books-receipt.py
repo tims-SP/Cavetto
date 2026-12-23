@@ -29,7 +29,7 @@ async ({bundle, backend, deny, importFormats}) => {
       bookmarks:{}, annotations:{}, excerpts:[], status:"", receipt:null});
   } else if (deny === undefined) await lib.writeHome("Pages.txt", bytes.encode("North\nSouth\n"));
 
-  const audit = window.audit = {denied:[], writes:[], homeReads:[]};
+  const audit = window.audit = {denied:[], writes:[], homeReads:[], bookExports:[]};
   function watch(proto, method, key, write, homeRead) {
     const original = proto[method];
     proto[method] = function(...args) {
@@ -89,7 +89,11 @@ async ({bundle, backend, deny, importFormats}) => {
           window.pendingImport = null;
           return result(JSON.stringify({action:"books_import", path}));
         }
-        return result(vm.__cavettoReceive(input.message));
+        const reply = vm.__cavettoReceive(input.message);
+        if (input.message.type === "book_export_excerpt") {
+          audit.bookExports.push({snapshot:input.message.value, text:JSON.parse(reply)});
+        }
+        return result(reply);
       }
       for (const event of input) {
         if (window.pendingImport) continue; // A direct request bypasses only the compiled button.

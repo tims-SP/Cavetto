@@ -3195,7 +3195,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (!Number.isInteger(index) || index < 0) throw new Error("Invalid excerpt index");
       const excerpt = books.excerpts[index];
       if (!excerpt) throw Error("excerpt unavailable");
-      const excerptText = `${excerpt.text}\n\n— ${excerpt.title} · ${excerpt.chapter} · passage ${excerpt.passage} · SHA-256 ${excerpt.revision}\n`;
+      const ops = vms[6].initial.batches.flat();
+      const root = ops.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "books");
+      const hasFormatter = root && ops.some(op => op[0] === "attr" && op[1] === root[1] &&
+        op[2] === "data-books-excerpt-export" && op[3] === "v1");
+      const {title, chapter, passage, revision, text} = excerpt;
+      // Older Books bundles cannot receive the new private message.
+      const excerptText = hasFormatter ? await message(6, {type:"book_export_excerpt",
+        value:{title, chapter, passage:String(passage), revision, text}})
+        : `${text}\n\n— ${title} · ${chapter} · passage ${passage} · SHA-256 ${revision}\n`;
+      if (closed || typeof excerptText !== "string" || !excerptText) throw Error("Could not format the saved excerpt.");
       const bytes = new TextEncoder().encode(excerptText);
       const sha256 = await digest(bytes);
       const name = excerptExportPath(sha256);
