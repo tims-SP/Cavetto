@@ -1890,6 +1890,24 @@ impl Workspace {
     }
 
     pub fn dispatch(&mut self, runtime: &mut Runtime, events: &[HostEvent]) -> Result<(), String> {
+        self.dispatch_with_before_publish(runtime, events, |_, _| Ok(()))
+    }
+
+    /// Give the trusted host one turn after a local action applies and before
+    /// the resulting workspace state is published.
+    ///
+    /// The callback is skipped for rejected input, desktop requests and turns
+    /// that do not apply a local action.
+    ///
+    /// # Errors
+    /// Propagates input, callback and publication errors. A callback error skips
+    /// the final publication. The applied action is already part of the workspace.
+    pub fn dispatch_with_before_publish(
+        &mut self,
+        runtime: &mut Runtime,
+        events: &[HostEvent],
+        before_publish: impl FnOnce(&mut Self, &mut Runtime) -> Result<(), String>,
+    ) -> Result<(), String> {
         self.dashboard.clear_request();
         let Some(first) = events.first() else {
             return Ok(());
@@ -1915,10 +1933,28 @@ impl Workspace {
             runtime.dispatch(input.target, &input.local)?;
             runtime.message(input.target, &json!({"type":"drain"}))?
         };
-        self.finish_input(runtime, owner, first, request)
+        self.finish_input_before_publish(runtime, owner, first, request, before_publish)
     }
 
-    fn finish_input(&mut self, runtime: &mut Runtime, owner: usize, first: &HostEvent, mut request: Value) -> Result<(), String> {
+    #[cfg(feature = "devtools")]
+    fn finish_input(
+        &mut self,
+        runtime: &mut Runtime,
+        owner: usize,
+        first: &HostEvent,
+        request: Value,
+    ) -> Result<(), String> {
+        self.finish_input_before_publish(runtime, owner, first, request, |_, _| Ok(()))
+    }
+
+    fn finish_input_before_publish(
+        &mut self,
+        runtime: &mut Runtime,
+        owner: usize,
+        first: &HostEvent,
+        mut request: Value,
+        before_publish: impl FnOnce(&mut Self, &mut Runtime) -> Result<(), String>,
+    ) -> Result<(), String> {
         if !request.is_null() {
             let editing = matches!(request["action"].as_str(), Some("board_open_edit" | "board_save_edit"));
             if owner == BOARD && (editing || self.board_view.is_some() || request.get("boardCursor").is_some()) {
@@ -2012,6 +2048,7 @@ impl Workspace {
                 }
                 return Err(error);
             }
+            before_publish(self, runtime)?;
         } else if owner == self.active {
             return self.publish_shell(runtime, Publication::LocalActiveInput);
         }
@@ -3201,6 +3238,94 @@ mod android_images_upgrade_tests;
 
 #[cfg(test)]
 mod video_binding_tests;
+
+#[cfg(test)]
+mod input_publication_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn trusted_callback_runs_after_apply_and_before_state_publication() -> Result<(), String> {
+        let profile = tempfile::tempdir().unwrap();
+        let mut runtime = Runtime::new(profile.path().into(), Duration::from_secs(5))?;
+        let mut sources = permissions::dashboard_sources();
+        let script = r#"
+            cavettoEmit(JSON.stringify([
+                ["create",1,"fragment","",""],
+                ["create",2,"element","button",""],
+                ["attr",2,"id","input-probe"], ["event",2,"click",true], ["insert",1,2,null],
+                ["create",3,"element","column",""],
+                ["attr",3,"id","app-surface"], ["insert",1,3,null]
+            ]));
+            const trace = [];
+            let action;
+            globalThis.__cavettoDispatchEvent = ([event]) => { action = event.value; };
+            globalThis.__cavettoReceive = ({type}) => {
+                if (type === "drain") {
+                    const reply = action;
+                    action = null;
+                    return JSON.stringify(reply) ?? "null";
+                }
+                if (type === "test-trace") return JSON.stringify(trace);
+                if (type === "state" || type === "test-callback") trace.push(type);
+                return "null";
+            };
+        "#;
+        sources.bundles[SHELL] = Bundle::from_trusted_manifest(
+            &json!({"artifact_id":"shell:release", "artifact_digest":sha256_hex(script.as_bytes())})
+                .to_string(),
+            script.into(),
+        )?;
+        let mut workspace = Workspace::start(&mut runtime, sources, profile.path().join("home"))?;
+        let shell = workspace.shell();
+        let trace = json!({"type":"test-trace"});
+        let before = runtime.message(shell, &trace)?;
+        let apps = permissions::gesture(
+            &workspace,
+            "input-probe",
+            json!({"action":"workspace","section":"apps"}),
+        );
+        workspace.dispatch_with_before_publish(&mut runtime, &[apps], |workspace, runtime| {
+            assert!(workspace.dashboard.section == workspace::Section::Apps);
+            assert_eq!(runtime.message(shell, &trace)?, before);
+            runtime.message(shell, &json!({"type":"test-callback"}))?;
+            Ok(())
+        })?;
+        let mut expected = before.as_array().expect("message trace").clone();
+        expected.extend([json!("test-callback"), json!("state")]);
+        assert_eq!(runtime.message(shell, &trace)?, json!(expected));
+
+        let home = permissions::gesture(
+            &workspace,
+            "input-probe",
+            json!({"action":"workspace","section":"home"}),
+        );
+        assert_eq!(
+            workspace.dispatch_with_before_publish(&mut runtime, &[home], |workspace, _| {
+                assert!(workspace.dashboard.section == workspace::Section::Home);
+                Err("trusted callback refused to publish".into())
+            }).unwrap_err(),
+            "trusted callback refused to publish",
+        );
+        assert_eq!(runtime.message(shell, &trace)?, json!(expected));
+
+        let denied = permissions::gesture(&workspace, "input-probe", json!({"action":"archive"}));
+        assert!(workspace.dispatch_with_before_publish(&mut runtime, &[denied], |_, _| {
+            panic!("rejected action reached the trusted callback");
+        }).is_err());
+
+        let legacy = permissions::gesture(
+            &workspace,
+            "input-probe",
+            json!({"action":"workspace","section":"apps"}),
+        );
+        workspace.dispatch(&mut runtime, &[legacy])?;
+        expected.push(json!("state"));
+        assert_eq!(runtime.message(shell, &trace)?, json!(expected));
+        workspace.close(&mut runtime);
+        Ok(())
+    }
+}
 
 #[cfg(all(test, feature = "devtools"))]
 mod input_tests;
