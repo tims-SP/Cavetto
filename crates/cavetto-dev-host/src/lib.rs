@@ -24,6 +24,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 #[cfg(feature = "devtools")]
+use cavetto_spidermonkey::InputDispatchReceipt;
+#[cfg(feature = "devtools")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -206,7 +208,8 @@ struct TracedInputSink {
     queue: JsQueue,
     permit: UiInputPermit,
     retired: Arc<AtomicBool>,
-    context: ExecutionContext,
+    context: Option<ExecutionContext>,
+    receipt: Arc<Mutex<Option<InputDispatchReceipt>>>,
 }
 
 #[cfg(feature = "devtools")]
@@ -225,6 +228,7 @@ impl UiEventSink for TracedInputSink {
             permit: self.permit.clone(),
             retired: self.retired.clone(),
             context: self.context.clone(),
+            receipt: Arc::clone(&self.receipt),
         })
     }
 }
@@ -237,7 +241,8 @@ pub enum JsCmd {
         reply: Sender<Result<(), String>>,
         permit: UiInputPermit,
         retired: Arc<AtomicBool>,
-        context: ExecutionContext,
+        context: Option<ExecutionContext>,
+        receipt: Arc<Mutex<Option<InputDispatchReceipt>>>,
     },
     /// Reflect a real control transport attachment in the desktop dashboard.
     ControlAttached(bool),
@@ -588,16 +593,18 @@ impl HostDriver for LiveBridge {
         let deadline = Instant::now() + Duration::from_secs(5);
         let permit = UiInputPermit::until(deadline);
         #[cfg(feature = "devtools")]
-        let trace = context
-            .filter(|_| self.framework == "redux" && self.profile == "debug")
-            .map(|context| (context, InputTraceLifetime::default()));
+        let lifetime = InputTraceLifetime::default();
         #[cfg(feature = "devtools")]
-        let sink = trace.as_ref().map(|(context, lifetime)| {
+        let receipt = Arc::new(Mutex::new(None));
+        #[cfg(feature = "devtools")]
+        let sink = context.map(|context| {
             Arc::new(TracedInputSink {
                 queue: self.js_tx.clone(),
                 permit: permit.clone(),
-                retired: lifetime.0.clone(),
-                context: (*context).clone(),
+                retired: Arc::clone(&lifetime.0),
+                context: (self.framework == "redux" && self.profile == "debug")
+                    .then(|| context.clone()),
+                receipt: Arc::clone(&receipt),
             }) as Arc<dyn UiEventSink>
         });
         #[cfg(not(feature = "devtools"))]
@@ -634,9 +641,13 @@ impl HostDriver for LiveBridge {
             framework_flushed = true;
         }
 
+        #[cfg(feature = "devtools")]
+        let receipt = receipt.lock().take();
+        #[cfg(not(feature = "devtools"))]
+        let receipt: Option<cavetto_spidermonkey::InputDispatchReceipt> = None;
         let (target_rev, target_gen, scene_committed) = {
             let g = self.shared.0.lock();
-            let rev = g.scene.revision();
+            let rev = receipt.map_or_else(|| g.scene.revision(), |result| result.scene_revision);
             (rev, g.generation, rev > rev_before)
         };
 
@@ -660,7 +671,7 @@ impl HostDriver for LiveBridge {
         g.host_input_seq += 1;
         let seq = g.host_input_seq;
         *self.recording_input.lock() = Some((seq, dispatch.delivered_events));
-        let rev_after = g.scene.revision();
+        let rev_after = receipt.map_or_else(|| g.scene.revision(), |result| result.scene_revision);
         let frame_after = g.frame_seq;
         // None is an explicit loss of focus. Never restore an older frame's focus here.
         let focus_after = dispatch.focus_node_id;
@@ -676,7 +687,7 @@ impl HostDriver for LiveBridge {
             routed_node_id: dispatch.routed_node_id,
             routed_public_id: dispatch.routed_public_id,
             event_dispatched: true,
-            listener_invoked: dispatch.listener_invoked,
+            listener_invoked: receipt.map_or(dispatch.listener_invoked, |result| result.consumed),
             focus_node_id: focus_after,
             framework_flushed,
             scene_committed,

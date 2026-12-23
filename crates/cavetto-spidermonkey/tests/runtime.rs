@@ -86,6 +86,54 @@ fn click(text: &str) -> HostEvent {
     }
 }
 
+#[test]
+fn input_receipt_tracks_consumption_and_the_completed_turn_scene() -> Result<(), String> {
+    const SOURCE: &str = r#"
+        cavettoEmit(JSON.stringify([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "text", "", "before"],
+            ["insert", 1, 2, null],
+            ["event", 2, "click", true]
+        ]));
+        globalThis.__cavettoTakeDependencyCalls = () => "[]";
+        globalThis.__cavettoDispatchEvent = ([event]) => {
+            if (event.text === "uncertain") return { consumed: true };
+            if (event.text !== "consume") return false;
+            Promise.resolve().then(() => {
+                cavettoEmit(JSON.stringify([["text", 2, "committed"]]));
+            });
+            return true;
+        };
+    "#;
+    let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(2))?;
+    let target = runtime.activate(bundle("org.example.dispatch-receipt", SOURCE), &[])?;
+    let before = runtime.scene(target)?.revision();
+    let mut event = click("drop");
+    event.scene_revision = before;
+    let rejected = runtime.dispatch_with_receipt(target, &[event.clone()])?;
+    assert!(!rejected.consumed);
+    assert_eq!(rejected.scene_revision, before);
+    event.text = Some("uncertain".into());
+    assert!(!runtime.dispatch_with_receipt(target, &[event.clone()])?.consumed);
+    event.text = Some("consume".into());
+    let accepted = runtime.dispatch_with_receipt(target, &[event.clone()])?;
+    assert!(accepted.consumed);
+    assert!(accepted.scene_revision > before);
+    assert_eq!(accepted.scene_revision, runtime.scene(target)?.revision());
+    assert_eq!(runtime.scene(target)?.text_content(2), "committed");
+    assert!(runtime.dispatch_with_receipt(target, &[event.clone()]).is_err());
+    #[cfg(feature = "devtools")]
+    {
+        event.scene_revision = accepted.scene_revision;
+        let (calls, traced) = runtime.dispatch_with_dependency_receipt(target, &[event])?;
+        assert_eq!(calls, ["[]", "[]"]);
+        assert!(traced.consumed);
+        assert_eq!(traced.scene_revision, runtime.scene(target)?.revision());
+    }
+    Ok(())
+}
+
 fn picker_requires_a_direct_and_live_activation(
     core: &mut Runtime,
     protected: &std::path::Path,

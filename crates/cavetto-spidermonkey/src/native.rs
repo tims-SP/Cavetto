@@ -59,6 +59,15 @@ pub struct Target {
     generation: u64,
 }
 
+/// Consumption and committed Scene revision from one completed application turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputDispatchReceipt {
+    /// The JavaScript dispatch entry explicitly reported that a listener ran.
+    pub consumed: bool,
+    /// The logical Scene revision after this turn and its pending jobs committed.
+    pub scene_revision: u64,
+}
+
 pub(super) struct Host {
     pub(super) gc_heap_bytes: u32,
     execution: Execution,
@@ -1316,6 +1325,18 @@ impl Runtime {
 
     /// Synchronous headless entry point. Do not block a UI thread on JS.
     pub fn dispatch(&mut self, target: Target, events: &[HostEvent]) -> Result<(), String> {
+        self.dispatch_with_receipt(target, events).map(|_| ())
+    }
+
+    /// Dispatch input and report consumption with the Scene revision from its turn.
+    ///
+    /// # Errors
+    /// Rejects stale or closed targets, invalid events and failed worker turns.
+    pub fn dispatch_with_receipt(
+        &mut self,
+        target: Target,
+        events: &[HostEvent],
+    ) -> Result<InputDispatchReceipt, String> {
         self.scene(target)?;
         self.lookup_mut(target)?.dispatch(events)
     }
@@ -1328,9 +1349,29 @@ impl Runtime {
         target: Target,
         events: &[HostEvent],
     ) -> Result<[String; 2], String> {
+        self.dispatch_with_dependency_receipt(target, events)
+            .map(|(calls, _)| calls)
+    }
+
+    /// Return synchronous dependency calls and the receipt from the same input turn.
+    ///
+    /// # Errors
+    /// Rejects invalid events, failed worker turns and malformed internal replies.
+    #[cfg(feature = "devtools")]
+    pub fn dispatch_with_dependency_receipt(
+        &mut self,
+        target: Target,
+        events: &[HostEvent],
+    ) -> Result<([String; 2], InputDispatchReceipt), String> {
         let payload = encode_events(self.scene(target)?, events)?;
         let result = self.turn(target, Input::DependencyEvents(payload))?;
-        serde_json::from_str(&result).map_err(|error| error.to_string())
+        let (calls, consumed) =
+            serde_json::from_str(&result).map_err(|error| error.to_string())?;
+        let receipt = InputDispatchReceipt {
+            consumed,
+            scene_revision: self.scene(target)?.revision(),
+        };
+        Ok((calls, receipt))
     }
 
     /// Execute one benchmark step in the live standalone benchmark bundle (`__cavettoDispatchEvent`).
@@ -1499,13 +1540,18 @@ impl Instance {
         serde_json::from_str(&self.receive(start)?).map_err(|e| e.to_string())
     }
 
-    fn dispatch(&mut self, events: &[HostEvent]) -> Result<(), String> {
-        if events.is_empty() {
-            return Ok(());
-        }
-        let payload = encode_events(&self.scene, events)?;
-        let start = self.send(Input::Events(payload))?;
-        self.receive(start).map(|_| ())
+    fn dispatch(&mut self, events: &[HostEvent]) -> Result<InputDispatchReceipt, String> {
+        let consumed = if events.is_empty() {
+            false
+        } else {
+            let payload = encode_events(&self.scene, events)?;
+            let start = self.send(Input::Events(payload))?;
+            self.receive(start)? == "true"
+        };
+        Ok(InputDispatchReceipt {
+            consumed,
+            scene_revision: self.scene.revision(),
+        })
     }
 
     fn send_message(&mut self, data: &serde_json::Value) -> Result<Instant, String> {

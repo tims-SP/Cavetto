@@ -1045,7 +1045,13 @@ pub(super) fn run(
                     &payload,
                     result.handle_mut(),
                 )?;
-                Ok(String::new())
+                #[cfg(not(target_os = "wasi"))]
+                let consumed = result.get().is_boolean() && result.get().to_boolean();
+                #[cfg(not(target_os = "wasi"))]
+                let reply = consumed.to_string();
+                #[cfg(target_os = "wasi")]
+                let reply = String::new();
+                Ok(reply)
             }
             #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
             Input::DependencyEvents(payload) => {
@@ -1054,9 +1060,11 @@ pub(super) fn run(
                 call(cx, global, c"__cavettoTakeDependencyCalls", "null", result.handle_mut())?;
                 let before = value_string(cx, result.handle())?;
                 call(cx, global, c"__cavettoDispatchEvent", &payload, result.handle_mut())?;
+                let consumed = result.get().is_boolean() && result.get().to_boolean();
                 call(cx, global, c"__cavettoTakeDependencyCalls", "null", result.handle_mut())?;
                 let synchronous = value_string(cx, result.handle())?;
-                serde_json::to_string(&[before, synchronous]).map_err(|error| error.to_string())
+                serde_json::to_string(&([before, synchronous], consumed))
+                    .map_err(|error| error.to_string())
             }
             #[cfg(feature = "devtools")]
             Input::Evaluate { source, url } => {

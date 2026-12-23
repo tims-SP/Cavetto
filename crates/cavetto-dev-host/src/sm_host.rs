@@ -620,24 +620,35 @@ impl App {
                 permit,
                 retired,
                 context,
+                receipt,
             } => {
-                let consume = self.dependency.lock().clone().filter(|_| self.workspace.is_none());
-                if let Some(consume) = consume {
+                if self.workspace.is_none() {
+                    let consume = context.as_ref().and_then(|context| {
+                        self.dependency.lock().clone().map(|consume| (context, consume))
+                    });
                     let out = if generation != self.generation {
                         self.shared.0.lock().stale_dispatches += 1;
                         Err("stale input generation".into())
                     } else {
                         let started = Instant::now();
-                        let result = self.core.dispatch_with_dependency_calls(self.target, &events)
-                            .and_then(|[before, during]| {
+                        let result = (|| {
+                            let completed = if let Some((context, consume)) = consume {
+                                let ([before, during], completed) =
+                                    self.core.dispatch_with_dependency_receipt(self.target, &events)?;
                                 self.resolve_dependencies(&consume, &before, || None)?;
                                 self.resolve_dependencies(&consume, &during, || {
                                     (!permit.expired()
                                         && !retired.load(std::sync::atomic::Ordering::Acquire))
-                                        .then_some(&context)
+                                        .then_some(context)
                                 })?;
-                                self.publish(Some(started))
-                            });
+                                completed
+                            } else {
+                                self.core.dispatch_with_receipt(self.target, &events)?
+                            };
+                            self.publish(Some(started))?;
+                            *receipt.lock() = Some(completed);
+                            Ok(())
+                        })();
                         if result.is_err() {
                             self.shared.0.lock().failed_dispatches += 1;
                         }
