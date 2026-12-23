@@ -8,7 +8,13 @@ import javax.tools.ToolProvider;
 
 /**
  * Runs from the repo root with a JDK: java platforms/mobile/cavetto-dev-host/tests/DocumentPickerLifecycleTest.java
- * The fixture runs the production callbacks and substitutes the Android and JNI boundaries.
+ * The fixture compiles the production Java callbacks with Android stubs.
+ * It calls dispatch by reflection, replaces registerHost with a no-op, and
+ * records complete calls in a Java ticket table. The JNI bridge and native
+ * Session retirement are outside this fixture.
+ * Pass --cross-instance to run only the Activity rebind. The fixture injects
+ * multi-select into the old Fragment before onCreate. The replacement starts
+ * with production single-select behavior.
  */
 class DocumentPickerLifecycleTest {
     static final String ROOT = "platforms/mobile/cavetto-dev-host/app/src/main/java/app/cavetto/devhost/";
@@ -16,7 +22,7 @@ class DocumentPickerLifecycleTest {
     public static void main(String[] args) throws Exception {
         Path temp = Files.createTempDirectory("cavetto-saf-test-");
         try {
-            run(temp);
+            run(temp, args.length == 1 && args[0].equals("--cross-instance") ? "crossInstance" : "run");
         } finally {
             try (var paths = Files.walk(temp)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
@@ -24,7 +30,7 @@ class DocumentPickerLifecycleTest {
         }
     }
 
-    static void run(Path temp) throws Exception {
+    static void run(Path temp, String scenario) throws Exception {
         Path files = temp.resolve("source");
         Path classes = Files.createDirectory(temp.resolve("classes"));
         Path cache = Files.createDirectory(temp.resolve("cache"));
@@ -47,7 +53,7 @@ class DocumentPickerLifecycleTest {
             throw new AssertionError("Picker fixture did not compile");
         try (var loader = new URLClassLoader(new java.net.URL[]{classes.toUri().toURL()})) {
             try {
-                loader.loadClass("app.cavetto.devhost.PickerChecks").getMethod("run", Path.class).invoke(null, cache);
+                loader.loadClass("app.cavetto.devhost.PickerChecks").getMethod(scenario, Path.class).invoke(null, cache);
             } catch (InvocationTargetException failure) {
                 throw new AssertionError("Picker lifecycle", failure.getCause());
             }
@@ -73,6 +79,7 @@ class DocumentPickerLifecycleTest {
             public class Activity {
                 public static final int RESULT_OK = -1, RESULT_CANCELED = 0;
                 public Fragment picker;
+                public java.util.function.Consumer<Fragment> beforePickerCreate = fragment -> {};
                 private final File cache;
                 public java.util.function.Predicate<android.net.Uri> canRead = uri -> false;
                 public int checkUriPermission(android.net.Uri uri, int pid, int uid, int mode) {
@@ -121,6 +128,7 @@ class DocumentPickerLifecycleTest {
                 public void commitNow() {
                     added.activity = activity;
                     activity.picker = added;
+                    activity.beforePickerCreate.accept(added);
                     added.onCreate(null);
                 }
                 public FragmentManager remove(Fragment fragment) { return this; }
@@ -332,6 +340,79 @@ class DocumentPickerLifecycleTest {
                 check(bad.status == DocumentPickerResult.Status.FAILED && bad.documents.isEmpty(),
                       "malformed ClipData fell back to getData");
                 System.out.println("PASS controlled SAF batch receipts, grants, order and late returns");
+            }
+            static void injectMultiSelect(Fragment fragment) {
+                // This is a fixture-only mode: production dispatch can open only a single selector.
+                try {
+                    var receipt = DocumentPickerSession.class.getDeclaredField("resultReceipt");
+                    receipt.setAccessible(true);
+                    receipt.set(fragment, new DocumentPickerResult(true));
+                } catch (ReflectiveOperationException failure) {
+                    throw new AssertionError("could not inject multi-select before onCreate", failure);
+                }
+            }
+            public static void crossInstance(Path cache) throws Exception {
+                Path oldCache = Files.createDirectory(cache.resolve("old"));
+                Activity previous = new Activity(oldCache.toFile());
+                previous.beforePickerCreate = PickerChecks::injectMultiSelect;
+                DocumentPickerSession.attach(previous);
+                Fragment old = begin(previous, 101);
+                check(old.launchedIntent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false),
+                      "test did not launch the old request in multi-select mode");
+
+                Path newCache = Files.createDirectory(cache.resolve("new"));
+                Activity replacement = new Activity(newCache.toFile());
+                DocumentPickerSession.attach(replacement);
+                check(take(101).path() == null && !pending.contains(101L) && receipts.isEmpty(),
+                      "retirement must cancel the original ticket once, with no path");
+                Fragment current = begin(replacement, 102);
+                check(!current.launchedIntent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false),
+                      "the replacement's ordinary selector inherited multi-select mode");
+
+                int[] oldPayloadReads = {0};
+                Intent late = new Intent("old multi-select") {
+                    @Override public ClipData getClipData() {
+                        oldPayloadReads[0]++;
+                        return super.getClipData();
+                    }
+                    @Override public Uri getData() {
+                        oldPayloadReads[0]++;
+                        return super.getData();
+                    }
+                };
+                late.setClipData(new ClipData(new ClipData.Item(new Uri()), new ClipData.Item(new Uri())));
+                old.onActivityResult(1, Activity.RESULT_OK, late);
+                old.onActivityResult(1, Activity.RESULT_OK, late);
+                old.onActivityResult(1, Activity.RESULT_CANCELED, null);
+                old.onDestroy();
+                dispatch(101, false);
+                check(oldPayloadReads[0] == 0 && receipts.isEmpty() && pending.contains(102L),
+                      "late multi-select touched its payload, delivered a receipt, or consumed the new ticket");
+                check(Files.notExists(oldCache.resolve("cavetto-saf"))
+                      && Files.notExists(newCache.resolve("cavetto-saf")), "late multi-select staged a file");
+                System.out.println("PASS old multi-select retired: one cancellation, zero late receipts or reads");
+
+                current.onActivityResult(1, Activity.RESULT_OK, new Intent("new single-select").setData(new Uri()));
+                try {
+                    check(ContentResolver.reading.await(2, TimeUnit.SECONDS), "the new selection did not start copying");
+                    old.onActivityResult(1, Activity.RESULT_OK, late);
+                    current.onActivityResult(1, Activity.RESULT_CANCELED, null);
+                    check(oldPayloadReads[0] == 0 && pending.contains(102L) && receipts.isEmpty(),
+                          "duplicate callbacks interfered with the new copy");
+                } finally {
+                    ContentResolver.resume.countDown();
+                }
+                Receipt accepted = take(102);
+                Path selected = Path.of(accepted.path());
+                check(selected.startsWith(newCache.resolve("cavetto-saf"))
+                      && Files.readString(selected).equals("next document"),
+                      "the replacement did not receive its own single file");
+                current.onActivityResult(1, Activity.RESULT_OK, new Intent("duplicate").setData(new Uri()));
+                dispatch(102, false);
+                check(!pending.contains(102L) && receipts.isEmpty()
+                      && Files.notExists(selected) && Files.notExists(selected.getParent()),
+                      "the replacement delivered twice or failed to release its allocation");
+                System.out.println("PASS replacement single-select: one correct receipt and clean release");
             }
             public static void run(Path cache) throws Exception {
                 batchReceipts(cache);
