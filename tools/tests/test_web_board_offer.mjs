@@ -39,6 +39,9 @@ const scope = {
   performance, board, boardUnavailable: false, picker: null, receipt: null, snapshot: null,
   task: null, importTask: null, remote: null, active: 2, status: "", builtinAccess, FOLDERS: {documents: "Documents"},
   importStatus: "", recentImport: null, importExtensions: [], fileManagerNames: () => [],
+  // Mirror the host's initial Files storage summary and unbound file preview.
+  filesStorage: undefined, filesStorageError: undefined,
+  filesRead: undefined, filesFrame: undefined,
   entries: new Map(articles.map(reader => [reader.id, {reader}])),
   boardDocumentOperation: (current, change) => JSON.parse(changeBoardDocument(JSON.stringify(current), change)),
   library: {
