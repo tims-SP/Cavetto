@@ -6,9 +6,7 @@ mod access;
 mod resource_confirmation;
 use super::{BundleSource, Runtime, Target, Workspace};
 use access::Selection;
-use crate::desktop::managed::{ManagedApp, ManagedAppExit, RetiredLaunch};
-#[cfg(unix)]
-use crate::desktop::managed::ManagedLaunch;
+use crate::desktop::managed::{ManagedApp, ManagedAppExit, ManagedLaunch, RetiredLaunch};
 #[cfg(unix)]
 use cavetto_core::tasks::TaskId;
 use cavetto_core::{
@@ -18,7 +16,9 @@ use cavetto_core::{
 };
 use resource_confirmation::{Registration, ResourceConfirmation, ResourceRead};
 use uuid::Uuid;
-use cavetto_foundation::{DesktopContext, DesktopRequest, FeedRequest, InstalledSummary};
+use cavetto_foundation::{
+    DesktopContext, DesktopRequest, FeedRequest, InstalledSummary, ProviderAccessRequest,
+};
 #[cfg(unix)]
 use cavetto_foundation::RegisteredSave;
 use cavetto_scene_mutation::contract::HostEvent;
@@ -288,6 +288,14 @@ mod resource_request_tests {
     }
 }
 
+#[derive(Clone)]
+struct ManagedSaveReview {
+    caller_app: String,
+    caller: ManagedLaunch,
+    provider_app: String,
+    provider: ManagedLaunch,
+}
+
 pub(super) struct Desktop {
     profile: Option<PathBuf>,
     context: DesktopContext,
@@ -299,6 +307,7 @@ pub(super) struct Desktop {
     next_scan: Instant,
     children: BTreeMap<Option<String>, DesktopChild>,
     retired_children: BTreeMap<String, RetiredLaunch>,
+    managed_save_review: Option<ManagedSaveReview>,
     #[cfg(unix)]
     #[allow(dead_code, reason = "The original Save request owner is wired separately.")]
     pending_registered_save: Option<PendingRegisteredSave>,
@@ -324,7 +333,7 @@ impl Desktop {
         task: &TaskId,
         current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
     ) -> io::Result<()> {
-        self.registered_task_child(app, registered)?
+        self.registered_child(app, registered)?
             .begin_task_binding(task, current_approval)
     }
 
@@ -337,7 +346,7 @@ impl Desktop {
         task: &TaskId,
         current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
     ) -> io::Result<Option<()>> {
-        self.registered_task_child(app, registered)?
+        self.registered_child(app, registered)?
             .poll_task_binding(task, current_approval)
     }
 
@@ -358,22 +367,6 @@ impl Desktop {
         Some(proof)
     }
 
-    fn registered_task_child(
-        &mut self,
-        app: &str,
-        registered: &ManagedLaunch,
-    ) -> io::Result<&mut ManagedApp> {
-        let denied = || {
-            io::Error::new(io::ErrorKind::PermissionDenied, "managed launch changed")
-        };
-        let Some(DesktopChild::Installed(child)) = self.children.get_mut(&Some(app.to_owned())) else {
-            return Err(denied());
-        };
-        if !child.live_launch()?.is_some_and(|live| live.same_launch(registered)) {
-            return Err(denied());
-        }
-        Ok(child)
-    }
 }
 
 #[cfg(unix)]
@@ -420,7 +413,7 @@ impl Desktop {
         if self.pending_registered_save.is_some() {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        self.registered_task_child(app, launch)?;
+        self.registered_child(app, launch)?;
         let binding = workspace
             .bind_registered_save(launch.clone(), task, &verify_live)
             .ok_or(io::ErrorKind::PermissionDenied)?;
@@ -461,7 +454,7 @@ impl Desktop {
                 Ok(None)
             }
             Some(()) => {
-                self.registered_task_child(&pending.app, launch)?;
+                self.registered_child(&pending.app, launch)?;
                 pending.read_approval(workspace, launch, task, &verify_live)
                     .ok_or(io::ErrorKind::PermissionDenied)?;
                 consume(workspace, &pending.binding, task).map(Some)
@@ -507,6 +500,7 @@ impl Desktop {
             next_scan: Instant::now(),
             children: BTreeMap::new(),
             retired_children: BTreeMap::new(),
+            managed_save_review: None,
             #[cfg(unix)]
             pending_registered_save: None,
             next_poll: Instant::now(),
@@ -603,7 +597,9 @@ impl Desktop {
             DesktopRequest::Books(request) => workspace.apply_books_update_request(rt, request),
             #[cfg(target_os = "android")]
             DesktopRequest::AndroidImagesCamera(request) => workspace.apply_android_images_camera_update(rt, request),
-            DesktopRequest::ProviderAccess(request) => workspace.apply_provider_access(rt, request),
+            DesktopRequest::ProviderAccess(request) => {
+                self.dispatch_provider_access(workspace, rt, request)
+            }
         };
         if result.is_err() {
             self.next_scan = Instant::now();
@@ -673,6 +669,83 @@ impl Desktop {
             self.resource_target = None;
         }
         result
+    }
+
+    fn dispatch_provider_access(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        request: ProviderAccessRequest,
+    ) -> Result<(), String> {
+        if request.capability() != "save" {
+            return workspace.apply_provider_access(rt, request);
+        }
+        if !request.allow() {
+            workspace.apply_provider_access(rt, request)?;
+            self.managed_save_review = None;
+            return Ok(());
+        }
+
+        let managed = [request.caller(), request.provider()].iter().any(|app| {
+            matches!(self.children.get(&Some((*app).to_owned())), Some(DesktopChild::Installed(_)))
+        });
+        if !request.confirms_save() {
+            let review = if managed {
+                Some(ManagedSaveReview {
+                    caller_app: request.caller().to_owned(),
+                    caller: self.managed_review_launch(request.caller())?,
+                    provider_app: request.provider().to_owned(),
+                    provider: self.managed_review_launch(request.provider())?,
+                })
+            } else {
+                None
+            };
+            workspace.apply_provider_access(rt, request)?;
+            self.managed_save_review = review;
+            return Ok(());
+        }
+
+        let Some(review) = self.managed_save_review.clone() else {
+            if managed {
+                return Err("Review the Save connection with its current managed launches.".into());
+            }
+            return workspace.apply_provider_access(rt, request);
+        };
+        workspace.confirm_save_with_live_subjects(rt, request, |caller, provider| {
+            self.registered_child(&review.caller_app, &review.caller)?
+                .require_live_subject(caller)?;
+            self.registered_child(&review.provider_app, &review.provider)?
+                .require_live_subject(provider)
+        })?;
+        self.managed_save_review = None;
+        Ok(())
+    }
+
+    fn managed_review_launch(&mut self, app: &str) -> Result<ManagedLaunch, String> {
+        let Some(DesktopChild::Installed(child)) = self.children.get_mut(&Some(app.to_owned())) else {
+            return Err("No matching live managed launch for this Save review.".into());
+        };
+        child
+            .live_launch()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "No matching live managed launch for this Save review.".into())
+    }
+
+    fn registered_child(
+        &mut self,
+        app: &str,
+        registered: &ManagedLaunch,
+    ) -> io::Result<&mut ManagedApp> {
+        let denied = || {
+            io::Error::new(io::ErrorKind::PermissionDenied, "managed launch changed")
+        };
+        let Some(DesktopChild::Installed(child)) = self.children.get_mut(&Some(app.to_owned())) else {
+            return Err(denied());
+        };
+        if !child.live_launch()?.is_some_and(|live| live.same_launch(registered)) {
+            return Err(denied());
+        }
+        Ok(child)
     }
 
     /// Merge public verified rows with this host's own child handles. Nothing
