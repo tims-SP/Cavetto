@@ -10,7 +10,7 @@ interface ImportProps {
   id: Library;
   candidates: ReturnType<typeof createImportCursor>;
   available: boolean;
-  onImport: () => void;
+  onImport?: (() => void) | undefined;
 }
 
 export function MediaImport(props: ImportProps) {
@@ -66,7 +66,8 @@ export function MediaImport(props: ImportProps) {
           <Action id={props.id + "-file-next"} compact quiet onClick={() => props.candidates.move(1)}>Next file</Action>
         </Show>
         <Show when={!browse() && props.candidates.item()}>
-          <Action id={props.id + "-import"} primary onClick={props.onImport}>{title()}</Action>
+          <Action id={props.id + "-import"} primary disabled={!props.onImport}
+            onClick={() => props.onImport?.()}>{title()}</Action>
         </Show>
       </row>
       <Show when={browse()}>

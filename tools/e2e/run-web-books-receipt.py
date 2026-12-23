@@ -14,17 +14,28 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = "http://127.0.0.1/"
 OPEN = r"""
-async ({bundle, backend, deny}) => {
-  const {foundation, openLibrary} = await import("/cavetto-foundation.js");
+async ({bundle, backend, deny, importFormats}) => {
+  const {foundation, openLibrary, bookRenderedContext} = await import("/cavetto-foundation.js");
   const lib = window.lib = await openLibrary();
   if (lib.backend !== backend) throw Error("Wrong storage backend");
-  if (deny === undefined) await lib.writeHome("Pages.txt", new TextEncoder().encode("North\nSouth\n"));
+  const bytes = new TextEncoder();
+  if (importFormats) {
+    for (const [path, text] of Object.entries(importFormats)) await lib.writeHome(path, bytes.encode(text));
+    const original = {id:"a".repeat(16), revision:"a".repeat(64),
+      name:"Imports/Already Shelved.epub", title:"Previously saved book", author:"",
+      passages:["An earlier passage", "The existing passage"], chapters:[[0,"The chapter"]]};
+    original.context = await bookRenderedContext(original);
+    await lib.store("books.json", {shelf:[original], current:original.id, positions:{[original.id]:1},
+      bookmarks:{}, annotations:{}, excerpts:[], status:"", receipt:null});
+  } else if (deny === undefined) await lib.writeHome("Pages.txt", bytes.encode("North\nSouth\n"));
 
-  const audit = window.audit = {denied:[], writes:[]};
-  function watch(proto, method, key, write) {
+  const audit = window.audit = {denied:[], writes:[], homeReads:[]};
+  function watch(proto, method, key, write, homeRead) {
     const original = proto[method];
     proto[method] = function(...args) {
-      const name = String(key(this, args)).split("/").pop();
+      const path = String(key(this, args));
+      const name = path.split("/").pop();
+      if (homeRead?.(this)) audit.homeReads.push(path);
       if (write && /^(books.*\.json|excerpt-.*\.md)$/.test(name)) audit.writes.push(name);
       if ((write && window.failIndex && name === "books.json") || (!write && deny && name.endsWith(deny))) {
         audit.denied.push(name);
@@ -34,13 +45,14 @@ async ({bundle, backend, deny}) => {
     };
   }
   if (backend === "OPFS") {
-    watch(FileSystemFileHandle.prototype, "getFile", file => file.name, false);
+    watch(FileSystemFileHandle.prototype, "getFile", file => file.name, false, () => true);
     watch(FileSystemFileHandle.prototype, "createWritable", file => file.name, true);
     watch(FileSystemDirectoryHandle.prototype, "removeEntry", (_, args) => args[0], true);
   } else {
     for (const method of ["get", "put", "add", "delete"]) {
       const slot = method === "put" || method === "add" ? 1 : 0;
-      watch(IDBObjectStore.prototype, method, (_, args) => args[slot], method !== "get");
+      watch(IDBObjectStore.prototype, method, (_, args) => args[slot], method !== "get",
+        table => method === "get" && table.name === "files");
     }
   }
 
@@ -72,9 +84,15 @@ async ({bundle, backend, deny}) => {
     return {initial:result(), fitsMailbox:() => true, close:() => frame.remove(), dispatch(input) {
       if (input.message) {
         if (input.message.type === "state") window.booksState = input.message.value;
+        if (input.message.type === "drain" && window.pendingImport) {
+          const path = window.pendingImport;
+          window.pendingImport = null;
+          return result(JSON.stringify({action:"books_import", path}));
+        }
         return result(vm.__cavettoReceive(input.message));
       }
       for (const event of input) {
+        if (window.pendingImport) continue; // A direct request bypasses only the compiled button.
         if (!vm.__cavettoDispatchEvent({publicId:event.public_id, eventType:"click"})) throw Error(event.public_id);
       }
       return result();
@@ -87,6 +105,11 @@ async ({bundle, backend, deny}) => {
   window.click = async (id, owner = 6) => {
     turn = await host.dispatch([{scene_revision:turn.revision, target_node_id:owner * 2**32 + 1,
       phase:"target", event_type:"click", public_id:id}]);
+  };
+  window.requestImport = async path => {
+    window.pendingImport = path;
+    await click("book-import");
+    return booksState;
   };
   await click("nav-books", 0);
   return window.booksState;
@@ -229,6 +252,45 @@ def exercise(browser, bundle, backend):
     print(backend, "PASS denied Markdown, denied private index, failed index commit and read-only recovery")
 
 
+def exercise_import_formats(browser, bundle, backend):
+    epub = "Imports/Unread.EPUB"
+    original = "Imports/Already Shelved.epub"
+    marker = "Unsupported synthetic bytes"
+    supported = {"Imports/Plain.txt": "Plain paragraph", "Imports/Markup.md": "# Markdown heading",
+                 "Imports/Page.htm": "<p>HTML paragraph</p>"}
+    with browser.new_context() as context:
+        context.route("**/*", serve)
+        if backend == "IndexedDB":
+            context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
+        page = context.new_page()
+        page.goto(ORIGIN)
+        state = page.evaluate(OPEN, dict(bundle=bundle, backend=backend,
+                                          importFormats={epub: marker, original: marker, **supported}))
+        assert set(state["available"]) == {epub, original, *supported}, state
+        assert state["current"]["text"] == "The existing passage" and state["current"]["position"] == 1
+        opened = page.evaluate("audit.homeReads.splice(0)")
+        index = page.evaluate("lib.read('books.json')")
+        rejected = page.evaluate("requestImport", epub)
+        direct = page.evaluate("audit.homeReads.splice(0)")
+        assert rejected["status"] == "EPUB import is unavailable in this browser", rejected
+        assert rejected["shelf"] == state["shelf"] and rejected["current"] == state["current"]
+        assert page.evaluate("lib.read('books.json')") == index and page.evaluate("audit.writes") == []
+        expected = ["Plain paragraph", "Markdown heading", "HTML paragraph"]
+        for (path, _), text in zip(supported.items(), expected):
+            imported = page.evaluate("requestImport", path)
+            assert imported["status"] == "Book imported" and imported["current"]["text"] == text, imported
+            assert imported["shelf"][0] == state["shelf"][0]
+        imports = page.evaluate("audit.homeReads.splice(0)")
+        # Check the very same key through readHome so a disconnected counter cannot pass.
+        assert page.evaluate("async path => new TextDecoder().decode(await lib.readHome(path))", epub) == marker
+        positive = page.evaluate("audit.homeReads")
+        assert sum(Path(path).name == Path(epub).name for path in positive) == 1, positive
+        counts = {step: [path for path in reads if path.lower().endswith(".epub")]
+                  for step, reads in (("open", opened), ("direct", direct), ("supported", imports))}
+        assert all(not hits for hits in counts.values()), (backend, counts)
+    print(backend, "PASS zero EPUB reads during Books open, refused request and TXT/Markdown/HTML imports")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
@@ -240,6 +302,7 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=args.executable)
         for backend in ("OPFS", "IndexedDB"):
+            exercise_import_formats(browser, bundle, backend)
             exercise(browser, bundle, backend)
         browser.close()
 
