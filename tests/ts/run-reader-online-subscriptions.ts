@@ -236,6 +236,12 @@ sources([north, south]);
 sources([updated(revoking, 99, "Old grant result"), south]);
 assert.equal(text(offlineBody), "North updated");
 
+// A subsequent revocation must not forget an earlier cancelled refresh.
+sources([cancelling, south]);
+sources([updated(cancelling, 90, "Replayed cancelled result"), south]);
+assert.equal(text(offlineBody), "North updated", "replaying progress must not revive a cancelled refresh");
+assert.equal(text(prefix + "refresh-state"), "No refresh in progress");
+
 click(prefix + "refresh", action("refresh_subscription"));
 const resumed: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-resume"};
 sources([resumed, south]);

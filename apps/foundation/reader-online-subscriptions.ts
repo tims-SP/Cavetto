@@ -103,7 +103,7 @@ function retainContent(current: OnlineSubscriptionSource, previous: OnlineSubscr
 export function mergeOnlineSubscriptions(
   previous: OnlineSubscriptions | undefined,
   input: unknown,
-  retired: ReadonlyMap<string, string>,
+  retired: ReadonlyMap<string, ReadonlySet<string>>,
 ): OnlineSubscriptions {
   const current = readOnlineSubscriptions(input);
   if (!previous) return current;
@@ -118,7 +118,7 @@ export function mergeOnlineSubscriptions(
       if (!before || before.url !== source.url) return source;
       if (source.refresh === "idle") return retainContent(source, before);
       const sameRequest = source.requestId === before.requestId;
-      const retiredRequest = retired.get(source.sourceId) === source.requestId;
+      const retiredRequest = source.requestId !== null && retired.get(source.sourceId)?.has(source.requestId);
       if (source.refresh === "refreshing") {
         return source.authorization !== "authorized" || retiredRequest
           || (sameRequest && before.refresh !== "refreshing") ? before : retainContent(source, before);
