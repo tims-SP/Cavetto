@@ -358,6 +358,7 @@ pub struct CavettoRuntime {
     code_change: Mutex<()>,
     debug_commands: Mutex<()>,
     golden_commands: Mutex<()>,
+    recording_commands: Mutex<()>,
     files: fixtures::Files,
     event_seq: Mutex<u64>,
     observations: Mutex<VecDeque<CachedObservation>>,
@@ -451,6 +452,7 @@ impl CavettoRuntime {
             code_change: Mutex::new(()),
             debug_commands: Mutex::new(()),
             golden_commands: Mutex::new(()),
+            recording_commands: Mutex::new(()),
             files: fixtures::Files::default(),
             event_seq: Mutex::new(0),
             observations: Mutex::new(VecDeque::with_capacity(32)),
@@ -1320,6 +1322,7 @@ impl CavettoRuntime {
                     }
                 }
 
+                let recording_id = self.recording.input_recording_id(&s_snapshot);
                 let ctx = s_snapshot.execution_context(Some(op_id.to_string()));
                 let mut tracker = OperationTracker::begin(
                     Arc::clone(&self.evidence),
@@ -1385,11 +1388,12 @@ impl CavettoRuntime {
                     }
                     payload
                 });
-                if self.recording.is_recording()
-                    && self.host.recording_input_mode() != protocol::RecordingInputMode::Managed
-                {
+                if let Some(recording_id) = recording_id.as_deref().filter(|_| {
+                    self.host.recording_input_mode() != protocol::RecordingInputMode::Managed
+                }) {
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
-                    let _ = self.recording.append_entry(
+                    let _ = self.recording.append_entry_to(
+                        Some(recording_id),
                         &rctx,
                         InputFamily::HostInput,
                         if captured_input.is_some() {ReplayPolicy::Deterministic} else {ReplayPolicy::NonReplayable},
@@ -3756,6 +3760,7 @@ impl CavettoRuntime {
 
             // ── Deterministic Recording & Time-Travel Replay (FTR-DEV-007) ──
             "record.start" => {
+                let _recording = self.recording_commands.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -3816,21 +3821,31 @@ impl CavettoRuntime {
                 }
                 obj.insert("active_interventions".into(), json!(self.intervention.active_intervention_ids(&s.session_id)));
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let rec = self.recording.start_recording(
+                let lease = captured.as_ref().map(|_| protocol::RecordingLease::new(self, &s));
+                if lease.as_ref().is_some_and(|lease| !lease.matches(&self.session.lock())) {
+                    return Err(("PERMISSION_DENIED", "Recording start lease changed or expired".into(), false));
+                }
+                let rec = self.recording.start_recording_with_lease(
                     &ctx,
                     app_id,
                     &art_digest,
                     meta,
                     bundle_bytes.as_deref(),
                     seg_max,
+                    lease.clone(),
                 ).map_err(|e| ("RECORDING_ERROR", e, false))?;
-                if captured.is_some()
-                    && self.host.start_recording_input_capture(&rec.recording_id, &rec.artifact_digest).is_err()
-                {
-                    self.host.clear_recording_input_capture();
-                    self.recording.fail_recording(&ctx, "host_capture_start_failed")
-                        .map_err(|error| ("RECORDING_ERROR",error,false))?;
-                    return Err(("RECORDING_CAPTURE_FAILED", "Input capture could not start; recording finalized incomplete".into(),false));
+                if let Some(lease) = lease {
+                    let still_authorized = lease.matches(&self.session.lock());
+                    let started = still_authorized
+                        && self.host.start_recording_input_capture_with_lease(
+                            &rec.recording_id, &rec.artifact_digest, &lease,
+                        ).is_ok();
+                    if !started || !lease.arm(&self.session.lock()) {
+                        self.host.clear_recording_input_capture();
+                        self.recording.fail_recording(&ctx, "host_capture_start_failed")
+                            .map_err(|error| ("RECORDING_ERROR", error, false))?;
+                        return Err(("RECORDING_CAPTURE_FAILED", "Input capture could not start; recording finalized incomplete".into(), false));
+                    }
                 }
                 Ok((format!("started recording '{}'", rec.recording_id), json!({ "recording": rec }), vec![]))
             }
@@ -3858,6 +3873,7 @@ impl CavettoRuntime {
                 Ok((format!("ingested recording entry {:?}", seq), json!({ "rec_seq": seq }), vec![]))
             }
             "record.stop" => {
+                let _recording = self.recording_commands.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -3868,6 +3884,12 @@ impl CavettoRuntime {
                 let stop_code_revision = self.update_manager.active_code_revision();
                 let recording_id = self.recording.active_recording_id()
                     .ok_or(("RECORDING_ERROR","NO_ACTIVE_RECORDING".into(),false))?;
+                if self.recording.active_lease().is_some_and(|lease| !lease.is_current()) {
+                    self.host.clear_recording_input_capture();
+                    self.recording.fail_recording(&ctx, "recording_lease_revoked")
+                        .map_err(|error| ("RECORDING_ERROR", error, false))?;
+                    return Err(("RECORDING_CAPTURE_FAILED", "Recording lease was revoked; recording finalized incomplete".into(), false));
+                }
                 let mut host_events = if self.host.recording_input_mode() == protocol::RecordingInputMode::Managed {
                     match self.host.stop_recording_input_capture(&recording_id) {
                     Ok(events) => events,
@@ -3907,6 +3929,9 @@ impl CavettoRuntime {
                 let finalized = self.recording.stop_recording_with_capture(&ctx, Some((s.lease_epoch, stop_code_revision)));
                 self.host.clear_recording_input_capture();
                 let rec = finalized.map_err(|e| ("RECORDING_ERROR", e, false))?;
+                if rec.manifest["partial_reason"] == "recording_lease_revoked" {
+                    return Err(("RECORDING_CAPTURE_FAILED", "Recording lease was revoked; recording finalized incomplete".into(), false));
+                }
                 Ok((format!("stopped recording '{}' ({})", rec.recording_id, rec.completeness), json!({ "recording": rec }), vec![]))
             }
             "record.list" => {
@@ -5674,6 +5699,7 @@ mod tests {
         managed_capture: bool,
         capture_active: Mutex<bool>,
         capture_entries: Mutex<Vec<Value>>,
+        on_capture_start: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         capture_start_failure: bool,
         capture_stop_failure: bool,
     }
@@ -5721,6 +5747,7 @@ mod tests {
                 managed_capture: false,
                 capture_active: Mutex::new(false),
                 capture_entries: Mutex::new(Vec::new()),
+                on_capture_start: Mutex::new(None),
                 capture_start_failure: false,
                 capture_stop_failure: false,
             }
@@ -5734,6 +5761,19 @@ mod tests {
             *self.capture_active.lock() = true;
             if self.capture_start_failure { return Err("start fence unavailable".into()); }
             Ok(protocol::RecordingInputMode::Managed)
+        }
+        fn start_recording_input_capture_with_lease(
+            &self,
+            id: &str,
+            digest: &str,
+            lease: &protocol::RecordingLease,
+        ) -> Result<protocol::RecordingInputMode, String> {
+            assert!(!lease.is_current(), "capture must remain unarmed before the start fence");
+            let started = self.start_recording_input_capture(id, digest);
+            if let Some(on_start) = self.on_capture_start.lock().take() {
+                on_start();
+            }
+            started
         }
         fn recording_input_mode(&self) -> protocol::RecordingInputMode {
             if *self.capture_active.lock() {protocol::RecordingInputMode::Managed}
@@ -7066,6 +7106,87 @@ mod tests {
         let entries=inspected["data"]["entries"].as_array().unwrap();assert_eq!(entries.len(),2);
         assert_eq!(entries[0]["origin_actor"],"user");assert_eq!(entries[1]["origin_actor"],"agent");
         assert!(!*host.capture_active.lock());
+    }
+
+    #[test]
+    fn explicit_recording_cannot_drain_inputs_after_lease_replacement_or_expiry() {
+        for expired in [false, true] {
+            let host = Arc::new(managed_recording_host());
+            let (_dir, rt) = make_runtime_with_host(host.clone());
+            let call = |principal: &str, epoch, method: &str, params| {
+                rt.handle_request(RuntimeRequest {
+                    request_id: Uuid::new_v4().to_string(),
+                    principal_id: principal.into(),
+                    lease_epoch: epoch,
+                    method: method.into(),
+                    params,
+                })
+            };
+            let acquire = |principal, role| {
+                let response = call(principal, None, "session.lease.acquire", json!({"role":role}));
+                assert_eq!(response["ok"], true, "{response}");
+                response["data"]["lease_epoch"].as_u64()
+            };
+            let epoch = acquire("first", "controller");
+            let started = call("first", epoch, "record.start", json!({"captureSource":true}));
+            assert_eq!(started["ok"], true, "{started}");
+            let id = started["data"]["recording"]["recording_id"].as_str().unwrap();
+            *host.capture_entries.lock() = vec![json!({
+                "family":"host_input", "replay_policy":"deterministic", "origin_actor":"user",
+                "payload":{"events":[{"event_type":"click"}]}, "expected_scene_rev":2
+            })];
+
+            if expired {
+                rt.session.lock().lease_expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+                assert_eq!(call("first", epoch, "record.stop", json!({}))["error"]["code"], "PERMISSION_DENIED");
+            }
+            let next = acquire("next", "owner");
+            assert_ne!(epoch, next);
+            let stopped = call("next", next, "record.stop", json!({}));
+            assert_eq!(stopped["error"]["code"], "RECORDING_CAPTURE_FAILED", "{stopped}");
+            assert!(!*host.capture_active.lock());
+            let (manifest, entries, _) = rt.recording.load_recording_entries(id).unwrap();
+            assert_eq!(manifest.completeness, "incomplete");
+            assert_eq!(manifest.last_rec_seq, 0);
+            assert!(entries.is_empty());
+
+            host.capture_entries.lock().clear();
+            let fresh = call("next", next, "record.start", json!({"captureSource":true}));
+            assert_eq!(fresh["ok"], true, "{fresh}");
+            let normal = call("next", next, "record.stop", json!({}));
+            assert_eq!(normal["data"]["recording"]["completeness"], "complete", "{normal}");
+        }
+    }
+
+    #[test]
+    fn explicit_recording_does_not_arm_when_lease_changes_during_host_start() {
+        let host = Arc::new(managed_recording_host());
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let request = |principal: &str, epoch, method: &str, params| RuntimeRequest {
+            request_id: Uuid::new_v4().to_string(),
+            principal_id: principal.into(),
+            lease_epoch: epoch,
+            method: method.into(),
+            params,
+        };
+        let first = rt.handle_request(request("first", None, "session.lease.acquire", json!({})));
+        let first_epoch = first["data"]["lease_epoch"].as_u64().unwrap();
+        let weak = Arc::downgrade(&rt);
+        let replacement = request("next", None, "session.lease.acquire", json!({"role":"owner"}));
+        *host.on_capture_start.lock() = Some(Box::new(move || {
+            let takeover = weak.upgrade().unwrap().handle_request(replacement);
+            assert_eq!(takeover["ok"], true, "{takeover}");
+        }));
+        let started = rt.handle_request(request(
+            "first", Some(first_epoch), "record.start", json!({"captureSource":true}),
+        ));
+        assert_ne!(rt.session_snapshot().lease_epoch, first_epoch);
+        assert_eq!(started["error"]["code"], "RECORDING_CAPTURE_FAILED", "{started}");
+        assert!(!*host.capture_active.lock());
+        assert!(!rt.recording.is_recording());
+        let listed = rt.handle_request(request("next", None, "record.list", json!({})));
+        assert_eq!(listed["data"]["recordings"][0]["completeness"], "incomplete");
+        assert_eq!(listed["data"]["recordings"][0]["last_rec_seq"], 0);
     }
 
     #[test]
