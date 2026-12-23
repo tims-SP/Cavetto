@@ -176,6 +176,7 @@ impl ReplayTargetSession for InMemoryReplayTarget {
 
 struct ActiveRecordingBuffer {
     manifest: RecordingManifestRecord,
+    lease: Option<crate::protocol::RecordingLease>,
     pending_entries: Vec<RecordingEntry>,
     last_scene_revision: Option<u64>,
     next_seq: u64,
@@ -279,6 +280,22 @@ impl RecordingReplayEngine {
         bundle_bytes: Option<&[u8]>,
         segment_max_entries: usize,
     ) -> Result<RecordingManifestRecord, String> {
+        self.start_recording_with_lease(
+            ctx, app_id, artifact_digest, manifest_meta, bundle_bytes, segment_max_entries, None,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "adds the internal lease to the existing recording start contract")]
+    pub(super) fn start_recording_with_lease(
+        &self,
+        ctx: &ExecutionContext,
+        app_id: &str,
+        artifact_digest: &str,
+        manifest_meta: Value,
+        bundle_bytes: Option<&[u8]>,
+        segment_max_entries: usize,
+        lease: Option<crate::protocol::RecordingLease>,
+    ) -> Result<RecordingManifestRecord, String> {
         {
             let g = self.inner.lock();
             if g.active_recording.is_some() {
@@ -342,6 +359,7 @@ impl RecordingReplayEngine {
         state.latest_recording_id = Some(rec_id.clone());
         state.active_recording = Some(ActiveRecordingBuffer {
             manifest: rec.clone(),
+            lease,
             pending_entries: Vec::new(),
             last_scene_revision: None,
             next_seq: 1,
@@ -364,6 +382,19 @@ impl RecordingReplayEngine {
 
     pub fn active_recording_id(&self) -> Option<String> {
         self.inner.lock().active_recording.as_ref().map(|buffer|buffer.manifest.recording_id.clone())
+    }
+
+    pub(super) fn active_lease(&self) -> Option<crate::protocol::RecordingLease> {
+        self.inner.lock().active_recording.as_ref()?.lease.clone()
+    }
+
+    pub(super) fn input_recording_id(&self, session: &crate::SessionState) -> Option<String> {
+        let state = self.inner.lock();
+        let active = state.active_recording.as_ref()?;
+        if active.lease.as_ref().is_some_and(|lease| !lease.is_armed() || !lease.matches(session)) {
+            return None;
+        }
+        Some(active.manifest.recording_id.clone())
     }
 
     pub fn fail_recording(
@@ -400,6 +431,9 @@ impl RecordingReplayEngine {
     ) -> Option<CaptureCursor> {
         let state = self.inner.lock();
         if let Some(buffer) = state.active_recording.as_ref() {
+            if buffer.lease.as_ref().is_some_and(|lease| !lease.is_armed() || lease.epoch != lease_epoch) {
+                return None;
+            }
             return buffer.capture_cursor(session, generation);
         }
         let stopped = state.stopped_capture.as_ref()?;
@@ -487,11 +521,57 @@ impl RecordingReplayEngine {
         expected_state_hash: Option<String>,
         expected_scene_rev: Option<u64>,
     ) -> Result<Option<u64>, String> {
+        self.append_entry_to(
+            None, ctx, family, replay_policy, origin_actor, intervention_ref, payload,
+            expected_state_hash, expected_scene_rev,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "adds the originating recording identity to the existing entry contract")]
+    pub(super) fn append_entry_to(
+        &self,
+        recording_id: Option<&str>,
+        ctx: &ExecutionContext,
+        family: InputFamily,
+        replay_policy: ReplayPolicy,
+        origin_actor: &str,
+        intervention_ref: Option<Value>,
+        payload: Value,
+        expected_state_hash: Option<String>,
+        expected_scene_rev: Option<u64>,
+    ) -> Result<Option<u64>, String> {
+        let (id, lease) = {
+            let state = self.inner.lock();
+            let Some(active) = state.active_recording.as_ref() else {
+                return Ok(None);
+            };
+            if recording_id.is_some_and(|id| id != active.manifest.recording_id) {
+                return Ok(None);
+            }
+            (active.manifest.recording_id.clone(), active.lease.clone())
+        };
+        let runtime = lease.as_ref().and_then(|lease| lease.runtime());
         let flush_segment: Option<(RecordingManifestRecord, Vec<RecordingEntry>)> = {
+            // Order the lease check and the journal enqueue against lease
+            // replacement. Release the session lock before writing segments.
+            let session = runtime.as_ref().map(|runtime| runtime.session.lock());
             let mut g = self.inner.lock();
             let Some(buf) = g.active_recording.as_mut() else {
                 return Ok(None);
             };
+            if buf.manifest.recording_id != id {
+                return Ok(None);
+            }
+            if let Some(lease) = &lease {
+                if !session.as_ref().is_some_and(|session| lease.matches(session)) {
+                    lease.revoke();
+                }
+                if !lease.is_armed() || ctx.generation_id != buf.manifest.generation_id
+                    || ctx.session_id != buf.manifest.session_id
+                {
+                    return Err("recording lease is no longer authorized".into());
+                }
+            }
             if buf.pending_entries.len() >= buf.max_pending_entries {
                 buf.manifest.completeness = "incomplete".into();
                 buf.partial_reason = Some("recording_buffer_overflow".into());
@@ -597,10 +677,23 @@ impl RecordingReplayEngine {
         provenance: Option<(u64, String)>,
     ) -> Result<RecordingManifestRecord, String> {
         let mut buf = {
+            let lease = self.active_lease();
+            let runtime = lease.as_ref().and_then(|lease| lease.runtime());
+            let session = runtime.as_ref().map(|runtime| runtime.session.lock());
             let mut g = self.inner.lock();
-            g.active_recording.take().ok_or_else(|| {
+            let mut buffer = g.active_recording.take().ok_or_else(|| {
                 "NO_ACTIVE_RECORDING: no recording is currently active".to_string()
-            })?
+            })?;
+            if let Some(lease) = &buffer.lease {
+                if !lease.is_armed()
+                    || !session.as_ref().is_some_and(|session| lease.matches(session))
+                {
+                    buffer.manifest.completeness = "incomplete".into();
+                    buffer.partial_reason.get_or_insert_with(|| "recording_lease_revoked".into());
+                }
+                lease.revoke();
+            }
+            buffer
         };
         if !buf.pending_entries.is_empty() {
             let drained = std::mem::take(&mut buf.pending_entries);

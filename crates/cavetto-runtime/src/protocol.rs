@@ -110,6 +110,62 @@ pub enum RecordingInputMode {
     Managed,
 }
 
+/// In-process proof of the lease that authorized explicit source recording.
+#[derive(Clone)]
+pub struct RecordingLease {
+    runtime: std::sync::Weak<crate::CavettoRuntime>,
+    generation: String,
+    pub(crate) epoch: u64,
+    armed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl RecordingLease {
+    pub(crate) fn new(runtime: &crate::CavettoRuntime, session: &crate::SessionState) -> Self {
+        Self {
+            runtime: runtime.self_weak.clone(),
+            generation: session.generation_id.clone(),
+            epoch: session.lease_epoch,
+            armed: Default::default(),
+        }
+    }
+
+    pub(super) fn runtime(&self) -> Option<std::sync::Arc<crate::CavettoRuntime>> {
+        self.runtime.upgrade()
+    }
+
+    pub(super) fn matches(&self, session: &crate::SessionState) -> bool {
+        self.generation == session.generation_id
+            && self.epoch == session.lease_epoch
+            && session.controller_principal.is_some()
+            && session.lease_expires_at.is_some()
+            && !session.is_lease_expired()
+    }
+
+    pub(super) fn arm(&self, session: &crate::SessionState) -> bool {
+        let valid = self.matches(session);
+        self.armed.store(valid, std::sync::atomic::Ordering::Release);
+        valid
+    }
+
+    pub(super) fn revoke(&self) {
+        self.armed.store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(super) fn is_armed(&self) -> bool {
+        self.armed.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.runtime().is_some_and(|runtime| {
+            let session = runtime.session.lock();
+            if !self.matches(&session) {
+                self.revoke();
+            }
+            self.is_armed()
+        })
+    }
+}
+
 pub trait HostDriver: Send + Sync {
     /// The observed UI backend, independent of the VM and execution mode.
     /// An uninstrumented driver must not claim a production renderer.
@@ -139,6 +195,14 @@ pub trait HostDriver: Send + Sync {
     /// in delivered order; legacy hosts retain the existing CLI capture hook.
     fn start_recording_input_capture(&self, _recording_id: &str, _artifact_digest: &str) -> Result<RecordingInputMode, String> {
         Ok(RecordingInputMode::Legacy)
+    }
+    fn start_recording_input_capture_with_lease(
+        &self,
+        recording_id: &str,
+        artifact_digest: &str,
+        _lease: &RecordingLease,
+    ) -> Result<RecordingInputMode, String> {
+        self.start_recording_input_capture(recording_id, artifact_digest)
     }
     fn recording_input_mode(&self) -> RecordingInputMode {
         RecordingInputMode::Legacy

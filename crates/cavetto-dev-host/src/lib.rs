@@ -370,6 +370,7 @@ pub struct LiveBridge {
     sm_debug_ctrl: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
     metadata: Mutex<BuildMetadata>,
     recording_input: Mutex<Option<(u64, Vec<cavetto_scene_mutation::contract::HostEvent>)>>,
+    recording_lease: Mutex<Option<cavetto_runtime::protocol::RecordingLease>>,
     watch: Option<project::watch::Watch>,
     pub bundle_source: BundleSource,
     pub profile: String,
@@ -438,9 +439,30 @@ impl HostDriver for LiveBridge {
         Some((metadata.artifact.clone()?,metadata.recording_source.clone()?))
     }
 
-    fn take_recording_input(&self, sequence:u64) -> Option<serde_json::Value> {
-        let (actual,events)=self.recording_input.lock().take()?;
-        (actual == sequence && !events.is_empty()).then(|| serde_json::json!({"events":events}))
+    fn start_recording_input_capture_with_lease(
+        &self,
+        _recording_id: &str,
+        artifact_digest: &str,
+        lease: &cavetto_runtime::protocol::RecordingLease,
+    ) -> Result<cavetto_runtime::protocol::RecordingInputMode, String> {
+        if self.metadata.lock().artifact.as_ref().is_none_or(|artifact| artifact.artifact_digest != artifact_digest) {
+            return Err("recording source changed before capture".into());
+        }
+        *self.recording_lease.lock() = Some(lease.clone());
+        Ok(cavetto_runtime::protocol::RecordingInputMode::Legacy)
+    }
+
+    fn clear_recording_input_capture(&self) {
+        *self.recording_lease.lock() = None;
+        *self.recording_input.lock() = None;
+    }
+
+    fn take_recording_input(&self, sequence: u64) -> Option<serde_json::Value> {
+        let (actual, events) = self.recording_input.lock().take()?;
+        let lease = self.recording_lease.lock().clone();
+        (actual == sequence && !events.is_empty()
+            && lease.as_ref().is_none_or(|lease| lease.is_current()))
+        .then(|| serde_json::json!({"events": events}))
     }
 
     fn take_source_map(&self) -> Option<cavetto_runtime::sourcemap::ParsedSourceMap> {
@@ -1513,6 +1535,7 @@ fn start_configured(
         sm_debug_ctrl: tools.control,
         metadata: Mutex::new(metadata),
         recording_input: Mutex::new(None),
+        recording_lease: Mutex::new(None),
         bundle_source: bundle_source.clone(),
         profile: profile.clone(),
         framework: framework.clone(),
