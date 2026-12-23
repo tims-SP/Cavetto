@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod behavior;
+mod carousel;
 mod command;
 mod fields;
 mod grid;
@@ -39,6 +40,7 @@ pub(crate) struct InputState {
     scene: Scene,
     fields: BTreeMap<u64, fields::Field>,
     slider_preview: BTreeMap<u64, f64>,
+    carousel_previews: carousel::Previews,
     drawer_preview: BTreeMap<u64, overlay::DrawerPreview>,
     retired_back: bool,
     returning: return_focus::State,
@@ -64,6 +66,7 @@ impl InputState {
         }
         self.secondary_starts.clear();
         self.slider_preview.clear();
+        self.carousel_previews.get_mut().clear();
         // The preview belongs to the old Scene, but Android can still deliver
         // its terminal event after any number of intervening publications.
         self.retired_back |= self
@@ -338,7 +341,7 @@ pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
             .role("textbox")
             .focus_within_ring(2., 2., ring_color(node));
     }
-    focus_target(view, node, el)
+    focus_target(view, node, carousel::attach(view, node, el))
 }
 
 /// Locate the nearest attached viewport in this input's owning surface.

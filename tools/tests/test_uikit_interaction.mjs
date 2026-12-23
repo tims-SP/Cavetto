@@ -73,7 +73,8 @@ for (const kind of ["Pagination", "Carousel"]) {
     assert.equal(node("notes-prev").attrs.disabled, value === first);
     assert.equal(node("notes-next").attrs.disabled, value === first + 2);
     const displayed = node(page ? "notes-status" : "notes-content");
-    const actual = displayed.children.map(child => child.data).join("");
+    const children = page ? displayed.children : displayed.children[0].children;
+    const actual = children.map(child => child.data).join("");
     assert.equal(actual, page ? "Page " + value + " / 3" : controls.items[value]);
   }
   {
@@ -112,7 +113,7 @@ for (const kind of ["Pagination", "Carousel"]) {
     check(render(kind, { id, ...controls, [controlKey]: 100, [callback]() {} }), first + 2);
     const invalid = render(kind, { id, ...controls, [controlKey]: NaN });
     const display = invalid.node(page ? "notes-status" : "notes-content");
-    assert.equal(page ? display.children[0].data : display.children[0].children[0].data,
+    assert.equal(page ? display.children[0].data : display.children[0].children[0].children[0].data,
       page ? "Invalid page" : "Invalid slide");
   }
   for (const settings of [
@@ -132,3 +133,42 @@ for (const kind of ["Pagination", "Carousel"]) {
   }
 }
 console.log("UI_KIT_PAGING_BOUNDARIES_OK");
+
+{
+  const events = [];
+  const view = render("Carousel", {
+    id: "slides", items: ["one", "two"], onIndexChange: index => events.push(index),
+  });
+  const content = view.node("slides-content");
+  const snap = (value, phase = "target") => view.dispatch("slides-content", "carouselsnap", { value, phase });
+  assert.equal(content.attrs.name, "Slide 1 / 2");
+  assert.equal(content.attrs["data-carousel-prev"], false);
+  assert.equal(content.attrs["data-carousel-next"], true);
+  snap(-1);
+  snap(2);
+  snap("1");
+  assert.deepEqual(events, []);
+  snap(1, "bubble");
+  assert.deepEqual(events, []);
+  snap(1);
+  assert.equal(content.attrs.name, "Slide 2 / 2");
+  assert.equal(content.attrs["data-carousel-prev"], true);
+  assert.equal(content.attrs["data-carousel-next"], false);
+  snap(1);
+  assert.deepEqual(events, [1]);
+  snap(-1);
+  assert.deepEqual(events, [1, 0]);
+}
+
+for (const disabled of [false, true]) {
+  const events = [];
+  const view = render("Carousel", {
+    id: "controlled-slides", items: ["one", "two"], index: 1, disabled,
+    onIndexChange: index => events.push(index),
+  });
+  const content = view.node("controlled-slides-content");
+  view.dispatch("controlled-slides-content", "carouselsnap", { value: -1 });
+  assert.deepEqual(events, disabled ? [] : [0]);
+  assert.equal(content.attrs.name, "Slide 2 / 2", "Only the owner can change the controlled selection");
+}
+console.log("UI_KIT_CAROUSEL_SNAP_OK");

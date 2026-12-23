@@ -108,10 +108,19 @@ export function Carousel(props: CarouselProps) {
     if (index === undefined) return undefined;
     return (state.zh() ? "第 " : "Slide ") + (index + 1) + " / " + state.size() + (state.zh() ? " 项" : "");
   };
+  function snap(event: { value?: unknown; phase?: string }) {
+    if (event.phase !== "bubble" && (event.value === -1 || event.value === 1)) {
+      state.move(event.value);
+    }
+  }
   return (
     <row id={state.id()} name={props.name ?? (state.zh() ? "轮播" : "Carousel")} align="center" gap={8}>
       <Step state={state} options={props} step={-1} names={["Previous slide", "上一项"]} />
-      <panel id={state.id() + "-content"} flex={1} minWidth={0} name={position()}>{content()}</panel>
+      <panel id={state.id() + "-content"} flex={1} minWidth={0} name={position()}
+        data-carousel-prev={state.destination(-1) !== undefined}
+        data-carousel-next={state.destination(1) !== undefined} onCarouselSnap={snap}>
+        <panel data-carousel-slide={true} minWidth={0}>{content()}</panel>
+      </panel>
       <Step state={state} options={props} step={1} names={["Next slide", "下一项"]} />
     </row>
   );
