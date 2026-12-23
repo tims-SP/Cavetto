@@ -65,14 +65,23 @@ def drive(options, env, *, host, cli, storage, **_):
                 "No bound publication receipt for this task")
         return journals[0]
 
-    def check(stage, recovered, first=False, revoke=False):
+    def check(stage, recovered, first=False, connection=None):
         before = stamp(target)
         with view.session():
-            if revoke:
+            if connection == "revoke":
                 view.click("nav-apps", "provider-save-revoke")
                 view.click("provider-save-revoke", "provider-save-allow")
-                view.node("provider-save-status", "Not allowed")
-                view.snapshot("revocation")
+            elif connection == "regrant":
+                view.click("nav-apps", "provider-save-status", "Not allowed")
+                view.click("provider-save-allow", "provider-save-confirm")
+                view.click("provider-save-confirm", "provider-save-status", "Allowed")
+            elif connection == "allowed":
+                view.click("nav-apps", "provider-save-status", "Allowed")
+            if connection is not None:
+                expected_approval = "Not allowed" if connection == "revoke" else "Allowed"
+                approval = view.node("provider-save-status", expected_approval)[0]["name"]
+                require(approval == expected_approval, "Unexpected Save connection approval")
+                view.snapshot("revocation" if connection == "revoke" else stage + "-approval")
             watch = "activity-watch-update" if first else "activity-watch-selected"
             line = view.click("nav-activity", watch)["name"]
             prefix = "Save updated" if first else "Selected"
@@ -99,6 +108,8 @@ def drive(options, env, *, host, cli, storage, **_):
                 and list(target.parent.iterdir()) == [target], "Recovery changed the file or receipt")
         checks[stage] = dict(pid=pid, watch=line, activity=result, files=node["name"],
                              task="unknown", unchanged=before, providerUnchanged=True)
+        if connection is not None:
+            checks[stage]["approval"] = approval
 
     try:
         try:
@@ -145,8 +156,10 @@ def drive(options, env, *, host, cli, storage, **_):
         check("same-size", False)
         target.write_bytes(content)
         check("restored", True)
-        check("revoked", False, revoke=True)
+        check("revoked", False, connection="revoke")
         check("revoked-reopen", False)
+        check("regranted", False, connection="regrant")
+        check("regranted-reopen", False, connection="allowed")
     except Exception:
         (options.out / "failure.json").write_text(json.dumps(view.report, indent=2) + "\n")
         raise
