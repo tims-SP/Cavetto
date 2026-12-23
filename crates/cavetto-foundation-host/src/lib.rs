@@ -309,6 +309,30 @@ enum Action {
     ConfirmOpml { token:String, catalog:Value },
     CancelOpml {},
     ExportOpml { name:String },
+    ReviewSubscription {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+    },
+    ConfirmSubscription {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+        #[serde(rename = "reviewId")]
+        review_id: String,
+    },
+    RefreshSubscription {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+    },
+    CancelSubscriptionRefresh {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
+    RevokeSubscription {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+    },
     ReviewFeedUpdate {},
     ConfirmFeedUpdate {},
     CancelFeedUpdate {},

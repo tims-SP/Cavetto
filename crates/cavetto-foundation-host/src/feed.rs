@@ -18,6 +18,7 @@ use std::{io::Write, path::Path};
 
 const FILE: &str = "reader-feed.xml";
 const DENIED: &str = "reader request expired or unavailable";
+const ONLINE_UNAVAILABLE: &str = "Online subscriptions are unavailable in this Host build.";
 const STORAGE: &str = "Could not save this feed. Check your profile and available space.";
 const CHANGED: &str = "The saved feed changed. Reopen Cavetto before choosing another file.";
 
@@ -350,6 +351,36 @@ impl Workspace {
         event: &HostEvent,
         action: &Action,
     ) -> Result<Option<FeedRequest>, String> {
+        let online = match action {
+            Action::ReviewSubscription { source_id }
+            | Action::RefreshSubscription { source_id }
+            | Action::RevokeSubscription { source_id } => Some((source_id, None)),
+            Action::ConfirmSubscription { source_id, review_id } => {
+                Some((source_id, Some(review_id)))
+            }
+            Action::CancelSubscriptionRefresh { source_id, request_id } => {
+                Some((source_id, Some(request_id)))
+            }
+            _ => None,
+        };
+        if let Some((source_id, operation_id)) = online {
+            if owner != READER
+                || !self.reader_active()
+                || self.feed.session_only()
+                || !self.apps[&READER].subject.is_live()
+                || source_id.is_empty()
+                || operation_id.is_some_and(String::is_empty)
+                || event.event_type != "click"
+                || event.phase != EventPhase::Target
+                || event.origin_node_id.is_some()
+            {
+                return Err(DENIED.into());
+            }
+            // Installed Readers have no source-scoped HTTP authority.
+            // Recognize the contract from a mismatched UI without creating
+            // a desktop request or representing an authorized subscription.
+            return Err(ONLINE_UNAVAILABLE.into());
+        }
         let (intent, button) = match action {
             Action::OpenFeed {} => (Intent::Open, "reader-open-feed"),
             Action::OpenOpml {} => (Intent::OpenOpml, "reader-open-opml"),

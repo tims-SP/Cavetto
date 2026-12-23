@@ -895,5 +895,63 @@ fn android_embedded_welcome_restores_local_feed_and_keeps_it_on_selection_failur
     Ok(())
 }
 
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_reader_rejects_online_actions_without_touching_the_local_profile() -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(profile.path());
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, default_sources(), spaces.clone())?;
+    app.open_app(READER)?;
+    app.replace_feed(ONE)?;
+    let private = app.core.data_dir(&app.apps[&READER].subject)?;
+    let local = private.join(FILE);
+    let progress = private.join("reader-progress.json");
+    Position { id: app.articles[0].id.clone(), page: 0 }.save(&private, false)
+        .map_err(|error| error.to_string())?;
+    let old_progress = fs::read(&progress).map_err(|error| error.to_string())?;
+    app.publish(&mut runtime)?;
+    let before = app.feed_state();
+    assert!(before["onlineSubscriptions"].is_null());
+    // The fixture can emit wire actions from a stale or mismatched UI
+    // even though the current Reader shows no online controls.
+    for action in [
+        json!({"action":"review_subscription","sourceId":"source"}),
+        json!({"action":"confirm_subscription","sourceId":"source","reviewId":"review"}),
+        json!({"action":"refresh_subscription","sourceId":"source"}),
+        json!({"action":"cancel_subscription_refresh","sourceId":"source","requestId":"request"}),
+        json!({"action":"revoke_subscription","sourceId":"source"}),
+    ] {
+        let event = gesture(&app, "reader-open-feed", action);
+        assert_eq!(
+            app.dispatch(&mut runtime, &[event]).unwrap_err(),
+            ONLINE_UNAVAILABLE
+        );
+        assert!(app.take_desktop_request().is_none());
+        assert_eq!(app.feed_state(), before);
+        assert_eq!(fs::read(&local).map_err(|error| error.to_string())?, ONE);
+        assert_eq!(fs::read(&progress).map_err(|error| error.to_string())?, old_progress);
+    }
+    app.close(&mut runtime);
+
+    let mut sources = default_sources();
+    sources.default_feed = false;
+    let mut app = Workspace::start_with_spaces(&mut runtime, sources, spaces)?;
+    app.open_app(READER)?;
+    app.publish(&mut runtime)?;
+    assert!(app.feed.session_only());
+    let event = gesture(&app, "reader-open-feed", json!({
+        "action":"refresh_subscription","sourceId":"source"
+    }));
+    assert_eq!(app.dispatch(&mut runtime, &[event]).unwrap_err(), DENIED);
+    assert!(app.take_desktop_request().is_none());
+    assert!(app.feed_state()["onlineSubscriptions"].is_null());
+    assert_eq!(fs::read(&local).map_err(|error| error.to_string())?, ONE);
+    assert_eq!(fs::read(&progress).map_err(|error| error.to_string())?, old_progress);
+    app.close(&mut runtime);
+    Ok(())
+}
+
 #[path = "subscription_lifecycle.rs"]
 mod subscription_lifecycle;
