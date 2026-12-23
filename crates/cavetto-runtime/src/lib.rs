@@ -1700,9 +1700,21 @@ impl CavettoRuntime {
                 Ok((format!("inspected module '{mid}'"), json!({ "value": val }), vec![]))
             }
             "inspect.expand" => {
+                #[derive(Deserialize)]
+                struct PageParameters {
+                    offset: Option<usize>,
+                    limit: Option<u64>,
+                }
+
                 let hid = p.get("handleId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing handleId".into(), false))?;
-                let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let page = PageParameters::deserialize(p).map_err(|error| (
+                    "INVALID_ARGUMENT",
+                    format!("invalid inspect.expand pagination: {error}"),
+                    false,
+                ))?;
+                let offset = page.offset.unwrap_or(0);
+                // Keep the inspector's cap even when a value exceeds usize.
+                let limit = usize::try_from(page.limit.unwrap_or(50)).unwrap_or(usize::MAX);
                 let gen = self.session.lock().generation_id.clone();
                 let page = self.inspector.expand_handle(hid, &gen, offset, limit).map_err(|e| ("INSPECT_ERROR", e, false))?;
                 Ok((format!("expanded handle '{hid}'"), json!({ "page": page }), vec![]))
@@ -6393,6 +6405,52 @@ mod tests {
             assert!(rejected["error"]["message"].as_str().unwrap().contains("source framework"));
         }
         assert_eq!(rt.session_snapshot().generation_id, "gen-1");
+    }
+
+    #[test]
+    fn inspect_expand_rejects_invalid_explicit_pagination() {
+        let (_dir, runtime) = make_runtime(false);
+        let generation = runtime.session_snapshot().generation_id;
+        let module = runtime.inspector.register_module(
+            "page-test",
+            "application_provider",
+            &generation,
+            json!([1, 2, 3]),
+            "pagination fixture",
+        );
+        let handle_id = module.root_handle_id;
+        let call = |mut params: Value| {
+            params["handleId"] = json!(handle_id);
+            runtime.handle_request(RuntimeRequest {
+                request_id: "inspect-expand-page".into(),
+                principal_id: "local-inspector".into(),
+                lease_epoch: None,
+                method: "inspect.expand".into(),
+                params,
+            })
+        };
+        for invalid in [
+            json!({"offset": "1"}),
+            json!({"offset": -1}),
+            json!({"limit": 1.5}),
+            json!({"limit": false}),
+        ] {
+            let result = call(invalid.clone());
+            assert_eq!(result["error"]["code"], "INVALID_ARGUMENT", "{invalid}");
+        }
+        let default = call(json!({}));
+        assert_eq!(default["ok"], true);
+        assert_eq!(default["data"]["page"]["offset"], 0);
+        assert_eq!(default["data"]["page"]["limit"], 50);
+        assert_eq!(
+            call(json!({"offset": null, "limit": null}))["data"]["page"],
+            default["data"]["page"],
+        );
+        let paged = call(json!({"offset": 1, "limit": 0}));
+        assert_eq!(paged["data"]["page"]["limit"], 1);
+        assert_eq!(paged["data"]["page"]["entries"][0][0], "1");
+        let capped = call(json!({"limit": u64::MAX}));
+        assert_eq!(capped["data"]["page"]["limit"], 100);
     }
 
     #[test]
