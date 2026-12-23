@@ -254,6 +254,65 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_registered_candidate_releases_only_its_resources() {
+        use crate::{control_slot::ControlSlot, profile_slot::ProfileStarts};
+        use std::{
+            io,
+            net::{TcpListener, TcpStream},
+            path::Path,
+            time::Duration,
+        };
+
+        const TIMEOUT: Duration = Duration::from_secs(2);
+        static CONTROL: ControlSlot = ControlSlot::new();
+        static PROFILES: ProfileStarts = ProfileStarts::new();
+
+        let old_path = Path::new("old-test-profile");
+        let candidate_path = Path::new("candidate-test-profile");
+        let _old_profile = PROFILES.reserve(old_path).unwrap();
+        let old_listener = CONTROL
+            .waiter()
+            .attach(|| TcpListener::bind(("127.0.0.1", 0)).map(Some))
+            .unwrap()
+            .unwrap();
+        let address = old_listener.server().local_addr().unwrap();
+
+        let waiting = Arc::new(CONTROL.waiter());
+        let candidate_wait = Arc::clone(&waiting);
+        let (registered, observed) = mpsc::channel();
+        let (continue_attach, paused) = mpsc::channel();
+        let (skipped, did_skip) = mpsc::channel();
+        let (dropped, done) = mpsc::channel();
+        let mut candidate = Retirement::after_registration(move |_| {
+            registered.send(()).unwrap();
+            paused.recv_timeout(TIMEOUT).unwrap();
+            let attachment = candidate_wait
+                .attach::<TcpListener, io::Error>(|| {
+                    panic!("cancelled candidate tried to claim the control listener")
+                })
+                .unwrap();
+            skipped.send(attachment.is_none()).unwrap();
+        })
+        .unwrap();
+        assert!(candidate
+            .attach((PROFILES.reserve(candidate_path).unwrap(), Resource(dropped)))
+            .is_ok());
+        candidate.registered();
+        observed.recv_timeout(TIMEOUT).unwrap();
+        assert!(PROFILES.reserve(candidate_path).is_none());
+
+        waiting.cancel();
+        candidate.release();
+        continue_attach.send(()).unwrap();
+        assert!(did_skip.recv_timeout(TIMEOUT).unwrap());
+        assert_ne!(done.recv_timeout(TIMEOUT).unwrap(), thread::current().id());
+        assert!(PROFILES.reserve(candidate_path).is_some());
+        assert!(PROFILES.reserve(old_path).is_none());
+        let _client = TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
+        let _accepted = old_listener.server().accept().unwrap();
+    }
+
+    #[test]
     fn final_resource_is_dropped_once_off_the_releasing_thread() {
         let (done, received) = mpsc::channel();
         let mut owner = Retirement::new().unwrap();
