@@ -1500,7 +1500,7 @@ pub struct SignedLaunch {
 
 impl SignedLaunch {
     fn bind(subject: &Subject, app: &InstalledApp) -> Result<Self, String> {
-        if !subject.is_live()
+        if !app.owns_launch_subject(subject)
             || subject.app() != app.info.id
             || subject.installation() != app.installation
             || subject.version() != app.info.version
