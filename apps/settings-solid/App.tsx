@@ -1,5 +1,5 @@
 // Spec: docs/ui-kit/README.md (CON-UI-KIT, CTR-UIK-ARCH-0.1, CTR-UIK-ADAPT-0.1)
-import { createMemo, createSignal, flush as solidFlush, Show } from "solid-js";
+import { createMemo, createSignal, flush as solidFlush, onCleanup, Show } from "solid-js";
 import { themes } from "../../packages/ui-kit/tokens.js";
 declare global {
   var __cavettoInspectorPublish: ((name: string, state: unknown) => void) | undefined;
@@ -115,6 +115,32 @@ export default function App() {
     setAttachmentName("config-backup.json");
     solidFlush();
     syncInspector({ attachmentName: "config-backup.json" });
+  }
+
+  function receiveAttachment(message: unknown): string {
+    if (activeTab() !== "settings" || !message || typeof message !== "object" ||
+        !("type" in message) || message.type !== "file.drop" ||
+        !("name" in message) || typeof message.name !== "string" || !message.name ||
+        message.name.length > 255 || message.name === "." || message.name === ".." ||
+        /[\/\\:\p{Cc}\p{Cf}]/u.test(message.name) ||
+        !("bytes" in message) || !Array.isArray(message.bytes) ||
+        !message.bytes.length || message.bytes.length > 64 * 1024 ||
+        message.bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) return "false";
+
+    setAttachmentName(message.name);
+    solidFlush();
+    return "true";
+  }
+
+  if (Reflect.get(globalThis, "__cavettoReceive") === undefined &&
+      Reflect.defineProperty(globalThis, "__cavettoReceive", {
+        value:receiveAttachment, configurable:true, writable:true,
+      })) {
+    onCleanup(() => {
+      if (Reflect.get(globalThis, "__cavettoReceive") === receiveAttachment) {
+        Reflect.deleteProperty(globalThis, "__cavettoReceive");
+      }
+    });
   }
 
   function handleProbeCamera() {
