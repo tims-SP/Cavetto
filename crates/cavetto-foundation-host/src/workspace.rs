@@ -2,10 +2,13 @@
 //! Shell projection and one-shot requests. Package handles, storage paths, task
 //! receipts and installation authority remain in their owning host or provider.
 use super::{
-    storage, Action, Core, HostEvent, Receipt, Runtime, Status, Target, Workspace, APPS, FILES, HOME,
-    READER, SELECTED, SHELL, VIDEO,
+    storage, Action, Core, HostEvent, Receipt, Runtime, Status, Subject, Target, Workspace, APPS,
+    FILES, HOME, READER, SELECTED, SHELL, VIDEO,
 };
 use cavetto_core::app::{validate_declarations, validate_release};
+use cavetto_core::execution::{
+    HttpResponseData, PendingConfirmedHttpRead, PendingRegisteredHttpRead, RegisteredHttpResource,
+};
 use cavetto_core::tasks::{SaveError, Snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -291,6 +294,87 @@ fn result_summary(receipt: &Receipt) -> Value {
 }
 
 impl Workspace {
+    fn mounted_resource_owner(&self, target: Target) -> Result<&Subject, String> {
+        self.apps
+            .values()
+            .find(|app| app.target == target && app.subject.is_live())
+            .map(|app| &app.subject)
+            .ok_or_else(|| DENIED.into())
+    }
+
+    /// Replace resource candidates for a live, mounted installation. The native
+    /// caller supplies verified keys and exact URLs from its current directory.
+    ///
+    /// # Errors
+    /// Rejects a stale target, an installation without v1, or invalid input.
+    pub fn replace_mounted_http_resource_registrations(
+        &mut self,
+        runtime: &Runtime,
+        target: Target,
+        resources: &[(&str, &str)],
+    ) -> Result<Vec<RegisteredHttpResource>, String> {
+        runtime.subject(target)?;
+        let owner = self.mounted_resource_owner(target)?.clone();
+        self.core
+            .replace_http_resource_registrations(&owner, resources)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Resolve the opaque ID as the current mounted installation, before
+    /// sending a candidate to trusted native approval.
+    ///
+    /// # Errors
+    /// Rejects a stale target, unknown ID or undeclared installation.
+    pub fn mounted_http_resource(
+        &self,
+        runtime: &Runtime,
+        target: Target,
+        source_id: &str,
+    ) -> Result<&RegisteredHttpResource, String> {
+        runtime.subject(target)?;
+        let owner = self.mounted_resource_owner(target)?;
+        self.core
+            .registered_http_resource(owner, source_id.parse().map_err(|_| DENIED)?)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Accept an already dispatched read from native approval and retain its
+    /// original registration and recipient VM for a later host turn.
+    ///
+    /// # Errors
+    /// Rejects a stale VM, a changed registration or a pending read for another owner.
+    pub fn bind_mounted_http_read(
+        &self,
+        runtime: &Runtime,
+        target: Target,
+        source_id: &str,
+        pending: PendingConfirmedHttpRead,
+    ) -> Result<PendingRegisteredHttpRead, String> {
+        let receiver = runtime.subject(target)?;
+        let owner = self.mounted_resource_owner(target)?;
+        let registration_id = source_id.parse().map_err(|_| DENIED)?;
+        self.core
+            .bind_registered_http_read(owner, receiver, registration_id, pending)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Return raw response data to the trusted caller on its original host turn.
+    ///
+    /// # Errors
+    /// Rejects a stale VM, a changed registration, and retired approval.
+    pub fn try_take_mounted_http_read(
+        &self,
+        runtime: &Runtime,
+        target: Target,
+        pending: &mut PendingRegisteredHttpRead,
+    ) -> Result<Option<HttpResponseData>, String> {
+        let receiver = runtime.subject(target)?;
+        let owner = self.mounted_resource_owner(target)?;
+        self.core
+            .try_take_registered_http_read(owner, receiver, pending)
+            .map_err(|error| error.to_string())
+    }
+
     /// The installed catalog is only projected while this section is visible.
     pub fn apps_visible(&self) -> bool {
         self.dashboard.section == Section::Apps

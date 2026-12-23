@@ -953,5 +953,69 @@ fn native_reader_rejects_online_actions_without_touching_the_local_profile() -> 
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn native_workspace_keeps_legacy_mounted_registration_unavailable() -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(profile.path());
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, default_sources(), spaces)?;
+    app.open_app(READER)?;
+    let target = app.apps[&READER].target;
+    let before = app.feed_state();
+    assert_eq!(
+        app.replace_mounted_http_resource_registrations(
+            &runtime,
+            target,
+            &[("candidate", "https://example.invalid/registered")],
+        )
+        .unwrap_err(),
+        "resource registration requires an active opted-in installation"
+    );
+    assert!(app.mounted_http_resource(&runtime, target, "invalid-id").is_err());
+    assert_eq!(app.feed_state(), before);
+    app.close(&mut runtime);
+    assert!(runtime.subject(target).is_err());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_workspace_resolves_a_registration_only_for_its_enabled_mount() -> Result<(), String> {
+    use cavetto_core::package::ResourceReview;
+
+    const EXACT: &str = "https://example.invalid/candidate?revision=1";
+    let profile = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(profile.path());
+    {
+        let mut core = Core::open_spaces(spaces.clone())?;
+        let mut manifest = crate::bundled_manifest(APPS[READER])?;
+        manifest.version += 1;
+        manifest.resource_review = Some(ResourceReview::V1);
+        let bytes = manifest.pack(b"isolated Workspace opt-in")?;
+        core.import_package(&bytes, &sha256_hex(&bytes))?;
+    }
+
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, default_sources(), spaces)?;
+    let target = app.apps[&READER].target;
+    let other_target = app.apps[&BOARD].target;
+    let before = app.feed_state();
+    let registration = app.replace_mounted_http_resource_registrations(
+        &runtime,
+        target,
+        &[("candidate", EXACT)],
+    )?;
+    let source_id = registration[0].id().to_string();
+    assert_eq!(app.mounted_http_resource(&runtime, target, &source_id)?.exact_url(), EXACT);
+    assert!(app.mounted_http_resource(&runtime, other_target, &source_id).is_err());
+
+    app.replace_mounted_http_resource_registrations(&runtime, target, &[])?;
+    assert!(app.mounted_http_resource(&runtime, target, &source_id).is_err());
+    assert_eq!(app.feed_state(), before);
+    app.close(&mut runtime);
+    Ok(())
+}
+
 #[path = "subscription_lifecycle.rs"]
 mod subscription_lifecycle;
