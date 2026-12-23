@@ -175,6 +175,15 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     return name ? group.filter(entry => entry.collections?.includes(name)) : group;
   }
   const visible = createMemo(() => collectionItems(collection()));
+  const duplicateNames = createMemo(() => {
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const { name } of visible()) {
+      if (seen.has(name)) duplicates.add(name);
+      seen.add(name);
+    }
+    return duplicates;
+  });
   const images = createCursor(visible, image => image.id, () => state().selected);
   const item = images.item;
   // Keep the same controls across thumbnail refreshes, but retire both the
@@ -242,7 +251,9 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   function selectCollection(name?: string) {
     if (name !== undefined && !collectionNames().includes(name)) return;
     const items = collectionItems(name);
-    const target = items.find(entry => entry.id === state().selected) ?? items[0];
+    // A selection can be pinned before the provider publishes its new ID.
+    const target = items.find(entry => entry.id === displayedId())
+      ?? items.find(entry => entry.id === state().selected) ?? items[0];
     removal().cancel();
     setCollection(name);
     setBrowseCollections(false);
@@ -406,8 +417,10 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             </Show>
             <Show when={images.count() > 1}>
               <WorkList id="image" items={visible()} selected={item()}
-                title={(entry: ImageItem) => entry.name} keywords={(entry: ImageItem) => entry.tags}
-                placeholder="Filename or tag" onPick={choose} />
+                title={(entry: ImageItem) => duplicateNames().has(entry.name) && entry.meta
+                  ? entry.meta + " · " + entry.name : entry.name}
+                keywords={(entry: ImageItem) => [entry.meta ?? "", ...entry.tags, ...(entry.collections ?? [])]}
+                placeholder="Filename, metadata, tag or collection" onPick={choose} />
             </Show>
           </column>
         </row>
