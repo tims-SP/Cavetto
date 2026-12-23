@@ -318,7 +318,101 @@ impl<Launch> std::fmt::Debug for RegisteredSave<Launch> {
     }
 }
 
+impl<Launch> RegisteredSave<Launch> {
+    /// The original task for the trusted launch challenge and its reply.
+    pub fn task_id(&self) -> &TaskId {
+        &self.task
+    }
+}
+
 impl Workspace {
+    /// Reserve and bind the current offer to an already registered native launch.
+    /// Call on the trusted host turn that receives the offer. The verifier
+    /// must authenticate both workspace-resolved subjects in its live registry.
+    /// Neither accepting the request nor delivering its bytes happens here.
+    ///
+    /// # Errors
+    /// Denies absent or already-bound offers, missing current approval,
+    /// a failed launch check, or an unsuccessful reservation. A failed start
+    /// of the managed route must not be retried as an ordinary save.
+    pub fn reserve_registered_save<Launch>(
+        &mut self,
+        launch: Launch,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+    ) -> Result<RegisteredSave<Launch>, String> {
+        let picker = self.picker.as_ref().ok_or("No pending save offer")?;
+        if picker.registered.is_some() {
+            return Err("Registered save offer is already bound".into());
+        }
+        let offer = picker.lease.clone();
+        let caller = self.collect_provider()?;
+        let provider = self.mounted_save_recipient(&caller)?;
+        let approval = self
+            .read_pending_verified_save_approval(&caller, &provider, |owner, receiver| {
+                verify_registered(&launch, owner, receiver)
+            })
+            .ok_or("Registered save launch or approval is unavailable")?;
+        let epoch = self
+            .core
+            .exchange()
+            .save_epoch(&caller, &provider)
+            .ok_or("Save access expired or denied")?;
+        let verify_epoch = |owner: &Subject, receiver: &Subject| {
+            (owner == &caller && receiver == &provider).then_some(epoch)
+        };
+        let task = match self
+            .core
+            .tasks()
+            .reserve_admission(&caller, &provider, &verify_epoch)
+        {
+            Ok(task) => task,
+            Err(error) => {
+                // A directory sync can fail after publication of the reservation.
+                // Retire this offer so a retry cannot reserve a second ID for it.
+                self.cancel();
+                return Err(error);
+            }
+        };
+        let picker = self.picker.as_mut().ok_or("No pending save offer")?;
+        picker.registered = Some(RegisteredSaveSelection {
+            task: task.clone(),
+            destination: None,
+            verified: true,
+        });
+        Ok(RegisteredSave {
+            launch,
+            task,
+            offer,
+            approval,
+        })
+    }
+
+    /// Release an unaccepted reservation when the trusted host abandons its
+    /// launch challenge. Close the picker only if it still holds this offer.
+    ///
+    /// # Errors
+    /// Denies an absent reservation, a different caller installation, or
+    /// storage failure. An admitted task must use its own explicit Stop path.
+    pub fn abandon_registered_save<Launch>(
+        &mut self,
+        binding: &RegisteredSave<Launch>,
+    ) -> Result<(), String> {
+        let caller = self.collect_provider()?;
+        self.core
+            .tasks()
+            .discard_admission(binding.task_id(), &caller)?;
+        if self.picker.as_ref().is_some_and(|picker| {
+            picker.lease == binding.offer
+                && picker
+                    .registered
+                    .as_ref()
+                    .is_some_and(|selection| &selection.task == binding.task_id())
+        }) {
+            self.cancel();
+        }
+        Ok(())
+    }
+
     /// Bind the current Save offer to an already registered native launch and
     /// the original, still-unaccepted task. The trusted host verifies both
     /// exact subjects against its live launch registry.
@@ -1339,6 +1433,22 @@ mod registered_save_tests {
                 Err(io::ErrorKind::PermissionDenied.into())
             }
         };
+        let reservations = workspace.core.spaces().system_root.join("tasks/admissions");
+        assert!(workspace
+            .reserve_registered_save((), |_, _, _| panic!("no offer is pending"))
+            .is_err());
+        workspace.open_section(Section::Home)?;
+        let article = workspace.articles[0].id.clone();
+        workspace.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
+        workspace.apply(&mut runtime, BOARD, Action::SaveAs { id: article.clone() })?;
+        assert!(workspace.picker.is_some());
+        assert!(workspace
+            .reserve_registered_save((), |_, caller, provider| verify_pair(caller, provider))
+            .is_err());
+        assert!(!reservations.exists());
+        workspace.apply(&mut runtime, FILES, Action::Cancel)?;
+        workspace.open_section(Section::Apps)?;
+        workspace.publish(&mut runtime)?;
         for change in ["revoke", "allow", "confirm"] {
             let event = gesture(
                 &workspace,
@@ -1358,24 +1468,24 @@ mod registered_save_tests {
         }
 
         workspace.open_section(Section::Home)?;
-        let article = workspace.articles[0].id.clone();
-        workspace.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
+        workspace.apply(&mut runtime, BOARD, Action::SaveAs { id: article.clone() })?;
+        assert!(workspace
+            .reserve_registered_save((), |_, _, _| Err(io::ErrorKind::PermissionDenied.into()))
+            .is_err());
+        assert!(!reservations.exists());
+
+        // Make reserve_admission fail without touching the real profile or its task state.
+        std::fs::write(&reservations, b"not a directory").unwrap();
+        assert!(workspace
+            .reserve_registered_save((), |_, caller, provider| verify_pair(caller, provider))
+            .is_err());
+        assert!(workspace.picker.is_none());
+        assert!(workspace
+            .reserve_registered_save((), |_, _, _| panic!("failed offer was retired"))
+            .is_err());
+        std::fs::remove_file(&reservations).unwrap();
         workspace.apply(&mut runtime, BOARD, Action::SaveAs { id: article.clone() })?;
 
-        let epoch = workspace
-            .core
-            .exchange()
-            .save_epoch(&original_caller, &original_provider)
-            .ok_or("missing Save authorization")?;
-        let verify_epoch = |caller: &Subject, provider: &Subject| {
-            verify_pair(caller, provider).ok().map(|()| epoch)
-        };
-        let original = workspace.core.tasks().reserve_admission(
-            &original_caller, &original_provider, &verify_epoch,
-        )?;
-        let other = workspace.core.tasks().reserve_admission(
-            &original_caller, &original_provider, &verify_epoch,
-        )?;
         let registered = Arc::new(());
         let verify_launch = |observed: &Arc<()>, caller: &Subject, provider: &Subject| {
             if !Arc::ptr_eq(observed, &registered) {
@@ -1383,9 +1493,16 @@ mod registered_save_tests {
             }
             verify_pair(caller, provider)
         };
-        let binding = workspace
-            .bind_registered_save(Arc::clone(&registered), &original, verify_launch)
-            .ok_or("missing registered Save binding")?;
+        let binding =
+            workspace.reserve_registered_save(Arc::clone(&registered), verify_launch)?;
+        let original = binding.task_id().clone();
+        let other = TaskId::new("wrong task");
+        assert!(workspace
+            .reserve_registered_save(Arc::clone(&registered), |_, _, _| {
+                panic!("a duplicate reservation must not reach launch verification")
+            })
+            .is_err());
+        assert_eq!(std::fs::read_dir(&reservations).unwrap().count(), 1);
         let approval = workspace
             .read_confirmed_save_approval(&original_caller, &original_provider)
             .ok_or("missing explicit approval")?;
@@ -1421,16 +1538,26 @@ mod registered_save_tests {
             })
             .is_none());
 
-        let current = workspace
-            .bind_registered_save(replacement, &other, |_, caller, provider| {
-                verify_pair(caller, provider)
-            })
-            .ok_or("missing binding for the new offer")?;
+        let current = workspace.reserve_registered_save(replacement, |_, caller, provider| {
+            verify_pair(caller, provider)
+        })?;
+        assert_ne!(current.task_id(), &original);
+        assert_eq!(std::fs::read_dir(&reservations).unwrap().count(), 2);
+        workspace.abandon_registered_save(&binding)?;
+        assert_eq!(std::fs::read_dir(&reservations).unwrap().count(), 1);
+        assert_eq!(
+            workspace.read_registered_save_approval(
+                &current,
+                current.task_id(),
+                |_, caller, provider| verify_pair(caller, provider),
+            ),
+            Some(approval),
+        );
         let exchange = workspace.core.exchange();
         exchange.revoke(&original_caller, &original_provider, Operation::Save, 1);
         exchange.grant(&original_caller, &original_provider, Operation::Save, 1)?;
         assert!(workspace
-            .read_registered_save_approval(&current, &other, |_, caller, provider| {
+            .read_registered_save_approval(&current, current.task_id(), |_, caller, provider| {
                 verify_pair(caller, provider)
             })
             .is_none());
@@ -1438,6 +1565,9 @@ mod registered_save_tests {
         assert!(!home.join("Documents").exists());
         assert!(!home.join("Archive").exists());
         assert!(workspace.core.tasks().history(&original_provider)?.is_empty());
+        workspace.abandon_registered_save(&current)?;
+        assert!(workspace.picker.is_none());
+        assert_eq!(std::fs::read_dir(&reservations).unwrap().count(), 0);
         workspace.close(&mut runtime);
         Ok(())
     }
