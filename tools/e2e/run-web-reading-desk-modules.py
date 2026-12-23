@@ -25,25 +25,34 @@ APPS = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
 ORIGIN = "http://127.0.0.1:18879/"
 
 SCENARIO = r"""
-async ({pins, records, reboot}) => {
+async ({pins, records, reboot, shellLayout}) => {
   const {foundation, openLibrary} = await import("/cavetto-foundation.js");
   const check = (ok, why) => { if (!ok) throw Error(why); };
   const library = await openLibrary();
   check(library.backend === "OPFS", "OPFS is required for the independent write");
-  const states = [];
-  const scenes = [];
+  const surfaces = [];
   const steps = [];
+  let omitDeckRoute = false;
+  let omittedDeckRoute = false;
 
   // Later layout publications replace the Shell without passing an index.
   function open(bundle, owner = 0) {
     const frame = document.createElement("iframe");
     document.body.append(frame);
     const vm = frame.contentWindow;
-    const nodes = scenes[owner] = new Map();
+    const surface = {nodes:new Map(), state:null};
+    const mounted = surfaces[owner] ??= [];
+    mounted.push(surface);
+    const {nodes} = surface;
+    const omitRoute = omitDeckRoute && JSON.parse(bundle.manifest).artifact_id === "shell-deck:release";
     let batches = [];
     let revision = 0;
     vm.cavettoEmit = raw => {
-      const batch = JSON.parse(raw);
+      const batch = JSON.parse(raw).filter(([op, , attr, value]) => {
+        if (!omitRoute || op !== "attr" || attr !== "id" || value !== "nav-apps") return true;
+        omittedDeckRoute = true;
+        return false;
+      });
       batches.push(batch);
       for (const [op, id, key, value, data] of batch) {
         if (op === "create") nodes.set(id, {text:data ?? "", attrs:{}, clicks:false});
@@ -65,11 +74,15 @@ async ({pins, records, reboot}) => {
     }
     return {
       initial:result(),
-      close:() => frame.remove(),
+      close() {
+        const index = mounted.indexOf(surface);
+        if (index !== -1) mounted.splice(index, 1);
+        frame.remove();
+      },
       fitsMailbox:() => true,
       dispatch(input) {
         if (input.message) {
-          if (input.message.type === "state") states[owner] = input.message.value;
+          if (input.message.type === "state") surface.state = input.message.value;
           return result(vm.__cavettoReceive(input.message));
         }
         for (const event of input) {
@@ -91,9 +104,10 @@ async ({pins, records, reboot}) => {
   const host = await foundation({...await bundle("shell.js"), feed:records, feedSource:"welcome"},
     open, () => {}, () => {}, {bundle});
   let turn = host.initial;
+  const state = owner => surfaces[owner][0].state;
 
   function control(owner, publicId) {
-    const nodes = scenes[owner];
+    const {nodes} = surfaces[owner][0];
     function visible(id) {
       while (id !== undefined && id !== 1) id = nodes.get(id)?.parent;
       return id === 1;
@@ -104,7 +118,7 @@ async ({pins, records, reboot}) => {
   function text(owner, publicId) {
     const controlNode = control(owner, publicId);
     check(controlNode, "missing rendered control " + publicId);
-    const nodes = scenes[owner];
+    const {nodes} = surfaces[owner][0];
     function content(id) {
       return nodes.get(id).text + [...nodes].filter(([, node]) => node.parent === id)
         .map(([child]) => content(child)).join("");
@@ -112,11 +126,15 @@ async ({pins, records, reboot}) => {
     return content(controlNode[0]);
   }
 
-  async function click(owner, publicId) {
+  function clickEvent(owner, publicId) {
     const target = control(owner, publicId);
     check(target?.[1].clicks && !target[1].attrs.disabled, "unavailable control " + publicId);
-    turn = await host.dispatch([{public_id:publicId, phase:"target", event_type:"click",
-      target_node_id:owner * 2**32 + target[0], scene_revision:turn.revision}]);
+    return {public_id:publicId, phase:"target", event_type:"click",
+      target_node_id:owner * 2**32 + target[0], scene_revision:turn.revision};
+  }
+
+  async function click(owner, publicId) {
+    turn = await host.dispatch([clickEvent(owner, publicId)]);
     steps.push({control:publicId, revision:turn.revision});
   }
 
@@ -133,7 +151,7 @@ async ({pins, records, reboot}) => {
       await new Promise(requestAnimationFrame);
       turn = await host.poll() ?? turn;
     }
-    return states[3]?.receipt;
+    return state(3)?.receipt;
   }
 
   const article = records[1];
@@ -159,11 +177,74 @@ async ({pins, records, reboot}) => {
     return result;
   }
 
+  async function expectRefused(event, message) {
+    try {
+      await host.dispatch([event]);
+    } catch (error) {
+      check(error.message === message, "unexpected rejection: " + error.message);
+      return;
+    }
+    throw Error("input was not rejected: " + event.public_id);
+  }
+
+  async function verifyShellLayout() {
+    // A distinct fallback distinguishes a deleted preference from stored null.
+    const preference = () => library.read("shell.json", "missing");
+    if (reboot) {
+      check(state(0).skin === "columns" && await preference() === "missing",
+        "explicit reset did not survive restart");
+      check((await library.read("workspace.json", null))?.theme === "light",
+        "reset changed a separate workspace preference");
+      await openBoard();
+      selected();
+      return {reboot, steps, skin:state(0).skin, resetPersisted:true};
+    }
+
+    await click(4, "nav-reader");
+    await click(1, "article-next");
+    await click(1, "collect");
+    selected();
+    await click(0, "skin-switch");
+    check(state(0).skin === "rows" && (await preference()).skin === "rows",
+      "could not establish a saved nondefault layout");
+    const oldBoardClick = clickEvent(2, "board-read");
+    const originalShell = surfaces[0][0];
+    const originalPreference = JSON.stringify(await preference());
+
+    // Reject an actual Shell/Deck candidate with one required route omitted
+    // from its initial mutations. Its providers and transport remain real.
+    omitDeckRoute = true;
+    await expectRefused(clickEvent(0, "skin-deck"), "Incompatible workspace skin");
+    omitDeckRoute = false;
+    check(omittedDeckRoute && surfaces[0].length === 1 && surfaces[0][0] === originalShell,
+      "the rejected candidate replaced the original Shell");
+    check(state(0).skin === "rows" && JSON.stringify(await preference()) === originalPreference,
+      "missing route changed the active layout or its preference");
+    selected();
+    await click(0, "skin-deck");
+    check(state(0).skin === "deck" && surfaces[0][0] !== originalShell, "Shell was not replaced");
+    await expectRefused(oldBoardClick, "Stale or mixed surface input");
+    selected();
+    check((await preference()).skin === "deck", "old input changed the saved layout");
+
+    await click(0, "nav-settings");
+    await click(0, "theme-light");
+    await click(0, "settings-layout-reset");
+    check(state(0).skin === "columns" && await preference() === "missing",
+      "explicit reset did not remove the saved layout");
+    check((await library.read("workspace.json", null))?.theme === "light",
+      "reset changed a separate workspace preference");
+    check(text(0, "shell-status") === "Shell layout reset", "missing reset confirmation");
+    return {reboot, steps, skin:state(0).skin, staleInputRejected:true,
+      missingRouteKeptPreference:true, resetClearedPreference:true};
+  }
+
   try {
+    if (shellLayout) return await verifyShellLayout();
     let result;
     let conflict, cancelled;
     if (!reboot) {
-      check(!await shell() && states[0].skin === "columns", "wrong initial shell");
+      check(!await shell() && state(0).skin === "columns", "wrong initial shell");
       await click(0, "nav-apps");
       if (control(0, "provider-save-allow")) {
         await click(0, "provider-save-allow");
@@ -196,10 +277,10 @@ async ({pins, records, reboot}) => {
       check((await journal())?.result?.status === "conflict", "conflict was not recorded");
       check(await read(original) === edited, "conflict overwrote the external edit");
       await click(0, "skin-switch");
-      check(states[0].skin === "rows" && (await shell())?.skin === "rows" &&
+      check(state(0).skin === "rows" && (await shell())?.skin === "rows" &&
         text(0, "skin-switch") === "Top tabs", "rows preference or top-tabs control did not update");
     } else {
-      check(states[0].skin === "rows" && (await shell())?.skin === "rows", "restart lost the shell preference");
+      check(state(0).skin === "rows" && (await shell())?.skin === "rows", "restart lost the shell preference");
       check(await read(original) === edited, "restart changed the externally edited output");
       await openBoard();
       selected();
@@ -213,7 +294,7 @@ async ({pins, records, reboot}) => {
       // The cancel action returns to Board. Visit Files to observe the new receipt.
       await click(0, "nav-home");
       await click(4, "nav-files");
-      check(states[3]?.receipt?.status === "cancelled" && !control(3, "save-picker"),
+      check(state(3)?.receipt?.status === "cancelled" && !control(3, "save-picker"),
         "Files did not show the cancelled picker");
       check(JSON.stringify(await journal()) === JSON.stringify(before), "cancellation started a journaled save");
       const files = await library.list();
@@ -223,11 +304,11 @@ async ({pins, records, reboot}) => {
       await click(2, "save-as");
       result = await verifySaved(await save("save-archive"), retry);
       await click(0, "skin-switch");
-      check(states[0].skin === "columns" && (await shell())?.skin === "columns" &&
+      check(state(0).skin === "columns" && (await shell())?.skin === "columns" &&
         text(0, "skin-switch") === "Sidebar", "columns were not restored");
       check(await read(original) === edited, "retry changed the first output");
     }
-    return {reboot, steps, receipt:result, conflict, cancelled, shell:states[0].skin};
+    return {reboot, steps, receipt:result, conflict, cancelled, shell:state(0).skin};
   } finally {
     host.close();
     library.close?.();
@@ -252,7 +333,7 @@ def articles(source):
     return records
 
 
-def exercise(dist, executable, profile):
+def exercise(dist, executable, profile, shell_layout=False):
     bundles = {}
     pins = {}
     for app in APPS:
@@ -287,7 +368,8 @@ def exercise(dist, executable, profile):
     records = articles(rss)
     report = {
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-        "scope": "release TS applications, Web coordinator and OPFS using iframe transport",
+        "scope": ("release Shell layout, Web coordinator and OPFS using iframe transport" if shell_layout
+                  else "release TS applications, Web coordinator and OPFS using iframe transport"),
         "feed_sha256": hashlib.sha256(rss).hexdigest(),
         "coordinator_sha256": hashlib.sha256((ROOT / "platforms/web/cavetto-foundation.js").read_bytes()).hexdigest(),
         "bundles": pins,
@@ -305,7 +387,8 @@ def exercise(dist, executable, profile):
                 page = context.pages[0]
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(ORIGIN)
-                result = page.evaluate(SCENARIO, {"pins": pins, "records": records, "reboot": reboot})
+                result = page.evaluate(SCENARIO, {"pins": pins, "records": records, "reboot": reboot,
+                                                 "shellLayout": shell_layout})
                 assert not errors, errors
                 report["launches"].append(result)
             finally:
@@ -320,9 +403,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
     parser.add_argument("--executable")
+    parser.add_argument("--shell-layout", action="store_true", help="Check Shell replacement, rejection and reset")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="cavetto-reading-desk-modules-") as profile:
-        print(json.dumps(exercise(args.dist, args.executable, profile), indent=2))
+        print(json.dumps(exercise(args.dist, args.executable, profile, args.shell_layout), indent=2))
 
 
 if __name__ == "__main__":

@@ -331,6 +331,10 @@ export function Settings(props: SettingsProps) {
                   onClick={() => props.request("switch_skin", { skin: choice[0] })}>{choice[1]}</Action>
               )}
             </For>
+            <Show when={props.state.workspace?.platform === "web"}>
+              <Action id="settings-layout-reset" quiet
+                onClick={() => props.request("reset_shell_layout")}>Reset layout</Action>
+            </Show>
           </row>
         </Box>
       </column>

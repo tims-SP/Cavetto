@@ -1029,6 +1029,12 @@ export async function openLibrary(installation, authority) {
       read:(key, fallback, limit) => readPath(root, statePath(key), fallback, limit),
       store:(key, value, limit, expected) => key === "board.json"
         ? storeBoard(value, limit, expected) : writePath(root, statePath(key), value, limit),
+      async clearShellPreference() {
+        const path = statePath("shell.json");
+        const dir = await directoryPath(root, path.slice(0, -1), false);
+        const leaf = path.at(-1);
+        if (await existing(dir, leaf)) await dir.removeEntry(leaf);
+      },
       storeBoard:(expected, next) => replaceState("board.json", next, BOARD_BYTES, current => {
         checkBoard(current === undefined ? [] : current, expected, next);
       }),
@@ -1356,6 +1362,7 @@ export async function openLibrary(installation, authority) {
       }
       return transaction("state", "readwrite", t => t.put(value, idbStateKey(key)));
     },
+    clearShellPreference:() => transaction("state", "readwrite", t => t.delete(idbStateKey("shell.json"))),
     storeBoard:(expected, next) => replaceState("board.json", next, BOARD_BYTES, current => {
       checkBoard(current === undefined ? [] : current, expected, next);
     }),
@@ -2567,7 +2574,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // identical picker state would replace its confirmation before it can be
   // used. A new request, a grant change or a remount must still invalidate it.
   let lastOfferFrame = null;
-  async function publish(layout = skin) {
+  async function publish(layout = skin, {resetLayout = false} = {}) {
     observe();
     if (!VALID_SKINS.has(layout)) throw Error("Unknown shell layout");
     const shellOnly = section !== "home";
@@ -2590,7 +2597,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const mounts = shellOnly ? [] : [{slot:"app-surface", surface:active}];
     if (mounted.length === 2) mounts.push({slot:"aux-surface", surface:aux});
     const providerStates = await Promise.all(mounted.map(index => providerPayload(index, layout)));
-    const nextStatus = layout === skin ? status : "Skin · " + layout;
+    let nextStatus = layout === skin ? status : "Skin · " + layout;
+    if (resetLayout) nextStatus = "Shell layout reset";
     const failed = failedProviders();
     recent = recent.filter(name => !failed.includes(name));
     const nextShell = shellFor(layout);
@@ -2632,9 +2640,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         candidate.nodes = first.nodes;
         packet.replaceShell = true;
       }
-      if (layout !== skin) {
+      if (layout !== skin || resetLayout) {
         validate([packet], false);
-        await library.store("shell.json", {skin:layout});
+        if (resetLayout) await library.clearShellPreference();
+        else await library.store("shell.json", {skin:layout});
         if (candidate) {
           const previous = vms[0];
           vms[0] = candidate;
@@ -3401,6 +3410,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (owner === 0 && action?.action === "switch_skin") {
       const layout = action.skin === undefined ? (skin === "columns" ? "rows" : "columns") : action.skin;
       return publish(layout);
+    }
+    if (action?.action === "reset_shell_layout") {
+      const [event] = events;
+      if (owner !== 0 || !workspace || section !== "settings" || events.length !== 1 ||
+          event.phase !== "target" || event.origin_node_id != null || event.event_type !== "click" ||
+          event.public_id !== "settings-layout-reset") {
+        throw Error("Reset the Shell layout directly in Settings.");
+      }
+      return publish("columns", {resetLayout:true});
     }
     if (action?.action === "import_files" || action?.action === "open_feed") {
       const reader = action.action === "open_feed";
