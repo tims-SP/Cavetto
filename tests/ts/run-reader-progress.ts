@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { build } from "esbuild";
 import { debugBundle } from "./foundation-bundle.js";
 
 const web = readFileSync("platforms/web/cavetto-foundation.js", "utf8");
@@ -18,14 +19,27 @@ interface Article { id: string; title: string; pages: string[] }
 const saved = new Map<string, Position>();
 const writes: string[] = [];
 let rejectCheckpoint = false;
-const paths: { statePath: (key: string) => string[] } = vm.runInNewContext(
-  block("const STATE_PATHS =", "async function directoryPath(") + "\n({statePath})");
+let storageAttempts = 0;
+
+// Expose the private allowlist only in memory. Load the full module so its
+// local constants and imported Board keys always come from the same revision.
+const bundle = await build({
+  stdin: { contents: web + "\nexport { statePath };", resolveDir: "platforms/web", sourcefile: "cavetto-foundation.js" },
+  bundle: true, format: "esm", platform: "node", write: false,
+});
+const [moduleFile] = bundle.outputFiles;
+assert.ok(moduleFile);
+const paths: { statePath: (key: string) => string[] } =
+  await import("data:text/javascript;base64," + Buffer.from(moduleFile.contents).toString("base64"));
+assert.deepEqual(paths.statePath("reader-progress.json"), ["sandboxes", "feed-reader", "business", "reader-progress.json"]);
 const library = {
   async read(key: string, fallback: null) {
+    storageAttempts++;
     paths.statePath(key); // Enforce the real private-state allowlist too.
     return structuredClone(saved.get(key) ?? fallback);
   },
   async store(key: string, value: Position) {
+    storageAttempts++;
     paths.statePath(key);
     if (rejectCheckpoint) throw new Error("isolated checkpoint write failure");
     saved.set(key, structuredClone(value));
@@ -34,6 +48,12 @@ const library = {
 };
 const { file, source } = debugBundle("feed-reader");
 async function open(feedSource: "local" | "override", articles: Article[]) {
+  const initialAttempts = storageAttempts;
+  function checkTemporaryIsolation() {
+    if (feedSource === "override") {
+      assert.equal(storageAttempts, initialAttempts, "temporary reading must not access persistent checkpoints");
+    }
+  }
   const operations: unknown[][] = [];
   const context: Record<string, unknown> & {
     __cavettoReceive?: (message: { type: string; value?: unknown }) => string;
@@ -45,24 +65,30 @@ async function open(feedSource: "local" | "override", articles: Article[]) {
   const { __cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick } = context;
   assert.ok(receive && dispatch && tick);
   const host: {
-    updateReader: () => void;
+    updateReader: () => Promise<void>;
     apply: (owner: number, request: unknown) => Promise<void>;
     status: () => string;
     setStatus: (value: string) => void;
   } =
     await vm.runInNewContext("(async () => {\n" +
       block("  function validProgress(", "  if (profile ===") +
-      block("  function updateReader(", "  async function readSelection(") +
+      block("  const stateMessage =", "  async function readSelection(") +
       block("  async function apply(owner", "  async function applyImages(") +
       "\nreturn {updateReader, apply, status: () => status, setStatus: value => { status = value; }};})()", {
       entries: new Map(articles.map(reader => [reader.id, {reader}])), feedSource, library,
-      state(_index: number, value: unknown) { receive({type: "state", value}); },
+      workspace: false, task: null,
+      async message(index: number, message: { type: string; value: unknown }) {
+        assert.equal(index, 1);
+        assert.equal(message.type, "state");
+        receive(message);
+      },
       feedRevision: 0, canOpenFeed: false, feedTask: null, opmlTask: null, opmlBusy: false,
       feedStatus: "", boot: {}, canOpenOpml: false, opmlCatalog: {}, opmlPreview: null,
       opmlUnavailable: false, opmlStatus: "", status: "Ready",
     });
-  host.updateReader();
+  await host.updateReader();
   await tick();
+  checkTemporaryIsolation();
   function contains(text: string) {
     return operations.some(op => (op[0] === "text" && op[2] === text)
       || (op[0] === "create" && op[2] === "text" && op[4] === text));
@@ -79,8 +105,9 @@ async function open(feedSource: "local" | "override", articles: Article[]) {
       const request: unknown = JSON.parse(receive({type: "drain"}));
       assert.deepEqual(request, {action: "read_progress", ...expected}, publicId);
       await host.apply(1, request);
-      host.updateReader();
+      await host.updateReader();
       await tick();
+      checkTemporaryIsolation();
     },
   };
 }
