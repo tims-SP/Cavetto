@@ -10,6 +10,8 @@ import {BoardEditing,BOARD_EDIT_ACCESS,BOARD_EDITS,BOARD_EDIT_READS,BOARD_EDIT_S
 const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video"];
 const NAMESPACE = 2 ** 32;
 const FOLDERS = {documents: "Documents", archive: "Archive"};
+const FILE_PREVIEW_LIMIT = 64 << 10;
+const readableExport = path => /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(path);
 
 async function existing(dir, name) {
   try { return await dir.getFileHandle(name); }
@@ -587,14 +589,18 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
   return task;
 }
 
-async function save(root, folder, {file, name, sha256, bytes}, verifying, scopeGuard) {
+async function save(root, folder, {file, name, sha256, bytes}, verifying, remember, scopeGuard) {
   const dir = await folderHandle(root, folder);
   if (await existing(dir, name)) return {status:"conflict", file};
   try {
     const handle = await writeNew(dir, name, bytes, scopeGuard);
     verifying();
-    const actual = await (await handle.getFile()).arrayBuffer();
+    const published = await handle.getFile();
+    const actual = await published.arrayBuffer();
     if (await digest(actual) === sha256) {
+      // A copy verified independently of the optional preview index remains saved.
+      try { await remember(file, published, sha256); }
+      catch { /* The same file can still be selected as an older export. */ }
       return {status:"saved", file, sha256, bytes:actual.byteLength};
     }
   } catch {
@@ -874,8 +880,44 @@ export async function openLibrary(installation, authority) {
     };
     const versionPath = async relative => ["system", "home-versions",
       await digest(new TextEncoder().encode(relative)) + ".json"];
+    const homeRecord = async relative => readPath(root, await versionPath(relative), undefined, 1024);
+    const rememberHome = async (relative, file, sha256, guard) => {
+      const path = await versionPath(relative);
+      await writePath(root, path, {version:crypto.randomUUID(), sha256, bytes:file.size, modified:file.lastModified}, 1024, guard);
+    };
+    const withHomeSelection = async (relative, limit, signal, use) => {
+      const parts = relativeParts(relative);
+      const find = async () => existing(await directoryPath(home, parts.slice(0, -1), false), parts.at(-1));
+      const entry = await find();
+      if (!entry) throw Error("Home file changed");
+      const selected = await entry.getFile();
+      if (!selected.size || selected.size > limit) throw Error("Home file exceeds the size limit");
+      const saved = await homeRecord(relative);
+      if (saved !== undefined && (!validHomeVersion(saved) || saved.bytes !== selected.size ||
+          saved.modified !== selected.lastModified)) throw Error("Home file changed");
+      return use(saved?.version ?? crypto.randomUUID(), guard => navigator.locks.request(lock, {signal}, async () => {
+        const current = await find();
+        const metadata = await homeRecord(relative);
+        if (saved) {
+          checkHomeVersion(metadata, saved, limit);
+          if (metadata.modified !== saved.modified) throw Error("Home file changed");
+        } else if (metadata !== undefined) throw Error("Home file changed");
+        if (!current || !await current.isSameEntry(entry)) throw Error("Home file changed");
+        const file = await current.getFile();
+        if (file.size !== selected.size || file.lastModified !== selected.lastModified) throw Error("Home file changed");
+        requireScopeGuard(guard);
+        // Read the snapshot captured by the original selection. An invalidated
+        // browser snapshot cannot be substituted with a new File at this path.
+        const bytes = new Uint8Array(await selected.arrayBuffer());
+        const sha256 = await digest(bytes);
+        requireScopeGuard(guard);
+        if (saved && saved.sha256 !== sha256) throw Error("Home file changed");
+        if (!saved) await rememberHome(relative, file, sha256, guard);
+        return bytes;
+      }));
+    };
     const homeVersion = async relative => {
-      const record = await readPath(root, await versionPath(relative), undefined, 1024);
+      const record = await homeRecord(relative);
       if (!validHomeVersion(record) || !Number.isSafeInteger(record.modified)) return;
       const parts = relativeParts(relative);
       const dir = await directoryPath(home, parts.slice(0, -1), false);
@@ -904,10 +946,7 @@ export async function openLibrary(installation, authority) {
         const entry = await writeNew(dir, leaf, bytes);
         if (sha256 !== undefined) {
           try {
-            const file = await entry.getFile();
-            await writePath(root, await versionPath(relative), {
-              version:crypto.randomUUID(), sha256, bytes:file.size, modified:file.lastModified,
-            }, 1024);
+            await rememberHome(relative, await entry.getFile(), sha256);
           } catch {
             // Files can still verify its committed copy. Books leaves it unversioned.
           }
@@ -1063,6 +1102,7 @@ export async function openLibrary(installation, authority) {
       writeHome,
       homeVersion,
       readVersionedHome,
+      withHomeSelection,
       scanHome,
       async contents(key, size) {
         const [folder, filename] = key.split("/");
@@ -1092,13 +1132,13 @@ export async function openLibrary(installation, authority) {
         if (JSON.stringify(current)!==JSON.stringify(expected)) throw Error("Saved state changed in another session");
       },scopeGuard,authority),
       list:() => files(home),
-      save:(folder, record, verifying) => save(home, folder, record, verifying),
+      save:(folder, record, verifying) => save(home, folder, record, verifying, rememberHome),
       // startSave owns this backend's writer lock from policy read through
       // publication; the policy writer uses the same cooperative lock.
       async saveAuthorized(folder,record,verifying,authority) {
         const policy=await readPath(root,statePath(authority.key),undefined,authority.limit);
         requireScopeGuard(()=>authority.condition(policy));requireScopeGuard(authority.scopeGuard);
-        return save(home,folder,record,verifying,authority.scopeGuard);
+        return save(home,folder,record,verifying,rememberHome,authority.scopeGuard);
       },
       stats:opfsSpaceReport,
       cleanupCaches:cleanupOpfsCaches,
@@ -1220,18 +1260,28 @@ export async function openLibrary(installation, authority) {
   async function saveIdb(record,verifying,authority) {
     const {bytes,sha256,file}=record;
     try {
-      if (!authority) await transaction("files","readwrite",t=>t.add(bytes.buffer,file));
-      else await new Promise((resolve,reject)=>{
-        const tx=db.transaction(["files","state"],"readwrite");let failure;
-        const policy=tx.objectStore("state").get(idbStateKey(authority.key));
-        policy.onsuccess=()=>{
-          try {
-            if(encodedSize(policy.result)>authority.limit)throw Error("Access policy exceeds its limit");
-            requireScopeGuard(()=>authority.condition(policy.result));requireScopeGuard(authority.scopeGuard);
-            tx.objectStore("files").add(bytes.buffer,file);
-          } catch(error) {failure=error;tx.abort();}
-        };
-        tx.oncomplete=resolve;tx.onabort=()=>reject(failure || tx.error || Error("File publication aborted"));
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(["files", "state"], "readwrite");
+        const state = tx.objectStore("state");
+        let failure;
+        function publish() {
+          tx.objectStore("files").add(bytes.buffer, file);
+          state.put({version:crypto.randomUUID(), sha256, bytes:bytes.byteLength}, versionKey(file));
+        }
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(failure || tx.error || Error("File publication aborted"));
+        if (!authority) publish();
+        else {
+          const policy = state.get(idbStateKey(authority.key));
+          policy.onsuccess = () => {
+            try {
+              if (encodedSize(policy.result) > authority.limit) throw Error("Access policy exceeds its limit");
+              requireScopeGuard(() => authority.condition(policy.result));
+              requireScopeGuard(authority.scopeGuard);
+              publish();
+            } catch (error) { failure = error; tx.abort(); }
+          };
+        }
       });
     } catch(error) {return {status:error.name==="ConstraintError" ? "conflict" : "failed",file};}
     try {
@@ -1335,6 +1385,104 @@ export async function openLibrary(installation, authority) {
         return cursor;
       });
       if (!match) await transaction("state", "readwrite", table => table.add(value, key));
+    },
+    async withHomeSelection(relative, limit, signal, use) {
+      const key = relativeParts(relative).join("/");
+      const saved = await this.homeVersion(key);
+      if (saved) {
+        if (saved.bytes > limit) throw Error("Home file exceeds the size limit");
+        return use(saved.version, async guard => {
+          const bytes = await this.readVersionedHome(key, saved, limit, guard);
+          if (await digest(bytes) !== saved.sha256) throw Error("Home file changed");
+          requireScopeGuard(guard);
+          return bytes;
+        });
+      }
+      // An older entry has no independent version. Keep its key reserved
+      // in one transaction while the existing confirmation is open. A key
+      // query neither clones the file value nor lets a writer replace it.
+      const active = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
+      const tx = db.transaction(["files", "state"], "readwrite");
+      const files = tx.objectStore("files");
+      const state = tx.objectStore("state");
+      const metadata = state.get(versionKey(key));
+      const version = crypto.randomUUID();
+      let failure;
+      let step;
+      let completed = false;
+      let finishing = false;
+      const abort = () => {
+        try { tx.abort(); } catch { /* The transaction has settled. */ }
+      };
+      active.addEventListener("abort", abort, {once:true});
+      const done = new Promise((resolve, reject) => {
+        tx.oncomplete = () => { completed = true; resolve(); };
+        tx.onabort = () => reject(failure || tx.error || Error("Home selection expired"));
+      });
+      function fail(error) {
+        failure = error;
+        abort();
+      }
+      function nextRequest(operation = () => {}) {
+        return new Promise((resolve, reject) => {
+          step = () => {
+            try { resolve(operation()); }
+            catch (error) { fail(error); }
+          };
+          void done.catch(reject);
+        });
+      }
+      function retain() {
+        const request = files.getKey(key);
+        request.onsuccess = () => {
+          if (request.result !== key || active.aborted) {
+            fail(Error("Home file changed"));
+            return;
+          }
+          const next = step;
+          step = undefined;
+          if (next) next();
+          if (!failure && !finishing) retain();
+        };
+      }
+      metadata.onsuccess = () => {
+        if (metadata.result !== undefined || active.aborted) fail(Error("Home file changed"));
+        else retain();
+      };
+      try {
+        await nextRequest();
+        return await use(version, async guard => {
+          const check = () => requireScopeGuard(() => !active.aborted && guard());
+          const bytes = await nextRequest(() => {
+            check();
+            return new Promise((resolve, reject) => {
+              const request = files.get(key);
+              request.onsuccess = () => {
+                const data = request.result;
+                if (!(data instanceof ArrayBuffer) || !data.byteLength || data.byteLength > limit) {
+                  const error = Error("Invalid file contents");
+                  reject(error);
+                  fail(error);
+                } else resolve(new Uint8Array(data));
+              };
+              void done.catch(reject);
+            });
+          });
+          const sha256 = await digest(bytes);
+          await nextRequest(() => {
+            check();
+            state.add({version, sha256, bytes:bytes.byteLength}, versionKey(key));
+            // Let the transaction commit after the last metadata request.
+            finishing = true;
+          });
+          await done;
+          requireScopeGuard(guard);
+          return bytes;
+        });
+      } finally {
+        if (!completed) abort();
+        active.removeEventListener("abort", abort);
+      }
     },
     async homeBlob(relative, limit) {
       return new Blob([await this.readHome(relative, limit)]);
@@ -1633,6 +1781,77 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let task = null, snapshot = null, sequence = 0;
   let importTask = null, importStatus = "", importChanged = false, recentImport = null;
   const booksLifetime = new AbortController();
+  let filesRead, filesFrame, filesPreview, filesPreviewStatus, filesOperation;
+  let filesRequest = 0;
+  let filesPreviewChanged = false;
+  let filesStorage, filesStorageError;
+
+  function filesVisible(layout = skin) {
+    return section === "home" && (active === 3 || companionFor(active, layout) === 3) && !stopped(3);
+  }
+
+  function clearFilesPreview() {
+    filesOperation?.controller.abort();
+    filesOperation = undefined;
+    filesPreview = undefined;
+    filesPreviewStatus = undefined;
+  }
+
+  function bindFilesRead(identity, actor) {
+    if (!identity || !(actor.signal instanceof AbortSignal) || typeof library.withHomeSelection !== "function" ||
+        typeof resources.bindHomeFileRead !== "function" || !globalThis.isSecureContext || self !== top ||
+        typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function") return;
+    const subject = identity.artifact + "@" + identity.digest;
+    const generation = crypto.randomUUID();
+    const current = (candidateId, requestId) => {
+      const op = filesOperation;
+      if (!op || !op.version || op.frame !== filesFrame || op.candidateId !== candidateId ||
+          op.requestId !== requestId || op.signal.aborted || closed || !filesVisible() || task || picker || importTask) return;
+      return {subject, generation, candidateId, requestId, version:op.version,
+        name:op.file.split("/").at(-1), location:op.file, gesture:op.gesture};
+    };
+    filesRead = resources.bindHomeFileRead({subject, appName:"Files", generation, lifetime:actor.signal, current,
+      read({subject:caller, generation:epoch, candidateId, requestId, version, maxBytes, signal}) {
+        const op = filesOperation;
+        if (!op || caller !== subject || epoch !== generation || !op.read || version !== op.version ||
+            maxBytes !== FILE_PREVIEW_LIMIT || signal.aborted || !current(candidateId, requestId)) throw Error("Home read expired");
+        const read = op.read;
+        op.read = undefined;
+        return read(() => !signal.aborted && Boolean(current(candidateId, requestId)));
+      }});
+  }
+
+  function startFilesPreview(candidateId, gesture) {
+    if (!filesRead || !filesFrame || !filesVisible() || task || picker || importTask ||
+        typeof candidateId !== "string" || typeof gesture !== "function") return;
+    const [epoch, index, extra] = candidateId.split(":");
+    if (epoch !== filesFrame.epoch || !/^(0|[1-9]\d{0,3})$/.test(index ?? "") || extra !== undefined) return;
+    const file = filesFrame.files[Number(index)];
+    if (!file || !readableExport(file)) return;
+    clearFilesPreview();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, vms[3].signal, AbortSignal.timeout(65000)]);
+    const op = {frame:filesFrame, file, candidateId, controller, signal, gesture, requestId:++filesRequest};
+    filesOperation = op;
+    void library.withHomeSelection(file, FILE_PREVIEW_LIMIT, signal, (version, read) => {
+      if (filesOperation !== op || signal.aborted) throw Error("File selection expired");
+      op.version = version;
+      op.read = read;
+      return filesRead({candidateId, requestId:op.requestId, maxBytes:FILE_PREVIEW_LIMIT, signal});
+    }).then(bytes => {
+      if (filesOperation !== op || signal.aborted || !filesVisible()) return;
+      const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
+      filesPreview = {file, text};
+    }).catch(error => {
+      if (filesOperation !== op || !filesVisible()) return;
+      filesPreviewStatus = error?.code === "DENIED" ? "File preview cancelled." : "Could not preview this file. Select it again.";
+    }).finally(() => {
+      if (filesOperation !== op) return;
+      filesOperation = undefined;
+      filesPreviewChanged = true;
+      if (!closed) wake();
+    });
+  }
   let epubRead, epubImport, epubStatus, epubRequest = 0;
   let epubOffers = new Map();
   let closed = false, player;
@@ -1665,6 +1884,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     closed = true;
     booksLifetime.abort();
     cancelEpubImport();
+    clearFilesPreview();
     builtinAccess?.close();
     packageReview?.close();
     remote?.dispose();
@@ -2335,6 +2555,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return updateReader();
   }
   async function poll() {
+    if (filesPreviewChanged) {
+      filesPreviewChanged = false;
+      return publish(skin, {filesPreviewOnly:true});
+    }
     if (epubImport?.outcome) {
       await finishEpubImport(epubImport);
       return publish();
@@ -2622,7 +2846,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       subtitle_invalid:invalidTrack(videos, current), status:videos.status, receipt:videos.receipt,
     };
   }
-  async function providerPayload(index, layout) {
+  async function providerPayload(index, layout, filesPreviewOnly) {
     if (index === 2) {
       if (boardUnavailable) return {items:[], unavailable:true};
       if (boardPagingVm !== vms[2]) {
@@ -2654,14 +2878,37 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const data = {files:[], picker:picker?.displayTitle ?? picker?.title, task:snapshot, receipt, backend:library.backend,
         ...remote?.project(picker, receipt, task || importTask),
         canImportFiles:!importTask && !task && !picker, canOpenHome:false, importStatus};
-      try {
-        const names = fileManagerNames(await library.list(), importExtensions);
-        if (names) data.files = names;
-        else data.listError = "The file list is too large to display. Your files are still saved.";
-      } catch { data.listError = "Could not list library files. Try opening Files again."; }
-      // A UI refresh needs sizes and counts only. Hash files on explicit usage requests.
-      try { data.storage = await library.stats(false); }
-      catch { data.storageError = "Storage summary unavailable."; }
+      if (filesPreviewOnly && filesFrame) data.files = filesFrame.files;
+      else {
+        try {
+          const names = fileManagerNames(await library.list(), importExtensions);
+          if (names) data.files = names;
+          else data.listError = "The file list is too large to display. Your files are still saved.";
+        } catch { data.listError = "Could not list library files. Try opening Files again."; }
+        // Preview publication must not re-read IndexedDB values for sizes.
+        filesStorage = undefined;
+        filesStorageError = undefined;
+        try { filesStorage = await library.stats(false); }
+        catch { filesStorageError = "Storage summary unavailable."; }
+      }
+      data.storage = filesStorage;
+      data.storageError = filesStorageError;
+      if (filesRead && !data.listError && !task && !picker && !importTask) {
+        if (!filesFrame || filesFrame.files.length !== data.files.length ||
+            data.files.some((file, i) => file !== filesFrame.files[i])) {
+          clearFilesPreview();
+          filesFrame = {epoch:crypto.randomUUID(), files:data.files};
+        }
+        const projected = {...data, filePreviewEpoch:filesFrame.epoch, filePreview:filesPreview, filePreviewStatus:filesPreviewStatus};
+        if (vms[3].fitsMailbox({message:stateMessage(projected)})) return projected;
+        if (filesPreview) {
+          const bounded = {...data, filePreviewEpoch:filesFrame.epoch, filePreviewStatus:"This preview exceeds the display limit."};
+          if (vms[3].fitsMailbox({message:stateMessage(bounded)})) return bounded;
+        }
+      } else if (filesFrame) {
+        clearFilesPreview();
+        filesFrame = undefined;
+      }
       return data;
     }
     if (index === 4) return homePayload(layout);
@@ -2690,7 +2937,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // identical picker state would replace its confirmation before it can be
   // used. A new request, a grant change or a remount must still invalidate it.
   let lastOfferFrame = null;
-  async function publish(layout = skin, {resetLayout = false} = {}) {
+  async function publish(layout = skin, {resetLayout = false, filesPreviewOnly = false} = {}) {
     observe();
     if (!VALID_SKINS.has(layout)) throw Error("Unknown shell layout");
     const shellOnly = section !== "home";
@@ -2712,7 +2959,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     const mounts = shellOnly ? [] : [{slot:"app-surface", surface:active}];
     if (mounted.length === 2) mounts.push({slot:"aux-surface", surface:aux});
-    const providerStates = await Promise.all(mounted.map(index => providerPayload(index, layout)));
+    if (!mounted.includes(3) && filesFrame) {
+      clearFilesPreview();
+      filesFrame = undefined;
+    }
+    const providerStates = await Promise.all(mounted.map(index => providerPayload(index, layout, filesPreviewOnly)));
     let nextStatus = layout === skin ? status : "Skin · " + layout;
     if (resetLayout) nextStatus = "Shell layout reset";
     const failed = failedProviders();
@@ -3640,6 +3891,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (action?.action === "books_import" && (owner !== 6 || events.length !== 1 ||
         events[0].phase !== "target" || events[0].origin_node_id != null ||
         events[0].event_type !== "click" || events[0].public_id !== "book-import")) gesture = undefined;
+    if (action?.action === "preview_home_export" || action?.action === "close_home_preview") {
+      const event = events[0];
+      const preview = action.action === "preview_home_export";
+      const expected = preview ? `file-preview-${action.id}` : "file-preview-close";
+      if (owner !== 3 || events.length !== 1 || event.phase !== "target" || event.origin_node_id != null ||
+          event.event_type !== "click" || event.public_id !== expected) throw Error("Choose a file directly in Files.");
+      if (preview) startFilesPreview(action.id, gesture);
+      else clearFilesPreview();
+      return publish(skin, {filesPreviewOnly:true});
+    }
+    if (filesOperation) clearFilesPreview();
     if (action?.action === "provider_access" || action?.action === "dismiss_provider_access" || action?.action === "retry_builtin_access") {
       const first=events[0], cap=action.capability, change=action.change;
       const expected=action.action === "dismiss_provider_access" ? ["provider-books_collect-cancel","provider-save-cancel","provider-board_edit-cancel","connections-back"]
@@ -3808,6 +4070,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     builtinBundles=bundles;
     const identities=Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,bundles[index])]));
     bindBooksRead(identities.books, vms[6]);
+    bindFilesRead(identities["file-manager"], vms[3]);
     // Only the standard static release fetch plus successful WASI open supplies
     // this identity. Preview and installed packages cannot borrow these grants.
     if (profile === "release" && !boot.installation && ["shell","feed-reader","staging-board","file-manager","books"].every(role=>identities[role])) {

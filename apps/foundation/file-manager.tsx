@@ -1,6 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
-import { createMemo, createSignal, flush, Show } from "solid-js";
+import { createMemo, createSignal, flush, For, Show } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { FilterSummary } from "./work-list.tsx";
 
@@ -40,6 +40,9 @@ interface FileState {
   remoteCheck?: { id: string; label: string };
   files: string[];
   listError?: string;
+  filePreviewEpoch?: string;
+  filePreview?: { file: string; text: string };
+  filePreviewStatus?: string;
   task?: FileTask;
   receipt?: SaveReceipt;
   storage?: StorageInfo;
@@ -244,6 +247,15 @@ start<FileState>({ files: [] }, (state, request) => {
     }
     const q = searchKey(value.trim());
     return state().files.filter((file) => file.startsWith(scopePrefix()) && (!q || searchKey(file).includes(q)));
+  });
+  const previewRows = createMemo(() => {
+    const frame = state();
+    const epoch = frame.filePreviewEpoch;
+    if (!epoch || frame.listError) return [];
+    const visible = new Set(matches());
+    return frame.files.flatMap((file, index) => visible.has(file) &&
+      /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(file)
+      ? [{file, id: `${epoch}:${index}`}] : []);
   });
   const listing = () => state().listError || matches().join("\n") || (active() ? "" : "No saved files yet.");
   // A digest may be shared by multiple saves to different destinations.
@@ -467,6 +479,30 @@ start<FileState>({ files: [] }, (state, request) => {
           </Show>
           <label id="file-list" selectable={!state().listError && matches().length > 0}
             width="full" color={state().listError ? theme().bad : theme().ink}>{listing()}</label>
+          <Show when={previewRows().length > 0 && previewRows().length <= 32}>
+            <For each={previewRows()}>{row => (
+              <Action id={`file-preview-${row.id}`} quiet onClick={() => {
+                flush();
+                if (previewRows().some(item => item.id === row.id)) request("preview_home_export", {id: row.id});
+              }}>
+                {`Preview ${row.file}`}
+              </Action>
+            )}</For>
+          </Show>
+          <Show when={previewRows().length > 32}>
+            <label color={theme().muted}>Narrow the search to preview a file.</label>
+          </Show>
+          <Show when={state().filePreviewStatus}>
+            <label id="file-preview-status" role="status">{state().filePreviewStatus}</label>
+          </Show>
+          <Show when={state().filePreview} keyed>{preview => (
+            <column id="file-preview" gap={8} minWidth={0}>
+              <Heading level={3}>Read-only preview</Heading>
+              <label id="file-preview-path" selectable>{preview.file}</label>
+              <label id="file-preview-text" selectable width="full">{preview.text}</label>
+              <Action id="file-preview-close" quiet onClick={() => request("close_home_preview")}>Close preview</Action>
+            </column>
+          )}</Show>
         </column>
         <Show when={state().storage && !state().storageError}>
           <column id="storage-spaces-panel" width={232} minWidth={0} flexGrow={1} flexShrink={1}
