@@ -66,6 +66,147 @@ python3 tools/collect_perf_baseline.py results/rune-perf --expected-platforms li
 
 ---
 
+### 在 Apple Silicon 上恢复 macOS、iOS 和 Android 验证
+
+从仓库根目录用 Bash 执行。换机时重新建立虚拟环境与依赖缓存，保留代码版本、锁文件和已验归档摘要。先核对是否已有相同任务、在用的模拟器和大型链接进程。一次只运行一个大型链接。不要重置授权、停止其他设备或把原始日志、设备标识和控制服务凭据放进仓库。
+
+```bash
+set -eo pipefail
+umask 077
+git status -sb
+git rev-parse HEAD
+shasum -a 256 Cargo.lock
+xcodebuild -version
+xcrun --sdk iphonesimulator --show-sdk-version
+rustup target list --installed
+df -h .
+sysctl -n kern.memorystatus_vm_pressure_level
+xcrun simctl list devices booted
+work=$(mktemp -d "${TMPDIR:-/tmp}/cavetto-check.XXXXXXXX")
+echo "$work"
+export CARGO_BUILD_JOBS=3
+```
+
+在新检出中准备 Node 22、Python 3.12、Pillow 和架构检查依赖，执行 `npm ci`、`cargo fetch --locked` 及 `python3 tools/build_media.py fetch`。实测组合用 Rust 1.100.1、Xcode 27 和 iOS 27 模拟器。输入不匹配时记录首个错误，保留原锁和失败目录。换终端后重新设置工作目录和所需环境变量。如果已有同一版归档，先用对应 SHA256SUMS 验证它，再按下文复用。每次复测都使用空的输出目录。
+
+#### macOS 窗口退出和重新启动
+
+按下文「Windows 与 macOS 正式桌面入口」准备依赖。以下命令用于原生 ARM64 未签名测试包。在图形登录会话中等到首页可见，再用应用菜单正常退出，两次都应看到窗口并收到退出码 0。
+
+```bash
+python3 tools/verify_mozjs_prebuilt.py --target macos-aarch64 --fetch-dir target/desktop-v1/mozjs-prebuilt
+python3 tools/package_core.py macos --release --out "$work/mac"
+(cd "$work/mac" && shasum -a 256 -c SHA256SUMS)
+mkdir "$work/unpacked" "$work/profile"
+tar -xzf "$work"/mac/*.tar.gz -C "$work/unpacked"
+exe="$work/unpacked/Cavetto.app/Contents/MacOS/Cavetto"
+cmp "$exe" target/desktop-v1/aarch64-apple-darwin/release/cavetto
+for attempt in 1 2; do
+  rc=0
+  "$exe" --data-dir "$work/profile" >"$work/window-$attempt.log" 2>&1 || rc=$?
+  echo "$rc" | tee "$work/window-$attempt.exit"
+  test "$rc" -eq 0
+done
+```
+
+AppKit 可能在窗口循环返回前退出。若能打开却在退出时报引擎句柄仍存活，检查 `WindowLifetime` 是否在共享引擎关闭之前释放各自的宿主，关闭队列并等待 VM 线程退出。强制结束进程不能验收这条路径。
+
+#### iOS 模拟器正式包
+
+需要 Rust 目标 `aarch64-apple-ios-sim`。保留 `target_environment` 的单参数调用，显式编译时按目标选择 SDK。若 SpiderMonkey 缺少 zlib 元数据，先确认 `pkg-config` 可用，检查模拟器 SDK 的 `usr/include/zlib.h` 和 `usr/lib/libz.tbd`。可在只用于本次构建的目录创建以下描述，链接由目标 sysroot 选库。不要沿用桌面动态库。
+
+```bash
+(
+  sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+  test -f "$sdk/usr/lib/libz.tbd"
+  ver=$(awk '/^#define ZLIB_VERSION /{gsub(/"/,"",$3);print $3}' "$sdk/usr/include/zlib.h")
+  test -n "$ver"
+  mkdir "$work/pkgconfig"
+  printf 'Name: zlib\nDescription: Apple SDK zlib\nVersion: %s\nLibs: -lz\n' "$ver" > "$work/pkgconfig/zlib.pc"
+  export PKG_CONFIG_PATH="$work/pkgconfig"
+  pkg-config --modversion zlib
+  python3 tools/package_ios.py ios-arm64-sim --smoke --out "$work/ios"
+)
+(cd "$work/ios" && shasum -a 256 -c SHA256SUMS)
+```
+
+复用归档时保留相同版本的 release 资源，运行 `python3 tools/package_ios.py ios-arm64-sim --verify-archive "$work/ios/Cavetto-ios-arm64-sim.app.zip"`，再独立验收已安装的应用。
+
+```bash
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+from tools.e2e.ios_simulator import smoke
+from tools.package_ios import BUNDLE_ID
+root = Path(sys.argv[1])
+smoke(root / "ios/Cavetto-ios-arm64-sim.app.zip", BUNDLE_ID, root / "recheck")
+PY
+```
+
+核对安装容器、启动回执、正帧号、首页非空截图、切到另一个应用的画面变化，以及返回时同一进程和恢复截图。检查 `launch.json` 和 `resume.json`。若应用可见但回执停在 WINDOW，核对 UIKit 首帧就绪时读取的已呈现元素、Scene 快照和可见几何。该回执不测量屏幕物理显示时间。另做冷开时只在自建模拟器上终止该应用，验证新进程和首页。Reader 的系统选择器、换源取消与真机授权需另行验证。
+
+#### Android 保存与冷开
+
+准备 JDK 17、Gradle 8.11.1、cargo-ndk、Rust 目标 `aarch64-linux-android`、SDK 35、项目指定的 NDK 和 Google APIs ARM64 系统镜像。将 platform-tools、emulator 和 cmdline-tools/latest/bin 加入 PATH。Android 构建不继承 Apple 的 pkg-config 设置。Apple Silicon 上使用 NDK 的 `darwin-x86_64` 工具目录，目标 ABI 为 `arm64-v8a`。
+
+```bash
+export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$(python3 -c 'import json; print(json.load(open("tools/matrix_spec.json"))["android_ndk_version"])')"
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+export PYTHON="$(command -v python3)"
+driver=tools/e2e/run-android-e2e.py
+python3 -B "$driver" --preflight-only --abi arm64-v8a
+python3 tools/verify_mozjs_prebuilt.py --target android-aarch64 --fetch-dir "$work/mozjs"
+export MOZJS_ARCHIVE="$work/mozjs/libmozjs-aarch64-linux-android.tar.gz"
+cargo build --locked --release -p cavetto-dev-cli
+python3 -B "$driver" --all --profile release --abi arm64-v8a --build-only
+apk=platforms/mobile/cavetto-dev-host/app/build/outputs/apk
+mkdir "$work/apks"
+cp "$apk/debug/app-debug.apk" "$apk/release/app-release.apk" "$work/apks/"
+(cd "$work/apks" && shasum -a 256 app-*.apk > SHA256SUMS)
+git diff --exit-code HEAD -- Cargo.lock
+```
+
+复用时将同版 APK 和摘要放入 `$work/apks`，确认同版 CLI 可用。带两个已有 APK 的 `--build-only` 只做检查。Rust release 与 Gradle 变体分别记录。Dev Host 的 release 变体使用工程调试签名且不可调试，保存回读用 debug 变体。不要把它们用于商店发布。
+
+```bash
+(cd "$work/apks" && shasum -a 256 -c SHA256SUMS)
+driver=tools/e2e/run-android-e2e.py
+common=(--abi arm64-v8a --profile release --apk "$work/apks/app-debug.apk")
+python3 -B "$driver" "${common[@]}" --all --build-only --release-apk "$work/apks/app-release.apk"
+mode=phone
+start=$(mktemp "$work/start-XXXXXXXX")
+bash tools/e2e/new-android-avd.sh "$mode" "$work" | tee "$start"
+run=$(head -1 "$start")
+source "$run/device.sh"
+verify_avd
+test -z "$(adb -s "$ANDROID_SERIAL" shell pm list packages app.cavetto.devhost)"
+rc=0
+if [ "$mode" = phone ]; then
+  args=(--framework foundation --android-system)
+else
+  args=(--all --release-apk "$work/apks/app-release.apk")
+fi
+python3 -B "$driver" "${common[@]}" "${args[@]}" --cli-bin target/release/cavetto-dev \
+  --out-dir "$run/out" --suite-dir "$run/suite" > "$run/run.log" 2>&1 || rc=$?
+echo "$rc" | tee "$run/run.exit"
+if [ "$rc" -eq 0 ] && [ "$mode" = phone ]; then
+  verify_avd
+  python3 -B tools/e2e/run-android-cold-save.py "$run/out/foundation/report.json" \
+    "$run/cold" "$name" > "$run/cold.log" 2>&1 || rc=$?
+  echo "$rc" | tee "$run/cold.exit"
+fi
+# 核对证据并保留失败现场，关停前再检查自建设备名
+verify_avd && adb -s "$ANDROID_SERIAL" emu kill
+test "$rc" -eq 0
+```
+
+- `phone` 使用 1080×2280、420 dpi 竖屏。检查 `report.json` 里的两次启动、写锁等待、取消后无文件、重试、同名冲突保护和 Archive 副本。随后核对 `cold/proof.json` 和 `cold/files.png`。独立冷开要求新进程、真实点击 Files、回执与 Archive 相符，且两份文件的内容和 SHA-256 均与重启前一致。正常重开保留 `saved`，写入中断后的 `recovered` 需要另一组测试。
+- 若保存前即显示访问过期或被拒绝，先区分 Apps 中的连接状态、系统限制及平台服务注册。Android SAF 交互式选择与宿主确认已选目标的 `file.picker` 是两个入口。后者缺失会在任务创建前失败，增加锁等待时间无效。撤权后由用户按正常入口重新审核并重新选择目标，禁止脚本自动授权。
+- 将 `mode` 改为 `standard`，另建横屏 AVD 验证 Solid 与 UIKit。宿主 GPU 可避免软件渲染过慢影响采样。检查进程、焦点、真实首帧标记及非空截图。特效检查使用 `drawn_frames` 和三个可见特效计数，并验证旋转控件点偏和命中。计算点击范围时使用内容区原点加宽高，保留系统栏占用的偏移。
+
 ### 同一 UI Kit 的原生和浏览器输入
 
 在 Linux 安装下节的 X11 测试依赖和 Chromium，按[目标工作流](../../.github/workflows/cavetto-core-target.yml)生成桌面 Host、CLI、Web Bridge、Rune Web 和 SpiderMonkey WASI 资源。两个进程都加载同一个 `dist/uikit-showcase.debug.js`。分别写入不同目录，保留失败时的截图。

@@ -109,7 +109,18 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
         let native_dialog = expected_name == std::env::consts::OS
             && (matches!(expected_name, "windows" | "macos")
                 || (expected_name == "linux" && cfg!(feature = "linux-file-portal")));
-        if native_dialog {
+        let native_android = expected_name == "android" && cfg!(target_os = "android");
+        if native_android {
+            assert!(
+                matches!(&dialog.support, SupportState::Supported { implementation, .. }
+                if implementation == "android-saf-open-document")
+            );
+            assert!(matches!(
+                dialog.select_file,
+                AvailabilityState::Available | AvailabilityState::TemporarilyUnavailable { .. }
+            ));
+            assert!(!matches!(dialog.open_folder, AvailabilityState::Available));
+        } else if native_dialog {
             assert!(matches!(dialog.support, SupportState::Supported { .. }));
             for availability in [&dialog.select_file, &dialog.open_folder] {
                 assert!(matches!(
@@ -123,7 +134,7 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
             assert!(matches!(dialog.open_folder, AvailabilityState::Unavailable { .. }));
         }
         let picker = reports.iter().find(|r| r.feature == "file.picker");
-        if matches!(expected_name, "linux" | "windows" | "macos") {
+        if native_android || matches!(expected_name, "linux" | "windows" | "macos") {
             let support = &picker.expect("host selection provider").support;
             if expected_name == "linux" || expected_name == std::env::consts::OS {
                 assert!(matches!(support, SupportState::Supported { implementation, .. }

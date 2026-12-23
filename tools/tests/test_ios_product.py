@@ -216,6 +216,10 @@ class ProductInputs(unittest.TestCase):
             self.assertEqual(ios.build_executable(target, "paths=[]", {}, self.root, "release",
                                                   product=True), self.exe)
             cmd = build.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--target") + 1], target)
+            self.assertEqual(cmd[cmd.index("--bin") + 1], "cavetto-dev-host-ios")
+            self.assertEqual(build.call_args.kwargs["env"]["TARGET_CXXFLAGS"],
+                             f"-mios-simulator-version-min={ios.MIN_IOS}")
             self.assertIn("--no-default-features", cmd)
             self.assertIn("--locked", cmd)
             self.assertIn("--release", cmd)

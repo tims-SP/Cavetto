@@ -289,7 +289,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="cavetto-ios-") as scratch:
         config = ios_spidermonkey.prepare(Path(scratch))
-        env = ios_spidermonkey.target_environment(os.environ)
+        env = os.environ.copy()
         # The release loader uses dist directly. Do not embed test JS from the caller's environment.
         for key in list(env):
             if key.startswith("CAVETTO_DEV_"):

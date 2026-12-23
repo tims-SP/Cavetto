@@ -56,12 +56,19 @@ def prepare(directory: Path) -> str:
     return "paths=" + json.dumps([str(source.resolve())])
 
 
-def target_environment(env: dict) -> dict:
+def target_environment(env: dict, target: str = "aarch64-apple-ios") -> dict:
+    """Preserve the original deployment flags for callers that omit the target."""
+    if target == "aarch64-apple-ios":
+        minimum = f"-mios-version-min={MIN_IOS}"
+    elif target in ("aarch64-apple-ios-sim", "x86_64-apple-ios"):
+        minimum = f"-mios-simulator-version-min={MIN_IOS}"
+    else:
+        raise ValueError("Unsupported iOS target")
     developer = subprocess.check_output(["xcode-select", "-p"], text=True).strip()
     result = dict(env, MOZJS_FROM_SOURCE="1", TARGET_CC="clang", TARGET_CXX="clang++", TARGET_AR="ar",
                   IPHONEOS_DEPLOYMENT_TARGET=MIN_IOS,
                   HOST_CFLAGS="-mmacosx-version-min=14.0", HOST_CXXFLAGS="-mmacosx-version-min=14.0",
-                  TARGET_CFLAGS=f"-mios-version-min={MIN_IOS}", TARGET_CXXFLAGS=f"-mios-version-min={MIN_IOS}",
+                  TARGET_CFLAGS=minimum, TARGET_CXXFLAGS=minimum,
                   LIBCLANG_PATH=str(Path(developer) / "Toolchains/XcodeDefault.xctoolchain/usr/lib"))
     result.pop("SDKROOT", None)
     return result
@@ -89,8 +96,6 @@ def verify_build(executable: Path, out_dir: Path, target: str, report: Path) -> 
 def build_executable(target: str, source_override: str, env: dict, reports: Path,
                      profile: str, *, product: bool = False) -> Path:
     """Use this invocation's executable and build-script output for both iOS hosts."""
-    if target not in ("aarch64-apple-ios", "aarch64-apple-ios-sim", "x86_64-apple-ios"):
-        raise ValueError("Unsupported iOS target")
     if profile not in ("debug", "release") or product and profile != "release":
         raise ValueError("The iOS product requires a release build")
     name = "cavetto-dev-host-ios"
@@ -102,7 +107,7 @@ def build_executable(target: str, source_override: str, env: dict, reports: Path
     if product:
         # This feature owns the release scripts, manifests, Deck and welcome feed.
         command.extend(["--no-default-features", "--features", "bundled-desktop"])
-    output = subprocess.check_output(command, env=env, text=True)
+    output = subprocess.check_output(command, env=target_environment(env, target), text=True)
     executable = mozjs_out = None
     for line in output.splitlines():
         if not line.strip().startswith("{"):

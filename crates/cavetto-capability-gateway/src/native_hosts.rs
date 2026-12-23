@@ -1165,6 +1165,15 @@ impl TargetProfileHostBackend {
                         provider_id: "android.storage.sync",
                         platform_label: "android",
                     }),
+                    // Confirm a host-selected destination through the permission
+                    // engine. Interactive SAF availability is reported separately.
+                    #[cfg(target_os = "android")]
+                    Arc::new(FilePickerProvider {
+                        provider_id: "android.file.picker",
+                        implementation: "android-host-confirmed-selection",
+                        is_supported: true,
+                        unsupported_reason: "File selection confirmation requires an Android host.",
+                    }),
                     Arc::new(UnavailableCredentials("android.credentials.keystore")),
                     #[cfg(target_os = "android")]
                     Arc::new(android_camera::Provider),

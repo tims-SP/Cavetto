@@ -47,6 +47,12 @@ def until(check, timeout=10):
     raise TimeoutError(f"Condition not satisfied: {check}")
 
 
+def within_axis(bounds, axis, origin, extent, allowance=0):
+    """Compare window-logical coordinates with both edges of the content area."""
+    size = bounds[{"x": "width", "y": "height"}[axis]]
+    return origin <= bounds[axis] and bounds[axis] + size <= origin + extent + allowance
+
+
 def verify(args, env, root, browser=None, *, driver=None):
     env = control_env(base=env)
     web_listen = "127.0.0.1:0"
@@ -133,6 +139,11 @@ def verify(args, env, root, browser=None, *, driver=None):
         matches = data.get("matches", [])
         return matches[0] if data["boundsConsistent"] and len(matches) == 1 else None
 
+    def in_shell(bounds, axis, allowance=0):
+        origin = session.starts[-1]["shell"][axis] if session else 0
+        extent = args.width if axis == "x" else args.height
+        return within_axis(bounds, axis, origin, extent, allowance)
+
     def node(name, timeout=10):
         def painted():
             hit = query(name)
@@ -144,7 +155,7 @@ def verify(args, env, root, browser=None, *, driver=None):
             raise TimeoutError(f"No painted bounds for {name}") from error
         bounds = match["bounds"]
         assert bounds["width"] > 0 and bounds["height"] > 0, (name, bounds)
-        assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= args.width + 1, (name, bounds)
+        assert in_shell(bounds, "x", 1), (name, bounds)
         return match
 
     def indicator(name):
@@ -156,7 +167,7 @@ def verify(args, env, root, browser=None, *, driver=None):
 
     def click(name):
         bounds = node(name)["bounds"]
-        assert bounds["y"] >= 0 and bounds["y"] + bounds["height"] <= args.height, (name, bounds)
+        assert in_shell(bounds, "y"), (name, bounds)
         started = time.monotonic()
         result = cli("act", name, "--action", "click")["outcome"]
         input_times.append(round(1000 * (time.monotonic() - started), 2))
@@ -205,7 +216,7 @@ def verify(args, env, root, browser=None, *, driver=None):
         if result:
             bounds = hit["bounds"]
             assert bounds["width"] > 0 and bounds["height"] > 0, bounds
-            assert 0 <= bounds["x"] <= args.width + 1 - bounds["width"], bounds
+            assert in_shell(bounds, "x", 1), bounds
         return result
 
     @contextmanager
@@ -485,7 +496,7 @@ def verify(args, env, root, browser=None, *, driver=None):
         node("home")
         for key in ("nav-reader", "nav-files", "nav-board"):
             bounds = node(key)["bounds"]
-            assert 0 <= bounds["y"] <= args.height - bounds["height"] + 1, (key, bounds)
+            assert in_shell(bounds, "y", 1), (key, bounds)
         capture("00-home")
         for section in ("apps", "activity", "control", "settings"):
             click("nav-" + section)
@@ -745,7 +756,7 @@ def verify(args, env, root, browser=None, *, driver=None):
                 assert rpc_usage["host_directory_sync_supported"] is False, rpc_usage
                 assert rpc_usage["cavetto_home"]["file_count"] >= 2, rpc_usage
                 cleanup_btn = node("storage-cleanup-caches")
-                if cleanup_btn["bounds"]["y"] + cleanup_btn["bounds"]["height"] <= args.height:
+                if in_shell(cleanup_btn["bounds"], "y"):
                     click("storage-cleanup-caches")
                     status = node("shell-status")["name"]
                     assert status.startswith("Cleaned ") and "Home preserved" in status, status

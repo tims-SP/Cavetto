@@ -65,6 +65,8 @@ pub struct RuneView {
     filters: compositor::Filters,
     started: Instant,
     rendered: Cell<Option<Instant>>,
+    #[cfg(target_os = "ios")]
+    ios_view: Option<Cell<Option<(u64, Scene, (f32, f32))>>>,
     entering_generation: Cell<Option<u64>>,
     event_seq: Cell<u64>,
     #[cfg(not(target_family = "wasm"))]
@@ -106,6 +108,8 @@ impl RuneView {
             filters: compositor::Filters::default(),
             started: Instant::now(),
             rendered: Cell::new(None),
+            #[cfg(target_os = "ios")]
+            ios_view: Some(Cell::new(None)),
             entering_generation: Cell::new(None),
             event_seq: Cell::new(0),
             #[cfg(not(target_family = "wasm"))]
@@ -372,6 +376,10 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
             .lock()
             .begin_generation_view(state.generation, &state.scene, now);
     }
+    #[cfg(target_os = "ios")]
+    if let Some(pending) = &state.ios_view {
+        pending.set(Some((state.generation, state.scene.clone(), cx.window_size())));
+    }
     let surface = renderer::render(state);
     #[cfg(target_os = "ios")]
     let surface = surface.child(rune::el().size(1.0, 1.0).absolute(0.0, 0.0).native_view(&state.ios_anchor.slot));
@@ -418,17 +426,8 @@ pub struct DrawnViewport {
 /// reads the relevant viewport directly from its live Runtime.
 pub fn frame_drawn_with_viewports(
     rt: &rune::Runtime<RuneView>,
-    mut viewports: Option<&mut Vec<DrawnViewport>>,
+    viewports: Option<&mut Vec<DrawnViewport>>,
 ) {
-    if let Some(out) = viewports.as_mut() {
-        out.clear();
-    }
-    let state = &rt.state;
-    let now = Instant::now();
-    let built = state.rendered.take();
-    let prefix = format!("cvt-{}-", state.generation);
-    let mut bounds = BTreeMap::new();
-    let mut local = BTreeMap::new();
     let viewport = rt.viewport();
     let mut presented = 0;
     rt.visit_layout(|el| {
@@ -436,13 +435,62 @@ pub fn frame_drawn_with_viewports(
             presented += 1;
         }
     });
-    state.drawn_nodes.set(presented);
+    rt.state.drawn_nodes.set(presented);
+    record_drawn(&rt.state, &rt.elements(), viewport, rt.env().scale, viewports, Some(rt));
+}
+
+// Rune's standalone UIKit driver signals readiness after its first draw, but
+// does not forward App::on_frame_drawn. Read only the last presented elements.
+// Never attribute a deferred read to a replacement scene or count it twice.
+#[cfg(target_os = "ios")]
+fn ios_first_draw(state: &mut RuneView, elements: &[rune::ElementInfo], tx: &mut rune::Tx) {
+    tx.live_only();
+    // The same generation and revision can be reused by a replacement scene.
+    // Release the one-shot slot here, including on a stale callback.
+    let Some((generation, drawn, viewport)) = state.ios_view.take().and_then(Cell::into_inner) else {
+        return;
+    };
+    if state.generation != generation || !state.scene.same_snapshot(&drawn) {
+        return;
+    }
+    {
+        let host = state.shared.0.lock();
+        if host.frame_seq != 0 || host.generation != generation || !host.scene.same_snapshot(&state.scene) {
+            return;
+        }
+    }
+    let prefix = format!("cvt-{generation}-");
+    if !elements.iter().any(|el| {
+        scene_id(el, &prefix).is_some_and(|id| state.scene.node(id).is_some())
+            && painted_rect(el, viewport).is_some()
+    }) {
+        return;
+    }
+    state.drawn_nodes.set(elements.iter().filter(|el| painted_rect(el, viewport).is_some()).count());
+    record_drawn(state, elements, viewport, tx.scale(), None, None);
+}
+
+fn record_drawn(
+    state: &RuneView,
+    elements: &[rune::ElementInfo],
+    viewport: (f32, f32),
+    scale: f32,
+    mut viewports: Option<&mut Vec<DrawnViewport>>,
+    runtime: Option<&rune::Runtime<RuneView>>,
+) {
+    if let Some(out) = viewports.as_mut() {
+        out.clear();
+    }
+    let now = Instant::now();
+    let built = state.rendered.take();
+    let prefix = format!("cvt-{}-", state.generation);
+    let mut bounds = BTreeMap::new();
+    let mut local = BTreeMap::new();
     let mut focus = None;
-    let scale = rt.env().scale;
     let mut snapshots = Vec::new();
     let mut effects = [state.filters.drawn(), 0, 0];
     let mut proxies = 0;
-    for el in rt.elements() {
+    for el in elements {
         if el.exiting || el.virtual_extent {
             continue;
         }
@@ -457,10 +505,10 @@ pub fn frame_drawn_with_viewports(
             .as_deref()
             .is_some_and(|k| k.starts_with(shared_proxy::PREFIX))
         {
-            proxies += usize::from(painted_rect(&el, viewport).is_some());
+            proxies += usize::from(painted_rect(el, viewport).is_some());
             continue;
         }
-        let Some(id) = scene_id(&el, &prefix) else {
+        let Some(id) = scene_id(el, &prefix) else {
             // An inner editor owns focus but must not replace the Scene
             // viewport's measured bounds with its moving document rectangle.
             if el.focused {
@@ -481,7 +529,7 @@ pub fn frame_drawn_with_viewports(
         let group_opacity = state
             .filters
             .group_opacity(&state.scene, id, el.layer_opacity);
-        let painted = painted_rect(&el, viewport);
+        let painted = painted_rect(el, viewport);
         local.insert(
             id,
             BoundsRect {
@@ -522,7 +570,7 @@ pub fn frame_drawn_with_viewports(
             if el.scroll_axes != [false, false]
                 && input::scroll_viewport(&state.scene, id) == Some(id)
             {
-                if let Some((x, y)) = el.key.as_deref().and_then(|key| rt.scroll_offset_f64(key)) {
+                if let Some((x, y)) = el.key.as_deref().and_then(|key| runtime?.scroll_offset_f64(key)) {
                     if x.is_finite() && y.is_finite() {
                         out.push(DrawnViewport {
                             node: id,
@@ -561,7 +609,9 @@ pub fn frame_drawn_with_viewports(
     }
     let painted = bounds.clone();
     let mut host = state.shared.0.lock();
-    if state.generation != host.generation {
+    if state.generation != host.generation
+        || (runtime.is_none() && (host.frame_seq != 0 || !host.scene.same_snapshot(&state.scene)))
+    {
         return;
     }
     let rev = state.scene.revision();
@@ -588,13 +638,25 @@ pub fn frame_drawn_with_viewports(
             .started_at
             .map(|t| now.saturating_duration_since(t).as_secs_f64() * 1000.);
         #[cfg(target_os = "android")]
-        log::info!(
-            "CAVETTO_RUNE_FRAME_DRAWN generation={} revision={} frame={} visible={}",
-            state.generation,
-            rev,
-            host.frame_seq,
-            host.painted_bounds.len()
-        );
+        {
+            // Rune forwards stderr to logcat even when the Android host has
+            // no logger registered with the log facade.
+            let marker = format!(
+                "CAVETTO_RUNE_FRAME_DRAWN generation={} revision={} frame={} visible={}",
+                state.generation,
+                rev,
+                host.frame_seq,
+                host.painted_bounds.len()
+            );
+            if log::log_enabled!(log::Level::Info) {
+                log::info!("{marker}");
+            } else {
+                use std::io::Write;
+                if let Err(error) = writeln!(std::io::stderr(), "{marker}") {
+                    log::warn!("Cannot write Android frame marker: {:?}", error.kind());
+                }
+            }
+        }
     }
     if let Some(entry) = built.filter(|_| state.scene.same_snapshot(&host.scene)) {
         if let Some((start, dispatch_us, dispatch)) = host.take_render_timing() {
@@ -619,7 +681,9 @@ pub fn frame_drawn_with_viewports(
     // Only acknowledge after the new geometry is visible to readers. This
     // may enqueue JS work, so no host or Motion lock may be held here.
     #[cfg(not(target_family = "wasm"))]
-    backend::confirm_drawn_scroll(rt);
+    if let Some(rt) = runtime {
+        backend::confirm_drawn_scroll(rt);
+    }
     #[cfg(target_os = "android")]
     if let Some((frame, startup)) =
         first_frame.and_then(|frame| state.window_start.take().map(|startup| (frame, startup)))

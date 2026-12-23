@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
@@ -61,7 +62,11 @@ def check_local_build(project: Path, abis: list[str], env: dict[str, str]) -> Bu
             break
     if revision != NDK_VERSION:
         raise RuntimeError(f"expected Android NDK {NDK_VERSION}, found {revision or 'unknown revision'}")
-    toolchain = ndk / "toolchains/llvm/prebuilt/linux-x86_64"
+    host = platform.system()
+    tag = {"Darwin": "darwin-x86_64", "Linux": "linux-x86_64"}.get(host)
+    if tag is None:
+        raise RuntimeError(f"unsupported Android NDK host: {host}")
+    toolchain = ndk / "toolchains/llvm/prebuilt" / tag
     libcxx = {}
     for abi in abis:
         triple = TARGETS[abi]

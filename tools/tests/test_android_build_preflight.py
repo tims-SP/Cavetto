@@ -17,8 +17,40 @@ with patch.object(sys, "path", [str(E2E), *sys.path]):
     build = import_module("android_build")
 
 
+class MobileShellBoundsTests(unittest.TestCase):
+    def test_content_origin_is_not_the_window_origin(self):
+        with patch.object(sys, "path", [str(E2E), *sys.path]):
+            within = import_module("run-foundation-cli").within_axis
+        button = {"y": 796.57, "height": 40}
+        self.assertTrue(within(button, "y", 48.76, 795.81))
+        self.assertFalse(within(button, "y", 0, 795.81))
+        self.assertFalse(within(dict(button, y=48), "y", 48.76, 795.81))
+        self.assertFalse(within(dict(button, y=805), "y", 48.76, 795.81))
+        self.assertTrue(within({"x": 10, "width": 20}, "x", 10, 20))
+        self.assertFalse(within({"x": 9, "width": 20}, "x", 10, 20, 1))
+
+
+class AndroidEffectFrameTests(unittest.TestCase):
+    def test_only_new_complete_effect_frame_qualifies(self):
+        frame = dict(backend="rune", generation=1, revision=3, drawn_frames=4,
+                     drawn_content_blur_nodes=1, drawn_backdrop_blur_nodes=1,
+                     drawn_group_opacity_nodes=3,
+                     render_path=dict(renderer="gpu", omitted_content_blurs=0, cpu_content_blurs=0))
+        previous = dict(frame, drawn_frames=3)
+        for bad in (previous, dict(frame, revision=2), dict(frame, generation=2),
+                    dict(frame, drawn_content_blur_nodes=0), dict(frame, drawn_backdrop_blur_nodes=0),
+                    dict(frame, drawn_group_opacity_nodes=0)):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                driver.wait_effect_frame(lambda: bad, previous, 1, 0)
+        samples = iter([previous, frame])
+        self.assertEqual(driver.wait_effect_frame(lambda: next(samples), previous, 2, 0), frame)
+
+
 class AndroidBuildPreflightTests(unittest.TestCase):
     def setUp(self):
+        host = patch.object(build.platform, "system", return_value="Linux")
+        self.addCleanup(host.stop)
+        host.start()
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -76,6 +108,15 @@ class AndroidBuildPreflightTests(unittest.TestCase):
         call.assert_not_called()
         self.assertEqual(self.sentinel.read_bytes(), b"previous input")
         self.assertFalse((self.root / "results").exists())
+
+    def test_darwin_uses_apple_ndk_even_when_linux_directory_exists(self):
+        prebuilt = self.ndk / "toolchains/llvm/prebuilt"
+        with patch.object(build.platform, "system", return_value="Darwin"):
+            self.assert_prerequisite_error("missing executable API 31 NDK Clang for arm64-v8a")
+            (prebuilt / "linux-x86_64").rename(prebuilt / "darwin-x86_64")
+            (prebuilt / "linux-x86_64").mkdir()
+            self.sdk_jar.unlink()
+            self.assert_prerequisite_error("Android SDK Platform 35 android.jar is missing")
 
     def test_missing_cargo_ndk_fails_before_writes(self):
         del self.tools["cargo-ndk"]
@@ -160,12 +201,15 @@ class AndroidBuildPreflightTests(unittest.TestCase):
                     patch.object(sys, "argv", ["runner", "--build-only"]),
                     patch.object(driver, "check_local_build", return_value=tools),
                     patch.object(driver.subprocess, "check_output", return_value=""),
-                    patch.object(driver.subprocess, "check_call"),
+                    patch.object(driver.subprocess, "check_call") as commands,
                     patch.object(driver, "native_library") as inspect,
                     redirect_stdout(stdout),
                     self.assertRaisesRegex(RuntimeError, "did not refresh" if stale else "did not produce"),
                 ):
                     driver.main()
+                ndk = commands.call_args_list[0].args[0]
+                self.assertEqual(ndk[1], "ndk")
+                self.assertIn("--locked", ndk[ndk.index("rustc"):ndk.index("--")])
                 inspect.assert_not_called()
                 self.assertNotIn("APK_BUILT", stdout.getvalue())
                 self.assertFalse(Path("results").exists())

@@ -243,6 +243,16 @@ impl UiBackendHost for RuneUiBackend {
             app = app.app_id(id);
         }
         let handle = app.handle();
+        #[cfg(target_os = "ios")]
+        {
+            let ready = handle.clone();
+            app = app.on_ready(move |_| {
+                ready.update_if(|_, tx| {
+                    tx.read_elements(super::ios_first_draw);
+                    false
+                });
+            });
+        }
         {
             let mut active = self.window.lock();
             if active.is_some() {

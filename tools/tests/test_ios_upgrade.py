@@ -58,7 +58,6 @@ class UpgradeTests(unittest.TestCase):
 
         with patch("subprocess.check_output", return_value=inventory), patch("subprocess.run"), \
              patch.object(upgrade.ios_spidermonkey, "prepare", return_value="config"), \
-             patch.object(upgrade.ios_spidermonkey, "target_environment", side_effect=dict), \
              patch.object(upgrade.ios_spidermonkey, "build_executable", side_effect=compile_fixture):
             apps = upgrade.fixtures(self.root, out)
         self.assertEqual(len(apps), 3)

@@ -26,6 +26,7 @@ from pathlib import Path
 from android_build import apk_state, check_local_build, check_new_apks
 from android_elf import ARCHITECTURES, verify_android_library
 from dev_credentials import android_token, control_env
+from effect_pixels import validate_effect_stats
 from foundation_mobile import PACKAGE
 
 
@@ -36,6 +37,24 @@ def run_cli(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: s
     cmd.extend(args)
     out = subprocess.check_output(cmd, env=control_env(token), text=True, timeout=25)
     return json.loads(out)
+
+
+def wait_effect_frame(read_stats, previous: dict, attempts: int, interval: float) -> dict:
+    """Require a later completed Rune frame with all three visible effects."""
+    failure = "no newer frame"
+    for _ in range(attempts):
+        stats = read_stats()
+        if stats["generation"] != previous["generation"]:
+            raise AssertionError("Android host restarted during compositor check")
+        if stats["drawn_frames"] > previous["drawn_frames"] and stats["revision"] >= previous["revision"]:
+            try:
+                validate_effect_stats(stats, stats["render_path"]["renderer"])
+            except AssertionError as exc:
+                failure = str(exc)
+            else:
+                return stats
+        time.sleep(interval)
+    raise AssertionError(f"Android compositor draw timed out: {failure}")
 
 
 def check_png_non_blank(png_path: Path) -> dict:
@@ -240,36 +259,28 @@ def run_framework(
 
         # Verify Compositor G2-G5 tab & rotated tap on Android before reload
         if framework == "uikit":
-            pre_stats = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
-            pre_layers = int(pre_stats.get("compositor_layers_drawn", 0))
+            def read_stats():
+                return run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+
+            pre_stats = read_stats()
             qt_comp = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "tab-compositor-btn")
             cb = qt_comp["data"]["matches"][0]["bounds"]
             subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((cb["x"] + cb["width"] / 2.0) * scale_x))), str(int(round((cb["y"] + cb["height"] / 2.0) * scale_x)))])
             assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-btn")["ok"]
-            comp_frame_idx = 0
-            for _ in range(120):
-                try:
-                    st_now = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
-                    if int(st_now.get("compositor_layers_drawn", 0)) > pre_layers:
-                        comp_frame_idx = int(st_now.get("frame_index", 0))
-                        break
-                except Exception:
-                    pass
-                time.sleep(0.25)
-            assert comp_frame_idx > 0, "Timed out waiting for Android Rune compositor frame draw before touch smoke"
+            effects = wait_effect_frame(read_stats, pre_stats, 120, 0.25)
             qs = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")["data"]["matches"][0]["bounds"]
             subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((qs["x"] + 45.0) * scale_x))), str(int(round((qs["y"] + 22.0) * scale_x)))])
-            for _ in range(40):
-                try:
-                    st_after = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
-                    if int(st_after.get("frame_index", 0)) > comp_frame_idx:
-                        break
-                except Exception:
-                    pass
-                time.sleep(0.15)
-            qr = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-rotated-btn")["data"]["matches"][0]["bounds"]
-            subprocess.check_call(["adb", "shell", "input", "tap", str(int(round((qr["x"] + qr["width"] / 2.0) * scale_x))), str(int(round((qr["y"] + qr["height"] / 2.0) * scale_x)))])
-            assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-label", "--text", "Rotated clicks: 1")["ok"]
+            assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-stage-miss-label",
+                           "--text", "Stage misses: 1", "--ready")["ok"]
+            wait_effect_frame(read_stats, effects, 40, 0.15)
+            # Derive the transformed center from the 76x30 fixture's top-left
+            # origin, just as in run-xvfb-e2e.py. The layout box is unrotated.
+            center_x = qs["x"] + 20 + 130 - 15 * 1.25
+            center_y = qs["y"] + 10 + 20 + 38 * 1.25
+            subprocess.check_call(["adb", "shell", "input", "tap", str(round(center_x * scale_x)),
+                                   str(round(center_y * scale_x))])
+            assert run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-rotated-label",
+                           "--text", "Rotated clicks: 1", "--ready")["ok"]
             comp_png = out_dir / "android-compositor.png"
             with open(comp_png, "wb") as pf:
                 subprocess.check_call(["adb", "exec-out", "screencap", "-p"], stdout=pf)
@@ -383,7 +394,7 @@ def main() -> int:
         ndk_cmd = [toolchain.cargo, "ndk"]
         for a in pkg_abis:
             ndk_cmd.extend(["-t", a])
-        ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "rustc", "-p", "cavetto-dev-host-android", "--lib"])
+        ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "rustc", "--locked", "-p", "cavetto-dev-host-android", "--lib"])
         build_env["CXXSTDLIB"] = "c++_shared"
         if args.profile == "release":
             ndk_cmd.append("--release")

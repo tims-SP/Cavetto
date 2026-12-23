@@ -54,7 +54,7 @@ class IosSpiderMonkeyBuildTest(unittest.TestCase):
     def test_deployment_flags_and_host_are_separate(self):
         original = {"SDKROOT":"/old/path", "CAVETTO_DEV_FEED_XML":"foo.xml"}
         with patch("subprocess.check_output", return_value="/Applications/Xcode.app/Contents/Developer\n"):
-            env = ios.target_environment(original)
+            env = ios.target_environment(original, "aarch64-apple-ios")
         self.assertNotIn("SDKROOT", env)
         self.assertEqual(original["SDKROOT"], "/old/path")
         self.assertEqual(env["CAVETTO_DEV_FEED_XML"], "foo.xml")
@@ -62,6 +62,39 @@ class IosSpiderMonkeyBuildTest(unittest.TestCase):
         self.assertEqual(env["TARGET_CC"], "clang")
         self.assertIn("macosx", env["HOST_CXXFLAGS"])
         self.assertIn("ios", env["TARGET_CXXFLAGS"])
+
+    @patch.dict(os.environ, {"SDKROOT": "/old/sdk"}, clear=True)
+    @patch("subprocess.check_output", return_value="/mock/Xcode")
+    def test_legacy_environment_survives_explicit_simulator_build(self, xcode):
+        # The Node compatibility workflow still calls this with os.environ alone.
+        legacy = ios.target_environment(os.environ)
+        simulator = ios.target_environment(os.environ, "aarch64-apple-ios-sim")
+        for key in ("TARGET_CFLAGS", "TARGET_CXXFLAGS"):
+            self.assertEqual(legacy[key], f"-mios-version-min={ios.MIN_IOS}")
+            self.assertEqual(simulator[key], f"-mios-simulator-version-min={ios.MIN_IOS}")
+        self.assertEqual(ios.target_environment(os.environ), legacy)
+        self.assertNotIn("SDKROOT", legacy)
+        self.assertEqual(dict(os.environ), {"SDKROOT": "/old/sdk"})
+        xcode.assert_called_with(["xcode-select", "-p"], text=True)
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            ios.target_environment(os.environ, "")
+
+    def test_deployment_flags_follow_each_target_in_the_same_build(self):
+        original = {"SDKROOT": "/old/path"}
+        with patch("subprocess.check_output", return_value="/Applications/Xcode.app/Contents/Developer\n"):
+            for target, flag in (("aarch64-apple-ios", "-mios-version-min"),
+                                 ("aarch64-apple-ios-sim", "-mios-simulator-version-min"),
+                                 ("x86_64-apple-ios", "-mios-simulator-version-min")):
+                with self.subTest(target=target):
+                    env = ios.target_environment(original, target)
+                    for key in ("TARGET_CFLAGS", "TARGET_CXXFLAGS"):
+                        self.assertEqual(env[key], f"{flag}={ios.MIN_IOS}")
+                    self.assertEqual(env["HOST_CFLAGS"], env["HOST_CXXFLAGS"])
+                    self.assertIn("macosx", env["HOST_CXXFLAGS"])
+                    self.assertEqual(env["IPHONEOS_DEPLOYMENT_TARGET"], ios.MIN_IOS)
+            self.assertNotIn("TARGET_CFLAGS", original)
+            with self.assertRaisesRegex(ValueError, "Unsupported"):
+                ios.target_environment(original, "aarch64-apple-darwin")
 
     def test_record_only_jitless_expected_platform(self):
         header = self.root / "build/js/src/js-confdefs.h"
