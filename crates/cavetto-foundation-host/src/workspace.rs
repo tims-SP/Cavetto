@@ -12,7 +12,7 @@ use cavetto_core::execution::{
 };
 use cavetto_core::{
     exchange::{Lease, Operation},
-    tasks::{SaveError, Snapshot, TaskId},
+    tasks::{SaveError, Snapshot, TaskCursor, TaskId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -438,25 +438,19 @@ impl Workspace {
             })
     }
 
-    /// Consume a verified native reply using the destination chosen in Files.
-    /// The host must call this on the reply turn after both initial cursors were
-    /// committed. The trusted executor rechecks the registered binding,
-    /// consumes the offer and returns the original ID and its destination.
+    /// Execute a verified native reply for the destination chosen in Files.
+    /// Return the original activity to the host, which retains it and polls
+    /// the result with the consumer's durable cursor.
     ///
     /// # Errors
-    /// Rejects a stale task, offer, approval or absent Files choice.
+    /// Rejects a stale task, offer, approval, cursor or absent Files choice.
     pub fn finish_registered_save<Launch>(
         &mut self,
-        runtime: &mut Runtime,
         binding: &RegisteredSave<Launch>,
         task: &TaskId,
-        execute: impl FnOnce(
-            &mut Self,
-            &RegisteredSave<Launch>,
-            &TaskId,
-            &'static str,
-        ) -> Result<(TaskId, String), String>,
-    ) -> Result<(), String> {
+        committed_cursor: &TaskCursor,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+    ) -> Result<super::RegisteredSaveActivity, String> {
         let picker = self.picker.as_ref().ok_or("Registered save request changed")?;
         if task != &binding.task || picker.lease != binding.offer {
             return Err("Registered save request changed".into());
@@ -467,15 +461,13 @@ impl Workspace {
             .filter(|selection| selection.verified && &selection.task == task)
             .and_then(|selection| selection.destination)
             .ok_or("Registered save requires a verified Files destination")?;
-        let source = picker.link;
-        let provider = self.save_provider()?;
-        let queued = execute(self, binding, task, folder.name())?;
-        if &queued.0 != task {
-            return Err("Registered save returned a different task; reconcile the original task".into());
-        }
-        self.track_queued_save(&provider, source, queued)?;
-        self.refresh_reader_appearance(runtime)?;
-        self.publish(runtime)
+        self.execute_registered_save(
+            binding,
+            task,
+            folder.name(),
+            committed_cursor,
+            verify_registered,
+        )
     }
 
     pub(super) fn track_queued_save(
@@ -1242,6 +1234,9 @@ mod registered_save_tests {
             };
             let task = app.core.tasks().reserve_admission(&caller, &provider, &verify_epoch)?;
             let initial = app.core.tasks().admission_cursor(
+                &provider, &task, &caller, &provider, &verify_epoch,
+            )?;
+            let wrong_cursor = app.core.tasks().admission_cursor(
                 &caller, &task, &caller, &provider, &verify_epoch,
             )?;
             let verify_registered = |_: &(), owner: &Subject, receiver: &Subject| {
@@ -1267,17 +1262,9 @@ mod registered_save_tests {
                 }
                 "unsigned" => {
                     let binding = binding.ok_or("fixture binding")?;
-                    let original51 = |workspace: &mut Workspace,
-                                      binding: &RegisteredSave<()>,
-                                      task: &TaskId,
-                                      folder: &'static str| {
-                        assert_eq!(folder, "Archive");
-                        workspace.execute_registered_save(binding, task, folder, verify_registered)?;
-                        panic!("Core must reject this unsigned fixture before any queue result")
-                    };
-                    assert!(app.finish_registered_save(
-                        &mut runtime, &binding, &task, original51,
-                    ).is_err());
+                    assert!(app
+                        .finish_registered_save(&binding, &task, &initial, verify_registered)
+                        .is_err());
                     assert!(app.picker.is_some());
                     app.dispatch(&mut runtime, &[click])?;
                     assert!(app.registered_save_destination_selected(&task));
@@ -1285,18 +1272,25 @@ mod registered_save_tests {
                     assert!(app.active_task.is_none());
                     assert!(!home.join("Archive").exists());
                     assert_eq!(
-                        app.core.tasks().admission_cursor(&caller, &task, &caller, &provider, &verify_epoch)?,
+                        app.finish_registered_save(&binding, &task, &wrong_cursor, verify_registered)
+                            .err().as_deref(),
+                        Some("Save cursor does not match the original task"),
+                    );
+                    assert!(app.picker.is_some());
+                    assert_eq!(
+                        app.core.tasks().admission_cursor(
+                            &provider, &task, &caller, &provider, &verify_epoch,
+                        )?,
                         initial,
                     );
                     assert_eq!(
-                        app.finish_registered_save(
-                            &mut runtime, &binding, &task, original51,
-                        ).unwrap_err(),
-                        "Recoverable save was not accepted; reconcile the original task",
+                        app.finish_registered_save(&binding, &task, &initial, verify_registered)
+                            .err().as_deref(),
+                        Some("Recoverable save was not accepted; reconcile the original task"),
                     );
-                    assert!(app.finish_registered_save(
-                        &mut runtime, &binding, &task, original51,
-                    ).is_err());
+                    assert!(app
+                        .finish_registered_save(&binding, &task, &initial, verify_registered)
+                        .is_err());
                 }
                 "ordinary" => {
                     app.dispatch(&mut runtime, &[click])?;
@@ -1311,7 +1305,7 @@ mod registered_save_tests {
                 assert!(!home.join(".save.lock").exists());
                 assert!(!app.core.data_dir(&provider)?.join("last-save.json").exists());
                 assert_eq!(
-                    app.core.tasks().admission_cursor(&caller, &task, &caller, &provider, &verify_epoch)?,
+                    app.core.tasks().admission_cursor(&provider, &task, &caller, &provider, &verify_epoch)?,
                     initial,
                 );
             }
