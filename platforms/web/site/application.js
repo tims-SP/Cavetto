@@ -42,7 +42,7 @@ const LOCAL_DOCUMENT_LIMIT = 32 << 20;
 
 const homeReadError = (code, message) => Object.assign(new Error(message), {code});
 
-function confirmHomeRead(appName, name, signal) {
+function confirmLocalFileAction(heading, name, action, signal) {
   return new Promise((resolve, reject) => {
     const dialog = document.createElement("dialog");
     const title = document.createElement("h2");
@@ -52,14 +52,14 @@ function confirmHomeRead(appName, name, signal) {
     const allow = document.createElement("button");
     const events = new AbortController();
     const on = (node, type, callback) => node.addEventListener(type, callback, {signal:events.signal});
-    title.textContent = `Allow ${appName} to read this file?`;
+    title.textContent = heading;
     title.id = "home-read-title";
     dialog.setAttribute("aria-labelledby", title.id);
     file.textContent = name;
     file.style.overflowWrap = "anywhere";
     deny.textContent = "Don’t allow";
     deny.autofocus = true;
-    allow.textContent = "Allow once";
+    allow.textContent = action;
     actions.append(deny, allow);
     dialog.append(title, file, actions);
     function finish(allowed, error) {
@@ -146,7 +146,7 @@ export function homeFileReadGate(siteLifetime) {
           const next = snapshot();
           if (next.version !== version || next.name !== name || next.location !== location || next.gesture !== gesture) throw stale();
         };
-        const allowed = await confirmHomeRead(appName, location ?? name, active).catch(error => {
+        const allowed = await confirmLocalFileAction(`Allow ${appName} to read this file?`, location ?? name, "Allow once", active).catch(error => {
           checkActive();
           throw error;
         });
@@ -163,6 +163,38 @@ export function homeFileReadGate(siteLifetime) {
         pending = false;
       }
     };
+  };
+}
+
+// A separate local delivery decision. Keep the cancellation scope live
+// through publication, not merely while the prompt is open.
+function filesBoardShareConfirmation(lifetime) {
+  let pending = false;
+  return async function confirmFilesBoardShare({name, gesture, signal}, publish) {
+    if (!isSecureContext || self !== top || typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function") {
+      throw homeReadError("UNSUPPORTED_CAPABILITY", "Board confirmation is unavailable");
+    }
+    if (pending || document.querySelector("dialog[open]")) throw homeReadError("BUSY", "Another confirmation is open");
+    const stale = () => homeReadError("STALE_REQUEST", "The file share selection changed");
+    const retired = new AbortController();
+    const active = AbortSignal.any([lifetime, signal, retired.signal, AbortSignal.timeout(60000)]);
+    const visible = () => !active.aborted && document.visibilityState === "visible";
+    if (!visible() || !gesture()) throw stale();
+    const watch = new AbortController();
+    pending = true;
+    try {
+      document.addEventListener("visibilitychange", () => {
+        if (!visible()) retired.abort(stale());
+      }, {signal:watch.signal});
+      window.addEventListener("pagehide", () => retired.abort(stale()), {signal:watch.signal});
+      const allowed = await confirmLocalFileAction("Share this text with Board?", name, "Share once", active);
+      if (!allowed) throw homeReadError("DENIED", "File share was not allowed");
+      if (!visible()) throw stale();
+      return await publish(active);
+    } finally {
+      watch.abort();
+      pending = false;
+    }
   };
 }
 
@@ -344,7 +376,8 @@ export async function launch(warn, fail) {
           }
         },
       },
-      {...resources, bindHomeFileRead:homeFileReadGate(lifetime.signal)},
+      {...resources, bindHomeFileRead:homeFileReadGate(lifetime.signal),
+        confirmFilesBoardShare:filesBoardShareConfirmation(lifetime.signal)},
     );
     runtime.onerror = stop;
     runtime.onmessage = ({data}) => {

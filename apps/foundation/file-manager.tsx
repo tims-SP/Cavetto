@@ -43,6 +43,7 @@ interface FileState {
   filePreviewEpoch?: string;
   filePreview?: { file: string; text: string };
   filePreviewStatus?: string;
+  fileSharing?: { generation: number; blocked: boolean; selection?: string; status?: string };
   task?: FileTask;
   receipt?: SaveReceipt;
   storage?: StorageInfo;
@@ -495,12 +496,33 @@ start<FileState>({ files: [] }, (state, request) => {
           <Show when={state().filePreviewStatus}>
             <label id="file-preview-status" role="status">{state().filePreviewStatus}</label>
           </Show>
+          <Show when={state().fileSharing} keyed>{sharing => (
+            <column gap={6} minWidth={0}>
+              <Show when={sharing.status}>
+                <label id="files-board-sharing-status" role="status">{sharing.status}</label>
+              </Show>
+              <Action id="files-board-sharing-policy" compact quiet onClick={() => {
+                flush();
+                if (state().fileSharing?.generation === sharing.generation) {
+                  request("set_files_board_sharing", {generation:sharing.generation});
+                }
+              }}>{sharing.blocked ? "Enable Board sharing prompts" : "Block Files sharing with Board"}</Action>
+            </column>
+          )}</Show>
           <Show when={state().filePreview} keyed>{preview => (
             <column id="file-preview" gap={8} minWidth={0}>
               <Heading level={3}>Read-only preview</Heading>
               <label id="file-preview-path" selectable>{preview.file}</label>
               <label id="file-preview-text" selectable width="full">{preview.text}</label>
-              <Action id="file-preview-close" quiet onClick={() => request("close_home_preview")}>Close preview</Action>
+              <row gap={8} flexWrap={true}>
+                <Show when={state().fileSharing?.selection} keyed>{id => (
+                  <Action id={`files-share-board-${id}`} onClick={() => {
+                    flush();
+                    if (state().fileSharing?.selection === id) request("share_home_export", {id});
+                  }}>Share to Board…</Action>
+                )}</Show>
+                <Action id="file-preview-close" quiet onClick={() => request("close_home_preview")}>Close preview</Action>
+              </row>
             </column>
           )}</Show>
         </column>
