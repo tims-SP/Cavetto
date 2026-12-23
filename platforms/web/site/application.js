@@ -10,7 +10,7 @@ import { createImageShareAdapter } from "./cavetto-image-sharing.js";
 import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
 import { filesWebDAV } from "./files-webdav.js";
 import { packageReview } from "./package-review.js";
-import { fileGesture, readLocalFeed, trackFileGestures } from "./cavetto-local-file.js";
+import { chooseLocalFile, fileGesture, readLocalFeed, trackFileGestures } from "./cavetto-local-file.js";
 
 /** @param {string} path @param {AbortSignal} signal */
 async function asset(path, signal) {
@@ -89,37 +89,75 @@ function confirmLocalFileAction(heading, name, action, signal, dismissed = false
 }
 
 /**
- * The trusted launcher supplies registered, already selected local files.
- * The version names the selection for cache identity and must change when
- * that registration is replaced. Neither OPML nor a Reader event can add one.
- * @typedef {Readonly<{version:1, sources:ReadonlyArray<Readonly<{
+ * The trusted launcher supplies either selected files or the browser picker
+ * as the source of registrations. A version changes with each replacement.
+ * @typedef {Readonly<{version:1, selection:"local-file"}> |
+ * Readonly<{version:1, sources:ReadonlyArray<Readonly<{
  *   sourceId:string, version:string, file:File
  * }>>}>} LocalReaderSources
  */
 
 /** @param {LocalReaderSources | undefined} declaration @param {AbortSignal} lifetime */
 function localReaderReview(declaration, lifetime) {
-  if (declaration?.version !== 1 || !Array.isArray(declaration.sources) ||
-      !declaration.sources.length || declaration.sources.length > 32 ||
+  if (declaration?.version !== 1 ||
       !globalThis.isSecureContext || self !== top || typeof File !== "function" ||
       typeof Worker !== "function" || !(hostModule instanceof WebAssembly.Module) ||
       !WebAssembly.Module.exports(hostModule).some(entry => entry.kind === "function" && entry.name === "parse_local_feed") ||
       typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function") return;
+  const fromPicker = "selection" in declaration;
+  const entries = fromPicker ? [] : declaration.sources;
+  const limit = 32;
+  if (fromPicker ? declaration.selection !== "local-file" :
+      !Array.isArray(entries) || !entries.length || entries.length > limit) return;
   const files = new Map();
   const sources = [];
   const sourceKey = /^[A-Za-z0-9_-]{1,128}$/;
-  for (const entry of declaration.sources) {
+  /** @param {unknown} file */
+  const validFile = file => file instanceof File && file.size > 0 && file.size <= (2 << 20) &&
+    file.name.length <= 255 && /^[^/\\\x00-\x1f]+\.(rss|atom|xml)$/i.test(file.name);
+  /** @param {string} sourceId @param {string} version @param {File} file */
+  function pin(sourceId, version, file) {
+    const source = Object.freeze({sourceId, title:file.name, url:`local-feed:${sourceId}/${version}`});
+    files.set(sourceId, {source, file});
+    return source;
+  }
+  for (const entry of entries) {
     const {sourceId, version, file} = entry ?? {};
     if (typeof sourceId !== "string" || typeof version !== "string" ||
         !sourceKey.test(sourceId) || !sourceKey.test(version) || files.has(sourceId) ||
-        !(file instanceof File) || file.size < 1 || file.size > (2 << 20) ||
-        file.name.length > 255 || !/^[^/\\\x00-\x1f]+\.(rss|atom|xml)$/i.test(file.name)) return;
-    const source = Object.freeze({sourceId, title:file.name, url:`local-feed:${sourceId}/${version}`});
-    sources.push(source);
-    files.set(sourceId, {source, file});
+        !validFile(file)) return;
+    sources.push(pin(sourceId, version, file));
+  }
+  /** @param {(() => boolean) | undefined} gesture */
+  function choose(gesture) {
+    const choice = chooseLocalFile(gesture);
+    const selection = new AbortController();
+    const scope = AbortSignal.any([selection.signal, lifetime]);
+    const cancel = () => {
+      selection.abort();
+      choice.cancel();
+    };
+    window.addEventListener("pagehide", cancel, {once:true, signal:scope});
+    return {cancel, result:choice.result.then(({file, code}) => {
+      if (!file) {
+        selection.abort();
+        return {code};
+      }
+      // Only the trusted picker can issue this one-use registration. It can
+      // inspect metadata; permission to read still comes from confirm().
+      return {register() {
+        const current = !scope.aborted && document.visibilityState === "visible";
+        selection.abort();
+        if (!current) return {code:"CANCELLED"};
+        if (!validFile(file)) return {code:"INVALID_FILE"};
+        if (files.size >= limit) return {code:"REGISTRY_FULL"};
+        return {source:pin(crypto.randomUUID(), "1", file)};
+      }};
+    })};
   }
   return Object.freeze({
     sources:Object.freeze(sources),
+    ...(fromPicker && {choose}),
     /** @param {{source:{sourceId:string}, signal:AbortSignal, current:() => boolean}} request */
     async confirm({source, signal, current}) {
       const selected = files.get(source.sourceId);
@@ -378,7 +416,7 @@ const resources = {
  * App actions arrive through Rune's live, revision-bound DOM events.
  * @param {(message:string) => void} warn
  * @param {(message:string) => void} fail
- * @param {LocalReaderSources} [readerSources] trusted local registrations
+ * @param {LocalReaderSources} [readerSources] trusted local registration mode
  */
 export async function launch(warn, fail, readerSources) {
   const host = WebAssembly.compileStreaming(asset("/pkg/cavetto_rune_web_host_bg.wasm",
@@ -469,6 +507,7 @@ export async function launch(warn, fail, readerSources) {
         },
       },
       {...resources, bindHomeFileRead:homeFileReadGate(lifetime.signal),
+        readerSourcePicker:typeof readerSources === "object" && readerSources !== null && "selection" in readerSources,
         readerResourceReview:localReaderReview(readerSources, lifetime.signal),
         createImageShareAdapter, confirmBoardItemShare,
         confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},
