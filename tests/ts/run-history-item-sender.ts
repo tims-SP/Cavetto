@@ -10,8 +10,9 @@ type Context = NonNullable<ReturnType<HistoryHandoff["current"]>>;
 type Approval = NonNullable<Awaited<ReturnType<HistoryHandoff["confirm"]>>>;
 type Publish = Parameters<HistoryHandoff["commitOnce"]>[1];
 
-const selected = Object.freeze({kind: "history-text", sourceId: "synthetic-source", itemId: "selected-a",
-  objectVersion: "revision-a", selectionId: "choice-a", text: "Alpha 📚"} as const);
+const origin = Object.freeze({sourceId: "synthetic-source", itemId: "selected-a", objectVersion: "revision-a",
+  capturedAt: 1_700_000_000_000, ownerId: "synthetic-owner", state: "retained"});
+const selected = Object.freeze({kind: "history-text", ...origin, selectionId: "choice-a", text: "Alpha 📚"} as const);
 const other = Object.freeze({...selected, itemId: "other-b", text: "Bravo 📚"});
 const sender = Object.freeze({instanceId: "sender", generation: "sender-1"});
 const recipient = Object.freeze({instanceId: "recipient", generation: "board-1"});
@@ -58,10 +59,8 @@ test("one confirmed selection emits one immutable copy with source and no histor
   });
   assert.equal(await send(), "delivered");
   assert.deepEqual(traces, [{operation: "share-history-item", requestId: request.requestId, sender, recipient,
-    grantGeneration: "grant-1", selection: {sourceId: selected.sourceId, itemId: selected.itemId,
-      objectVersion: selected.objectVersion, selectionId: selected.selectionId}}]);
-  assert.deepEqual(rows, [{kind: "history-text", source: {sourceId: selected.sourceId, itemId: selected.itemId,
-    objectVersion: selected.objectVersion}, text: selected.text}]);
+    grantGeneration: "grant-1", selection: {...origin, selectionId: selected.selectionId}}]);
+  assert.deepEqual(rows, [{kind: "history-text", source: origin, text: selected.text}]);
   assert.ok(Object.isFrozen(rows[0]) && Object.isFrozen(rows[0]?.source));
   assert.equal(await send(), "stale", "a consumed request cannot append twice");
   assert.equal(rows.length, 1);
@@ -97,6 +96,7 @@ test("different confirmation bindings and an unavailable selection deliver nothi
     {requestId: "old-request"}, {grantGeneration: "old-grant"},
     {recipient: {...recipient, generation: "board-2"}},
     {selection: {...selected, objectVersion: "old-version"}},
+    {selection: {...selected, ownerId: "other-owner"}},
   ];
   for (const change of changes) {
     const instance = fixture();
@@ -110,12 +110,31 @@ test("different confirmation bindings and an unavailable selection deliver nothi
   assert.deepEqual(instance.rows, []);
 });
 
+test("missing provenance or current history access does not request confirmation", async () => {
+  for (const invalidate of [
+    (context: Context) => ({...context, grantGeneration: ""}),
+    (context: Context) => ({...context, selected: {...context.selected, capturedAt: NaN}}),
+    (context: Context) => ({...context, selected: {...context.selected, ownerId: ""}}),
+    (context: Context) => ({...context, selected: {...context.selected, state: ""}}),
+  ]) {
+    const instance = fixture();
+    assert.ok(instance.state.current);
+    instance.state.current = invalidate(instance.state.current);
+    assert.equal(await instance.send(), "stale");
+    assert.deepEqual(instance.traces, []);
+    assert.deepEqual(instance.rows, []);
+  }
+});
+
 test("commit edge rechecks exact text, version, selection, both endpoints, grant and revocation", async () => {
   assert.equal(Buffer.byteLength(selected.text), Buffer.byteLength(other.text));
   const replacements: ((current: Context) => Context | undefined)[] = [
     current => ({...current, selected: {...current.selected, text: other.text}}),
     current => ({...current, selected: {...current.selected, objectVersion: "revision-2"}}),
     current => ({...current, selected: {...current.selected, selectionId: "choice-2"}}),
+    current => ({...current, selected: {...current.selected, capturedAt: selected.capturedAt + 1}}),
+    current => ({...current, selected: {...current.selected, ownerId: "other-owner"}}),
+    current => ({...current, selected: {...current.selected, state: "removed"}}),
     current => ({...current, recipient: {...recipient, instanceId: "another-board"}}),
     current => ({...current, recipient: {...recipient, generation: "board-2"}}),
     current => ({...current, sender: {...sender, generation: "sender-2"}}),

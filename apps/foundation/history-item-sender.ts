@@ -4,10 +4,15 @@ interface Endpoint {
   readonly generation: string;
 }
 
-interface HistoryOrigin {
+export interface HistoryOrigin {
   readonly sourceId: string;
   readonly itemId: string;
   readonly objectVersion: string;
+  /** Timestamp of the source entry in Unix epoch milliseconds. */
+  readonly capturedAt: number;
+  readonly ownerId: string;
+  /** State recorded by the source. Authorization is checked separately. */
+  readonly state: string;
 }
 
 interface HistorySelection extends HistoryOrigin {
@@ -65,7 +70,8 @@ function sameEndpoint(a: Endpoint, b: Endpoint): boolean {
 
 function sameSelection(a: HistoryShareOffer["selection"], b: HistoryShareOffer["selection"]): boolean {
   return a.sourceId === b.sourceId && a.itemId === b.itemId
-    && a.objectVersion === b.objectVersion && a.selectionId === b.selectionId;
+    && a.objectVersion === b.objectVersion && a.selectionId === b.selectionId
+    && a.capturedAt === b.capturedAt && a.ownerId === b.ownerId && a.state === b.state;
 }
 
 export async function shareSelectedHistoryItem(
@@ -83,16 +89,19 @@ export async function shareSelectedHistoryItem(
   const selected = current?.selected;
   if (!current || selected?.kind !== "history-text" || selected.selectionId !== request.selectionId
     || !sameEndpoint(current.recipient, request.recipient) || !selected.sourceId || !selected.itemId
-    || !selected.objectVersion || !current.grantGeneration || !current.sender.instanceId || !current.sender.generation
+    || !selected.objectVersion || !Number.isSafeInteger(selected.capturedAt) || selected.capturedAt < 0
+    || typeof selected.ownerId !== "string" || !selected.ownerId || typeof selected.state !== "string" || !selected.state
+    || !current.grantGeneration || !current.sender.instanceId || !current.sender.generation
     || !current.recipient.instanceId || !current.recipient.generation || !selected.text
     || /[\uD800-\uDFFF]/u.test(selected.text)) return "stale";
 
-  const {sourceId, itemId, objectVersion, selectionId, text} = selected;
+  const {sourceId, itemId, objectVersion, capturedAt, ownerId, state, selectionId, text} = selected;
+  const source = Object.freeze({sourceId, itemId, objectVersion, capturedAt, ownerId, state});
   const offer: HistoryShareOffer = Object.freeze({
     operation: "share-history-item", requestId: request.requestId,
     sender: Object.freeze({instanceId: current.sender.instanceId, generation: current.sender.generation}),
     recipient: Object.freeze({instanceId: current.recipient.instanceId, generation: current.recipient.generation}),
-    grantGeneration: current.grantGeneration, selection: Object.freeze({sourceId, itemId, objectVersion, selectionId}),
+    grantGeneration: current.grantGeneration, selection: Object.freeze({...source, selectionId}),
   });
   function isCurrent(): boolean {
     if (signal.aborted) return false;
@@ -120,7 +129,7 @@ export async function shareSelectedHistoryItem(
     const committed = await handoff.commitOnce(approval, append => {
       if (!open || published || !isApproved() || !isCurrent()) return false;
       published = true;
-      append(Object.freeze({kind: "history-text", source: Object.freeze({sourceId, itemId, objectVersion}), text}));
+      append(Object.freeze({kind: "history-text", source, text}));
       return true;
     });
     if (committed && published) return "delivered";
