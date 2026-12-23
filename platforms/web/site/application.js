@@ -38,7 +38,131 @@ async function bundle(name, signal) {
 /** @type {WebAssembly.Module} */
 let hostModule;
 
-const EPUB_INPUT_LIMIT = 32 << 20;
+const LOCAL_DOCUMENT_LIMIT = 32 << 20;
+
+const homeReadError = (code, message) => Object.assign(new Error(message), {code});
+
+function confirmHomeRead(appName, name, signal) {
+  return new Promise((resolve, reject) => {
+    const dialog = document.createElement("dialog");
+    const title = document.createElement("h2");
+    const file = document.createElement("p");
+    const actions = document.createElement("footer");
+    const deny = document.createElement("button");
+    const allow = document.createElement("button");
+    const events = new AbortController();
+    const on = (node, type, callback) => node.addEventListener(type, callback, {signal:events.signal});
+    title.textContent = `Allow ${appName} to read this file?`;
+    title.id = "home-read-title";
+    dialog.setAttribute("aria-labelledby", title.id);
+    file.textContent = name;
+    file.style.overflowWrap = "anywhere";
+    deny.textContent = "Don’t allow";
+    deny.autofocus = true;
+    allow.textContent = "Allow once";
+    actions.append(deny, allow);
+    dialog.append(title, file, actions);
+    function finish(allowed, error) {
+      events.abort();
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      if (error) reject(error);
+      else resolve(allowed);
+    }
+    on(signal, "abort", () => finish(false, signal.reason));
+    if (signal.aborted) return finish(false, signal.reason);
+    on(dialog, "keydown", event => event.stopPropagation());
+    on(dialog, "cancel", event => {
+      event.preventDefault();
+      finish(false);
+    });
+    on(dialog, "close", () => finish(false));
+    on(deny, "click", () => finish(false));
+    on(allow, "click", event => {
+      if (event.isTrusted && event.button === 0 && dialog.open) finish(true);
+    });
+    document.body.append(dialog);
+    try { dialog.showModal(); }
+    catch { finish(false, homeReadError("UNSUPPORTED_CAPABILITY", "File confirmation is unavailable")); }
+  });
+}
+
+// Bind once per live app generation, in the trusted Foundation. The app's
+// mailbox never supplies these callbacks. current() resolves only metadata for
+// the active selection and original input; it must not read file content.
+// read() must revalidate this exact request and version at the storage read,
+// obey its signal and byte limit, and return a fresh Uint8Array or reject.
+export function homeFileReadGate(siteLifetime) {
+  let pending = false;
+  return function bindHomeFileRead({subject, appName, generation, lifetime, current, read}) {
+    if (typeof subject !== "string" || !subject || typeof appName !== "string" || !appName ||
+        generation == null || !(lifetime instanceof AbortSignal) ||
+        typeof current !== "function" || typeof read !== "function") {
+      throw homeReadError("UNSUPPORTED_CAPABILITY", "File confirmation is unavailable");
+    }
+    let lastRequestId = 0;
+    return async function requestHomeFileRead({candidateId, requestId, maxBytes, signal}) {
+      const stale = () => homeReadError("STALE_REQUEST", "The file selection has changed. Select it again.");
+      const denied = () => homeReadError("DENIED", "File read was not allowed");
+      if (!isSecureContext || self !== top || typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function") {
+        throw homeReadError("UNSUPPORTED_CAPABILITY", "File confirmation is unavailable");
+      }
+      if (!Number.isSafeInteger(requestId) || requestId <= lastRequestId ||
+          typeof candidateId !== "string" || !candidateId || candidateId.length > 256 ||
+          !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > LOCAL_DOCUMENT_LIMIT ||
+          !(signal instanceof AbortSignal)) throw stale();
+      if (pending || document.querySelector("dialog[open]")) throw homeReadError("BUSY", "Another confirmation is open");
+      const retired = new AbortController();
+      const timeout = AbortSignal.timeout(60000);
+      const active = AbortSignal.any([siteLifetime, lifetime, signal, retired.signal, timeout]);
+      const watch = new AbortController();
+      const checkActive = () => {
+        if (active.aborted || document.visibilityState !== "visible") throw stale();
+      };
+      const snapshot = () => {
+        const selection = current(candidateId, requestId);
+        if (!selection || selection.subject !== subject || selection.generation !== generation ||
+            selection.candidateId !== candidateId || selection.requestId !== requestId ||
+            typeof selection.version !== "string" || !selection.version) throw stale();
+        return selection;
+      };
+      checkActive();
+      const {name, version, gesture} = snapshot();
+      if (typeof name !== "string" || !name || name.length > 255 ||
+          /[\\/\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name)) throw stale();
+      if (typeof gesture !== "function" || !gesture()) throw denied();
+      lastRequestId = requestId;
+      pending = true;
+      try {
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState !== "visible") retired.abort(stale());
+        }, {signal:watch.signal});
+        window.addEventListener("pagehide", () => retired.abort(stale()), {signal:watch.signal});
+        const checkSelection = () => {
+          checkActive();
+          const next = snapshot();
+          if (next.version !== version || next.name !== name || next.gesture !== gesture) throw stale();
+        };
+        const allowed = await confirmHomeRead(appName, name, active).catch(error => {
+          checkActive();
+          throw error;
+        });
+        if (!allowed) throw denied();
+        checkSelection();
+        const bytes = await read({subject, generation, candidateId, requestId, version, maxBytes, signal:active});
+        checkSelection();
+        if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > maxBytes) {
+          throw homeReadError("INVALID_FILE", "Invalid file contents");
+        }
+        return bytes;
+      } finally {
+        watch.abort();
+        pending = false;
+      }
+    };
+  };
+}
+
 const epubUnavailable = () => Object.assign(new Error("EPUB parser unavailable"), {code:"PARSER_UNAVAILABLE"});
 const invalidEpub = () => Object.assign(new Error("Invalid local EPUB document"), {code:"INVALID_FILE"});
 
@@ -77,7 +201,7 @@ async function parseReader(data, signal) {
 /** @param {string} name @param {Uint8Array} bytes @param {AbortSignal} [signal] */
 async function parseLocalEpub(name, bytes, signal) {
   if (typeof name !== "string" || !name.length || name.length > 255 ||
-      !(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > EPUB_INPUT_LIMIT) {
+      !(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > LOCAL_DOCUMENT_LIMIT) {
     throw invalidEpub();
   }
   const timeout = AbortSignal.timeout(6500);
@@ -162,10 +286,12 @@ export async function launch(warn, fail) {
     let ready = 0;
     let running = false;
     let stopped = false;
+    const lifetime = new AbortController();
     const timeout = setTimeout(() => stop(), 45000);
     function stop() {
       if (stopped) return;
       stopped = true;
+      lifetime.abort();
       clearTimeout(timeout);
       if (running) fail("Cavetto stopped. Reopen the workspace to recover your saved changes.");
       else reject(new Error("The workspace could not start"));
@@ -215,7 +341,7 @@ export async function launch(warn, fail) {
           }
         },
       },
-      resources,
+      {...resources, bindHomeFileRead:homeFileReadGate(lifetime.signal)},
     );
     runtime.onerror = stop;
     runtime.onmessage = ({data}) => {
