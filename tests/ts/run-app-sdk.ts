@@ -264,29 +264,89 @@ function checkCapabilityModules(conditions: string[]): void {
   const test = spawnSync(process.execPath, [...conditions, "--input-type=module", "-e", `
     import assert from "node:assert/strict";
     import { clipboard, notifications, picker, readAdmissionResult, storage } from "@cavetto/sdk";
-    // The external app has a saved checkpoint, but this host has no Task reader.
+    // Only the real SDK export is used to test capability availability.
+    // Supplied replies below exercise the app's consumer, without a trusted host.
     const saved = Object.freeze({
       taskId: "00000000-0000-4000-8000-000000000001",
-      committedCursor: Object.freeze(Array(32).fill(0)),
-      count: 1,
+      committedCursor: Object.freeze(Array(32).fill(17)),
+      count: 0,
     });
+    const key = "task-consumption";
+    const before = { taskId: saved.taskId, committedCursor: saved.committedCursor };
+    const after = { taskId: saved.taskId, committedCursor: Object.freeze(Array(32).fill(43)) };
+    const terminal = {
+      snapshot: { id: saved.taskId, status: { Succeeded: {
+        name: "fixture.txt", bytes: 7,
+        sha256: "ed7002b439e9ac845f22357d822bac1444730fbdb6016d3ec9432297b9ec9f73",
+      } } },
+      cursor: after.committedCursor,
+    };
     let state = saved;
-    async function reconcile() {
-      const result = await readAdmissionResult({
-        taskId: state.taskId,
-        committedCursor: state.committedCursor,
-      });
+    let stored = saved;
+    let storageAllowed = false;
+    const hostCalls = [];
+    globalThis.__cavettoCapabilityCall = (capability, action, payload) => {
+      const data = JSON.parse(payload);
+      hostCalls.push([capability, action, data]);
+      if (capability !== "storage.app" || action !== "set" || data.key !== key || !storageAllowed) {
+        return { status: "denied" };
+      }
+      stored = data.value;
+      return { key, ok: true };
+    };
+    async function reconcile(read = readAdmissionResult) {
+      let result;
+      try {
+        result = await read({ taskId: state.taskId, committedCursor: state.committedCursor });
+      } catch {
+        return "unknown";
+      }
       if (!result.ok) return result.code;
       if (result.value === null) return;
-      assert.equal(result.value.snapshot.id, state.taskId);
-      const next = { ...state, committedCursor: result.value.cursor, count: state.count + 1 };
-      const persisted = storage.set("task-consumption", next);
-      if (persisted.ok) state = next;
+      const { snapshot, cursor } = result.value;
+      assert.equal(snapshot.id, state.taskId, "Receipt must belong to the original task");
+      if (snapshot.status?.Failed === "UnknownOutcome") return "unknown";
+      if (!snapshot.status?.Succeeded) return;
+      const next = { ...state, committedCursor: cursor, count: state.count + 1 };
+      if (storage.set(key, next).ok) state = next;
     }
+    const readAs = (reply) => async (checkpoint) => {
+      assert.deepEqual(checkpoint, before);
+      return reply;
+    };
+
     assert.equal(await reconcile(), "UNSUPPORTED_CAPABILITY");
-    globalThis.__cavettoCapabilityCall = () => assert.fail("Unsupported Task read must not call a host or write storage");
-    assert.equal(await reconcile(), "UNSUPPORTED_CAPABILITY");
+    let requested;
+    assert.equal(await reconcile(async (checkpoint) => {
+      requested = checkpoint;
+      throw Error("Connection lost");
+    }), "unknown");
+    assert.deepEqual(requested, before);
+    const unknown = { ...terminal, snapshot: { id: saved.taskId, status: { Failed: "UnknownOutcome" } } };
+    assert.equal(await reconcile(readAs({ ok: true, value: unknown })), "unknown");
+    const otherTask = { ...terminal, snapshot: { ...terminal.snapshot, id: "00000000-0000-4000-8000-000000000002" } };
+    await assert.rejects(reconcile(readAs({ ok: true, value: otherTask })), /Receipt must belong to the original task/);
+    assert.deepEqual(hostCalls, []);
     assert.equal(state, saved);
+    assert.equal(stored, saved);
+
+    const readTerminal = readAs({ ok: true, value: terminal });
+    await reconcile(readTerminal);
+    assert.equal(state, saved);
+    assert.equal(stored, saved);
+    storageAllowed = true;
+    await reconcile(readTerminal);
+    const committed = { ...after, count: 1 };
+    const write = ["storage.app", "set", { key, value: committed }];
+    assert.deepEqual(stored, committed);
+    assert.deepEqual(state, committed);
+    state = structuredClone(stored);
+    assert.equal(await reconcile(async (checkpoint) => {
+      assert.deepEqual(checkpoint, after);
+      return { ok: true, value: null };
+    }), undefined);
+    assert.deepEqual(state, committed);
+    assert.deepEqual(hostCalls, [write, write], "Only the denied attempt and committed private write are allowed");
     delete globalThis.__cavettoCapabilityCall;
     assert.equal(clipboard.readText().code, "UNSUPPORTED_CAPABILITY");
     assert.equal(clipboard.writeText("x").code, "UNSUPPORTED_CAPABILITY");
