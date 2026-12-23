@@ -46,6 +46,7 @@ pub use provider_access::ProviderAccessRequest;
 use providers::{BooksState, HomeState, ImagesState, VideosState};
 use reading::{reader_article, BoardState, Position};
 use save::{queue_save_with_storage, receipt_from_status, reconcile_startup_receipt};
+pub use save::RegisteredSaveActivity;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
