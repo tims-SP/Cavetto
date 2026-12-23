@@ -38,23 +38,50 @@ async function bundle(name, signal) {
 /** @type {WebAssembly.Module} */
 let hostModule;
 
-/** @param {{text?:string,mode?:string,catalog?:unknown,name?:string}} data @param {AbortSignal} signal */
+const EPUB_INPUT_LIMIT = 32 << 20;
+const epubUnavailable = () => Object.assign(new Error("EPUB parser unavailable"), {code:"PARSER_UNAVAILABLE"});
+const invalidEpub = () => Object.assign(new Error("Invalid local EPUB document"), {code:"INVALID_FILE"});
+
+/** @param {{text?:string,mode?:string,catalog?:unknown,name?:string,bytes?:Uint8Array}} data @param {AbortSignal} signal */
 async function parseReader(data, signal) {
-  const parser = new Worker("./reader.js", {type:"module"});
+  const epub = data.mode === "epub";
+  const unavailable = epub ? epubUnavailable
+    : () => Object.assign(new Error("Reader unavailable"), {code:"READER_UNAVAILABLE"});
+  const invalid = epub ? invalidEpub
+    : () => Object.assign(new Error("Invalid local feed"), {code:"INVALID_FILE"});
+  let parser, abort;
   try {
+    if (signal.aborted) throw epub ? unavailable() : signal.reason;
+    try { parser = new Worker("./reader.js", {type:"module"}); }
+    catch { throw unavailable(); }
     return await new Promise((resolve, reject) => {
-      signal.throwIfAborted();
-      signal.addEventListener("abort", () => reject(signal.reason), {once:true});
+      abort = () => reject(epub ? unavailable() : signal.reason);
+      signal.addEventListener("abort", abort, {once:true});
       parser.onmessage = ({data}) => {
         if (data && typeof data === "object") resolve(data);
-        else reject(Object.assign(new Error("Invalid local feed"), {code:"INVALID_FILE"}));
+        else reject(invalid());
       };
-      parser.onerror = () => reject(Object.assign(new Error("Reader unavailable"), {code:"READER_UNAVAILABLE"}));
-      parser.postMessage({module:hostModule, ...data});
+      parser.onerror = parser.onmessageerror = event => {
+        event.preventDefault();
+        reject(unavailable());
+      };
+      try { parser.postMessage({module:hostModule, ...data}); }
+      catch { reject(unavailable()); }
     });
   } finally {
-    parser.terminate();
+    if (abort) signal.removeEventListener("abort", abort);
+    parser?.terminate();
   }
+}
+
+/** @param {string} name @param {Uint8Array} bytes @param {AbortSignal} [signal] */
+async function parseLocalEpub(name, bytes, signal) {
+  if (typeof name !== "string" || !name.length || name.length > 255 ||
+      !(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > EPUB_INPUT_LIMIT) {
+    throw invalidEpub();
+  }
+  const timeout = AbortSignal.timeout(6500);
+  return parseReader({mode:"epub", name, bytes}, signal ? AbortSignal.any([signal, timeout]) : timeout);
 }
 
 // Private to the production host. Transfer only the review copies, never
@@ -88,6 +115,12 @@ const resources = {
   }),
   bundle,
   parseFeed:(text,signal) => parseReader({text},signal),
+  get parseLocalEpub() {
+    if (!(hostModule instanceof WebAssembly.Module) || typeof hostBindings.parse_local_epub !== "function") return undefined;
+    const available = WebAssembly.Module.exports(hostModule)
+      .some(entry => entry.kind === "function" && entry.name === "parse_local_epub");
+    return available ? parseLocalEpub : undefined;
+  },
   get canSelectOpml() {
     if (!(hostModule instanceof WebAssembly.Module)) return false;
     const exports=new Set(WebAssembly.Module.exports(hostModule).map(entry=>entry.name));
