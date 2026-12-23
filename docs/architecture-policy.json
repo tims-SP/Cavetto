@@ -44,6 +44,12 @@
       "title": "单一活架构总览与有效契约对齐",
       "summary": "只维护一份 ARCHITECTURE_MAP 作为全局入口，区分现行实现、已接受方向与研究提案，消除竞争叙事。",
       "source": "AGENTS.md#工程意图"
+    },
+    {
+      "id": "I8",
+      "title": "Rust 库通用性与应用业务分离",
+      "summary": "Rust 库不得引入上层应用依赖或承载应用业务。门禁检查声明的 normal/dev/build 应用依赖路径、已确认的阅读状态字段组合和硬编码私有 Scene 属性交互；不能静态证明全部业务语义。",
+      "source": "AGENTS.md#宏观架构"
     }
   ],
   "layers": {

@@ -2338,7 +2338,7 @@ def main(argv: list[str] | None = None) -> int:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(rendered, encoding="utf-8")
         print(f"Generated {_display_path(output_path, repo_root)} ({len(catalog['features'])} features)")
-        arch = validate_architecture_policy(repo_root, catalog)
+        arch = validate_architecture_policy(repo_root, catalog, enforce_rust_boundaries=True)
         arch_map_path = repo_root / ARCH_MAP_REL
         if output_path.resolve() == default_output and arch_map_path.is_file():
             updated_map = replace_generated_arch_block(
@@ -2356,7 +2356,7 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(
                 f"ERROR: {_display_path(output_path, repo_root)} is out of sync with {_display_path(catalog_path, repo_root)}; run --generate"
             )
-        arch = validate_architecture_policy(repo_root, catalog)
+        arch = validate_architecture_policy(repo_root, catalog, enforce_rust_boundaries=True)
         arch_map_path = repo_root / ARCH_MAP_REL
         if not arch_map_path.is_file():
             raise SystemExit(f"ERROR: missing architecture map {ARCH_MAP_REL.as_posix()}")

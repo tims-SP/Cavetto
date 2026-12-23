@@ -19,8 +19,10 @@
 | **I5** | **每种能力只保留一条现行实现路径**。上层界面使用 SolidJS。旧实现仅保留必要的历史证据。 | 单一现行实现 |
 | **I6** | **依赖单向且实现细节在组装入口接线**。依赖只能从上层指向下层；引擎、UI 后端与平台适配只在 `L6` 组装入口接线。 | Architectural evolvability：开闭原则与可替换边界 |
 | **I7** | **只维护一份全局架构总览**，显式区分「现行实现 / 已接受方向 / 探索研究」，不累积竞争叙事。 | Architecture documentation |
+| **I8** | Rust 库通用性与应用业务分离；机械检查不替代语义审查 | 核心执行流与边界不变式 · 依赖与组装 |
 
 ---
+
 
 ## 2. 分层架构与物理依赖边界
 
@@ -59,6 +61,14 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 - **依赖解析口径（G01）**：从每个 Cargo 清单解析 normal/dev/build 依赖、重命名（`package =`）、`workspace = true` 继承、`[target.'cfg(...)']` 条件与 optional/feature 门控；按六个目标配置（Linux、Windows、macOS、Android、iOS、Web/WASM）与 `default` / `all-features` 两种 feature 模式分别校验，并区分“清单声明的依赖图”与“按目标/特性解析后的活动边”。本仓库校验器不执行 Cargo，真实验证以 CI 的 `cargo metadata` 输出为补充。
 - **JS/TS 真实导入（G03）**：每个 JS/TS 单元通过自身的 `package.json` `cavetto` 元数据登记层级；检查真实 `import`/`require` 边（相对路径与内部包名/子路径解析到文件）、循环依赖、跨层导入以及绕过 `js_public_entries` 公共入口的深层导入。
 - **待清理违规必须显式登记（G06）**：任何历史遗留越界必须在 [architecture-policy.json](architecture-policy.json) 的 `known_violations` 中登记并关联清理 Issue、到期日与违反的不变式；新增未登记越界、已修复未删除的过期登记、或已过期的登记都会触发 CI 失败。待清理项的合并顺序与退出条件见 [ARCHITECTURE_CLEANUP_PLAN.zh-CN.md](ARCHITECTURE_CLEANUP_PLAN.zh-CN.md)。
+
+### Rust 库通用性防回归（I8）
+
+`docs_catalog.py --check` 与 `--generate` 复用 [Rust 边界检查](../tools/rust_boundary_check.py)，不新增并行流水线。原依赖规则不变；额外检查归一化的 normal/dev/build 声明路径是否到达 app，包括改名、workspace 继承、可选边和转接。不以 dev-only 名义豁免上层业务依赖。只读追踪继续可用，不能因已有违规而丢失定位入口。
+
+源码检查遍历 Rust 单元内的 `.rs`（不扫描构建产物），忽略注释并区分普通/raw 字符串：只拒绝同一结构含 `subscriptions/saved/read/last_read/folders` 的已确认阅读状态组合，不禁单词，也不凭结构名定性；另拒绝成员 `.attrs` 字面键查取/修改和 `flag` 消费未登记的 `data-*` 键。日志、无解释透传及局部 map 不因此被拒。当前共享键分别对应 UI Kit 的 [Command](../packages/ui-kit/solid/collections.tsx::Command)、[Drawer](../packages/ui-kit/solid/overlays.tsx::Drawer)、[MessageScroller](../packages/ui-kit/solid/data_content.tsx::MessageScroller) 与 Rune 适配，不豁免所在文件或库；新增键须连同跨端契约审查。
+
+[正反例专项](../tools/tests/test_rust_boundaries.py)用临时项目调用同一门禁。既有违规也会报出，不设存量或整库豁免。字段改名、动态键、别名数据流、宏展开、外部路径包隐藏依赖等未被完整分析；通过只证明这些机械规则未命中，不能证明所有语义通用，仍须读接口、生命周期与实际调用链。规则归工具层，业务迁移归所属 TS/TSX 应用；本专项不在检测器内实现业务，也不修改原业务库。
 
 ### 2.1 六端组装映射（按 Cargo 清单整理）
 

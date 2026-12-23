@@ -18,8 +18,10 @@ import tomllib
 from pathlib import Path
 
 if __package__:
+    from .rust_boundary_check import validate_rust_boundaries
     from .rune_web_assets import RUNE_UNUSED_MODULES, RUNE_UNUSED_REVISION, binding_directory, generated_module, snippets
 else:
+    from rust_boundary_check import validate_rust_boundaries
     from rune_web_assets import RUNE_UNUSED_MODULES, RUNE_UNUSED_REVISION, binding_directory, generated_module, snippets
 
 ARCH_POLICY_REL = Path("docs/architecture-policy.json")
@@ -858,7 +860,8 @@ def _validate_known_violations(policy: dict, invariant_ids: set[str], today: dat
     return by_key
 
 
-def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datetime.date | None = None) -> dict:
+def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datetime.date | None = None,
+                                 enforce_rust_boundaries: bool = False) -> dict:
     ctx = ARCH_POLICY_REL.as_posix()
     policy_path = repo_root / ARCH_POLICY_REL
     if not policy_path.is_file():
@@ -1229,6 +1232,9 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
                     if target not in seen:
                         seen.add(target)
                         queue.append((target, new_path))
+
+    if enforce_rust_boundaries:
+        validate_rust_boundaries(repo_root, rust_units)
 
     for unit in rust_units:
         unit["_active"] = {}  # drop bulky working state from returned model
