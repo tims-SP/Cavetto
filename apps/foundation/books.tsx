@@ -15,6 +15,17 @@ const excerptDocuments = new BoardDocumentTransport();
 const MAX_EXCERPTS = 500;
 let receivePassages: (value: unknown) => boolean = () => false;
 
+// Direct Books Markdown has its own historical format. Hosts supply the
+// saved snapshot and own the write, receipt and final-byte digest.
+function formatBookExport(value: unknown): string | null {
+  const { title, chapter, passage, revision, text } = (value ?? {}) as Record<string, unknown>;
+  if (typeof title !== "string" || typeof chapter !== "string" || typeof text !== "string" ||
+      typeof revision !== "string" || typeof passage !== "string" || !/^(0|[1-9][0-9]*)$/.test(passage)) {
+    return null;
+  }
+  return text + "\n\n— " + title + " · " + chapter + " · passage " + passage + " · SHA-256 " + revision + "\n";
+}
+
 interface BookSummary {
   missingCopy?: boolean;
   revision?: string;
@@ -304,7 +315,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     recovery()?.pick(entry.id);
   }
   const desk = () => (
-    <column id="books" data-books-sharing="v2" gap={15} width="full" minWidth={0} flexShrink={0}>
+    <column id="books" data-books-sharing="v2" data-books-excerpt-export="v1" gap={15} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>E-book reader</Heading>
         <label id="book-count" color={theme().muted} fontSize={14}>{"Books · " + shelf.count()}</label>
@@ -558,4 +569,5 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       )}
     </Show>
   );
-}, {book_passages:value => receivePassages(value), book_excerpt_document:value => excerptDocuments.receive(value)});
+}, {book_passages:value => receivePassages(value), book_excerpt_document:value => excerptDocuments.receive(value),
+  book_export_excerpt:formatBookExport});
