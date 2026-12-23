@@ -1932,6 +1932,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // A session-local marker. Reordering or cancelling a selection must not
   // reset the current article, even when two feeds share article ids.
   let feedRevision = 0;
+  let readerReviewProvider, readerReview;
+  const readerReviewSources = new Map();
   let opmlTask = null, opmlPreview = null, opmlStatus = "", opmlUnavailable = false, opmlBusy = false;
   let opmlSaved, opmlCatalog = {version:1,entries:[]};
   const OPML_KEY = "reader-subscriptions.json";
@@ -2219,6 +2221,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     closed = true;
     booksLifetime.abort();
     cancelEpubImport();
+    cancelReaderReview();
     clearFilesPreview();
     builtinAccess?.close();
     packageReview?.close();
@@ -2751,6 +2754,22 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const stateMessage = value => ({type:"state", value:workspace ? {...value, theme} : value});
   const state = (index, value) => message(index, stateMessage(value));
   let readerSaveBusy = false;
+  function readerVisible() {
+    return !closed && section === "home" && (active === 1 || companionFor(active) === 1) && !stopped(1);
+  }
+  function readerReviewProjection() {
+    if (!readerReviewProvider) return {};
+    const sources = [...readerReviewSources.values()];
+    return {
+      resourceReview:{version:1, sources:sources.map(({source:{sourceId, url}, phase, requestId}) =>
+        phase === "refreshing" ? {sourceId, url, phase, requestId} : {sourceId, url, phase})},
+      onlineSubscriptions:{available:false, sources:sources.map(({source, phase, refresh, requestId, revision, articles}) => ({
+        ...source, refresh, requestId, revision, articles,
+        authorization:phase === "reviewing" ? "reviewing" : phase === "refreshing" ? "authorized" : "unauthorized",
+        reviewId:phase === "reviewing" ? readerReview.id : null,
+      }))},
+    };
+  }
   async function updateReader(openArticle) {
     const saveBusy = Boolean(task);
     const value = {articles:Array.from(entries.values(), item => item.reader), trackProgress:true, progress};
@@ -2762,10 +2781,121 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         "Open a local Web Preview on this computer to choose files.";
       value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), saveBusy,
         pending:Boolean(feedTask || opmlTask || opmlBusy), status:feedStatus, notice,
+        ...readerReviewProjection(),
         opml:{available:canOpenOpml, catalog:opmlCatalog, preview:opmlPreview, unavailable:opmlUnavailable, status:opmlStatus}};
     }
     await state(1, value);
     readerSaveBusy = saveBusy;
+  }
+  function finishReaderReview(operation, phase, refresh) {
+    const {row, controller} = operation;
+    readerReview = undefined;
+    row.phase = phase;
+    if (refresh) row.refresh = refresh;
+    controller.abort();
+  }
+  function cancelReaderReview() {
+    if (!readerReview) return false;
+    finishReaderReview(readerReview, "idle", readerReview.row.phase === "refreshing" ? "cancelled" : undefined);
+    return true;
+  }
+  function startReaderReview(row) {
+    cancelReaderReview();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, vms[1].signal, AbortSignal.timeout(60000)]);
+    const expires = performance.now() + 60000;
+    const current = () => readerReview === operation && !signal.aborted &&
+      performance.now() < expires && readerVisible();
+    const operation = {row, controller, current, id:crypto.randomUUID()};
+    readerReview = operation;
+    row.phase = "reviewing";
+    const settle = outcome => {
+      if (readerReview !== operation) return;
+      operation.outcome = outcome;
+      wake();
+    };
+    signal.addEventListener("abort", () => settle({status:"cancelled"}), {once:true});
+    // The trusted page consumes the exact registration. No app-supplied URL
+    // or bytes participate in the confirmation or the later local read.
+    void readerReviewProvider.confirm({source:row.source, signal, current}).then(settle,
+      () => settle({status:"unavailable"}));
+  }
+  async function readReviewedSubscription(approval) {
+    const text = await approval.read();
+    approval.signal.throwIfAborted();
+    const records = await checkedArticles(await resources.parseFeed(text, approval.signal));
+    approval.signal.throwIfAborted();
+    return {status:"succeeded", articles:[...records.values()].map(record => record.reader)};
+  }
+  async function pollReaderReview() {
+    const operation = readerReview;
+    const outcome = operation?.outcome;
+    if (!outcome) return null;
+    const {row} = operation;
+    if (!operation.current() || operation.approval?.signal.aborted ||
+        (outcome.status === "approved" && outcome.signal.aborted)) {
+      cancelReaderReview();
+    } else if (outcome.status === "approved") {
+      operation.outcome = {status:"read"};
+      operation.approval = outcome;
+      row.phase = row.refresh = "refreshing";
+      row.requestId = operation.id;
+      await updateReader();
+      const turn = await publish();
+      // Publish the active ID first. Earlier queued actions may cancel the
+      // request before the next turn rechecks it and starts the file read.
+      if (readerReview === operation) wake();
+      return turn;
+    } else if (outcome.status === "read") {
+      operation.outcome = undefined;
+      void readReviewedSubscription(operation.approval).catch(() => ({status:"failed"})).then(result => {
+        if (readerReview !== operation) return;
+        operation.outcome = result;
+        wake();
+      });
+      return null;
+    } else if (row.phase === "refreshing") {
+      // Keep the reviewed snapshots within the headroom left by the existing
+      // local-feed mailbox budget, including when Open feed later changes it.
+      const articles = [...readerReviewSources.values()].map(item =>
+        item === row ? outcome.articles : item.articles);
+      const fits = outcome.status === "succeeded" &&
+        new TextEncoder().encode(JSON.stringify(articles)).length <= (512 << 10);
+      if (fits) {
+        row.articles = outcome.articles;
+        row.revision = Math.max(Date.now(), (row.revision ?? 0) + 1);
+      }
+      finishReaderReview(operation, "idle", fits ? "succeeded" : "failed");
+    } else {
+      finishReaderReview(operation, outcome.status === "declined" ? "declined" : "idle");
+    }
+    if (!stopped(1)) await updateReader();
+    return publish();
+  }
+  const readerReviewControls = new Map([
+    ["review_subscription", "review"],
+    ["revoke_subscription", "revoke"],
+    ["cancel_subscription_refresh", "cancel"],
+  ]);
+  async function applyReaderReview(owner, request, events, gesture) {
+    const row = readerReviewSources.get(request.sourceId);
+    const control = readerReviewControls.get(request.action);
+    const [event] = events;
+    if (!readerReviewProvider || !row || owner !== 1 || !readerVisible() ||
+        task || feedTask || opmlTask || opmlBusy || events.length !== 1 ||
+        event.phase !== "target" || event.origin_node_id != null || event.event_type !== "click" ||
+        event.public_id !== `reader-online-${encodeURIComponent(row.source.sourceId)}-${control}` || !gesture?.()) {
+      throw Error("Choose a registered source action directly in Reader.");
+    }
+    if (control === "review") {
+      if (row.phase !== "idle" && row.phase !== "declined") return;
+      startReaderReview(row);
+    } else {
+      if (readerReview?.row !== row || (control === "cancel" &&
+          (row.phase !== "refreshing" || request.requestId !== row.requestId))) return;
+      cancelReaderReview();
+    }
+    await updateReader();
   }
   async function readSelection(selection) {
     const {file, code} = await selection.result;
@@ -2890,6 +3020,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return updateReader();
   }
   async function poll() {
+    const reviewed = await pollReaderReview();
+    if (reviewed) return reviewed;
     // Any early publish below also carries this update. A later completion
     // gets its own wake and is left for the next poll.
     const sharingChanged = boardSharingChanged;
@@ -3297,6 +3429,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const companion = companionFor(active, layout);
     const aux = stopped(companion) ? null : companion;
     const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
+    if (!mounted.includes(1) && cancelReaderReview() && !stopped(1)) await updateReader();
     if (boardEditing) {
       if (!mounted.includes(2)) boardEditing.retire();
       if (section !== "apps") boardEditing.cancel();
@@ -4253,6 +4386,18 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
     if (closed) throw Error("Retired workspace");
+    if (readerReviewControls.has(action?.action)) {
+      await applyReaderReview(owner, action, events, gesture);
+      return publish();
+    }
+    if (readerReview && owner === 1 && events.length === 1) {
+      const [event] = events;
+      const currentSource = `reader-online-${encodeURIComponent(readerReview.row.source.sourceId)}-read-saved`;
+      if (event.phase === "target" && event.origin_node_id == null && event.event_type === "click" &&
+          event.public_id !== currentSource && [...readerReviewSources.values()].some(({source}) =>
+            event.public_id === `reader-online-${encodeURIComponent(source.sourceId)}-read-saved`) && gesture?.() &&
+          cancelReaderReview()) await updateReader();
+    }
     if (owner === 6 && epubImport && events.some(event =>
       event.event_type === "click" && event.public_id !== "book-import")) cancelEpubImport();
     if (action?.action === "books_import" && (owner !== 6 || events.length !== 1 ||
@@ -4406,6 +4551,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         (action.action === "open_opml" ? typeof gesture !== "function" : !gesture?.()))) {
       throw Error("Choose the OPML action directly in Reader.");
     }
+    if (readerReview && owner === 1 && (action?.action === "open_feed" || action?.action === "open_opml") &&
+        cancelReaderReview()) await updateReader();
     if (action?.action === "video_play" && (owner !== 7 || events.length !== 1 ||
         events[0].phase !== "target" || events[0].origin_node_id != null ||
         events[0].event_type !== "click" || events[0].public_id !== "video-play")) {
@@ -4480,6 +4627,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     await restoreBoard();
     builtinBundles=bundles;
     const identities=Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,bundles[index])]));
+    if (profile === "release" && !boot.installation && canOpenFeed && identities["feed-reader"] &&
+        vms[1].signal instanceof AbortSignal && typeof resources.readerResourceReview?.confirm === "function") {
+      readerReviewProvider = resources.readerResourceReview;
+      for (const source of readerReviewProvider.sources) {
+        readerReviewSources.set(source.sourceId,
+          {source, phase:"idle", refresh:"idle", requestId:null, revision:null, articles:[]});
+      }
+    }
     bindBooksRead(identities.books, vms[6]);
     bindFilesRead(identities["file-manager"], vms[3]);
     if (profile === "release" && !boot.installation && identities["staging-board"]) {

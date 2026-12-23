@@ -10,7 +10,7 @@ import { createImageShareAdapter } from "./cavetto-image-sharing.js";
 import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
 import { filesWebDAV } from "./files-webdav.js";
 import { packageReview } from "./package-review.js";
-import { fileGesture, trackFileGestures } from "./cavetto-local-file.js";
+import { fileGesture, readLocalFeed, trackFileGestures } from "./cavetto-local-file.js";
 
 /** @param {string} path @param {AbortSignal} signal */
 async function asset(path, signal) {
@@ -43,7 +43,7 @@ const LOCAL_DOCUMENT_LIMIT = 32 << 20;
 
 const homeReadError = (code, message) => Object.assign(new Error(message), {code});
 
-function confirmLocalFileAction(heading, name, action, signal) {
+function confirmLocalFileAction(heading, name, action, signal, dismissed = false) {
   return new Promise((resolve, reject) => {
     const dialog = document.createElement("dialog");
     const title = document.createElement("h2");
@@ -75,9 +75,9 @@ function confirmLocalFileAction(heading, name, action, signal) {
     on(dialog, "keydown", event => event.stopPropagation());
     on(dialog, "cancel", event => {
       event.preventDefault();
-      finish(false);
+      finish(dismissed);
     });
-    on(dialog, "close", () => finish(false));
+    on(dialog, "close", () => finish(dismissed));
     on(deny, "click", () => finish(false));
     on(allow, "click", event => {
       if (event.isTrusted && event.button === 0 && dialog.open) finish(true);
@@ -85,6 +85,72 @@ function confirmLocalFileAction(heading, name, action, signal) {
     document.body.append(dialog);
     try { dialog.showModal(); }
     catch { finish(false, homeReadError("UNSUPPORTED_CAPABILITY", "File confirmation is unavailable")); }
+  });
+}
+
+/**
+ * The trusted launcher supplies registered, already selected local files.
+ * The version names the selection for cache identity and must change when
+ * that registration is replaced. Neither OPML nor a Reader event can add one.
+ * @typedef {Readonly<{version:1, sources:ReadonlyArray<Readonly<{
+ *   sourceId:string, version:string, file:File
+ * }>>}>} LocalReaderSources
+ */
+
+/** @param {LocalReaderSources | undefined} declaration @param {AbortSignal} lifetime */
+function localReaderReview(declaration, lifetime) {
+  if (declaration?.version !== 1 || !Array.isArray(declaration.sources) ||
+      !declaration.sources.length || declaration.sources.length > 32 ||
+      !globalThis.isSecureContext || self !== top || typeof File !== "function" ||
+      typeof Worker !== "function" || !(hostModule instanceof WebAssembly.Module) ||
+      !WebAssembly.Module.exports(hostModule).some(entry => entry.kind === "function" && entry.name === "parse_local_feed") ||
+      typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function") return;
+  const files = new Map();
+  const sources = [];
+  const sourceKey = /^[A-Za-z0-9_-]{1,128}$/;
+  for (const entry of declaration.sources) {
+    const {sourceId, version, file} = entry ?? {};
+    if (typeof sourceId !== "string" || typeof version !== "string" ||
+        !sourceKey.test(sourceId) || !sourceKey.test(version) || files.has(sourceId) ||
+        !(file instanceof File) || file.size < 1 || file.size > (2 << 20) ||
+        file.name.length > 255 || !/^[^/\\\x00-\x1f]+\.(rss|atom|xml)$/i.test(file.name)) return;
+    const source = Object.freeze({sourceId, title:file.name, url:`local-feed:${sourceId}/${version}`});
+    sources.push(source);
+    files.set(sourceId, {source, file});
+  }
+  return Object.freeze({
+    sources:Object.freeze(sources),
+    /** @param {{source:{sourceId:string}, signal:AbortSignal, current:() => boolean}} request */
+    async confirm({source, signal, current}) {
+      const selected = files.get(source.sourceId);
+      const page = new AbortController();
+      const scoped = AbortSignal.any([signal, lifetime, page.signal]);
+      const isCurrent = () => !scoped.aborted && current() && document.visibilityState === "visible";
+      if (selected?.source !== source || !isCurrent()) return {status:"cancelled"};
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "visible") page.abort();
+      }, {signal:scoped});
+      window.addEventListener("pagehide", () => page.abort(), {signal:scoped});
+      try {
+        const label = `${selected.file.name} · ${selected.source.url}`;
+        const allowed = await confirmLocalFileAction("Allow Reader to read this source?",
+          label, "Allow once", scoped, "cancelled");
+        if (!isCurrent() || allowed === "cancelled") return {status:"cancelled"};
+        if (!allowed) return {status:"declined"};
+      } catch {
+        return {status:scoped.aborted ? "cancelled" : "unavailable"};
+      }
+      let used = false;
+      return {status:"approved", signal:scoped, async read() {
+        if (used || !isCurrent()) throw homeReadError("STALE_REQUEST", "The source review has ended");
+        used = true;
+        const result = await readLocalFeed(selected.file);
+        scoped.throwIfAborted();
+        if (!current()) throw homeReadError("STALE_REQUEST", "The source review has ended");
+        if (!result.ok) throw homeReadError(result.code, "Could not read the approved source");
+        return result.text;
+      }};
+    },
   });
 }
 
@@ -309,11 +375,12 @@ const resources = {
 };
 
 /**
- * The only application input is Rune's live, revision-bound DOM event.
+ * App actions arrive through Rune's live, revision-bound DOM events.
  * @param {(message:string) => void} warn
  * @param {(message:string) => void} fail
+ * @param {LocalReaderSources} [readerSources] trusted local registrations
  */
-export async function launch(warn, fail) {
+export async function launch(warn, fail, readerSources) {
   const host = WebAssembly.compileStreaming(asset("/pkg/cavetto_rune_web_host_bg.wasm",
     AbortSignal.timeout(60000)));
   [hostModule] = await Promise.all([host, prepareEngine()]);
@@ -402,6 +469,7 @@ export async function launch(warn, fail) {
         },
       },
       {...resources, bindHomeFileRead:homeFileReadGate(lifetime.signal),
+        readerResourceReview:localReaderReview(readerSources, lifetime.signal),
         createImageShareAdapter, confirmBoardItemShare,
         confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},
     );
