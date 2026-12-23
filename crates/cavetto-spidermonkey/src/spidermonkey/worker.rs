@@ -55,14 +55,28 @@ pub(crate) struct Worker {
     interrupt: Arc<Interrupt>,
     #[cfg(feature = "devtools")]
     debug: Arc<DebugSession>,
-    budget: Duration,
+    lifecycle: RefCell<crate::lifecycle::Lifecycle>,
     pub(crate) app_gc_heap_bytes: Option<u32>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Worker {
     pub(crate) fn turn_budget(&self) -> Duration {
-        self.budget
+        self.lifecycle.borrow().snapshot().turn_budget
+    }
+
+    pub(crate) fn lifecycle(&self) -> crate::LifecycleSnapshot {
+        self.lifecycle.borrow().snapshot()
+    }
+
+    pub(crate) fn update_lifecycle(
+        &mut self,
+        update: crate::LifecycleUpdate,
+    ) -> Result<crate::LifecycleSnapshot, String> {
+        self.lifecycle
+            .get_mut()
+            .update(update, Instant::now())
+            .map_err(|error| error.to_string())
     }
 
     pub(crate) fn start(
@@ -289,7 +303,7 @@ impl Worker {
             interrupt,
             #[cfg(feature = "devtools")]
             debug,
-            budget,
+            lifecycle: RefCell::new(crate::lifecycle::Lifecycle::new(budget)),
             app_gc_heap_bytes,
             thread: Some(thread),
         };
@@ -340,6 +354,7 @@ impl Worker {
             .unwrap()
             .send((scene, payload))
             .map_err(|_| "JS worker closed")?;
+        self.lifecycle.borrow_mut().dispatched();
         Ok(start)
     }
 
@@ -362,7 +377,7 @@ impl Worker {
         // Only the worker's bounded synchronous child wait is credited.
         // It can start after recv_timeout was armed. Recheck on both paths,
         // while the debugger clock continues to charge running JS.
-        let limit = || self.budget.saturating_add(native_wait());
+        let limit = || self.turn_budget().saturating_add(native_wait());
         loop {
             #[cfg(feature = "devtools")]
             let remaining = self.debug.wait_budget(start, limit());
@@ -370,6 +385,9 @@ impl Worker {
             let remaining = limit().saturating_sub(start.elapsed());
             match self.replies.recv_timeout(remaining) {
                 Ok((finished, result)) if self.execution_time(start, finished) < limit() => {
+                    if result.is_ok() {
+                        self.lifecycle.borrow_mut().completed(finished);
+                    }
                     return result;
                 }
                 Err(RecvTimeoutError::Disconnected) => {
