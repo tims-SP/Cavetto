@@ -5,6 +5,9 @@
 mod manager;
 #[path = "cavetto/trial.rs"]
 mod trial;
+#[cfg(target_os = "macos")]
+#[path = "cavetto/window_lifetime.rs"]
+mod window_lifetime;
 
 use anyhow::{bail, Context, Result};
 use cavetto_core::{
@@ -212,6 +215,8 @@ fn open_installed(
 }
 
 fn show(init: HostRuntimeInit, title: String) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let _window = window_lifetime::WindowLifetime::new(init.lifetime)?;
     // Xlib calls exit(1) on a broken connection, bypassing stack destructors.
     // On glibc the main thread's TLS destructors run before atexit shuts down
     // SpiderMonkey. Let the existing lifetime close the queue and join the VM.
