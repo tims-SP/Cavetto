@@ -1574,6 +1574,14 @@ mod registered_save_tests {
                 }
             }
 
+            let unrelated_imports = ["browse-a.vtt", "browse-b.vtt"];
+            let browse_bytes = b"WEBVTT\n\n";
+            if mode == "missing-offer-turn" {
+                std::fs::create_dir_all(home.join("Imports")).unwrap();
+                for name in unrelated_imports {
+                    std::fs::write(home.join("Imports").join(name), browse_bytes).unwrap();
+                }
+            }
             app.open_section(Section::Home)?;
             let article = app.articles[0].id.clone();
             app.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
@@ -1611,6 +1619,33 @@ mod registered_save_tests {
                     .unwrap_err();
                 assert_eq!(error, "Unexpected registered save consumer choice turn");
                 assert_eq!(app.scene().revision(), revision);
+
+                let refresh = |app: &mut Workspace, runtime: &mut Runtime| {
+                    let event = gesture(app, "shell", Value::Null);
+                    app.dispatch(runtime, &[event])
+                };
+                let browse = gesture(&app, "file-scope-archive", Value::Null);
+                if let Err(error) = app.dispatch(&mut runtime, &[browse]) {
+                    assert_eq!(error, "stale input snapshot");
+                    assert_eq!(app.scene().revision(), revision);
+                    eprintln!("Files browse rejected against the unpublished snapshot");
+                    refresh(&mut app, &mut runtime)
+                        .map_err(|error| format!("cannot refresh after rejected confirmation: {error}"))?;
+                    let browse = gesture(&app, "file-scope-archive", Value::Null);
+                    app.dispatch(&mut runtime, &[browse])
+                        .map_err(|error| format!("cannot browse the refreshed Files view: {error}"))?;
+                }
+                assert!(app.scene().revision() > revision);
+                let different_destination = gesture(&app, "save-documents", Value::Null);
+                assert_eq!(
+                    app.dispatch(&mut runtime, &[different_destination]).unwrap_err(),
+                    "Registered save destination already selected",
+                );
+                assert_eq!(
+                    app.registered_save_destination(&task).map(storage::Folder::name),
+                    Some("Archive"),
+                );
+                assert!(app.receipt.is_none());
                 assert!(binding.choice_delivery.is_none());
                 assert!(matches!(binding.consumer, RegisteredSaveConsumer::AwaitingInitial));
                 assert!(app.picker.as_ref().is_some_and(|picker| picker.lease == binding.offer));
@@ -1624,7 +1659,28 @@ mod registered_save_tests {
                 assert!(app.active_task.is_none());
                 assert!(app.core.tasks().history(&provider)?.is_empty());
                 assert!(!home.join("Archive").exists());
+                assert!(!home.join("Documents").exists());
                 assert!(!app.core.data_dir(&provider)?.join("last-save.json").exists());
+                for name in unrelated_imports {
+                    assert_eq!(std::fs::read(home.join("Imports").join(name)).unwrap(), browse_bytes);
+                }
+
+                refresh(&mut app, &mut runtime)
+                    .map_err(|error| format!("cannot refresh after rejected destination: {error}"))?;
+                let cancel = gesture(&app, "save-cancel", Value::Null);
+                app.dispatch(&mut runtime, &[cancel])
+                    .map_err(|error| format!("cannot cancel the rejected choice: {error}"))?;
+                assert!(matches!(app.receipt, Some(Receipt::Cancelled)));
+                app.abandon_registered_save(&binding)?;
+                assert!(app.core.tasks().admission_cursor(
+                    &provider, &task, &caller, &provider, &verify_epoch,
+                ).is_err());
+                app.apply(&mut runtime, BOARD, Action::SaveAs { id: article })?;
+                let retry = app.reserve_registered_save((), verify_live)?;
+                assert_ne!(retry.task_id(), &task);
+                assert!(!app.registered_save_destination_selected(retry.task_id()));
+                assert!(app.read_registered_save_approval(&binding, &task, verify_live).is_none());
+                assert!(app.read_registered_save_approval(&retry, retry.task_id(), verify_live).is_some());
                 app.close(&mut runtime);
                 continue;
             }
