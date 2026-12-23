@@ -8,8 +8,9 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -24,6 +25,97 @@ if HAS_PLAYWRIGHT:
 
 @unittest.skipUnless(HAS_PLAYWRIGHT, "Web acceptance requires Playwright")
 class ArticlePairTests(unittest.TestCase):
+    def test_cold_observers_keep_the_existing_business_page_with_a_blank_last_tab(self):
+        origin = "http://127.0.0.1:49627/"
+        page, blank = Mock(url=origin), Mock(url="about:blank")
+        context = Mock(pages=[page, blank])
+        view = runner.ArticlePairCanvas(runner.business_page(context, origin), {})
+        self.assertIs(view.page, page)
+        page.evaluate_handle.assert_called_once_with(
+            "async url => (await import(url)).cavetto_web_snapshot",
+            origin + "pkg/cavetto_rune_web_host.js")
+        runner.observe_storage(view.page)
+        page.evaluate.assert_called_once_with(runner.OBSERVE, [
+            origin + "cavetto-foundation.js", [article.file for article in runner.ARTICLES],
+        ])
+        blank.evaluate_handle.assert_not_called()
+        blank.evaluate.assert_not_called()
+
+    def test_cold_selection_rejects_an_ambiguous_business_page(self):
+        origin = "http://127.0.0.1:49627/"
+        first, second = Mock(url=origin), Mock(url=origin)
+        with self.assertRaisesRegex(AssertionError, "isolated business page"):
+            runner.business_page(Mock(pages=[first, second]), origin)
+        first.close.assert_not_called()
+        second.close.assert_not_called()
+
+    def resume_fixture(self):
+        first, second = runner.ARTICLES
+        origin, profile = "http://127.0.0.1:49627/", Path("/isolated-profile")
+        a = {"kind": "article", "id": first.digest}
+        b = {"kind": "article", "id": second.digest}
+        files = [first.file, second.file]
+        journal = {"result": second.receipt}
+        saved = {"phase": "saved", "offline": False, "files": files, "journal": journal,
+                 "board": {"version": 2, "entries": [b, a]}}
+        removed = {"phase": "removed-b", "offline": True, "files": files, "journal": journal,
+                   "board": {"version": 2, "entries": [a]}, "writes": []}
+        observed = {**removed, "contents": {item.file: list(item.export) for item in runner.ARTICLES}}
+        previous = {"siteInputs": {"index.html": "site"},
+                    "rssSha256": hashlib.sha256(runner.paired_feed()).hexdigest(),
+                    "articles": [item.receipt for item in runner.ARTICLES],
+                    "storage": {"OPFS": {"origin": origin, "sessions": [saved, removed]}}}
+        return origin, profile, previous, observed
+
+    def test_resume_refuses_a_different_site_origin_or_removed_reference(self):
+        origin, profile, previous, _ = self.resume_fixture()
+        inputs = previous["siteInputs"]
+        with self.assertRaisesRegex(AssertionError, "site inputs changed"):
+            runner.resume_checkpoint(previous, "OPFS", {}, profile)
+        with self.assertRaisesRegex(AssertionError, "origin changed"):
+            runner.resume_checkpoint(previous, "OPFS", inputs, profile, "http://127.0.0.1:49628/")
+        saved_backend = previous["storage"]["OPFS"]
+        del saved_backend["origin"]
+        with self.assertRaisesRegex(AssertionError, "origin changed or missing"):
+            runner.resume_checkpoint(previous, "OPFS", inputs, profile)
+        self.assertEqual(runner.resume_checkpoint(previous, "OPFS", inputs, profile, origin)[0], origin)
+        saved_backend["sessions"][1]["board"]["entries"] = saved_backend["sessions"][0]["board"]["entries"][:1]
+        with self.assertRaisesRegex(AssertionError, "unexpected durable Board references"):
+            runner.resume_checkpoint(previous, "OPFS", inputs, profile, origin)
+
+    def test_removed_checkpoint_reopens_offline_without_saving_or_removing_again(self):
+        origin, profile, previous, observed = self.resume_fixture()
+        resume = runner.resume_checkpoint(previous, "OPFS", previous["siteInputs"], profile)
+        page, blank = Mock(url=origin), Mock(url="about:blank")
+        page.goto.return_value = SimpleNamespace(ok=True, from_service_worker=True)
+        context = Mock(pages=[blank, page], browser=SimpleNamespace(version="probe"))
+        engine = Mock()
+        engine.launch_persistent_context.return_value = context
+        args = SimpleNamespace(executable="chromium", profile_dir=profile)
+        report = {}
+        with (
+            patch.object(runner.product, "serve") as serve,
+            patch.object(runner, "save_both") as save,
+            patch.object(runner, "remove_second") as remove,
+            patch.object(runner, "read_survivor") as read,
+            patch.object(runner, "observe_storage", return_value=observed),
+            patch.object(runner.ArticlePairCanvas, "click", autospec=True) as click,
+        ):
+            runner.run_backend(engine, args, "OPFS", profile, Path("/evidence"), report, resume)
+        self.assertTrue(engine.launch_persistent_context.call_args.kwargs["offline"])
+        page.goto.assert_called_once_with(origin, wait_until="domcontentloaded")
+        blank.goto.assert_not_called()
+        serve.assert_not_called()
+        save.assert_not_called()
+        remove.assert_not_called()
+        read.assert_called_once()
+        self.assertIs(read.call_args.args[0].page, page)
+        click.assert_called_once_with(read.call_args.args[0], "nav-files", "file-storage", "OPFS")
+        context.close.assert_called_once()
+        self.assertEqual(report["OPFS"]["resumedAfter"], "removed-b")
+        self.assertEqual([item["phase"] for item in report["OPFS"]["sessions"]],
+                         ["saved", "removed-b", "reopened-a"])
+
     def test_feed_has_two_selectable_articles_with_the_same_title_and_link(self):
         items = ElementTree.fromstring(runner.paired_feed()).findall("channel/item")
         self.assertEqual(len(items), 2)

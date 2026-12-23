@@ -6,6 +6,7 @@ uses its own disposable Chromium profile and loopback origin. All user actions
 go through the painted Rune canvas.
 """
 import argparse
+from contextlib import nullcontext
 from dataclasses import dataclass
 import hashlib
 import importlib
@@ -13,7 +14,7 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 
 from playwright.sync_api import sync_playwright
@@ -91,8 +92,8 @@ def site_identity(site):
 
 # Use the same artifact reads and export/journal write-attempt observer as
 # the other formal Web runners. The Board index itself is allowed to change.
-OBSERVE = """async files => {
-  const {openLibrary} = await import("/cavetto-foundation.js");
+OBSERVE = """async ([module, files]) => {
+  const {openLibrary} = await import(module);
   const library = await openLibrary();
   try {
     const contents = {};
@@ -106,6 +107,34 @@ OBSERVE = """async files => {
     library.close?.();
   }
 }"""
+
+
+def business_page(context, origin):
+    pages = context.pages
+    matching = [page for page in pages if page.url == origin]
+    assert pages and len(matching) <= 1 and all(
+        page.url in (origin, "about:blank") for page in pages
+    ), "expected one isolated business page or a blank startup page"
+    return matching[0] if matching else pages[0]
+
+
+class ArticlePairCanvas(pair.StaticCanvas):
+    """Keep all Rune snapshots and input on the page checked at startup."""
+
+    def __init__(self, page, report):
+        self._page, self.report = page, report
+        self.snapshot_fn = page.evaluate_handle(
+            "async url => (await import(url)).cavetto_web_snapshot",
+            urljoin(page.url, "/pkg/cavetto_rune_web_host.js"))
+
+    @property
+    def page(self):
+        return self._page
+
+
+def observe_storage(page):
+    return page.evaluate(OBSERVE, [urljoin(page.url, "/cavetto-foundation.js"),
+                                   [item.file for item in ARTICLES]])
 
 
 def check_exports(observed, baseline=None):
@@ -126,8 +155,43 @@ def check_exports(observed, baseline=None):
 
 def check_snapshot(observed, articles, baseline=None):
     check_exports(observed, baseline)
+    check_board(observed["board"], articles)
+
+
+def check_board(observed, articles):
     expected = {"version": 2, "entries": [{"kind": "article", "id": article.digest} for article in articles]}
-    assert observed["board"] == expected, "unexpected durable Board references"
+    assert observed == expected, "unexpected durable Board references"
+
+
+def resume_checkpoint(previous, backend, site_inputs, profile, origin_override=None):
+    assert previous["siteInputs"] == site_inputs, "resume site inputs changed"
+    assert previous["rssSha256"] == hashlib.sha256(paired_feed()).hexdigest(), "resume feed changed"
+    assert previous["articles"] == [article.receipt for article in ARTICLES], "resume article identities changed"
+    saved_backend = previous["storage"][backend]
+    if "profile" in saved_backend:
+        assert Path(saved_backend["profile"]).resolve() == profile, "resume profile changed"
+    origin = saved_backend.get("origin", origin_override)
+    assert origin and (origin_override is None or origin_override == origin), "resume origin changed or missing"
+    url = urlsplit(origin)
+    assert url.scheme == "http" and url.hostname == "127.0.0.1" and url.port and (
+        origin == f"http://127.0.0.1:{url.port}/"
+    ), "resume requires the exact loopback origin"
+    sessions = saved_backend["sessions"]
+    phases = [session["phase"] for session in sessions]
+    assert phases in (["saved"], ["saved", "removed-b"]), "no incomplete cold run to resume"
+    first, second = ARTICLES
+    saved = sessions[0]
+    assert saved["offline"] is False and saved["journal"]["result"] == second.receipt, "unverified save checkpoint"
+    check_board(saved["board"], (second, first))
+    paths = sorted(article.file for article in ARTICLES)
+    assert sorted(saved["files"]) == paths, "saved file set changed"
+    if phases[-1] == "removed-b":
+        removed = sessions[-1]
+        check_board(removed["board"], (first,))
+        assert removed["offline"] is True and removed["writes"] == [] and (
+            sorted(removed["files"]) == paths and removed["journal"] == saved["journal"]
+        ), "unverified removal checkpoint"
+    return origin, sessions
 
 
 def save_both(view):
@@ -169,8 +233,10 @@ def read_survivor(view):
     view.click("board-read", "article-body", ARTICLES[0].body)
 
 
-def run_backend(engine, args, backend, profile, out, origin_report):
+def run_backend(engine, args, backend, profile, out, origin_report, resume=None):
     report = {"backend": backend, "clicks": [], "sessions": []}
+    if args.profile_dir is not None:
+        report["profile"] = str(profile)
     requests = []
     origin_report[backend] = report
 
@@ -180,8 +246,7 @@ def run_backend(engine, args, backend, profile, out, origin_report):
             profile, executable_path=args.executable, offline=offline, viewport={"width": 1152, "height": 1040})
         errors = []
         unexpected = []
-        page = context.pages[0]
-        page.on("pageerror", lambda error: errors.append(str(error)))
+        page = None
 
         def record(request):
             url = urlsplit(request.url)
@@ -194,21 +259,24 @@ def run_backend(engine, args, backend, profile, out, origin_report):
             context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
         context.add_init_script(offer.WATCH)
         try:
+            page = business_page(context, origin)
+            page.on("pageerror", lambda error: errors.append(str(error)))
             response = page.goto(origin, wait_until="domcontentloaded")
             assert response and response.ok and response.from_service_worker == offline
+            assert page.url == origin, "business page left the isolated origin"
             page.wait_for_function("() => startup.hidden || !retry.hidden", timeout=70000)
             assert page.locator("#startup").is_hidden(), page.locator("#status").inner_text()
             assert page.evaluate("() => crossOriginIsolated && !document.querySelector('#cavetto-preview-hud')")
-            view = pair.StaticCanvas(context, report)
+            view = ArticlePairCanvas(page, report)
             if before_board is not None:
-                observed = page.evaluate(OBSERVE, [item.file for item in ARTICLES])
+                observed = observe_storage(page)
                 check_snapshot(observed, before_board, baseline)
             action(view)
             if offline:
                 view.click("nav-files", "file-storage", backend)
             else:
                 view.node("file-storage", backend)
-            observed = page.evaluate(OBSERVE, [item.file for item in ARTICLES])
+            observed = observe_storage(page)
             check_snapshot(observed, after_board, baseline)
             if not offline:
                 page.wait_for_function("() => navigator.serviceWorker.controller?.state === 'activated'", timeout=45000)
@@ -221,16 +289,31 @@ def run_backend(engine, args, backend, profile, out, origin_report):
             return observed
         except Exception:
             report["failed"] = {"phase": phase, "pageErrors": errors, "unexpectedRequests": unexpected}
-            page.screenshot(path=out / (phase + "-failure.png"))
+            if page is not None and not page.is_closed():
+                page.screenshot(path=out / (phase + "-failure.png"))
             raise
         finally:
-            context.close()
+            try:
+                # Follow the other offline runners: do not restore a live writer tab.
+                for opened in context.pages:
+                    opened.close()
+            finally:
+                context.close()
 
     first, second = ARTICLES
     collected, remaining = (second, first), (first,)
-    with product.serve(args.site, requests) as origin:
-        baseline = visit("saved", save_both, collected)
-    visit("removed-b", remove_second, remaining, baseline=baseline, before_board=collected)
+    if resume is None:
+        with product.serve(args.site, requests) as origin:
+            report["origin"] = origin
+            baseline = visit("saved", save_both, collected)
+    else:
+        origin, previous_sessions = resume
+        report["origin"] = origin
+        report["sessions"] = list(previous_sessions)
+        report["resumedAfter"] = previous_sessions[-1]["phase"]
+        baseline = previous_sessions[0]
+    if report["sessions"][-1]["phase"] == "saved":
+        visit("removed-b", remove_second, remaining, baseline=baseline, before_board=collected)
     visit("reopened-a", read_survivor, remaining, baseline=baseline, before_board=remaining)
     assert not any(path.startswith("/bridge") for path in requests)
 
@@ -242,22 +325,53 @@ def main():
     parser.add_argument("--site", required=True, type=Path, help="trusted packaged Web candidate")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--executable", default=shutil.which("chromium"))
+    parser.add_argument("--storage", choices=BACKENDS, help="run only this storage backend")
+    parser.add_argument("--profile-dir", type=Path, help="retain a dedicated Chromium profile for one backend")
+    parser.add_argument("--resume-report", type=Path, help="resume cold checks from a prior report")
+    parser.add_argument("--resume-origin", help="exact prior loopback URL if missing in the report")
     args = parser.parse_args()
     args.site = args.site.resolve(strict=True)
     args.out = args.out.resolve()
     if args.out.is_relative_to(args.site):
         parser.error("Use a new evidence directory outside the site")
+    if args.resume_origin and args.resume_report is None:
+        parser.error("--resume-origin requires --resume-report")
+    if args.resume_report is not None and args.profile_dir is None:
+        parser.error("--resume-report requires the original --profile-dir")
+    if args.profile_dir is not None:
+        if args.storage is None:
+            parser.error("--profile-dir requires one --storage backend")
+        args.profile_dir = args.profile_dir.resolve()
+        if any(args.profile_dir.is_relative_to(path) or path.is_relative_to(args.profile_dir)
+               for path in (args.site, args.out)):
+            parser.error("Keep the profile separate from the site and evidence directories")
+        if args.resume_report is not None:
+            if not (args.profile_dir / "Default" / "Preferences").is_file():
+                parser.error("The original Chromium profile is missing")
+        elif args.profile_dir.exists():
+            parser.error("Use a new profile directory for a fresh run")
     inputs = site_identity(args.site)
+    resume = None
+    if args.resume_report is not None:
+        try:
+            previous = json.loads(args.resume_report.read_bytes())
+            resume = resume_checkpoint(previous, args.storage, inputs, args.profile_dir, args.resume_origin)
+        except (AssertionError, KeyError, OSError, TypeError, ValueError) as error:
+            parser.error(f"Cannot resume cold checks: {error}")
     args.out.mkdir(parents=True, mode=0o700)
     report = {"siteInputs": inputs, "rssSha256": hashlib.sha256(paired_feed()).hexdigest(),
               "articles": [article.receipt for article in ARTICLES], "storage": {}}
     try:
         with sync_playwright() as playwright:
-            for backend in BACKENDS:
+            for backend in (args.storage,) if args.storage else BACKENDS:
                 out = args.out / backend
                 out.mkdir()
-                with tempfile.TemporaryDirectory(prefix="cavetto-article-pair-") as profile:
-                    run_backend(playwright.chromium, args, backend, profile, out, report["storage"])
+                if args.profile_dir is not None and resume is None:
+                    args.profile_dir.mkdir(mode=0o700)
+                profile_scope = (nullcontext(args.profile_dir) if args.profile_dir is not None else
+                                 tempfile.TemporaryDirectory(prefix="cavetto-article-pair-"))
+                with profile_scope as profile:
+                    run_backend(playwright.chromium, args, backend, profile, out, report["storage"], resume)
         assert site_identity(args.site) == inputs, "site changed during verification"
         report["passed"] = True
     finally:
