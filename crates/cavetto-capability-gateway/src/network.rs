@@ -374,13 +374,21 @@ impl NetworkGateway {
             .map_err(|error| error.to_string())?;
         drop(admission);
         let result = self.request(ctx, spec, cancelled);
+        self.finish_registered_request(id, result)
+    }
+
+    pub(crate) fn finish_registered_request(
+        &self,
+        id: uuid::Uuid,
+        result: Result<HttpResponseData, String>,
+    ) -> Result<HttpResponseData, String> {
         if !self.permissions.finish_request(id) {
             return Err("network request cancelled".into());
         }
         result
     }
 
-    fn request(
+    pub(crate) fn request(
         &self,
         ctx: &ExecutionContext,
         mut spec: HttpRequestSpec,
