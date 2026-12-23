@@ -127,7 +127,35 @@ enum ReadPhase {
     Ready,
     Starting,
     InFlight(Uuid),
+    AwaitingDelivery,
     Retired,
+}
+
+/// A completed read whose body is held until its original approval is checked
+/// at the trusted host's delivery boundary.
+pub struct HeldHttpResponse {
+    request: Arc<ConfirmedHttpRead>,
+    value: Option<HttpResponseData>,
+}
+
+impl fmt::Debug for HeldHttpResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HeldHttpResponse")
+            .field("id", &self.request.id())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for HeldHttpResponse {
+    fn drop(&mut self) {
+        self.request.binding.release();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Delivery {
+    Immediate,
+    AtHost,
 }
 
 impl AppGateway {
@@ -199,6 +227,41 @@ impl AppGateway {
         })
     }
 
+    /// Dispatch a confirmed read while keeping its body sealed until delivery.
+    /// The worker returns a held response to the trusted host.
+    ///
+    /// # Errors
+    /// Rejects the same conditions as [Self::read_confirmed_http].
+    pub fn read_confirmed_http_for_delivery(
+        &self,
+        generation: &str,
+        request: &Arc<ConfirmedHttpRead>,
+        resource: &str,
+    ) -> Result<HeldHttpResponse, ConfirmedReadError> {
+        self.read_for_delivery_with(generation, request, resource, |spec, register| {
+            self.request_http_with_registration(generation, spec, register)
+        })
+    }
+
+    /// Deliver the original response once to its current trusted host.
+    ///
+    /// # Errors
+    /// Rejects another installation or generation, withdrawn approval and
+    /// cancellation, even if the transport had already completed.
+    pub fn take_confirmed_http_response(
+        &self,
+        generation: &str,
+        mut response: HeldHttpResponse,
+    ) -> Result<HttpResponseData, ConfirmedReadError> {
+        let _admission = response.request.binding.admit(self, generation)?;
+        let mut phase = response.request.phase.lock();
+        if !matches!(*phase, ReadPhase::AwaitingDelivery) {
+            return Err(ConfirmedReadError::Retired);
+        }
+        *phase = ReadPhase::Retired;
+        response.value.take().ok_or(ConfirmedReadError::Retired)
+    }
+
     /// Retire only this app's matching approval and cancel its active transport.
     ///
     /// # Errors
@@ -228,6 +291,37 @@ impl AppGateway {
         generation: &str,
         request: &ConfirmedHttpRead,
         resource: &str,
+        send: impl FnOnce(
+            HttpRequestSpec,
+            &mut dyn FnMut(Uuid) -> Result<(), String>,
+        ) -> Result<HttpResponseData, String>,
+    ) -> Result<HttpResponseData, ConfirmedReadError> {
+        self.read_once(generation, request, resource, Delivery::Immediate, send)
+    }
+
+    fn read_for_delivery_with(
+        &self,
+        generation: &str,
+        request: &Arc<ConfirmedHttpRead>,
+        resource: &str,
+        send: impl FnOnce(
+            HttpRequestSpec,
+            &mut dyn FnMut(Uuid) -> Result<(), String>,
+        ) -> Result<HttpResponseData, String>,
+    ) -> Result<HeldHttpResponse, ConfirmedReadError> {
+        let value = self.read_once(generation, request, resource, Delivery::AtHost, send)?;
+        Ok(HeldHttpResponse {
+            request: request.clone(),
+            value: Some(value),
+        })
+    }
+
+    fn read_once(
+        &self,
+        generation: &str,
+        request: &ConfirmedHttpRead,
+        resource: &str,
+        delivery: Delivery,
         send: impl FnOnce(
             HttpRequestSpec,
             &mut dyn FnMut(Uuid) -> Result<(), String>,
@@ -267,18 +361,30 @@ impl AppGateway {
             Ok(())
         });
 
-        // Keep the gateway admission guard through the terminal transition.
-        // Revocation or cancellation before delivery wins even if I/O succeeded.
+        // Keep the same approval alive through Host delivery when requested.
+        // Transport completion is then distinct from permission to expose bytes.
         let admission = binding.admit(self, generation);
-        let phase = std::mem::replace(&mut *request.phase.lock(), ReadPhase::Retired);
-        binding.release();
-        let _admission = admission?;
-        match (phase, response) {
-            (ReadPhase::InFlight(_), Ok(response)) => Ok(response),
-            (ReadPhase::Starting | ReadPhase::InFlight(_), Err(_)) => {
-                Err(ConfirmedReadError::Transport)
+        let mut phase = request.phase.lock();
+        let previous = std::mem::replace(&mut *phase, ReadPhase::Retired);
+        match (admission, previous, response) {
+            (Ok(_admission), ReadPhase::InFlight(_), Ok(response)) => {
+                if matches!(delivery, Delivery::AtHost) {
+                    *phase = ReadPhase::AwaitingDelivery;
+                } else {
+                    binding.release();
+                }
+                Ok(response)
             }
-            _ => Err(ConfirmedReadError::Retired),
+            (admission, previous, response) => {
+                binding.release();
+                let _admission = admission?;
+                match (previous, response) {
+                    (ReadPhase::Starting | ReadPhase::InFlight(_), Err(_)) => {
+                        Err(ConfirmedReadError::Transport)
+                    }
+                    _ => Err(ConfirmedReadError::Retired),
+                }
+            }
         }
     }
 }

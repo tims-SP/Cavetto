@@ -6,7 +6,9 @@ mod persistence;
 mod app_gateway;
 mod installed_access;
 pub use installed_access::{AccessChange, AccessOrigin, InstalledAccess};
-pub use app_gateway::confirmed_read::{ConfirmedHttpRead, ConfirmedReadError, HttpReadReview};
+pub use app_gateway::confirmed_read::{
+    ConfirmedHttpRead, ConfirmedReadError, HeldHttpResponse, HttpReadReview,
+};
 pub use app_gateway::{AppGateway, FileLock};
 
 #[cfg(any(target_os = "ios", all(test, target_os = "linux")))]

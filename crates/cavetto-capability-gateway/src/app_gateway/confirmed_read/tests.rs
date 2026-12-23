@@ -269,3 +269,101 @@ fn confirmed_read_failed_attempt_requires_new_confirmation_before_same_resource_
     assert_eq!(attempts.get(), 2);
     assert_eq!(gateway.permissions.generation_handle_count(GENERATION), 0);
 }
+
+fn stage_response(
+    gateway: &Arc<AppGateway>,
+    request: &Arc<ConfirmedHttpRead>,
+) -> HeldHttpResponse {
+    gateway
+        .read_for_delivery_with(GENERATION, request, RESOURCE, |spec, register| {
+            assert_eq!(spec.url, RESOURCE);
+            assert_eq!(spec.max_redirects, 0);
+            let (id, _) = gateway
+                .permissions
+                .begin_request(CAP_NET_HTTP, GENERATION)
+                .unwrap();
+            register(id)?;
+            assert!(gateway.permissions.finish_request(id));
+            Ok(response())
+        })
+        .unwrap()
+}
+
+#[test]
+fn confirmed_delivery_preserves_raw_bytes_only_for_the_current_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = installed(root.path(), "installed");
+    grant(&gateway);
+    let request = Arc::new(confirm(&gateway, RESOURCE));
+    let held = stage_response(&gateway, &request);
+    assert_eq!(gateway.permissions.generation_handle_count(GENERATION), 1);
+    assert!(!format!("{held:?}").contains("isolated bytes"));
+
+    let value = gateway
+        .take_confirmed_http_response(GENERATION, held)
+        .unwrap();
+    assert_eq!(value.status, 200);
+    assert_eq!(value.body, "isolated bytes");
+    assert_eq!(value.bytes_read, 14);
+    assert_eq!(value.final_url_redacted, "https://example.org/items/one");
+    assert!(!value.truncated);
+    assert_eq!(gateway.permissions.generation_handle_count(GENERATION), 0);
+    assert_eq!(
+        gateway
+            .read_confirmed_http_with(GENERATION, &request, RESOURCE, never_read)
+            .unwrap_err(),
+        ConfirmedReadError::Retired
+    );
+}
+
+#[test]
+fn confirmed_delivery_rejects_a_completed_read_after_revoke_and_regrant() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = installed(root.path(), "installed");
+    grant(&gateway);
+    let request = Arc::new(confirm(&gateway, RESOURCE));
+    let held = stage_response(&gateway, &request);
+
+    gateway.revoke(GENERATION, CAP_NET_HTTP).unwrap();
+    grant(&gateway);
+    assert_eq!(
+        gateway
+            .take_confirmed_http_response(GENERATION, held)
+            .unwrap_err(),
+        ConfirmedReadError::Retired
+    );
+
+    let fresh = Arc::new(confirm(&gateway, RESOURCE));
+    let response = gateway
+        .take_confirmed_http_response(GENERATION, stage_response(&gateway, &fresh))
+        .unwrap();
+    assert_eq!(response.body, "isolated bytes");
+}
+
+#[test]
+fn confirmed_delivery_rejects_foreign_owners_and_cancellation_after_completion() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = installed(&root.path().join("owner"), "installed");
+    let other = installed(&root.path().join("other"), "neighbor");
+    grant(&gateway);
+    grant(&other);
+    let request = Arc::new(confirm(&gateway, RESOURCE));
+    assert_eq!(
+        other
+            .take_confirmed_http_response(GENERATION, stage_response(&gateway, &request))
+            .unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    let next = Arc::new(confirm(&gateway, RESOURCE));
+    let held = stage_response(&gateway, &next);
+    assert!(gateway
+        .cancel_confirmed_http_read(GENERATION, &next)
+        .unwrap());
+    assert_eq!(
+        gateway
+            .take_confirmed_http_response(GENERATION, held)
+            .unwrap_err(),
+        ConfirmedReadError::Retired
+    );
+    assert_eq!(gateway.permissions.generation_handle_count(GENERATION), 0);
+}

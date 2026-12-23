@@ -2,9 +2,96 @@
 //! Trusted host entry points for a Core-managed installed generation.
 
 use crate::{Core, Running, Subject};
-use cavetto_capability_gateway::CAP_NET_HTTP;
+use cavetto_capability_gateway::{AppGateway, HeldHttpResponse, CAP_NET_HTTP};
+use std::sync::Arc;
+use uuid::Uuid;
 
-use super::{ConfirmedHttpRead, ConfirmedReadError, HttpReadReview};
+use super::{ConfirmedHttpRead, ConfirmedReadError, HttpReadReview, HttpResponseData, Pending};
+
+/// A host-owned pending raw read. Poll from the original app's host turn.
+/// Dropping an unconsumed result retires the request.
+pub struct PendingConfirmedHttpRead {
+    subject: Subject,
+    gateway: Arc<AppGateway>,
+    request: Arc<ConfirmedHttpRead>,
+    pending: Option<Pending<Result<HeldHttpResponse, ConfirmedReadError>>>,
+}
+
+impl PendingConfirmedHttpRead {
+    /// The request UUID used to correlate the result.
+    pub fn request_id(&self) -> Uuid {
+        self.request.id()
+    }
+
+    /// Take raw HTTP response bytes after rechecking the original approval.
+    ///
+    /// # Errors
+    /// Rejects withdrawn approval, cancellation, stale generations, transport
+    /// failure and attempts to take a terminal result twice.
+    pub fn try_take(
+        &mut self,
+        current: &Subject,
+    ) -> Result<Option<HttpResponseData>, ConfirmedReadError> {
+        if *current != self.subject {
+            return Err(ConfirmedReadError::Denied);
+        }
+        if !current.is_live() {
+            drop(self.cancel());
+            return Err(ConfirmedReadError::Retired);
+        }
+        let result = self
+            .pending
+            .as_ref()
+            .ok_or(ConfirmedReadError::Retired)?
+            .try_take();
+        let response = match result {
+            Ok(None) => return Ok(None),
+            Ok(Some(Ok(response))) => response,
+            Ok(Some(Err(error))) => {
+                // Preserve the worker's terminal error. If its generation
+                // already retired, the Gateway has stopped the request.
+                drop(self.cancel());
+                return Err(error);
+            }
+            Err(_) => {
+                drop(self.cancel());
+                return Err(ConfirmedReadError::Retired);
+            }
+        };
+        drop(self.pending.take());
+        let response = self
+            .gateway
+            .take_confirmed_http_response(self.subject.generation(), response)?;
+        if !self.subject.is_live() {
+            return Err(ConfirmedReadError::Retired);
+        }
+        Ok(Some(response))
+    }
+
+    /// Retire a queued or completed read before the Host receives its result.
+    ///
+    /// # Errors
+    /// Rejects a request whose owning generation has since retired.
+    pub fn cancel(&mut self) -> Result<bool, ConfirmedReadError> {
+        let Some(pending) = self.pending.take() else {
+            return Ok(false);
+        };
+        // Cancel the lease before dropping a possible held result.
+        let cancelled = self
+            .gateway
+            .cancel_confirmed_http_read(self.subject.generation(), &self.request);
+        drop(pending);
+        cancelled
+    }
+}
+
+impl Drop for PendingConfirmedHttpRead {
+    fn drop(&mut self) {
+        // A retired generation was already shut down and needs no second cancel.
+        drop(self.cancel());
+    }
+}
+
 
 impl Core {
     fn confirmed_http_owner(&self, subject: &Subject) -> Result<&Running, ConfirmedReadError> {
@@ -37,6 +124,45 @@ impl Core {
         self.confirmed_http_owner(subject)?
             .gateway
             .review_http_read(subject.generation(), resource)
+    }
+
+    /// Queue an approved resource on its original installed execution owner.
+    /// The caller retains the resulting pending request until it delivers or cancels it.
+    ///
+    /// # Errors
+    /// Rejects foreign or undeclared subjects and a closed or full execution queue.
+    pub fn dispatch_confirmed_http_read(
+        &self,
+        subject: &Subject,
+        request: ConfirmedHttpRead,
+        resource: String,
+    ) -> Result<PendingConfirmedHttpRead, String> {
+        let gateway = self
+            .confirmed_http_owner(subject)
+            .map_err(|error| error.to_string())?
+            .gateway
+            .clone();
+        let request = Arc::new(request);
+        let queued = request.clone();
+        let pending = self.dispatch(subject, move |execution| {
+            let outcome = execution
+                .check_declaration(CAP_NET_HTTP)
+                .map_err(|_| ConfirmedReadError::Denied)
+                .and_then(|()| {
+                    execution.gateway.read_confirmed_http_for_delivery(
+                        execution.subject.generation(),
+                        &queued,
+                        &resource,
+                    )
+                });
+            Ok(outcome)
+        })?;
+        Ok(PendingConfirmedHttpRead {
+            subject: subject.clone(),
+            gateway,
+            request,
+            pending: Some(pending),
+        })
     }
 
     /// Withdraw one read without waiting behind it in the app's execution queue.
@@ -134,6 +260,89 @@ mod tests {
             core.cancel_confirmed_http_read(&reloaded, &confirmed)
                 .unwrap_err(),
             ConfirmedReadError::Denied
+        );
+    }
+
+    #[test]
+    fn confirmed_delivery_core_rejects_a_substituted_resource_before_transport() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = Core::open(dir.path()).unwrap();
+        let subject = install(&mut core, "resource-reader", true);
+        grant_fixture(&core, &subject);
+        let confirmed = core
+            .review_http_read(&subject, RESOURCE)
+            .unwrap()
+            .confirm()
+            .unwrap();
+        let request_id = confirmed.id();
+        let mut pending = core
+            .dispatch_confirmed_http_read(
+                &subject,
+                confirmed,
+                "https://example.org/another-resource".into(),
+            )
+            .unwrap();
+
+        core.dispatch(&subject, |_| Ok(())).unwrap().wait(WAIT).unwrap();
+        assert_eq!(pending.request_id(), request_id);
+        assert_eq!(
+            pending.try_take(&subject).unwrap_err(),
+            ConfirmedReadError::Denied
+        );
+        assert_eq!(
+            pending.try_take(&subject).unwrap_err(),
+            ConfirmedReadError::Retired
+        );
+    }
+
+    #[test]
+    fn confirmed_delivery_core_can_cancel_before_the_installed_worker_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = Core::open(dir.path()).unwrap();
+        let subject = install(&mut core, "resource-reader", true);
+        let neighbor = install(&mut core, "resource-neighbor", true);
+        grant_fixture(&core, &subject);
+
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::channel();
+        let blocker = core
+            .dispatch(&subject, move |_| {
+                ready_tx.send(()).map_err(|error| error.to_string())?;
+                release_rx
+                    .recv_timeout(WAIT)
+                    .map_err(|error| error.to_string())
+            })
+            .unwrap();
+        ready_rx.recv_timeout(WAIT).unwrap();
+
+        let confirmed = core
+            .review_http_read(&subject, RESOURCE)
+            .unwrap()
+            .confirm()
+            .unwrap();
+        let mut pending = core
+            .dispatch_confirmed_http_read(&subject, confirmed, RESOURCE.into())
+            .unwrap();
+        assert_eq!(
+            pending.try_take(&neighbor).unwrap_err(),
+            ConfirmedReadError::Denied
+        );
+        assert!(pending.try_take(&subject).unwrap().is_none());
+        assert!(pending.cancel().unwrap());
+        assert!(!pending.cancel().unwrap());
+        release_tx.send(()).unwrap();
+        blocker.wait(WAIT).unwrap();
+        core.dispatch(&subject, |_| Ok(())).unwrap().wait(WAIT).unwrap();
+        assert_eq!(
+            pending.try_take(&subject).unwrap_err(),
+            ConfirmedReadError::Retired
+        );
+        assert_eq!(
+            core.gateway(&subject)
+                .unwrap()
+                .permissions()
+                .generation_handle_count(subject.generation()),
+            0
         );
     }
 
