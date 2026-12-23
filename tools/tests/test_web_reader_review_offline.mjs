@@ -58,6 +58,7 @@ class Element extends EventTarget {
   append(...children) { this.children.push(...children); }
   appendChild(child) { this.append(child); }
   setAttribute() {}
+  removeAttribute() {}
   showModal() { this.open = true; }
   close() { this.open = false; this.dispatchEvent(new Event("close")); }
   remove() { this.removed = true; }
@@ -75,7 +76,7 @@ function documentFixture() {
   });
 }
 
-async function launchFixture(document, window, readerSources, supported) {
+async function launchFixture(document, window, readerSources, supported, siteStart) {
   // Run the public launcher. Intercept only the asset/engine boundaries and
   // the Rune Worker constructor, whose resource argument is then used by the
   // real coordinator routines below.
@@ -108,13 +109,66 @@ async function launchFixture(document, window, readerSources, supported) {
     readerSources, resources:{},
     hostModule:undefined,
   };
-  await vm.runInNewContext([
-    localFiles.replace(/^export /gm, ""), consent, launch, "launch(warn, fail, readerSources)",
-  ].join("\n"), state);
+  const applicationSource = [localFiles.replace(/^export /gm, ""), consent, launch].join("\n");
+  if (siteStart) {
+    await startSiteFixture(state, applicationSource);
+  } else {
+    await vm.runInNewContext(applicationSource + "\nlaunch(warn, fail, readerSources)", state);
+  }
   return resources;
 }
 
-async function workspace({ declared = true, reads = [], parses = [], publicLaunch = false, supported = true } = {}) {
+async function startSiteFixture(state, applicationSource) {
+  const source = readFileSync(new URL("../../platforms/web/site/start.js", import.meta.url), "utf8");
+  const ready = Promise.withResolvers();
+  const startup = new Element();
+  startup.setAttribute = name => {
+    if (name === "hidden") ready.resolve();
+  };
+  const status = new Element();
+  Object.defineProperty(status, "textContent", {set:message => ready.reject(new Error(message))});
+  const registration = Object.assign(new EventTarget(), {
+    active:Object.assign(new EventTarget(), {state:"activated"}),
+  });
+  Object.assign(state.navigator, {
+    locks:{request:async (name, options, run) => {
+      assert.equal(name, "cavetto-web-workspace");
+      assert.equal(options.ifAvailable, true);
+      await run({});
+    }},
+    storage:{getDirectory() {}},
+    serviceWorker:{register:async path => {
+      assert.equal(path, "/offline.js");
+      return registration;
+    }},
+  });
+  const elements = new Map([["#startup", startup], ["#status", status]]);
+  state.document.querySelector = selector => {
+    if (!elements.has(selector)) elements.set(selector, new Element());
+    return elements.get(selector);
+  };
+  const context = vm.createContext({
+    ...state, HTMLElement:Element, crossOriginIsolated:true, SharedArrayBuffer,
+    fetch() { throw Error("The startup fixture must remain offline"); },
+  });
+  const application = new vm.SourceTextModule(applicationSource + "\nexport { launch };", {context});
+  await application.link(() => assert.fail("Unexpected application dependency"));
+  await application.evaluate();
+  const entry = new vm.SourceTextModule(source, {
+    context, identifier:"start.js",
+    importModuleDynamically:async specifier => {
+      assert.equal(specifier, "./application.js");
+      return application;
+    },
+  });
+  await entry.link(() => assert.fail("Unexpected startup dependency"));
+  await entry.evaluate();
+  await ready.promise;
+}
+
+async function workspace({
+  declared = true, reads = [], parses = [], publicLaunch = false, supported = true, siteStart = false,
+} = {}) {
   const document = documentFixture();
   const body = document.body;
   const lifetime = new AbortController();
@@ -129,8 +183,9 @@ async function workspace({ declared = true, reads = [], parses = [], publicLaunc
     sourceId, version:"1", file:new Source([xml(sourceId)], sourceId + ".rss"),
   }))}) : undefined;
   const window = new EventTarget();
-  const launchResources = publicLaunch ? await launchFixture(document, window, declaration, supported) : {};
-  const readerResourceReview = publicLaunch ? launchResources.readerResourceReview :
+  const useLauncher = publicLaunch || siteStart;
+  const launchResources = useLauncher ? await launchFixture(document, window, declaration, supported, siteStart) : {};
+  const readerResourceReview = useLauncher ? launchResources.readerResourceReview :
     vm.runInNewContext(consent + "\nlocalReaderReview(declaration, lifetime)", {
     declaration, lifetime:lifetime.signal, document, window, self:window, top:window, isSecureContext:true,
     File, Worker, WebAssembly, hostModule, HTMLDialogElement:Element, AbortController, AbortSignal, readLocalFeed,
@@ -198,6 +253,7 @@ async function workspace({ declared = true, reads = [], parses = [], publicLaunc
       host.cancelReaderReview();
       lifetime.abort();
       window.dispatchEvent(new Event("runepanic"));
+      if (siteStart) window.dispatchEvent(new Event("pagehide"));
     },
   };
 }
@@ -450,3 +506,47 @@ test("picker cancellation, source switch and a cold launcher retire old approval
   assert.deepEqual(fresh.input().progress, progress);
   fresh.stop();
 });
+
+test("site startup enables local registration and each refresh requires its own approval",
+  {timeout:5000}, async t => {
+    const app = await workspace({siteStart:true, declared:false});
+    t.after(() => app.stop());
+    await app.host.updateReader();
+    assert.equal(app.input().feed.resourceReview?.version, 1);
+    assert.deepEqual(app.input().feed.resourceReview.sources, []);
+    const source = await registerFromPicker(app, "a");
+    assert.deepEqual(app.reads, []);
+    assert.deepEqual(app.parses, []);
+
+    await app.action(source, "review_subscription");
+    assert.ok(app.dialog());
+    const allow = app.button(1);
+    assert.equal(allow.textContent, "Allow once");
+    allow.click();
+    await setImmediate();
+    await app.host.poll();
+    await app.host.poll();
+    await setImmediate();
+    await app.host.poll();
+    const saved = app.row(source);
+    assert.equal(saved.refresh, "succeeded");
+    assert.equal(saved.authorization, "unauthorized");
+    assert.deepEqual(app.reads, ["a.rss"]);
+    assert.equal(app.parses.length, 1);
+
+    await app.action(source, "review_subscription");
+    assert.equal(app.phase(source).phase, "reviewing");
+    assert.ok(app.dialog());
+    allow.click();
+    await setImmediate();
+    await app.host.poll();
+    assert.equal(app.phase(source).phase, "reviewing");
+    assert.deepEqual(app.reads, ["a.rss"]);
+    app.button(0).click();
+    await setImmediate();
+    await app.host.poll();
+    assert.equal(app.phase(source).phase, "declined");
+    assert.deepEqual(app.row(source).articles, saved.articles);
+    assert.deepEqual(app.reads, ["a.rss"]);
+    assert.equal(app.parses.length, 1);
+  });
