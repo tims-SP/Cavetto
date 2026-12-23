@@ -8,7 +8,7 @@ import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-
 import { planSubscriptions, type SubscriptionDirectory, type SubscriptionPreview } from "./reader-subscriptions.ts";
 import {
   mergeOnlineSubscriptions, type OnlineSubscriptionAction, type OnlineSubscriptionSource,
-  type OnlineSubscriptions, type SubscriptionRefresh,
+  type OnlineSubscriptionState, type OnlineSubscriptions, type SubscriptionRefresh,
 } from "./reader-online-subscriptions.ts";
 import { readResourceReview, readerResourceReviewDeclaration, type ResourceReviewSource } from "./reader-resource-review.ts";
 
@@ -139,7 +139,7 @@ function OnlineSubscriptionPanel(props: {
         return (
           <column id={prefix} gap={4} width="full">
             <label color={theme().ink}>{source.title + " · " + source.url}</label>
-            <Show when={source.authorization === "authorized" || source.refresh !== "refreshing"}>
+            <Show when={source.authorization === "authorized" || source.refresh !== "refreshing" || resource()?.phase === "refreshing"}>
               <label id={prefix + "-refresh-state"} role="status">{subscriptionRefreshLabels[source.refresh]}</label>
             </Show>
             <Show when={source.revision !== null}>
@@ -156,7 +156,7 @@ function OnlineSubscriptionPanel(props: {
                 <Show when={review.phase === "reviewing"}>
                   <label id={prefix + "-review-state"} role="status">Waiting for approval…</label>
                 </Show>
-                <Show when={review.phase === "idle" || review.phase === "declined"}>
+                <Show when={review.phase === "declined" || (review.phase === "idle" && source.refresh !== "refreshing")}>
                   <Action id={prefix + "-review"} compact disabled={props.pending}
                     onClick={() => send(source, review, { action: "review_subscription", sourceId })}>Review access</Action>
                 </Show>
@@ -356,8 +356,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
     requests.add(requestId);
   }
   const resourceReview = createMemo(() => readResourceReview(feed()?.resourceReview, readerResourceReviewDeclaration));
-  const onlineSubscriptions = createMemo<OnlineSubscriptions>(previous =>
-    mergeOnlineSubscriptions(previous, feed()?.onlineSubscriptions, retiredSubscriptionRequests));
+  const onlineSubscriptions = createMemo<OnlineSubscriptionState>(previous =>
+    mergeOnlineSubscriptions(previous, feed()?.onlineSubscriptions, retiredSubscriptionRequests, resourceReview()));
   const [onlineReading, setOnlineReading] = createSignal<OnlineReading>({ positions: new Map() });
   createEffect(() => onlineSubscriptions().sources, sources => {
     setOnlineReading(previous => {
