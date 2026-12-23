@@ -6,7 +6,11 @@ mod access;
 mod resource_confirmation;
 use super::{BundleSource, Runtime, Target, Workspace};
 use access::Selection;
-use crate::desktop::managed::ManagedApp;
+use crate::desktop::managed::{ManagedApp, ManagedAppExit, RetiredLaunch};
+#[cfg(unix)]
+use crate::desktop::managed::ManagedLaunch;
+#[cfg(unix)]
+use cavetto_core::tasks::TaskId;
 use cavetto_core::{
     execution::{ConfirmedReadError, HttpResponseData},
     install::AppCatalog,
@@ -20,7 +24,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus},
+    process::{Child, Command},
     sync::Arc,
     thread::{Builder, JoinHandle},
     time::{Duration, Instant},
@@ -62,10 +66,12 @@ enum DesktopChild {
 }
 
 impl DesktopChild {
-    fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+    fn poll_exit(&mut self) -> io::Result<Option<ManagedAppExit>> {
         match self {
-            Self::Manager(child) => child.try_wait(),
-            Self::Installed(app) => app.poll_exit().map(|exit| exit.map(|exit| exit.status)),
+            Self::Manager(child) => child.try_wait().map(|status| {
+                status.map(|status| ManagedAppExit { status, retired: None })
+            }),
+            Self::Installed(app) => app.poll_exit(),
         }
     }
 }
@@ -290,7 +296,79 @@ pub(super) struct Desktop {
     scanning: Option<JoinHandle<Scan>>,
     next_scan: Instant,
     children: BTreeMap<Option<String>, DesktopChild>,
+    retired_children: BTreeMap<String, RetiredLaunch>,
     next_poll: Instant,
+}
+
+#[cfg(unix)]
+#[allow(dead_code, reason = "The managed task request owner is wired separately.")]
+impl Desktop {
+    /// Obtain the current child identity for registration by the trusted owner.
+    pub(super) fn managed_task_launch(&mut self, app: &str) -> io::Result<Option<ManagedLaunch>> {
+        match self.children.get_mut(&Some(app.to_owned())) {
+            Some(DesktopChild::Installed(child)) => child.live_launch(),
+            _ => Ok(None),
+        }
+    }
+
+    /// Start a private round on the already registered child for the original task.
+    pub(super) fn begin_managed_task_binding(
+        &mut self,
+        app: &str,
+        registered: &ManagedLaunch,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> io::Result<()> {
+        self.registered_task_child(app, registered)?
+            .begin_task_binding(task, current_approval)
+    }
+
+    /// Recheck the same child and current approval before accepting its reply.
+    /// The caller still needs Core's original-task and successor checks.
+    pub(super) fn poll_managed_task_binding(
+        &mut self,
+        app: &str,
+        registered: &ManagedLaunch,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> io::Result<Option<()>> {
+        self.registered_task_child(app, registered)?
+            .poll_task_binding(task, current_approval)
+    }
+
+    /// Look up only the exact retired launch registered for this task. The
+    /// retained proof alone confers no permission to read a checkpoint.
+    pub(super) fn retired_task_launch(
+        &self,
+        app: &str,
+        original: &ManagedLaunch,
+        task: &TaskId,
+        current_approval: impl FnOnce(&ManagedLaunch, &TaskId) -> Option<[u8; 32]>,
+    ) -> Option<&RetiredLaunch> {
+        let proof = self.retired_children.get(app)?;
+        if !proof.retired_launch(original) {
+            return None;
+        }
+        current_approval(original, task)?;
+        Some(proof)
+    }
+
+    fn registered_task_child(
+        &mut self,
+        app: &str,
+        registered: &ManagedLaunch,
+    ) -> io::Result<&mut ManagedApp> {
+        let denied = || {
+            io::Error::new(io::ErrorKind::PermissionDenied, "managed launch changed")
+        };
+        let Some(DesktopChild::Installed(child)) = self.children.get_mut(&Some(app.to_owned())) else {
+            return Err(denied());
+        };
+        if !child.live_launch()?.is_some_and(|live| live.same_launch(registered)) {
+            return Err(denied());
+        }
+        Ok(child)
+    }
 }
 
 impl Desktop {
@@ -329,6 +407,7 @@ impl Desktop {
             scanning: None,
             next_scan: Instant::now(),
             children: BTreeMap::new(),
+            retired_children: BTreeMap::new(),
             next_poll: Instant::now(),
         }
     }
@@ -571,6 +650,24 @@ impl Desktop {
         Ok(())
     }
 
+    fn poll_children(&mut self, now: Instant) -> bool {
+        let mut failed = false;
+        self.children.retain(|id, child| {
+            match child.poll_exit() {
+                Ok(None) => return true,
+                Ok(Some(exit)) if exit.status.success() => {
+                    if let (Some(id), Some(proof)) = (id, exit.retired) {
+                        self.retired_children.insert(id.clone(), proof);
+                    }
+                }
+                Ok(Some(_)) | Err(_) => failed = true,
+            }
+            self.next_scan = now;
+            false
+        });
+        failed
+    }
+
     // Return the time until the next pending job. A workspace with no open
     // child and a hidden Apps tab sleeps on its command queue indefinitely.
     pub(super) fn tick(
@@ -586,15 +683,7 @@ impl Desktop {
         if !self.children.is_empty() {
             if now >= self.next_poll {
                 let previous = self.children.len();
-                let mut failed = false;
-                self.children.retain(|_, child| match child.poll_exit() {
-                    Ok(None) => true,
-                    result => {
-                        self.next_scan = now;
-                        failed |= !matches!(result, Ok(Some(status)) if status.success());
-                        false
-                    }
-                });
+                let failed = self.poll_children(now);
                 self.next_poll = now + APP_POLL;
                 if previous != self.children.len() {
                     self.refresh(workspace, rt, None)?;
@@ -631,6 +720,10 @@ impl Desktop {
             // view. Retry a failed publication with the next read-only scan.
             self.catalog = Arc::default();
             self.refresh(workspace, rt, Some((installed, incomplete)))?;
+            if !incomplete {
+                let installed: BTreeSet<&str> = next.entries().map(|(app, _)| app.id.as_str()).collect();
+                self.retired_children.retain(|id, _| installed.contains(id.as_str()));
+            }
             self.catalog = Arc::new(next);
         }
         if workspace.apps_visible() {
