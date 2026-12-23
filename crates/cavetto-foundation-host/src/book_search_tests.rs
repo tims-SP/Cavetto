@@ -34,6 +34,94 @@ fn compiled_sources() -> Result<Sources, String> {
 
 #[test]
 #[ignore = "requires current npm debug Foundation artifacts; build --foundation --profile=debug first"]
+fn legacy_excerpt_export_bytes_survive_reimport_without_guessing_a_source() -> Result<(), String> {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let spaces = Workspace::native_spaces(home.clone(), temp.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), std::time::Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, compiled_sources()?, spaces.clone())?;
+    let source = b"# North\n\nEast\n";
+    fs::write(home.join("legacy.txt"), source).unwrap();
+    fs::write(home.join("legacy.md"), source).unwrap();
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    app.apply(&mut runtime, BOOKS, Action::BooksImport { path: "legacy.txt".into() })?;
+    let business = app.core.data_dir(&app.apps[&BOOKS].subject)?;
+    let index = business.join("books.json");
+    let raw_revision = sha256_hex(source);
+    let legacy = json!({
+        "title": "legacy.txt", "chapter": "legacy.txt", "passage": 1,
+        "text": "# North", "revision": raw_revision,
+    });
+    let mut saved: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    saved["excerpts"] = json!([legacy]);
+    fs::write(&index, serde_json::to_vec(&saved).unwrap()).unwrap();
+    app.close(&mut runtime);
+
+    let mut app = Workspace::start_with_spaces(&mut runtime, compiled_sources()?, spaces)?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    let state = app.provider_payload(BOOKS)?.ok_or("missing Books state")?;
+    let current = &state["current"];
+    let book_id = current["id"].as_str().ok_or("missing book id")?.to_owned();
+    let first_context = current["revision"].as_str().ok_or("missing book revision")?.to_owned();
+    assert_ne!(first_context, raw_revision);
+    app.apply(&mut runtime, BOOKS, Action::BooksExcerpt {
+        revision: first_context.clone(), position: 0, index: 1,
+    })?;
+
+    let export = |app: &mut Workspace, runtime: &mut Runtime, selection, expected: &str, status| -> Result<(), String> {
+        app.apply(runtime, BOOKS, Action::BooksExport { index: selection })?;
+        let saved: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+        let hash = sha256_hex(expected.as_bytes());
+        let path = format!("Documents/books/excerpt-{}.md", &hash[..12]);
+        let receipt = if status == "saved" {
+            json!({"status":status,"file":path,"bytes":expected.len(),"sha256":hash})
+        } else {
+            json!({"status":status,"file":path})
+        };
+        assert_eq!(saved["receipt"], receipt);
+        assert_eq!(fs::read(home.join(path)).unwrap(), expected.as_bytes());
+        Ok(())
+    };
+    let legacy_bytes = format!("# North\n\n— legacy.txt · legacy.txt · passage 1 · SHA-256 {raw_revision}\n");
+    let first_bytes = format!("# North\n\n— legacy.txt · legacy.txt · passage 1 · SHA-256 {first_context}\n");
+    export(&mut app, &mut runtime, 1, &first_bytes, "saved")?;
+    let before: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    app.apply(&mut runtime, BOOKS, Action::BooksRemove { id: book_id })?;
+    export(&mut app, &mut runtime, 0, &legacy_bytes, "saved")?;
+
+    app.apply(&mut runtime, BOOKS, Action::BooksImport { path: "legacy.md".into() })?;
+    let state = app.provider_payload(BOOKS)?.ok_or("missing Books state")?;
+    let second_context = state["current"]["revision"].as_str().ok_or("missing book revision")?.to_owned();
+    assert_ne!(second_context, raw_revision);
+    assert_ne!(second_context, first_context);
+    assert_eq!(state["excerpts"][0]["matchesCurrent"], false);
+    assert_eq!(state["excerpts"][1]["matchesCurrent"], false);
+    for revision in [raw_revision, first_context] {
+        assert!(app.apply(&mut runtime, BOOKS, Action::BooksExcerpt {
+            revision, position: 0, index: 2,
+        }).is_err());
+    }
+    let restored: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    assert_eq!(restored["excerpts"], before["excerpts"]);
+    export(&mut app, &mut runtime, 0, &legacy_bytes, "conflict")?;
+    export(&mut app, &mut runtime, 1, &first_bytes, "conflict")?;
+
+    app.apply(&mut runtime, BOOKS, Action::BooksExcerpt {
+        revision: second_context.clone(), position: 0, index: 2,
+    })?;
+    let state = app.provider_payload(BOOKS)?.ok_or("missing Books state")?;
+    assert_eq!(state["excerpts"][2]["matchesCurrent"], true);
+    let second_bytes = format!("North\n\n— legacy.md · North · passage 1 · SHA-256 {second_context}\n");
+    export(&mut app, &mut runtime, 2, &second_bytes, "saved")?;
+    let final_index: Value = serde_json::from_slice(&fs::read(index).unwrap()).unwrap();
+    assert_eq!(final_index["excerpts"][0], legacy);
+    assert_eq!(final_index["excerpts"][1], before["excerpts"][1]);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires current npm debug Foundation artifacts; build --foundation --profile=debug first"]
 fn compiled_books_search_locates_unexcerpted_body_via_native_poll() -> Result<(), String> {
     let sources = compiled_sources;
     let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
