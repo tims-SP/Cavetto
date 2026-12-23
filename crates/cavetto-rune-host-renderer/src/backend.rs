@@ -14,6 +14,10 @@ use std::sync::Arc;
 
 mod commands;
 mod inject;
+#[cfg(any(target_os = "android", test))]
+mod window_start;
+#[cfg(target_os = "android")]
+pub(super) type WindowStart = window_start::WindowStart<Arc<dyn UiEventSink>>;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod shortcut;
 pub(super) use inject::{confirm_drawn_scroll, Pending};
@@ -209,10 +213,13 @@ impl UiBackendHost for RuneUiBackend {
         // trial confirmation, and the installation lease destructors.
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         rune::orderly_exit();
+        #[cfg(target_os = "android")]
+        let startup = Arc::new(WindowStart::new(Arc::clone(&sink)));
         let state = RuneView::new(shared.clone(), sink);
         #[cfg(target_os = "android")]
         let state = RuneView {
             _wake_lease: Some(WakeLease(wake.clone())),
+            window_start: std::cell::Cell::new(Some(Arc::clone(&startup))),
             ..state
         };
         let mut options = AppSpec::without_init(spec.title, size, view);
@@ -280,6 +287,10 @@ impl UiBackendHost for RuneUiBackend {
             Err(err) => Err(format!("cannot start UI wake thread: {err}")),
         };
         self.window.lock().take();
+        #[cfg(target_os = "android")]
+        if let Err(error) = &result {
+            startup.finish(|sink| sink.window_start_finished(Err(error.clone())));
+        }
         result
     }
 }

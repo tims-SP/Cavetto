@@ -20,7 +20,7 @@ mod android_entry {
     use cavetto_rune_host_renderer::RuneUiBackend;
     use cavetto_scene_mutation::{
         contract::HostEvent,
-        ui_backend::{UiEventSink, UiWindowSpec},
+        ui_backend::{UiEventSink, UiWindowSpec, WindowFirstFrame},
         Scene,
     };
     use std::{
@@ -110,6 +110,12 @@ mod android_entry {
     }
 
     impl UiEventSink for Session {
+        fn window_start_finished(&self, result: Result<WindowFirstFrame, String>) {
+            if result.is_err() {
+                self.retire(SessionEnd::RegistrationFailed);
+            }
+        }
+
         fn dispatch_native_events(
             &self,
             generation: u64,
