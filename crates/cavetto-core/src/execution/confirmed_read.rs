@@ -3,7 +3,7 @@
 
 use crate::{package::ResourceReview, Core, Running, Subject};
 use cavetto_capability_gateway::{AppGateway, HeldHttpResponse, CAP_NET_HTTP};
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 use uuid::Uuid;
 
 use super::{ConfirmedHttpRead, ConfirmedReadError, HttpReadReview, HttpResponseData, Pending};
@@ -17,6 +17,44 @@ pub struct PendingConfirmedHttpRead {
     resource: Arc<str>,
     requires_current_resource: bool,
     pending: Option<Pending<Result<HeldHttpResponse, ConfirmedReadError>>>,
+}
+
+/// An already dispatched read bound to its registered resource and recipient
+/// execution generation. Dropping it retires an undelivered response.
+pub struct PendingRegisteredHttpRead {
+    registration_id: Uuid,
+    receiver: Subject,
+    pending: PendingConfirmedHttpRead,
+}
+
+impl fmt::Debug for PendingRegisteredHttpRead {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PendingRegisteredHttpRead")
+            .field("registration_id", &self.registration_id)
+            .field("request_id", &self.request_id())
+            .finish_non_exhaustive()
+    }
+}
+
+impl PendingRegisteredHttpRead {
+    /// The original opaque resource ID.
+    pub fn registration_id(&self) -> Uuid {
+        self.registration_id
+    }
+
+    /// The original one-shot read ID.
+    pub fn request_id(&self) -> Uuid {
+        self.pending.request_id()
+    }
+
+    /// Retire the underlying read before any body is delivered.
+    ///
+    /// # Errors
+    /// Rejects cancellation if its installed generation already retired.
+    pub fn cancel(&mut self) -> Result<bool, ConfirmedReadError> {
+        self.pending.cancel()
+    }
 }
 
 impl PendingConfirmedHttpRead {
@@ -206,6 +244,60 @@ impl Core {
         })
     }
 
+    /// Bind a dispatched, approved read to the original registration and VM.
+    /// Supply the registration ID retained by the trusted approval caller.
+    ///
+    /// # Errors
+    /// Rejects foreign, retired or unregistered inputs and a substituted URL.
+    pub fn bind_registered_http_read(
+        &self,
+        owner: &Subject,
+        receiver: &Subject,
+        registration_id: Uuid,
+        pending: PendingConfirmedHttpRead,
+    ) -> Result<PendingRegisteredHttpRead, ConfirmedReadError> {
+        let resource = self
+            .registered_http_resource(owner, registration_id)
+            .map_err(|_| ConfirmedReadError::Denied)?;
+        if pending.subject != *owner
+            || !pending.requires_current_resource
+            || !receiver.is_live()
+            || pending.resource.as_ref() != resource.exact_url()
+        {
+            return Err(ConfirmedReadError::Denied);
+        }
+        Ok(PendingRegisteredHttpRead {
+            registration_id,
+            receiver: receiver.clone(),
+            pending,
+        })
+    }
+
+    /// Take the response for the original registration and recipient once.
+    ///
+    /// # Errors
+    /// Rejects foreign recipients and missing registrations, and applies the
+    /// underlying generation and approval checks before releasing bytes.
+    pub fn try_take_registered_http_read(
+        &self,
+        owner: &Subject,
+        receiver: &Subject,
+        pending: &mut PendingRegisteredHttpRead,
+    ) -> Result<Option<HttpResponseData>, ConfirmedReadError> {
+        if *receiver != pending.receiver || *owner != pending.pending.subject {
+            return Err(ConfirmedReadError::Denied);
+        }
+        if !receiver.is_live() {
+            drop(pending.cancel());
+            return Err(ConfirmedReadError::Retired);
+        }
+        let resource = self
+            .registered_http_resource(owner, pending.registration_id)
+            .ok()
+            .map(|resource| resource.exact_url());
+        pending.pending.try_take_for_resource(owner, resource)
+    }
+
     /// Withdraw one read without waiting behind it in the app's execution queue.
     /// The host also retires its pending result before making this call.
     ///
@@ -388,6 +480,83 @@ mod tests {
                 .try_take_for_resource(&subject, Some(REGISTERED))
                 .unwrap_err(),
             ConfirmedReadError::Retired
+        );
+    }
+
+    #[test]
+    fn registered_delivery_rejects_other_vm_and_removed_id_with_same_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = Core::open(dir.path()).unwrap();
+        let mut manifest = Manifest::new("resource-owner", "test-host", 3, 1);
+        manifest.resource_review = Some(ResourceReview::V1);
+        let bytes = manifest.pack(b"isolated registration").unwrap();
+        core.import_package(&bytes, &cavetto_install::sha256(&bytes))
+            .unwrap();
+        let owner = core.activate(&manifest.app, |_| Ok(())).unwrap();
+        let receiver = install(&mut core, "resource-vm", false);
+        let other = install(&mut core, "different-vm", false);
+        grant_fixture(&core, &owner);
+
+        let candidates = core
+            .replace_http_resource_registrations(&owner, &[("first", RESOURCE), ("second", RESOURCE)])
+            .unwrap();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::channel();
+        let blocker = core
+            .dispatch(&owner, move |_| {
+                ready_tx.send(()).map_err(|error| error.to_string())?;
+                release_rx
+                    .recv_timeout(WAIT)
+                    .map_err(|error| error.to_string())
+            })
+            .unwrap();
+        ready_rx.recv_timeout(WAIT).unwrap();
+
+        let confirmed = core
+            .review_http_read(&owner, RESOURCE)
+            .unwrap()
+            .confirm()
+            .unwrap();
+        let request_id = confirmed.id();
+        let pending = core
+            .dispatch_confirmed_http_read(&owner, confirmed, RESOURCE.into())
+            .unwrap();
+        let mut read = core
+            .bind_registered_http_read(&owner, &receiver, candidates[0].id(), pending)
+            .unwrap();
+        assert_eq!(read.request_id(), request_id);
+        assert_eq!(read.registration_id(), candidates[0].id());
+        assert_eq!(
+            core.try_take_registered_http_read(&owner, &other, &mut read)
+                .unwrap_err(),
+            ConfirmedReadError::Denied
+        );
+        assert!(core
+            .try_take_registered_http_read(&owner, &receiver, &mut read)
+            .unwrap()
+            .is_none());
+
+        let remaining = core
+            .replace_http_resource_registrations(&owner, &[("second", RESOURCE)])
+            .unwrap();
+        assert_eq!(remaining[0].id(), candidates[1].id());
+        assert_eq!(
+            core.try_take_registered_http_read(&owner, &receiver, &mut read)
+                .unwrap_err(),
+            ConfirmedReadError::Denied
+        );
+        release_tx.send(()).unwrap();
+        blocker.wait(WAIT).unwrap();
+        core.dispatch(&owner, |_| Ok(()))
+            .unwrap()
+            .wait(WAIT)
+            .unwrap();
+        assert_eq!(
+            core.gateway(&owner)
+                .unwrap()
+                .permissions()
+                .generation_handle_count(owner.generation()),
+            0
         );
     }
 

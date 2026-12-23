@@ -15,7 +15,7 @@ use std::time::Duration;
 
 mod confirmed_read;
 mod resource_registration;
-pub use confirmed_read::PendingConfirmedHttpRead;
+pub use confirmed_read::{PendingConfirmedHttpRead, PendingRegisteredHttpRead};
 pub use resource_registration::{RegisteredHttpResource, ResourceRegistrationError};
 use resource_registration::ResourceRegistrations;
 
