@@ -2,12 +2,12 @@
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import {debugBundle} from "./foundation-bundle.js";
-import {boardByteLength} from "../../apps/foundation/board-document.ts";
+import {boardByteLength, changeBoardDocument, readBoardDocument} from "../../apps/foundation/board-document.ts";
 import type {BoardDocument} from "../../apps/foundation/board-document.ts";
 import type {BoardListProjection} from "../../apps/foundation/board-list.ts";
 interface App {
   __cavettoReceive?:(message:{type:string;value?:unknown})=>string;
-  __cavettoDispatchEvent?:(event:{publicId:string;eventType:"click" | "input";value?:string;inputEpoch?:number})=>void;
+  __cavettoDispatchEvent?:(event:{publicId:string;eventType:"click" | "input";value?:string;inputEpoch?:number;targetNodeId?:number})=>void;
   __cavettoTick?:()=>void;
 }
 const operations:unknown[][]=[];
@@ -43,7 +43,12 @@ let view=project({kind:"refresh"});
 const initialView=structuredClone(view);
 const update=()=>{operations.length=0;receive({type:"state",value:{items:view.items,view}});tick();};
 let inputEpoch=0;
-const act=(publicId:string,eventType:"click" | "input"="click",value?:string)=>{dispatch({publicId,eventType,...(value===undefined ? {} : {value,inputEpoch:++inputEpoch})});tick();return JSON.parse(receive({type:"drain"})) as {action:string;intent?:Record<string,unknown>;boardCursor?:unknown;boardSequence?:number;id?:string} | null;};
+const act=(publicId:string,eventType:"click" | "input"="click",value?:string,targetNodeId?:number)=>{
+  dispatch({publicId,eventType,...(value===undefined ? {} : {value,inputEpoch:++inputEpoch}),
+    ...(targetNodeId===undefined ? {} : {targetNodeId})});
+  tick();
+  return JSON.parse(receive({type:"drain"})) as {action:string;intent?:Record<string,unknown>;boardCursor?:unknown;boardSequence?:number;id?:string} | null;
+};
 update();assert.equal(view.selected?.id,id(0));act("board-titles");const compact=Array.from(display.articles[1]?.title ?? "").slice(0,37).join("")+"…";assert.ok(operations.some(op=>(op[0]==="text"&&op[2]===compact)||(op[0]==="create"&&op[2]==="text"&&op[4]===compact)),"result rows remain compact while business search retains complete titles");assert.ok(ids.has("board-list-next"));const nextButton=ids.get("board-list-next");
 let action=act("board-list-next");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.offset,4);assert.equal(view.selected?.id,id(0));assert.equal(ids.get("board-list-next"),nextButton,"paging preserves the actual compiled navigation node for focus");
 action=act("board-pick-"+id(5));assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.selected?.id,id(5));
@@ -147,5 +152,48 @@ receive({type:"state",value:{items:document.entries.map(entry=>({id:entry.id,tit
 action=act("save-as");assert.deepEqual(action,{action:"save_as",id:id(10)},"mode fallback cannot retarget the selected subject");
 // Old hosts still supply their existing full, bounded DTO and expect the same action shape.
 receive({type:"state",value:{items:[{id:id(0),title:"Legacy zero",canRead:true}]}});tick();action=act("save-as");assert.deepEqual(action,{action:"save_as",id:id(0)});
+// The document and view use real Board types. A repeated digest is a
+// synthetic fixture for separate article/excerpt identity namespaces.
+const mixedId=id(42);
+const excerptId="excerpt:"+mixedId;
+const sharedTitle="Shared title";
+document={version:2,entries:[{kind:"article",id:mixedId},
+  {kind:"excerpt",id:mixedId,snapshot:{title:sharedTitle,chapter:"Chapter",passage:1,revision:id(43),text:"Excerpt only."}}]};
+display.articles=[{id:mixedId,title:sharedTitle}];
+view=project({kind:"refresh",focus:mixedId});
+update();
+action=act("board-search","input",sharedTitle);
+assert.equal(action?.action,"board_window");
+view=project(action?.intent);
+update();
+assert.equal(view.matched,2);
+assert.ok(textShown("Article · "+sharedTitle) && textShown("Excerpt · "+sharedTitle),
+  "same-title article and excerpt rows must be distinguishable");
+const articleRemove=ids.get("board-remove");
+assert.ok(typeof articleRemove==="number");
+
+const privateEdit={id:mixedId,grant:"mixed-grant",document:{session:"mixed-edit",revision:null,text:"Original article."}};
+editState(privateEdit);
+assert.equal(act("board-edit-text","input","Private draft for mixed selection."),null);
+action=act("save-as");
+assert.deepEqual(action,{action:"save_as",id:mixedId,boardCursor:view.cursor,boardSequence:action?.boardSequence});
+
+action=act("board-pick-"+excerptId);
+assert.equal(action?.action,"board_window");
+assert.equal(action?.intent?.id,excerptId);
+view=project(action?.intent);
+assert.equal(view.selected?.kind,"excerpt");
+editState(privateEdit);
+assert.equal(act("board-edit-save"),null,"an excerpt must not submit the previous article's private draft");
+assert.equal(act("board-remove","click",undefined,articleRemove),null,"the retired article button cannot remove the excerpt");
+action=act("board-remove");
+assert.deepEqual(action,{action:"remove",id:excerptId,boardCursor:view.cursor,boardSequence:action?.boardSequence});
+assert.equal(project({kind:"use",cursor:action?.boardCursor,sequence:action?.boardSequence,id:action?.id,action:"remove"}).accepted,true);
+document=readBoardDocument(changeBoardDocument(JSON.stringify(document),{type:"remove",key:excerptId}));
+assert.deepEqual(document.entries,[{kind:"article",id:mixedId}]);
+view=project({kind:"refresh"});
+update();
+assert.equal(view.selected?.id,mixedId);
+assert.equal(view.selected?.kind,"article");
 assert.deepEqual(warnings,[],"compiled app must not hide reactive diagnostics");
 console.log("PASS compiled Board: streamed model view, real page/search/selection controls, stable next-page node, captured old-request rejection, zero digest and old-host DTO compatibility");
