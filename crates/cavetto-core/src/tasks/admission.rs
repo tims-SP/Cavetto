@@ -6,7 +6,7 @@
 //! changes. IDs and cursors confer no authority.
 
 use super::{sync_directory, Owner, TaskId, MAX_TASKS};
-use crate::Subject;
+use crate::{SignedReleaseIdentity, Subject};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io;
@@ -26,6 +26,58 @@ struct Reservation {
 }
 
 pub type VerifyAuthority<'a> = dyn Fn(&Subject, &Subject) -> Option<[u8; 16]> + 'a;
+
+/// Resolves the still-valid, durable approval for the exact current subjects
+/// and the operation being adapted. Use a new value after revoke and regrant.
+/// This is distinct from the in-memory authorization used to start work.
+pub type VerifyApproval<'a> = dyn Fn(&Subject, &Subject) -> Option<[u8; 32]> + 'a;
+
+/// Verifies an original generation was fenced and the current generation is
+/// its authorized successor. This is supplied by the trusted launch owner.
+pub type VerifySuccessor<'a> = dyn Fn(&str, &Subject) -> bool + 'a;
+
+/// Host-owned checks used by read-only reconnection. Both consult the current
+/// trusted Host state. Never construct these checks from client assertions.
+#[derive(Clone, Copy)]
+pub struct ReconnectChecks<'a> {
+    pub approval: &'a VerifyApproval<'a>,
+    pub successor: &'a VerifySuccessor<'a>,
+}
+
+impl std::fmt::Debug for ReconnectChecks<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ReconnectChecks")
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) struct RecoveryBinding {
+    caller: SignedReleaseIdentity,
+    provider: SignedReleaseIdentity,
+    approval: [u8; 32],
+}
+
+impl RecoveryBinding {
+    pub(super) fn capture(
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyApproval<'_>,
+    ) -> Result<Self, String> {
+        if !caller.is_live() || !provider.is_live() {
+            return Err(DENIED.into());
+        }
+        let caller_release = caller.signed_release.clone().ok_or(DENIED)?;
+        let provider_release = provider.signed_release.clone().ok_or(DENIED)?;
+        let approval = verify(caller, provider).ok_or(DENIED)?;
+        Ok(Self {
+            caller: caller_release,
+            provider: provider_release,
+            approval,
+        })
+    }
+}
 
 pub(super) fn current_authority(
     caller: &Subject,

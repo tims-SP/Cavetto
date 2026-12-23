@@ -138,12 +138,17 @@ impl SourceGeneration {
     ///
     /// Returns an error when the gateway cannot open the declared capabilities or storage.
     pub fn prepare_installed(app: &crate::app::InstalledApp) -> std::io::Result<(Self, Execution)> {
-        let (subject, lifetime) = Subject::bind(
+        let (mut subject, lifetime) = Subject::bind(
             app.info.id.clone(),
             app.installation.clone(),
             crate::fresh_id(),
             app.info.version,
         );
+        subject.signed_release = Some(crate::SignedReleaseIdentity {
+            publisher: app.info.publisher.clone(),
+            digest: app.info.digest.clone(),
+            version: app.info.version,
+        });
         let gateway = Arc::new(AppGateway::open_declared_with_storage(
             &app.authority_root,
             app.sandbox_dir.join("storage"),
