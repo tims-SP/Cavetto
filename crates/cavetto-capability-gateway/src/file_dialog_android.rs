@@ -72,4 +72,33 @@ mod tests {
         assert!(!complete(stale, Ok(None)));
         assert!(!requests().lock().unwrap().contains_key(&stale));
     }
+
+    #[test]
+    fn late_success_for_retired_ticket_leaves_live_ticket_available_once() {
+        let old_id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let new_id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let (old_send, old_receive) = mpsc::sync_channel(1);
+        let (new_send, new_receive) = mpsc::sync_channel(1);
+        {
+            let mut entries = requests().lock().unwrap();
+            entries.insert(old_id, old_send);
+            entries.insert(new_id, new_send);
+        }
+
+        // Model the retiring worker's ticket removal while the new ticket is live.
+        assert!(requests().lock().unwrap().remove(&old_id).is_some());
+        assert!(matches!(old_receive.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+
+        let old_path = PathBuf::from("old-selection.txt");
+        for _ in 0..2 {
+            assert!(!complete(old_id, Ok(Some(old_path.clone()))));
+            assert!(matches!(new_receive.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        }
+
+        let new_path = PathBuf::from("new-selection.txt");
+        assert!(complete(new_id, Ok(Some(new_path.clone()))));
+        assert!(matches!(new_receive.try_recv(), Ok(Ok(Some(path))) if path == new_path));
+        assert!(!complete(new_id, Ok(Some(new_path))));
+        assert!(matches!(new_receive.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+    }
 }
