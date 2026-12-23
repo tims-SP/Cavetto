@@ -4,15 +4,21 @@ import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createImageShareAdapter } from "../../platforms/web/cavetto-image-sharing.ts";
 
+function deferred<T>() {
+  let resolve: (value: T) => void = () => { throw new Error("Promise executor did not run"); };
+  const promise = new Promise<T>(accept => { resolve = accept; });
+  return { promise, resolve };
+}
+
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWmQAAAAASUVORK5CYII=", "base64",
 );
 
 test("Images keeps B pending when A's successful delivery resolves after reselection", async () => {
-  const committedA = Promise.withResolvers<void>();
-  const receiptA = Promise.withResolvers<boolean>();
-  const consentB = Promise.withResolvers<void>();
-  const completed = Promise.withResolvers<void>();
+  const committedA = deferred<void>();
+  const receiptA = deferred<boolean>();
+  const consentB = deferred<void>();
+  const completed = deferred<void>();
   const recipient = { instance: {}, generation: 7 };
   const confirmations: string[] = [];
   const attempts: string[] = [];
