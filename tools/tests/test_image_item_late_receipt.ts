@@ -83,10 +83,12 @@ test("Images keeps B pending when A's successful delivery resolves after reselec
 
   consentB.resolve();
   await completed.promise;
+  await setImmediate(); // Include callbacks queued by the completion notification.
   assert.deepEqual(adapter.projection(), {
     selection: { id: "b", selectionId: second.selectionId, selectionGeneration: 1 }, outcome: "sent",
   });
   assert.equal(wakes, 1);
+  assert.deepEqual(confirmations, ["a", "b"]);
   assert.deepEqual(attempts, ["a", "b"]);
   assert.deepEqual(received, ["a", "b"]);
 });
