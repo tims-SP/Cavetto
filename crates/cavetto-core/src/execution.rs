@@ -14,7 +14,10 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Duration;
 
 mod confirmed_read;
+mod resource_registration;
 pub use confirmed_read::PendingConfirmedHttpRead;
+pub use resource_registration::{RegisteredHttpResource, ResourceRegistrationError};
+use resource_registration::ResourceRegistrations;
 
 /// Pending callbacks per generation, excluding the callback already executing.
 pub const QUEUE_LIMIT: usize = 16;
@@ -102,6 +105,7 @@ impl Execution {
 pub struct SourceGeneration {
     declarations: Arc<[String]>,
     resource_review: Option<ResourceReview>,
+    resource_registrations: ResourceRegistrations,
     subject: Subject,
     lifetime: Option<Arc<()>>,
     gateway: Arc<AppGateway>,
@@ -186,6 +190,7 @@ impl SourceGeneration {
                 subject,
                 declarations,
                 resource_review,
+                resource_registrations: ResourceRegistrations::default(),
                 lifetime: Some(lifetime),
                 gateway,
             },
@@ -333,6 +338,7 @@ struct Queue {
 
 pub(crate) struct Owner {
     queue: Arc<Queue>,
+    resource_registrations: ResourceRegistrations,
 }
 
 impl Owner {
@@ -368,7 +374,10 @@ impl Owner {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { queue })
+        Ok(Self {
+            queue,
+            resource_registrations: ResourceRegistrations::default(),
+        })
     }
 
     fn enqueue(&self, job: Job) -> Result<(), String> {
