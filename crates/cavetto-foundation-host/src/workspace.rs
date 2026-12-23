@@ -12,7 +12,7 @@ use cavetto_core::execution::{
 };
 use cavetto_core::{
     exchange::{Lease, Operation},
-    tasks::{SaveError, Snapshot, TaskId},
+    tasks::{SaveError, Snapshot, TaskCursor, TaskId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -297,6 +297,12 @@ fn result_summary(receipt: &Receipt) -> Value {
     }
 }
 
+pub(super) struct RegisteredSaveSelection {
+    task: TaskId,
+    destination: Option<storage::Folder>,
+    verified: bool,
+}
+
 /// One pending save bound to the host's registered launch and original task.
 /// Keep this in the trusted host while the private process check is in flight.
 pub struct RegisteredSave<Launch> {
@@ -317,23 +323,35 @@ impl Workspace {
     /// the original, still-unaccepted task. The trusted host verifies both
     /// exact subjects against its live launch registry.
     ///
-    /// This operation only reads authority. It neither accepts the task nor
-    /// consumes the pending offer.
+    /// Once a host starts a registered save, its offer can only use that route.
+    /// This operation neither accepts the task nor consumes the pending offer.
     pub fn bind_registered_save<Launch>(
         &mut self,
         launch: Launch,
         task: &TaskId,
         verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
     ) -> Option<RegisteredSave<Launch>> {
-        let offer = self.picker.as_ref()?.lease.clone();
+        let picker = self.picker.as_mut()?;
+        let offer = picker.lease.clone();
+        let selection = picker
+            .registered
+            .get_or_insert_with(|| RegisteredSaveSelection {
+                task: task.clone(),
+                destination: None,
+                verified: false,
+            });
+        if selection.task != *task || selection.verified {
+            return None;
+        }
         let approval = self.pending_save_task_approval(task, |caller, provider| {
             verify_registered(&launch, caller, provider)
-        })?;
+        });
+        self.picker.as_mut()?.registered.as_mut()?.verified = approval.is_some();
         Some(RegisteredSave {
             launch,
             task: task.clone(),
             offer,
-            approval,
+            approval: approval?,
         })
     }
 
@@ -347,13 +365,124 @@ impl Workspace {
         task: &TaskId,
         verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
     ) -> Option<[u8; 32]> {
-        if task != &binding.task || self.picker.as_ref()?.lease != binding.offer {
+        let picker = self.picker.as_ref()?;
+        if task != &binding.task
+            || picker.lease != binding.offer
+            || !picker.registered.as_ref().is_some_and(|selection| {
+                selection.verified && &selection.task == task
+            })
+        {
             return None;
         }
         self.pending_save_task_approval(task, |caller, provider| {
             verify_registered(&binding.launch, caller, provider)
         })
         .filter(|approval| approval == &binding.approval)
+    }
+
+    pub(super) fn check_registered_save_gesture(
+        &self,
+        owner: usize,
+        event: &HostEvent,
+        action: &Action,
+    ) -> Result<(), String> {
+        let button = match action {
+            Action::Documents => "save-documents",
+            Action::Archive => "save-archive",
+            _ => return Ok(()),
+        };
+        if owner == FILES
+            && self.picker.as_ref().is_some_and(|picker| picker.registered.is_some())
+            && (event.event_type != "click"
+                || event.phase != cavetto_scene_mutation::contract::EventPhase::Target
+                || event.origin_node_id.is_some()
+                || !self.scene.matches_surface_control(
+                    event.target_node_id, button, event.scene_revision,
+                )
+                || !self.scene.node(event.target_node_id).is_some_and(|node| {
+                    node.name == "button"
+                        && node.attrs.get("disabled").and_then(Value::as_bool) != Some(true)
+                }))
+        {
+            return Err(DENIED.into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn select_registered_save_destination(
+        &mut self,
+        folder: storage::Folder,
+    ) -> Result<bool, String> {
+        let Some(selection) = self.picker.as_mut().and_then(|picker| picker.registered.as_mut()) else {
+            return Ok(false);
+        };
+        if !selection.verified {
+            return Err("Registered save requires verified signed launches".into());
+        }
+        if selection.destination.is_some() {
+            return Err("Registered save destination already selected".into());
+        }
+        selection.destination = Some(folder);
+        self.status = "Waiting for save verification…".into();
+        Ok(true)
+    }
+
+    /// Whether this original task has a destination selected in Files. The
+    /// native host can defer its one-use reply until there is a real choice.
+    pub fn registered_save_destination_selected(&self, task: &TaskId) -> bool {
+        self.picker
+            .as_ref()
+            .and_then(|picker| picker.registered.as_ref())
+            .is_some_and(|selection| {
+                selection.verified && &selection.task == task && selection.destination.is_some()
+            })
+    }
+
+    /// Execute a verified native reply for the destination chosen in Files.
+    /// Return the original activity to the host, which retains it and polls
+    /// the result with the consumer's durable cursor.
+    ///
+    /// # Errors
+    /// Rejects a stale task, offer, approval, cursor or absent Files choice.
+    pub fn finish_registered_save<Launch>(
+        &mut self,
+        binding: &RegisteredSave<Launch>,
+        task: &TaskId,
+        committed_cursor: &TaskCursor,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+    ) -> Result<super::RegisteredSaveActivity, String> {
+        let picker = self.picker.as_ref().ok_or("Registered save request changed")?;
+        if task != &binding.task || picker.lease != binding.offer {
+            return Err("Registered save request changed".into());
+        }
+        let folder = picker
+            .registered
+            .as_ref()
+            .filter(|selection| selection.verified && &selection.task == task)
+            .and_then(|selection| selection.destination)
+            .ok_or("Registered save requires a verified Files destination")?;
+        self.execute_registered_save(
+            binding,
+            task,
+            folder.name(),
+            committed_cursor,
+            verify_registered,
+        )
+    }
+
+    pub(super) fn track_queued_save(
+        &mut self,
+        provider: &Subject,
+        source: super::provider_access::Link,
+        queued: (TaskId, String),
+    ) -> Result<(), String> {
+        let snapshot = self.core.tasks().snapshot(provider, &queued.0)?;
+        self.active_task = Some(queued);
+        self.active_source = Some(source);
+        self.status = "Saving…".into();
+        self.last_task_rev = snapshot.revision;
+        self.snapshot = Some(super::task_to_json(&snapshot));
+        Ok(())
     }
 
     fn pending_save_task_approval(
@@ -1039,6 +1168,151 @@ mod registered_save_tests {
         BOARD,
     };
     use std::{io, sync::Arc, time::Duration};
+
+    #[test]
+    #[ignore = "requires the matching Files debug bundle"]
+    fn files_choice_for_registered_save_never_uses_ordinary_admission() -> Result<(), String> {
+        let dist = PathBuf::from(std::env::var("CAVETTO_TEST_REGISTERED_FILES_DIST")
+            .map_err(|error| error.to_string())?);
+        let manifest = std::fs::read_to_string(dist.join("file-manager.debug.js.manifest.json"))
+            .map_err(|error| error.to_string())?;
+        let script = std::fs::read_to_string(dist.join("file-manager.debug.js"))
+            .map_err(|error| error.to_string())?;
+
+        for mode in ["unverified", "unsigned", "ordinary"] {
+            let profile = tempfile::tempdir().unwrap();
+            let home = profile.path().join("home");
+            let mut sources = dashboard_sources();
+            sources.bundles[FILES] = crate::Bundle::from_trusted_manifest(&manifest, script.clone())?;
+            let mut runtime = Runtime::new(profile.path().join("vm"), Duration::from_secs(30))?;
+            let mut app = Workspace::start(&mut runtime, sources, home.clone())?;
+            app.set_desktop_context(
+                &mut runtime,
+                DesktopContext {
+                    platform: "linux".into(),
+                    provider_access_available: true,
+                    ..DesktopContext::default()
+                },
+            )?;
+            let caller = app.apps[&BOARD].subject.clone();
+            let provider = app.apps[&FILES].subject.clone();
+            let verify_pair = |owner: &Subject, receiver: &Subject| {
+                if owner == &caller && receiver == &provider {
+                    Ok(())
+                } else {
+                    Err(io::ErrorKind::PermissionDenied.into())
+                }
+            };
+            app.open_section(Section::Apps)?;
+            app.publish(&mut runtime)?;
+            for change in ["revoke", "allow", "confirm"] {
+                let event = gesture(
+                    &app,
+                    &format!("provider-save-{change}"),
+                    json!({"action":"provider_access", "capability":"save", "change":change}),
+                );
+                app.dispatch(&mut runtime, &[event])?;
+                let Some(DesktopRequest::ProviderAccess(review)) = app.take_desktop_request() else {
+                    return Err("missing Save approval gesture".into());
+                };
+                if review.confirms_save() {
+                    app.confirm_save_with_live_subjects(&mut runtime, review, verify_pair)?;
+                } else {
+                    app.apply_provider_access(&mut runtime, review)?;
+                }
+            }
+
+            app.open_section(Section::Home)?;
+            let article = app.articles[0].id.clone();
+            app.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
+            app.apply(&mut runtime, BOARD, Action::SaveAs { id: article })?;
+            app.publish(&mut runtime)?;
+
+            let epoch = app.core.exchange().save_epoch(&caller, &provider).unwrap();
+            let verify_epoch = |owner: &Subject, receiver: &Subject| {
+                verify_pair(owner, receiver).ok().map(|()| epoch)
+            };
+            let task = app.core.tasks().reserve_admission(&caller, &provider, &verify_epoch)?;
+            let initial = app.core.tasks().admission_cursor(
+                &provider, &task, &caller, &provider, &verify_epoch,
+            )?;
+            let wrong_cursor = app.core.tasks().admission_cursor(
+                &caller, &task, &caller, &provider, &verify_epoch,
+            )?;
+            let verify_registered = |_: &(), owner: &Subject, receiver: &Subject| {
+                if mode == "unverified" {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                // Exercise the real Core admission independently of transport.
+                // This fixture deliberately has no signed launch.
+                verify_pair(owner, receiver)
+            };
+            let binding = (mode != "ordinary")
+                .then(|| app.bind_registered_save((), &task, verify_registered))
+                .flatten();
+            let click = gesture(&app, "save-archive", Value::Null);
+            match mode {
+                "unverified" => {
+                    assert!(binding.is_none());
+                    assert_eq!(
+                        app.dispatch(&mut runtime, &[click]).unwrap_err(),
+                        "Registered save requires verified signed launches",
+                    );
+                    assert!(!app.registered_save_destination_selected(&task));
+                }
+                "unsigned" => {
+                    let binding = binding.ok_or("fixture binding")?;
+                    assert!(app
+                        .finish_registered_save(&binding, &task, &initial, verify_registered)
+                        .is_err());
+                    assert!(app.picker.is_some());
+                    app.dispatch(&mut runtime, &[click])?;
+                    assert!(app.registered_save_destination_selected(&task));
+                    assert!(app.picker.is_some());
+                    assert!(app.active_task.is_none());
+                    assert!(!home.join("Archive").exists());
+                    assert_eq!(
+                        app.finish_registered_save(&binding, &task, &wrong_cursor, verify_registered)
+                            .err().as_deref(),
+                        Some("Save cursor does not match the original task"),
+                    );
+                    assert!(app.picker.is_some());
+                    assert_eq!(
+                        app.core.tasks().admission_cursor(
+                            &provider, &task, &caller, &provider, &verify_epoch,
+                        )?,
+                        initial,
+                    );
+                    assert_eq!(
+                        app.finish_registered_save(&binding, &task, &initial, verify_registered)
+                            .err().as_deref(),
+                        Some("Recoverable save was not accepted; reconcile the original task"),
+                    );
+                    assert!(app
+                        .finish_registered_save(&binding, &task, &initial, verify_registered)
+                        .is_err());
+                }
+                "ordinary" => {
+                    app.dispatch(&mut runtime, &[click])?;
+                    assert_ne!(&app.active_task.as_ref().ok_or("missing ordinary save")?.0, &task);
+                }
+                _ => unreachable!(),
+            }
+            if mode != "ordinary" {
+                assert!(app.active_task.is_none());
+                assert!(app.core.tasks().history(&provider)?.is_empty());
+                assert!(!home.join("Archive").exists());
+                assert!(!home.join(".save.lock").exists());
+                assert!(!app.core.data_dir(&provider)?.join("last-save.json").exists());
+                assert_eq!(
+                    app.core.tasks().admission_cursor(&provider, &task, &caller, &provider, &verify_epoch)?,
+                    initial,
+                );
+            }
+            app.close(&mut runtime);
+        }
+        Ok(())
+    }
 
     #[test]
     fn managed_binding_requires_the_original_task_offer_and_live_approval() -> Result<(), String> {
