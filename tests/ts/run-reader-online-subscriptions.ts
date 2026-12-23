@@ -195,6 +195,9 @@ sources([north, south]);
 click(prefix + "refresh", action("refresh_subscription"));
 const fetching: OnlineSubscriptionSource = {...north, refresh: "refreshing", requestId: "north-success"};
 sources([fetching, south]);
+sources([updated(fetching, 10, "Uncommitted replacement"), south]);
+assert.equal(text(prefix + "refresh-state"), "Refreshing…", "a completion without a new revision cannot succeed");
+assert.equal(text(offlineBody), "North 2");
 const committed = updated(fetching, 11, "North updated");
 sources([committed, south]);
 assert.equal(text(prefix + "refresh-state"), "Refresh complete");
@@ -300,11 +303,18 @@ const collisionRequest: OnlineSubscriptionSource = {...deduplicated, refresh: "r
 sources([collisionRequest, south]);
 sources([{...collisionRequest, refresh: "succeeded", revision: 14,
   articles: [repeated, {...repeated, pages: ["North 1", "Conflicting article"]}]}, south]);
-assert.match(text("reader-online-unavailable"), /unavailable/);
+assert.equal(text(prefix + "refresh-state"), "Refresh failed", "a rejected North result must settle its request");
+assert.ok(!find("reader-online-unavailable"), "a rejected result must not disable other sources");
 assert.equal(text(prefix + "saved"), "2 saved articles");
 assert.equal(text(offlineBody), "North deduplicated", "a conflicting duplicate must preserve the previous article and page");
+assert.equal(disabled(southPrefix + "refresh"), false);
 click(southPrefix + "read-saved");
 assert.equal(text(offlineBody), "South 1");
+click(prefix + "read-saved");
+assert.equal(text(offlineBody), "North deduplicated");
+click(prefix + "refresh", action("refresh_subscription"));
+sources([updated(collisionRequest, 14, "Late replacement"), south]);
+assert.equal(text(offlineBody), "North deduplicated", "a later result for the rejected request must not publish");
 
 ({receive, dispatch, tick} = mountReader());
 sources([deduplicated, south], false);
