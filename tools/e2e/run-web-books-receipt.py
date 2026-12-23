@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = "http://127.0.0.1/"
 OPEN = r"""
-async ({bundle, backend, deny, importFormats}) => {
+async ({bundle, backend, deny, importFormats, withEpubParser, filesBundle, initialAnnotation, withConsent}) => {
   const {foundation, openLibrary, bookRenderedContext} = await import("/cavetto-foundation.js");
   const lib = window.lib = await openLibrary();
   if (lib.backend !== backend) throw Error("Wrong storage backend");
@@ -26,16 +26,18 @@ async ({bundle, backend, deny, importFormats}) => {
       passages:["An earlier passage", "The existing passage"], chapters:[[0,"The chapter"]]};
     original.context = await bookRenderedContext(original);
     await lib.store("books.json", {shelf:[original], current:original.id, positions:{[original.id]:1},
-      bookmarks:{}, annotations:{}, excerpts:[], status:"", receipt:null});
+      bookmarks:{}, annotations:initialAnnotation ? {[original.context]:{1:initialAnnotation}} : {},
+      excerpts:[], status:"", receipt:null});
   } else if (deny === undefined) await lib.writeHome("Pages.txt", bytes.encode("North\nSouth\n"));
 
-  const audit = window.audit = {denied:[], writes:[], homeReads:[], bookExports:[]};
+  const audit = window.audit = {denied:[], writes:[], homeReads:[], bookExports:[], epubWrites:[]};
   function watch(proto, method, key, write, homeRead) {
     const original = proto[method];
     proto[method] = function(...args) {
       const path = String(key(this, args));
       const name = path.split("/").pop();
       if (homeRead?.(this)) audit.homeReads.push(path);
+      if (write && /\.epub$/i.test(name)) audit.epubWrites.push(path);
       if (write && /^(books.*\.json|excerpt-.*\.md)$/.test(name)) audit.writes.push(name);
       if ((write && window.failIndex && name === "books.json") || (!write && deny && name.endsWith(deny))) {
         audit.denied.push(name);
@@ -56,6 +58,9 @@ async ({bundle, backend, deny, importFormats}) => {
     }
   }
 
+  let destination = "books";
+  const booksLifetime = new AbortController();
+  window.retireBooks = () => booksLifetime.abort();
   function open(artifact, index) {
     let revision = 0;
     const batches = [];
@@ -64,9 +69,9 @@ async ({bundle, backend, deny, importFormats}) => {
       return {reply, batches:batches.splice(0), revision:++revision, nodes:1};
     }
     let vm;
-    if (index !== 6) {
+    if (index !== 6 && !(index === 3 && filesBundle)) {
       return {initial:result(), fitsMailbox:() => true, close() {}, dispatch(input) {
-        return result(JSON.stringify(index === 0 && input.message?.type === "drain" ? {action:"books"} : null));
+        return result(JSON.stringify(index === 0 && input.message?.type === "drain" ? {action:destination} : null));
       }};
     }
     const frame = document.createElement("iframe");
@@ -75,15 +80,15 @@ async ({bundle, backend, deny, importFormats}) => {
     window.labels = [];
     vm.cavettoEmit = raw => {
       const batch = JSON.parse(raw);
-      for (const op of batch) if (op[0] === "create" && typeof op[4] === "string") labels.push(op[4]);
+      if (index === 6) for (const op of batch) if (op[0] === "create" && typeof op[4] === "string") labels.push(op[4]);
       batches.push(batch);
     };
     const script = vm.document.createElement("script");
     script.textContent = artifact.source;
     vm.document.body.append(script);
-    return {initial:result(), fitsMailbox:() => true, close:() => frame.remove(), dispatch(input) {
+    return {initial:result(), signal:booksLifetime.signal, fitsMailbox:() => true, close:() => frame.remove(), dispatch(input) {
       if (input.message) {
-        if (input.message.type === "state") window.booksState = input.message.value;
+        if (input.message.type === "state") window[index === 6 ? "booksState" : "filesState"] = input.message.value;
         if (input.message.type === "drain" && window.pendingImport) {
           const path = window.pendingImport;
           window.pendingImport = null;
@@ -102,14 +107,30 @@ async ({bundle, backend, deny, importFormats}) => {
       return result();
     }};
   }
-  const role = name => ({manifest:JSON.stringify({artifact_id:name + ":debug"}), source:""});
-  const host = await foundation({...role("shell"), feed:[]}, open, () => {}, () => {},
-    {bundle:name => name === "books.debug.js" ? bundle : role(name.split(".")[0])});
-  let turn = host.initial;
-  window.click = async (id, owner = 6) => {
-    turn = await host.dispatch([{scene_revision:turn.revision, target_node_id:owner * 2**32 + 1,
-      phase:"target", event_type:"click", public_id:id}]);
+  const suffix = withConsent ? ".js" : ".debug.js";
+  const profile = withConsent ? "release" : "debug";
+  const role = name => ({manifest:JSON.stringify({artifact_id:name + ":" + profile}), source:""});
+  const localFiles = filesBundle && await import("/cavetto-local-file.js");
+  localFiles?.trackFileGestures();
+  let inputTurn = Promise.resolve();
+  const wake = () => {
+    if (!filesBundle) return;
+    inputTurn = inputTurn.then(async () => { turn = await host.poll() ?? turn; });
   };
+  const bundles = {["books" + suffix]:bundle, ["file-manager" + suffix]:filesBundle};
+  const host = await foundation({...role("shell"), feed:[]}, open, wake, () => {},
+    {bundle:name => bundles[name] ?? role(name.split(".")[0]),
+      ...(withConsent ? {open:() => {}, bindHomeFileRead:window.bindHomeFileRead} : {}),
+      ...(withEpubParser ? {parseLocalEpub:window.fixtureEpubParser} : {})}, localFiles);
+  let turn = host.initial;
+  window.click = (id, owner = 6, claimGesture = false) => {
+    const events = [{scene_revision:turn.revision, target_node_id:owner * 2**32 + 1,
+      phase:"target", event_type:"click", public_id:id}];
+    const gesture = claimGesture ? localFiles.fileGesture(events) : undefined;
+    inputTurn = host.dispatch(events, gesture).then(next => { turn = next; });
+    return inputTurn;
+  };
+  window.navigate = name => { destination = name; return click("nav-" + name, 0); };
   window.requestImport = async path => {
     window.pendingImport = path;
     await click("book-import");

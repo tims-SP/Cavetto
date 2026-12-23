@@ -2759,9 +2759,9 @@ impl Workspace {
 
                 check(runtime, &self.media.books)?;
                 let message = json!({"type":"book_export_excerpt","value":{
-                    "title":excerpt.title, "chapter":excerpt.chapter,
-                    "passage":excerpt.passage.to_string(), "revision":excerpt.revision,
-                    "text":excerpt.text,
+                    "title":excerpt["title"], "chapter":excerpt["chapter"],
+                    "passage":excerpt["passage"].to_string(), "revision":excerpt["revision"],
+                    "text":excerpt["text"],
                 }});
                 let reply = runtime.message(target, &message)?;
                 check(runtime, &self.media.books)?;

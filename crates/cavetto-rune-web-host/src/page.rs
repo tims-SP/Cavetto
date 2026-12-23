@@ -175,6 +175,37 @@ pub fn parse_local_feed(input: &[u8]) -> Result<String, JsValue> {
         .map_err(|_| JsValue::from_str("Could not prepare reading list"))
 }
 
+/// Project a local EPUB into plain text, with zero-based chapter starts.
+/// The caller must also check the input size before copying it into WASM.
+#[cfg(feature = "static-web")]
+#[wasm_bindgen]
+pub fn parse_local_epub(name: &str, input: &[u8]) -> Result<String, JsValue> {
+    use cavetto_host_books::{Book, LIMIT};
+
+    if name.len() > 255
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+        || !name.rsplit_once('.').is_some_and(|(stem, ext)| {
+            !stem.trim().is_empty() && ext.eq_ignore_ascii_case("epub")
+        })
+    {
+        return Err(JsValue::from_str("Invalid local EPUB file name"));
+    }
+    if input.len() as u64 > LIMIT {
+        return Err(JsValue::from_str("EPUB exceeds the 32 MiB input limit"));
+    }
+
+    let book = Book::parse(name, input)
+        .map_err(|_| JsValue::from_str("Invalid local EPUB document"))?;
+    serde_json::to_string(&json!({
+        "title": book.title,
+        "author": book.author,
+        "passages": book.passages,
+        "chapters": book.chapters,
+    }))
+    .map_err(|_| JsValue::from_str("Could not prepare EPUB content"))
+}
+
 /// Parse a local OPML proposal without fetching its URLs.
 #[cfg(feature = "static-web")]
 #[wasm_bindgen]

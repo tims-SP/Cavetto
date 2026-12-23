@@ -34,7 +34,7 @@ const host = vm.runInNewContext(`(() => {
   ${section("  async function applyBooks(", "  async function applyVideos(")}
   return { checkedBooks, applyBooks };
 })()`, {
-  IMAGE_EXT: [], VIDEO_EXTENSIONS: [], CAPTION_EXTENSIONS: [],
+  IMAGE_EXT: [], VIDEO_EXTENSIONS: [], CAPTION_EXTENSIONS: [], resources: {},
   BOOK_LIMIT: 32 * 1024 * 1024, BOOK_INDEX_LIMIT: 1024, indexes: { books: "books.json" },
   recentImport: undefined, validMediaIndex: () => true,
   vms: { 6: { fitsMailbox: () => true } }, stateMessage: (payload: unknown) => payload,

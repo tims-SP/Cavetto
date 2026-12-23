@@ -6,7 +6,7 @@ use cavetto_core::{
     storage::{self as core_storage, HomeEntry},
     Core,
 };
-use cavetto_host_books::{Book, Excerpt, EXTENSIONS as BOOK_EXTENSIONS, LIMIT as BOOK_LIMIT};
+use cavetto_host_books::{Book, EXTENSIONS as BOOK_EXTENSIONS, LIMIT as BOOK_LIMIT};
 use cavetto_host_home::{
     restore_with, validate_save, Edit, Layout, Placement, Provider as HomeProvider, Size,
     MAX_LAYOUT,
@@ -722,7 +722,7 @@ pub struct BooksState {
     positions: BTreeMap<String, usize>,
     bookmarks: BTreeMap<String, Vec<usize>>,
     annotations: BTreeMap<String, BTreeMap<usize, Value>>,
-    excerpts: Vec<Excerpt>,
+    excerpts: Vec<Value>,
     pub status: String,
     receipt: Option<Value>,
     #[serde(skip)]
@@ -748,7 +748,7 @@ fn book_context(name: &str, revision: &str, book: &Book) -> Result<String, Strin
 
 impl BooksState {
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let state: Self = load_state(dir, "books.json")?;
+        let mut state: Self = load_state(dir, "books.json")?;
         validate_selection(
             state.shelf.iter().map(|item| item.id.as_str()),
             state.current.as_deref(),
@@ -784,6 +784,18 @@ impl BooksState {
         }) { return Err("invalid saved annotation slots".into()); }
         if state.excerpts.len() > MAX_EXCERPTS {
             return Err("invalid saved excerpt count".into());
+        }
+        for excerpt in &mut state.excerpts {
+            let fields = excerpt.as_object_mut().ok_or("invalid saved excerpt")?;
+            let strings = ["title", "chapter", "revision", "text"];
+            if strings.iter().any(|key| !fields.get(*key).is_some_and(Value::is_string))
+                || fields.get("passage").and_then(Value::as_u64)
+                    .and_then(|number| usize::try_from(number).ok()).is_none()
+            {
+                return Err("invalid saved excerpt".into());
+            }
+            // Accept historical index rows while projecting only the public fields.
+            fields.retain(|key, _| key == "passage" || strings.contains(&key.as_str()));
         }
         Ok(state)
     }
@@ -1079,23 +1091,33 @@ impl BooksState {
         }
         let mut next = self.clone();
         if let Some(entry) = next.shelf.iter_mut().find(|entry| entry.id == id) { entry.context = context; }
-        next.excerpts.push(book.excerpt(position, revision));
+        next.excerpts.push(json!({
+            "title": book.title,
+            "chapter": book.chapters[book.chapter(position)].1,
+            "passage": position + 1,
+            "revision": revision,
+            "text": book.passages[position],
+        }));
         next.status = "Excerpt saved".into();
         self.commit(business, next)
     }
 
     pub(super) fn excerpt_snapshot(&self, index: usize, key: &str) -> Result<Value, String> {
-        let value = serde_json::to_value(self.excerpts.get(index).ok_or("excerpt unavailable")?).map_err(err_msg)?;
-        if digest(&serde_json::to_vec(&value).map_err(err_msg)?) != key { return Err("excerpt changed".into()); }
-        Ok(value)
+        let value = self.excerpts.get(index).ok_or("excerpt unavailable")?;
+        if digest(&serde_json::to_vec(value).map_err(err_msg)?) != key {
+            return Err("excerpt changed".into());
+        }
+        Ok(value.clone())
     }
 
     pub(super) fn has_excerpt_snapshot(&self, key: &str, expected: &Value) -> bool {
-        self.excerpts.iter().any(|excerpt| serde_json::to_value(excerpt).ok().is_some_and(|value|
-            value == *expected && serde_json::to_vec(&value).ok().is_some_and(|bytes| digest(&bytes) == key)))
+        self.excerpts.iter().any(|excerpt| {
+            excerpt == expected
+                && serde_json::to_vec(excerpt).is_ok_and(|bytes| digest(&bytes) == key)
+        })
     }
 
-    pub(super) fn export_snapshot(&self, index: usize) -> Option<Excerpt> {
+    pub(super) fn export_snapshot(&self, index: usize) -> Option<Value> {
         self.excerpts.get(index).cloned()
     }
 
@@ -1103,7 +1125,7 @@ impl BooksState {
         &self,
         business: &Path,
         index: usize,
-        expected: &Excerpt,
+        expected: &Value,
     ) -> Result<(), String> {
         if self.excerpts.get(index) != Some(expected)
             || Self::load(business)?.excerpts.get(index) != Some(expected)
@@ -1141,22 +1163,6 @@ impl BooksState {
             &mut self.status,
             self.receipt.as_mut(),
         )
-    }
-
-    pub fn export(&mut self, core: &Core, business: &Path, index: usize) -> Result<(), String> {
-        let excerpt = self
-            .excerpts
-            .get(index)
-            .cloned()
-            .ok_or("excerpt unavailable")?;
-        let text = format!("{excerpt}\n");
-        let name = format!(
-            "Documents/books/excerpt-{}.md",
-            &digest(text.as_bytes())[..12]
-        );
-        (self.status, self.receipt) =
-            write_export(core, &name, text.as_bytes(), "Excerpt exported".into());
-        finish_export(self.save(business), &mut self.status, self.receipt.as_mut())
     }
 
     pub fn remove(&mut self, business: &Path, id: &str) -> Result<(), String> {
@@ -1224,12 +1230,18 @@ impl BooksState {
             .map(|(index, excerpt)| {
                 // The same bytes can produce different passages under a different parser.
                 let matches = reading.as_ref().map(|(_, book, context)| {
-                    context == &excerpt.revision
-                        && excerpt.passage.checked_sub(1).and_then(|i| book.passages.get(i))
-                            == Some(&excerpt.text)
+                    excerpt["revision"].as_str() == Some(context.as_str())
+                        && excerpt["passage"].as_u64()
+                            .and_then(|number| usize::try_from(number).ok())
+                            .and_then(|passage| passage.checked_sub(1))
+                            .and_then(|position| book.passages.get(position))
+                            .is_some_and(|text| excerpt["text"] == text.as_str())
                 });
-                json!({"key":digest(&serde_json::to_vec(&serde_json::to_value(excerpt).unwrap_or(Value::Null)).unwrap_or_default()),"index":index, "title":excerpt.title, "chapter":excerpt.chapter,
-                    "passage":excerpt.passage, "text":excerpt.text, "revision":excerpt.revision, "matchesCurrent":matches})
+                let mut row = excerpt.clone();
+                row["key"] = json!(digest(&serde_json::to_vec(excerpt).unwrap_or_default()));
+                row["index"] = json!(index);
+                row["matchesCurrent"] = json!(matches);
+                row
             })
             .collect();
         json!({
@@ -1810,7 +1822,7 @@ mod tests {
         let old_text = payload["current"]["text"].clone();
         books.append_excerpt(&business, &old_revision, 0, 0).unwrap();
         let saved = books.excerpts[0].clone();
-        let exported = saved.to_string();
+        let index_row = serde_json::to_vec(&saved).unwrap();
         books.remove(&business, &id).unwrap();
         books.import(&business, &home, "same.md").unwrap();
         assert_eq!(books.current.as_deref(), Some(id.as_str()));
@@ -1819,7 +1831,7 @@ mod tests {
         assert!(books.locate(&business, &id, &old_revision, 0).is_err(), "old TXT context located Markdown with identical bytes");
         assert!(books.store_annotation(&business, &id, &old_revision, 0, Value::Null,
             json!({"highlight":true,"note":"old TXT action"})).is_err());
-        assert_eq!(books.excerpts[0].to_string(), exported);
+        assert_eq!(serde_json::to_vec(&books.excerpts[0]).unwrap(), index_row);
         assert_eq!(books.excerpts[0], saved);
     }
 
@@ -2036,42 +2048,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_excerpt_export_bytes_survive_reimport_without_guessing_a_source() {
-        let temp = tempfile::tempdir().unwrap();
-        let business = temp.path().join("business");
-        let home = temp.path().join("home");
-        fs::create_dir(&business).unwrap();
-        fs::create_dir(&home).unwrap();
-        let source = b"# North\n\nEast\n";
-        fs::write(home.join("legacy.txt"), source).unwrap();
-        fs::write(home.join("legacy.md"), source).unwrap();
-        let raw_revision = digest(source);
-        let mut state = BooksState::default();
-        state.import(&business, &home, "legacy.txt").unwrap();
-        let id = state.current.clone().unwrap();
-        let legacy = Book::parse("legacy.txt", source).unwrap().excerpt(0, &raw_revision);
-        let expected = format!("{legacy}\n");
-        state.excerpts.push(legacy.clone());
-        state.save(&business).unwrap();
-        state.remove(&business, &id).unwrap();
-        let core = Core::open_spaces(crate::Workspace::native_spaces(
-            home.clone(), temp.path().join("system")
-        ).unwrap()).unwrap();
-        state.export(&core, &business, 0).unwrap();
-        let file = state.receipt.as_ref().unwrap()["file"].as_str().unwrap().to_owned();
-        assert_eq!(fs::read(home.join(&file)).unwrap(), expected.as_bytes());
-        assert!(expected.ends_with(&format!(" · SHA-256 {raw_revision}\n")));
-        state.import(&business, &home, "legacy.md").unwrap();
-        let payload = state.payload(&home, &business);
-        assert_ne!(payload["current"]["revision"], raw_revision);
-        assert_eq!(payload["excerpts"][0]["matchesCurrent"], false);
-        assert!(state.append_excerpt(&business, &raw_revision, 0, 1).is_err());
-        assert_eq!(BooksState::load(&business).unwrap().excerpts[0], legacy);
-        state.export(&core, &business, 0).unwrap();
-        assert_eq!(fs::read(home.join(file)).unwrap(), expected.as_bytes());
-    }
-
-    #[test]
     fn excerpt_projection_survives_same_bytes_reimported_as_markdown() {
         let temp = tempfile::tempdir().unwrap();
         let business = temp.path().join("business");
@@ -2090,7 +2066,7 @@ mod tests {
         assert!(state.append_excerpt(&business, &revision, 0, 0).is_err());
         state.append_excerpt(&business, &first_context, 0, 0).unwrap();
         let first_excerpt = state.excerpts[0].clone();
-        let first_export = first_excerpt.to_string();
+        let first_index_row = serde_json::to_vec(&first_excerpt).unwrap();
         let id = state.current.clone().unwrap();
         state.remove(&business, &id).unwrap();
         state.import(&business, &home, "story.md").unwrap();
@@ -2103,13 +2079,13 @@ mod tests {
         state.append_excerpt(&business, &second_context, 0, 1).unwrap();
         let restored = BooksState::load(&business).unwrap();
         let payload = restored.payload(&home, &business);
-        assert_ne!(restored.excerpts[0].text, restored.excerpts[1].text);
+        assert_ne!(restored.excerpts[0]["text"], restored.excerpts[1]["text"]);
         assert_eq!(payload["excerpts"][0]["matchesCurrent"], false);
         assert_eq!(payload["excerpts"][1]["matchesCurrent"], true);
         assert_eq!(restored.excerpts[0], first_excerpt);
-        assert_eq!(restored.excerpts[0].to_string(), first_export);
-        assert!(first_export.ends_with(&first_context));
-        assert!(restored.excerpts[1].to_string().ends_with(&second_context));
+        assert_eq!(serde_json::to_vec(&restored.excerpts[0]).unwrap(), first_index_row);
+        assert_eq!(restored.excerpts[0]["revision"], first_context);
+        assert_eq!(restored.excerpts[1]["revision"], second_context);
     }
 
     #[test]

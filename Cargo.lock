@@ -1068,8 +1068,6 @@ dependencies = [
  "pulldown-cmark",
  "roxmltree",
  "scraper",
- "serde",
- "serde_json",
  "unicode-segmentation",
  "zip",
 ]
@@ -1196,6 +1194,7 @@ dependencies = [
 name = "cavetto-rune-web-host"
 version = "0.1.0"
 dependencies = [
+ "cavetto-host-books",
  "cavetto-host-feeds",
  "cavetto-host-video",
  "cavetto-motion",
