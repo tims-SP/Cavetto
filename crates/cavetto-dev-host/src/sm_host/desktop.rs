@@ -429,9 +429,11 @@ impl Desktop {
         if self.pending_registered_save.is_some() || self.registered_save_activity.is_some() || workspace.saving() {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        self.registered_child(app, launch)?;
-        let binding = workspace.reserve_registered_save(launch.clone(), &verify_live)
-            .map_err(io::Error::other)?;
+        // Workspace marks the offer as managed before running this check.
+        let binding = workspace.reserve_registered_save(launch.clone(), |registered, caller, provider| {
+            self.registered_child(app, registered)?;
+            verify_live(registered, caller, provider)
+        }).map_err(io::Error::other)?;
         let task = binding.task_id().clone();
         let pending = PendingRegisteredSave { app: app.to_owned(), launch: launch.clone(), binding };
         if let Err(error) = self.begin_managed_task_binding(app, launch, &task, |live, original| {
